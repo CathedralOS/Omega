@@ -320,21 +320,24 @@ pub fn retain_constant_recipes(
             .find(|(_, retained)| retained.position == recipe.position)
             .map(|(handle, _)| handle);
         if let Some(handle) = retained {
-            let retained = program.constant_recipes.get(handle);
-            let mut contexts = program
+            let retained_contexts = program.constant_recipes.get(handle).contexts;
+            let existing = program
                 .constant_expression_contexts
-                .span_or_empty(retained.contexts)
-                .to_vec();
-            let previous_count = contexts.len();
-            for context in program
+                .span_or_empty(retained_contexts);
+            let incoming = program
                 .constant_expression_contexts
-                .span_or_empty(recipe.contexts)
-            {
-                if !contexts.iter().any(|retained| retained.same_scope(context)) {
-                    contexts.push(*context);
+                .span_or_empty(recipe.contexts);
+            let has_new_scope = incoming
+                .iter()
+                .any(|context| !existing.iter().any(|retained| retained.same_scope(context)));
+            if has_new_scope {
+                let mut contexts = Vec::with_capacity(existing.len() + incoming.len());
+                contexts.extend(existing.iter().copied());
+                for context in incoming {
+                    if !contexts.iter().any(|retained| retained.same_scope(context)) {
+                        contexts.push(*context);
+                    }
                 }
-            }
-            if contexts.len() != previous_count {
                 program.constant_recipes.get_mut(handle).contexts =
                     program.constant_expression_contexts.insert_many(contexts);
             }

@@ -60,42 +60,44 @@ impl Supply {
             "provider does not give the supplied requirement exactly one machine";
         // A record may name the requirement itself, or select an operation
         // that explicitly satisfies this member of a boundary token family.
-        if let Some(record) = typed.conformance_by_symbol(self.provider)
-            && (typed.trait_machine_signature(requirement).is_none()
-                || (typed.boundary_token_requirement(requirement).is_some()
-                    && !record.rows.iter().any(|row| row.requirement == requirement)))
-        {
-            let mut selected = None;
-            for row in &record.rows {
-                let machine = typed
-                    .machine_by_symbol(row.realization_machine)
-                    .ok_or(NO_UNIQUE_REALIZATION)?;
-                let supplies = typed
-                    .machine_trait_conformances(machine)
-                    .iter()
-                    .any(|edge| {
-                        crate::source_state::machine::resolve_satisfied_declaration(
-                            typed, machine, edge,
-                        )
-                        .is_some_and(|declaration| declaration.symbol() == requirement)
-                    });
-                if !supplies {
-                    continue;
+        if let Some(record) = typed.conformance_by_symbol(self.provider) {
+            let requirement_signature = typed.trait_machine_signature(requirement);
+            let is_boundary_token = requirement_signature
+                .is_some_and(|(owner, member)| owner.is_boundary && member.spelling.is_some());
+            if requirement_signature.is_none()
+                || (is_boundary_token
+                    && !record.rows.iter().any(|row| row.requirement == requirement))
+            {
+                let mut selected: Option<&'a crate::source_state::machine::Machine> = None;
+                for row in &record.rows {
+                    let machine = typed
+                        .machine_by_symbol(row.realization_machine)
+                        .ok_or(NO_UNIQUE_REALIZATION)?;
+                    let supplies = typed
+                        .machine_trait_conformances(machine)
+                        .iter()
+                        .any(|edge| {
+                            crate::source_state::machine::resolve_satisfied_declaration(
+                                typed, machine, edge,
+                            )
+                            .is_some_and(|declaration| declaration.symbol() == requirement)
+                        });
+                    if !supplies {
+                        continue;
+                    }
+                    let (_, member, _) = typed
+                        .named_conformance_member(self.provider, row.requirement)
+                        .map_err(|_| NO_UNIQUE_REALIZATION)?
+                        .ok_or(NO_UNIQUE_REALIZATION)?;
+                    if member.realization_machine != machine.symbol
+                        || selected.is_some_and(|chosen| chosen.symbol != machine.symbol)
+                    {
+                        return Err(NO_UNIQUE_REALIZATION);
+                    }
+                    selected = Some(machine);
                 }
-                let (_, member, _) = typed
-                    .named_conformance_member(self.provider, row.requirement)
-                    .map_err(|_| NO_UNIQUE_REALIZATION)?
-                    .ok_or(NO_UNIQUE_REALIZATION)?;
-                if member.realization_machine != machine.symbol
-                    || selected.is_some_and(|symbol| symbol != machine.symbol)
-                {
-                    return Err(NO_UNIQUE_REALIZATION);
-                }
-                selected = Some(machine.symbol);
+                return selected.ok_or(NO_UNIQUE_REALIZATION);
             }
-            return selected
-                .and_then(|symbol| typed.machine_by_symbol(symbol))
-                .ok_or(NO_UNIQUE_REALIZATION);
         }
         // A named implementation's row identifies the realization even
         // when it selects a machine declared outside the implementation.
