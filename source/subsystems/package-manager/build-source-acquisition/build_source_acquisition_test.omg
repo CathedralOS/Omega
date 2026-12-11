@@ -275,3 +275,115 @@ public machine test_git_capture_declaration_and_entry_policies()
         }
     };
 }
+
+public machine test_sorted_retained_source_table_fast_path_and_custody()
+    satisfies BuildSourceAcquisitionTests::run
+    crashes? Trap
+{
+    mutable entries: [|bsa|::SourceCoordinate; 16];
+    mutable count: u64 = 0u64;
+
+    let s_1_0: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
+        lineage_id: 1u64,
+        navigation_id: 0u64,
+        resolution_id: 10u64,
+        capture_id: 100u64
+    };
+    let s_2_1: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
+        lineage_id: 2u64,
+        navigation_id: 1u64,
+        resolution_id: 21u64,
+        capture_id: 201u64
+    };
+    let s_2_0: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
+        lineage_id: 2u64,
+        navigation_id: 0u64,
+        resolution_id: 20u64,
+        capture_id: 200u64
+    };
+    let s_2_0_conflict: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
+        lineage_id: 2u64,
+        navigation_id: 0u64,
+        resolution_id: 20u64,
+        capture_id: 999u64
+    };
+    let s_3_0: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
+        lineage_id: 3u64,
+        navigation_id: 0u64,
+        resolution_id: 30u64,
+        capture_id: 300u64
+    };
+
+    // Ascending inserts hit O(1) tail fast path.
+    let r0: |bsa|::RetainedInsertOutcome = |bsa|::retain_source_sorted(@mutable entries, count, s_1_0, count);
+    match r0.status {
+        |bsa|::RetentionStatus::RetainedNew -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(r0.slot_index == 0u64);
+    count = r0.new_count;
+
+    let r1: |bsa|::RetainedInsertOutcome = |bsa|::retain_source_sorted(@mutable entries, count, s_2_1, count);
+    match r1.status {
+        |bsa|::RetentionStatus::RetainedNew -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(r1.slot_index == 1u64);
+    count = r1.new_count;
+
+    // Out-of-order insert (lineage=2, nav=0) shifts (2, 1) right and lands at slot 1.
+    let r2: |bsa|::RetainedInsertOutcome = |bsa|::retain_source_sorted(@mutable entries, count, s_2_0, count);
+    match r2.status {
+        |bsa|::RetentionStatus::RetainedNew -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(r2.slot_index == 1u64);
+    count = r2.new_count;
+
+    // Matching reuse and conflicting content detection.
+    let reuse: |bsa|::RetainedInsertOutcome = |bsa|::retain_source_sorted(@mutable entries, count, s_2_0, count);
+    match reuse.status {
+        |bsa|::RetentionStatus::ReusedMatching -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(reuse.slot_index == 1u64 && reuse.new_count == 3u64);
+
+    let conflict: |bsa|::RetainedInsertOutcome = |bsa|::retain_source_sorted(@mutable entries, count, s_2_0_conflict, count);
+    match conflict.status {
+        |bsa|::RetentionStatus::ConflictingContent -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(conflict.slot_index == 1u64);
+
+    // Package limit rejected before insertion.
+    let limited: |bsa|::RetainedInsertOutcome = |bsa|::retain_source_sorted(@mutable entries, count, s_3_0, |bsa|::MAX_CLOSURE_PACKAGES);
+    match limited.status {
+        |bsa|::RetentionStatus::PackageLimitExceeded -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // Exact custody check matches resolution+capture via sorted lookup.
+    assert_true(|bsa|::has_exact_custody_sorted(@entries, count, s_1_0));
+    assert_true(|bsa|::has_exact_custody_sorted(@entries, count, s_2_0));
+    assert_true(|bsa|::has_exact_custody_sorted(@entries, count, s_2_1));
+    assert_true(!|bsa|::has_exact_custody_sorted(@entries, count, s_2_0_conflict));
+    assert_true(!|bsa|::has_exact_custody_sorted(@entries, count, s_3_0));
+}

@@ -83,6 +83,17 @@ pub struct BuildSourceAcquisitions<'operation> {
     pub(super) workspaces: Vec<super::workspace_acquisition::ExecutedWorkspace>,
 }
 
+fn compare_acquired_source(
+    source: &AcquiredBuildSource,
+    lineage: &SourceLineage,
+    navigation: &super::PackageSourceNavigation,
+) -> std::cmp::Ordering {
+    source
+        .lineage
+        .cmp(lineage)
+        .then_with(|| source.navigation.cmp(navigation))
+}
+
 impl<'operation> BuildSourceAcquisitions<'operation> {
     pub fn admit_build_descent(
         &self,
@@ -287,12 +298,12 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
         ordinal: usize,
         frozen: Option<AcquiredBuildSource>,
     ) -> Result<AcquiredSourceSelection, String> {
-        if !self.sources.iter().any(|source| {
-            source.lineage == requester.lineage
-                && source.navigation == requester.navigation
-                && source.resolution == requester.resolution
-                && source.capture == requester.capture
-        }) {
+        if !self
+            .find_source(&requester.lineage, &requester.navigation)
+            .is_some_and(|source| {
+                source.resolution == requester.resolution && source.capture == requester.capture
+            })
+        {
             return Err(
                 "requesting Build has no source custody in this acquisition operation".into(),
             );
@@ -316,6 +327,35 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
             Some(source) => Ok(AcquiredSourceSelection::Source(source)),
             None => self.acquire_source(origin, request),
         }
+    }
+
+    fn lookup_source(
+        &self,
+        lineage: &SourceLineage,
+        navigation: &super::PackageSourceNavigation,
+    ) -> Result<usize, usize> {
+        if let Some(last) = self.sources.last() {
+            match compare_acquired_source(last, lineage, navigation) {
+                std::cmp::Ordering::Less => return Err(self.sources.len()),
+                std::cmp::Ordering::Equal => return Ok(self.sources.len() - 1),
+                std::cmp::Ordering::Greater => {
+                    return self.sources[..self.sources.len() - 1].binary_search_by(|source| {
+                        compare_acquired_source(source, lineage, navigation)
+                    });
+                }
+            }
+        }
+        Err(0)
+    }
+
+    fn find_source(
+        &self,
+        lineage: &SourceLineage,
+        navigation: &super::PackageSourceNavigation,
+    ) -> Option<&AcquiredBuildSource> {
+        self.lookup_source(lineage, navigation)
+            .ok()
+            .map(|index| &self.sources[index])
     }
 
     fn acquire_source(
@@ -356,10 +396,9 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
                         ExternalLocalLineage::canonicalize(&root, lineage.source_context().clone())
                             .map_err(|error| error.to_string())?,
                     );
-                    if let Some(source) = self.sources.iter().find(|source| {
-                        source.lineage == selected_lineage
-                            && source.navigation == super::PackageSourceNavigation::Root
-                    }) {
+                    if let Some(source) =
+                        self.find_source(&selected_lineage, &super::PackageSourceNavigation::Root)
+                    {
                         return Ok(AcquiredSourceSelection::Source(source.clone()));
                     }
                     AcquiredBuildSource::capture_local(
@@ -385,10 +424,9 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
                     return self.acquire_workspace_member(request, package, requester.limits);
                 }
                 let source = self.acquire_git(request.acquisition(), requester.limits)?;
-                if let Some(existing) = self.sources.iter().find(|acquired| {
-                    &acquired.lineage == source.lineage()
-                        && acquired.navigation == super::PackageSourceNavigation::Root
-                }) {
+                if let Some(existing) =
+                    self.find_source(source.lineage(), &super::PackageSourceNavigation::Root)
+                {
                     let resolution = git_resolution(source.commit(), source.tree())?;
                     if existing.resolution != resolution
                         || super::PackageSourceMaterialization::from_local(
@@ -416,19 +454,24 @@ impl<'operation> BuildSourceAcquisitions<'operation> {
         &mut self,
         acquired: AcquiredBuildSource,
     ) -> Result<AcquiredBuildSource, String> {
-        if let Some(existing) = self.sources.iter().find(|source| {
-            source.lineage == acquired.lineage && source.navigation == acquired.navigation
-        }) {
-            if existing.resolution != acquired.resolution || existing.capture != acquired.capture {
-                return Err("source requests select conflicting immutable content".into());
+        match self.lookup_source(&acquired.lineage, &acquired.navigation) {
+            Ok(index) => {
+                let existing = &self.sources[index];
+                if existing.resolution != acquired.resolution
+                    || existing.capture != acquired.capture
+                {
+                    return Err("source requests select conflicting immutable content".into());
+                }
+                Ok(acquired)
             }
-            return Ok(acquired);
+            Err(insert_at) => {
+                if self.sources.len() >= PackageSourceClosureLimits::default().max_packages {
+                    return Err("acquired Build sources exceed the package resolution limit".into());
+                }
+                self.sources.insert(insert_at, acquired.clone());
+                Ok(acquired)
+            }
         }
-        if self.sources.len() >= PackageSourceClosureLimits::default().max_packages {
-            return Err("acquired Build sources exceed the package resolution limit".into());
-        }
-        self.sources.push(acquired.clone());
-        Ok(acquired)
     }
 
     fn acquire_git(
