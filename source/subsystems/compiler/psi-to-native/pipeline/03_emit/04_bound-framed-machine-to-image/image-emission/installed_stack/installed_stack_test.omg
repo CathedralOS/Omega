@@ -1,0 +1,110 @@
+use installed_stack.omg as ist;
+
+public trait InstalledStackTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_effects_resolution_and_fault_surface()
+    satisfies InstalledStackTests::run
+    crashes? Trap
+{
+    // Effects resolution: ordinary, conditional, jump, missing, competing.
+    let r_ord: |ist|::EffectsResolution = |ist|::resolve_instruction_effects(true, |ist|::TRAP_NEVER, |ist|::BRANCH_NONE, 0u64);
+    assert_true(r_ord.status == |ist|::STATUS_OK && r_ord.source_kind == |ist|::SOURCE_ENCODED && r_ord.trap_behavior == |ist|::TRAP_NEVER);
+
+    let r_cond: |ist|::EffectsResolution = |ist|::resolve_instruction_effects(false, 0u64, |ist|::BRANCH_CONDITIONAL, |ist|::TRAP_MAY_ARCHITECTURAL_FAULT);
+    assert_true(r_cond.status == |ist|::STATUS_OK && r_cond.source_kind == |ist|::SOURCE_CONDITIONAL_BRANCH && r_cond.trap_behavior == |ist|::TRAP_MAY_ARCHITECTURAL_FAULT);
+
+    let r_jump: |ist|::EffectsResolution = |ist|::resolve_instruction_effects(false, 0u64, |ist|::BRANCH_JUMP, |ist|::TRAP_NEVER);
+    assert_true(r_jump.status == |ist|::STATUS_OK && r_jump.source_kind == |ist|::SOURCE_JUMP_BRANCH);
+
+    let r_miss: |ist|::EffectsResolution = |ist|::resolve_instruction_effects(false, 0u64, |ist|::BRANCH_NONE, 0u64);
+    assert_true(r_miss.status == |ist|::ERR_MISSING_EFFECTS);
+
+    let r_comp: |ist|::EffectsResolution = |ist|::resolve_instruction_effects(true, |ist|::TRAP_NEVER, |ist|::BRANCH_JUMP, |ist|::TRAP_NEVER);
+    assert_true(r_comp.status == |ist|::ERR_COMPETING_EFFECTS);
+
+    // Fault surface & closure checks.
+    let machines: [u64; 3] = [10u64, 25u64, 40u64];
+    assert_true(|ist|::check_unique_strictly_sorted(@machines[..]));
+    let dup_machines: [u64; 2] = [10u64, 10u64];
+    assert_true(!|ist|::check_unique_strictly_sorted(@dup_machines[..]));
+
+    // Direct call to closed callee with architectural fault passes.
+    assert_true(|ist|::check_installed_fault_surface(@machines[..], |ist|::OP_CALL, true, 25u64, |ist|::TRAP_MAY_ARCHITECTURAL_FAULT, false) == |ist|::STATUS_OK);
+    // Dynamic call rejects.
+    assert_true(|ist|::check_installed_fault_surface(@machines[..], |ist|::OP_CALL, false, 0u64, |ist|::TRAP_NEVER, false) == |ist|::ERR_DYNAMIC_CALL);
+    // Out-of-closure callee rejects.
+    assert_true(|ist|::check_installed_fault_surface(@machines[..], |ist|::OP_CALL, true, 99u64, |ist|::TRAP_NEVER, false) == |ist|::ERR_CALLEE_OUTSIDE_CLOSURE);
+    // Undischarged architectural fault on OP_OTHER without relative branch rejects.
+    assert_true(|ist|::check_installed_fault_surface(@machines[..], |ist|::OP_OTHER, false, 0u64, |ist|::TRAP_MAY_ARCHITECTURAL_FAULT, false) == |ist|::ERR_UNDISCHARGED_FAULT);
+    // Discharged by relative branch passes.
+    assert_true(|ist|::check_installed_fault_surface(@machines[..], |ist|::OP_OTHER, false, 0u64, |ist|::TRAP_MAY_ARCHITECTURAL_FAULT, true) == |ist|::STATUS_OK);
+    // Retained explicit trap rejects even on memory/stack op.
+    assert_true(|ist|::check_installed_fault_surface(@machines[..], |ist|::OP_MEMORY_OR_STACK, false, 0u64, |ist|::TRAP_HOSTED_OR_EXPLICIT, false) == |ist|::ERR_RETAINED_TRAP);
+}
+
+public machine test_root_reserve_and_provision()
+    satisfies InstalledStackTests::run
+    crashes? Trap
+{
+    let rows: [|ist|::ArrivalReserveRow; 3] = [
+        |ist|::ArrivalReserveRow {
+            is_root_source_body: false,
+            has_arrival: false,
+            arrival_semantic_entry: 0u64,
+            arrival_adapter: 0u64,
+            psi_id: 0u64,
+            target_id: 0u64,
+            root_reserve_bytes: 9999u64
+        },
+        |ist|::ArrivalReserveRow {
+            is_root_source_body: true,
+            has_arrival: true,
+            arrival_semantic_entry: 1u64,
+            arrival_adapter: 2u64,
+            psi_id: 100u64,
+            target_id: 7u64,
+            root_reserve_bytes: 256u64
+        },
+        |ist|::ArrivalReserveRow {
+            is_root_source_body: true,
+            has_arrival: true,
+            arrival_semantic_entry: 1u64,
+            arrival_adapter: 2u64,
+            psi_id: 100u64,
+            target_id: 7u64,
+            root_reserve_bytes: 512u64
+        }
+    ];
+    let ok_res: |ist|::ReserveResult = |ist|::compute_root_reserve(2u64, 1u64, 2u64, 100u64, 7u64, @rows[..]);
+    assert_true(ok_res.status == |ist|::STATUS_OK && ok_res.reserve_bytes == 512u64);
+
+    // Adapter mismatch on artifact rejects.
+    let bad_adapter: |ist|::ReserveResult = |ist|::compute_root_reserve(99u64, 1u64, 2u64, 100u64, 7u64, @rows[..]);
+    assert_true(bad_adapter.status == |ist|::ERR_ADAPTER_MISMATCH);
+
+    // Arrival on non-root private body rejects.
+    let bad_rows: [|ist|::ArrivalReserveRow; 1] = [|ist|::ArrivalReserveRow { is_root_source_body: false, has_arrival: true, arrival_semantic_entry: 1u64, arrival_adapter: 2u64, psi_id: 100u64, target_id: 7u64, root_reserve_bytes: 64u64 }];
+    let bad_arr: |ist|::ReserveResult = |ist|::compute_root_reserve(2u64, 1u64, 2u64, 100u64, 7u64, @bad_rows[..]);
+    assert_true(bad_arr.status == |ist|::ERR_ARRIVAL_MISMATCH);
+
+    assert_true(|ist|::check_root_provision(true, true) == |ist|::STATUS_OK);
+    assert_true(|ist|::check_root_provision(false, false) == |ist|::STATUS_OK);
+    assert_true(|ist|::check_root_provision(true, false) == |ist|::ERR_MISSING_PHYSICAL_PROVISION);
+}

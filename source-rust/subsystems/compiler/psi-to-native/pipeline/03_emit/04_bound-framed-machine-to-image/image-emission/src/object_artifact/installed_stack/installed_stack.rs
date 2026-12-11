@@ -82,16 +82,21 @@ pub(crate) fn validate_installed_stack_requirements(
         )
     };
     let mut objects: Vec<_> = private_objects.iter().collect();
-    objects.sort_unstable_by_key(|row| key(row.identity));
+    if !objects.is_sorted_by_key(|row| key(row.identity)) {
+        objects.sort_unstable_by_key(|row| key(row.identity));
+    }
     if objects
         .windows(2)
         .any(|pair| key(pair[0].identity) == key(pair[1].identity))
     {
         return Err(Error::Mismatch("final private identity is duplicated"));
     }
+    let mut actual_requirements = Vec::new();
+    let mut entries = Vec::new();
     for body in std::iter::once(root).chain(private_objects.iter().map(|row| row.body.as_ref())) {
         let authority = body.emission_input.installation_authority();
-        let mut actual_requirements = Vec::new();
+        actual_requirements.clear();
+        actual_requirements.reserve(authority.installed_stack_requirements().len());
         for expected in authority.installed_stack_requirements() {
             let identity = function_identity::MachineFunctionIdentity::callback_thunk(
                 expected.psi,
@@ -124,14 +129,16 @@ pub(crate) fn validate_installed_stack_requirements(
             if first == last {
                 continue;
             }
-            let entries: Vec<_> = authority
-                .installed_interrupts()
-                .entries()
-                .iter()
-                .filter(|entry| {
-                    entry.machine == scope.machine() && entry.operation == scope.operation()
-                })
-                .collect();
+            entries.clear();
+            entries.extend(
+                authority
+                    .installed_interrupts()
+                    .entries()
+                    .iter()
+                    .filter(|entry| {
+                        entry.machine == scope.machine() && entry.operation == scope.operation()
+                    }),
+            );
             let proposed_root = authority.installed_stack_requirements()[first]
                 .arrival
                 .as_ref()

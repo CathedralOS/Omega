@@ -1,0 +1,8 @@
+use installed_stack_test.omg as istest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "image_emission_installed_stack" };
+    _ = builder.tests.group::<|istest|::InstalledStackTests::run>();
+}
