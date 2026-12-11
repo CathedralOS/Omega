@@ -9,13 +9,13 @@ pub fn decode_with_budget<T: Record>(
     bytes: &[u8],
     limits: &mut RecordLimits,
 ) -> Result<T, RecordError> {
-    let mut input = RecordReader::<()>::new(bytes, *limits)?;
-    let value = T::read(&mut input)?;
-    let allocation = input.remaining_allocation;
-    let elements = input.remaining_elements;
-    input.finish()?;
-    limits.allocation = allocation;
-    limits.elements = elements;
+    let mut reader = RecordReader::<()>::new(bytes, *limits)?;
+    let value = T::read(&mut reader)?;
+    let remaining_allocation = reader.remaining_allocation;
+    let remaining_elements = reader.remaining_elements;
+    reader.finish()?;
+    limits.allocation = remaining_allocation;
+    limits.elements = remaining_elements;
     Ok(value)
 }
 pub fn decode_beside<T: Record, External: Send + Sync + 'static>(
@@ -23,10 +23,10 @@ pub fn decode_beside<T: Record, External: Send + Sync + 'static>(
     external: std::sync::Arc<External>,
     limits: RecordLimits,
 ) -> Result<T, RecordError> {
-    let mut input = RecordReader::<()>::new(bytes, limits)?;
-    input.shared_values.push(Some(Box::new(external)));
-    let value = T::read(&mut input)?;
-    input.finish()?;
+    let mut reader = RecordReader::<()>::new(bytes, limits)?;
+    reader.shared_values.push(Some(Box::new(external)));
+    let value = T::read(&mut reader)?;
+    reader.finish()?;
     Ok(value)
 }
 
@@ -75,17 +75,17 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
         })
     }
 
-    pub fn take(&mut self, length: usize) -> Result<&'bytes [u8], RecordError> {
-        let end = self
+    pub fn take(&mut self, byte_count: usize) -> Result<&'record_slice [u8], RecordError> {
+        let slice_end = self
             .position
-            .checked_add(length)
+            .checked_add(byte_count)
             .ok_or_else(|| self.error("byte length overflow"))?;
-        let bytes = self
+        let record_slice = self
             .bytes
-            .get(self.position..end)
+            .get(self.position..slice_end)
             .ok_or_else(|| self.error("truncated value"))?;
-        self.position = end;
-        Ok(bytes)
+        self.position = slice_end;
+        Ok(record_slice)
     }
 
     pub fn allocate(&mut self, bytes: usize) -> Result<(), RecordError> {
