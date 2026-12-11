@@ -1,0 +1,299 @@
+// Stage 05 mathematical and executable quotient validation, custody-free carrier checks,
+// and congruence schema verification.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/typing/quotients.rs.
+
+public const STATUS_OK: u64 = 0u64;
+public const STATUS_VIOLATION: u64 = 1u64;
+public const STATUS_FOREIGN_IDENTITY: u64 = 2u64;
+
+public const SHAPE_SCALAR: u64 = 0u64;
+public const SHAPE_RECORD: u64 = 1u64;
+public const SHAPE_SUM: u64 = 2u64;
+public const SHAPE_FIXED_ARRAY: u64 = 3u64;
+public const SHAPE_UNSUPPORTED_STORAGE: u64 = 4u64;
+public const SHAPE_RIGID: u64 = 5u64;
+
+public const OP_DEFINE: u64 = 0u64;
+public const OP_LIFT: u64 = 1u64;
+
+public const ENSURES_RELATION: u64 = 0u64;
+public const ENSURES_BINARY_EQUAL: u64 = 1u64;
+public const ENSURES_CORE_IDENTITY: u64 = 2u64;
+public const ENSURES_OTHER: u64 = 3u64;
+
+public const NOT_FOUND: u64 = 18446744073709551615u64;
+
+public data QuotientEntry [copy] {
+    record_id: u64;
+    carrier_id: u64;
+    relation_symbol: u64;
+}
+
+public data CarrierShapeNode [copy] {
+    kind: u64;
+    has_domains: bool;
+    has_borrows: bool;
+    is_unrestricted: bool;
+    has_cleanup: bool;
+    child_start: u64;
+    child_len: u64;
+}
+
+public data EquivalenceInput [copy] {
+    has_selection: bool;
+    selection_relation: u64;
+    quotient_relation: u64;
+    conformance_exists: bool;
+    conformance_trait_matches: bool;
+    is_mere_equivalence: bool;
+    type_params_empty: bool;
+    conformance_arg_count: u64;
+    arg_carrier_matches: bool;
+    arg_relation_symbol: u64;
+}
+
+public data MachinePurityMeta [copy] {
+    has_crashes: bool;
+    has_reaches: bool;
+    has_invokes: bool;
+    suspends: bool;
+    blocks: bool;
+    has_result: bool;
+    has_erased: bool;
+    has_borrowed: bool;
+}
+
+public data CongruenceCheckInput [copy] {
+    op_kind: u64;
+    theorem_evidence_count: u64;
+    rep_purity: MachinePurityMeta;
+    cong_purity: MachinePurityMeta;
+    transport_purity: MachinePurityMeta;
+    rep_param_count: u64;
+    rep_requires_count: u64;
+    call_arg_count: u64;
+    cong_param_count: u64;
+    cong_requires_count: u64;
+    cong_ensures_count: u64;
+    ensures_kind: u64;
+    has_result_quotient: bool;
+    ensures_relation_matches: bool;
+    left_side_matches: bool;
+    right_side_matches: bool;
+}
+
+public data QuotientCallPlan [copy] {
+    status: u64;
+    quotient_arg_count: u64;
+    expected_cong_params: u64;
+    max_cong_requires: u64;
+    wraps_result_record: bool;
+}
+
+machine find_quotient_loop(
+    table: @[QuotientEntry],
+    record_id: u64,
+    pos: u64
+) -> u64
+    requires pos <= table.length
+    terminates by table.length - pos
+{
+    match pos >= table.length {
+        true -> NOT_FOUND,
+        false ->
+            match table[pos].record_id == record_id {
+                true -> pos,
+                false -> find_quotient_loop(table, record_id, pos + 1u64)
+            }
+    }
+}
+
+// O(1) empty-table fast path before searching registered executable quotients.
+public machine lookup_executable_quotient(
+    table: @[QuotientEntry],
+    is_record: bool,
+    has_domains: bool,
+    has_borrows: bool,
+    record_id: u64
+) -> u64 {
+    match table.length == 0u64 || !is_record || has_domains || has_borrows {
+        true -> NOT_FOUND,
+        false -> find_quotient_loop(table, record_id, 0u64)
+    }
+}
+
+machine all_children_ok_loop(
+    ok_flags: @[bool],
+    start: u64,
+    len: u64,
+    pos: u64
+) -> bool
+    requires pos <= len
+    requires start <= ok_flags.length
+    requires len <= ok_flags.length - start
+    terminates by len - pos
+{
+    match pos >= len {
+        true -> true,
+        false ->
+            match ok_flags[start + pos] {
+                false -> false,
+                true -> all_children_ok_loop(ok_flags, start, len, pos + 1u64)
+            }
+    }
+}
+
+// Single-pass bottom-up custody-free copyability check over a topologically ordered
+// storage-shape arena (children precede parents, root at `nodes.length - 1`).
+machine check_carrier_arena_loop(
+    nodes: @[CarrierShapeNode],
+    pos: u64,
+    out_ok: @mutable [bool]
+) -> u64
+    requires pos <= nodes.length
+    requires nodes.length <= out_ok.length
+    terminates by nodes.length - pos
+{
+    match pos >= nodes.length {
+        true ->
+            match nodes.length > 0u64 {
+                true ->
+                    match out_ok[nodes.length - 1u64] {
+                        true -> STATUS_OK,
+                        false -> STATUS_VIOLATION
+                    },
+                false -> STATUS_FOREIGN_IDENTITY
+            },
+        false -> {
+            let n: CarrierShapeNode = nodes[pos];
+            let node_ok: bool = match n.kind == SHAPE_SCALAR {
+                true -> !n.has_domains,
+                false ->
+                    match n.kind == SHAPE_RECORD || n.kind == SHAPE_SUM || n.kind == SHAPE_FIXED_ARRAY {
+                        true ->
+                            match !n.has_domains && !n.has_borrows && n.is_unrestricted && !n.has_cleanup {
+                                false -> false,
+                                true ->
+                                    match n.child_start <= pos && n.child_len <= pos - n.child_start && n.child_start <= out_ok.length && n.child_len <= out_ok.length - n.child_start {
+                                        true -> all_children_ok_loop(out_ok, n.child_start, n.child_len, 0u64),
+                                        false -> false
+                                    }
+                            },
+                        false -> false
+                    }
+            };
+            out_ok[pos] = node_ok;
+            check_carrier_arena_loop(nodes, pos + 1u64, out_ok)
+        }
+    }
+}
+
+public machine check_custody_free_copy_carrier_arena(
+    nodes: @[CarrierShapeNode],
+    out_ok: @mutable [bool]
+) -> u64 {
+    match nodes.length == 0u64 || nodes.length > out_ok.length {
+        true -> STATUS_FOREIGN_IDENTITY,
+        false -> check_carrier_arena_loop(nodes, 0u64, out_ok)
+    }
+}
+
+public machine check_quotient_equivalence(
+    input: EquivalenceInput
+) -> u64 {
+    match !input.has_selection || input.selection_relation != input.quotient_relation || !input.conformance_exists || !input.conformance_trait_matches
+            || !input.is_mere_equivalence || !input.type_params_empty || input.conformance_arg_count != 2u64 || !input.arg_carrier_matches || input.arg_relation_symbol != input.quotient_relation {
+        true -> STATUS_VIOLATION,
+        false -> STATUS_OK
+    }
+}
+
+public machine is_pure_terminating(
+    sig: MachinePurityMeta
+) -> bool {
+    !sig.has_crashes && !sig.has_reaches && !sig.has_invokes && !sig.suspends && !sig.blocks
+}
+
+machine count_true_loop(
+    flags: @[bool],
+    pos: u64,
+    acc: u64
+) -> u64
+    requires pos <= flags.length
+    requires acc <= pos
+    ensures result <= flags.length
+    terminates by flags.length - pos
+{
+    match pos >= flags.length {
+        true -> acc,
+        false -> {
+            let next_acc: u64 = match flags[pos] {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_true_loop(flags, pos + 1u64, next_acc)
+        }
+    }
+}
+
+// Mirrors `Program::quotient_operation_call` + `validate_executable_congruence` + `congruence_sides`,
+// using a compact `arg_is_quotient: @[bool]` slice rather than cloning per-argument quotient records.
+public machine plan_executable_quotient_call(
+    input: CongruenceCheckInput,
+    arg_is_quotient: @[bool]
+) -> QuotientCallPlan {
+    let evidence_ok: bool = input.theorem_evidence_count == 1u64 || (input.theorem_evidence_count == 2u64 && input.op_kind == OP_LIFT);
+    let rep_ok: bool = is_pure_terminating(input.rep_purity) && !input.rep_purity.has_erased && !input.rep_purity.has_borrowed;
+    let cong_ok: bool = !input.cong_purity.has_result && is_pure_terminating(input.cong_purity);
+    let transport_ok: bool = input.theorem_evidence_count < 2u64 || (!input.transport_purity.has_result && is_pure_terminating(input.transport_purity));
+    match !evidence_ok || !rep_ok || !cong_ok || !transport_ok || input.call_arg_count != input.rep_param_count || arg_is_quotient.length != input.rep_param_count {
+        true ->
+            QuotientCallPlan {
+                status: STATUS_VIOLATION,
+                quotient_arg_count: 0u64,
+                expected_cong_params: 0u64,
+                max_cong_requires: 0u64,
+                wraps_result_record: false
+            },
+        false -> {
+            let q_count: u64 = count_true_loop(arg_is_quotient, 0u64, 0u64);
+            match input.rep_param_count <= 18446744073709551615u64 - q_count && input.rep_requires_count <= 4611686018427387903u64 && q_count <= 18446744073709551615u64 - (2u64 * input.rep_requires_count) {
+                false ->
+                    QuotientCallPlan {
+                        status: STATUS_FOREIGN_IDENTITY,
+                        quotient_arg_count: q_count,
+                        expected_cong_params: 0u64,
+                        max_cong_requires: 0u64,
+                        wraps_result_record: false
+                    },
+                true -> {
+                    let expected_params: u64 = input.rep_param_count + q_count;
+                    let max_reqs: u64 = q_count + (2u64 * input.rep_requires_count);
+                    let ensures_shape_ok: bool = match input.has_result_quotient {
+                        true -> input.ensures_kind == ENSURES_RELATION && input.ensures_relation_matches,
+                        false -> input.ensures_kind == ENSURES_BINARY_EQUAL || input.ensures_kind == ENSURES_CORE_IDENTITY
+                    };
+                    match input.cong_param_count == expected_params && input.cong_requires_count <= max_reqs && input.cong_ensures_count == 1u64
+                            && ensures_shape_ok && input.left_side_matches && input.right_side_matches {
+                        false ->
+                            QuotientCallPlan {
+                                status: STATUS_VIOLATION,
+                                quotient_arg_count: q_count,
+                                expected_cong_params: expected_params,
+                                max_cong_requires: max_reqs,
+                                wraps_result_record: false
+                            },
+                        true ->
+                            QuotientCallPlan {
+                                status: STATUS_OK,
+                                quotient_arg_count: q_count,
+                                expected_cong_params: expected_params,
+                                max_cong_requires: max_reqs,
+                                wraps_result_record: input.has_result_quotient
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
