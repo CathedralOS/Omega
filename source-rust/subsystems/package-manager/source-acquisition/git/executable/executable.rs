@@ -179,7 +179,7 @@ impl GitExecutor {
     }
 
     pub(crate) fn begin_launch(&self) -> Result<GitCommandDeadline, SourceResolveError> {
-        self.verify_budget()?;
+        let remaining = self.remaining_time()?;
         let launches = self.launches.get();
         if launches >= self.maximum_launches {
             return Err(SourceResolveError::GitResolutionCommandLimit {
@@ -187,10 +187,7 @@ impl GitExecutor {
             });
         }
         self.launches.set(launches + 1);
-        Ok(GitCommandDeadline::new(
-            self.remaining_time()?,
-            self.timeout,
-        ))
+        Ok(GitCommandDeadline::new(remaining, self.timeout))
     }
 
     pub(crate) fn verify_budget(&self) -> Result<(), SourceResolveError> {

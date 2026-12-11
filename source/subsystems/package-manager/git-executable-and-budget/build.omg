@@ -1,0 +1,8 @@
+use git_executable_and_budget_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "package_manager_git_executable_and_budget" };
+    _ = builder.tests.group::<|tests|::GitExecutableAndBudgetTests::run>();
+}

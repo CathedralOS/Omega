@@ -1,0 +1,133 @@
+use git_executable_and_budget.omg as geb;
+
+public trait GitExecutableAndBudgetTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_git_command_deadline_and_error_projection()
+    satisfies GitExecutableAndBudgetTests::run
+    crashes? Trap
+    terminates?
+{
+    // Remaining > GIT_COMMAND_TIMEOUT_MS (120s): capped to 120s, does NOT project to resolution timeout
+    let plenty: |geb|::GitCommandDeadline = |geb|::git_command_deadline_new(300000u64, 600000u64);
+    assert_true(plenty.timeout_ms == |geb|::GIT_COMMAND_TIMEOUT_MS);
+    assert_true(!plenty.has_resolution_timeout);
+    let p_err: |geb|::ProjectedError = |geb|::project_deadline_error(plenty, |geb|::ERR_GIT_TIMED_OUT, 120000u64);
+    assert_true(p_err.err == |geb|::ERR_GIT_TIMED_OUT);
+
+    // Remaining <= 120s: capped to remaining, projects GitTimedOut -> GitResolutionTimedOut
+    let tight: |geb|::GitCommandDeadline = |geb|::git_command_deadline_new(45000u64, 600000u64);
+    assert_true(tight.timeout_ms == 45000u64);
+    assert_true(tight.has_resolution_timeout);
+    let t_err: |geb|::ProjectedError = |geb|::project_deadline_error(tight, |geb|::ERR_GIT_TIMED_OUT, 45000u64);
+    assert_true(t_err.err == |geb|::ERR_GIT_RESOLUTION_TIMED_OUT);
+    assert_true(t_err.timeout_ms == 600000u64);
+
+    // Non-timeout error passes through unchanged
+    let other: |geb|::ProjectedError = |geb|::project_deadline_error(tight, |geb|::ERR_GIT_OTHER, 0u64);
+    assert_true(other.err == |geb|::ERR_GIT_OTHER);
+}
+
+public machine test_git_executor_begin_launch_single_clock_and_output_ceiling()
+    satisfies GitExecutableAndBudgetTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable budget: |geb|::GitExecutorBudget = |geb|::GitExecutorBudget {
+        timeout_ms: 100000u64,
+        launches: 0u64,
+        maximum_launches: 2u64
+    };
+
+    let l1: |geb|::LaunchOutcome = |geb|::begin_launch(@mutable budget, 10000u64);
+    assert_true(l1.err == |geb|::ERR_OK);
+    assert_true(l1.clock_reads == 1u64);
+    assert_true(l1.deadline.timeout_ms == 90000u64);
+    assert_true(budget.launches == 1u64);
+
+    let l2: |geb|::LaunchOutcome = |geb|::begin_launch(@mutable budget, 20000u64);
+    assert_true(l2.err == |geb|::ERR_OK);
+    assert_true(budget.launches == 2u64);
+
+    // Launch limit reached while wall-clock still open -> ERR_GIT_COMMAND_LIMIT
+    let l3: |geb|::LaunchOutcome = |geb|::begin_launch(@mutable budget, 30000u64);
+    assert_true(l3.err == |geb|::ERR_GIT_COMMAND_LIMIT);
+    assert_true(l3.clock_reads == 1u64);
+
+    // Wall-clock expiry outranks launch limit
+    let expired: |geb|::LaunchOutcome = |geb|::begin_launch(@mutable budget, 100000u64);
+    assert_true(expired.err == |geb|::ERR_GIT_RESOLUTION_TIMED_OUT);
+    assert_true(expired.clock_reads == 1u64);
+
+    // Captured output ceiling: 256 MiB + 64 MiB = 320 MiB; clamped at 576 MiB
+    assert_true(|geb|::git_resolution_captured_output_ceiling(268435456u64) == 335544320u64);
+    assert_true(|geb|::git_resolution_captured_output_ceiling(536870912u64) == |geb|::GIT_CAPTURED_OUTPUT_ABSOLUTE_LIMIT);
+}
+
+public machine test_primary_git_launchability_and_windows_git_exe()
+    satisfies GitExecutableAndBudgetTests::run
+    crashes? Trap
+    terminates?
+{
+    // "GiT.ExE" (7 bytes) accepted on Windows; "git.cmd" rejected
+    mutable name: [u8; 16] = [
+        71u8,
+        105u8,
+        84u8,
+        46u8,
+        69u8,
+        120u8,
+        69u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let win_ok: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection(true, false, false, true, true, true, 0u64, @name, 7u64);
+    assert_true(win_ok.err == |geb|::EXEC_OK);
+    assert_true(win_ok.stat_calls == 1u64);
+    assert_true(win_ok.deduped_canonical_root);
+
+    name[4u64] = 99u8;
+    name[5u64] = 109u8;
+    name[6u64] = 100u8;
+    let win_cmd: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection(true, false, false, true, true, true, 0u64, @name, 7u64);
+    assert_true(win_cmd.err == |geb|::EXEC_NOT_DIRECT_WINDOWS_EXE);
+    assert_true(win_cmd.stat_calls == 1u64);
+
+    // Unix mode 0o755 (493) accepted with 1 stat call; 0o644 (420) rejected
+    let unix_ok: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection(true, false, false, true, true, false, 493u64, @name, 3u64);
+    assert_true(unix_ok.err == |geb|::EXEC_OK);
+    assert_true(unix_ok.stat_calls == 1u64);
+
+    let unix_noexec: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection(true, false, false, true, true, false, 420u64, @name, 3u64);
+    assert_true(unix_noexec.err == |geb|::EXEC_NOT_EXECUTABLE);
+
+    // Excluded root rejected with 0 stat calls
+    let excluded: |geb|::ExplicitSelectionOutcome = |geb|::verify_explicit_git_selection(true, false, true, true, true, false, 493u64, @name, 3u64);
+    assert_true(excluded.err == |geb|::EXEC_INSIDE_EXCLUDED_ROOT);
+    assert_true(excluded.stat_calls == 0u64);
+}

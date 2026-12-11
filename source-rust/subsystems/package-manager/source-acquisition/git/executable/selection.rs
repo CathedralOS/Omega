@@ -52,6 +52,9 @@ impl PrimaryGitSelection {
         &self,
         package_controlled_roots: &[PathBuf],
     ) -> Result<(), SourceResolveError> {
+        if package_controlled_roots.is_empty() {
+            return Ok(());
+        }
         let roots = ExcludedRoots::new(package_controlled_roots)?;
         if roots.contains(&self.path) {
             return Err(SourceResolveError::GitExecutableInvalid {
@@ -103,7 +106,7 @@ fn capture_primary_git_optional(
         if roots.contains(&canonical) || verify_git_executable_launchability(&canonical).is_err() {
             continue;
         }
-        return freeze_canonical_primary_git(canonical).map(Some);
+        return Ok(Some(PrimaryGitSelection { path: canonical }));
     }
     Ok(None)
 }
@@ -137,13 +140,6 @@ fn freeze_explicit_primary_git(
         });
     }
     verify_git_executable_launchability(&canonical)?;
-    freeze_canonical_primary_git(canonical)
-}
-
-fn freeze_canonical_primary_git(
-    canonical: PathBuf,
-) -> Result<PrimaryGitSelection, SourceResolveError> {
-    verify_git_executable_launchability(&canonical)?;
     Ok(PrimaryGitSelection { path: canonical })
 }
 
@@ -174,14 +170,16 @@ impl ExcludedRoots {
                             .to_owned(),
                     });
                 }
-                Ok(ExcludedRoot {
-                    path: path.clone(),
-                    canonical: crate::source_acquisition::git::execution::canonicalize_exclusion_root(path).map_err(
-                        |error| SourceResolveError::GitExecutableInvalid {
+                let canonical =
+                    crate::source_acquisition::git::execution::canonicalize_exclusion_root(path)
+                        .map_err(|error| SourceResolveError::GitExecutableInvalid {
                             path: path.clone(),
                             message: error.to_string(),
-                        },
-                    )?,
+                        })?
+                        .filter(|canonical| canonical != path);
+                Ok(ExcludedRoot {
+                    path: path.clone(),
+                    canonical,
                 })
             })
             .collect::<Result<_, _>>()?;
