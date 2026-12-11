@@ -1,23 +1,136 @@
 // Expected exit: 0
-machine choose(flag: bool, index: u64, value: i64) -> i64
-requires index < 8
+machine choose(
+    flag: bool,
+    index: u64,
+    x: i64,
+    y: i64
+) -> i64
+    requires index < 48
 {
     match flag {
         true -> {
-            let first: [i64; 8] = [11, 12, 13, value, 15, 16, 17, 18];
+            let first: [i64; 48] = [
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y
+            ];
             first[index]
         },
         false -> {
-            let second: [i64; 8] = [21, 22, 23, 24, 25, 26, value, 28];
+            let second: [i64; 48] = [
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x,
+                y,
+                x
+            ];
             second[index]
         }
     }
 }
 
-machine main() crashes? Trap {
-    let a: i64 = choose(true, 3, 14);
-    let b: i64 = choose(false, 6, 27);
-    transition a == 14 && b == 27 { true -> done(), _ -> bad() }
-    machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+machine main()
+    crashes? Trap
+{
+    let a: i64 = choose(true, 3, 27, 14);
+    let b: i64 = choose(false, 3, 27, 14);
+    transition a == 14 && b == 27 {
+        true -> done(),
+        _ -> bad()
+    }
+    machine done() {
+    }
+    machine bad()
+        crashes Trap
+    {
+        crash Trap;
+    }
 }

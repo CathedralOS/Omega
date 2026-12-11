@@ -1,5 +1,5 @@
 //! Backward byte-range liveness for directly accessed physical frame homes.
-use post_allocation_machine::{PhysicalAddressOperation as Op, PostAllocationMachineFunction};
+use post_allocation_machine::PostAllocationMachineFunction;
 use selected_instructions::{
     FrameStorageSlotId::Local, LocalStorageSlotId, SelectedLocalStorageSlot,
 };
@@ -40,6 +40,8 @@ impl Lifetime {
         if self.pinned || self.accesses.is_empty() {
             return;
         }
+        self.accesses
+            .sort_by_key(|access| (access.block, access.point));
         // Split at access boundaries. All bytes in one segment have the same
         // transfer function, including partially overlapping loads and stores.
         let mut boundaries: Vec<_> = self
@@ -131,74 +133,7 @@ impl Lifetime {
     }
 }
 
-/// Follow a freshly materialized address only while it stays in its original
-/// physical view. Copies, stores of the pointer, calls, and outgoing edges
-/// require alias facts beyond this proof. A full explicit write ends the loan.
-fn confined_address_end(
-    body: &post_allocation_machine::PostAllocationMachineBlock,
-    start: usize,
-) -> Option<usize> {
-    use register_model::RegisterWriteSemantics;
-    let [pointer] = body.instructions[start].operands.as_ref() else {
-        return None;
-    };
-    let units = pointer.storage_units.as_slice();
-    if units.is_empty() || pointer.write_units.as_slice() != units {
-        return None;
-    }
-    for (point, instruction) in body.instructions.iter().enumerate().skip(start + 1) {
-        if units
-            .iter()
-            .any(|u| instruction.implicit_unit_uses.contains(u))
-        {
-            return None;
-        }
-        if units.iter().any(|u| instruction.unit_uses.contains(u)) {
-            let base = match instruction.address() {
-                Some(
-                    Op::Load8 { base_operand, .. }
-                    | Op::Load16 { base_operand, .. }
-                    | Op::Load32 { base_operand, .. }
-                    | Op::Load64 { base_operand, .. }
-                    | Op::LoadIndexed { base_operand, .. }
-                    | Op::Load8Indexed { base_operand, .. }
-                    | Op::LoadScaledIndex { base_operand, .. },
-                ) => base_operand,
-                _ => return None,
-            };
-            let operand = instruction.operand_footprint(base)?;
-            if operand.view != pointer.view
-                || operand.virtual_register != pointer.virtual_register
-                || instruction.operands.iter().any(|other| {
-                    other.operand != base && units.iter().any(|u| other.read_units.contains(u))
-                })
-            {
-                return None;
-            }
-        }
-        if instruction.operands.iter().any(|op| {
-            op.view == pointer.view
-                && op.write_units.as_slice() == units
-                && matches!(
-                    op.write_semantics,
-                    Some(
-                        RegisterWriteSemantics::ExactView
-                            | RegisterWriteSemantics::ZeroExtendsParent
-                    )
-                )
-        }) {
-            return Some(point);
-        }
-        if units
-            .iter()
-            .any(|u| instruction.unit_defs.contains(u) || instruction.unit_clobbers.contains(u))
-        {
-            return None;
-        }
-    }
-    None
-}
-
+mod address_uses;
 /// Return an earlier compatible backing row per overlay. Empty means all
 /// homes are private. Structural and ABI homes can be accessed by plans
 /// assembled after allocation, independently of symbolic frame operations.
@@ -301,19 +236,23 @@ pub fn local_storage_overlays(
                         Kind::Address => {
                             if direct_structurals
                                 && let Ok(key) = order.binary_search_by_key(&slot, |row| row.0)
-                                && let Some(last) = confined_address_end(body, point)
+                                && let Some(reads) =
+                                    address_uses::confined_reads(function, selected, block, point)
                             {
                                 let i = order[key].1;
+                                let last = reads.last().copied().unwrap_or(point);
                                 spans[i]
                                     .occupied
                                     .push((offsets[block] + point, offsets[block] + last));
-                                spans[i].accesses.push(Access {
-                                    block,
-                                    point,
-                                    start: 0,
-                                    end: slots[i].byte_size,
-                                    write: false,
-                                });
+                                for read in reads {
+                                    spans[i].accesses.push(Access {
+                                        block,
+                                        point: read,
+                                        start: 0,
+                                        end: slots[i].byte_size,
+                                        write: false,
+                                    });
+                                }
                                 continue;
                             }
                             (slot, 0, 0, false)
