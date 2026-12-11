@@ -116,6 +116,7 @@ impl<'a> AuthorityGraph<'a> {
     ) -> Result<ReachableAuthorityEdges, String> {
         let mut pending = vec![entry];
         let mut visited = IdSet::default();
+        let mut seen_boundaries = IdSet::default();
         let mut boundaries = Vec::new();
         let mut checked_operations = Vec::new();
         while let Some(root) = pending.pop() {
@@ -124,10 +125,10 @@ impl<'a> AuthorityGraph<'a> {
             // registrar site is visited below.
             let (reached, _) = self.calls.from_root_with_callback_invocations(root)?;
             for boundary in reached.boundaries {
-                let Err(position) = boundaries.binary_search(&boundary) else {
+                if !seen_boundaries.insert(boundary) {
                     continue;
-                };
-                boundaries.insert(position, boundary);
+                }
+                boundaries.push(boundary);
                 let module = self.input.module();
                 let declaration = module
                     .boundary_machine(boundary)
@@ -443,9 +444,25 @@ impl<'a> AuthorityGraph<'a> {
                 }
             }
         }
+        boundaries.sort_unstable();
+        checked_operations.sort_unstable_by_key(|(site, _)| *site);
+        let mut deduped = Vec::with_capacity(checked_operations.len());
+        let mut previous_site: Option<terminal_authority_receipts::CheckedRootSite> = None;
+        for (site, instruction) in checked_operations {
+            if previous_site == Some(site) {
+                if deduped.last() != Some(&instruction) {
+                    return Err(format!(
+                        "checked operation {site:?} claims distinct mechanisms or services"
+                    ));
+                }
+                continue;
+            }
+            previous_site = Some(site);
+            deduped.push(instruction);
+        }
         Ok(ReachableAuthorityEdges {
             boundaries,
-            checked_operations: checked_operations.into_iter().map(|(_, op)| op).collect(),
+            checked_operations: deduped,
         })
     }
 }
@@ -461,15 +478,6 @@ fn record_checked_operation(
         .origin
         .checked_root_site()
         .ok_or_else(|| "checked operation has no machine/operation custody".to_owned())?;
-    match operations.binary_search_by_key(&site, |(existing, _)| *existing) {
-        Ok(index) => {
-            if operations[index].1 != instruction {
-                return Err(format!(
-                    "checked operation {site:?} claims distinct mechanisms or services"
-                ));
-            }
-        }
-        Err(position) => operations.insert(position, (site, instruction)),
-    }
+    operations.push((site, instruction));
     Ok(())
 }
