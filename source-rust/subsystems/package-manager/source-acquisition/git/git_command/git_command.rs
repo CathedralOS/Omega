@@ -97,7 +97,7 @@ where
     S: AsRef<OsStr>,
 {
     let stdout = run_git_bytes_stdout(executor, working_directory, phase, arguments)?;
-    Ok(String::from_utf8_lossy(&stdout).into_owned())
+    Ok(into_utf8_lossy(stdout))
 }
 
 pub(crate) fn run_git_bytes_stdout<I, S>(
@@ -123,9 +123,14 @@ where
         Err(SourceResolveError::Git {
             operation: "command".to_owned(),
             status: output.status.code(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            stderr: into_utf8_lossy(output.stderr),
         })
     }
+}
+
+fn into_utf8_lossy(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
 }
 
 // Bounded child-process capture and `BoundedProcessRunError` to

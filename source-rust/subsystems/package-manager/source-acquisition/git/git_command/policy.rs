@@ -60,37 +60,20 @@ pub(crate) fn sealed_git_command(
         .env("GIT_TERMINAL_PROMPT", "0")
         .arg("--no-replace-objects")
         .args(windows_long_path_configuration())
-        .arg("-c")
-        .arg(format!("core.hooksPath={}", null_device()))
-        .args(["-c", "protocol.allow=never"])
-        .arg("-c")
-        .arg(format!("protocol.file.allow={}", {
-            #[cfg(any(test, feature = "test-fixtures"))]
-            {
-                executor
-                    .execution_transport
-                    .permits(GitExecutionTransport::File)
-            }
-            #[cfg(not(any(test, feature = "test-fixtures")))]
-            {
-                "never"
-            }
-        }))
-        .args(["-c", "protocol.http.allow=never"])
-        .arg("-c")
-        .arg(format!(
-            "protocol.https.allow={}",
-            executor
-                .execution_transport
-                .permits(GitExecutionTransport::Https)
-        ))
-        .arg("-c")
-        .arg(format!(
-            "protocol.ssh.allow={}",
-            executor
-                .execution_transport
-                .permits(GitExecutionTransport::Ssh)
-        ))
+        .args([
+            "-c",
+            core_hooks_path_config(),
+            "-c",
+            "protocol.allow=never",
+            "-c",
+            protocol_file_allow_config(executor.execution_transport),
+            "-c",
+            "protocol.http.allow=never",
+            "-c",
+            protocol_https_allow_config(executor.execution_transport),
+            "-c",
+            protocol_ssh_allow_config(executor.execution_transport),
+        ])
         .args([
             "-c",
             "protocol.git.allow=never",
@@ -132,12 +115,44 @@ fn windows_long_path_configuration() -> [&'static str; 0] {
     []
 }
 
+fn protocol_file_allow_config(transport: GitExecutionTransport) -> &'static str {
+    #[cfg(any(test, feature = "test-fixtures"))]
+    {
+        if transport.permits(GitExecutionTransport::File) {
+            "protocol.file.allow=always"
+        } else {
+            "protocol.file.allow=never"
+        }
+    }
+    #[cfg(not(any(test, feature = "test-fixtures")))]
+    {
+        let _ = transport;
+        "protocol.file.allow=never"
+    }
+}
+
+fn protocol_https_allow_config(transport: GitExecutionTransport) -> &'static str {
+    if transport.permits(GitExecutionTransport::Https) {
+        "protocol.https.allow=always"
+    } else {
+        "protocol.https.allow=never"
+    }
+}
+
+fn protocol_ssh_allow_config(transport: GitExecutionTransport) -> &'static str {
+    if transport.permits(GitExecutionTransport::Ssh) {
+        "protocol.ssh.allow=always"
+    } else {
+        "protocol.ssh.allow=never"
+    }
+}
+
 #[cfg(unix)]
-pub(crate) fn null_device() -> &'static str {
-    "/dev/null"
+fn core_hooks_path_config() -> &'static str {
+    "core.hooksPath=/dev/null"
 }
 
 #[cfg(windows)]
-pub(crate) fn null_device() -> &'static str {
-    "NUL"
+fn core_hooks_path_config() -> &'static str {
+    "core.hooksPath=NUL"
 }
