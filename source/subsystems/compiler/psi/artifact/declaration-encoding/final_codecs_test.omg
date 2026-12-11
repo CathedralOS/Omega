@@ -22,15 +22,13 @@ public trait FinalCodecsTests {
     machine run(
         bufs: @mutable FinalCodecsTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data FinalCodecsTestFn = machine(bufs: @mutable FinalCodecsTestBufs) crashes? Trap terminates?;
+public data FinalCodecsTestFn = machine(bufs: @mutable FinalCodecsTestBufs) crashes? Trap;
 
 public machine with_final_codecs_bufs<const Test: FinalCodecsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: FinalCodecsTestBufs;
     Test(@mutable bufs);
@@ -54,9 +52,7 @@ machine assert_check(
 machine slices_equal(
     a: @[u8],
     b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.length != b.length {
         true -> false,
         _ -> scan(a, b, 0u64)
@@ -68,7 +64,7 @@ machine slices_equal(
         i: u64
     ) -> bool
         requires a.length == b.length && i <= a.length
-        terminates?
+        terminates by a.length - i
     {
         transition i < a.length {
             true ->
@@ -86,7 +82,6 @@ public machine test_structural_fields_round_trip_and_refusals(
 )
     satisfies FinalCodecsTests::run
     crashes? Trap
-    terminates?
 {
     mutable wr: |w|::WireWriter = |w|::writer_new();
     assert_check(|sf|::encode_ieee_float_format(@mutable wr, @mutable bufs.wire_a[..], |sf|::IEEE_FORMAT_BINARY32) == |err|::CODEC_OK);
@@ -142,7 +137,6 @@ public machine test_quotient_catalog_round_trip_and_refusals(
 )
     satisfies FinalCodecsTests::run
     crashes? Trap
-    terminates?
 {
     |qt|::quotient_catalog_reset(@mutable bufs.cat_in);
     let t_decl: [u8; 4] = [100u8, 101u8, 99u8, 108u8];
@@ -251,7 +245,6 @@ public machine test_content_projection_postorder_round_trip_and_refusals(
 )
     satisfies FinalCodecsTests::run
     crashes? Trap
-    terminates?
 {
     // Build CountedQuantity: Add(Successor(SubjectField(["len"])), Natural("4"))
     // Postorder rows:

@@ -117,6 +117,7 @@ fn write_scalar_row(writer: &mut Writer, term: &ScalarTerm) -> Result<(), CodecE
             writer.u8(40);
             writer.id(*root);
             encode_scalar_type(writer, *scalar_type)?;
+            writer.reserve(4usize.saturating_add(path.len()));
             writer.len("scalar read path", path.len())?;
             for projection in path {
                 match projection {
@@ -163,8 +164,10 @@ fn write_scalar_row(writer: &mut Writer, term: &ScalarTerm) -> Result<(), CodecE
             writer.u8(45);
             encode_integer_type(writer, *scalar_type)?;
             writer.boolean(value.is_negative());
-            writer.len("integer magnitude", value.magnitude_words().len())?;
-            for &word in value.magnitude_words() {
+            let words = value.magnitude_words();
+            writer.reserve(4usize.saturating_add(words.len().saturating_mul(8)));
+            writer.len("integer magnitude", words.len())?;
+            for &word in words {
                 writer.u64(word);
             }
         }
@@ -519,37 +522,40 @@ fn read_scalar_row(
         40 => {
             let root = reader.id("PlaceId")?;
             let scalar_type = decode_scalar_type(reader)?;
-            // `None` marks a dynamic index whose operand handle follows the path.
-            let segments = decode_counted(reader, |reader| {
-                Ok(match reader.u8()? {
-                    1 => Some(ScalarReadProjection::Static(
-                        CanonicalStructuralPathSegment::Field(reader.id("StructuralFieldId")?),
+            let segment_count = crate::wire::bounded_count(reader, 1)?;
+            let mut path = Vec::new();
+            if segment_count > 0 {
+                path.try_reserve_exact(segment_count)
+                    .map_err(|_| CodecError::CollectionTooLong("scalar read path"))?;
+            }
+            let mut dynamic_slots = Vec::new();
+            for segment_index in 0..segment_count {
+                let projection = match reader.u8()? {
+                    1 => ScalarReadProjection::Static(CanonicalStructuralPathSegment::Field(
+                        reader.id("StructuralFieldId")?,
                     )),
-                    2 => Some(ScalarReadProjection::Static(
-                        CanonicalStructuralPathSegment::FixedIndex(reader.u64()?),
+                    2 => ScalarReadProjection::Static(CanonicalStructuralPathSegment::FixedIndex(
+                        reader.u64()?,
                     )),
-                    3 => Some(ScalarReadProjection::Static(
-                        CanonicalStructuralPathSegment::Case(reader.id("StructuralCaseId")?),
+                    3 => ScalarReadProjection::Static(CanonicalStructuralPathSegment::Case(
+                        reader.id("StructuralCaseId")?,
                     )),
-                    4 => None,
-                    5 => Some(ScalarReadProjection::Referent),
-                    6 => Some(ScalarReadProjection::Extent),
-                    7 => Some(ScalarReadProjection::Alignment),
+                    4 => {
+                        dynamic_slots.push(segment_index);
+                        ScalarReadProjection::Referent
+                    }
+                    5 => ScalarReadProjection::Referent,
+                    6 => ScalarReadProjection::Extent,
+                    7 => ScalarReadProjection::Alignment,
                     tag => return Err(CodecError::InvalidTag("ScalarReadProjection", tag)),
-                })
-            })?;
-            let index_count = segments.iter().filter(|segment| segment.is_none()).count();
-            let mut indices = children.take(reader, index_count)?.into_iter();
-            let mut path = Vec::with_capacity(segments.len());
-            for segment in segments {
-                path.push(match segment {
-                    Some(segment) => segment,
-                    None => ScalarReadProjection::Index(Box::new(
-                        indices
-                            .next()
-                            .ok_or(CodecError::NonCanonicalTermTable("scalar term"))?,
-                    )),
-                });
+                };
+                path.push(projection);
+            }
+            if !dynamic_slots.is_empty() {
+                let indices = children.take(reader, dynamic_slots.len())?;
+                for (slot_index, index_term) in dynamic_slots.into_iter().zip(indices) {
+                    path[slot_index] = ScalarReadProjection::Index(Box::new(index_term));
+                }
             }
             let term = ScalarTerm::StructuralRead {
                 root,
@@ -573,9 +579,16 @@ fn read_scalar_row(
                 ));
             }
             let count = crate::wire::bounded_count(reader, 8)?;
-            let words = (0..count)
-                .map(|_| reader.u64())
-                .collect::<Result<Vec<_>, _>>()?;
+            let mut words = Vec::new();
+            if count > 0 {
+                let raw_bytes = reader.take(count * 8)?;
+                words
+                    .try_reserve_exact(count)
+                    .map_err(|_| CodecError::CollectionTooLong("integer magnitude"))?;
+                for chunk in raw_bytes.as_chunks::<8>().0 {
+                    words.push(u64::from_le_bytes(*chunk));
+                }
+            }
             let value = bignum::BigInt::from_canonical_words(negative, words)
                 .map_err(CodecError::MalformedStructuralFoundation)?;
             let term = ScalarTerm::WideInteger {

@@ -99,9 +99,7 @@ public machine quotient_catalog_reset(
 public machine quotient_append_text(
     cat: @mutable QuotientCatalogWire,
     src: @[u8]
-) -> TextRange
-    terminates?
-{
+) -> TextRange {
     let start: u64 = cat.text_len;
     match start <= QUOT_MAX_TEXT_BYTES && src.length <= QUOT_MAX_TEXT_BYTES - start {
         true -> {
@@ -119,7 +117,7 @@ public machine quotient_append_text(
         i: u64
     )
         requires base <= dst.length && src.length <= dst.length - base && i <= src.length
-        terminates?
+        terminates by src.length - i
     {
         transition i < src.length {
             true -> {
@@ -137,9 +135,7 @@ machine write_text_range(
     buf: @mutable [u8],
     text: @[u8],
     range: TextRange
-) -> u8
-    terminates?
-{
+) -> u8 {
     match range.start <= text.length && range.len <= text.length - range.start {
         false -> |err|::CODEC_ERR_UNEXPECTED_END,
         true -> {
@@ -154,9 +150,7 @@ machine read_text_into(
     bytes: @[u8],
     cat: @mutable QuotientCatalogWire,
     out_range: @mutable TextRange
-) -> u8
-    terminates?
-{
+) -> u8 {
     let sp: |w|::ReadSpanResult = |w|::read_string_span(reader, bytes);
     match sp.status != |err|::CODEC_OK {
         true -> sp.status,
@@ -181,9 +175,7 @@ machine write_relation(
     buf: @mutable [u8],
     text: @[u8],
     rel: QuotientRelationWire
-) -> u8
-    terminates?
-{
+) -> u8 {
     let s1: u8 = write_text_range(writer, buf, text, rel.quotient_declaration);
     match s1 != |err|::CODEC_OK {
         true -> s1,
@@ -208,9 +200,7 @@ machine read_relation(
     bytes: @[u8],
     cat: @mutable QuotientCatalogWire,
     out: @mutable QuotientRelationWire
-) -> u8
-    terminates?
-{
+) -> u8 {
     mutable r0: TextRange = TextRange { start: 0u64, len: 0u64 };
     mutable r1: TextRange = TextRange { start: 0u64, len: 0u64 };
     mutable r2: TextRange = TextRange { start: 0u64, len: 0u64 };
@@ -251,9 +241,7 @@ machine write_positional(
     buf: @mutable [u8],
     text: @[u8],
     pos: QuotientPositionalWire
-) -> u8
-    terminates?
-{
+) -> u8 {
     match pos.tag {
         1u8 -> {
             let s0: u8 = |w|::write_u8(writer, buf, 1u8);
@@ -284,9 +272,7 @@ machine read_positional(
     bytes: @[u8],
     cat: @mutable QuotientCatalogWire,
     out: @mutable QuotientPositionalWire
-) -> u8
-    terminates?
-{
+) -> u8 {
     let tag_res: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
     match tag_res.status != |err|::CODEC_OK {
         true -> tag_res.status,
@@ -346,9 +332,7 @@ machine write_license(
     writer: @mutable |w|::WireWriter,
     buf: @mutable [u8],
     lic: QuotientLicenseWire
-) -> u8
-    terminates?
-{
+) -> u8 {
     match lic.tag {
         1u8 -> |w|::write_u8(writer, buf, 1u8),
         2u8 -> {
@@ -379,9 +363,7 @@ machine read_license(
     reader: @mutable |w|::WireReader,
     bytes: @[u8],
     out: @mutable QuotientLicenseWire
-) -> u8
-    terminates?
-{
+) -> u8 {
     let tag_res: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
     match tag_res.status != |err|::CODEC_OK {
         true -> tag_res.status,
@@ -432,9 +414,7 @@ public machine encode_quotient_catalog(
     writer: @mutable |w|::WireWriter,
     buf: @mutable [u8],
     cat: @QuotientCatalogWire
-) -> u8
-    terminates?
-{
+) -> u8 {
     match cat.rep_len > QUOT_MAX_REPS || cat.op_len > QUOT_MAX_OPS || cat.adapt_len > QUOT_MAX_ADAPTS || cat.pos_pool_len > QUOT_MAX_POS_POOL
             || cat.text_len > QUOT_MAX_TEXT_BYTES {
         true -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
@@ -478,7 +458,7 @@ public machine encode_quotient_catalog(
         i: u64
     ) -> u8
         requires cat.rep_len <= QUOT_MAX_REPS && cat.text_len <= QUOT_MAX_TEXT_BYTES && i <= cat.rep_len
-        terminates?
+        terminates by cat.rep_len - i
     {
         transition i < cat.rep_len {
             true -> {
@@ -524,7 +504,7 @@ public machine encode_quotient_catalog(
         i: u64
     ) -> u8
         requires cat.op_len <= QUOT_MAX_OPS && cat.pos_pool_len <= QUOT_MAX_POS_POOL && cat.text_len <= QUOT_MAX_TEXT_BYTES && i <= cat.op_len
-        terminates?
+        terminates by cat.op_len - i
     {
         transition i < cat.op_len {
             true -> {
@@ -587,7 +567,7 @@ public machine encode_quotient_catalog(
             && base <= cat.pos_pool_len
             && len <= cat.pos_pool_len - base
             && j <= len
-        terminates?
+        terminates by len - j
     {
         transition j < len {
             true -> {
@@ -608,7 +588,7 @@ public machine encode_quotient_catalog(
         i: u64
     ) -> u8
         requires cat.adapt_len <= QUOT_MAX_ADAPTS && i <= cat.adapt_len
-        terminates?
+        terminates by cat.adapt_len - i
     {
         transition i < cat.adapt_len {
             true -> {
@@ -669,9 +649,7 @@ public machine encode_quotient_catalog(
 public machine decode_quotient_catalog(
     bytes: @[u8],
     out: @mutable QuotientCatalogWire
-) -> u8
-    terminates?
-{
+) -> u8 {
     quotient_catalog_reset(out);
     mutable reader: |w|::WireReader = |w|::reader_new();
     let rcnt: |w|::ReadU64Result = |w|::read_bounded_count(@mutable reader, bytes, 1u64);
@@ -744,7 +722,7 @@ public machine decode_quotient_catalog(
         i: u64
     ) -> u8
         requires count <= QUOT_MAX_REPS && i <= count
-        terminates?
+        terminates by count - i
     {
         transition i < count {
             true -> {
@@ -805,7 +783,7 @@ public machine decode_quotient_catalog(
         i: u64
     ) -> u8
         requires count <= QUOT_MAX_OPS && i <= count
-        terminates?
+        terminates by count - i
     {
         transition i < count {
             true -> {
@@ -887,7 +865,7 @@ public machine decode_quotient_catalog(
         j: u64
     ) -> u8
         requires base <= QUOT_MAX_POS_POOL && len <= QUOT_MAX_POS_POOL - base && j <= len
-        terminates?
+        terminates by len - j
     {
         transition j < len {
             true -> {
@@ -923,7 +901,7 @@ public machine decode_quotient_catalog(
         i: u64
     ) -> u8
         requires count <= QUOT_MAX_ADAPTS && i <= count
-        terminates?
+        terminates by count - i
     {
         transition i < count {
             true -> {
