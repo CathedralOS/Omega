@@ -1,0 +1,249 @@
+// 1:1 port of `NormalReturn::compact_stores`, `NormalReturn::assume`,
+// `NormalEffects::append_call` budget logic (`private_cells/effects/effects.rs`),
+// and `atomic_attempt` witness partitioning (`private_cells/atomic_attempt.rs`).
+
+public const EFF_OBSERVE: u64 = 0u64;
+public const EFF_WAIT: u64 = 1u64;
+public const EFF_ACQUIRE: u64 = 2u64;
+public const EFF_WRITE: u64 = 3u64;
+
+public const ASSUME_CONFLICT: u64 = 0u64;
+public const ASSUME_ALREADY_HELD: u64 = 1u64;
+public const ASSUME_PUSH: u64 = 2u64;
+
+public const OUTCOME_MISMATCHED: u64 = 0u64;
+public const OUTCOME_EXCHANGED: u64 = 1u64;
+public const OUTCOME_UNCOMMITTED: u64 = 2u64;
+
+public const RES_SKIP: u64 = 0u64;
+public const RES_COMMITTED: u64 = 1u64;
+public const RES_MATCHED_PRIOR: u64 = 2u64;
+public const RES_MISMATCHED_PRIOR: u64 = 3u64;
+
+public data EffectEvent [copy] {
+    kind: u64;
+    has_fixed_path: bool;
+    slot_id: u64;
+}
+
+public data GuardDecision [copy] {
+    selector_id: u64;
+    answer: bool;
+    is_literal: bool;
+    literal_answer: bool;
+}
+
+public data CompareBranchRes [copy] {
+    goes_matched: bool;
+    goes_mismatched: bool;
+    matched_uses_expected_lit: bool;
+}
+
+machine bit_get(
+    mask: u64,
+    slot: u64
+) -> bool
+    requires slot < 32u64
+{
+    ((mask >> slot) & 1u64) != 0u64
+}
+
+machine bit_set(
+    mask: u64,
+    slot: u64
+) -> u64
+    requires slot < 32u64
+{
+    mask | (1u64 << slot)
+}
+
+/// 1:1 port of `Effect::requires_progress`.
+public machine effect_requires_progress(
+    kind: u64
+) -> bool {
+    kind == EFF_WAIT || kind == EFF_ACQUIRE
+}
+
+/// 1:1 port of `NormalReturn::compact_stores`: scans backward, drops overwritten
+/// fixed-path writes before the next barrier, and resets seen writes at any
+/// `Observe`/`Wait`/`Acquire` barrier. Returns bitmask of retained event indices.
+public machine compact_stores_mask(
+    events: @[EffectEvent]
+) -> u64 {
+    transition (events.length == 0u64) {
+        true -> 0u64,
+        false -> {
+            transition (events.length == 1u64) {
+                true -> 1u64,
+                false -> compact_stores_loop(events, events.length, 0u64, 0u64)
+            }
+        }
+    }
+}
+
+machine compact_stores_loop(
+    events: @[EffectEvent],
+    remaining: u64,
+    later_mask: u64,
+    kept_mask: u64
+) -> u64
+    requires remaining <= events.length
+    terminates by remaining
+{
+    transition (remaining == 0u64) {
+        true -> kept_mask,
+        false -> {
+            let idx: u64 = remaining - 1u64;
+            let e: EffectEvent = events[idx];
+            transition (e.kind == EFF_WRITE) {
+                false -> {
+                    // Barrier: keep event and clear `later_mask`.
+                    let next_kept: u64 = set_bit_if_small(kept_mask, idx);
+                    compact_stores_loop(events, idx, 0u64, next_kept)
+                },
+                true -> {
+                    let slot: u64 = e.slot_id;
+                    transition (e.has_fixed_path && slot < 32u64) {
+                        false -> {
+                            let next_kept: u64 = set_bit_if_small(kept_mask, idx);
+                            compact_stores_loop(events, idx, later_mask, next_kept)
+                        },
+                        true -> {
+                            transition (bit_get(later_mask, slot)) {
+                                true -> compact_stores_loop(events, idx, later_mask, kept_mask),
+                                false -> {
+                                    let next_later: u64 = bit_set(later_mask, slot);
+                                    let next_kept: u64 = set_bit_if_small(kept_mask, idx);
+                                    compact_stores_loop(events, idx, next_later, next_kept)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine set_bit_if_small(
+    mask: u64,
+    idx: u64
+) -> u64 {
+    transition (idx < 32u64) {
+        true -> bit_set(mask, idx),
+        false -> mask
+    }
+}
+
+machine find_guard_loop(
+    guards: @[GuardDecision],
+    idx: u64,
+    incoming: GuardDecision
+) -> u64
+    requires idx <= guards.length
+    terminates by guards.length - idx
+{
+    transition (idx < guards.length) {
+        false -> ASSUME_PUSH,
+        true -> {
+            let g: GuardDecision = guards[idx];
+            transition (g.selector_id == incoming.selector_id) {
+                true -> {
+                    transition (g.answer == incoming.answer) {
+                        true -> ASSUME_ALREADY_HELD,
+                        false -> ASSUME_CONFLICT
+                    }
+                },
+                false -> find_guard_loop(guards, idx + 1u64, incoming)
+            }
+        }
+    }
+}
+
+/// 1:1 port of `NormalReturn::assume`.
+public machine assume_decision(
+    guards: @[GuardDecision],
+    incoming: GuardDecision
+) -> u64 {
+    transition (incoming.is_literal) {
+        true -> {
+            transition (incoming.literal_answer == incoming.answer) {
+                true -> ASSUME_ALREADY_HELD,
+                false -> ASSUME_CONFLICT
+            }
+        },
+        false -> find_guard_loop(guards, 0u64, incoming)
+    }
+}
+
+/// 1:1 port of `NormalEffects::append_call` compaction + size budget check.
+/// Returns new running size if within `limit`, else `limit + 1`.
+public machine append_call_budget_step(
+    running_size: u64,
+    raw_path_size: u64,
+    compacted_path_size: u64,
+    limit: u64
+) -> u64
+    requires running_size <= 1000000u64
+    requires raw_path_size <= 1000000u64
+    requires compacted_path_size <= 1000000u64
+    requires limit <= 1000000u64
+{
+    let raw_total: u64 = running_size + raw_path_size;
+    transition (raw_total <= limit) {
+        true -> raw_total,
+        false -> {
+            let comp_total: u64 = running_size + compacted_path_size;
+            transition (comp_total <= limit) {
+                true -> comp_total,
+                false -> {
+                    limit + 1u64
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `atomic_attempt::compare` witness partitioning.
+public machine compare_witness_branch(
+    has_expected: bool,
+    expected_is_lit: bool,
+    expected_val: u64,
+    observed_is_lit: bool,
+    observed_val: u64
+) -> CompareBranchRes {
+    let definitely_equal: bool = has_expected && expected_is_lit == observed_is_lit && expected_val == observed_val;
+    let definitely_ne: bool = has_expected && expected_is_lit && observed_is_lit && expected_val != observed_val;
+    CompareBranchRes {
+        goes_matched: !definitely_ne,
+        goes_mismatched: !definitely_equal,
+        matched_uses_expected_lit: has_expected && expected_is_lit
+    }
+}
+
+/// 1:1 port of `Attempt::from_operands` per-outcome resident selection.
+public machine attempt_case_resident_kind(
+    outcome_case: u64,
+    has_matched: bool,
+    has_mismatched: bool
+) -> u64 {
+    transition (outcome_case == OUTCOME_MISMATCHED) {
+        true -> {
+            transition (has_mismatched) {
+                true -> RES_MISMATCHED_PRIOR,
+                false -> RES_SKIP
+            }
+        },
+        false -> {
+            transition (!has_matched) {
+                true -> RES_SKIP,
+                false -> {
+                    transition (outcome_case == OUTCOME_EXCHANGED) {
+                        true -> RES_COMMITTED,
+                        false -> RES_MATCHED_PRIOR
+                    }
+                }
+            }
+        }
+    }
+}

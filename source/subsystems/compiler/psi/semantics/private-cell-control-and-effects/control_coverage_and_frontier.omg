@@ -1,0 +1,247 @@
+// 1:1 port of private-cell `Coverage::join`, `Coordinate::cmp` (deeper callees first),
+// and `Frontier::queue` linear budget & coordinate scheduling
+// (source-rust/.../storage/synchronization/private_cells/control.rs).
+
+public const COV_ALL: u64 = 0u64;
+public const COV_ARMS: u64 = 1u64;
+public const COV_PARTIAL: u64 = 2u64;
+
+public const CMP_LT: u64 = 0u64;
+public const CMP_EQ: u64 = 1u64;
+public const CMP_GT: u64 = 2u64;
+
+public const MAX_LINEAR_BLOCK_VISITS: u64 = 65536u64;
+
+public const FRONTIER_DONE: u64 = 0u64;
+public const FRONTIER_LINEAR: u64 = 1u64;
+public const FRONTIER_DROP: u64 = 2u64;
+public const FRONTIER_INSERT_PENDING: u64 = 3u64;
+public const FRONTIER_JOIN_PENDING: u64 = 4u64;
+
+public data CoverageSpec [copy] {
+    kind: u64;
+    fork_id: u64;
+    parent_kind: u64;
+    total_arms: u64;
+    returned_mask: u64;
+}
+
+public data FramePos [copy] {
+    machine_id: u64;
+    block_rank: u64;
+    operation: u64;
+    cleanup: u64;
+    has_arm: bool;
+    arm: u64;
+    has_arrival: bool;
+    arrival: u64;
+}
+
+machine popcount_loop(
+    bits: u64,
+    step: u64,
+    acc: u64
+) -> u64
+    requires step <= 32u64
+    requires acc <= step
+    terminates by 32u64 - step
+{
+    transition (step < 32u64) {
+        false -> acc,
+        true -> {
+            transition (((bits >> step) & 1u64) != 0u64) {
+                true -> popcount_loop(bits, step + 1u64, acc + 1u64),
+                false -> popcount_loop(bits, step + 1u64, acc)
+            }
+        }
+    }
+}
+
+public machine popcount_u32_mask(
+    bits: u64
+) -> u64 {
+    popcount_loop(bits, 0u64, 0u64)
+}
+
+/// 1:1 port of `Coverage::join`.
+public machine coverage_join(
+    a: CoverageSpec,
+    b: CoverageSpec
+) -> CoverageSpec {
+    transition (a.kind == COV_ALL || b.kind == COV_ALL) {
+        true -> CoverageSpec {
+                kind: COV_ALL,
+                fork_id: 0u64,
+                parent_kind: COV_ALL,
+                total_arms: 0u64,
+                returned_mask: 0u64
+            },
+        false -> {
+            transition (a.kind == COV_ARMS && b.kind == COV_ARMS && a.fork_id == b.fork_id) {
+                false -> CoverageSpec {
+                        kind: COV_PARTIAL,
+                        fork_id: 0u64,
+                        parent_kind: COV_PARTIAL,
+                        total_arms: 0u64,
+                        returned_mask: 0u64
+                    },
+                true -> {
+                    let merged_mask: u64 = a.returned_mask | b.returned_mask;
+                    let returned_count: u64 = popcount_u32_mask(merged_mask);
+                    transition (returned_count == a.total_arms) {
+                        true -> CoverageSpec {
+                                kind: a.parent_kind,
+                                fork_id: 0u64,
+                                parent_kind: a.parent_kind,
+                                total_arms: 0u64,
+                                returned_mask: 0u64
+                            },
+                        false ->
+                            CoverageSpec {
+                                kind: COV_ARMS,
+                                fork_id: a.fork_id,
+                                parent_kind: a.parent_kind,
+                                total_arms: a.total_arms,
+                                returned_mask: merged_mask
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cmp_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a < b) {
+        true -> CMP_LT,
+        false -> {
+            transition (a > b) {
+                true -> CMP_GT,
+                false -> CMP_EQ
+            }
+        }
+    }
+}
+
+machine cmp_opt_u64(
+    a_some: bool,
+    a_val: u64,
+    b_some: bool,
+    b_val: u64
+) -> u64 {
+    transition (a_some == b_some) {
+        true -> {
+            transition (a_some) {
+                true -> cmp_u64(a_val, b_val),
+                false -> CMP_EQ
+            }
+        },
+        false -> {
+            transition (a_some) {
+                true -> CMP_GT,
+                false -> CMP_LT
+            }
+        }
+    }
+}
+
+machine chain_cmp(
+    first: u64,
+    second: u64
+) -> u64 {
+    transition (first != CMP_EQ) {
+        true -> first,
+        false -> second
+    }
+}
+
+/// 1:1 port of `FramePosition::cmp`.
+public machine frame_pos_cmp(
+    a: FramePos,
+    b: FramePos
+) -> u64 {
+    let c0: u64 = cmp_u64(a.machine_id, b.machine_id);
+    let c1: u64 = chain_cmp(c0, cmp_u64(a.block_rank, b.block_rank));
+    let c2: u64 = chain_cmp(c1, cmp_u64(a.operation, b.operation));
+    let c3: u64 = chain_cmp(c2, cmp_u64(a.cleanup, b.cleanup));
+    let c4: u64 = chain_cmp(c3, cmp_opt_u64(a.has_arm, a.arm, b.has_arm, b.arm));
+    chain_cmp(c4, cmp_opt_u64(a.has_arrival, a.arrival, b.has_arrival, b.arrival))
+}
+
+machine coord_prefix_loop(
+    a: @[FramePos],
+    b: @[FramePos],
+    idx: u64
+) -> u64
+    requires idx <= a.length
+    requires idx <= b.length
+    terminates by a.length - idx
+{
+    transition (idx < a.length && idx < b.length) {
+        false -> CMP_EQ,
+        true -> {
+            let ord: u64 = frame_pos_cmp(a[idx], b[idx]);
+            transition (ord != CMP_EQ) {
+                true -> ord,
+                false -> coord_prefix_loop(a, b, idx + 1u64)
+            }
+        }
+    }
+}
+
+/// 1:1 port of `Coordinate::cmp`: deeper stack sorts BEFORE shallower stack
+/// so callees finish before suspended callers resume.
+public machine coordinate_cmp(
+    a: @[FramePos],
+    b: @[FramePos],
+    step_a: u64,
+    step_b: u64
+) -> u64 {
+    let pref: u64 = coord_prefix_loop(a, b, 0u64);
+    transition (pref != CMP_EQ) {
+        true -> pref,
+        false -> {
+            let depth_ord: u64 = cmp_u64(b.length, a.length);
+            chain_cmp(depth_ord, cmp_u64(step_a, step_b))
+        }
+    }
+}
+
+/// 1:1 port of `Frontier::queue` dispatch & linear step budget enforcement.
+public machine frontier_queue_decision(
+    stack_empty: bool,
+    is_certain: bool,
+    pending_empty: bool,
+    at_block_entry: bool,
+    linear_steps: u64,
+    already_visited: bool,
+    pending_has_key: bool
+) -> u64 {
+    transition (stack_empty) {
+        true -> FRONTIER_DONE,
+        false -> {
+            transition (is_certain && pending_empty) {
+                true -> {
+                    transition (at_block_entry && linear_steps >= MAX_LINEAR_BLOCK_VISITS) {
+                        true -> FRONTIER_DROP,
+                        false -> FRONTIER_LINEAR
+                    }
+                },
+                false -> {
+                    transition (already_visited) {
+                        true -> FRONTIER_DROP,
+                        false -> {
+                            transition (pending_has_key) {
+                                true -> FRONTIER_JOIN_PENDING,
+                                false -> FRONTIER_INSERT_PENDING
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

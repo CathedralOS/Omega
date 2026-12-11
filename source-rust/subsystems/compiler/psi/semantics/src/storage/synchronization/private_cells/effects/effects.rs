@@ -115,6 +115,9 @@ impl Default for NormalEffects {
 
 impl NormalReturn {
     fn compact_stores(&mut self) {
+        if self.events.len() <= 1 {
+            return;
+        }
         let mut later = std::collections::BTreeSet::new();
         self.events.reverse();
         self.events.retain(|effect| match effect {
@@ -279,8 +282,11 @@ impl NormalEffects {
     }
 
     fn push(&mut self, effect: Effect) {
-        for path in &mut self.paths {
-            path.events.push(effect.clone());
+        if let Some((last, rest)) = self.paths.split_last_mut() {
+            for path in rest {
+                path.events.push(effect.clone());
+            }
+            last.events.push(effect);
         }
     }
 
@@ -296,10 +302,14 @@ impl NormalEffects {
     }
 
     fn append_call(&mut self, callee: Self, program_size: usize) -> Option<()> {
+        if self.paths.is_empty() || callee.paths.is_empty() {
+            self.paths.clear();
+            return Some(());
+        }
         let limit = program_size
             .saturating_add(1)
             .max(callee.paths.iter().map(NormalReturn::size).sum());
-        let mut results = Vec::new();
+        let mut results = Vec::with_capacity(self.paths.len().saturating_mul(callee.paths.len()));
         let mut size = 0;
         for prefix in &self.paths {
             for suffix in &callee.paths {
