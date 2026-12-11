@@ -68,6 +68,31 @@ impl TestFixture {
     }
 }
 
+fn validate_fixture_request(setting: u128, path: &[u8], bytes: &[u8]) -> Result<u8, &'static str> {
+    let setting = u8::try_from(setting).map_err(|_| "unknown test fixture setting")?;
+    if setting > 6 {
+        return Err("unknown test fixture setting");
+    }
+    if setting <= 2 {
+        if !path.is_empty() {
+            return Err("a standard stream cannot name a file");
+        }
+    } else if path.len() >= 4096
+        || !build_consent::filesystem_authority::canonical_filesystem_metadata_path_is_canonical(
+            path, false,
+        )
+        || path
+            .split(|b| *b == b'/')
+            .any(|segment| segment.len() > 255)
+    {
+        return Err("test fixture path must be a normalized relative file name");
+    }
+    if (setting == 4 || setting == 5) && !bytes.is_empty() {
+        return Err("only a file byte expectation accepts contents");
+    }
+    Ok(setting)
+}
+
 impl TerminalBuildBindingAdapter {
     pub(super) fn configure_test_fixture(
         &mut self,
@@ -103,19 +128,7 @@ impl TerminalBuildBindingAdapter {
                 "test fixture configuration must return to the Build",
             ));
         }
-        if *setting <= 2 {
-            if !path.is_empty() {
-                return Err(refuse("a standard stream cannot name a file"));
-            }
-        } else if !build_consent::filesystem_authority::canonical_filesystem_metadata_path_is_canonical(
-            path, false,
-        ) || path.len() >= 4096
-            || path.split(|b| *b == b'/').any(|p| p.len() > 255)
-        {
-            return Err(refuse(
-                "test fixture path must be a normalized relative file name",
-            ));
-        }
+        let setting = validate_fixture_request(*setting, path, bytes).map_err(refuse)?;
         let size = (path.len() as u64)
             .checked_add(bytes.len() as u64)
             .ok_or_else(|| refuse("test fixture is too large"))?;
@@ -151,10 +164,9 @@ impl TerminalBuildBindingAdapter {
             }
             4..=6 => {
                 let value = match setting {
-                    4 if bytes.is_empty() => TestFileExpectation::Observe,
-                    5 if bytes.is_empty() => TestFileExpectation::Missing,
-                    6 => TestFileExpectation::Bytes(Arc::from(bytes.as_slice())),
-                    _ => return Err(refuse("only a file byte expectation accepts contents")),
+                    4 => TestFileExpectation::Observe,
+                    5 => TestFileExpectation::Missing,
+                    _ => TestFileExpectation::Bytes(Arc::from(bytes.as_slice())),
                 };
                 upsert_sorted(
                     &mut fixture.expected_files,
@@ -166,8 +178,40 @@ impl TerminalBuildBindingAdapter {
                     },
                 );
             }
-            _ => return Err(refuse("unknown test fixture setting")),
+            _ => unreachable!("validated setting is within 0..=6"),
         }
         Ok(TerminalEffectResult::Unit)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{upsert_sorted, validate_fixture_request};
+
+    #[test]
+    fn validate_fixture_request_enforces_setting_path_and_payload_rules() {
+        assert_eq!(validate_fixture_request(0, b"", b"in"), Ok(0));
+        assert!(validate_fixture_request(1, b"out.txt", b"x").is_err());
+        assert_eq!(validate_fixture_request(3, b"dir/file.txt", b"data"), Ok(3));
+        assert!(validate_fixture_request(3, b"../escape", b"data").is_err());
+        assert_eq!(validate_fixture_request(4, b"dir/file.txt", b""), Ok(4));
+        assert!(validate_fixture_request(4, b"dir/file.txt", b"unexpected").is_err());
+        assert_eq!(
+            validate_fixture_request(6, b"dir/file.txt", b"bytes"),
+            Ok(6)
+        );
+        assert!(validate_fixture_request(7, b"dir/file.txt", b"").is_err());
+    }
+
+    #[test]
+    fn upsert_sorted_inserts_in_order_and_replaces_existing_entry() {
+        let mut entries = Vec::new();
+        upsert_sorted(&mut entries, b"b.txt", 2u32);
+        upsert_sorted(&mut entries, b"a.txt", 1u32);
+        upsert_sorted(&mut entries, b"b.txt", 20u32);
+        assert_eq!(
+            entries,
+            vec![(b"a.txt".to_vec(), 1u32), (b"b.txt".to_vec(), 20u32)]
+        );
     }
 }

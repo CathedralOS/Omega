@@ -1,0 +1,136 @@
+// Build host test fixture validation and sorted file-entry upsert.
+// Mirrors `source-rust/subsystems/compiler/build/evaluation/host/bindings/test_fixtures.rs` 1:1.
+
+public const FIXTURE_SETTING_STDIN: u8 = 0u8;
+public const FIXTURE_SETTING_STDOUT: u8 = 1u8;
+public const FIXTURE_SETTING_STDERR: u8 = 2u8;
+public const FIXTURE_SETTING_INITIAL_FILE: u8 = 3u8;
+public const FIXTURE_SETTING_EXPECT_OBSERVE: u8 = 4u8;
+public const FIXTURE_SETTING_EXPECT_MISSING: u8 = 5u8;
+public const FIXTURE_SETTING_EXPECT_BYTES: u8 = 6u8;
+
+public const FIXTURE_STATUS_OK: u8 = 0u8;
+public const FIXTURE_STATUS_UNKNOWN_SETTING: u8 = 1u8;
+public const FIXTURE_STATUS_STREAM_CANNOT_NAME_FILE: u8 = 2u8;
+public const FIXTURE_STATUS_INVALID_PATH: u8 = 3u8;
+public const FIXTURE_STATUS_UNEXPECTED_CONTENTS: u8 = 4u8;
+
+public const MAXIMUM_FIXTURE_PATH_BYTES: u64 = 4096u64;
+public const MAXIMUM_FIXTURE_SEGMENT_BYTES: u64 = 255u64;
+
+public data SortedFixtureEntry [copy] {
+    path_key: u64;
+    expectation_kind: u8;
+    payload_digest: u64;
+}
+
+public data UpsertFixtureResult [copy] {
+    updated_count: u64;
+    inserted_new: bool;
+}
+
+public machine validate_fixture_request(
+    setting: u64,
+    path_length: u64,
+    path_is_canonical_relative: bool,
+    maximum_segment_length: u64,
+    payload_length: u64
+) -> u8 {
+    match setting > 6u64 {
+        true -> FIXTURE_STATUS_UNKNOWN_SETTING,
+        false ->
+            match setting <= 2u64 {
+                true ->
+                    match path_length == 0u64 {
+                        true -> FIXTURE_STATUS_OK,
+                        false -> FIXTURE_STATUS_STREAM_CANNOT_NAME_FILE
+                    },
+                false ->
+                    match path_length >= MAXIMUM_FIXTURE_PATH_BYTES || !path_is_canonical_relative || maximum_segment_length > MAXIMUM_FIXTURE_SEGMENT_BYTES {
+                        true -> FIXTURE_STATUS_INVALID_PATH,
+                        false ->
+                            match (setting == 4u64 || setting == 5u64) && payload_length > 0u64 {
+                                true -> FIXTURE_STATUS_UNEXPECTED_CONTENTS,
+                                false -> FIXTURE_STATUS_OK
+                            }
+                    }
+            }
+    }
+}
+
+machine lower_bound_fixture_entry(
+    entries: @[SortedFixtureEntry],
+    entry_count: u64,
+    low_index: u64,
+    high_index: u64,
+    target_path_key: u64,
+    remaining_steps: u64
+) -> u64
+    requires entry_count <= entries.length
+    requires high_index <= entry_count
+    requires low_index <= high_index
+    ensures result <= entry_count
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || low_index >= high_index {
+        true -> low_index,
+        false -> {
+            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+            let entry: SortedFixtureEntry = entries[middle_index];
+            match entry.path_key < target_path_key {
+                true -> lower_bound_fixture_entry(entries, entry_count, middle_index + 1u64, high_index, target_path_key, remaining_steps - 1u64),
+                false -> lower_bound_fixture_entry(entries, entry_count, low_index, middle_index, target_path_key, remaining_steps - 1u64)
+            }
+        }
+    }
+}
+
+machine shift_fixture_entries_right(
+    entries: @mutable [SortedFixtureEntry],
+    insert_index: u64,
+    cursor_index: u64
+)
+    requires cursor_index < entries.length
+    requires insert_index <= cursor_index
+    terminates by cursor_index - insert_index
+{
+    match cursor_index > insert_index {
+        true -> {
+            entries[cursor_index] = entries[cursor_index - 1u64];
+            shift_fixture_entries_right(entries, insert_index, cursor_index - 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+public machine upsert_sorted_fixture_entry(
+    entries: @mutable [SortedFixtureEntry],
+    entry_count: u64,
+    incoming: SortedFixtureEntry
+) -> UpsertFixtureResult
+    requires entry_count < entries.length
+    ensures result.updated_count <= entries.length
+{
+    let position_index: u64 = lower_bound_fixture_entry(entries, entry_count, 0u64, entry_count, incoming.path_key, 64u64);
+    match position_index < entry_count {
+        true -> {
+            let existing: SortedFixtureEntry = entries[position_index];
+            match existing.path_key == incoming.path_key {
+                true -> {
+                    entries[position_index] = incoming;
+                    UpsertFixtureResult { updated_count: entry_count, inserted_new: false }
+                },
+                false -> {
+                    shift_fixture_entries_right(entries, position_index, entry_count);
+                    entries[position_index] = incoming;
+                    UpsertFixtureResult { updated_count: entry_count + 1u64, inserted_new: true }
+                }
+            }
+        },
+        false -> {
+            entries[entry_count] = incoming;
+            UpsertFixtureResult { updated_count: entry_count + 1u64, inserted_new: true }
+        }
+    }
+}
