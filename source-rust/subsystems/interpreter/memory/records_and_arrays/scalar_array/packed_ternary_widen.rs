@@ -1005,7 +1005,9 @@ impl TerminalExecution<'_> {
                 src.into_iter()
                     .map(|raw| TerminalScalarValue::Integer {
                         scalar_type: result_int,
-                        value: IntegerValue::Signed(i128::from(((raw as i16 as u16) << count) as i16)),
+                        value: IntegerValue::Signed(i128::from(
+                            ((raw as i16 as u16) << count) as i16,
+                        )),
                     })
                     .collect()
             }
@@ -1039,7 +1041,9 @@ impl TerminalExecution<'_> {
                 src.into_iter()
                     .map(|raw| TerminalScalarValue::Integer {
                         scalar_type: result_int,
-                        value: IntegerValue::Signed(i128::from(((raw as i32 as u32) >> count) as i32)),
+                        value: IntegerValue::Signed(i128::from(
+                            ((raw as i32 as u32) >> count) as i32,
+                        )),
                     })
                     .collect()
             }
