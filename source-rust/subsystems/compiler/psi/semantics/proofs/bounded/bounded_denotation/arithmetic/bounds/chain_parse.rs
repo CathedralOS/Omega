@@ -56,26 +56,9 @@ impl Denotation {
             return Ok(None);
         }
 
-        // Unpack `defs` into `(opt_lit, def)` pairs matching `witness.literal_axioms`.
-        let mut raw_steps = Vec::with_capacity(witness.definition_axioms.len());
-        let mut evidence_index = 0;
-        for literal_axiom in &witness.literal_axioms {
-            let literal_evidence = if literal_axiom.is_some() {
-                let Some(evidence) = defs.get(evidence_index) else {
-                    return Ok(None);
-                };
-                evidence_index += 1;
-                Some(evidence)
-            } else {
-                None
-            };
-            let Some(definition_evidence) = defs.get(evidence_index) else {
-                return Ok(None);
-            };
-            evidence_index += 1;
-            raw_steps.push((literal_evidence, definition_evidence));
-        }
-        if evidence_index != defs.len() {
+        let expected_defs =
+            witness.definition_axioms.len() + witness.literal_axioms.iter().flatten().count();
+        if defs.len() != expected_defs {
             return Ok(None);
         }
 
@@ -89,11 +72,17 @@ impl Denotation {
             Option<(ChainOp, TermHandle, TermHandle)>,
             BoundedDenotationError,
         > {
+            if matches!(
+                expr,
+                ScalarTerm::Value { .. } | ScalarTerm::Integer { .. } | ScalarTerm::Boolean(_)
+            ) {
+                return Ok(None);
+            }
             let resolve_literal = |this: &mut Self,
                                    sibling: &ScalarTerm,
                                    opt_lit: Option<&(Proposition, TermHandle)>|
              -> Result<
-                Option<(BigInt, TermHandle, Option<TermHandle>)>,
+                Option<(BigInt, TermHandle, TermHandle, Option<TermHandle>)>,
                 BoundedDenotationError,
             > {
                 if let Some((literal_type, literal_value)) = sibling.integer_big() {
@@ -101,7 +90,7 @@ impl Denotation {
                         return Ok(None);
                     }
                     let sibling_term = this.fixed_scalar_term(sibling)?;
-                    return Ok(Some((literal_value, sibling_term, None)));
+                    return Ok(Some((literal_value, sibling_term, sibling_term, None)));
                 }
                 let Some((literal_proposition, literal_evidence)) = opt_lit else {
                     return Ok(None);
@@ -136,6 +125,7 @@ impl Denotation {
                 Ok(Some((
                     literal_value,
                     literal_term,
+                    sibling_term,
                     Some(sibling_equals_literal),
                 )))
             };
@@ -195,15 +185,18 @@ impl Denotation {
                     scalar_type,
                     left,
                     right,
-                } if *scalar_type == ity
-                    && (left.as_ref() == current || right.as_ref() == current) =>
-                {
-                    let swapped = left.as_ref() != current;
-                    let sibling = if swapped { left } else { right };
-                    let Some((val, lit_t, eq_vl)) = resolve_literal(this, sibling, opt_lit)? else {
+                } if *scalar_type == ity => {
+                    let (swapped, sibling) = if left.as_ref() == current {
+                        (false, right)
+                    } else if right.as_ref() == current {
+                        (true, left)
+                    } else {
                         return Ok(None);
                     };
-                    let sib_t = this.fixed_scalar_term(sibling)?;
+                    let Some((val, lit_t, sib_t, eq_vl)) = resolve_literal(this, sibling, opt_lit)?
+                    else {
+                        return Ok(None);
+                    };
                     let op_fn = this.constant(core.int_add);
                     let (canon, eq) = subst_rhs(
                         this,
@@ -221,10 +214,10 @@ impl Denotation {
                     left,
                     right,
                 } if *scalar_type == ity && left.as_ref() == current => {
-                    let Some((val, lit_t, eq_vl)) = resolve_literal(this, right, opt_lit)? else {
+                    let Some((val, lit_t, sib_t, eq_vl)) = resolve_literal(this, right, opt_lit)?
+                    else {
                         return Ok(None);
                     };
-                    let sib_t = this.fixed_scalar_term(right)?;
                     let op_fn = this.constant(core.int_sub);
                     let (canon, eq) = subst_rhs(this, op_fn, false, lit_t, sib_t, eq_vl, None);
                     Ok(Some((ChainOp::Sub(val), canon, eq)))
@@ -233,16 +226,19 @@ impl Denotation {
                     scalar_type,
                     left,
                     right,
-                } if *scalar_type == ity
-                    && (left.as_ref() == current || right.as_ref() == current) =>
-                {
-                    let swapped = left.as_ref() != current;
-                    let sibling = if swapped { left } else { right };
-                    let Some((val, lit_t, eq_vl)) = resolve_literal(this, sibling, opt_lit)? else {
+                } if *scalar_type == ity => {
+                    let (swapped, sibling) = if left.as_ref() == current {
+                        (false, right)
+                    } else if right.as_ref() == current {
+                        (true, left)
+                    } else {
+                        return Ok(None);
+                    };
+                    let Some((val, lit_t, sib_t, eq_vl)) = resolve_literal(this, sibling, opt_lit)?
+                    else {
                         return Ok(None);
                     };
                     let (_, _, mul_laws) = this.ensure_integer_mul_laws()?;
-                    let sib_t = this.fixed_scalar_term(sibling)?;
                     let op_fn = this.constant(core.int_mul);
                     let (canon, eq) = subst_rhs(
                         this,
@@ -270,7 +266,8 @@ impl Denotation {
                     left,
                     right,
                 } if *scalar_type == ity && left.as_ref() == current => {
-                    let Some((val, lit_t, eq_vl)) = resolve_literal(this, right, opt_lit)? else {
+                    let Some((val, lit_t, sib_t, eq_vl)) = resolve_literal(this, right, opt_lit)?
+                    else {
                         return Ok(None);
                     };
                     if val.is_zero() {
@@ -280,7 +277,7 @@ impl Denotation {
                         || ity.sign() == IntegerSign::Unsigned
                     {
                         DivPolicy::Exact
-                    } else if ity.bits().is_none() || val == BigInt::from_i64(-1) {
+                    } else if ity.bits().is_none() || val.to_i64() == Some(-1) {
                         return Ok(None);
                     } else if matches!(expr, ScalarTerm::WrappingIntegerDivide { .. }) {
                         DivPolicy::SignedWrap
@@ -288,7 +285,6 @@ impl Denotation {
                         DivPolicy::SignedSat
                     };
                     let (_, div_ops) = this.integer_div_ops()?;
-                    let sib_t = this.fixed_scalar_term(right)?;
                     let op_fn = this.constant(div_ops.int_quot);
                     let (inner_canon, eq_inner) =
                         subst_rhs(this, op_fn, false, lit_t, sib_t, eq_vl, None);
@@ -373,14 +369,14 @@ impl Denotation {
                     left,
                     right,
                 } if *scalar_type == ity && left.as_ref() == current => {
-                    let Some((val, lit_t, eq_vl)) = resolve_literal(this, right, opt_lit)? else {
+                    let Some((val, lit_t, sib_t, eq_vl)) = resolve_literal(this, right, opt_lit)?
+                    else {
                         return Ok(None);
                     };
                     if val.is_zero() {
                         return Ok(None);
                     }
                     let (_, div_ops) = this.integer_div_ops()?;
-                    let sib_t = this.fixed_scalar_term(right)?;
                     let op_fn = this.constant(div_ops.int_rem);
                     let (canon, eq) = subst_rhs(this, op_fn, false, lit_t, sib_t, eq_vl, None);
                     Ok(Some((ChainOp::Rem(val), canon, eq)))
@@ -389,19 +385,22 @@ impl Denotation {
                     scalar_type,
                     left,
                     right,
-                } if *scalar_type == ity
-                    && (left.as_ref() == current || right.as_ref() == current) =>
-                {
-                    let swapped = left.as_ref() != current;
-                    let sibling = if swapped { left } else { right };
-                    let Some((val, lit_t, eq_vl)) = resolve_literal(this, sibling, opt_lit)? else {
+                } if *scalar_type == ity => {
+                    let (swapped, sibling) = if left.as_ref() == current {
+                        (false, right)
+                    } else if right.as_ref() == current {
+                        (true, left)
+                    } else {
+                        return Ok(None);
+                    };
+                    let Some((val, lit_t, sib_t, eq_vl)) = resolve_literal(this, sibling, opt_lit)?
+                    else {
                         return Ok(None);
                     };
                     if val.is_negative() {
                         return Ok(None);
                     }
                     let (_, _, _, _, bw_ops, bw_laws) = this.integer_bitwise_laws()?;
-                    let sib_t = this.fixed_scalar_term(sibling)?;
                     let op_fn = this.constant(bw_ops.int_and);
                     let (canon, eq) = subst_rhs(
                         this,
@@ -418,19 +417,22 @@ impl Denotation {
                     scalar_type,
                     left,
                     right,
-                } if *scalar_type == ity
-                    && (left.as_ref() == current || right.as_ref() == current) =>
-                {
-                    let swapped = left.as_ref() != current;
-                    let sibling = if swapped { left } else { right };
-                    let Some((val, lit_t, eq_vl)) = resolve_literal(this, sibling, opt_lit)? else {
+                } if *scalar_type == ity => {
+                    let (swapped, sibling) = if left.as_ref() == current {
+                        (false, right)
+                    } else if right.as_ref() == current {
+                        (true, left)
+                    } else {
+                        return Ok(None);
+                    };
+                    let Some((val, lit_t, sib_t, eq_vl)) = resolve_literal(this, sibling, opt_lit)?
+                    else {
                         return Ok(None);
                     };
                     if val.is_negative() {
                         return Ok(None);
                     }
                     let (_, _, _, _, bw_ops, bw_laws) = this.integer_bitwise_laws()?;
-                    let sib_t = this.fixed_scalar_term(sibling)?;
                     let op_fn = this.constant(bw_ops.int_or);
                     let (canon, eq) = subst_rhs(
                         this,
@@ -447,19 +449,21 @@ impl Denotation {
                     scalar_type,
                     left,
                     right,
-                } if *scalar_type == ity
-                    && ity.bits().is_some()
-                    && (left.as_ref() == current || right.as_ref() == current) =>
-                {
+                } if *scalar_type == ity && ity.bits().is_some() => {
+                    let (swapped, sibling) = if left.as_ref() == current {
+                        (false, right)
+                    } else if right.as_ref() == current {
+                        (true, left)
+                    } else {
+                        return Ok(None);
+                    };
                     let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big()) else {
                         return Ok(None);
                     };
-                    let swapped = left.as_ref() != current;
-                    let sibling = if swapped { left } else { right };
-                    let Some((val, lit_t, eq_vl)) = resolve_literal(this, sibling, opt_lit)? else {
+                    let Some((val, lit_t, sib_t, eq_vl)) = resolve_literal(this, sibling, opt_lit)?
+                    else {
                         return Ok(None);
                     };
-                    let sib_t = this.fixed_scalar_term(sibling)?;
                     let op_fn = this.constant(core.int_add);
                     let (inner_canon, eq_inner) = subst_rhs(
                         this,
@@ -501,10 +505,10 @@ impl Denotation {
                     left,
                     right,
                 } if *scalar_type == ity && ity.bits().is_some() && left.as_ref() == current => {
-                    let Some((val, lit_t, eq_vl)) = resolve_literal(this, right, opt_lit)? else {
+                    let Some((val, lit_t, sib_t, eq_vl)) = resolve_literal(this, right, opt_lit)?
+                    else {
                         return Ok(None);
                     };
-                    let sib_t = this.fixed_scalar_term(right)?;
                     let op_fn = this.constant(core.int_sub);
                     let (inner_canon, eq_inner) =
                         subst_rhs(this, op_fn, false, lit_t, sib_t, eq_vl, None);
@@ -551,20 +555,22 @@ impl Denotation {
                     scalar_type,
                     left,
                     right,
-                } if *scalar_type == ity
-                    && ity.bits().is_some()
-                    && (left.as_ref() == current || right.as_ref() == current) =>
-                {
+                } if *scalar_type == ity && ity.bits().is_some() => {
+                    let (swapped, sibling) = if left.as_ref() == current {
+                        (false, right)
+                    } else if right.as_ref() == current {
+                        (true, left)
+                    } else {
+                        return Ok(None);
+                    };
                     let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big()) else {
                         return Ok(None);
                     };
                     let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
-                    let swapped = left.as_ref() != current;
-                    let sibling = if swapped { left } else { right };
-                    let Some((val, lit_t, eq_vl)) = resolve_literal(this, sibling, opt_lit)? else {
+                    let Some((val, lit_t, sib_t, eq_vl)) = resolve_literal(this, sibling, opt_lit)?
+                    else {
                         return Ok(None);
                     };
-                    let sib_t = this.fixed_scalar_term(sibling)?;
                     let op_fn = this.constant(core.int_add);
                     let (inner_canon, eq_inner) = subst_rhs(
                         this,
@@ -618,10 +624,10 @@ impl Denotation {
                         return Ok(None);
                     };
                     let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
-                    let Some((val, lit_t, eq_vl)) = resolve_literal(this, right, opt_lit)? else {
+                    let Some((val, lit_t, sib_t, eq_vl)) = resolve_literal(this, right, opt_lit)?
+                    else {
                         return Ok(None);
                     };
-                    let sib_t = this.fixed_scalar_term(right)?;
                     let op_fn = this.constant(core.int_sub);
                     let (inner_canon, eq_inner) =
                         subst_rhs(this, op_fn, false, lit_t, sib_t, eq_vl, None);
@@ -746,23 +752,31 @@ impl Denotation {
         };
 
         // Parse each definition step in order (including inverse exact add `cur = next + c`).
-        let mut parsed = Vec::with_capacity(raw_steps.len() + 1);
-        let mut current = witness.root.clone();
-        let (core, order, bw_laws) = self.integer_binary_add_laws()?;
+        let mut parsed = Vec::with_capacity(witness.definition_axioms.len() + 1);
+        let mut current: &ScalarTerm = &witness.root;
+        let (core, order) = self.ensure_integer_order_laws()?;
         let int = self.constant(core.int);
-        let add_fn = self.constant(core.int_add);
-        let sub_fn = self.constant(core.int_sub);
+        let mut evidence_index = 0;
 
-        for (opt_lit, (def_prop, def_ev)) in raw_steps {
+        for literal_axiom in &witness.literal_axioms {
+            let opt_lit = if literal_axiom.is_some() {
+                let evidence = &defs[evidence_index];
+                evidence_index += 1;
+                Some(evidence)
+            } else {
+                None
+            };
+            let (def_prop, def_ev) = &defs[evidence_index];
+            evidence_index += 1;
             let Proposition::Equal(lhs, rhs) = def_prop else {
                 return Ok(None);
             };
-            let mut found = None;
+            let mut found: Option<(&ScalarTerm, ParsedStep)> = None;
             for (cand_next, cand_expr) in [(lhs, rhs), (rhs, lhs)] {
                 if matches!(cand_next, ScalarTerm::Value { .. })
                     && cand_next.scalar_type() == ScalarType::Integer(ity)
                     && let Some((op, canon_t, eq_canon_expr)) =
-                        parse_expr(self, cand_expr, &current, opt_lit)?
+                        parse_expr(self, cand_expr, current, opt_lit)?
                 {
                     let expr_t = self.fixed_scalar_term(cand_expr)?;
                     let next_t = self.fixed_scalar_term(cand_next)?;
@@ -779,15 +793,18 @@ impl Denotation {
                         eq_canon_expr,
                         eq_expr_next,
                     );
-                    found = Some(ParsedStep {
-                        op,
-                        next: cand_next.clone(),
-                        eq_expr_next: full_eq,
-                    });
+                    found = Some((
+                        cand_next,
+                        ParsedStep {
+                            op,
+                            next: cand_next.clone(),
+                            eq_expr_next: full_eq,
+                        },
+                    ));
                     break;
                 }
                 // Inverse exact add: `current = next + c` (or `c + next`) => `next = current - c`.
-                if cand_next == &current
+                if cand_next == current
                     && let ScalarTerm::ExactIntegerAdd {
                         scalar_type,
                         left,
@@ -803,7 +820,8 @@ impl Denotation {
                             if ty != ity || opt_lit.is_some() {
                                 None
                             } else {
-                                Some((val, self.fixed_scalar_term(sibling)?, None))
+                                let st = self.fixed_scalar_term(sibling)?;
+                                Some((val, st, st, None))
                             }
                         } else if let Some((lp, lev)) = opt_lit
                             && let Proposition::Equal(a, b) = lp
@@ -822,20 +840,22 @@ impl Denotation {
                                 let vt = self.fixed_scalar_term(sibling)?;
                                 let ltt = self.fixed_scalar_term(lt)?;
                                 self.directed_prop_eq(lp, *lev, vt, ltt)?
-                                    .map(|e| (val, ltt, Some(e)))
+                                    .map(|e| (val, ltt, vt, Some(e)))
                             } else {
                                 None
                             }
                         } else {
                             None
                         };
-                        if let Some((val, lit_t, eq_vl)) = lit_info {
+                        if let Some((val, lit_t, sib_t, eq_vl)) = lit_info {
                             // Prove `Id Int (int_sub cur_t lit_t) next_t`:
                             // cur_t = expr_t = next_t + lit_t => cur_t - lit_t = (next_t + lit_t) - lit_t = next_t.
-                            let cur_t = self.fixed_scalar_term(&current)?;
+                            let (_, _, bw_laws) = self.integer_binary_add_laws()?;
+                            let add_fn = self.constant(core.int_add);
+                            let sub_fn = self.constant(core.int_sub);
+                            let cur_t = self.fixed_scalar_term(current)?;
                             let expr_t = self.fixed_scalar_term(cand_expr)?;
                             let next_t = self.fixed_scalar_term(cand_op)?;
-                            let sib_t = self.fixed_scalar_term(sibling)?;
                             let Some(cur_eq_expr) =
                                 self.directed_prop_eq(def_prop, *def_ev, cur_t, expr_t)?
                             else {
@@ -902,11 +922,14 @@ impl Denotation {
                             let e2 = self.arena.apply_binary(cancel_fn, next_t, lit_t);
                             let full_eq =
                                 self.transitivity(int, cur_sub_lit, npl_sub_lit, next_t, e1, e2);
-                            found = Some(ParsedStep {
-                                op: ChainOp::Sub(val),
-                                next: cand_op.as_ref().clone(),
-                                eq_expr_next: full_eq,
-                            });
+                            found = Some((
+                                cand_op.as_ref(),
+                                ParsedStep {
+                                    op: ChainOp::Sub(val),
+                                    next: cand_op.as_ref().clone(),
+                                    eq_expr_next: full_eq,
+                                },
+                            ));
                             break;
                         }
                     }
@@ -915,7 +938,7 @@ impl Denotation {
                     }
                 }
                 // Inverse wrapping add: `current = wrap_add(next, c)` (or `wrap_add(c, next)`).
-                if cand_next == &current
+                if cand_next == current
                     && let ScalarTerm::WrappingIntegerAdd {
                         scalar_type,
                         left,
@@ -934,7 +957,8 @@ impl Denotation {
                             if ty != ity || opt_lit.is_some() {
                                 None
                             } else {
-                                Some((val, self.fixed_scalar_term(sibling)?, None))
+                                let st = self.fixed_scalar_term(sibling)?;
+                                Some((val, st, st, None))
                             }
                         } else if let Some((lp, lev)) = opt_lit
                             && let Proposition::Equal(a, b) = lp
@@ -953,19 +977,19 @@ impl Denotation {
                                 let vt = self.fixed_scalar_term(sibling)?;
                                 let ltt = self.fixed_scalar_term(lt)?;
                                 self.directed_prop_eq(lp, *lev, vt, ltt)?
-                                    .map(|e| (val, ltt, Some(e)))
+                                    .map(|e| (val, ltt, vt, Some(e)))
                             } else {
                                 None
                             }
                         } else {
                             None
                         };
-                        if let Some((val, lit_t, eq_vl)) = lit_info {
+                        if let Some((val, lit_t, sib_t, eq_vl)) = lit_info {
                             // Build `Id Int (int_wrap_range lo mod (next_t + lit_t)) cur_t`.
-                            let cur_t = self.fixed_scalar_term(&current)?;
+                            let add_fn = self.constant(core.int_add);
+                            let cur_t = self.fixed_scalar_term(current)?;
                             let expr_t = self.fixed_scalar_term(cand_expr)?;
                             let next_t = self.fixed_scalar_term(cand_op)?;
-                            let sib_t = self.fixed_scalar_term(sibling)?;
                             let Some(expr_eq_cur) =
                                 self.directed_prop_eq(def_prop, *def_ev, expr_t, cur_t)?
                             else {
@@ -1012,8 +1036,8 @@ impl Denotation {
                             } else {
                                 with_lit.1
                             };
-                            let lo_t = self.math_literal(lo.clone())?;
-                            let mod_t = self.math_literal(modulus.clone())?;
+                            let lo_t = self.math_literal(lo)?;
+                            let mod_t = self.math_literal(modulus)?;
                             let (_, div_ops) = self.integer_div_ops()?;
                             let wrap_fn = self.constant(div_ops.int_wrap_range);
                             let wrap_canon = self
@@ -1039,14 +1063,17 @@ impl Denotation {
                                 eq_wrap_expr,
                                 expr_eq_cur,
                             );
-                            found = Some(ParsedStep {
-                                op: ChainOp::WrappingAddBackward {
-                                    val,
-                                    operand: cand_op.as_ref().clone(),
+                            found = Some((
+                                cand_op.as_ref(),
+                                ParsedStep {
+                                    op: ChainOp::WrappingAddBackward {
+                                        val,
+                                        operand: cand_op.as_ref().clone(),
+                                    },
+                                    next: cand_op.as_ref().clone(),
+                                    eq_expr_next: full_eq,
                                 },
-                                next: cand_op.as_ref().clone(),
-                                eq_expr_next: full_eq,
-                            });
+                            ));
                             break;
                         }
                     }
@@ -1055,14 +1082,14 @@ impl Denotation {
                     }
                 }
             }
-            let Some(step) = found else {
+            let Some((next_ref, step)) = found else {
                 return Ok(None);
             };
-            current = step.next.clone();
+            current = next_ref;
             parsed.push(step);
         }
-        if current != witness.target {
-            let Some((op, _, eq_canon_expr)) = parse_expr(self, &witness.target, &current, None)?
+        if current != &witness.target {
+            let Some((op, _, eq_canon_expr)) = parse_expr(self, &witness.target, current, None)?
             else {
                 return Ok(None);
             };

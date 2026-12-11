@@ -1,0 +1,161 @@
+// 1:1 port of `bounded_denotation/arithmetic/bounds/chain_parse.rs`:
+// Definition/literal evidence layout pre-checks, division policy classification,
+// forward vs inverse-add step direction dispatch with lazy binary-add-laws
+// gating, shift-count width validation, and chain completion checks.
+
+public const DIV_OP_EXACT: u64 = 0u64;
+public const DIV_OP_WRAPPING: u64 = 1u64;
+public const DIV_OP_SATURATING: u64 = 2u64;
+
+public const DIV_POLICY_REJECT: u64 = 0u64;
+public const DIV_POLICY_EXACT: u64 = 1u64;
+public const DIV_POLICY_SIGNED_WRAP: u64 = 2u64;
+public const DIV_POLICY_SIGNED_SAT: u64 = 3u64;
+
+public const STEP_NONE: u64 = 0u64;
+public const STEP_FORWARD: u64 = 1u64;
+public const STEP_INVERSE_EXACT_ADD: u64 = 2u64;
+public const STEP_INVERSE_WRAPPING_ADD: u64 = 3u64;
+
+public const COMPLETE_REJECT_EMPTY: u64 = 0u64;
+public const COMPLETE_DONE: u64 = 1u64;
+public const COMPLETE_NEEDS_FINAL_EXPR: u64 = 2u64;
+
+public data ChainDirectionResult [copy] {
+    kind: u64;
+    needs_binary_add_laws: bool;
+}
+
+machine select_u64(
+    cond: bool,
+    when_true: u64,
+    when_false: u64
+) -> u64 {
+    transition cond {
+        true -> when_true,
+        false -> when_false
+    }
+}
+
+machine count_lits_loop(
+    has_lit: [bool; 8],
+    count: u64,
+    idx: u64,
+    acc: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition rem == 0u64 || idx >= count || idx >= 8u64 {
+        true -> acc,
+        false -> {
+            let add: u64 = select_u64(has_lit[idx], 1u64, 0u64) & 1u64;
+            count_lits_loop(has_lit, count, idx + 1u64, (acc & 15u64) + add, rem - 1u64)
+        }
+    }
+}
+
+// 1:1 with `parse_chain_steps` zero-allocation `defs.len() == def_count + lit_count` pre-check.
+public machine check_chain_defs_layout(
+    def_count: u64,
+    lit_count: u64,
+    has_lit: [bool; 8],
+    defs_len: u64
+) -> bool {
+    transition def_count != lit_count || def_count > 8u64 {
+        true -> false,
+        false -> {
+            let lit_entries: u64 = count_lits_loop(has_lit, def_count, 0u64, 0u64, 8u64) & 15u64;
+            defs_len == def_count + lit_entries
+        }
+    }
+}
+
+// 1:1 with `chain_parse.rs` division policy classification (`Exact` / `SignedWrap` / `SignedSat`).
+public machine classify_div_policy(
+    div_op: u64,
+    is_unsigned: bool,
+    has_fixed_bits: bool,
+    divisor: i64
+) -> u64 {
+    transition divisor == 0i64 {
+        true -> DIV_POLICY_REJECT,
+        false -> {
+            transition div_op == DIV_OP_EXACT || is_unsigned {
+                true -> DIV_POLICY_EXACT,
+                false -> {
+                    transition !has_fixed_bits || divisor == -1i64 {
+                        true -> DIV_POLICY_REJECT,
+                        false -> {
+                            transition div_op == DIV_OP_WRAPPING {
+                                true -> DIV_POLICY_SIGNED_WRAP,
+                                false -> DIV_POLICY_SIGNED_SAT
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `parse_chain_steps` forward vs inverse-add dispatch and lazy `binary_add_laws` gating.
+public machine classify_chain_step_direction(
+    cand_next_is_value: bool,
+    forward_expr_ok: bool,
+    cand_next_is_current: bool,
+    expr_is_exact_add: bool,
+    expr_is_wrapping_add: bool,
+    has_fixed_bits: bool,
+    inverse_operand_ok: bool
+) -> ChainDirectionResult {
+    transition cand_next_is_value && forward_expr_ok {
+        true -> ChainDirectionResult { kind: STEP_FORWARD, needs_binary_add_laws: false },
+        false -> {
+            transition cand_next_is_current && expr_is_exact_add && inverse_operand_ok {
+                true -> ChainDirectionResult { kind: STEP_INVERSE_EXACT_ADD, needs_binary_add_laws: true },
+                false -> {
+                    transition cand_next_is_current && expr_is_wrapping_add && has_fixed_bits && inverse_operand_ok {
+                        true -> ChainDirectionResult {
+                                kind: STEP_INVERSE_WRAPPING_ADD,
+                                needs_binary_add_laws: false
+                            },
+                        false -> ChainDirectionResult { kind: STEP_NONE, needs_binary_add_laws: false }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `ExactIntegerShiftLeft/Right` count validation (`count < bits`).
+public machine validate_shift_count_u64(
+    has_fixed_bits: bool,
+    bits: u64,
+    count_nonneg: bool,
+    count_val: u64
+) -> bool {
+    has_fixed_bits && count_nonneg && count_val < bits
+}
+
+// 1:1 with `parse_chain_steps` tail completion check (`current == target` vs final expression step).
+public machine check_chain_completion(
+    parsed_count: u64,
+    current_eq_target: bool,
+    final_expr_ok: bool
+) -> u64 {
+    transition !current_eq_target {
+        true -> {
+            transition final_expr_ok {
+                true -> COMPLETE_NEEDS_FINAL_EXPR,
+                false -> COMPLETE_REJECT_EMPTY
+            }
+        },
+        false -> {
+            transition parsed_count == 0u64 {
+                true -> COMPLETE_REJECT_EMPTY,
+                false -> COMPLETE_DONE
+            }
+        }
+    }
+}
