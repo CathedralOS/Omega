@@ -1,0 +1,789 @@
+// Stage 06: Forward and backward known-bit propagation for refuting impossible bitwise equalities.
+//
+// 1:1 Omega port of `06_lowered-program-to-checked-program/src/proofs/prove/counterexample/known_bits.rs`,
+// using flat topological forward/backward passes over a term arena for O(N) tail-recursive propagation.
+
+public const MAX_U64: u64 = 18446744073709551615u64;
+public const HIGH_BIT_U64: u64 = 9223372036854775808u64;
+
+// Expression node kinds in the flat topological term arena (children have index < parent index).
+public const TERM_CONST: u8 = 1u8;
+public const TERM_VALUE: u8 = 2u8;
+public const TERM_AND: u8 = 3u8;
+public const TERM_OR: u8 = 4u8;
+public const TERM_XOR: u8 = 5u8;
+public const TERM_NOT: u8 = 6u8;
+public const TERM_SHL: u8 = 7u8;
+public const TERM_SHR_LOGICAL: u8 = 8u8;
+public const TERM_SHR_ARITH: u8 = 9u8;
+public const TERM_WRAP_ADD: u8 = 10u8;
+
+// Proved bit-level facts for a fixed-width integer (1..=64 bits).
+public data KnownBits [copy] {
+    mask: u64;
+    value: u64;
+    width: u32;
+}
+
+// Merge result reporting consistency (`ok`), fixpoint progress (`changed`), and merged bits.
+public data MergeBitsResult [copy] {
+    ok: bool;
+    changed: bool;
+    bits: KnownBits;
+}
+
+// Flat expression arena node (for compound ops, `left_node < self_idx` and `right_node < self_idx`).
+public data BitTermNode [copy] {
+    kind: u8;
+    width: u32;
+    const_val: u64;
+    value_slot: u64;
+    left_node: u64;
+    right_node: u64;
+}
+
+// Equality premise or goal between two term node indices.
+public data BitEquality [copy] {
+    left_node: u64;
+    right_node: u64;
+}
+
+// Detected conflict between the two sides of a required bitwise equality.
+public data BitConflict [copy] {
+    found: bool;
+    bit_index: u32;
+    has_required: bool;
+    required_bit: bool;
+}
+
+public data EvalResult [copy] {
+    valid: bool;
+    bits: KnownBits;
+}
+
+public data StepStatus [copy] {
+    ok: bool;
+    changed: bool;
+}
+
+public machine bit_not_u64(
+    x: u64
+) -> u64 {
+    x ^ MAX_U64
+}
+
+public machine all_bits_u64(
+    width: u32
+) -> u64 {
+    match width == 0u32 {
+        true -> 0u64,
+        false ->
+            match width >= 64u32 {
+                true -> MAX_U64,
+                false -> (1u64 << (width as u64)) - 1u64
+            }
+    }
+}
+
+public machine wrap_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    let a_lo: u64 = a % HIGH_BIT_U64;
+    let b_lo: u64 = b % HIGH_BIT_U64;
+    let lo_sum: u64 = a_lo + b_lo;
+    let hi_xor: u64 = (a ^ b) & HIGH_BIT_U64;
+    lo_sum ^ hi_xor
+}
+
+public machine wrap_shl_u64(
+    x: u64,
+    shift: u32
+) -> u64
+    terminates by shift
+{
+    match shift == 0u32 {
+        true -> x,
+        false ->
+            match shift >= 64u32 {
+                true -> 0u64,
+                false -> {
+                    let next_x: u64 = match x >= HIGH_BIT_U64 {
+                        true -> (x - HIGH_BIT_U64) * 2u64,
+                        false -> x * 2u64
+                    };
+                    wrap_shl_u64(next_x, shift - 1u32)
+                }
+            }
+    }
+}
+
+public machine kb_unknown(
+    width: u32
+) -> KnownBits {
+    KnownBits { mask: 0u64, value: 0u64, width: width }
+}
+
+public machine kb_constant(
+    width: u32,
+    raw: u64
+) -> KnownBits {
+    let all: u64 = all_bits_u64(width);
+    KnownBits { mask: all, value: raw & all, width: width }
+}
+
+public machine kb_known_zeros(
+    kb: KnownBits
+) -> u64 {
+    kb.mask & bit_not_u64(kb.value)
+}
+
+public machine kb_known_ones(
+    kb: KnownBits
+) -> u64 {
+    kb.mask & kb.value
+}
+
+public machine kb_differing_bits(
+    a: KnownBits,
+    b: KnownBits
+) -> u64 {
+    a.mask & b.mask & (a.value ^ b.value)
+}
+
+public machine kb_merge(
+    cur: KnownBits,
+    incoming: KnownBits
+) -> MergeBitsResult {
+    let all: u64 = all_bits_u64(cur.width);
+    let mask: u64 = incoming.mask & all;
+    let value: u64 = incoming.value & mask;
+    let diff: u64 = kb_differing_bits(cur, incoming) & all;
+    match diff != 0u64 {
+        true -> MergeBitsResult { ok: false, changed: false, bits: cur },
+        false -> {
+            let new_mask: u64 = cur.mask | mask;
+            let new_value: u64 = cur.value | value;
+            let changed: bool = new_mask != cur.mask || new_value != cur.value;
+            MergeBitsResult {
+                ok: true,
+                changed: changed,
+                bits: KnownBits { mask: new_mask, value: new_value, width: cur.width }
+            }
+        }
+    }
+}
+
+public machine kb_bit_and(
+    a: KnownBits,
+    b: KnownBits
+) -> KnownBits {
+    let all: u64 = all_bits_u64(a.width);
+    let zeros: u64 = (kb_known_zeros(a) | kb_known_zeros(b)) & all;
+    let ones: u64 = (kb_known_ones(a) & kb_known_ones(b)) & all;
+    KnownBits { mask: zeros | ones, value: ones, width: a.width }
+}
+
+public machine kb_bit_or(
+    a: KnownBits,
+    b: KnownBits
+) -> KnownBits {
+    let all: u64 = all_bits_u64(a.width);
+    let ones: u64 = (kb_known_ones(a) | kb_known_ones(b)) & all;
+    let zeros: u64 = (kb_known_zeros(a) & kb_known_zeros(b)) & all;
+    KnownBits { mask: zeros | ones, value: ones, width: a.width }
+}
+
+public machine kb_bit_xor(
+    a: KnownBits,
+    b: KnownBits
+) -> KnownBits {
+    let all: u64 = all_bits_u64(a.width);
+    let mask: u64 = a.mask & b.mask & all;
+    KnownBits {
+        mask: mask,
+        value: (a.value ^ b.value) & mask,
+        width: a.width
+    }
+}
+
+public machine kb_bit_not(
+    a: KnownBits
+) -> KnownBits {
+    let all: u64 = all_bits_u64(a.width);
+    let mask: u64 = a.mask & all;
+    KnownBits {
+        mask: mask,
+        value: bit_not_u64(a.value) & mask,
+        width: a.width
+    }
+}
+
+public machine kb_shl(
+    a: KnownBits,
+    shift: u32
+) -> KnownBits {
+    match shift >= a.width || shift >= 64u32 {
+        true -> kb_constant(a.width, 0u64),
+        false -> {
+            let all: u64 = all_bits_u64(a.width);
+            let low_zeros: u64 = all_bits_u64(shift);
+            KnownBits {
+                mask: (wrap_shl_u64(a.mask, shift) | low_zeros) & all,
+                value: wrap_shl_u64(a.value, shift) & all,
+                width: a.width
+            }
+        }
+    }
+}
+
+public machine kb_shr(
+    a: KnownBits,
+    shift: u32,
+    signed: bool
+) -> KnownBits {
+    let all: u64 = all_bits_u64(a.width);
+    match a.width == 0u32 {
+        true -> kb_unknown(0u32),
+        false -> {
+            let sign_pos: u32 = match a.width <= 64u32 {
+                true -> a.width - 1u32,
+                false -> 63u32
+            };
+            let sign_bit: u64 = 1u64 << (sign_pos as u64);
+            match shift >= a.width || shift >= 64u32 {
+                true ->
+                    match !signed {
+                        true -> kb_constant(a.width, 0u64),
+                        false ->
+                            match (a.mask & sign_bit) != 0u64 {
+                                true -> {
+                                    let fill: u64 = match (a.value & sign_bit) != 0u64 {
+                                        true -> all,
+                                        false -> 0u64
+                                    };
+                                    kb_constant(a.width, fill)
+                                },
+                                false -> kb_unknown(a.width)
+                            }
+                    },
+                false -> {
+                    let sh: u64 = shift as u64;
+                    let high_mask: u64 = all & bit_not_u64(all_bits_u64(a.width - shift));
+                    match !signed {
+                        true -> KnownBits {
+                                mask: ((a.mask >> sh) | high_mask) & all,
+                                value: (a.value >> sh) & all,
+                                width: a.width
+                            },
+                        false ->
+                            match (a.mask & sign_bit) != 0u64 {
+                                true -> {
+                                    let fill: u64 = match (a.value & sign_bit) != 0u64 {
+                                        true -> high_mask,
+                                        false -> 0u64
+                                    };
+                                    KnownBits {
+                                        mask: ((a.mask >> sh) | high_mask) & all,
+                                        value: ((a.value >> sh) | fill) & all,
+                                        width: a.width
+                                    }
+                                },
+                                false -> KnownBits {
+                                        mask: (a.mask >> sh) & all,
+                                        value: (a.value >> sh) & all,
+                                        width: a.width
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine ctz_loop(
+    x: u64,
+    idx: u32
+) -> u32
+    requires idx <= 64u32
+    terminates by 64u32 - idx
+{
+    match idx >= 64u32 {
+        true -> 64u32,
+        false -> {
+            let bit: u64 = 1u64 << (idx as u64);
+            match (x & bit) != 0u64 {
+                true -> idx,
+                false -> ctz_loop(x, idx + 1u32)
+            }
+        }
+    }
+}
+
+public machine trailing_zeros_u64(
+    x: u64
+) -> u32 {
+    ctz_loop(x, 0u32)
+}
+
+// Forward topological evaluation of every node `0..node_count` into `node_bits`.
+public machine eval_all_nodes(
+    i: u64,
+    node_count: u64,
+    nodes: @[BitTermNode],
+    values: @[KnownBits],
+    node_bits: @mutable [KnownBits]
+)
+    requires i <= node_count
+    requires node_count <= nodes.length
+    requires node_count <= node_bits.length
+    terminates by node_count - i
+{
+    match i >= node_count {
+        true -> {
+        },
+        false -> {
+            let n: BitTermNode = nodes[i];
+            let l: KnownBits = match n.left_node < i {
+                true -> node_bits[n.left_node],
+                false -> kb_unknown(n.width)
+            };
+            let r: KnownBits = match n.right_node < i {
+                true -> node_bits[n.right_node],
+                false -> kb_unknown(n.width)
+            };
+            let computed: KnownBits = match n.kind == TERM_CONST {
+                true -> kb_constant(n.width, n.const_val),
+                false ->
+                    match n.kind == TERM_VALUE {
+                        true ->
+                            match n.value_slot < values.length {
+                                true -> values[n.value_slot],
+                                false -> kb_unknown(n.width)
+                            },
+                        false ->
+                            match n.kind == TERM_NOT {
+                                true -> kb_bit_not(l),
+                                false ->
+                                    match n.kind == TERM_AND {
+                                        true -> kb_bit_and(l, r),
+                                        false ->
+                                            match n.kind == TERM_OR {
+                                                true -> kb_bit_or(l, r),
+                                                false ->
+                                                    match n.kind == TERM_XOR {
+                                                        true -> kb_bit_xor(l, r),
+                                                        false ->
+                                                            match n.kind == TERM_WRAP_ADD {
+                                                                true -> {
+                                                                    let all: u64 = all_bits_u64(n.width);
+                                                                    match (l.mask & all) == all && (r.mask & all) == all {
+                                                                        true -> kb_constant(n.width, wrap_add_u64(l.value, r.value)),
+                                                                        false -> kb_unknown(n.width)
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    let r_all: u64 = all_bits_u64(r.width);
+                                                                    match (r.mask & r_all) != r_all || r.value >= (n.width as u64) || r.value >= 64u64 {
+                                                                        true -> kb_unknown(n.width),
+                                                                        false -> {
+                                                                            let sh: u32 = r.value as u32;
+                                                                            match n.kind == TERM_SHL {
+                                                                                true -> kb_shl(l, sh),
+                                                                                false ->
+                                                                                    match n.kind == TERM_SHR_LOGICAL {
+                                                                                        true -> kb_shr(l, sh, false),
+                                                                                        false ->
+                                                                                            match n.kind == TERM_SHR_ARITH {
+                                                                                                true -> kb_shr(l, sh, true),
+                                                                                                false -> kb_unknown(n.width)
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            };
+            node_bits[i] = computed;
+            eval_all_nodes(i + 1u64, node_count, nodes, values, node_bits)
+        }
+    }
+}
+
+machine clear_node_targets(
+    i: u64,
+    node_count: u64,
+    nodes: @[BitTermNode],
+    node_targets: @mutable [KnownBits]
+)
+    requires i <= node_count
+    requires node_count <= nodes.length
+    requires node_count <= node_targets.length
+    terminates by node_count - i
+{
+    match i >= node_count {
+        true -> {
+        },
+        false -> {
+            node_targets[i] = kb_unknown(nodes[i].width);
+            clear_node_targets(i + 1u64, node_count, nodes, node_targets)
+        }
+    }
+}
+
+machine merge_target_slot(
+    slot: u64,
+    incoming: KnownBits,
+    node_targets: @mutable [KnownBits]
+) -> bool {
+    match slot < node_targets.length {
+        false -> true,
+        true -> {
+            let cur: KnownBits = node_targets[slot];
+            let m: MergeBitsResult = kb_merge(cur, incoming);
+            match !m.ok {
+                true -> false,
+                false -> {
+                    node_targets[slot] = m.bits;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine seed_eq_targets(
+    i: u64,
+    eq_count: u64,
+    node_count: u64,
+    eqs: @[BitEquality],
+    node_bits: @[KnownBits],
+    node_targets: @mutable [KnownBits]
+) -> bool
+    requires i <= eq_count
+    requires eq_count <= eqs.length
+    requires node_count <= node_bits.length
+    requires node_count <= node_targets.length
+    terminates by eq_count - i
+{
+    match i >= eq_count {
+        true -> true,
+        false -> {
+            let eq: BitEquality = eqs[i];
+            let ok1: bool = match eq.right_node < node_count {
+                true -> merge_target_slot(eq.left_node, node_bits[eq.right_node], node_targets),
+                false -> true
+            };
+            match !ok1 {
+                true -> false,
+                false -> {
+                    let ok2: bool = match eq.left_node < node_count {
+                        true -> merge_target_slot(eq.right_node, node_bits[eq.left_node], node_targets),
+                        false -> true
+                    };
+                    match !ok2 {
+                        true -> false,
+                        false -> seed_eq_targets(i + 1u64, eq_count, node_count, eqs, node_bits, node_targets)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Reverse topological backward propagation from `node_targets[rem - 1]` down to `0`,
+// writing newly derived leaf constraints into `values`.
+machine backward_pass_nodes(
+    rem: u64,
+    changed: bool,
+    nodes: @[BitTermNode],
+    node_bits: @[KnownBits],
+    node_targets: @mutable [KnownBits],
+    values: @mutable [KnownBits]
+) -> StepStatus
+    requires rem <= nodes.length
+    requires rem <= node_bits.length
+    requires rem <= node_targets.length
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> StepStatus { ok: true, changed: changed },
+        false -> {
+            let idx: u64 = rem - 1u64;
+            let target: KnownBits = node_targets[idx];
+            match target.mask == 0u64 {
+                true -> backward_pass_nodes(idx, changed, nodes, node_bits, node_targets, values),
+                false -> {
+                    let n: BitTermNode = nodes[idx];
+                    match n.kind == TERM_CONST {
+                        true -> {
+                            let lit: KnownBits = kb_constant(n.width, n.const_val);
+                            match kb_differing_bits(lit, target) != 0u64 {
+                                true -> StepStatus { ok: false, changed: false },
+                                false -> backward_pass_nodes(idx, changed, nodes, node_bits, node_targets, values)
+                            }
+                        },
+                        false ->
+                            match n.kind == TERM_VALUE {
+                                true ->
+                                    match n.value_slot < values.length {
+                                        true -> {
+                                            let cur: KnownBits = values[n.value_slot];
+                                            let m: MergeBitsResult = kb_merge(cur, target);
+                                            match !m.ok {
+                                                true -> StepStatus { ok: false, changed: false },
+                                                false -> {
+                                                    values[n.value_slot] = m.bits;
+                                                    backward_pass_nodes(idx, changed || m.changed, nodes, node_bits, node_targets, values)
+                                                }
+                                            }
+                                        },
+                                        false -> backward_pass_nodes(idx, changed, nodes, node_bits, node_targets, values)
+                                    },
+                                false ->
+                                    match n.kind == TERM_NOT {
+                                        true ->
+                                            match n.left_node < idx {
+                                                true ->
+                                                    match merge_target_slot(n.left_node, kb_bit_not(target), node_targets) {
+                                                        true -> backward_pass_nodes(idx, changed, nodes, node_bits, node_targets, values),
+                                                        false -> StepStatus { ok: false, changed: false }
+                                                    },
+                                                false -> backward_pass_nodes(idx, changed, nodes, node_bits, node_targets, values)
+                                            },
+                                        false -> {
+                                            let l: KnownBits = match n.left_node < idx {
+                                                true -> node_bits[n.left_node],
+                                                false -> kb_unknown(n.width)
+                                            };
+                                            let r: KnownBits = match n.right_node < idx {
+                                                true -> node_bits[n.right_node],
+                                                false -> kb_unknown(n.width)
+                                            };
+                                            let ok_children: bool = match n.kind == TERM_AND {
+                                                true -> {
+                                                    let t_ones: u64 = kb_known_ones(target);
+                                                    let t_zeros: u64 = kb_known_zeros(target);
+                                                    let lt: KnownBits = KnownBits {
+                                                        mask: t_ones | (t_zeros & kb_known_ones(r)),
+                                                        value: t_ones,
+                                                        width: n.width
+                                                    };
+                                                    let rt: KnownBits = KnownBits {
+                                                        mask: t_ones | (t_zeros & kb_known_ones(l)),
+                                                        value: t_ones,
+                                                        width: n.width
+                                                    };
+                                                    let o1: bool = match n.left_node < idx {
+                                                        true -> merge_target_slot(n.left_node, lt, node_targets),
+                                                        false -> true
+                                                    };
+                                                    match !o1 {
+                                                        true -> false,
+                                                        false ->
+                                                            match n.right_node < idx {
+                                                                true -> merge_target_slot(n.right_node, rt, node_targets),
+                                                                false -> true
+                                                            }
+                                                    }
+                                                },
+                                                false ->
+                                                    match n.kind == TERM_OR {
+                                                        true -> {
+                                                            let t_ones: u64 = kb_known_ones(target);
+                                                            let t_zeros: u64 = kb_known_zeros(target);
+                                                            let l_ones: u64 = t_ones & kb_known_zeros(r);
+                                                            let r_ones: u64 = t_ones & kb_known_zeros(l);
+                                                            let lt: KnownBits = KnownBits { mask: t_zeros | l_ones, value: l_ones, width: n.width };
+                                                            let rt: KnownBits = KnownBits { mask: t_zeros | r_ones, value: r_ones, width: n.width };
+                                                            let o1: bool = match n.left_node < idx {
+                                                                true -> merge_target_slot(n.left_node, lt, node_targets),
+                                                                false -> true
+                                                            };
+                                                            match !o1 {
+                                                                true -> false,
+                                                                false ->
+                                                                    match n.right_node < idx {
+                                                                        true -> merge_target_slot(n.right_node, rt, node_targets),
+                                                                        false -> true
+                                                                    }
+                                                            }
+                                                        },
+                                                        false ->
+                                                            match n.kind == TERM_XOR {
+                                                                true -> {
+                                                                    let lt: KnownBits = kb_bit_xor(target, r);
+                                                                    let rt: KnownBits = kb_bit_xor(target, l);
+                                                                    let o1: bool = match n.left_node < idx {
+                                                                        true -> merge_target_slot(n.left_node, lt, node_targets),
+                                                                        false -> true
+                                                                    };
+                                                                    match !o1 {
+                                                                        true -> false,
+                                                                        false ->
+                                                                            match n.right_node < idx {
+                                                                                true -> merge_target_slot(n.right_node, rt, node_targets),
+                                                                                false -> true
+                                                                            }
+                                                                    }
+                                                                },
+                                                                false -> true
+                                                            }
+                                                    }
+                                            };
+                                            match !ok_children {
+                                                true -> StepStatus { ok: false, changed: false },
+                                                false -> backward_pass_nodes(idx, changed, nodes, node_bits, node_targets, values)
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine propagate_fixpoint(
+    rounds_left: u64,
+    eq_count: u64,
+    node_count: u64,
+    eqs: @[BitEquality],
+    nodes: @[BitTermNode],
+    values: @mutable [KnownBits],
+    node_bits: @mutable [KnownBits],
+    node_targets: @mutable [KnownBits]
+) -> bool
+    requires eq_count <= eqs.length
+    requires node_count <= nodes.length
+    requires node_count <= node_bits.length
+    requires node_count <= node_targets.length
+    terminates by rounds_left
+{
+    match rounds_left == 0u64 {
+        true -> true,
+        false -> {
+            eval_all_nodes(0u64, node_count, nodes, values, node_bits);
+            clear_node_targets(0u64, node_count, nodes, node_targets);
+            match !seed_eq_targets(0u64, eq_count, node_count, eqs, node_bits, node_targets) {
+                true -> false,
+                false -> {
+                    let step: StepStatus = backward_pass_nodes(node_count, false, nodes, node_bits, node_targets, values);
+                    match !step.ok {
+                        true -> false,
+                        false ->
+                            match !step.changed {
+                                true -> {
+                                    eval_all_nodes(0u64, node_count, nodes, values, node_bits);
+                                    true
+                                },
+                                false -> propagate_fixpoint(rounds_left - 1u64, eq_count, node_count, eqs, nodes, values, node_bits, node_targets)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Run up to 32 fixpoint iterations of O(N) forward/backward known-bit equality propagation.
+// Returns `false` if premises themselves contradict (refutation must decline).
+public machine propagate_equalities(
+    eq_count: u64,
+    node_count: u64,
+    eqs: @[BitEquality],
+    nodes: @[BitTermNode],
+    values: @mutable [KnownBits],
+    node_bits: @mutable [KnownBits],
+    node_targets: @mutable [KnownBits]
+) -> bool
+    requires eq_count <= eqs.length
+    requires node_count <= nodes.length
+    requires node_count <= node_bits.length
+    requires node_count <= node_targets.length
+{
+    propagate_fixpoint(32u64, eq_count, node_count, eqs, nodes, values, node_bits, node_targets)
+}
+
+// Check whether a required equality `goal` is refuted by propagated `node_bits`.
+public machine conflicting_bit(
+    goal: BitEquality,
+    node_count: u64,
+    nodes: @[BitTermNode],
+    node_bits: @[KnownBits]
+) -> BitConflict
+    requires node_count <= nodes.length
+    requires node_count <= node_bits.length
+{
+    match goal.left_node >= node_count || goal.right_node >= node_count {
+        true -> BitConflict {
+                found: false,
+                bit_index: 0u32,
+                has_required: false,
+                required_bit: false
+            },
+        false -> {
+            let lb: KnownBits = node_bits[goal.left_node];
+            let rb: KnownBits = node_bits[goal.right_node];
+            match lb.width != rb.width {
+                true -> BitConflict {
+                        found: false,
+                        bit_index: 0u32,
+                        has_required: false,
+                        required_bit: false
+                    },
+                false -> {
+                    let diff: u64 = kb_differing_bits(lb, rb);
+                    match diff == 0u64 {
+                        true -> BitConflict {
+                                found: false,
+                                bit_index: 0u32,
+                                has_required: false,
+                                required_bit: false
+                            },
+                        false -> {
+                            let idx: u32 = trailing_zeros_u64(diff);
+                            let bit_mask: u64 = match idx < 64u32 {
+                                true -> 1u64 << (idx as u64),
+                                false -> 0u64
+                            };
+                            let l_is_const: bool = nodes[goal.left_node].kind == TERM_CONST;
+                            let r_is_const: bool = nodes[goal.right_node].kind == TERM_CONST;
+                            match l_is_const && !r_is_const {
+                                true -> BitConflict {
+                                        found: true,
+                                        bit_index: idx,
+                                        has_required: true,
+                                        required_bit: (lb.value & bit_mask) != 0u64
+                                    },
+                                false ->
+                                    match !l_is_const && r_is_const {
+                                        true -> BitConflict {
+                                                found: true,
+                                                bit_index: idx,
+                                                has_required: true,
+                                                required_bit: (rb.value & bit_mask) != 0u64
+                                            },
+                                        false -> BitConflict {
+                                                found: true,
+                                                bit_index: idx,
+                                                has_required: false,
+                                                required_bit: false
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
