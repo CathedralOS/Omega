@@ -192,12 +192,13 @@ machine canonical_path_loop(
     len: u64,
     dst: @mutable [u8; 64],
     out_pos: u64,
-    prev_sep: bool,
-    rem: u64
+    prev_sep: bool
 ) -> u64
-    terminates by rem
+    requires len <= 64u64
+    requires pos <= len
+    terminates by len - pos
 {
-    transition (rem == 0u64 || pos >= len || pos >= 64u64 || out_pos >= 64u64) {
+    transition (pos >= len || pos >= 64u64 || out_pos >= 64u64) {
         true -> out_pos,
         false -> {
             let b: u8 = src[pos];
@@ -206,16 +207,16 @@ machine canonical_path_loop(
             transition (is_sep) {
                 true -> {
                     transition (out_pos == 0u64 || prev_sep) {
-                        true -> canonical_path_loop(src, pos + 1u64, len, dst, out_pos, true, rem - 1u64),
+                        true -> canonical_path_loop(src, pos + 1u64, len, dst, out_pos, true),
                         false -> {
                             dst[out_pos] = 47u8;
-                            canonical_path_loop(src, pos + 1u64, len, dst, out_pos + 1u64, true, rem - 1u64)
+                            canonical_path_loop(src, pos + 1u64, len, dst, out_pos + 1u64, true)
                         }
                     }
                 },
                 false -> {
                     dst[out_pos] = b;
-                    canonical_path_loop(src, pos + 1u64, len, dst, out_pos + 1u64, false, rem - 1u64)
+                    canonical_path_loop(src, pos + 1u64, len, dst, out_pos + 1u64, false)
                 }
             }
         }
@@ -230,7 +231,7 @@ public machine canonical_relative_path_bytes(
     transition (len > 64u64) {
         true -> CanonicalPathResult { bytes: dst, len: 0u64, component_heap_allocs: 0u64 },
         false -> {
-            let raw_out: u64 = canonical_path_loop(src, 0u64, len, @mutable dst, 0u64, false, len) & 127u64;
+            let raw_out: u64 = canonical_path_loop(src, 0u64, len, @mutable dst, 0u64, false) & 127u64;
             transition (raw_out > 0u64 && raw_out <= 64u64) {
                 true -> {
                     let last_idx: u64 = (raw_out - 1u64) & 63u64;
@@ -248,16 +249,17 @@ public machine canonical_relative_path_bytes(
 machine entries_is_sorted_loop(
     entries: @[FrozenEntry; 4],
     idx: u64,
-    count: u64,
-    rem: u64
+    count: u64
 ) -> bool
-    terminates by rem
+    requires count <= 4u64
+    requires idx <= count
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= 3u64 || idx + 1u64 >= count) {
+    transition (idx >= 3u64 || idx + 1u64 >= count) {
         true -> true,
         false -> {
             transition (entries[idx].path_key <= entries[idx + 1u64].path_key) {
-                true -> entries_is_sorted_loop(entries, idx + 1u64, count, rem - 1u64),
+                true -> entries_is_sorted_loop(entries, idx + 1u64, count),
                 false -> false
             }
         }
@@ -282,12 +284,13 @@ machine fold_frozen_entries_loop(
     byte_count: u64,
     has_symlink: bool,
     commitment: u64,
-    already_sorted: bool,
-    rem: u64
+    already_sorted: bool
 ) -> FrozenPackageSummary
-    terminates by rem
+    requires count <= 4u64
+    requires idx <= count
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 4u64) {
+    transition (idx >= count || idx >= 4u64) {
         true ->
             FrozenPackageSummary {
                 err: ID_OK,
@@ -304,7 +307,7 @@ machine fold_frozen_entries_loop(
             transition (entry.node_kind == NODE_DIRECTORY) {
                 true -> {
                     let c2: u64 = mix_commitment(c1, CANONICAL_DIRECTORY_MODE);
-                    fold_frozen_entries_loop(entries, idx + 1u64, count, max_bytes, file_count, byte_count, has_symlink, c2, already_sorted, rem - 1u64)
+                    fold_frozen_entries_loop(entries, idx + 1u64, count, max_bytes, file_count, byte_count, has_symlink, c2, already_sorted)
                 },
                 false -> {
                     transition (entry.node_kind == NODE_FILE) {
@@ -333,8 +336,7 @@ machine fold_frozen_entries_loop(
                                         byte_count + entry.byte_len,
                                         has_symlink,
                                         c2,
-                                        already_sorted,
-                                        rem - 1u64
+                                        already_sorted
                                     )
                                 }
                             }
@@ -342,7 +344,7 @@ machine fold_frozen_entries_loop(
                         false -> {
                             let c2: u64 = mix_commitment(c1, NODE_SYMLINK);
                             let next_files: u64 = (file_count & 1023u64) + 1u64;
-                            fold_frozen_entries_loop(entries, idx + 1u64, count, max_bytes, next_files, byte_count, true, c2, already_sorted, rem - 1u64)
+                            fold_frozen_entries_loop(entries, idx + 1u64, count, max_bytes, next_files, byte_count, true, c2, already_sorted)
                         }
                     }
                 }
@@ -377,9 +379,9 @@ public machine summarize_frozen_entries(
                 commitment: 0u64
             },
         false -> {
-            let sorted: bool = entries_is_sorted_loop(entries, 0u64, count, count);
+            let sorted: bool = entries_is_sorted_loop(entries, 0u64, count);
             let seed: u64 = mix_commitment(4u64, count);
-            fold_frozen_entries_loop(entries, 0u64, count, max_bytes, 0u64, 0u64, false, seed, sorted, count)
+            fold_frozen_entries_loop(entries, 0u64, count, max_bytes, 0u64, 0u64, false, seed, sorted)
         }
     }
 }
