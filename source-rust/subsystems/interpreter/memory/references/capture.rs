@@ -48,15 +48,19 @@ impl TerminalExecution<'_> {
             .iter()
             .position(|segment| *segment == StructuralPathSegment::Referent)
             .unwrap_or(path.len())];
-        let resident = self.live_affine_frontier.iter().any(|entry| {
-            entry.place == place
-                && prefix.starts_with(&entry.path)
-                && (!entry.path.is_empty() || entry.structural_type == structural_type)
-        }) || self.live_claims.values().any(|claim| {
-            claim.place == Some(place)
-                && claim.multiplicity == Some(StructuralMultiplicity::Linear)
-                && prefix.starts_with(&claim.path)
-        });
+        let resident = self
+            .live_affine_frontier
+            .range(crate::engine::custody::frontier_place_start(place)..)
+            .take_while(|entry| entry.place == place)
+            .any(|entry| {
+                prefix.starts_with(&entry.path)
+                    && (!entry.path.is_empty() || entry.structural_type == structural_type)
+            })
+            || self.live_claims.values().any(|claim| {
+                claim.place == Some(place)
+                    && claim.multiplicity == Some(StructuralMultiplicity::Linear)
+                    && prefix.starts_with(&claim.path)
+            });
         if resident || self.resident_storage_region(place, structural_type, prefix)? {
             Ok(authority)
         } else {
@@ -860,8 +864,12 @@ impl TerminalExecution<'_> {
                     referent.projected_qualifications.push(row);
                 }
             }
-            referent.qualifications.sort();
-            referent.projected_qualifications.sort();
+            if !referent.qualifications.is_sorted() {
+                referent.qualifications.sort_unstable();
+            }
+            if !referent.projected_qualifications.is_sorted() {
+                referent.projected_qualifications.sort_unstable();
+            }
             if let Some(ram) = &mut placed {
                 ram.presentation = referent.clone();
             }
@@ -904,9 +912,13 @@ impl TerminalExecution<'_> {
             }
         }
         drop(memberships);
-        referent.qualifications.sort();
+        if !referent.qualifications.is_sorted() {
+            referent.qualifications.sort_unstable();
+        }
         referent.qualifications.dedup();
-        referent.projected_qualifications.sort();
+        if !referent.projected_qualifications.is_sorted() {
+            referent.projected_qualifications.sort_unstable();
+        }
         referent.projected_qualifications.dedup();
         let mut required_projected = Vec::new();
         terminal_psi::StructuralPathQualification::append_under(
@@ -929,7 +941,9 @@ impl TerminalExecution<'_> {
             &[StructuralPathSegment::Referent],
             &mut projected,
         );
-        projected.sort();
+        if !projected.is_sorted() {
+            projected.sort_unstable();
+        }
         projected.dedup();
         if !access_covers(source.access, access)
             || projected_qualifications
@@ -937,7 +951,7 @@ impl TerminalExecution<'_> {
                 .any(|row| !row.path.starts_with(&[StructuralPathSegment::Referent]))
             || required_projected
                 .iter()
-                .any(|row| !projected.contains(row))
+                .any(|row| projected.binary_search(row).is_err())
             || (access != StructuralAccess::SharedBorrow
                 && projected.iter().any(|row| {
                     !required_projected.contains(row)

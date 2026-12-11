@@ -82,11 +82,10 @@ pub(crate) mod windows {
                 let case_membership =
                     |current: &StructuralAffineDiscard| self.stored_case_at(current);
                 if let Some(containing) = frontier
-                    .iter()
+                    .range(super::frontier_place_start(completion.place)..)
+                    .take_while(|entry| entry.place == completion.place)
                     .find(|entry| {
-                        entry.place == completion.place
-                            && entry.path != completion.path
-                            && completion.path.starts_with(&entry.path)
+                        entry.path != completion.path && completion.path.starts_with(&entry.path)
                     })
                     .cloned()
                 {
@@ -99,9 +98,11 @@ pub(crate) mod windows {
                         &case_membership,
                     )?;
                 }
-                frontier.retain(|entry| {
-                    entry.place != completion.place || !entry.path.starts_with(&completion.path)
-                });
+                super::remove_frontier_entries_for_place(
+                    &mut frontier,
+                    completion.place,
+                    |entry| entry.path.starts_with(&completion.path),
+                );
                 if completion.multiplicity == StructuralMultiplicity::Affine {
                     frontier.insert(StructuralAffineDiscard {
                         place: completion.place,
@@ -197,10 +198,11 @@ pub(crate) mod windows {
                 }
                 if result.multiplicity == StructuralMultiplicity::Unrestricted
                     && selected.is_empty()
-                    && !self.live_affine_frontier.iter().any(|entry| {
-                        entry.place == source
-                            && structural_paths_may_overlap(&entry.path, &argument.path)
-                    })
+                    && !self
+                        .live_affine_frontier
+                        .range(super::frontier_place_start(source)..)
+                        .take_while(|entry| entry.place == source)
+                        .any(|entry| structural_paths_may_overlap(&entry.path, &argument.path))
                 {
                     return Ok(self.live_claims.clone());
                 }
@@ -253,10 +255,9 @@ pub(crate) mod windows {
                     return Err(TerminalInterpretError::ClaimTransferMismatch);
                 }
                 if let Some(containing) = frontier
-                    .iter()
-                    .find(|entry| {
-                        entry.place == destination.place && restored.path.starts_with(&entry.path)
-                    })
+                    .range(super::frontier_place_start(destination.place)..)
+                    .take_while(|entry| entry.place == destination.place)
+                    .find(|entry| restored.path.starts_with(&entry.path))
                     .cloned()
                 {
                     frontier.remove(&containing);
@@ -421,9 +422,11 @@ impl crate::engine::execution::TerminalExecution<'_> {
             &argument.path,
         )
         .ok_or(malformed())?;
-        let component_covers_operand = self.live_affine_frontier.iter().any(|component| {
-            component.place == argument.place && argument.path.starts_with(&component.path)
-        });
+        let component_covers_operand = self
+            .live_affine_frontier
+            .range(frontier_place_start(argument.place)..)
+            .take_while(|component| component.place == argument.place)
+            .any(|component| argument.path.starts_with(&component.path));
         if selected.multiplicity != StructuralMultiplicity::Unrestricted
             && !component_covers_operand
         {
@@ -598,7 +601,7 @@ pub(crate) fn retire_cleanup_home(
     } else {
         scalar_arrays.remove(&place);
     }
-    frontier.retain(|entry| entry.place != place);
+    remove_frontier_entries_for_place(frontier, place, |_| true);
     Ok(())
 }
 
@@ -1241,7 +1244,9 @@ pub(crate) fn complete_claims(
             )
         })
         .collect();
-    rows.sort_unstable_by_key(|row| row.0);
+    if !rows.is_sorted_by_key(|row| row.0) {
+        rows.sort_unstable_by_key(|row| row.0);
+    }
     terminal_semantics::owned_structure::validate_claim_transfers(caller_arguments, held, rows)
         .map_err(|_| TerminalInterpretError::CompletionReceiptMismatch)?;
     let mut remaining = caller_claims.clone();
