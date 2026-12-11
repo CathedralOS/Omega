@@ -32,12 +32,12 @@ impl<K: Eq + Hash, V> FlatIndexMap<K, V> {
             return None;
         }
         let mask = self.slots.len() - 1;
-        let mut idx = Self::hash_key(key) & mask;
-        while let Some((existing, value)) = &self.slots[idx] {
+        let mut slot_index = Self::hash_key(key) & mask;
+        while let Some((existing, value)) = &self.slots[slot_index] {
             if existing == key {
                 return Some(value);
             }
-            idx = (idx + 1) & mask;
+            slot_index = (slot_index + 1) & mask;
         }
         None
     }
@@ -47,14 +47,14 @@ impl<K: Eq + Hash, V> FlatIndexMap<K, V> {
             self.grow();
         }
         let mask = self.slots.len() - 1;
-        let mut idx = Self::hash_key(&key) & mask;
-        while let Some((existing, existing_value)) = &mut self.slots[idx] {
+        let mut slot_index = Self::hash_key(&key) & mask;
+        while let Some((existing, existing_value)) = &mut self.slots[slot_index] {
             if existing == &key {
                 return Some(std::mem::replace(existing_value, value));
             }
-            idx = (idx + 1) & mask;
+            slot_index = (slot_index + 1) & mask;
         }
-        self.slots[idx] = Some((key, value));
+        self.slots[slot_index] = Some((key, value));
         self.len += 1;
         None
     }
@@ -78,11 +78,11 @@ impl<K: Eq + Hash, V> FlatIndexMap<K, V> {
         next.resize_with(new_cap, || None);
         let mask = new_cap - 1;
         for entry in self.slots.drain(..).flatten() {
-            let mut idx = Self::hash_key(&entry.0) & mask;
-            while next[idx].is_some() {
-                idx = (idx + 1) & mask;
+            let mut slot_index = Self::hash_key(&entry.0) & mask;
+            while next[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
             }
-            next[idx] = Some(entry);
+            next[slot_index] = Some(entry);
         }
         self.slots = next;
     }
@@ -99,16 +99,22 @@ impl<'a, K: Eq + Hash, V> FlatIndexEntry<'a, K, V> {
             self.map.grow();
         }
         let mask = self.map.slots.len() - 1;
-        let mut idx = FlatIndexMap::<K, V>::hash_key(&self.key) & mask;
-        while let Some((existing, _)) = &self.map.slots[idx] {
+        let mut slot_index = FlatIndexMap::<K, V>::hash_key(&self.key) & mask;
+        while let Some((existing, _)) = &self.map.slots[slot_index] {
             if existing == &self.key {
-                return &mut self.map.slots[idx].as_mut().expect("occupied slot").1;
+                return &mut self.map.slots[slot_index]
+                    .as_mut()
+                    .expect("occupied slot")
+                    .1;
             }
-            idx = (idx + 1) & mask;
+            slot_index = (slot_index + 1) & mask;
         }
-        self.map.slots[idx] = Some((self.key, default));
+        self.map.slots[slot_index] = Some((self.key, default));
         self.map.len += 1;
-        &mut self.map.slots[idx].as_mut().expect("inserted slot").1
+        &mut self.map.slots[slot_index]
+            .as_mut()
+            .expect("inserted slot")
+            .1
     }
 }
 
@@ -343,27 +349,29 @@ impl Denotation {
     }
 
     pub(super) fn constant(&mut self, decl: u32) -> TermHandle {
-        let idx = decl as usize;
-        if let Some(&Some(h)) = self.tables.constants.get(idx) {
-            return h;
+        let declaration_index = decl as usize;
+        if let Some(&Some(constant_term)) = self.tables.constants.get(declaration_index) {
+            return constant_term;
         }
-        let h = self.arena.insert(Term::Constant {
+        let constant_term = self.arena.insert(Term::Constant {
             declaration: decl,
             levels: Vec::new(),
         });
-        if self.tables.constants.len() <= idx {
-            self.tables.constants.resize(idx + 1, None);
+        if self.tables.constants.len() <= declaration_index {
+            self.tables.constants.resize(declaration_index + 1, None);
         }
-        self.tables.constants[idx] = Some(h);
-        h
+        self.tables.constants[declaration_index] = Some(constant_term);
+        constant_term
     }
 
     pub(super) fn record_closed_math_value(&mut self, pos: u32, value: BigInt) {
-        let idx = pos as usize;
-        if self.tables.closed_math_values.len() <= idx {
-            self.tables.closed_math_values.resize(idx + 1, None);
+        let declaration_index = pos as usize;
+        if self.tables.closed_math_values.len() <= declaration_index {
+            self.tables
+                .closed_math_values
+                .resize(declaration_index + 1, None);
         }
-        self.tables.closed_math_values[idx] = Some(value);
+        self.tables.closed_math_values[declaration_index] = Some(value);
     }
 
     pub(super) fn closed_math_value(&self, term: TermHandle) -> Option<BigInt> {
