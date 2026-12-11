@@ -1,0 +1,100 @@
+// Pure Omega port of proof-admission canonical connective detection and
+// IEEE comparison logical complement denotation.
+// Mirrors: `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/predicate_denotation/predicate_denotation.rs`.
+
+public data PropKind [copy] {
+    case Truth;
+    case Falsehood;
+    case Atom;
+    case Conjunction;
+    case Disjunction;
+}
+
+public data PropRow [copy] {
+    kind: PropKind;
+    atom_id: u64;
+}
+
+public data IeeeCmpKind [copy] {
+    case Equal;
+    case NotEqual;
+    case LessThan;
+    case LessOrEqual;
+    case GreaterThan;
+    case GreaterOrEqual;
+}
+
+machine is_special_child(
+    row: PropRow,
+    is_conjunction: bool
+) -> bool {
+    match row.kind {
+        PropKind::Truth -> true,
+        PropKind::Falsehood -> true,
+        PropKind::Conjunction -> is_conjunction,
+        PropKind::Disjunction -> !is_conjunction,
+        PropKind::Atom -> false
+    }
+}
+
+machine check_canonical_step(
+    rows: @[PropRow],
+    is_conjunction: bool,
+    first_child: u64,
+    count: u64,
+    offset: u64,
+    prev_atom: u64
+) -> bool
+    requires offset <= count
+    terminates by count - offset
+{
+    match offset >= count {
+        true -> true,
+        false ->
+            match first_child > 4294967295u64 || offset > 4294967295u64 {
+                true -> false,
+                false -> {
+                    let idx: u64 = first_child + offset;
+                    match idx >= rows.length {
+                        true -> false,
+                        false -> {
+                            let row: PropRow = rows[idx];
+                            match is_special_child(row, is_conjunction) {
+                                true -> false,
+                                false ->
+                                    match offset > 0u64 && prev_atom >= row.atom_id {
+                                        true -> false,
+                                        false -> check_canonical_step(rows, is_conjunction, first_child, count, offset + 1u64, row.atom_id)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine is_canonical_connective(
+    rows: @[PropRow],
+    is_conjunction: bool,
+    first_child: u64,
+    child_count: u64
+) -> bool {
+    match child_count < 2u64 {
+        true -> false,
+        false -> check_canonical_step(rows, is_conjunction, first_child, child_count, 0u64, 0u64)
+    }
+}
+
+public machine negate_ieee_cmp(
+    kind: IeeeCmpKind
+) -> IeeeCmpKind {
+    match kind {
+        IeeeCmpKind::Equal -> IeeeCmpKind::NotEqual,
+        IeeeCmpKind::NotEqual -> IeeeCmpKind::Equal,
+        IeeeCmpKind::LessThan -> IeeeCmpKind::GreaterOrEqual,
+        IeeeCmpKind::LessOrEqual -> IeeeCmpKind::GreaterThan,
+        IeeeCmpKind::GreaterThan -> IeeeCmpKind::LessOrEqual,
+        IeeeCmpKind::GreaterOrEqual -> IeeeCmpKind::LessThan
+    }
+}
