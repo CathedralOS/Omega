@@ -54,9 +54,7 @@ public machine validate_policy_activation_match(
     published_program_matches: bool,
     target_profile_matches: bool,
     native_target_matches: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     package_matches && published_program_matches && target_profile_matches && native_target_matches
 }
 
@@ -65,9 +63,7 @@ public machine validate_build_config_inventory(
     has_wire_compatibility_demands: bool,
     has_grants: bool,
     has_behavior_exclusions: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     !has_default_provider_selections && !has_wire_compatibility_demands && !has_grants && !has_behavior_exclusions
 }
 
@@ -78,9 +74,7 @@ public machine is_unowned_toolchain_sealed_intrinsic(
     has_realization_package: bool,
     has_provider_owner: bool,
     provider_owner_has_package: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     has_sealed_intrinsic && is_compiler_intrinsic_binding && !has_requirement_package && !has_realization_package && has_provider_owner && !provider_owner_has_package
 }
 
@@ -90,9 +84,7 @@ public machine is_retained_native_callback_application(
     inbound_boundary_exists: bool,
     registrar_machine_exists: bool,
     has_matching_boundary_call: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     entry_admitted && has_inbound_boundary && inbound_boundary_exists && registrar_machine_exists && has_matching_boundary_call
 }
 
@@ -104,9 +96,7 @@ public machine validate_module_authority_inventory(
     has_unretained_external_providers: bool,
     has_unretained_callback_applications: bool,
     has_service_register_access: bool
-) -> u8
-    terminates?
-{
+) -> u8 {
     match has_provider_instance_requirements || has_boundary_application_candidates || has_boundary_application_demands || has_interrupt_registrations
             || has_unretained_external_providers || has_unretained_callback_applications {
         true -> MODULE_INVENTORY_REFUSED_BOUNDARY_AUTHORITY,
@@ -123,9 +113,7 @@ public machine classify_declaration_inventory_data(
     is_public: bool,
     in_product_scope: bool,
     in_build_scope: bool
-) -> u8
-    terminates?
-{
+) -> u8 {
     match is_public && in_build_scope {
         true -> DATA_INVENTORY_REFUSE_BUILD_PUBLIC,
         false ->
@@ -142,17 +130,13 @@ public machine declaration_inventory_machine_is_refused(
     supplies_checked_body: bool,
     in_product_scope: bool,
     in_build_scope: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     !is_selected_build && (is_public || !supplies_checked_body) && !in_product_scope && in_build_scope
 }
 
 public machine project_representation_target(
     target_profile_code: u8
-) -> RepresentationTargetProjection
-    terminates?
-{
+) -> RepresentationTargetProjection {
     match target_profile_code == TARGET_PROFILE_LINUX_ARM64 {
         true ->
             RepresentationTargetProjection {
@@ -268,9 +252,7 @@ public machine validate_preparation_stage(
     entry_is_machine: bool,
     has_callable_contract: bool,
     callable_identity_matches: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     has_executed_entry && has_observation_summary && has_accepted_build && entry_is_machine && has_callable_contract && callable_identity_matches
 }
 
@@ -278,8 +260,6 @@ public machine validate_restricted_build_request_target(
     has_selected_target: bool,
     selected_target_id: u64,
     reviewed_target_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     !has_selected_target || selected_target_id == reviewed_target_id
 }

@@ -3,8 +3,7 @@ use product_queries.omg;
 
 public trait BuildPlanningSourceTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -25,7 +24,6 @@ machine require_true(
 public machine test_build_recheck_eligibility_slot_and_settlement()
     satisfies BuildPlanningSourceTests::run
     crashes? Trap
-    terminates?
 {
     let toolchain_only: [|build_recheck|::ConstantReadSummary; 1] = [|build_recheck|::ConstantReadSummary { has_declaration: true, origin_is_toolchain: true }];
     require_true(!|build_recheck|::product_owes_build_recheck(|build_recheck|::SUBJECT_VALIDATION_ENTRY_ONLY, false, @toolchain_only[..], 1u64));
@@ -71,7 +69,6 @@ public machine test_build_recheck_eligibility_slot_and_settlement()
 public machine test_product_query_dependencies_and_frontiers()
     satisfies BuildPlanningSourceTests::run
     crashes? Trap
-    terminates?
 {
     let requests: [|product_queries|::IssuedProductDependencySummary; 3] = [
         |product_queries|::IssuedProductDependencySummary {

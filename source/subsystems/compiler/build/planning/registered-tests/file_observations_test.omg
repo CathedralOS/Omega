@@ -3,8 +3,7 @@ use plan_and_wasm.omg as pw;
 
 public trait FileObservationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -28,7 +27,6 @@ machine require_true(
 public machine test_sorted_file_observations_and_comparison()
     satisfies FileObservationsTests::run
     crashes? Trap
-    terminates?
 {
     // Pool: "a.txt"(0..5) + "disk.img"(5..13) + "z.bin"(13..18) + "hello"(18..23) + "hellX"(23..28)
     let pool: [u8; 28] = "a.txtdisk.imgz.binhellohellX";
@@ -164,7 +162,6 @@ public machine test_sorted_file_observations_and_comparison()
 public machine test_engine_planning_wasm_shared_memory_and_trap_stderr()
     satisfies FileObservationsTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|pw|::target_provides_default_finite_stdin(|pw|::TARGET_PROFILE_MACOS_ARM64));
     require_true(|pw|::target_provides_default_finite_stdin(|pw|::TARGET_PROFILE_WASM32_WASI_P2));

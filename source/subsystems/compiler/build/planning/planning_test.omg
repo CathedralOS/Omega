@@ -5,8 +5,7 @@ use registered_tests.omg as rt;
 
 public trait BuildPlanningTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -32,7 +31,6 @@ machine require_true(
 public machine test_process_exit_and_trap_observations()
     satisfies BuildPlanningTests::run
     crashes? Trap
-    terminates?
 {
     // Trap presentation per architecture and target profile.
     let linux_x64_trap: |obs|::OptExitObservation = |obs|::trap_presentation(|tp|::PROFILE_LINUX_X64);
@@ -86,7 +84,6 @@ public machine test_process_exit_and_trap_observations()
 public machine test_registered_test_streams_and_comparison()
     satisfies BuildPlanningTests::run
     crashes? Trap
-    terminates?
 {
     let out_full: [u8; 2] = [255u8, 66u8];
     let out_short: [u8; 1] = [255u8];
@@ -148,7 +145,6 @@ public machine test_registered_test_streams_and_comparison()
 public machine test_authority_and_demand_dense_lookups()
     satisfies BuildPlanningTests::run
     crashes? Trap
-    terminates?
 {
     // Critical service classification matches Rust `authority.rs::critical_class`.
     require_true(|ad|::critical_service_class(|ad|::VOCAB_NETWORK) == |ad|::AUTHORITY_NETWORK);

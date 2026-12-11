@@ -3,8 +3,7 @@ use outgoing_operations.omg;
 
 public trait BuildPlanningProductTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -25,7 +24,6 @@ machine require_true(
 public machine test_process_exit_and_crash_observations()
     satisfies BuildPlanningProductTests::run
     crashes? Trap
-    terminates?
 {
     let exited_70: |observations|::ProcessExitObservation = |observations|::observation_exited(70i32);
     require_true(|observations|::matches_host_presentation(exited_70, 70i32, true) == |observations|::PRESENTATION_MATCHED);
@@ -68,7 +66,6 @@ public machine test_process_exit_and_crash_observations()
 public machine test_outgoing_operations_classification_and_entry_resolution()
     satisfies BuildPlanningProductTests::run
     crashes? Trap
-    terminates?
 {
     let imported: |outgoing_operations|::BoundaryClassificationResult = |outgoing_operations|::classify_outgoing_boundary(
         true,

@@ -19,15 +19,13 @@ public trait PackageReviewTests {
     machine run(
         bufs: @mutable PackageReviewTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data PackageReviewTestFn = machine(bufs: @mutable PackageReviewTestBufs) crashes? Trap terminates?;
+public data PackageReviewTestFn = machine(bufs: @mutable PackageReviewTestBufs) crashes? Trap;
 
 public machine with_package_review_bufs<const Test: PackageReviewTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: PackageReviewTestBufs;
     Test(@mutable bufs);
@@ -95,7 +93,6 @@ public machine test_critical_authority_classes_and_hosted_suppliers(
 )
     satisfies PackageReviewTests::run
     crashes? Trap
-    terminates?
 {
     // Critical CoreVocabulary classifications (`authority.rs`).
     require_true(|ar|::critical_class(|cv|::CV_NETWORK_SERVICE, 0u8) == |ar|::DANGEROUS_CLASS_NETWORK);
@@ -197,7 +194,6 @@ public machine test_csr_call_paths_unsafe_admission_and_target_scope(
 )
     satisfies PackageReviewTests::run
     crashes? Trap
-    terminates?
 {
     let m0: |ar|::CallableNode = |ar|::CallableNode { is_boundary: false, id: 0u32 };
     let m1: |ar|::CallableNode = |ar|::CallableNode { is_boundary: false, id: 1u32 };
@@ -290,7 +286,6 @@ public machine test_carried_types_exposure_promotion_and_service_joins(
 )
     satisfies PackageReviewTests::run
     crashes? Trap
-    terminates?
 {
     // CarriedTypes supplier uniqueness, target check, and exposure promotion (`carried_types.rs`).
     let pkg_a: [u8; 32] = fill_digest(5u8);
@@ -356,7 +351,6 @@ public machine test_policy_inventory_target_projection_and_preparations(
 )
     satisfies PackageReviewTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|pp|::validate_policy_activation_match(true, true, true, true));
     require_true(!|pp|::validate_policy_activation_match(true, false, true, true));
