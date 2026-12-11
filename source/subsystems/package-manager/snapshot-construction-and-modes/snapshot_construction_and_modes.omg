@@ -80,12 +80,13 @@ machine resolve_dir_components_loop(
     open_outcomes: @[u64; 4],
     idx: u64,
     count: u64,
-    syscalls: u64,
-    rem: u64
+    syscalls: u64
 ) -> ParentResolvePlan
-    terminates by rem
+    requires count <= 4u64
+    requires idx <= count
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 4u64) {
+    transition (idx >= count || idx >= 4u64) {
         true -> ParentResolvePlan {
                 err: OPEN_OK,
                 borrowed_root_directly: false,
@@ -94,10 +95,10 @@ machine resolve_dir_components_loop(
         false -> {
             let outcome: u64 = open_outcomes[idx];
             transition (outcome == OPEN_OK) {
-                true -> resolve_dir_components_loop(open_outcomes, idx + 1u64, count, (syscalls & 255u64) + 1u64, rem - 1u64),
+                true -> resolve_dir_components_loop(open_outcomes, idx + 1u64, count, (syscalls & 255u64) + 1u64),
                 false -> {
                     transition (outcome == OPEN_NOT_FOUND) {
-                        true -> resolve_dir_components_loop(open_outcomes, idx + 1u64, count, (syscalls & 255u64) + 3u64, rem - 1u64),
+                        true -> resolve_dir_components_loop(open_outcomes, idx + 1u64, count, (syscalls & 255u64) + 3u64),
                         false -> ParentResolvePlan {
                                 err: OPEN_NOT_CONCRETE_DIR,
                                 borrowed_root_directly: false,
@@ -128,7 +129,7 @@ public machine resolve_snapshot_parent_plan(
                         borrowed_root_directly: false,
                         dir_syscalls: 0u64
                     },
-                false -> resolve_dir_components_loop(open_outcomes, 0u64, component_count, 1u64, component_count)
+                false -> resolve_dir_components_loop(open_outcomes, 0u64, component_count, 1u64)
             }
         }
     }
@@ -138,12 +139,13 @@ machine verify_tree_entries_loop(
     is_unix: bool,
     entries: @[SnapshotTreeEntry; 4],
     idx: u64,
-    count: u64,
-    rem: u64
+    count: u64
 ) -> TreeVerifyResult
-    terminates by rem
+    requires count <= 4u64
+    requires idx <= count
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 4u64) {
+    transition (idx >= count || idx >= 4u64) {
         true -> TreeVerifyResult {
                 err: VERIFY_OK,
                 duplicate_dir_fstats: 0u64,
@@ -167,7 +169,7 @@ machine verify_tree_entries_loop(
                                         duplicate_dir_fstats: 0u64,
                                         checked_entries: idx
                                     },
-                                false -> verify_tree_entries_loop(is_unix, entries, idx + 1u64, count, rem - 1u64)
+                                false -> verify_tree_entries_loop(is_unix, entries, idx + 1u64, count)
                             }
                         }
                     }
@@ -188,14 +190,14 @@ machine verify_tree_entries_loop(
                                                 duplicate_dir_fstats: 0u64,
                                                 checked_entries: idx
                                             },
-                                        false -> verify_tree_entries_loop(is_unix, entries, idx + 1u64, count, rem - 1u64)
+                                        false -> verify_tree_entries_loop(is_unix, entries, idx + 1u64, count)
                                     }
                                 }
                             }
                         },
                         false -> {
                             transition (e.kind == ENTRY_SYMLINK) {
-                                true -> verify_tree_entries_loop(is_unix, entries, idx + 1u64, count, rem - 1u64),
+                                true -> verify_tree_entries_loop(is_unix, entries, idx + 1u64, count),
                                 false -> TreeVerifyResult {
                                         err: VERIFY_UNSUPPORTED_ENTRY,
                                         duplicate_dir_fstats: 0u64,
@@ -229,7 +231,7 @@ public machine verify_open_snapshot_tree_modes_plan(
                         duplicate_dir_fstats: 0u64,
                         checked_entries: 0u64
                     },
-                false -> verify_tree_entries_loop(is_unix, entries, 0u64, count, count)
+                false -> verify_tree_entries_loop(is_unix, entries, 0u64, count)
             }
         }
     }
