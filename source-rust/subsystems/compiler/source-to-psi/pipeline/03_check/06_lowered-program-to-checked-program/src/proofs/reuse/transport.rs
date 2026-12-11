@@ -183,8 +183,9 @@ pub fn reverify_at_call(
     }
     .proof_evidence(&saved.proof)
     .map_err(|refused| {
-        refused
-            .unwrap_or_else(|| foreign("the proof evidence names a callee value that is not a formal"))
+        refused.unwrap_or_else(|| {
+            foreign("the proof evidence names a callee value that is not a formal")
+        })
     })?;
     let context = PropositionContext::from_value_types(
         tables
@@ -264,11 +265,86 @@ pub(super) struct Transport<'a> {
     pub(super) axiom: &'a dyn Fn(usize) -> Checked<usize>,
 }
 
+const EMPTY_TRANSPORT_BUCKET: u32 = u32::MAX;
+
+#[derive(Default)]
+pub(super) struct TransportedProofIndex {
+    entries: Vec<(usize, std::sync::Arc<ProofNode>)>,
+    buckets: Vec<u32>,
+}
+
+impl TransportedProofIndex {
+    fn hash_address(node_address: usize) -> usize {
+        let mixed = (node_address as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (mixed ^ (mixed >> 32)) as usize
+    }
+
+    fn get(&self, node_address: usize) -> Option<&std::sync::Arc<ProofNode>> {
+        if self.buckets.is_empty() {
+            return None;
+        }
+        let bucket_mask = self.buckets.len() - 1;
+        let mut bucket_index = Self::hash_address(node_address) & bucket_mask;
+        for _ in 0..self.buckets.len() {
+            let entry_slot = self.buckets[bucket_index];
+            if entry_slot == EMPTY_TRANSPORT_BUCKET {
+                return None;
+            }
+            let (entry_address, entry_node) = &self.entries[entry_slot as usize];
+            if *entry_address == node_address {
+                return Some(entry_node);
+            }
+            bucket_index = (bucket_index + 1) & bucket_mask;
+        }
+        None
+    }
+
+    fn insert(&mut self, node_address: usize, transported: std::sync::Arc<ProofNode>) {
+        let next_entry_count = self.entries.len() + 1;
+        if self.buckets.is_empty() || next_entry_count * 10 > self.buckets.len() * 7 {
+            let next_capacity = if self.buckets.is_empty() {
+                16
+            } else {
+                self.buckets.len() * 2
+            };
+            let mut next_buckets = vec![EMPTY_TRANSPORT_BUCKET; next_capacity];
+            let bucket_mask = next_capacity - 1;
+            for (entry_index, (entry_address, _)) in self.entries.iter().enumerate() {
+                let mut bucket_index = Self::hash_address(*entry_address) & bucket_mask;
+                while next_buckets[bucket_index] != EMPTY_TRANSPORT_BUCKET {
+                    bucket_index = (bucket_index + 1) & bucket_mask;
+                }
+                next_buckets[bucket_index] =
+                    u32::try_from(entry_index).expect("TransportedProofIndex index overflow");
+            }
+            self.buckets = next_buckets;
+        }
+        let bucket_mask = self.buckets.len() - 1;
+        let mut bucket_index = Self::hash_address(node_address) & bucket_mask;
+        loop {
+            let entry_slot = self.buckets[bucket_index];
+            if entry_slot == EMPTY_TRANSPORT_BUCKET {
+                let next_entry_slot = u32::try_from(self.entries.len())
+                    .expect("TransportedProofIndex entry overflow");
+                self.entries.push((node_address, transported));
+                self.buckets[bucket_index] = next_entry_slot;
+                return;
+            }
+            let (entry_address, entry_node) = &mut self.entries[entry_slot as usize];
+            if *entry_address == node_address {
+                *entry_node = transported;
+                return;
+            }
+            bucket_index = (bucket_index + 1) & bucket_mask;
+        }
+    }
+}
+
 impl Transport<'_> {
     /// The moved proof evidence, or the refusal of a hypothesis it cites;
     /// `None` when a value, term or rule form has no counterpart.
     pub(super) fn proof_evidence(&self, node: &ProofNode) -> Result<ProofNode, Option<Refusal>> {
-        let mut shared = arena::HandleKeyMap::default();
+        let mut shared = TransportedProofIndex::default();
         self.node(node, &mut shared)
     }
 
@@ -476,10 +552,10 @@ impl Transport<'_> {
     pub(super) fn shared_node(
         &self,
         node: &std::sync::Arc<ProofNode>,
-        shared: &mut arena::HandleKeyMap<usize, std::sync::Arc<ProofNode>>,
+        shared: &mut TransportedProofIndex,
     ) -> Result<std::sync::Arc<ProofNode>, Option<Refusal>> {
         let ptr = std::sync::Arc::as_ptr(node) as usize;
-        if let Some(existing) = shared.get(&ptr) {
+        if let Some(existing) = shared.get(ptr) {
             return Ok(existing.clone());
         }
         let built = std::sync::Arc::new(self.node(node, shared)?);
@@ -490,7 +566,7 @@ impl Transport<'_> {
     pub(super) fn shared_nodes(
         &self,
         children: &[std::sync::Arc<ProofNode>],
-        shared: &mut arena::HandleKeyMap<usize, std::sync::Arc<ProofNode>>,
+        shared: &mut TransportedProofIndex,
     ) -> Result<Vec<std::sync::Arc<ProofNode>>, Option<Refusal>> {
         children
             .iter()
@@ -501,7 +577,7 @@ impl Transport<'_> {
     pub(super) fn node(
         &self,
         node: &ProofNode,
-        shared: &mut arena::HandleKeyMap<usize, std::sync::Arc<ProofNode>>,
+        shared: &mut TransportedProofIndex,
     ) -> Result<ProofNode, Option<Refusal>> {
         let rule = match &node.rule {
             ProofRule::Primitive(_) => node.rule.clone(),

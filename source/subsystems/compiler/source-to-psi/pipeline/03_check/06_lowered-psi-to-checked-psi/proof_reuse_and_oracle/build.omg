@@ -1,0 +1,8 @@
+use proof_reuse_and_oracle_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage06_proof_reuse_and_oracle" };
+    _ = builder.tests.group::<|proof_reuse_and_oracle_test|::ProofReuseAndOracleTests::run, |proof_reuse_and_oracle_test|::with_proof_reuse_oracle_workspace>();
+}
