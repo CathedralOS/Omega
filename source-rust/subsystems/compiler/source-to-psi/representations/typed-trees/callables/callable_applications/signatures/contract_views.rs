@@ -10,7 +10,6 @@ impl TypedTrees {
     ) -> impl Iterator<Item = CallableContractScope<'_>> {
         self.applied_callable_signatures
             .iter()
-            .filter(|(_, prepared)| self.callable_application_owner_is_live(prepared))
             .filter_map(move |(_, prepared)| match prepared.owner {
                 AppliedCallableOwner::Trait {
                     declaration, scope, ..
@@ -111,6 +110,13 @@ impl TypedTrees {
     }
 
     pub fn retain_live_trait_callable_applications(&mut self) {
+        if !self
+            .applied_callable_signatures
+            .iter()
+            .any(|(_, prepared)| matches!(prepared.owner, AppliedCallableOwner::Trait { .. }))
+        {
+            return;
+        }
         let key_of =
             |declaration: SymbolHandle,
              application: crate::source_state::type_identity::NormalizedTypeIdentity| {
@@ -157,6 +163,9 @@ impl TypedTrees {
         &mut self,
         removed: impl Fn(SymbolHandle) -> bool,
     ) {
+        if self.applied_callable_signatures.is_empty() {
+            return;
+        }
         let applications = self
             .applied_callable_signatures
             .iter()

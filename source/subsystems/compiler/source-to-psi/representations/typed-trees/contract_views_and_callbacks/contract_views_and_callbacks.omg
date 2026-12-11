@@ -1,0 +1,162 @@
+// Pure-Omega port of typed-trees applied callable contract views and static
+// callback contract roster validation invariants.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/callable_applications/signatures/contract_views.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/callable_applications/static_callback_contracts.rs`
+// AppliedCallableOwner kind codes.
+public const OWNER_TRAIT: u8 = 0u8;
+public const OWNER_REQ_INSTANCE: u8 = 1u8;
+public const OWNER_REQ_INVOCATION: u8 = 2u8;
+public const OWNER_STATIC_CALLBACK: u8 = 3u8;
+public const OWNER_REALIZATION: u8 = 4u8;
+public const OWNER_MACHINE_SELECTION: u8 = 5u8;
+
+// Static callback roster validation outcomes.
+public const ROSTER_OK: u8 = 0u8;
+public const ROSTER_ERR_LEN: u8 = 1u8;
+public const ROSTER_ERR_ROW_MISMATCH: u8 = 2u8;
+public const ROSTER_ERR_SHARED_CONTEXT: u8 = 3u8;
+public const ROSTER_ERR_APP_MATCH: u8 = 4u8;
+
+public data CallableOwnerRow [copy] {
+    kind: u8;
+    declaration: u32;
+    lexical_machine_live: bool;
+    selection_has_required: bool;
+}
+
+public data CallbackRosterRow [copy] {
+    parameter: u32;
+    application: u32;
+    lexical_owner: u32;
+    bindings_snapshot: u32;
+    lifetimes_span: u32;
+    source_matches: bool;
+    first_app_matches: bool;
+}
+
+// 1:1 port of `TypedTrees::callable_application_owner_is_live`.
+public machine callable_owner_is_live(
+    row: CallableOwnerRow
+) -> bool
+    reaches none
+{
+    match row.kind {
+        2u8 -> row.lexical_machine_live,
+        3u8 -> row.lexical_machine_live,
+        4u8 -> row.lexical_machine_live,
+        _ -> true
+    }
+}
+
+// 1:1 port of `TypedTrees::applied_trait_contracts` filter predicate.
+// Trait and RequirementInstance owners are always live and match `declaration == trait_symbol`.
+public machine matches_applied_trait_contract(
+    row: CallableOwnerRow,
+    trait_symbol: u32
+) -> bool
+    reaches none
+{
+    match row.kind == OWNER_TRAIT || row.kind == OWNER_REQ_INSTANCE {
+        true -> row.declaration == trait_symbol,
+        false -> false
+    }
+}
+
+// 1:1 port of contract count yielded per row by `TypedTrees::prepared_callable_contracts`.
+public machine prepared_contract_count(
+    row: CallableOwnerRow
+) -> u64
+    reaches none
+{
+    match callable_owner_is_live(row) {
+        false -> 0u64,
+        true ->
+            match row.kind {
+                5u8 ->
+                    match row.selection_has_required {
+                        true -> 3u64,
+                        false -> 2u64
+                    },
+                3u8 -> 2u64,
+                _ -> 1u64
+            }
+    }
+}
+
+// 1:1 port of `TypedTrees::remove_trait_declaration_applications` match arm.
+public machine application_belongs_to_removed_declaration(
+    row: CallableOwnerRow,
+    removed_declaration: u32
+) -> bool
+    reaches none
+{
+    match row.kind {
+        0u8 -> row.declaration == removed_declaration,
+        1u8 -> row.declaration == removed_declaration,
+        2u8 -> row.declaration == removed_declaration,
+        3u8 -> row.declaration == removed_declaration,
+        4u8 -> row.declaration == removed_declaration,
+        _ -> false
+    }
+}
+
+// 1:1 port of `TypedTrees::static_callback_requirements` roster & shared-context validation.
+// Expects `expected_params` and `rows` already ordered by parameter key.
+public machine validate_static_callback_roster(
+    expected_application: u32,
+    expected_params: @[u32],
+    rows: @[CallbackRosterRow]
+) -> u8
+    reaches none
+{
+    match expected_params.length != rows.length {
+        true -> ROSTER_ERR_LEN,
+        false ->
+            match rows.length == 0u64 {
+                true -> ROSTER_OK,
+                false -> scan(expected_application, expected_params, rows, 0u64, false, 0u32, 0u32, 0u32)
+            }
+    }
+
+    machine scan(
+        app: u32,
+        params: @[u32],
+        entries: @[CallbackRosterRow],
+        idx: u64,
+        has_shared: bool,
+        shared_lex: u32,
+        shared_snap: u32,
+        shared_lt: u32
+    ) -> u8
+        requires params.length == entries.length
+        requires idx <= entries.length
+        reaches none
+        terminates by entries.length - idx
+    {
+        match idx < entries.length {
+            false -> ROSTER_OK,
+            true -> {
+                let row: CallbackRosterRow = entries[idx];
+                let param: u32 = params[idx];
+                match row.parameter != param || row.application != app || !row.source_matches {
+                    true -> ROSTER_ERR_ROW_MISMATCH,
+                    false ->
+                        match has_shared {
+                            true ->
+                                match row.lexical_owner == shared_lex && row.bindings_snapshot == shared_snap && row.lifetimes_span == shared_lt {
+                                    false -> ROSTER_ERR_SHARED_CONTEXT,
+                                    true -> scan(app, params, entries, idx + 1u64, true, shared_lex, shared_snap, shared_lt)
+                                },
+                            false ->
+                                match row.first_app_matches {
+                                    false -> ROSTER_ERR_APP_MATCH,
+                                    true -> scan(app, params, entries, idx + 1u64, true, row.lexical_owner, row.bindings_snapshot, row.lifetimes_span)
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
