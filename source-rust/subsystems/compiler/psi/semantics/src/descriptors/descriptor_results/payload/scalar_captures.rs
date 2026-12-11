@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use arena::{IdTable, IdTableBuildError};
 use semantic_vocabulary::{
     PlaceId, ScalarTerm, ScalarType, StructuralPlaceKind, StructuralTypeId, ValueId,
@@ -30,13 +28,42 @@ impl CapturedScalarOperand {
     }
 }
 
+pub type ScalarWriteCaptures = Vec<(
+    DescriptorPosition,
+    Result<Vec<(DescriptorLocation, ScalarTerm)>, &'static str>,
+)>;
+
+pub type ScalarArrivalCaptures = Vec<(
+    DescriptorPosition,
+    Vec<Vec<(ValueId, CapturedScalarOperand)>>,
+)>;
+
 pub struct TerminalScalarCaptures {
-    pub writes:
-        BTreeMap<DescriptorPosition, Result<Vec<(DescriptorLocation, ScalarTerm)>, &'static str>>,
-    pub arrivals: BTreeMap<DescriptorPosition, Vec<Vec<(ValueId, CapturedScalarOperand)>>>,
+    pub writes: ScalarWriteCaptures,
+    pub arrivals: ScalarArrivalCaptures,
 }
 
 impl TerminalScalarCaptures {
+    pub fn writes_at(
+        &self,
+        position: DescriptorPosition,
+    ) -> Option<&Result<Vec<(DescriptorLocation, ScalarTerm)>, &'static str>> {
+        self.writes
+            .binary_search_by_key(&position, |&(at, _)| at)
+            .ok()
+            .map(|index| &self.writes[index].1)
+    }
+
+    pub fn arrivals_at(
+        &self,
+        position: DescriptorPosition,
+    ) -> Option<&[Vec<(ValueId, CapturedScalarOperand)>]> {
+        self.arrivals
+            .binary_search_by_key(&position, |&(at, _)| at)
+            .ok()
+            .map(|index| self.arrivals[index].1.as_slice())
+    }
+
     pub fn new(module: &TerminalModule, machine: &TerminalMachine) -> Result<Self, &'static str> {
         let type_index = StructuralTypeIndex::new(&module.types.structural_types);
         Self::new_indexed(&type_index, machine)
@@ -76,8 +103,8 @@ impl TerminalScalarCaptures {
         let blocks =
             IdTable::from_rows_with_gaps(block_rows, 65_536).map_err(capture_inventory_failure)?;
         let mut result = Self {
-            writes: BTreeMap::new(),
-            arrivals: BTreeMap::new(),
+            writes: Vec::new(),
+            arrivals: Vec::new(),
         };
         for block in &machine.blocks {
             for (ordinal, operation) in block.operations.iter().enumerate() {
@@ -103,7 +130,7 @@ impl TerminalScalarCaptures {
                             })
                             .collect()
                     });
-                    result.writes.insert(position, writes);
+                    result.writes.push((position, writes));
                 }
             }
             let position = (
@@ -205,8 +232,16 @@ impl TerminalScalarCaptures {
                 arrivals.push(operands);
             }
             if !arrivals.is_empty() {
-                result.arrivals.insert(position, arrivals);
+                result.arrivals.push((position, arrivals));
             }
+        }
+        if result.writes.len() > 1 && !result.writes.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+            result.writes.sort_unstable_by_key(|&(at, _)| at);
+        }
+        if result.arrivals.len() > 1
+            && !result.arrivals.windows(2).all(|pair| pair[0].0 < pair[1].0)
+        {
+            result.arrivals.sort_unstable_by_key(|&(at, _)| at);
         }
         Ok(result)
     }
@@ -223,7 +258,7 @@ pub enum ResidentValueCapture {
     Unresolved(&'static str),
 }
 
-pub type ResidentValueCaptures = BTreeMap<DescriptorPosition, ResidentValueCapture>;
+pub type ResidentValueCaptures = Vec<(DescriptorPosition, ResidentValueCapture)>;
 
 pub fn terminal_resident_value_transfers(
     machine: &TerminalMachine,
@@ -232,7 +267,7 @@ pub fn terminal_resident_value_transfers(
     if graph.id != machine.id || graph.entry != (machine.entry, 0) {
         return Err("resident capture graph belongs to another machine");
     }
-    let mut captures = BTreeMap::new();
+    let mut captures = Vec::new();
     for block in &machine.blocks {
         for (ordinal, operation) in block.operations.iter().enumerate() {
             let position = (
@@ -256,12 +291,12 @@ pub fn terminal_resident_value_transfers(
                     | OperationKind::EstablishStructuralCase { .. }
             ) {
                 if step.may_escape {
-                    captures.insert(
+                    captures.push((
                         position,
                         ResidentValueCapture::Unresolved(
                             "resident value capture has an unresolved storage coordinate",
                         ),
-                    );
+                    ));
                     continue;
                 }
                 if !graph.storage_derivations.is_empty()
@@ -273,15 +308,15 @@ pub fn terminal_resident_value_transfers(
                         ))
                     })
                 {
-                    captures.insert(
+                    captures.push((
                         position,
                         ResidentValueCapture::Unresolved(
                             "resident value capture substitutes an address formation",
                         ),
-                    );
+                    ));
                     continue;
                 }
-                captures.insert(
+                captures.push((
                     position,
                     ResidentValueCapture::Complete(
                         step.derivations
@@ -292,9 +327,12 @@ pub fn terminal_resident_value_transfers(
                             })
                             .collect(),
                     ),
-                );
+                ));
             }
         }
+    }
+    if captures.len() > 1 && !captures.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+        captures.sort_unstable_by_key(|&(position, _)| position);
     }
     Ok(captures)
 }

@@ -3,6 +3,7 @@
 
 use storage.omg as st;
 use flat_tables.omg as ft;
+use flat_captures.omg as fc;
 use guards.omg as gd;
 use calls.omg as cl;
 use scalar_target_ranges.omg as str;
@@ -225,4 +226,67 @@ machine test_flat_visit_subst_and_owned_frontier()
     assert_true(!|ft|::frontier_all_matched(@fm));
     assert_true(|ft|::frontier_consume_claim(@mutable fm, 40u64));
     assert_true(|ft|::frontier_all_matched(@fm));
+}
+
+machine test_flat_scalar_and_resident_captures()
+    satisfies PsiSemanticsScalarTargetRangesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Sorted input takes the O(N) fast path.
+    mutable sorted_rows: [|fc|::FlatCaptureRow; 3] = [
+        |fc|::FlatCaptureRow {
+            position: |fc|::CapturePosition { block_id: 1u64, ordinal: 0u32 },
+            status: |fc|::CAPTURE_COMPLETE,
+            payload_id: 10u64
+        },
+        |fc|::FlatCaptureRow {
+            position: |fc|::CapturePosition { block_id: 1u64, ordinal: 4u32 },
+            status: |fc|::CAPTURE_UNRESOLVED,
+            payload_id: 20u64
+        },
+        |fc|::FlatCaptureRow {
+            position: |fc|::CapturePosition { block_id: 3u64, ordinal: 2u32 },
+            status: |fc|::CAPTURE_COMPLETE,
+            payload_id: 30u64
+        }
+    ];
+    let fast: |fc|::CanonicalCaptureResult = |fc|::canonicalize_capture_table(@mutable sorted_rows[..], 3u64);
+    assert_true(fast.fast_path);
+
+    let hit_mid: |fc|::CaptureLookupResult = |fc|::lookup_capture_at(@sorted_rows[..], 3u64, |fc|::CapturePosition { block_id: 1u64, ordinal: 4u32 });
+    assert_true(hit_mid.found && hit_mid.index == 1u64 && hit_mid.status == |fc|::CAPTURE_UNRESOLVED && hit_mid.payload_id == 20u64);
+
+    let miss_before: |fc|::CaptureLookupResult = |fc|::lookup_capture_at(@sorted_rows[..], 3u64, |fc|::CapturePosition { block_id: 0u64, ordinal: 9u32 });
+    let miss_gap: |fc|::CaptureLookupResult = |fc|::lookup_capture_at(@sorted_rows[..], 3u64, |fc|::CapturePosition { block_id: 2u64, ordinal: 0u32 });
+    let miss_after: |fc|::CaptureLookupResult = |fc|::lookup_capture_at(@sorted_rows[..], 3u64, |fc|::CapturePosition { block_id: 9u64, ordinal: 0u32 });
+    assert_true(!miss_before.found && !miss_gap.found && !miss_after.found);
+
+    // Out-of-order block/ordinal input falls back to sorting and preserves exact lookup results.
+    mutable unsorted_rows: [|fc|::FlatCaptureRow; 3] = [
+        |fc|::FlatCaptureRow {
+            position: |fc|::CapturePosition { block_id: 5u64, ordinal: 1u32 },
+            status: |fc|::CAPTURE_COMPLETE,
+            payload_id: 51u64
+        },
+        |fc|::FlatCaptureRow {
+            position: |fc|::CapturePosition { block_id: 2u64, ordinal: 7u32 },
+            status: |fc|::CAPTURE_UNRESOLVED,
+            payload_id: 27u64
+        },
+        |fc|::FlatCaptureRow {
+            position: |fc|::CapturePosition { block_id: 2u64, ordinal: 3u32 },
+            status: |fc|::CAPTURE_COMPLETE,
+            payload_id: 23u64
+        }
+    ];
+    let slow: |fc|::CanonicalCaptureResult = |fc|::canonicalize_capture_table(@mutable unsorted_rows[..], 3u64);
+    assert_true(!slow.fast_path);
+
+    let hit_first: |fc|::CaptureLookupResult = |fc|::lookup_capture_at(@unsorted_rows[..], 3u64, |fc|::CapturePosition { block_id: 2u64, ordinal: 3u32 });
+    let hit_second: |fc|::CaptureLookupResult = |fc|::lookup_capture_at(@unsorted_rows[..], 3u64, |fc|::CapturePosition { block_id: 2u64, ordinal: 7u32 });
+    let hit_last: |fc|::CaptureLookupResult = |fc|::lookup_capture_at(@unsorted_rows[..], 3u64, |fc|::CapturePosition { block_id: 5u64, ordinal: 1u32 });
+    assert_true(hit_first.found && hit_first.index == 0u64 && hit_first.status == |fc|::CAPTURE_COMPLETE && hit_first.payload_id == 23u64);
+    assert_true(hit_second.found && hit_second.index == 1u64 && hit_second.status == |fc|::CAPTURE_UNRESOLVED && hit_second.payload_id == 27u64);
+    assert_true(hit_last.found && hit_last.index == 2u64 && hit_last.status == |fc|::CAPTURE_COMPLETE && hit_last.payload_id == 51u64);
 }

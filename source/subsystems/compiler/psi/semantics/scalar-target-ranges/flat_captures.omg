@@ -1,0 +1,193 @@
+// Flat sorted `TerminalScalarCaptures` and `ResidentValueCaptures` position
+// tables with O(N) sorted fast path, O(log N) binary-search lookup, and
+// sorted storage-write merge.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/payload/scalar_captures.rs`
+// and `source-rust/subsystems/compiler/psi/semantics/src/scalars/scalar_target_ranges/storage.rs` 1:1.
+
+public const CAPTURE_COMPLETE: u8 = 0u8;
+public const CAPTURE_UNRESOLVED: u8 = 1u8;
+
+public data CapturePosition [copy] {
+    block_id: u64;
+    ordinal: u32;
+}
+
+public data FlatCaptureRow [copy] {
+    position: CapturePosition;
+    status: u8;
+    payload_id: u64;
+}
+
+public data CaptureLookupResult [copy] {
+    found: bool;
+    index: u64;
+    status: u8;
+    payload_id: u64;
+}
+
+public data CanonicalCaptureResult [copy] {
+    fast_path: bool;
+}
+
+public machine compare_capture_positions(
+    a: CapturePosition,
+    b: CapturePosition
+) -> i8 {
+    match a.block_id < b.block_id {
+        true -> -1i8,
+        false ->
+            match a.block_id > b.block_id {
+                true -> 1i8,
+                false ->
+                    match a.ordinal < b.ordinal {
+                        true -> -1i8,
+                        false ->
+                            match a.ordinal > b.ordinal {
+                                true -> 1i8,
+                                false -> 0i8
+                            }
+                    }
+            }
+    }
+}
+
+machine is_strictly_sorted(
+    rows: @[FlatCaptureRow],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= rows.length
+    requires len >= 2u64
+    requires idx <= len - 1u64
+    terminates by len - idx
+{
+    match idx < len - 1u64 {
+        true ->
+            match compare_capture_positions(rows[idx].position, rows[idx + 1u64].position) < 0i8 {
+                true -> is_strictly_sorted(rows, len, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+machine sift_row_left(
+    rows: @mutable [FlatCaptureRow],
+    cursor: u64
+)
+    reaches none
+    requires cursor < rows.length
+    terminates by cursor
+{
+    match cursor > 0u64 {
+        true -> {
+            let prev: u64 = cursor - 1u64;
+            match compare_capture_positions(rows[prev].position, rows[cursor].position) > 0i8 {
+                true -> {
+                    let tmp: FlatCaptureRow = rows[prev];
+                    rows[prev] = rows[cursor];
+                    rows[cursor] = tmp;
+                    sift_row_left(rows, prev)
+                },
+                false -> done()
+            }
+        },
+        false -> done()
+    }
+
+    machine done() {
+    }
+}
+
+machine sort_rows_from(
+    rows: @mutable [FlatCaptureRow],
+    len: u64,
+    idx: u64
+)
+    reaches none
+    requires len <= rows.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        true -> {
+            sift_row_left(rows, idx);
+            sort_rows_from(rows, len, idx + 1u64)
+        },
+        false -> done()
+    }
+
+    machine done() {
+    }
+}
+
+// Mirrors O(N) sorted fast path + sort fallback in `TerminalScalarCaptures::new_indexed`
+// and `terminal_resident_value_transfers`.
+public machine canonicalize_capture_table(
+    rows: @mutable [FlatCaptureRow],
+    len: u64
+) -> CanonicalCaptureResult
+    requires len <= rows.length
+{
+    match len <= 1u64 {
+        true -> CanonicalCaptureResult { fast_path: true },
+        false ->
+            match is_strictly_sorted(rows, len, 0u64) {
+                true -> CanonicalCaptureResult { fast_path: true },
+                false -> {
+                    sort_rows_from(rows, len, 1u64);
+                    CanonicalCaptureResult { fast_path: false }
+                }
+            }
+    }
+}
+
+// Mirrors `TerminalScalarCaptures::writes_at`, `arrivals_at`, and `subjects::copied_from` binary search.
+public machine lookup_capture_at(
+    rows: @[FlatCaptureRow],
+    len: u64,
+    target: CapturePosition
+) -> CaptureLookupResult
+    requires len <= rows.length
+{
+    search(rows, target, 0u64, len)
+
+    machine search(
+        xs: @[FlatCaptureRow],
+        pos: CapturePosition,
+        lo: u64,
+        span: u64
+    ) -> CaptureLookupResult
+        requires lo <= xs.length
+        requires span <= xs.length - lo
+        terminates by span
+    {
+        match span == 0u64 {
+            true -> CaptureLookupResult { found: false, index: lo, status: 0u8, payload_id: 0u64 },
+            false -> {
+                let span_m1: u64 = span - 1u64;
+                let half: u64 = span / 2u64;
+                match half <= span_m1 && half < xs.length - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let ord: i8 = compare_capture_positions(xs[mid].position, pos);
+                        match ord == 0i8 {
+                            true -> CaptureLookupResult {
+                                    found: true,
+                                    index: mid,
+                                    status: xs[mid].status,
+                                    payload_id: xs[mid].payload_id
+                                },
+                            false ->
+                                match ord < 0i8 {
+                                    true -> search(xs, pos, mid + 1u64, span_m1 - half),
+                                    false -> search(xs, pos, lo, half)
+                                }
+                        }
+                    },
+                    false -> CaptureLookupResult { found: false, index: lo, status: 0u8, payload_id: 0u64 }
+                }
+            }
+        }
+    }
+}
