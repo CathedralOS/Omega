@@ -41,33 +41,45 @@ pub(crate) fn plan_inputs_and_review(
     let mut binding_requirements = Vec::new();
     // Index provider candidates by boundary and collect the requirements that
     // a non-intrinsic external provider realizes, once for every reached boundary.
-    let mut candidate_order = module
-        .interfaces
-        .provider_candidates
-        .iter()
-        .enumerate()
-        .map(|(position, row)| (row.boundary, position))
-        .collect::<Vec<_>>();
-    candidate_order.sort_unstable();
-    let mut foreign_requirements = module
-        .interfaces
-        .external_providers
-        .iter()
-        .filter(|external| {
-            !matches!(
-                external.binding,
-                semantic_vocabulary::ExternalBindingIdentity::CompilerIntrinsic
-            )
-        })
-        .flat_map(|external| {
-            [
-                module.identities.text(external.realization.callable),
-                module.identities.text(external.requirement_identity),
-            ]
-        })
-        .flatten()
-        .collect::<Vec<_>>();
-    foreign_requirements.sort_unstable();
+    let candidate_order =
+        if !reached.is_empty() && !module.interfaces.provider_candidates.is_empty() {
+            let mut order = module
+                .interfaces
+                .provider_candidates
+                .iter()
+                .enumerate()
+                .map(|(position, row)| (row.boundary, position))
+                .collect::<Vec<_>>();
+            order.sort_unstable();
+            order
+        } else {
+            Vec::new()
+        };
+    let foreign_requirements =
+        if !reached.is_empty() && !module.interfaces.external_providers.is_empty() {
+            let mut foreign = module
+                .interfaces
+                .external_providers
+                .iter()
+                .filter(|external| {
+                    !matches!(
+                        external.binding,
+                        semantic_vocabulary::ExternalBindingIdentity::CompilerIntrinsic
+                    )
+                })
+                .flat_map(|external| {
+                    [
+                        module.identities.text(external.realization.callable),
+                        module.identities.text(external.requirement_identity),
+                    ]
+                })
+                .flatten()
+                .collect::<Vec<_>>();
+            foreign.sort_unstable();
+            foreign
+        } else {
+            Vec::new()
+        };
     for &identity in reached {
         let boundary = module
             .boundary_machine(identity)
@@ -82,32 +94,42 @@ pub(crate) fn plan_inputs_and_review(
             binding_requirements.push((requirement, identity));
         }
         // Closed applications keep their original public ABI coordinate.
-        let first = candidate_order.partition_point(|(boundary, _)| *boundary < identity);
-        for (_, position) in candidate_order[first..]
-            .iter()
-            .take_while(|(boundary, _)| *boundary == identity)
-        {
-            let candidate = &module.interfaces.provider_candidates[*position];
-            requirements.push(
-                module
-                    .identities
-                    .text(candidate.source_requirement_identity)
-                    .filter(|text| !text.is_empty())
-                    .ok_or_else(|| {
-                        refuse("provider application lost its public requirement identity".into())
-                    })?,
-            );
+        if !candidate_order.is_empty() {
+            let first = candidate_order.partition_point(|(boundary, _)| *boundary < identity);
+            for (_, position) in candidate_order[first..]
+                .iter()
+                .take_while(|(boundary, _)| *boundary == identity)
+            {
+                let candidate = &module.interfaces.provider_candidates[*position];
+                requirements.push(
+                    module
+                        .identities
+                        .text(candidate.source_requirement_identity)
+                        .filter(|text| !text.is_empty())
+                        .ok_or_else(|| {
+                            refuse(
+                                "provider application lost its public requirement identity".into(),
+                            )
+                        })?,
+                );
+            }
         }
-        if foreign_requirements.binary_search(&requirement).is_ok() {
+        if !foreign_requirements.is_empty()
+            && foreign_requirements.binary_search(&requirement).is_ok()
+        {
             return Err(refuse(format!(
                 "native requirement `{requirement}` needs its canonical evaluated Build binding association before physical calling inputs can be formed",
             )));
         }
     }
-    requirements.sort_unstable();
-    requirements.dedup();
-    binding_requirements.sort_unstable();
-    binding_requirements.dedup();
+    if requirements.len() > 1 {
+        requirements.sort_unstable();
+        requirements.dedup();
+    }
+    if binding_requirements.len() > 1 {
+        binding_requirements.sort_unstable();
+        binding_requirements.dedup();
+    }
     let mut binding_identities = terminal_psi::TerminalIdentityTableBuilder::default();
     let mut native_bindings = Vec::new();
     let mut supplied_boundaries = Vec::new();
@@ -197,6 +219,7 @@ pub(crate) fn plan_inputs_and_review(
     // carry custom `Calling` policies (such as `InterruptEntry`). Include their
     // declaring schemas and requirements so `SelectedPolicies::plan` evaluates
     // them alongside outbound provider and native-binding boundaries.
+    let mut requirements_extended = false;
     if !module.interfaces.callback_applications.is_empty()
         || module
             .interfaces
@@ -244,6 +267,7 @@ pub(crate) fn plan_inputs_and_review(
                 .filter(|text| !text.is_empty())
                 .ok_or_else(|| refuse("callback entry lost its requirement identity".into()))?;
             requirements.push(requirement);
+            requirements_extended = true;
             let first = schemas_by_application
                 .partition_point(|(candidate, _)| *candidate < abi.declaring_application);
             for (app, decl) in schemas_by_application[first..]
@@ -265,8 +289,10 @@ pub(crate) fn plan_inputs_and_review(
             }
         }
     }
-    requirements.sort_unstable();
-    requirements.dedup();
+    if requirements_extended && requirements.len() > 1 {
+        requirements.sort_unstable();
+        requirements.dedup();
+    }
     let (calling_applications, settled) =
         policies.plan(&native_bindings, &requirements, &provider_schemas, None)?;
     let review = review.map(|requirements| {
@@ -278,12 +304,17 @@ pub(crate) fn plan_inputs_and_review(
     });
     let mut external_bindings = Vec::with_capacity(native_bindings.len());
     let mut evaluated_native_bindings = Vec::with_capacity(native_bindings.len());
-    let mut calling_by_req = calling_applications
-        .iter()
-        .enumerate()
-        .map(|(position, application)| (application.requirement_identity.as_str(), position))
-        .collect::<Vec<_>>();
-    calling_by_req.sort_unstable_by_key(|(requirement, _)| *requirement);
+    let calling_by_req = if native_bindings.is_empty() {
+        Vec::new()
+    } else {
+        let mut by_req = calling_applications
+            .iter()
+            .enumerate()
+            .map(|(position, application)| (application.requirement_identity.as_str(), position))
+            .collect::<Vec<_>>();
+        by_req.sort_unstable_by_key(|(requirement, _)| *requirement);
+        by_req
+    };
     for supply in native_bindings {
         let evaluated = supply.binding;
         let schema =

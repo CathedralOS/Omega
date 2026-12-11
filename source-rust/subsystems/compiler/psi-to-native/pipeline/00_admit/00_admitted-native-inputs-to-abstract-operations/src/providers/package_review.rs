@@ -139,12 +139,18 @@ fn numeric(
     execution: &SelectedProviderRealization,
     requested: Vec<BoundaryMachineId>,
 ) -> Result<Vec<ReviewedNumericBinding>, Vec<Diagnostic>> {
+    if requested.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut retained: Vec<_> = execution
         .direct_boundary_leaves()
         .iter()
         .filter(|leaf| leaf.target_realization.is_some())
         .collect();
-    retained.sort_unstable_by(|left, right| left.callable_identity.cmp(&right.callable_identity));
+    if retained.len() > 1 {
+        retained
+            .sort_unstable_by(|left, right| left.callable_identity.cmp(&right.callable_identity));
+    }
     let mut leaves = Vec::with_capacity(requested.len());
     let mut additional = Vec::new();
     for id in requested {
@@ -167,12 +173,14 @@ fn numeric(
             additional,
         )?);
     }
-    leaves.sort_unstable_by(|left, right| left.callable_identity.cmp(&right.callable_identity));
-    if leaves
-        .windows(2)
-        .any(|pair| pair[0].callable_identity == pair[1].callable_identity)
-    {
-        return Err(unavailable("one exact numeric target realization"));
+    if leaves.len() > 1 {
+        leaves.sort_unstable_by(|left, right| left.callable_identity.cmp(&right.callable_identity));
+        if leaves
+            .windows(2)
+            .any(|pair| pair[0].callable_identity == pair[1].callable_identity)
+        {
+            return Err(unavailable("one exact numeric target realization"));
+        }
     }
     leaves
         .into_iter()

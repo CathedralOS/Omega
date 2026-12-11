@@ -91,23 +91,30 @@ impl DirectBoundaryInput {
         })?;
         let requirement = original.identities.text(row.declared_requirement_identity);
         let satisfied_schema = original.schema.clone();
-        let mut plan = original.clone();
-        plan.rows = vec![row.clone()];
-        // Direct callables carry no external provider declaration; target-bound
-        // checked float machines keep their verified candidate declaration.
-        plan.provider_declaration = self.provider_declaration.clone();
-        plan.row_numeric_realizations = vec![None];
-        std::sync::Arc::make_mut(&mut plan.schema.declaration)
-            .methods
-            .retain(|method| {
-                original.schema.identity_text(method.requirement_identity) == requirement
-            });
+        let mut plan = ProviderPlan {
+            name: format!(
+                "direct-boundary:{}:{}",
+                original.target, self.callable_identity
+            ),
+            provider_type: self.realization_owner.clone(),
+            provider_application: Default::default(),
+            provider_type_package_identity: self.realization_package,
+            // Direct callables carry no external provider declaration; target-bound
+            // checked float machines keep their verified candidate declaration.
+            provider_declaration: self.provider_declaration.clone(),
+            row_numeric_realizations: vec![None],
+            target: original.target.clone(),
+            schema: original.schema.clone(),
+            identities: original.identities.clone(),
+            rows: vec![row.clone()],
+            origin_package_identity: self.realization_package,
+            origin_package: original.origin_package.clone(),
+        };
         let declaration = std::sync::Arc::make_mut(&mut plan.schema.declaration);
+        declaration.methods.retain(|method| {
+            original.schema.identity_text(method.requirement_identity) == requirement
+        });
         declaration.receiver_applications.clear();
-        plan.name = format!("direct-boundary:{}:{}", plan.target, self.callable_identity);
-        plan.provider_type = self.realization_owner.clone();
-        plan.provider_type_package_identity = self.realization_package;
-        plan.origin_package_identity = self.realization_package;
         plan.provider_application = plan.identities.intern(&self.realization_owner);
         declaration.trait_name = declaration.identities.intern(&self.callable_identity);
         declaration.trait_package_identity = self.realization_package;
@@ -172,20 +179,14 @@ pub fn direct_compiler_primitive_leaves(
         return Err(fail("hosted primitive requires one explicit native target"));
     }
     let mut requested = requested.into_iter().collect::<Vec<_>>();
-    requested.sort_unstable();
-    if requested.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err(fail("requested primitive declaration is repeated"));
+    if requested.is_empty() {
+        return Ok(Vec::new());
     }
-    let mut boundaries = Vec::with_capacity(requested.len());
-    for boundary in &module.interfaces.boundary_machines {
-        if requested.binary_search(&boundary.id).is_ok() {
-            boundaries.push(boundary);
+    if requested.len() > 1 {
+        requested.sort_unstable();
+        if requested.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(fail("requested primitive declaration is repeated"));
         }
-    }
-    if boundaries.len() != requested.len() {
-        return Err(fail(
-            "requested primitive has no declaration in this module",
-        ));
     }
     let text = |identity| {
         module
@@ -195,7 +196,10 @@ pub fn direct_compiler_primitive_leaves(
             .ok_or_else(|| fail("hosted primitive lost its exact declaration identity"))
     };
     let mut leaves = Vec::new();
-    for boundary in boundaries {
+    for boundary_id in requested {
+        let boundary = module
+            .boundary_machine(boundary_id)
+            .ok_or_else(|| fail("requested primitive has no declaration in this module"))?;
         let Some(declaration) = &boundary.declaration else {
             continue;
         };

@@ -1,0 +1,405 @@
+use provider_rows_and_review.omg;
+
+public trait AdmitProviderRowsAndReviewTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_boundary_record(
+) -> |provider_rows_and_review|::DirectBoundaryRecord {
+    |provider_rows_and_review|::DirectBoundaryRecord {
+        boundary_identifier: 0u64,
+        callable_identifier: 0u64,
+        canonical_requirement_identifier: 0u64,
+        execution_kind: 0u64,
+        has_canonical_declaration: false,
+        has_checked_float_candidate: false
+    }
+}
+
+machine empty_schema_method_record(
+) -> |provider_rows_and_review|::ServiceSchemaMethodRecord {
+    |provider_rows_and_review|::ServiceSchemaMethodRecord {
+        requirement_identifier: 0u64,
+        completion_kind: 0u64,
+        terminates_guarantee: false,
+        has_result: false,
+        result_type_identifier: 0u64
+    }
+}
+
+machine empty_numeric_leaf_record(
+) -> |provider_rows_and_review|::NumericLeafRecord {
+    |provider_rows_and_review|::NumericLeafRecord {
+        boundary_identifier: 0u64,
+        callable_identifier: 0u64,
+        target_identifier: 0u64,
+        is_numeric_primitive: false,
+        has_target_realization: false
+    }
+}
+
+machine empty_reached_requirement_record(
+) -> |provider_rows_and_review|::ReachedRequirementRecord {
+    |provider_rows_and_review|::ReachedRequirementRecord {
+        boundary_identifier: 0u64,
+        requirement_identifier: 0u64,
+        service_declaration_digest: 0u64,
+        has_non_intrinsic_external_provider: false
+    }
+}
+
+machine empty_materialization_record(
+) -> |provider_rows_and_review|::BuildBindingMaterializationRecord {
+    |provider_rows_and_review|::BuildBindingMaterializationRecord {
+        requirement_identifier: 0u64,
+        target_identifier: 0u64,
+        service_declaration_digest: 0u64,
+        locator_kind: 0u64,
+        syscall_number: 0u64
+    }
+}
+
+machine test_direct_compiler_primitive_projection()
+    satisfies AdmitProviderRowsAndReviewTests::run
+    crashes? Trap
+{
+    let empty_boundary: |provider_rows_and_review|::DirectBoundaryRecord = empty_boundary_record();
+    let boundaries: [|provider_rows_and_review|::DirectBoundaryRecord; 8] = [
+        |provider_rows_and_review|::DirectBoundaryRecord {
+            boundary_identifier: 10u64,
+            callable_identifier: 100u64,
+            canonical_requirement_identifier: 1000u64,
+            execution_kind: |provider_rows_and_review|::EXECUTION_HOSTED_PROCESS_EXIT,
+            has_canonical_declaration: true,
+            has_checked_float_candidate: false
+        },
+        |provider_rows_and_review|::DirectBoundaryRecord {
+            boundary_identifier: 20u64,
+            callable_identifier: 200u64,
+            canonical_requirement_identifier: 2000u64,
+            execution_kind: |provider_rows_and_review|::EXECUTION_NUMERIC_CHECKED_MACHINE,
+            has_canonical_declaration: true,
+            has_checked_float_candidate: true
+        },
+        |provider_rows_and_review|::DirectBoundaryRecord {
+            boundary_identifier: 30u64,
+            callable_identifier: 300u64,
+            canonical_requirement_identifier: 3000u64,
+            execution_kind: |provider_rows_and_review|::EXECUTION_NUMERIC_CATALOG_INTRINSIC,
+            has_canonical_declaration: true,
+            has_checked_float_candidate: false
+        },
+        empty_boundary,
+        empty_boundary,
+        empty_boundary,
+        empty_boundary,
+        empty_boundary
+    ];
+    let empty_schema: |provider_rows_and_review|::ServiceSchemaMethodRecord = empty_schema_method_record();
+    let schema_methods: [|provider_rows_and_review|::ServiceSchemaMethodRecord; 8] = [
+        |provider_rows_and_review|::ServiceSchemaMethodRecord {
+            requirement_identifier: 1000u64,
+            completion_kind: |provider_rows_and_review|::COMPLETION_PROCESS_EXIT,
+            terminates_guarantee: true,
+            has_result: true,
+            result_type_identifier: 77u64
+        },
+        |provider_rows_and_review|::ServiceSchemaMethodRecord {
+            requirement_identifier: 2000u64,
+            completion_kind: |provider_rows_and_review|::COMPLETION_NORMAL_RETURN,
+            terminates_guarantee: true,
+            has_result: true,
+            result_type_identifier: 88u64
+        },
+        |provider_rows_and_review|::ServiceSchemaMethodRecord {
+            requirement_identifier: 3000u64,
+            completion_kind: |provider_rows_and_review|::COMPLETION_NORMAL_RETURN,
+            terminates_guarantee: true,
+            has_result: true,
+            result_type_identifier: 99u64
+        },
+        empty_schema,
+        empty_schema,
+        empty_schema,
+        empty_schema,
+        empty_schema
+    ];
+    let requested: [u64; 8] = [10u64, 20u64, 30u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let accepted: |provider_rows_and_review|::PrimitiveProjectionSummary = |provider_rows_and_review|::validate_direct_compiler_primitive_leaves(
+        |provider_rows_and_review|::TARGET_LINUX_X64,
+        boundaries,
+        3u64,
+        schema_methods,
+        3u64,
+        requested,
+        3u64
+    );
+    assert_true(accepted.status_code == |provider_rows_and_review|::PROJECTION_ACCEPTED);
+    assert_true(accepted.projected_leaf_count == 3u64);
+    assert_true(accepted.intrinsic_count == 2u64);
+    assert_true(accepted.checked_machine_count == 1u64);
+
+    // Negative twin: empty target is refused before scanning declarations.
+    let missing_target: |provider_rows_and_review|::PrimitiveProjectionSummary = |provider_rows_and_review|::validate_direct_compiler_primitive_leaves(
+        |provider_rows_and_review|::TARGET_EMPTY,
+        boundaries,
+        3u64,
+        schema_methods,
+        3u64,
+        requested,
+        3u64
+    );
+    assert_true(missing_target.status_code == |provider_rows_and_review|::PROJECTION_MISSING_TARGET);
+
+    // Negative twin: duplicate requested boundary is refused.
+    let duplicate_requested: [u64; 8] = [10u64, 10u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let duplicate_result: |provider_rows_and_review|::PrimitiveProjectionSummary = |provider_rows_and_review|::validate_direct_compiler_primitive_leaves(
+        |provider_rows_and_review|::TARGET_LINUX_X64,
+        boundaries,
+        3u64,
+        schema_methods,
+        3u64,
+        duplicate_requested,
+        2u64
+    );
+    assert_true(duplicate_result.status_code == |provider_rows_and_review|::PROJECTION_DUPLICATE_REQUESTED_BOUNDARY);
+    assert_true(duplicate_result.detail_identifier == 10u64);
+
+    // Negative twin: ProcessExit method with broken termination guarantee fails calling custody.
+    let broken_schemas: [|provider_rows_and_review|::ServiceSchemaMethodRecord; 8] = [
+        |provider_rows_and_review|::ServiceSchemaMethodRecord {
+            requirement_identifier: 1000u64,
+            completion_kind: |provider_rows_and_review|::COMPLETION_PROCESS_EXIT,
+            terminates_guarantee: false,
+            has_result: true,
+            result_type_identifier: 77u64
+        },
+        empty_schema,
+        empty_schema,
+        empty_schema,
+        empty_schema,
+        empty_schema,
+        empty_schema,
+        empty_schema
+    ];
+    let exit_only: [u64; 8] = [10u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let custody_result: |provider_rows_and_review|::PrimitiveProjectionSummary = |provider_rows_and_review|::validate_direct_compiler_primitive_leaves(
+        |provider_rows_and_review|::TARGET_LINUX_X64,
+        boundaries,
+        3u64,
+        broken_schemas,
+        1u64,
+        exit_only,
+        1u64
+    );
+    assert_true(custody_result.status_code == |provider_rows_and_review|::PROJECTION_INVALID_CALLING_CUSTODY);
+    assert_true(custody_result.detail_identifier == 1000u64);
+}
+
+machine test_package_numeric_review_resolution()
+    satisfies AdmitProviderRowsAndReviewTests::run
+    crashes? Trap
+{
+    let empty_boundary: |provider_rows_and_review|::DirectBoundaryRecord = empty_boundary_record();
+    let boundaries: [|provider_rows_and_review|::DirectBoundaryRecord; 8] = [
+        |provider_rows_and_review|::DirectBoundaryRecord {
+            boundary_identifier: 1u64,
+            callable_identifier: 501u64,
+            canonical_requirement_identifier: 501u64,
+            execution_kind: |provider_rows_and_review|::EXECUTION_NUMERIC_CATALOG_INTRINSIC,
+            has_canonical_declaration: true,
+            has_checked_float_candidate: false
+        },
+        |provider_rows_and_review|::DirectBoundaryRecord {
+            boundary_identifier: 2u64,
+            callable_identifier: 502u64,
+            canonical_requirement_identifier: 502u64,
+            execution_kind: |provider_rows_and_review|::EXECUTION_NUMERIC_CHECKED_MACHINE,
+            has_canonical_declaration: true,
+            has_checked_float_candidate: true
+        },
+        empty_boundary,
+        empty_boundary,
+        empty_boundary,
+        empty_boundary,
+        empty_boundary,
+        empty_boundary
+    ];
+    let empty_leaf: |provider_rows_and_review|::NumericLeafRecord = empty_numeric_leaf_record();
+    let retained_leaves: [|provider_rows_and_review|::NumericLeafRecord; 8] = [
+        |provider_rows_and_review|::NumericLeafRecord {
+            boundary_identifier: 1u64,
+            callable_identifier: 501u64,
+            target_identifier: |provider_rows_and_review|::TARGET_LINUX_X64,
+            is_numeric_primitive: true,
+            has_target_realization: true
+        },
+        empty_leaf,
+        empty_leaf,
+        empty_leaf,
+        empty_leaf,
+        empty_leaf,
+        empty_leaf,
+        empty_leaf
+    ];
+    let requested: [u64; 8] = [1u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let reviewed: |provider_rows_and_review|::NumericReviewSummary = |provider_rows_and_review|::review_package_numeric_bindings(
+        |provider_rows_and_review|::TARGET_LINUX_X64,
+        boundaries,
+        2u64,
+        retained_leaves,
+        1u64,
+        requested,
+        2u64
+    );
+    assert_true(reviewed.status_code == |provider_rows_and_review|::NUMERIC_REVIEW_ACCEPTED);
+    assert_true(reviewed.retained_count == 1u64);
+    assert_true(reviewed.additional_count == 1u64);
+
+    // Negative twin: retained leaf built for a different target is rejected.
+    let wrong_target: |provider_rows_and_review|::NumericReviewSummary = |provider_rows_and_review|::review_package_numeric_bindings(
+        |provider_rows_and_review|::TARGET_MACOS_ARM64,
+        boundaries,
+        2u64,
+        retained_leaves,
+        1u64,
+        requested,
+        2u64
+    );
+    assert_true(wrong_target.status_code == |provider_rows_and_review|::NUMERIC_REVIEW_INVALID_REALIZATION);
+    assert_true(wrong_target.detail_identifier == 1u64);
+}
+
+machine test_provider_execution_input_validation()
+    satisfies AdmitProviderRowsAndReviewTests::run
+    crashes? Trap
+{
+    let empty_reached: |provider_rows_and_review|::ReachedRequirementRecord = empty_reached_requirement_record();
+    let reached_requirements: [|provider_rows_and_review|::ReachedRequirementRecord; 8] = [
+        |provider_rows_and_review|::ReachedRequirementRecord {
+            boundary_identifier: 101u64,
+            requirement_identifier: 9001u64,
+            service_declaration_digest: 4444u64,
+            has_non_intrinsic_external_provider: false
+        },
+        |provider_rows_and_review|::ReachedRequirementRecord {
+            boundary_identifier: 102u64,
+            requirement_identifier: 9002u64,
+            service_declaration_digest: 5555u64,
+            has_non_intrinsic_external_provider: false
+        },
+        empty_reached,
+        empty_reached,
+        empty_reached,
+        empty_reached,
+        empty_reached,
+        empty_reached
+    ];
+    let empty_materialization: |provider_rows_and_review|::BuildBindingMaterializationRecord = empty_materialization_record();
+    let materializations: [|provider_rows_and_review|::BuildBindingMaterializationRecord; 8] = [
+        |provider_rows_and_review|::BuildBindingMaterializationRecord {
+            requirement_identifier: 9001u64,
+            target_identifier: |provider_rows_and_review|::TARGET_LINUX_X64,
+            service_declaration_digest: 4444u64,
+            locator_kind: |provider_rows_and_review|::LOCATOR_SYSCALL,
+            syscall_number: 60u64
+        },
+        |provider_rows_and_review|::BuildBindingMaterializationRecord {
+            requirement_identifier: 9002u64,
+            target_identifier: |provider_rows_and_review|::TARGET_LINUX_X64,
+            service_declaration_digest: 5555u64,
+            locator_kind: |provider_rows_and_review|::LOCATOR_FOREIGN_IMPORT,
+            syscall_number: 0u64
+        },
+        empty_materialization,
+        empty_materialization,
+        empty_materialization,
+        empty_materialization,
+        empty_materialization,
+        empty_materialization
+    ];
+    let accepted: |provider_rows_and_review|::ProviderInputValidationSummary = |provider_rows_and_review|::validate_provider_execution_inputs(
+        |provider_rows_and_review|::TARGET_LINUX_X64,
+        reached_requirements,
+        2u64,
+        materializations,
+        2u64
+    );
+    assert_true(accepted.status_code == |provider_rows_and_review|::INPUT_VALIDATION_ACCEPTED);
+    assert_true(accepted.bound_count == 2u64);
+
+    // Negative twin: Linux syscall binding on macOS target is rejected.
+    let macos_materializations: [|provider_rows_and_review|::BuildBindingMaterializationRecord; 8] = [
+        |provider_rows_and_review|::BuildBindingMaterializationRecord {
+            requirement_identifier: 9001u64,
+            target_identifier: |provider_rows_and_review|::TARGET_MACOS_ARM64,
+            service_declaration_digest: 4444u64,
+            locator_kind: |provider_rows_and_review|::LOCATOR_SYSCALL,
+            syscall_number: 60u64
+        },
+        empty_materialization,
+        empty_materialization,
+        empty_materialization,
+        empty_materialization,
+        empty_materialization,
+        empty_materialization,
+        empty_materialization
+    ];
+    let syscall_rejected: |provider_rows_and_review|::ProviderInputValidationSummary = |provider_rows_and_review|::validate_provider_execution_inputs(
+        |provider_rows_and_review|::TARGET_MACOS_ARM64,
+        reached_requirements,
+        2u64,
+        macos_materializations,
+        1u64
+    );
+    assert_true(syscall_rejected.status_code == |provider_rows_and_review|::INPUT_VALIDATION_SYSCALL_UNSUPPORTED_ON_TARGET);
+    assert_true(syscall_rejected.detail_identifier == 9001u64);
+
+    // Negative twin: competing Build supply for the same reached boundary is refused.
+    let duplicate_supplies: [|provider_rows_and_review|::BuildBindingMaterializationRecord; 8] = [
+        |provider_rows_and_review|::BuildBindingMaterializationRecord {
+            requirement_identifier: 9001u64,
+            target_identifier: |provider_rows_and_review|::TARGET_LINUX_X64,
+            service_declaration_digest: 4444u64,
+            locator_kind: |provider_rows_and_review|::LOCATOR_FOREIGN_IMPORT,
+            syscall_number: 0u64
+        },
+        |provider_rows_and_review|::BuildBindingMaterializationRecord {
+            requirement_identifier: 9001u64,
+            target_identifier: |provider_rows_and_review|::TARGET_LINUX_X64,
+            service_declaration_digest: 4444u64,
+            locator_kind: |provider_rows_and_review|::LOCATOR_FUNCTION_FIELD,
+            syscall_number: 0u64
+        },
+        empty_materialization,
+        empty_materialization,
+        empty_materialization,
+        empty_materialization,
+        empty_materialization,
+        empty_materialization
+    ];
+    let competing_supply: |provider_rows_and_review|::ProviderInputValidationSummary = |provider_rows_and_review|::validate_provider_execution_inputs(
+        |provider_rows_and_review|::TARGET_LINUX_X64,
+        reached_requirements,
+        2u64,
+        duplicate_supplies,
+        2u64
+    );
+    assert_true(competing_supply.status_code == |provider_rows_and_review|::INPUT_VALIDATION_COMPETING_COMPLETED_SUPPLY);
+    assert_true(competing_supply.detail_identifier == 101u64);
+}

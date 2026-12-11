@@ -1,0 +1,8 @@
+use provider_rows_and_review_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "admit_provider_rows_and_review" };
+    _ = builder.tests.group::<|provider_rows_and_review_test|::AdmitProviderRowsAndReviewTests::run>();
+}
