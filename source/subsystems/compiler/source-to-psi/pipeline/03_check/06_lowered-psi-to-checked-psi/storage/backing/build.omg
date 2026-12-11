@@ -1,0 +1,10 @@
+// Build plan for Stage 06 storage backing regions and byte views/predicates.
+
+use backing_test.omg as test_mod;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage06_storage_backing" };
+    _ = builder.tests.group::<|test_mod|::StorageBackingTests::run>();
+}

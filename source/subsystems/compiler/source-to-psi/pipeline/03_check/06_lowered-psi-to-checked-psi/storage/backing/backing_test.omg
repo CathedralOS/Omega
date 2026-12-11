@@ -1,0 +1,263 @@
+// Verification tests for Stage 06 storage backing regions and byte views/predicates.
+
+use backing_regions.omg as br;
+use byte_views_and_predicates.omg as bvp;
+
+public trait StorageBackingTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_enclosing_allocation_single_inline_and_competing_indices()
+    satisfies StorageBackingTests::run
+    crashes? Trap
+    terminates?
+{
+    // Pool:
+    // [0..3]: Field(1), Referent, Field(4) -> enclosing_allocation_len == 2
+    // [3..6]: Field(1), FixedIndex(2), Field(7)
+    // [6..9]: Field(1), FixedIndex(5), Field(8)
+    let pool: [|br|::PathSegment; 9] = [
+        |br|::PathSegment { kind: |br|::SEG_FIELD, payload: 1u64 },
+        |br|::PathSegment { kind: |br|::SEG_REFERENT, payload: 0u64 },
+        |br|::PathSegment { kind: |br|::SEG_FIELD, payload: 4u64 },
+        |br|::PathSegment { kind: |br|::SEG_FIELD, payload: 1u64 },
+        |br|::PathSegment { kind: |br|::SEG_FIXED_INDEX, payload: 2u64 },
+        |br|::PathSegment { kind: |br|::SEG_FIELD, payload: 7u64 },
+        |br|::PathSegment { kind: |br|::SEG_FIELD, payload: 1u64 },
+        |br|::PathSegment { kind: |br|::SEG_FIXED_INDEX, payload: 5u64 },
+        |br|::PathSegment { kind: |br|::SEG_FIELD, payload: 8u64 }
+    ];
+    assert_true(|br|::enclosing_allocation_len(@pool[..], 0u64, 3u64) == 2u64);
+    assert_true(|br|::enclosing_allocation_len(@pool[..], 3u64, 3u64) == 0u64);
+
+    let r_ref: |br|::CapturedRegion = |br|::CapturedRegion {
+        root: 10u64,
+        seg_offset: 0u64,
+        seg_len: 3u64,
+        place_is_exact: true,
+        native_storage: false,
+        has_origin: false,
+        origin_id: 0u64,
+        index_can_change_on_reentry: false
+    };
+    let r_a: |br|::CapturedRegion = |br|::CapturedRegion {
+        root: 10u64,
+        seg_offset: 3u64,
+        seg_len: 3u64,
+        place_is_exact: true,
+        native_storage: false,
+        has_origin: false,
+        origin_id: 0u64,
+        index_can_change_on_reentry: false
+    };
+    let r_b: |br|::CapturedRegion = |br|::CapturedRegion {
+        root: 10u64,
+        seg_offset: 6u64,
+        seg_len: 3u64,
+        place_is_exact: true,
+        native_storage: false,
+        has_origin: false,
+        origin_id: 0u64,
+        index_can_change_on_reentry: false
+    };
+
+    assert_true(|br|::single_inline_pair_matches(@pool[..], r_a, r_b));
+    assert_true(!|br|::single_inline_pair_matches(@pool[..], r_ref, r_a));
+
+    let cmp: |br|::CompetingIndicesResult = |br|::competing_indices_pair(@pool[..], r_a, r_b, false);
+    assert_true(cmp.found && cmp.diff_pos == 1u64 && cmp.left_seg.payload == 2u64 && cmp.right_seg.payload == 5u64);
+    let cmp_native: |br|::CompetingIndicesResult = |br|::competing_indices_pair(@pool[..], r_a, r_b, true);
+    assert_true(!cmp_native.found);
+}
+
+public machine test_region_contains_whole_storage_and_current_subject()
+    satisfies StorageBackingTests::run
+    crashes? Trap
+    terminates?
+{
+    // [0..1]: Field(1)
+    // [1..3]: Field(1), RuntimeIndex(9)
+    // [3..5]: Referent, Field(2)
+    // [5..8]: Referent, Field(2), Field(3)
+    let pool: [|br|::PathSegment; 8] = [
+        |br|::PathSegment { kind: |br|::SEG_FIELD, payload: 1u64 },
+        |br|::PathSegment { kind: |br|::SEG_FIELD, payload: 1u64 },
+        |br|::PathSegment { kind: |br|::SEG_RUNTIME_INDEX, payload: 9u64 },
+        |br|::PathSegment { kind: |br|::SEG_REFERENT, payload: 0u64 },
+        |br|::PathSegment { kind: |br|::SEG_FIELD, payload: 2u64 },
+        |br|::PathSegment { kind: |br|::SEG_REFERENT, payload: 0u64 },
+        |br|::PathSegment { kind: |br|::SEG_FIELD, payload: 2u64 },
+        |br|::PathSegment { kind: |br|::SEG_FIELD, payload: 3u64 }
+    ];
+    let p_whole: |br|::CapturedRegion = |br|::CapturedRegion {
+        root: 4u64,
+        seg_offset: 0u64,
+        seg_len: 1u64,
+        place_is_exact: true,
+        native_storage: false,
+        has_origin: false,
+        origin_id: 0u64,
+        index_can_change_on_reentry: false
+    };
+    let c_rt: |br|::CapturedRegion = |br|::CapturedRegion {
+        root: 4u64,
+        seg_offset: 1u64,
+        seg_len: 2u64,
+        place_is_exact: true,
+        native_storage: false,
+        has_origin: false,
+        origin_id: 0u64,
+        index_can_change_on_reentry: true
+    };
+    let parents: [|br|::CapturedRegion; 1] = [p_whole];
+    let children: [|br|::CapturedRegion; 1] = [c_rt];
+    assert_true(|br|::covers_whole_storage(@pool[..], @parents[..], @children[..]));
+    assert_true(|br|::region_contains(@pool[..], p_whole, c_rt, |br|::COMPARE_INDEPENDENT, false));
+
+    // Reentry-changing runtime index parent fails Independent, succeeds CheckedReborrow without origin.
+    assert_true(!|br|::region_contains(@pool[..], c_rt, c_rt, |br|::COMPARE_INDEPENDENT, false));
+    assert_true(|br|::region_contains(@pool[..], c_rt, c_rt, |br|::COMPARE_CHECKED_REBORROW, false));
+
+    // Current subject contains strips leading Referent and respects crossed_entries[owner].
+    let crossed: [bool; 2] = [false, true];
+    assert_true(|br|::current_subject_contains(@pool[..], 0u64, 5u64, 3u64, 2u64, 0u64, 5u64, 5u64, 3u64, @crossed[..]));
+    assert_true(!|br|::current_subject_contains(@pool[..], 1u64, 5u64, 3u64, 2u64, 1u64, 5u64, 5u64, 3u64, @crossed[..]));
+}
+
+public machine test_expanded_indexed_and_complete_fixed_array_reborrows()
+    satisfies StorageBackingTests::run
+    crashes? Trap
+    terminates?
+{
+    // Pool:
+    // [0..2]: Field(1), RuntimeIndex(7)
+    // [2..4]: Field(1), FixedIndex(0)
+    // [4..6]: Field(1), FixedIndex(1)
+    // [6..8]: Field(1), FixedIndex(2)
+    let pool: [|br|::PathSegment; 8] = [
+        |br|::PathSegment { kind: |br|::SEG_FIELD, payload: 1u64 },
+        |br|::PathSegment { kind: |br|::SEG_RUNTIME_INDEX, payload: 7u64 },
+        |br|::PathSegment { kind: |br|::SEG_FIELD, payload: 1u64 },
+        |br|::PathSegment { kind: |br|::SEG_FIXED_INDEX, payload: 0u64 },
+        |br|::PathSegment { kind: |br|::SEG_FIELD, payload: 1u64 },
+        |br|::PathSegment { kind: |br|::SEG_FIXED_INDEX, payload: 1u64 },
+        |br|::PathSegment { kind: |br|::SEG_FIELD, payload: 1u64 },
+        |br|::PathSegment { kind: |br|::SEG_FIXED_INDEX, payload: 2u64 }
+    ];
+    let rt_parent: |br|::CapturedRegion = |br|::CapturedRegion {
+        root: 8u64,
+        seg_offset: 0u64,
+        seg_len: 2u64,
+        place_is_exact: true,
+        native_storage: false,
+        has_origin: false,
+        origin_id: 0u64,
+        index_can_change_on_reentry: false
+    };
+    let elem_family: [|br|::CapturedRegion; 3] = [
+        |br|::CapturedRegion {
+            root: 8u64,
+            seg_offset: 2u64,
+            seg_len: 2u64,
+            place_is_exact: true,
+            native_storage: false,
+            has_origin: false,
+            origin_id: 0u64,
+            index_can_change_on_reentry: false
+        },
+        |br|::CapturedRegion {
+            root: 8u64,
+            seg_offset: 4u64,
+            seg_len: 2u64,
+            place_is_exact: true,
+            native_storage: false,
+            has_origin: false,
+            origin_id: 0u64,
+            index_can_change_on_reentry: false
+        },
+        |br|::CapturedRegion {
+            root: 8u64,
+            seg_offset: 6u64,
+            seg_len: 2u64,
+            place_is_exact: true,
+            native_storage: false,
+            has_origin: false,
+            origin_id: 0u64,
+            index_can_change_on_reentry: false
+        }
+    ];
+    assert_true(|br|::contains_expanded_indexed_reborrow(@pool[..], rt_parent, @elem_family[..]));
+
+    // Complete 3-element fixed-array reborrow coverage via zero-heap u64 bitmask.
+    let array_child: |br|::CapturedRegion = |br|::CapturedRegion {
+        root: 8u64,
+        seg_offset: 2u64,
+        seg_len: 1u64,
+        place_is_exact: false,
+        native_storage: false,
+        has_origin: false,
+        origin_id: 0u64,
+        index_can_change_on_reentry: false
+    };
+    assert_true(|br|::covers_fixed_array_elements_mask(@pool[..], @elem_family[..], array_child, 3u64));
+    assert_true(!|br|::covers_fixed_array_elements_mask(@pool[..], @elem_family[0u64..2u64], array_child, 3u64));
+}
+
+public machine test_only_carrier_above_referent_and_byte_view_predicates()
+    satisfies StorageBackingTests::run
+    crashes? Trap
+    terminates?
+{
+    let pool: [|br|::PathSegment; 4] = [
+        |br|::PathSegment { kind: |br|::SEG_FIELD, payload: 1u64 },
+        |br|::PathSegment { kind: |br|::SEG_REFERENT, payload: 0u64 },
+        |br|::PathSegment { kind: |br|::SEG_FIELD, payload: 2u64 },
+        |br|::PathSegment { kind: |br|::SEG_REPR_VIEW, payload: 0u64 }
+    ];
+    assert_true(|br|::carrier_strictly_above_referent(@pool[..], 0u64, 1u64, 0u64, 3u64));
+    assert_true(!|br|::carrier_strictly_above_referent(@pool[..], 0u64, 2u64, 0u64, 3u64));
+
+    // Plain byte element check.
+    assert_true(|bvp|::is_plain_byte_element(false, false, true, true, false, 8u64));
+    assert_true(!|bvp|::is_plain_byte_element(true, false, true, true, false, 8u64));
+    assert_true(!|bvp|::is_plain_byte_element(false, false, true, false, false, 8u64));
+
+    // Predicate stability and implication (AsciiOnly implies Utf8).
+    assert_true(|bvp|::stable_byte_predicate_equation_allowed(true, false, false, false, 0u64));
+    assert_true(|bvp|::stable_byte_predicate_equation_allowed(false, true, true, true, |bvp|::ACCESS_SHARED));
+    assert_true(!|bvp|::stable_byte_predicate_equation_allowed(false, true, true, true, |bvp|::ACCESS_MUTABLE));
+    assert_true(|bvp|::byte_predicates_imply(|bvp|::PRED_ASCII_ONLY, |bvp|::PRED_UTF8));
+    assert_true(!|bvp|::byte_predicates_imply(|bvp|::PRED_UTF8, |bvp|::PRED_ASCII_ONLY));
+
+    // Byte read bounds: AsciiOnly + NoNul -> [1..=127]; Utf8 alone -> no bounds; u64 wide -> no bounds; i8 -> refused.
+    let b1: |bvp|::ByteReadBoundsOutcome = |bvp|::byte_read_predicate_bounds(true, true, false, 8u64, |bvp|::PRED_ASCII_ONLY | |bvp|::PRED_NO_NUL);
+    assert_true(b1.status == |bvp|::BYTE_READ_U8_BOUNDS && b1.has_upper_bound && b1.upper_bound == 127u64 && b1.has_lower_bound && b1.lower_bound == 1u64);
+    let b2: |bvp|::ByteReadBoundsOutcome = |bvp|::byte_read_predicate_bounds(true, true, false, 8u64, |bvp|::PRED_UTF8);
+    assert_true(b2.status == |bvp|::BYTE_READ_U8_BOUNDS && !b2.has_upper_bound && !b2.has_lower_bound);
+    let b3: |bvp|::ByteReadBoundsOutcome = |bvp|::byte_read_predicate_bounds(true, true, false, 64u64, |bvp|::PRED_ASCII_ONLY);
+    assert_true(b3.status == |bvp|::BYTE_READ_WIDE_NO_BOUNDS);
+    let b4: |bvp|::ByteReadBoundsOutcome = |bvp|::byte_read_predicate_bounds(true, false, false, 8u64, |bvp|::PRED_ASCII_ONLY);
+    assert_true(b4.status == |bvp|::BYTE_READ_REFUSED);
+
+    // SavedBytePredicate classification.
+    assert_true(|bvp|::classify_saved_byte_predicate(false, false) == |bvp|::SAVED_ABSENT);
+    assert_true(|bvp|::classify_saved_byte_predicate(true, true) == |bvp|::SAVED_RETIRED);
+    assert_true(|bvp|::classify_saved_byte_predicate(true, false) == |bvp|::SAVED_CURRENT);
+}

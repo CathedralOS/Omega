@@ -1,0 +1,143 @@
+// Stage 06 byte views and byte sequence predicates: plain-byte element check,
+// stable predicate equation admission, elementwise byte read bounds, bitmask
+// predicate implication, and saved byte-predicate status classification.
+//
+// 1:1 port of source-rust/.../06_lowered-program-to-checked-program/src/
+// storage/places/views/{byte_views.rs, byte_predicates.rs}.
+// ByteSequencePredicate bitmask flags.
+public const PRED_UTF8: u64 = 1u64;
+public const PRED_ASCII_ONLY: u64 = 2u64;
+public const PRED_NO_NUL: u64 = 4u64;
+
+// StructuralAccess tags.
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED: u64 = 1u64;
+public const ACCESS_MUTABLE: u64 = 2u64;
+public const ACCESS_WRITE_ONLY: u64 = 3u64;
+
+// SavedBytePredicate states (mirrors `byte_predicates.rs::SavedBytePredicate`).
+public const SAVED_ABSENT: u64 = 0u64;
+public const SAVED_RETIRED: u64 = 1u64;
+public const SAVED_CURRENT: u64 = 2u64;
+
+// Byte-read predicate premise statuses.
+public const BYTE_READ_REFUSED: u64 = 0u64;
+public const BYTE_READ_WIDE_NO_BOUNDS: u64 = 1u64;
+public const BYTE_READ_U8_BOUNDS: u64 = 2u64;
+
+public data ByteReadBoundsOutcome [copy] {
+    status: u64;
+    has_upper_bound: bool;
+    upper_bound: u64;
+    has_lower_bound: bool;
+    lower_bound: u64;
+}
+
+// Mirrors `byte_views.rs::is_plain_byte_element`.
+public machine is_plain_byte_element(
+    has_requires: bool,
+    has_scalar_restriction: bool,
+    is_primitive_int: bool,
+    is_unsigned: bool,
+    is_address: bool,
+    bits: u64
+) -> bool {
+    !has_requires && !has_scalar_restriction && is_primitive_int && is_unsigned && !is_address && bits == 8u64
+}
+
+// Mirrors `byte_views.rs::stable_byte_predicate_equation` stability check.
+public machine stable_byte_predicate_equation_allowed(
+    is_literal_bool: bool,
+    is_predicate_term: bool,
+    predicate_path_empty: bool,
+    root_is_formal: bool,
+    formal_access: u64
+) -> bool {
+    match is_literal_bool {
+        true -> true,
+        false -> is_predicate_term && predicate_path_empty && root_is_formal && formal_access == ACCESS_SHARED
+    }
+}
+
+// Closure of primitive byte predicate implications: AsciiOnly implies Utf8.
+public machine byte_predicate_closure(
+    mask: u64
+) -> u64 {
+    match (mask & PRED_ASCII_ONLY) != 0u64 {
+        true -> mask | PRED_UTF8,
+        false -> mask
+    }
+}
+
+public machine byte_predicates_imply(
+    supplied_mask: u64,
+    required_mask: u64
+) -> bool {
+    let closed: u64 = byte_predicate_closure(supplied_mask);
+    (closed & required_mask) == required_mask
+}
+
+// Mirrors `byte_views.rs::byte_read_predicate_premises`.
+// AsciiOnly implies byte <= 127; NoNul implies byte >= 1; Utf8 alone implies no per-byte bound.
+public machine byte_read_predicate_bounds(
+    is_byte_sequence_read: bool,
+    result_is_unsigned_int: bool,
+    result_is_address: bool,
+    result_bits: u64,
+    known_predicate_mask: u64
+) -> ByteReadBoundsOutcome {
+    match result_is_unsigned_int && !result_is_address && result_bits == 8u64 {
+        true -> {
+            let closed: u64 = byte_predicate_closure(known_predicate_mask);
+            let has_ascii: bool = (closed & PRED_ASCII_ONLY) != 0u64;
+            let has_no_nul: bool = (closed & PRED_NO_NUL) != 0u64;
+            ByteReadBoundsOutcome {
+                status: BYTE_READ_U8_BOUNDS,
+                has_upper_bound: has_ascii,
+                upper_bound: match has_ascii {
+                    true -> 127u64,
+                    false -> 255u64
+                },
+                has_lower_bound: has_no_nul,
+                lower_bound: match has_no_nul {
+                    true -> 1u64,
+                    false -> 0u64
+                }
+            }
+        },
+        false ->
+            match is_byte_sequence_read && result_is_unsigned_int && !result_is_address && (result_bits == 32u64 || result_bits == 64u64) {
+                true ->
+                    ByteReadBoundsOutcome {
+                        status: BYTE_READ_WIDE_NO_BOUNDS,
+                        has_upper_bound: false,
+                        upper_bound: 0u64,
+                        has_lower_bound: false,
+                        lower_bound: 0u64
+                    },
+                false ->
+                    ByteReadBoundsOutcome {
+                        status: BYTE_READ_REFUSED,
+                        has_upper_bound: false,
+                        upper_bound: 0u64,
+                        has_lower_bound: false,
+                        lower_bound: 0u64
+                    }
+            }
+    }
+}
+
+// Mirrors `byte_predicates.rs::SavedBytePredicate` classification.
+public machine classify_saved_byte_predicate(
+    has_dominating_eval: bool,
+    overlapping_write_or_rebind_on_some_path: bool
+) -> u64 {
+    match has_dominating_eval {
+        false -> SAVED_ABSENT,
+        true ->
+            match overlapping_write_or_rebind_on_some_path {
+                true -> SAVED_RETIRED,
+                false -> SAVED_CURRENT
+            }
+    }
+}
