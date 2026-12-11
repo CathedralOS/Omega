@@ -1995,7 +1995,7 @@ machine prove_projected_case(
 
 // A one-element subslice carries both the bounds proof and the parent loan.
 // The checked pointer conversion preserves that loan on the element reference.
-machine lower_subslice_element_loan(
+public machine lower_subslice_element_loan(
     prog: @|pops|::ProgramArena,
     pid: u64,
     index: u64,
