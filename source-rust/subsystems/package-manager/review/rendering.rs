@@ -83,7 +83,7 @@ pub(super) fn source_lineage(
             output,
             "bundled {:?} library {}",
             directory.as_str(),
-            library.to_hex()
+            Hex(library.digest())
         ),
         SourceLineage::Workspace(source) => {
             writeln!(output, "workspace {:?}", source.member_path().as_str())
@@ -109,16 +109,20 @@ pub(super) fn resolution(
             "{prefix} git commit {} tree {} content {}",
             commit.to_hex(),
             tree.to_hex(),
-            content.to_hex()
+            Hex(content.digest())
         ),
         ImmutableSourceResolution::Bundled { content } => {
-            writeln!(output, "{prefix} bundled content {}", content.to_hex())
+            writeln!(output, "{prefix} bundled content {}", Hex(content.digest()))
         }
         ImmutableSourceResolution::Workspace { content } => {
-            writeln!(output, "{prefix} workspace content {}", content.to_hex())
+            writeln!(
+                output,
+                "{prefix} workspace content {}",
+                Hex(content.digest())
+            )
         }
         ImmutableSourceResolution::ExternalLocal { content } => {
-            writeln!(output, "{prefix} local content {}", content.to_hex())
+            writeln!(output, "{prefix} local content {}", Hex(content.digest()))
         }
     }
 }

@@ -1,0 +1,477 @@
+// Domain-separated comparison fingerprints for package policy reviews, ported 1:1 from
+// source-rust/subsystems/package-manager/review/compare/fingerprints.rs.
+//
+// Computes comparison context, per-package provenance commitments once (even when timings are
+// enabled), pre-hashed row-change prefix reused across all row deltas, and source-replacement
+// fingerprints.
+
+public const TAG_COMPARISON_CONTEXT: u64 = 1u64;
+public const VERSION_COMPARISON_CONTEXT: u64 = 4u64;
+public const PACKAGE_POLICY_ROW_VERSION: u64 = 1u64;
+
+public const TAG_PACKAGE_CHANGE: u64 = 2u64;
+public const VERSION_PACKAGE_CHANGE: u64 = 3u64;
+
+public const TAG_ROW_CHANGE: u64 = 3u64;
+public const VERSION_ROW_CHANGE: u64 = 2u64;
+
+public const TAG_SOURCE_REPLACEMENT: u64 = 4u64;
+public const VERSION_SOURCE_REPLACEMENT: u64 = 1u64;
+
+public const CHANGE_ADDED: u64 = 1u64;
+public const CHANGE_REMOVED: u64 = 2u64;
+public const CHANGE_CHANGED: u64 = 3u64;
+
+public const SITE_ROOT: u64 = 0u64;
+public const SITE_DEPENDENCY: u64 = 1u64;
+
+public data HashState [copy] {
+    acc: u64;
+    fields: u64;
+}
+
+public data CheckedContextInput [copy] {
+    present: bool;
+    is_build: bool;
+    target_id: u64;
+    has_profile: bool;
+    profile_id: u64;
+}
+
+public data AcceptanceRowInput [copy] {
+    kind_tag: u64;
+    key_digest: u64;
+    bytes_digest: u64;
+    text_digest: u64;
+    initial_decision: bool;
+    update_decision: bool;
+    audit_present: bool;
+    audit_change: bool;
+}
+
+public data CandidateReviewInput [copy] {
+    present: bool;
+    checked: CheckedContextInput;
+    source_commitment: u64;
+    policy_seed: u64;
+    build_machine_id: u64;
+    has_observation: bool;
+    observation_seed: u64;
+}
+
+public data PackageContextMetrics [copy] {
+    digest: u64;
+    policy_computes: u64;
+    observation_computes: u64;
+    timing_logged: bool;
+}
+
+public data RowDeltaInput [copy] {
+    baseline_ctx: CheckedContextInput;
+    candidate_ctx: CheckedContextInput;
+    change_kind: u64;
+    requires_decision: bool;
+    audit_recommended: bool;
+    has_baseline: bool;
+    baseline_row: AcceptanceRowInput;
+    has_candidate: bool;
+    candidate_row: AcceptanceRowInput;
+}
+
+public data FinishPackageResult [copy] {
+    package_fingerprint: u64;
+    row_fingerprints: [u64; 8];
+    row_count: u64;
+    prefix_hashes: u64;
+}
+
+public data ReplacementSiteInput [copy] {
+    kind: u64;
+    requester_id: u64;
+    is_build: bool;
+    alias_id: u64;
+}
+
+public machine hash_new(
+) -> HashState {
+    HashState { acc: 2166136261u64, fields: 0u64 }
+}
+
+public machine hash_u64(
+    state: @mutable HashState,
+    value: u64
+) {
+    let low: u64 = value & 4294967295u64;
+    let high: u64 = (value >> 32u64) & 4294967295u64;
+    let mixed: u64 = ((state.acc & 4294967295u64) * 131u64 + low + high) & 4294967295u64;
+    state.acc = mixed;
+    transition (state.fields < 1000000000u64) {
+        true -> {
+            state.fields = state.fields + 1u64;
+        },
+        false -> {
+        }
+    }
+}
+
+public machine hash_bool(
+    state: @mutable HashState,
+    value: bool
+) {
+    transition (value) {
+        true -> {
+            hash_u64(state, 1u64);
+        },
+        false -> {
+            hash_u64(state, 0u64);
+        }
+    }
+}
+
+public machine hash_field(
+    state: @mutable HashState,
+    tag_len: u64,
+    payload: u64
+) {
+    hash_u64(state, tag_len);
+    hash_u64(state, payload);
+}
+
+machine hash_optional_field(
+    state: @mutable HashState,
+    present: bool,
+    tag_len: u64,
+    payload: u64
+) {
+    hash_bool(state, present);
+    transition (present) {
+        true -> {
+            hash_field(state, tag_len, payload);
+        },
+        false -> {
+        }
+    }
+}
+
+public machine hash_checked_context(
+    state: @mutable HashState,
+    ctx: CheckedContextInput
+) {
+    hash_bool(state, ctx.present);
+    transition (ctx.present) {
+        true -> {
+            hash_bool(state, ctx.is_build);
+            hash_field(state, 8u64, ctx.target_id);
+            hash_optional_field(state, ctx.has_profile, 8u64, ctx.profile_id);
+        },
+        false -> {
+        }
+    }
+}
+
+public machine hash_row(
+    state: @mutable HashState,
+    row: AcceptanceRowInput
+) {
+    hash_u64(state, row.kind_tag);
+    hash_field(state, 32u64, row.key_digest);
+    hash_field(state, 32u64, row.bytes_digest);
+    hash_field(state, 32u64, row.text_digest);
+    hash_bool(state, row.initial_decision);
+    hash_bool(state, row.update_decision);
+    hash_bool(state, row.audit_present);
+    hash_bool(state, row.audit_change);
+}
+
+machine hash_row_set_loop(
+    state: @mutable HashState,
+    rows: [AcceptanceRowInput; 4],
+    idx: u64,
+    rem: u64
+)
+    terminates by rem
+{
+    transition (rem == 0u64) {
+        true -> {
+        },
+        false -> {
+            transition (idx < 4u64) {
+                true -> {
+                    hash_row(state, rows[idx]);
+                    hash_row_set_loop(state, rows, idx + 1u64, rem - 1u64)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine clamp_u64(
+    value: u64,
+    max: u64
+) -> u64 {
+    transition (value <= max) {
+        true -> value,
+        false -> max
+    }
+}
+
+public machine hash_row_set(
+    state: @mutable HashState,
+    rows: [AcceptanceRowInput; 4],
+    count: u64
+) {
+    let bounded: u64 = clamp_u64(count, 4u64);
+    hash_u64(state, bounded);
+    hash_row_set_loop(state, rows, 0u64, bounded);
+}
+
+public machine derive_commitment(
+    domain: u64,
+    seed: u64
+) -> u64 {
+    mutable state: HashState = hash_new();
+    hash_field(@mutable state, 8u64, domain);
+    hash_field(@mutable state, 8u64, seed);
+    state.acc
+}
+
+public machine comparison_context(
+    has_accepted: bool,
+    accepted_source_id: u64,
+    source_id: u64
+) -> HashState {
+    mutable state: HashState = hash_new();
+    hash_field(@mutable state, 40u64, TAG_COMPARISON_CONTEXT);
+    hash_u64(@mutable state, VERSION_COMPARISON_CONTEXT);
+    hash_u64(@mutable state, PACKAGE_POLICY_ROW_VERSION);
+    hash_optional_field(@mutable state, has_accepted, 32u64, accepted_source_id);
+    hash_field(@mutable state, 32u64, source_id);
+    state
+}
+
+machine hash_candidate_checked_context(
+    state: @mutable HashState,
+    candidate: CandidateReviewInput
+) {
+    transition (candidate.present) {
+        true -> {
+            hash_checked_context(state, candidate.checked);
+        },
+        false -> {
+            let absent: CheckedContextInput = CheckedContextInput {
+                present: false,
+                is_build: false,
+                target_id: 0u64,
+                has_profile: false,
+                profile_id: 0u64
+            };
+            hash_checked_context(state, absent);
+        }
+    }
+}
+
+machine optional_obs_commitment(
+    has_observation: bool,
+    seed: u64
+) -> u64 {
+    transition (has_observation) {
+        true -> derive_commitment(702u64, seed),
+        false -> 0u64
+    }
+}
+
+machine bool_to_u64(
+    flag: bool
+) -> u64 {
+    transition (flag) {
+        true -> 1u64,
+        false -> 0u64
+    }
+}
+
+machine finish_candidate_provenance(
+    state: @mutable HashState,
+    candidate: CandidateReviewInput,
+    timings_enabled: bool
+) -> PackageContextMetrics {
+    transition (candidate.present) {
+        true -> {
+            let policy_commitment: u64 = derive_commitment(701u64, candidate.policy_seed);
+            let obs_commitment: u64 = optional_obs_commitment(candidate.has_observation, candidate.observation_seed);
+            let obs_computes: u64 = bool_to_u64(candidate.has_observation);
+            hash_field(state, 32u64, candidate.source_commitment);
+            hash_field(state, 32u64, policy_commitment);
+            hash_field(state, 16u64, candidate.build_machine_id);
+            hash_optional_field(state, candidate.has_observation, 32u64, obs_commitment);
+            PackageContextMetrics {
+                digest: state.acc,
+                policy_computes: 1u64,
+                observation_computes: obs_computes,
+                timing_logged: timings_enabled
+            }
+        },
+        false -> PackageContextMetrics {
+                digest: state.acc,
+                policy_computes: 0u64,
+                observation_computes: 0u64,
+                timing_logged: false
+            }
+    }
+}
+
+public machine package_context(
+    state: @mutable HashState,
+    key_id: u64,
+    baseline_ctx: CheckedContextInput,
+    baseline_rows: [AcceptanceRowInput; 4],
+    baseline_len: u64,
+    candidate: CandidateReviewInput,
+    candidate_rows: [AcceptanceRowInput; 4],
+    candidate_len: u64,
+    timings_enabled: bool
+) -> PackageContextMetrics {
+    hash_field(state, 32u64, key_id);
+    hash_checked_context(state, baseline_ctx);
+    hash_row_set(state, baseline_rows, baseline_len);
+    hash_candidate_checked_context(state, candidate);
+    hash_row_set(state, candidate_rows, candidate_len);
+    finish_candidate_provenance(state, candidate, timings_enabled)
+}
+
+machine hash_optional_row(
+    state: @mutable HashState,
+    present: bool,
+    row: AcceptanceRowInput
+) {
+    hash_bool(state, present);
+    transition (present) {
+        true -> {
+            hash_row(state, row);
+        },
+        false -> {
+        }
+    }
+}
+
+machine finish_rows_loop(
+    row_prefix: HashState,
+    rows: [RowDeltaInput; 8],
+    out: @mutable [u64; 8],
+    idx: u64,
+    rem: u64
+)
+    terminates by rem
+{
+    transition (rem == 0u64) {
+        true -> {
+        },
+        false -> {
+            transition (idx < 8u64) {
+                true -> {
+                    mutable state: HashState = row_prefix;
+                    let delta: RowDeltaInput = rows[idx];
+                    hash_checked_context(@mutable state, delta.baseline_ctx);
+                    hash_checked_context(@mutable state, delta.candidate_ctx);
+                    hash_u64(@mutable state, delta.change_kind);
+                    hash_bool(@mutable state, delta.requires_decision);
+                    hash_bool(@mutable state, delta.audit_recommended);
+                    hash_optional_row(@mutable state, delta.has_baseline, delta.baseline_row);
+                    hash_optional_row(@mutable state, delta.has_candidate, delta.candidate_row);
+                    out[idx] = state.acc;
+                    finish_rows_loop(row_prefix, rows, out, idx + 1u64, rem - 1u64)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+public machine finish_package(
+    context_fp: u64,
+    key_id: u64,
+    has_base_path: bool,
+    base_path_fp: u64,
+    has_cand_path: bool,
+    cand_path_fp: u64,
+    base_ctx_digest: u64,
+    cand_ctx_digest: u64,
+    source_changed: bool,
+    assoc_changed: bool,
+    audit_recommended: bool,
+    rows: [RowDeltaInput; 8],
+    row_len: u64
+) -> FinishPackageResult {
+    mutable state: HashState = hash_new();
+    hash_field(@mutable state, 36u64, TAG_PACKAGE_CHANGE);
+    hash_u64(@mutable state, VERSION_PACKAGE_CHANGE);
+    hash_field(@mutable state, 32u64, context_fp);
+    hash_field(@mutable state, 32u64, key_id);
+    hash_optional_field(@mutable state, has_base_path, 32u64, base_path_fp);
+    hash_optional_field(@mutable state, has_cand_path, 32u64, cand_path_fp);
+    hash_field(@mutable state, 32u64, base_ctx_digest);
+    hash_field(@mutable state, 32u64, cand_ctx_digest);
+    hash_bool(@mutable state, source_changed);
+    hash_bool(@mutable state, assoc_changed);
+    hash_bool(@mutable state, audit_recommended);
+
+    let pkg_fp: u64 = state.acc;
+    let bounded: u64 = clamp_u64(row_len, 8u64);
+    mutable row_fps: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    transition (bounded == 0u64) {
+        true -> FinishPackageResult {
+                package_fingerprint: pkg_fp,
+                row_fingerprints: row_fps,
+                row_count: 0u64,
+                prefix_hashes: 0u64
+            },
+        false -> {
+            mutable row_prefix: HashState = hash_new();
+            hash_field(@mutable row_prefix, 32u64, TAG_ROW_CHANGE);
+            hash_u64(@mutable row_prefix, VERSION_ROW_CHANGE);
+            hash_field(@mutable row_prefix, 32u64, pkg_fp);
+            finish_rows_loop(row_prefix, rows, @mutable row_fps, 0u64, bounded);
+            FinishPackageResult {
+                package_fingerprint: pkg_fp,
+                row_fingerprints: row_fps,
+                row_count: bounded,
+                prefix_hashes: 1u64
+            }
+        }
+    }
+}
+
+machine hash_replacement_site(
+    state: @mutable HashState,
+    site: ReplacementSiteInput
+) {
+    transition (site.kind == SITE_ROOT) {
+        true -> {
+            hash_u64(state, SITE_ROOT);
+        },
+        false -> {
+            hash_u64(state, SITE_DEPENDENCY);
+            hash_field(state, 32u64, site.requester_id);
+            hash_bool(state, site.is_build);
+            hash_field(state, 16u64, site.alias_id);
+        }
+    }
+}
+
+public machine source_replacement(
+    context_fp: u64,
+    site: ReplacementSiteInput,
+    baseline_key: u64,
+    candidate_key: u64
+) -> u64 {
+    mutable state: HashState = hash_new();
+    hash_field(@mutable state, 40u64, TAG_SOURCE_REPLACEMENT);
+    hash_u64(@mutable state, VERSION_SOURCE_REPLACEMENT);
+    hash_field(@mutable state, 32u64, context_fp);
+    hash_replacement_site(@mutable state, site);
+    hash_field(@mutable state, 32u64, baseline_key);
+    hash_field(@mutable state, 32u64, candidate_key);
+    state.acc
+}

@@ -1,0 +1,796 @@
+// Shared package identity, lineage, checked-context, and source-resolution rendering,
+// ported 1:1 from source-rust/subsystems/package-manager/review/rendering.rs.
+//
+// Preserves byte-for-byte positional vs labelled Git field output and streams lowercase
+// hex digests directly into the output buffer without temporary hex String allocations.
+
+public const GIT_FIELDS_POSITIONAL: u64 = 0u64;
+public const GIT_FIELDS_LABELLED: u64 = 1u64;
+
+public const TRANSPORT_HTTPS: u64 = 0u64;
+public const TRANSPORT_SSH: u64 = 1u64;
+public const TRANSPORT_SCP: u64 = 2u64;
+
+public const LINEAGE_GITHUB: u64 = 1u64;
+public const LINEAGE_GITLAB: u64 = 2u64;
+public const LINEAGE_GIT: u64 = 3u64;
+public const LINEAGE_BUNDLED: u64 = 4u64;
+public const LINEAGE_WORKSPACE: u64 = 5u64;
+public const LINEAGE_EXTERNAL_LOCAL: u64 = 6u64;
+
+public const RESOLUTION_GIT: u64 = 1u64;
+public const RESOLUTION_BUNDLED: u64 = 2u64;
+public const RESOLUTION_WORKSPACE: u64 = 3u64;
+public const RESOLUTION_EXTERNAL_LOCAL: u64 = 4u64;
+
+public data ShortToken [copy] {
+    bytes: [u8; 8];
+    len: u64;
+}
+
+public data RenderBuf [copy] {
+    bytes: [u8; 160];
+    len: u64;
+    temp_hex_allocs: u64;
+    overflow: bool;
+}
+
+public data LineageRenderInput [copy] {
+    kind: u64;
+    transport: u64;
+    field_a: ShortToken;
+    field_b: ShortToken;
+    field_c: ShortToken;
+    field_d: ShortToken;
+    library_digest: [u8; 4];
+}
+
+public data ResolutionRenderInput [copy] {
+    kind: u64;
+    commit_digest: [u8; 4];
+    tree_digest: [u8; 4];
+    content_digest: [u8; 4];
+}
+
+public machine buf_new(
+) -> RenderBuf {
+    RenderBuf {
+        bytes: [
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 0u64,
+        temp_hex_allocs: 0u64,
+        overflow: false
+    }
+}
+
+public machine push_byte(
+    buf: @mutable RenderBuf,
+    b: u8
+) {
+    transition (buf.len < 160u64) {
+        true -> {
+            buf.bytes[buf.len] = b;
+            buf.len = buf.len + 1u64;
+        },
+        false -> {
+            buf.overflow = true;
+        }
+    }
+}
+
+machine push_token_loop(
+    buf: @mutable RenderBuf,
+    tok: ShortToken,
+    idx: u64,
+    rem: u64
+)
+    terminates by rem
+{
+    transition (rem == 0u64) {
+        true -> {
+        },
+        false -> {
+            transition (idx < 8u64) {
+                true -> {
+                    push_byte(buf, tok.bytes[idx]);
+                    push_token_loop(buf, tok, idx + 1u64, rem - 1u64)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+machine clamp_token_len(
+    len: u64
+) -> u64 {
+    transition (len <= 8u64) {
+        true -> len,
+        false -> 8u64
+    }
+}
+
+public machine push_token(
+    buf: @mutable RenderBuf,
+    tok: ShortToken
+) {
+    let bounded: u64 = clamp_token_len(tok.len);
+    push_token_loop(buf, tok, 0u64, bounded);
+}
+
+public machine push_quoted_token(
+    buf: @mutable RenderBuf,
+    tok: ShortToken
+) {
+    push_byte(buf, 34u8);
+    push_token(buf, tok);
+    push_byte(buf, 34u8);
+}
+
+machine lower_hex_digit(
+    nibble: u8
+) -> u8 {
+    let masked: u8 = nibble & 15u8;
+    transition (masked < 10u8) {
+        true -> 48u8 + masked,
+        false -> 87u8 + masked
+    }
+}
+
+public machine push_hex4(
+    buf: @mutable RenderBuf,
+    digest: [u8; 4]
+) {
+    let b0: u8 = digest[0u64];
+    push_byte(buf, lower_hex_digit(b0 >> 4u8));
+    push_byte(buf, lower_hex_digit(b0));
+    let b1: u8 = digest[1u64];
+    push_byte(buf, lower_hex_digit(b1 >> 4u8));
+    push_byte(buf, lower_hex_digit(b1));
+    let b2: u8 = digest[2u64];
+    push_byte(buf, lower_hex_digit(b2 >> 4u8));
+    push_byte(buf, lower_hex_digit(b2));
+    let b3: u8 = digest[3u64];
+    push_byte(buf, lower_hex_digit(b3 >> 4u8));
+    push_byte(buf, lower_hex_digit(b3));
+}
+
+machine push_space(
+    buf: @mutable RenderBuf
+) {
+    push_byte(buf, 32u8);
+}
+
+machine push_newline(
+    buf: @mutable RenderBuf
+) {
+    push_byte(buf, 10u8);
+}
+
+machine push_word_git(
+    buf: @mutable RenderBuf
+) {
+    push_byte(buf, 103u8);
+    push_byte(buf, 105u8);
+    push_byte(buf, 116u8);
+}
+
+machine push_word_bundled(
+    buf: @mutable RenderBuf
+) {
+    push_byte(buf, 98u8);
+    push_byte(buf, 117u8);
+    push_byte(buf, 110u8);
+    push_byte(buf, 100u8);
+    push_byte(buf, 108u8);
+    push_byte(buf, 101u8);
+    push_byte(buf, 100u8);
+}
+
+machine push_word_workspace(
+    buf: @mutable RenderBuf
+) {
+    push_byte(buf, 119u8);
+    push_byte(buf, 111u8);
+    push_byte(buf, 114u8);
+    push_byte(buf, 107u8);
+    push_byte(buf, 115u8);
+    push_byte(buf, 112u8);
+    push_byte(buf, 97u8);
+    push_byte(buf, 99u8);
+    push_byte(buf, 101u8);
+}
+
+machine push_word_local(
+    buf: @mutable RenderBuf
+) {
+    push_byte(buf, 108u8);
+    push_byte(buf, 111u8);
+    push_byte(buf, 99u8);
+    push_byte(buf, 97u8);
+    push_byte(buf, 108u8);
+}
+
+machine push_word_content(
+    buf: @mutable RenderBuf
+) {
+    push_byte(buf, 99u8);
+    push_byte(buf, 111u8);
+    push_byte(buf, 110u8);
+    push_byte(buf, 116u8);
+    push_byte(buf, 101u8);
+    push_byte(buf, 110u8);
+    push_byte(buf, 116u8);
+}
+
+machine push_word_library(
+    buf: @mutable RenderBuf
+) {
+    push_byte(buf, 108u8);
+    push_byte(buf, 105u8);
+    push_byte(buf, 98u8);
+    push_byte(buf, 114u8);
+    push_byte(buf, 97u8);
+    push_byte(buf, 114u8);
+    push_byte(buf, 121u8);
+}
+
+machine push_word_commit(
+    buf: @mutable RenderBuf
+) {
+    push_byte(buf, 99u8);
+    push_byte(buf, 111u8);
+    push_byte(buf, 109u8);
+    push_byte(buf, 109u8);
+    push_byte(buf, 105u8);
+    push_byte(buf, 116u8);
+}
+
+machine push_word_tree(
+    buf: @mutable RenderBuf
+) {
+    push_byte(buf, 116u8);
+    push_byte(buf, 114u8);
+    push_byte(buf, 101u8);
+    push_byte(buf, 101u8);
+}
+
+machine push_word_none(
+    buf: @mutable RenderBuf
+) {
+    push_byte(buf, 110u8);
+    push_byte(buf, 111u8);
+    push_byte(buf, 110u8);
+    push_byte(buf, 101u8);
+}
+
+machine push_word_occurrence(
+    buf: @mutable RenderBuf
+) {
+    push_byte(buf, 111u8);
+    push_byte(buf, 99u8);
+    push_byte(buf, 99u8);
+    push_byte(buf, 117u8);
+    push_byte(buf, 114u8);
+    push_byte(buf, 114u8);
+    push_byte(buf, 101u8);
+    push_byte(buf, 110u8);
+    push_byte(buf, 99u8);
+    push_byte(buf, 101u8);
+}
+
+machine push_word_target(
+    buf: @mutable RenderBuf
+) {
+    push_byte(buf, 116u8);
+    push_byte(buf, 97u8);
+    push_byte(buf, 114u8);
+    push_byte(buf, 103u8);
+    push_byte(buf, 101u8);
+    push_byte(buf, 116u8);
+}
+
+machine push_word_execution(
+    buf: @mutable RenderBuf
+) {
+    push_byte(buf, 101u8);
+    push_byte(buf, 120u8);
+    push_byte(buf, 101u8);
+    push_byte(buf, 99u8);
+    push_byte(buf, 117u8);
+    push_byte(buf, 116u8);
+    push_byte(buf, 105u8);
+    push_byte(buf, 111u8);
+    push_byte(buf, 110u8);
+}
+
+machine push_word_product(
+    buf: @mutable RenderBuf
+) {
+    push_byte(buf, 112u8);
+    push_byte(buf, 114u8);
+    push_byte(buf, 111u8);
+    push_byte(buf, 100u8);
+    push_byte(buf, 117u8);
+    push_byte(buf, 99u8);
+    push_byte(buf, 116u8);
+}
+
+machine push_word_build(
+    buf: @mutable RenderBuf
+) {
+    push_byte(buf, 98u8);
+    push_byte(buf, 117u8);
+    push_byte(buf, 105u8);
+    push_byte(buf, 108u8);
+    push_byte(buf, 100u8);
+}
+
+machine push_purpose(
+    buf: @mutable RenderBuf,
+    is_build: bool
+) {
+    transition (is_build) {
+        true -> {
+            push_word_build(buf);
+        },
+        false -> {
+            push_word_product(buf);
+        }
+    }
+}
+
+machine push_optional_profile(
+    buf: @mutable RenderBuf,
+    has_profile: bool,
+    profile: ShortToken
+) {
+    transition (has_profile) {
+        true -> {
+            push_token(buf, profile);
+        },
+        false -> {
+            push_word_none(buf);
+        }
+    }
+}
+
+machine push_git_transport(
+    buf: @mutable RenderBuf,
+    transport: u64
+) {
+    transition (transport == TRANSPORT_HTTPS) {
+        true -> {
+            push_byte(buf, 104u8);
+            push_byte(buf, 116u8);
+            push_byte(buf, 116u8);
+            push_byte(buf, 112u8);
+            push_byte(buf, 115u8);
+        },
+        false -> {
+            transition (transport == TRANSPORT_SSH) {
+                true -> {
+                    push_byte(buf, 115u8);
+                    push_byte(buf, 115u8);
+                    push_byte(buf, 104u8);
+                },
+                false -> {
+                    push_byte(buf, 115u8);
+                    push_byte(buf, 99u8);
+                    push_byte(buf, 112u8);
+                }
+            }
+        }
+    }
+}
+
+machine push_opt_label_user(
+    buf: @mutable RenderBuf,
+    git_fields: u64
+) {
+    transition (git_fields == GIT_FIELDS_LABELLED) {
+        true -> {
+            push_byte(buf, 117u8);
+            push_byte(buf, 115u8);
+            push_byte(buf, 101u8);
+            push_byte(buf, 114u8);
+            push_space(buf);
+        },
+        false -> {
+        }
+    }
+}
+
+machine push_opt_label_host(
+    buf: @mutable RenderBuf,
+    git_fields: u64
+) {
+    transition (git_fields == GIT_FIELDS_LABELLED) {
+        true -> {
+            push_byte(buf, 104u8);
+            push_byte(buf, 111u8);
+            push_byte(buf, 115u8);
+            push_byte(buf, 116u8);
+            push_space(buf);
+        },
+        false -> {
+        }
+    }
+}
+
+machine push_opt_label_port(
+    buf: @mutable RenderBuf,
+    git_fields: u64
+) {
+    transition (git_fields == GIT_FIELDS_LABELLED) {
+        true -> {
+            push_byte(buf, 112u8);
+            push_byte(buf, 111u8);
+            push_byte(buf, 114u8);
+            push_byte(buf, 116u8);
+            push_space(buf);
+        },
+        false -> {
+        }
+    }
+}
+
+machine push_opt_label_path(
+    buf: @mutable RenderBuf,
+    git_fields: u64
+) {
+    transition (git_fields == GIT_FIELDS_LABELLED) {
+        true -> {
+            push_byte(buf, 112u8);
+            push_byte(buf, 97u8);
+            push_byte(buf, 116u8);
+            push_byte(buf, 104u8);
+            push_space(buf);
+        },
+        false -> {
+        }
+    }
+}
+
+machine push_non_git_resolution_kind(
+    buf: @mutable RenderBuf,
+    kind: u64
+) {
+    transition (kind == RESOLUTION_BUNDLED) {
+        true -> {
+            push_word_bundled(buf);
+        },
+        false -> {
+            transition (kind == RESOLUTION_WORKSPACE) {
+                true -> {
+                    push_word_workspace(buf);
+                },
+                false -> {
+                    push_word_local(buf);
+                }
+            }
+        }
+    }
+}
+
+public machine render_checked_context(
+    buf: @mutable RenderBuf,
+    prefix: ShortToken,
+    is_build: bool,
+    target: ShortToken,
+    has_profile: bool,
+    profile: ShortToken
+) {
+    push_token(buf, prefix);
+    push_space(buf);
+    push_word_occurrence(buf);
+    push_space(buf);
+    push_purpose(buf, is_build);
+    push_space(buf);
+    push_word_target(buf);
+    push_space(buf);
+    push_token(buf, target);
+    push_space(buf);
+    push_word_execution(buf);
+    push_space(buf);
+    push_optional_profile(buf, has_profile, profile);
+    push_newline(buf);
+}
+
+public machine render_source_lineage(
+    buf: @mutable RenderBuf,
+    lineage: LineageRenderInput,
+    git_fields: u64
+) {
+    transition (lineage.kind == LINEAGE_GITHUB) {
+        true -> {
+            push_word_git(buf);
+            push_byte(buf, 104u8);
+            push_byte(buf, 117u8);
+            push_byte(buf, 98u8);
+            push_space(buf);
+            push_quoted_token(buf, lineage.field_a);
+            push_space(buf);
+            push_quoted_token(buf, lineage.field_b);
+            push_newline(buf);
+        },
+        false -> {
+            transition (lineage.kind == LINEAGE_GITLAB) {
+                true -> {
+                    push_word_git(buf);
+                    push_byte(buf, 108u8);
+                    push_byte(buf, 97u8);
+                    push_byte(buf, 98u8);
+                    push_space(buf);
+                    push_quoted_token(buf, lineage.field_a);
+                    push_newline(buf);
+                },
+                false -> {
+                    transition (lineage.kind == LINEAGE_GIT) {
+                        true -> {
+                            push_word_git(buf);
+                            push_space(buf);
+                            push_git_transport(buf, lineage.transport);
+                            push_space(buf);
+                            push_opt_label_user(buf, git_fields);
+                            push_quoted_token(buf, lineage.field_a);
+                            push_space(buf);
+                            push_opt_label_host(buf, git_fields);
+                            push_quoted_token(buf, lineage.field_b);
+                            push_space(buf);
+                            push_opt_label_port(buf, git_fields);
+                            push_quoted_token(buf, lineage.field_c);
+                            push_space(buf);
+                            push_opt_label_path(buf, git_fields);
+                            push_quoted_token(buf, lineage.field_d);
+                            push_newline(buf);
+                        },
+                        false -> {
+                            transition (lineage.kind == LINEAGE_BUNDLED) {
+                                true -> {
+                                    push_word_bundled(buf);
+                                    push_space(buf);
+                                    push_quoted_token(buf, lineage.field_a);
+                                    push_space(buf);
+                                    push_word_library(buf);
+                                    push_space(buf);
+                                    push_hex4(buf, lineage.library_digest);
+                                    push_newline(buf);
+                                },
+                                false -> {
+                                    transition (lineage.kind == LINEAGE_WORKSPACE) {
+                                        true -> {
+                                            push_word_workspace(buf);
+                                            push_space(buf);
+                                            push_quoted_token(buf, lineage.field_a);
+                                            push_newline(buf);
+                                        },
+                                        false -> {
+                                            push_word_local(buf);
+                                            push_space(buf);
+                                            push_quoted_token(buf, lineage.field_a);
+                                            push_newline(buf);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine render_package_key(
+    buf: @mutable RenderBuf,
+    prefix: ShortToken,
+    name: ShortToken,
+    identity: [u8; 4],
+    lineage: LineageRenderInput,
+    git_fields: u64
+) {
+    push_token(buf, prefix);
+    push_space(buf);
+    push_quoted_token(buf, name);
+    push_space(buf);
+    push_hex4(buf, identity);
+    push_space(buf);
+    render_source_lineage(buf, lineage, git_fields);
+}
+
+public machine render_resolution(
+    buf: @mutable RenderBuf,
+    prefix: ShortToken,
+    res: ResolutionRenderInput
+) {
+    push_token(buf, prefix);
+    push_space(buf);
+    transition (res.kind == RESOLUTION_GIT) {
+        true -> {
+            push_word_git(buf);
+            push_space(buf);
+            push_word_commit(buf);
+            push_space(buf);
+            push_hex4(buf, res.commit_digest);
+            push_space(buf);
+            push_word_tree(buf);
+            push_space(buf);
+            push_hex4(buf, res.tree_digest);
+            push_space(buf);
+            push_word_content(buf);
+            push_space(buf);
+            push_hex4(buf, res.content_digest);
+            push_newline(buf);
+        },
+        false -> {
+            push_non_git_resolution_kind(buf, res.kind);
+            push_space(buf);
+            push_word_content(buf);
+            push_space(buf);
+            push_hex4(buf, res.content_digest);
+            push_newline(buf);
+        }
+    }
+}

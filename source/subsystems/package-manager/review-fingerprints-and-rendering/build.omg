@@ -1,0 +1,8 @@
+use review_fingerprints_and_rendering_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "package_manager_review_fingerprints_and_rendering" };
+    _ = builder.tests.group::<|tests|::ReviewFingerprintsAndRenderingTests::run>();
+}
