@@ -1,0 +1,551 @@
+// Package-relative captured source tree with zero-allocation entry-path validation,
+// sorted-append fast path, explicit-parent directory enforcement, and contained symlink
+// traversal, ported 1:1 from
+// source-rust/subsystems/package-manager/source-acquisition/capture/tree.rs.
+
+public const TREE_OK: u64 = 0u64;
+public const ERR_INVALID_INPUT: u64 = 1u64;
+public const ERR_ALREADY_EXISTS: u64 = 2u64;
+public const ERR_PERMISSION_DENIED: u64 = 3u64;
+public const ERR_NOT_A_DIRECTORY: u64 = 4u64;
+public const ERR_NOT_FOUND: u64 = 5u64;
+public const ERR_INVALID_DATA: u64 = 6u64;
+
+public const NODE_DIRECTORY: u64 = 1u64;
+public const NODE_FILE: u64 = 2u64;
+public const NODE_SYMLINK: u64 = 3u64;
+
+public const MAX_SYMLINK_HOPS: u64 = 64u64;
+public const NONE_SLOT: u64 = 999u64;
+
+public data Path32 [copy] {
+    bytes: [u8; 32];
+    len: u64;
+}
+
+public data TreeEntry [copy] {
+    path: Path32;
+    kind: u64;
+    symlink_target: Path32;
+}
+
+public data CapturedTree [copy] {
+    entries: [TreeEntry; 16];
+    len: u64;
+    sorted_fast_pushes: u64;
+    binary_searches: u64;
+    err: u64;
+}
+
+public data ResolveResult [copy] {
+    err: u64;
+    resolved: Path32;
+    kind: u64;
+    link_hops: u64;
+}
+
+public machine empty_path32(
+) -> Path32 {
+    Path32 {
+        bytes: [
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 0u64
+    }
+}
+
+machine empty_entry(
+) -> TreeEntry {
+    TreeEntry {
+        path: empty_path32(),
+        kind: 0u64,
+        symlink_target: empty_path32()
+    }
+}
+
+public machine tree_new(
+) -> CapturedTree {
+    let e: TreeEntry = empty_entry();
+    CapturedTree {
+        entries: [e, e, e, e, e, e, e, e, e, e, e, e, e, e, e, e],
+        len: 0u64,
+        sorted_fast_pushes: 0u64,
+        binary_searches: 0u64,
+        err: TREE_OK
+    }
+}
+
+machine validate_entry_loop(
+    src: @[u8; 32],
+    idx: u64,
+    end: u64,
+    seg_len: u64,
+    seg_dots: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= end || end > 32u64) {
+        true -> {
+            seg_len > 0u64 && !(seg_len == seg_dots && seg_len <= 2u64)
+        },
+        false -> {
+            let b: u8 = src[idx];
+            transition (b == 0u8) {
+                true -> false,
+                false -> {
+                    transition (b == 47u8) {
+                        true -> {
+                            transition (seg_len == 0u64 || (seg_len == seg_dots && seg_len <= 2u64)) {
+                                true -> false,
+                                false -> validate_entry_loop(src, idx + 1u64, end, 0u64, 0u64, rem - 1u64)
+                            }
+                        },
+                        false -> {
+                            transition (seg_len < 32u64 && seg_dots < 32u64) {
+                                true -> {
+                                    transition (b == 46u8) {
+                                        true -> validate_entry_loop(src, idx + 1u64, end, seg_len + 1u64, seg_dots + 1u64, rem - 1u64),
+                                        false -> validate_entry_loop(src, idx + 1u64, end, seg_len + 1u64, seg_dots, rem - 1u64)
+                                    }
+                                },
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_entry_path(
+    path: Path32
+) -> u64 {
+    transition (path.len > 0u64 && path.len <= 32u64) {
+        true -> {
+            transition (validate_entry_loop(@path.bytes, 0u64, path.len, 0u64, 0u64, path.len)) {
+                true -> TREE_OK,
+                false -> ERR_INVALID_INPUT
+            }
+        },
+        false -> ERR_INVALID_INPUT
+    }
+}
+
+// Lexicographic byte comparison: 0 = less, 1 = equal, 2 = greater.
+machine cmp_path_loop(
+    a: @[u8; 32],
+    a_len: u64,
+    b: @[u8; 32],
+    b_len: u64,
+    idx: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= a_len || idx >= b_len || idx >= 32u64) {
+        true -> {
+            transition (a_len < b_len) {
+                true -> 0u64,
+                false -> {
+                    transition (a_len == b_len) {
+                        true -> 1u64,
+                        false -> 2u64
+                    }
+                }
+            }
+        },
+        false -> {
+            let ba: u8 = a[idx];
+            let bb: u8 = b[idx];
+            transition (ba < bb) {
+                true -> 0u64,
+                false -> {
+                    transition (ba > bb) {
+                        true -> 2u64,
+                        false -> cmp_path_loop(a, a_len, b, b_len, idx + 1u64, rem - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine cmp_path32(
+    a: Path32,
+    b: Path32
+) -> u64 {
+    cmp_path_loop(@a.bytes, a.len, @b.bytes, b.len, 0u64, 32u64)
+}
+
+machine bsearch_slot_loop(
+    entries: @[TreeEntry; 16],
+    lo: u64,
+    hi: u64,
+    needle: Path32,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && lo < hi && hi <= 16u64) {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let ord: u64 = cmp_path32(entries[mid].path, needle);
+            transition (ord == 1u64) {
+                true -> mid,
+                false -> {
+                    transition (ord == 0u64) {
+                        true -> bsearch_slot_loop(entries, mid + 1u64, hi, needle, rem - 1u64),
+                        false -> bsearch_slot_loop(entries, lo, mid, needle, rem - 1u64)
+                    }
+                }
+            }
+        },
+        false -> lo
+    }
+}
+
+public machine tree_find(
+    tree: @CapturedTree,
+    path: Path32
+) -> u64 {
+    transition (tree.len <= 16u64) {
+        true -> {
+            let slot: u64 = bsearch_slot_loop(@tree.entries, 0u64, tree.len, path, 6u64);
+            transition (slot < tree.len && slot < 16u64 && cmp_path32(tree.entries[slot].path, path) == 1u64) {
+                true -> slot,
+                false -> NONE_SLOT
+            }
+        },
+        false -> NONE_SLOT
+    }
+}
+
+machine shift_right_loop(
+    entries: @mutable [TreeEntry; 16],
+    idx: u64,
+    slot: u64,
+    rem: u64
+)
+    terminates by rem
+{
+    transition (rem > 0u64 && idx > slot && idx < 16u64) {
+        true -> {
+            entries[idx] = entries[idx - 1u64];
+            shift_right_loop(entries, idx - 1u64, slot, rem - 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine bump_fast_pushes(
+    tree: @mutable CapturedTree
+) {
+    transition (tree.sorted_fast_pushes < 1000000000u64) {
+        true -> {
+            tree.sorted_fast_pushes = tree.sorted_fast_pushes + 1u64;
+        },
+        false -> {
+        }
+    }
+}
+
+machine bump_binary_searches(
+    tree: @mutable CapturedTree
+) {
+    transition (tree.binary_searches < 1000000000u64) {
+        true -> {
+            tree.binary_searches = tree.binary_searches + 1u64;
+        },
+        false -> {
+        }
+    }
+}
+
+public machine tree_insert(
+    tree: @mutable CapturedTree,
+    entry: TreeEntry
+) {
+    transition (tree.err != TREE_OK) {
+        true -> {
+        },
+        false -> {
+            let path_err: u64 = validate_entry_path(entry.path);
+            transition (path_err != TREE_OK) {
+                true -> {
+                    tree.err = path_err;
+                },
+                false -> {
+                    transition (tree.len >= 16u64) {
+                        true -> {
+                            tree.err = ERR_INVALID_INPUT;
+                        },
+                        false -> {
+                            let cur_len: u64 = tree.len;
+                            transition (cur_len == 0u64) {
+                                true -> {
+                                    tree.entries[0u64] = entry;
+                                    tree.len = 1u64;
+                                    bump_fast_pushes(tree);
+                                },
+                                false -> {
+                                    let last_ord: u64 = cmp_path32(tree.entries[cur_len - 1u64].path, entry.path);
+                                    transition (last_ord == 0u64) {
+                                        true -> {
+                                            tree.entries[cur_len] = entry;
+                                            tree.len = cur_len + 1u64;
+                                            bump_fast_pushes(tree);
+                                        },
+                                        false -> {
+                                            bump_binary_searches(tree);
+                                            let slot: u64 = bsearch_slot_loop(@tree.entries, 0u64, cur_len, entry.path, 6u64);
+                                            transition (slot < cur_len && slot < 16u64 && cmp_path32(tree.entries[slot].path, entry.path) == 1u64) {
+                                                true -> {
+                                                    tree.err = ERR_ALREADY_EXISTS;
+                                                },
+                                                false -> {
+                                                    transition (slot <= cur_len && cur_len < 16u64) {
+                                                        true -> {
+                                                            shift_right_loop(@mutable tree.entries, cur_len, slot, cur_len - slot);
+                                                            tree.entries[slot] = entry;
+                                                            tree.len = cur_len + 1u64;
+                                                        },
+                                                        false -> {
+                                                            tree.err = ERR_INVALID_INPUT;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine rfind_slash_loop(
+    bytes: @[u8; 32],
+    idx: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && idx > 0u64 && idx <= 32u64) {
+        true -> {
+            let pos: u64 = idx - 1u64;
+            transition (bytes[pos] == 47u8) {
+                true -> pos,
+                false -> rfind_slash_loop(bytes, pos, rem - 1u64)
+            }
+        },
+        false -> NONE_SLOT
+    }
+}
+
+machine copy_prefix_loop(
+    src: @[u8; 32],
+    dst: @mutable Path32,
+    idx: u64,
+    rem: u64
+)
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < 32u64) {
+        true -> {
+            dst.bytes[idx] = src[idx];
+            copy_prefix_loop(src, dst, idx + 1u64, rem - 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine parent_path32(
+    path: Path32
+) -> Path32 {
+    transition (path.len <= 32u64) {
+        true -> {
+            let slash: u64 = rfind_slash_loop(@path.bytes, path.len, path.len);
+            transition (slash < path.len && slash <= 32u64) {
+                true -> {
+                    mutable out: Path32 = empty_path32();
+                    copy_prefix_loop(@path.bytes, @mutable out, 0u64, slash);
+                    out.len = slash;
+                    out
+                },
+                false -> empty_path32()
+            }
+        },
+        false -> empty_path32()
+    }
+}
+
+machine verify_parents_loop(
+    tree: @CapturedTree,
+    idx: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64) {
+        true -> TREE_OK,
+        false -> {
+            transition (idx < tree.len && idx < 16u64) {
+                true -> {
+                    let parent: Path32 = parent_path32(tree.entries[idx].path);
+                    transition (parent.len == 0u64) {
+                        true -> verify_parents_loop(tree, idx + 1u64, rem - 1u64),
+                        false -> {
+                            let slot: u64 = tree_find(tree, parent);
+                            transition (slot < tree.len && slot < 16u64 && tree.entries[slot].kind == NODE_DIRECTORY) {
+                                true -> verify_parents_loop(tree, idx + 1u64, rem - 1u64),
+                                false -> ERR_INVALID_INPUT
+                            }
+                        }
+                    }
+                },
+                false -> TREE_OK
+            }
+        }
+    }
+}
+
+public machine tree_verify_parents(
+    tree: @CapturedTree
+) -> u64 {
+    transition (tree.err != TREE_OK) {
+        true -> tree.err,
+        false -> {
+            transition (tree.len <= 16u64) {
+                true -> verify_parents_loop(tree, 0u64, tree.len),
+                false -> ERR_INVALID_INPUT
+            }
+        }
+    }
+}
+
+// Resolves a contained canonical path through up to MAX_SYMLINK_HOPS symlinks.
+machine resolve_symlink_loop(
+    tree: @CapturedTree,
+    current: Path32,
+    hops: u64,
+    rem: u64
+) -> ResolveResult
+    terminates by rem
+{
+    transition (rem == 0u64) {
+        true -> ResolveResult {
+                err: ERR_INVALID_DATA,
+                resolved: empty_path32(),
+                kind: 0u64,
+                link_hops: hops
+            },
+        false -> {
+            let slot: u64 = tree_find(tree, current);
+            transition (slot < tree.len && slot < 16u64) {
+                true -> {
+                    let entry: TreeEntry = tree.entries[slot];
+                    transition (entry.kind == NODE_SYMLINK) {
+                        true -> {
+                            transition (hops >= MAX_SYMLINK_HOPS) {
+                                true -> ResolveResult {
+                                        err: ERR_INVALID_DATA,
+                                        resolved: empty_path32(),
+                                        kind: 0u64,
+                                        link_hops: hops
+                                    },
+                                false -> {
+                                    transition (entry.symlink_target.len == 0u64) {
+                                        true -> ResolveResult {
+                                                err: ERR_INVALID_INPUT,
+                                                resolved: empty_path32(),
+                                                kind: 0u64,
+                                                link_hops: hops + 1u64
+                                            },
+                                        false -> {
+                                            transition (validate_entry_path(entry.symlink_target) != TREE_OK) {
+                                                true ->
+                                                    ResolveResult {
+                                                        err: ERR_PERMISSION_DENIED,
+                                                        resolved: empty_path32(),
+                                                        kind: 0u64,
+                                                        link_hops: hops + 1u64
+                                                    },
+                                                false -> resolve_symlink_loop(tree, entry.symlink_target, hops + 1u64, rem - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> ResolveResult {
+                                err: TREE_OK,
+                                resolved: entry.path,
+                                kind: entry.kind,
+                                link_hops: hops
+                            }
+                    }
+                },
+                false -> ResolveResult {
+                        err: ERR_NOT_FOUND,
+                        resolved: empty_path32(),
+                        kind: 0u64,
+                        link_hops: hops
+                    }
+            }
+        }
+    }
+}
+
+public machine tree_resolve(
+    tree: @CapturedTree,
+    path: Path32
+) -> ResolveResult {
+    transition (validate_entry_path(path) != TREE_OK) {
+        true -> ResolveResult {
+                err: ERR_INVALID_INPUT,
+                resolved: empty_path32(),
+                kind: 0u64,
+                link_hops: 0u64
+            },
+        false -> resolve_symlink_loop(tree, path, 0u64, MAX_SYMLINK_HOPS + 1u64)
+    }
+}

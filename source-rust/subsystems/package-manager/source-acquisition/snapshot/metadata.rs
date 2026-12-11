@@ -27,7 +27,9 @@ struct LocalSnapshotMetadata {
 }
 
 pub(crate) fn local_snapshot_metadata(local: &ResolvedLocalSource) -> Vec<u8> {
-    let mut metadata = LOCAL_SNAPSHOT_POLICY.to_vec();
+    let mut metadata =
+        Vec::with_capacity(LOCAL_SNAPSHOT_POLICY.len() + 24 + local.content_identity.len());
+    metadata.extend_from_slice(LOCAL_SNAPSHOT_POLICY);
     metadata.extend_from_slice(&(local.file_count as u64).to_le_bytes());
     metadata.extend_from_slice(&local.byte_count.to_le_bytes());
     append_framed_bytes(&mut metadata, local.content_identity.as_bytes());
@@ -54,8 +56,7 @@ fn parse_local_snapshot_metadata(
         .filter(|identity| {
             identity.len() == 64 && identity.bytes().all(|byte| byte.is_ascii_hexdigit())
         })
-        .ok_or_else(|| local_snapshot_invalid(path, "snapshot content identity is invalid"))?
-        .to_owned();
+        .ok_or_else(|| local_snapshot_invalid(path, "snapshot content identity is invalid"))?;
     if !remaining.is_empty() {
         return Err(local_snapshot_invalid(
             path,
@@ -65,7 +66,7 @@ fn parse_local_snapshot_metadata(
     Ok(LocalSnapshotMetadata {
         file_count,
         byte_count,
-        content_identity,
+        content_identity: content_identity.to_owned(),
     })
 }
 
