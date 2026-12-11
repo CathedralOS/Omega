@@ -96,21 +96,13 @@ terminates? reaches |process_exit|::ProcessExit {
     // n=0: (1+2+3+4) * 2.0 = 20.0
     let rf: |simd|::Lanes<f32, 4> = scale_add_f32x4(0u64, 2.0f32, f1, f2, f3, f4);
 
-    let j1: |simd|::Lanes<i16, 8> = |i16x8|::splat(1i16);
-    let j2: |simd|::Lanes<i16, 8> = |i16x8|::splat(2i16);
-    let j3: |simd|::Lanes<i16, 8> = |i16x8|::splat(3i16);
-    let j4: |simd|::Lanes<i16, 8> = |i16x8|::splat(4i16);
-    let j5: |simd|::Lanes<i16, 8> = |i16x8|::splat(5i16);
-    let j6: |simd|::Lanes<i16, 8> = |i16x8|::splat(6i16);
-    let j7: |simd|::Lanes<i16, 8> = |i16x8|::splat(7i16);
-    let j8: |simd|::Lanes<i16, 8> = |i16x8|::splat(8i16);
-    let j9: |simd|::Lanes<i16, 8> = |i16x8|::splat(9i16);
-    // n=0: 1+2+3+4+5+6+7+8+9 = 45
-    let r9: |simd|::Lanes<i16, 8> = sum9_i16x8(0u64, j1, j2, j3, j4, j5, j6, j7, j8, j9);
+    // Reuse all five owned arguments after the first call, including four twice
+    // in one argument list. The callee receives independent lane values.
+    let r9: |simd|::Lanes<i16, 8> = sum9_i16x8(0u64, i1, i2, i3, i4, i5, i1, i2, i3, i4);
 
     let ok_i5: bool = r5.values[0] == 29i16 && r5.values[7] == 29i16;
     let ok_f4: bool = rf.values[0] == 20.0f32 && rf.values[3] == 20.0f32;
-    let ok_i9: bool = r9.values[0] == 45i16 && r9.values[7] == 45i16;
+    let ok_i9: bool = r9.values[0] == 25i16 && r9.values[7] == 25i16;
     transition ok_i5 && ok_f4 && ok_i9 {
         true -> |process_exit|::ProcessExit::exit_process(0),
         false -> |process_exit|::ProcessExit::exit_process(1)
