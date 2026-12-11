@@ -1,0 +1,764 @@
+// Pure Omega port of PSI wire structural-type foundation validation:
+// field-storage envelope checks, shape-specific invariant validation (TypeParameter,
+// Opaque/BorrowingOpaque, Reference, AtomicCell, Record with authored bit-range conflict
+// detection, FixedArray, ElementView, Sum, Mixed, TargetSum), and field declaration checks.
+// Mirrors:
+//   - `source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/declarations/structural_type_foundations.rs`
+
+public const ERR_OK: u32 = 0u32;
+public const ERR_RESOLVED_TARGET_SUM: u32 = 1u32;
+public const ERR_LINEAR_CLAIM_MULT: u32 = 2u32;
+public const ERR_ERASED_LIFETIMES_SHAPE: u32 = 3u32;
+public const ERR_SCALAR_RESTRICTION_SHAPE: u32 = 4u32;
+public const ERR_SCALAR_RESTRICTION_CARRIER: u32 = 5u32;
+public const ERR_FIELD_STORAGE_ENVELOPE: u32 = 6u32;
+public const ERR_TYPE_PARAM_CONCRETE: u32 = 7u32;
+public const ERR_BORROWING_OPAQUE_CUSTODY: u32 = 8u32;
+public const ERR_OPAQUE_VISIBLE_DATA: u32 = 9u32;
+public const ERR_REFERENCE_INVALID: u32 = 10u32;
+public const ERR_ATOMIC_CELL_INVALID: u32 = 11u32;
+public const ERR_AUTHORED_ALIGNMENT: u32 = 12u32;
+public const ERR_DUPLICATE_OR_EMPTY_ID: u32 = 13u32;
+public const ERR_AUTHORED_MISSING_STORAGE: u32 = 14u32;
+public const ERR_AUTHORED_INVALID_FIELD: u32 = 15u32;
+public const ERR_AUTHORED_EXTENT_OVERFLOW: u32 = 16u32;
+public const ERR_AUTHORED_BITS_CONFLICT: u32 = 17u32;
+public const ERR_UNKNOWN_ELEMENT_TYPE: u32 = 18u32;
+public const ERR_ELEMENT_VIEW_OWNED: u32 = 19u32;
+public const ERR_EMPTY_SUM_CASES: u32 = 20u32;
+public const ERR_ATOMIC_FIELD_TYPE: u32 = 21u32;
+public const ERR_UNKNOWN_FIELD_TYPE: u32 = 22u32;
+public const ERR_ERASED_EMPTY_TYPE_ID: u32 = 23u32;
+public const ERR_INCOMPLETE_ATTACHMENT_ERASED: u32 = 24u32;
+public const ERR_ERASED_RELEVANCE_MISMATCH: u32 = 25u32;
+
+public const SHAPE_TYPE_PARAM: u32 = 0u32;
+public const SHAPE_OPAQUE: u32 = 1u32;
+public const SHAPE_BORROWING_OPAQUE: u32 = 2u32;
+public const SHAPE_REFERENCE: u32 = 3u32;
+public const SHAPE_PRIMITIVE_SCALAR: u32 = 4u32;
+public const SHAPE_ATOMIC_CELL: u32 = 5u32;
+public const SHAPE_BYTE_SEQUENCE: u32 = 6u32;
+public const SHAPE_RECORD: u32 = 7u32;
+public const SHAPE_FIXED_ARRAY: u32 = 8u32;
+public const SHAPE_ELEMENT_VIEW: u32 = 9u32;
+public const SHAPE_SUM: u32 = 10u32;
+public const SHAPE_MIXED: u32 = 11u32;
+public const SHAPE_TARGET_SUM: u32 = 12u32;
+
+public const REC_STORAGE_PACKED: u32 = 0u32;
+public const REC_STORAGE_AUTHORED: u32 = 1u32;
+public const REC_STORAGE_ACCESS_VIEW: u32 = 2u32;
+
+public const MULT_UNRESTRICTED: u32 = 0u32;
+public const MULT_AFFINE: u32 = 1u32;
+public const MULT_LINEAR: u32 = 2u32;
+
+public const ACCESS_OWNED: u32 = 0u32;
+public const ACCESS_SHARED_BORROW: u32 = 1u32;
+public const ACCESS_MUTABLE_BORROW: u32 = 2u32;
+
+public const FIELD_SCALAR: u32 = 0u32;
+public const FIELD_ATOMIC: u32 = 1u32;
+public const FIELD_STRUCTURAL: u32 = 2u32;
+public const FIELD_ERASED: u32 = 3u32;
+
+public data FieldDeclSpec [copy] {
+    field_id: u64;
+    identity: u32;
+    is_erased_relevance: bool;
+    field_kind: u32;
+    has_valid_atomic_scalar: bool;
+    structural_type_id: u64;
+    erased_type_identity: u32;
+    has_storage: bool;
+    has_byte_offset: bool;
+    byte_offset: u64;
+    has_element_stride: bool;
+    element_stride: u64;
+    bit_start: u64;
+    bit_end: u64;
+    has_bit_range: bool;
+    overlay_group: u32;
+    has_overlay_group: bool;
+}
+
+public data CaseDeclSpec [copy] {
+    identity: u32;
+    fields_start: u64;
+    fields_len: u64;
+}
+
+public data TypeDeclSpec [copy] {
+    id: u64;
+    declaration_identity: u32;
+    identity: u32;
+    shape_kind: u32;
+    target_sum_resolved: bool;
+    owns_linear_claim: bool;
+    multiplicity: u32;
+    is_copyable: bool;
+    no_code_affine_cleanup: bool;
+    descriptor_cleanup: bool;
+    has_nominal_cleanup: bool;
+    has_erased_lifetimes: bool;
+    has_quotient_carrier: bool;
+    has_requires: bool;
+    has_scalar_restriction: bool;
+    restriction_requires_evidence: bool;
+    restriction_carrier_matches: bool;
+    referent_or_element_id: u64;
+    access: u32;
+    has_access: bool;
+    atomic_cell_supported: bool;
+    record_storage_kind: u32;
+    record_byte_size: u64;
+    record_byte_alignment: u64;
+}
+
+public data BitRangeSpec [copy] {
+    start: u64;
+    end: u64;
+    field_id: u64;
+    has_group: bool;
+    group: u32;
+}
+
+machine is_power_of_two(
+    v: u64
+) -> bool {
+    v != 0u64 && (v & (v - 1u64)) == 0u64
+}
+
+machine contains_u64_sorted(
+    sorted: @[u64],
+    needle: u64
+) -> bool {
+    bsearch(sorted, needle, 0u64, sorted.length, 64u64)
+
+    machine bsearch(
+        sorted: @[u64],
+        needle: u64,
+        lo: u64,
+        hi: u64,
+        fuel: u64
+    ) -> bool
+        terminates by fuel
+    {
+        match fuel == 0u64 || lo >= hi {
+            true -> false,
+            false -> {
+                let mid: u64 = lo +% ((hi -% lo) / 2u64);
+                match mid >= sorted.length {
+                    true -> false,
+                    false -> {
+                        let cur: u64 = sorted[mid];
+                        match cur == needle {
+                            true -> true,
+                            false ->
+                                match cur < needle {
+                                    true -> bsearch(sorted, needle, mid +% 1u64, hi, fuel - 1u64),
+                                    false -> bsearch(sorted, needle, lo, mid, fuel - 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `validate_field_storage_envelope`.
+public machine validate_field_storage_envelope(
+    shape_kind: u32,
+    record_storage_kind: u32,
+    direct_fields: @[FieldDeclSpec],
+    case_fields: @[FieldDeclSpec]
+) -> u32 {
+    match shape_kind == SHAPE_RECORD && (record_storage_kind == REC_STORAGE_AUTHORED || record_storage_kind == REC_STORAGE_ACCESS_VIEW) {
+        true -> ERR_OK,
+        false ->
+            match any_field_storage(direct_fields, 0u64) || any_field_storage(case_fields, 0u64) {
+                true -> ERR_FIELD_STORAGE_ENVELOPE,
+                false -> ERR_OK
+            }
+    }
+
+    machine any_field_storage(
+        fields: @[FieldDeclSpec],
+        idx: u64
+    ) -> bool
+        requires idx <= fields.length
+        terminates by fields.length - idx
+    {
+        match idx >= fields.length {
+            true -> false,
+            false ->
+                match fields[idx].has_storage {
+                    true -> true,
+                    false -> any_field_storage(fields, idx + 1u64)
+                }
+        }
+    }
+}
+
+// 1:1 with `layout_plans::overlay::conflicting_fields`: returns true iff two distinct fields
+// in different (or absent) overlay groups have overlapping bit intervals `[start, end)`.
+public machine has_conflicting_bit_ranges(
+    ranges: @[BitRangeSpec],
+    count: u64
+) -> bool
+    requires count <= ranges.length
+{
+    match count <= 1u64 {
+        true -> false,
+        false -> outer(ranges, count, 0u64)
+    }
+
+    machine outer(
+        ranges: @[BitRangeSpec],
+        count: u64,
+        i: u64
+    ) -> bool
+        requires count <= ranges.length
+        requires i <= count
+        terminates by count - i
+    {
+        match i >= count {
+            true -> false,
+            false ->
+                match inner(ranges, count, i, i + 1u64) {
+                    true -> true,
+                    false -> outer(ranges, count, i + 1u64)
+                }
+        }
+    }
+
+    machine inner(
+        ranges: @[BitRangeSpec],
+        count: u64,
+        i: u64,
+        j: u64
+    ) -> bool
+        requires count <= ranges.length
+        requires i < count
+        requires j <= count
+        terminates by count - j
+    {
+        match j >= count {
+            true -> false,
+            false -> {
+                let a: BitRangeSpec = ranges[i];
+                let b: BitRangeSpec = ranges[j];
+                let same_field: bool = a.field_id == b.field_id;
+                let same_group: bool = a.has_group && b.has_group && a.group == b.group;
+                let intersects: bool = a.start < b.end && b.start < a.end;
+                match !same_field && !same_group && intersects {
+                    true -> true,
+                    false -> inner(ranges, count, i, j + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Computes the physical bit interval `[start, end)` for a fragmented low-byte transfer in a
+// 16-bit container at byte offset 0 according to target endianness (`little_endian`).
+public machine low_byte_transfer_bit_range(
+    container_byte_offset: u64,
+    container_width_bytes: u64,
+    little_endian: bool
+) -> BitRangeSpec
+    requires container_width_bytes >= 1u64
+    requires container_byte_offset <= 1000000u64
+    requires container_width_bytes <= 16u64
+{
+    let byte_pos: u64 = match little_endian {
+        true -> container_byte_offset,
+        false -> container_byte_offset + (container_width_bytes - 1u64)
+    };
+    BitRangeSpec {
+        start: byte_pos * 8u64,
+        end: (byte_pos + 1u64) * 8u64,
+        field_id: 1u64,
+        has_group: false,
+        group: 0u32
+    }
+}
+
+// 1:1 with `validate_catalog_type_shape`.
+public machine validate_catalog_type_shape(
+    decl: TypeDeclSpec,
+    sorted_type_ids: @[u64],
+    sorted_referent_ids: @[u64],
+    sorted_attachment_storage: @[u64],
+    direct_fields: @[FieldDeclSpec],
+    cases: @[CaseDeclSpec],
+    case_fields: @[FieldDeclSpec],
+    scratch_bits: @mutable [BitRangeSpec]
+) -> u32 {
+    match decl.shape_kind == SHAPE_TARGET_SUM && decl.target_sum_resolved {
+        true -> ERR_RESOLVED_TARGET_SUM,
+        false ->
+            match decl.owns_linear_claim && decl.multiplicity != MULT_LINEAR {
+                true -> ERR_LINEAR_CLAIM_MULT,
+                false -> {
+                    let can_have_erased_lt: bool = decl.shape_kind == SHAPE_RECORD || decl.shape_kind == SHAPE_SUM || decl.shape_kind == SHAPE_MIXED
+                        || decl.shape_kind == SHAPE_TARGET_SUM;
+                    match decl.has_erased_lifetimes && !can_have_erased_lt {
+                        true -> ERR_ERASED_LIFETIMES_SHAPE,
+                        false ->
+                            match decl.has_scalar_restriction && decl.shape_kind != SHAPE_PRIMITIVE_SCALAR {
+                                true -> ERR_SCALAR_RESTRICTION_SHAPE,
+                                false ->
+                                    match decl.has_scalar_restriction && (!decl.restriction_requires_evidence || !decl.restriction_carrier_matches) {
+                                        true -> ERR_SCALAR_RESTRICTION_CARRIER,
+                                        false -> {
+                                            let env_err: u32 = validate_field_storage_envelope(
+                                                decl.shape_kind,
+                                                decl.record_storage_kind,
+                                                direct_fields,
+                                                case_fields
+                                            );
+                                            match env_err != ERR_OK {
+                                                true -> env_err,
+                                                false ->
+                                                    dispatch_shape(
+                                                        decl,
+                                                        sorted_type_ids,
+                                                        sorted_referent_ids,
+                                                        sorted_attachment_storage,
+                                                        direct_fields,
+                                                        cases,
+                                                        case_fields,
+                                                        scratch_bits
+                                                    )
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+
+    machine dispatch_shape(
+        decl: TypeDeclSpec,
+        sorted_type_ids: @[u64],
+        sorted_referent_ids: @[u64],
+        sorted_attachment_storage: @[u64],
+        direct_fields: @[FieldDeclSpec],
+        cases: @[CaseDeclSpec],
+        case_fields: @[FieldDeclSpec],
+        scratch_bits: @mutable [BitRangeSpec]
+    ) -> u32 {
+        match decl.shape_kind == SHAPE_TYPE_PARAM {
+            true ->
+                match decl.declaration_identity != decl.identity || decl.has_quotient_carrier || decl.has_scalar_restriction || decl.owns_linear_claim
+                        || decl.no_code_affine_cleanup || decl.descriptor_cleanup || decl.has_nominal_cleanup || decl.has_requires {
+                    true -> ERR_TYPE_PARAM_CONCRETE,
+                    false -> ERR_OK
+                },
+            false ->
+                match decl.shape_kind == SHAPE_OPAQUE || decl.shape_kind == SHAPE_BORROWING_OPAQUE {
+                    true ->
+                        match decl.shape_kind == SHAPE_BORROWING_OPAQUE && (decl.is_copyable || decl.no_code_affine_cleanup) {
+                            true -> ERR_BORROWING_OPAQUE_CUSTODY,
+                            false ->
+                                match decl.has_quotient_carrier || decl.has_scalar_restriction || decl.has_requires {
+                                    true -> ERR_OPAQUE_VISIBLE_DATA,
+                                    false -> ERR_OK
+                                }
+                        },
+                    false ->
+                        match decl.shape_kind == SHAPE_REFERENCE {
+                            true ->
+                                match decl.access == ACCESS_OWNED {
+                                    true -> ERR_REFERENCE_INVALID,
+                                    false ->
+                                        match contains_u64_sorted(sorted_type_ids, decl.referent_or_element_id) || contains_u64_sorted(
+                                                sorted_referent_ids,
+                                                decl.referent_or_element_id
+                                            ) {
+                                            true -> ERR_OK,
+                                            false -> ERR_REFERENCE_INVALID
+                                        }
+                                },
+                            false ->
+                                match decl.shape_kind == SHAPE_ATOMIC_CELL {
+                                    true ->
+                                        match !decl.atomic_cell_supported || decl.has_scalar_restriction {
+                                            true -> ERR_ATOMIC_CELL_INVALID,
+                                            false -> ERR_OK
+                                        },
+                                    false ->
+                                        match decl.shape_kind == SHAPE_FIXED_ARRAY {
+                                            true ->
+                                                match contains_u64_sorted(sorted_type_ids, decl.referent_or_element_id) {
+                                                    true -> ERR_OK,
+                                                    false -> ERR_UNKNOWN_ELEMENT_TYPE
+                                                },
+                                            false ->
+                                                match decl.shape_kind == SHAPE_ELEMENT_VIEW {
+                                                    true ->
+                                                        match decl.has_access && decl.access == ACCESS_OWNED {
+                                                            true -> ERR_ELEMENT_VIEW_OWNED,
+                                                            false ->
+                                                                match contains_u64_sorted(sorted_type_ids, decl.referent_or_element_id) {
+                                                                    true -> ERR_OK,
+                                                                    false -> ERR_UNKNOWN_ELEMENT_TYPE
+                                                                }
+                                                        },
+                                                    false ->
+                                                        match decl.shape_kind == SHAPE_RECORD {
+                                                            true ->
+                                                                validate_record(decl, sorted_type_ids, sorted_attachment_storage, direct_fields, scratch_bits),
+                                                            false ->
+                                                                match decl.shape_kind == SHAPE_SUM || decl.shape_kind == SHAPE_MIXED || decl.shape_kind == SHAPE_TARGET_SUM {
+                                                                    true ->
+                                                                        validate_sum_or_mixed(
+                                                                            decl.shape_kind,
+                                                                            sorted_type_ids,
+                                                                            direct_fields,
+                                                                            cases,
+                                                                            case_fields
+                                                                        ),
+                                                                    false -> ERR_OK
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine unique_nonempty_field_ids(
+        fields: @[FieldDeclSpec],
+        start: u64,
+        end: u64,
+        idx: u64
+    ) -> bool
+        requires start <= idx
+        requires idx <= end
+        requires end <= fields.length
+        terminates by end - idx
+    {
+        match idx >= end {
+            true -> true,
+            false -> {
+                let id: u32 = fields[idx].identity;
+                match id == 0u32 || has_prior_field_id(fields, start, idx, id) {
+                    true -> false,
+                    false -> unique_nonempty_field_ids(fields, start, end, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine has_prior_field_id(
+        fields: @[FieldDeclSpec],
+        idx: u64,
+        limit: u64,
+        needle: u32
+    ) -> bool
+        requires idx <= limit
+        requires limit <= fields.length
+        terminates by limit - idx
+    {
+        match idx >= limit {
+            true -> false,
+            false ->
+                match fields[idx].identity == needle {
+                    true -> true,
+                    false -> has_prior_field_id(fields, idx + 1u64, limit, needle)
+                }
+        }
+    }
+
+    machine unique_nonempty_case_ids(
+        cases: @[CaseDeclSpec],
+        idx: u64
+    ) -> bool
+        requires idx <= cases.length
+        terminates by cases.length - idx
+    {
+        match idx >= cases.length {
+            true -> true,
+            false -> {
+                let id: u32 = cases[idx].identity;
+                match id == 0u32 || has_prior_case_id(cases, 0u64, idx, id) {
+                    true -> false,
+                    false -> unique_nonempty_case_ids(cases, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine has_prior_case_id(
+        cases: @[CaseDeclSpec],
+        idx: u64,
+        limit: u64,
+        needle: u32
+    ) -> bool
+        requires idx <= limit
+        requires limit <= cases.length
+        terminates by limit - idx
+    {
+        match idx >= limit {
+            true -> false,
+            false ->
+                match cases[idx].identity == needle {
+                    true -> true,
+                    false -> has_prior_case_id(cases, idx + 1u64, limit, needle)
+                }
+        }
+    }
+
+    machine validate_one_field(
+        sorted_type_ids: @[u64],
+        f: FieldDeclSpec,
+        allow_attachment_erased: bool
+    ) -> u32 {
+        match f.field_kind == FIELD_ATOMIC && !f.has_valid_atomic_scalar {
+            true -> ERR_ATOMIC_FIELD_TYPE,
+            false ->
+                match f.field_kind == FIELD_STRUCTURAL && !contains_u64_sorted(sorted_type_ids, f.structural_type_id) {
+                    true -> ERR_UNKNOWN_FIELD_TYPE,
+                    false ->
+                        match f.field_kind == FIELD_ERASED && f.erased_type_identity == 0u32 {
+                            true -> ERR_ERASED_EMPTY_TYPE_ID,
+                            false ->
+                                match f.field_kind == FIELD_ERASED && !f.is_erased_relevance && !allow_attachment_erased {
+                                    true -> ERR_INCOMPLETE_ATTACHMENT_ERASED,
+                                    false ->
+                                        match f.field_kind != FIELD_ERASED && f.is_erased_relevance {
+                                            true -> ERR_ERASED_RELEVANCE_MISMATCH,
+                                            false -> ERR_OK
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine validate_record(
+        decl: TypeDeclSpec,
+        sorted_type_ids: @[u64],
+        sorted_attachment_storage: @[u64],
+        fields: @[FieldDeclSpec],
+        scratch_bits: @mutable [BitRangeSpec]
+    ) -> u32 {
+        let is_authored: bool = decl.record_storage_kind == REC_STORAGE_AUTHORED;
+        match is_authored && !is_power_of_two(decl.record_byte_alignment) {
+            true -> ERR_AUTHORED_ALIGNMENT,
+            false ->
+                match !unique_nonempty_field_ids(fields, 0u64, fields.length, 0u64) {
+                    true -> ERR_DUPLICATE_OR_EMPTY_ID,
+                    false -> {
+                        // Hoisted outside the field loop (1:1 with Rust optimization).
+                        let allow_att: bool = sorted_attachment_storage.length > 0u64 && contains_u64_sorted(sorted_attachment_storage, decl.id);
+                        let record_bits: u64 = match decl.record_byte_size > 2305843009213693951u64 {
+                            true -> 18446744073709551615u64,
+                            false -> decl.record_byte_size * 8u64
+                        };
+                        mutable dest_count: [u64; 1] = [0u64];
+                        let f_err: u32 = check_record_fields(
+                            is_authored,
+                            decl.record_byte_size,
+                            record_bits,
+                            allow_att,
+                            sorted_type_ids,
+                            fields,
+                            scratch_bits,
+                            @mutable dest_count,
+                            0u64
+                        );
+                        match f_err != ERR_OK {
+                            true -> f_err,
+                            false -> {
+                                let dc: u64 = dest_count[0u64];
+                                match dc <= 1u64 {
+                                    true -> ERR_OK,
+                                    false ->
+                                        match dc > scratch_bits.length {
+                                            true -> ERR_AUTHORED_BITS_CONFLICT,
+                                            false ->
+                                                match has_conflicting_bit_ranges(scratch_bits, dc) {
+                                                    true -> ERR_AUTHORED_BITS_CONFLICT,
+                                                    false -> ERR_OK
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine check_record_fields(
+        is_authored: bool,
+        record_byte_size: u64,
+        record_bits: u64,
+        allow_att: bool,
+        sorted_type_ids: @[u64],
+        fields: @[FieldDeclSpec],
+        scratch_bits: @mutable [BitRangeSpec],
+        dest_count: @mutable [u64; 1],
+        idx: u64
+    ) -> u32
+        requires idx <= fields.length
+        terminates by fields.length - idx
+    {
+        match idx >= fields.length {
+            true -> ERR_OK,
+            false -> {
+                let f: FieldDeclSpec = fields[idx];
+                let auth_err: u32 = match is_authored {
+                    false -> ERR_OK,
+                    true ->
+                        match !f.has_storage {
+                            true ->
+                                match !f.is_erased_relevance {
+                                    true -> ERR_AUTHORED_MISSING_STORAGE,
+                                    false -> ERR_OK
+                                },
+                            false ->
+                                match f.is_erased_relevance || (f.has_byte_offset && f.byte_offset > record_byte_size) || (f.has_element_stride
+                                        && f.element_stride == 0u64) {
+                                    true -> ERR_AUTHORED_INVALID_FIELD,
+                                    false ->
+                                        match f.has_bit_range {
+                                            false -> ERR_OK,
+                                            true ->
+                                                match f.bit_end > record_bits {
+                                                    true -> ERR_AUTHORED_EXTENT_OVERFLOW,
+                                                    false -> {
+                                                        let dc: u64 = dest_count[0u64];
+                                                        match dc < scratch_bits.length {
+                                                            true -> {
+                                                                scratch_bits[dc] = BitRangeSpec {
+                                                                    start: f.bit_start,
+                                                                    end: f.bit_end,
+                                                                    field_id: f.field_id,
+                                                                    has_group: f.has_overlay_group,
+                                                                    group: f.overlay_group
+                                                                };
+                                                                dest_count[0u64] = dc + 1u64;
+                                                                ERR_OK
+                                                            },
+                                                            false -> ERR_AUTHORED_BITS_CONFLICT
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                }
+                        }
+                };
+                match auth_err != ERR_OK {
+                    true -> auth_err,
+                    false -> {
+                        let decl_err: u32 = validate_one_field(sorted_type_ids, f, allow_att);
+                        match decl_err != ERR_OK {
+                            true -> decl_err,
+                            false ->
+                                check_record_fields(
+                                    is_authored,
+                                    record_byte_size,
+                                    record_bits,
+                                    allow_att,
+                                    sorted_type_ids,
+                                    fields,
+                                    scratch_bits,
+                                    dest_count,
+                                    idx + 1u64
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine validate_sum_or_mixed(
+        shape_kind: u32,
+        sorted_type_ids: @[u64],
+        direct_fields: @[FieldDeclSpec],
+        cases: @[CaseDeclSpec],
+        case_fields: @[FieldDeclSpec]
+    ) -> u32 {
+        match cases.length == 0u64 {
+            true -> ERR_EMPTY_SUM_CASES,
+            false ->
+                match shape_kind != SHAPE_SUM && !unique_nonempty_field_ids(direct_fields, 0u64, direct_fields.length, 0u64) {
+                    true -> ERR_DUPLICATE_OR_EMPTY_ID,
+                    false ->
+                        match !unique_nonempty_case_ids(cases, 0u64) {
+                            true -> ERR_DUPLICATE_OR_EMPTY_ID,
+                            false -> {
+                                let cf_err: u32 = check_cases_field_ids(cases, case_fields, 0u64);
+                                match cf_err != ERR_OK {
+                                    true -> cf_err,
+                                    false -> {
+                                        let df_err: u32 = match shape_kind == SHAPE_SUM {
+                                            true -> ERR_OK,
+                                            false -> check_field_slice(sorted_type_ids, direct_fields, 0u64)
+                                        };
+                                        match df_err != ERR_OK {
+                                            true -> df_err,
+                                            false -> check_field_slice(sorted_type_ids, case_fields, 0u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine check_cases_field_ids(
+        cases: @[CaseDeclSpec],
+        case_fields: @[FieldDeclSpec],
+        idx: u64
+    ) -> u32
+        requires idx <= cases.length
+        terminates by cases.length - idx
+    {
+        match idx >= cases.length {
+            true -> ERR_OK,
+            false -> {
+                let c: CaseDeclSpec = cases[idx];
+                match c.fields_start > case_fields.length || c.fields_len > case_fields.length - c.fields_start {
+                    true -> ERR_DUPLICATE_OR_EMPTY_ID,
+                    false ->
+                        match !unique_nonempty_field_ids(case_fields, c.fields_start, c.fields_start + c.fields_len, c.fields_start) {
+                            true -> ERR_DUPLICATE_OR_EMPTY_ID,
+                            false -> check_cases_field_ids(cases, case_fields, idx + 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_field_slice(
+        sorted_type_ids: @[u64],
+        fields: @[FieldDeclSpec],
+        idx: u64
+    ) -> u32
+        requires idx <= fields.length
+        terminates by fields.length - idx
+    {
+        match idx >= fields.length {
+            true -> ERR_OK,
+            false -> {
+                let err: u32 = validate_one_field(sorted_type_ids, fields[idx], false);
+                match err != ERR_OK {
+                    true -> err,
+                    false -> check_field_slice(sorted_type_ids, fields, idx + 1u64)
+                }
+            }
+        }
+    }
+}

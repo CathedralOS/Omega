@@ -140,12 +140,12 @@ pub(crate) fn validate_catalog_type_shape(
             }
         }
         StructuralTypeShape::Reference { referent, access } => {
-            if !(has_structural_type(module, *referent)
-                || module
-                    .structural_referents
-                    .iter()
-                    .any(|identity| identity.id == *referent))
-                || *access == terminal_psi::StructuralAccess::Owned
+            if *access == terminal_psi::StructuralAccess::Owned
+                || !(has_structural_type(module, *referent)
+                    || module
+                        .structural_referents
+                        .iter()
+                        .any(|identity| identity.id == *referent))
             {
                 return malformed(
                     "reference type requires a closed referent identity and borrowed access",
@@ -171,6 +171,8 @@ pub(crate) fn validate_catalog_type_shape(
                 fields.iter().map(|field| field.identity),
                 "structural field identity",
             )?;
+            let allow_attachment_erased = !attachment_storage.is_empty()
+                && attachment_storage.binary_search(&declaration.id).is_ok();
             let mut destinations = Vec::new();
             for field in fields {
                 match (storage, field.storage.as_ref()) {
@@ -191,24 +193,26 @@ pub(crate) fn validate_catalog_type_shape(
                             );
                         }
                         let extent = extent!(module => field => field_storage => record.byte_size)?;
-                        let input = selected.and_then(|row| {
-                            row.schema_argument
-                                .fields
-                                .iter()
-                                .find(|input| input.record_field == field.id)
+                        let size = extent.map(|(_, size)| size).or_else(|| {
+                            selected
+                                .and_then(|row| {
+                                    row.schema_argument
+                                        .fields
+                                        .iter()
+                                        .find(|input| input.record_field == field.id)
+                                })
+                                .map(|input| input.byte_size)
                         });
-                        let group = selected.and_then(|row| row.overlay_group(field.id));
-                        let size = extent
-                            .map(|(_, size)| size)
-                            .or_else(|| input.map(|input| input.byte_size));
                         if size.is_some()
                             || matches!(field_storage, AuthoredFieldStorage::Fragmented(_))
                         {
+                            let group = selected.and_then(|row| row.overlay_group(field.id));
+                            let record_bits = u128::from(record.byte_size) * 8;
                             let bits = field_storage
                                 .occupied_bits(size.unwrap_or(0), little_endian)
                                 .map_err(CodecError::MalformedStructuralFoundation)?;
                             for (start, end) in bits {
-                                if end > u128::from(record.byte_size) * 8 {
+                                if end > record_bits {
                                     return malformed(
                                         "authored field extent exceeds its record storage",
                                     );
@@ -227,12 +231,14 @@ pub(crate) fn validate_catalog_type_shape(
                 validate_field_decl(
                     module,
                     field,
-                    attachment_storage.binary_search(&declaration.id).is_ok(),
+                    allow_attachment_erased,
                     "structural field references an unknown structural type",
                     "erased structural field must use its opaque semantic type identity",
                 )?;
             }
-            if layout_plans::overlay::conflicting_fields(&mut destinations).is_some() {
+            if destinations.len() > 1
+                && layout_plans::overlay::conflicting_fields(&mut destinations).is_some()
+            {
                 return malformed("authored field destination bits overlap");
             }
         }
@@ -250,13 +256,13 @@ pub(crate) fn validate_catalog_type_shape(
             }
         }
         StructuralTypeShape::Sum { cases } => {
+            if cases.is_empty() {
+                return malformed("structural sum must declare at least one case");
+            }
             require_unique_nonempty_identities(
                 cases.iter().map(|case| case.identity),
                 "structural case identity",
             )?;
-            if cases.is_empty() {
-                return malformed("structural sum must declare at least one case");
-            }
             for case in cases {
                 require_unique_nonempty_identities(
                     case.fields.iter().map(|field| field.identity),
@@ -275,6 +281,9 @@ pub(crate) fn validate_catalog_type_shape(
         }
         StructuralTypeShape::Mixed { fields, cases }
         | StructuralTypeShape::TargetSum { fields, cases, .. } => {
+            if cases.is_empty() {
+                return malformed("mixed structural type must declare at least one case");
+            }
             require_unique_nonempty_identities(
                 fields.iter().map(|field| field.identity),
                 "mixed structural field identity",
@@ -283,9 +292,6 @@ pub(crate) fn validate_catalog_type_shape(
                 cases.iter().map(|case| case.identity),
                 "mixed structural case identity",
             )?;
-            if cases.is_empty() {
-                return malformed("mixed structural type must declare at least one case");
-            }
             for case in cases {
                 require_unique_nonempty_identities(
                     case.fields.iter().map(|field| field.identity),
