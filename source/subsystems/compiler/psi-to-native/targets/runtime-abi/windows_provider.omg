@@ -35,7 +35,6 @@ machine slice_eq(
 ) -> bool
     requires start <= buf.length
     requires len <= buf.length - start
-    terminates?
 {
     match len != expected.length {
         true -> false,
@@ -46,17 +45,17 @@ machine slice_eq(
         buf: @[u8],
         start: u64,
         expected: @[u8],
-        i: u64
+        byte_index: u64
     ) -> bool
         requires start <= buf.length
         requires expected.length <= buf.length - start
-        requires i <= expected.length
-        terminates?
+        requires byte_index <= expected.length
+        terminates by expected.length - byte_index
     {
-        transition i < expected.length {
+        transition byte_index < expected.length {
             true -> {
-                transition buf[start + i] == expected[i] {
-                    true -> step(buf, start, expected, i + 1u64),
+                transition buf[start + byte_index] == expected[byte_index] {
+                    true -> step(buf, start, expected, byte_index + 1u64),
                     _ -> false
                 }
             },
@@ -73,7 +72,6 @@ machine slice_eq_ignore_ascii_case(
 ) -> bool
     requires start <= buf.length
     requires len <= buf.length - start
-    terminates?
 {
     match len != expected.length {
         true -> false,
@@ -84,17 +82,17 @@ machine slice_eq_ignore_ascii_case(
         buf: @[u8],
         start: u64,
         expected: @[u8],
-        i: u64
+        byte_index: u64
     ) -> bool
         requires start <= buf.length
         requires expected.length <= buf.length - start
-        requires i <= expected.length
-        terminates?
+        requires byte_index <= expected.length
+        terminates by expected.length - byte_index
     {
-        transition i < expected.length {
+        transition byte_index < expected.length {
             true -> {
-                transition ascii_lower(buf[start + i]) == ascii_lower(expected[i]) {
-                    true -> step(buf, start, expected, i + 1u64),
+                transition ascii_lower(buf[start + byte_index]) == ascii_lower(expected[byte_index]) {
+                    true -> step(buf, start, expected, byte_index + 1u64),
                     _ -> false
                 }
             },
@@ -106,41 +104,39 @@ machine slice_eq_ignore_ascii_case(
 public machine needs_windows_internet_companion(
     imports: @[WindowsImportView],
     names: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     walk(imports, names, 0u64, false)
 
     machine walk(
         imports: @[WindowsImportView],
         names: @[u8],
-        i: u64,
+        import_index: u64,
         requested: bool
     ) -> bool
-        requires i <= imports.length
-        terminates?
+        requires import_index <= imports.length
+        terminates by imports.length - import_index
     {
-        transition i < imports.length {
+        transition import_index < imports.length {
             true -> {
-                let imp: WindowsImportView = imports[i];
+                let imp: WindowsImportView = imports[import_index];
                 let lib_start: u64 = imp.lib_start;
                 let lib_len: u64 = imp.lib_len;
                 let exp_start: u64 = imp.export_start;
                 let exp_len: u64 = imp.export_len;
                 transition imp.import_kind != IMPORT_KIND_FOREIGN || imp.target != |ra|::PROFILE_WINDOWS_X64 {
-                    true -> walk(imports, names, i + 1u64, requested),
+                    true -> walk(imports, names, import_index + 1u64, requested),
                     _ -> {
                         let is_pe_name: bool = imp.locator_kind == |ra|::FOREIGN_LOC_PE_BY_NAME;
                         let is_pe_ord: bool = imp.locator_kind == |ra|::FOREIGN_LOC_PE_BY_ORDINAL;
                         transition !(is_pe_name || is_pe_ord) {
-                            true -> walk(imports, names, i + 1u64, requested),
+                            true -> walk(imports, names, import_index + 1u64, requested),
                             _ -> {
                                 transition lib_start > names.length || lib_len > names.length - lib_start {
                                     true -> false,
                                     _ -> {
                                         let provider: [u8; 14] = "omega_host.dll";
                                         transition !slice_eq_ignore_ascii_case(names, lib_start, lib_len, @provider[..]) {
-                                            true -> walk(imports, names, i + 1u64, requested),
+                                            true -> walk(imports, names, import_index + 1u64, requested),
                                             _ -> {
                                                 let exported: bool = match is_pe_ord {
                                                     true -> imp.ordinal == 1u16 || imp.ordinal == 2u16,
@@ -163,7 +159,7 @@ public machine needs_windows_internet_companion(
                                                     true -> false,
                                                     _ -> {
                                                         let exact: bool = slice_eq(names, lib_start, lib_len, @provider[..]);
-                                                        walk(imports, names, i + 1u64, requested || exact)
+                                                        walk(imports, names, import_index + 1u64, requested || exact)
                                                     }
                                                 }
                                             }
