@@ -1,0 +1,8 @@
+use boundary_and_numeric_declarations_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_boundary_and_numeric_declarations" };
+    _ = builder.tests.group::<|tests|::BoundaryAndNumericDeclarationsTests::run>();
+}

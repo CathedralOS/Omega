@@ -1,0 +1,339 @@
+// 1:1 port of core invariants from:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/declarations/boundary_completions.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/declarations/calling_vocabulary.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/declarations/numeric_intrinsics.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/storage/declaration_tables_and_index/declaration_tables.rs`
+//
+// Covers canonical ProcessExit boundary completion gating and propagation, Calling/CallingPolicy
+// vocabulary validation, float/integer cast numeric conversion selection, declared arithmetic
+// domain resolution with fail-closed conflict fallback, and cycle-checked lifetime declaration
+// owner resolution.
+// Boundary completion kinds.
+public const COMP_NORMAL_RETURN: u8 = 0u8;
+public const COMP_EXTERNAL_PROCESS_EXIT: u8 = 1u8;
+
+// Primitive type tags matching `PrimitiveType`.
+public const PRIM_INT_SIGNED: u8 = 0u8;
+public const PRIM_INT_UNSIGNED: u8 = 1u8;
+public const PRIM_F32: u8 = 2u8;
+public const PRIM_F64: u8 = 3u8;
+public const PRIM_BOOL: u8 = 4u8;
+public const PRIM_ADDR: u8 = 5u8;
+public const PRIM_SELECTOR: u8 = 6u8;
+public const PRIM_UNBOUNDED_INT: u8 = 7u8;
+
+// Cast forms matching `CastForm`.
+public const CAST_VALUE: u8 = 0u8;
+public const CAST_OTHER: u8 = 1u8;
+
+// Arithmetic domain policies matching `ArithmeticDomain`.
+public const ARITH_EXACT: u8 = 0u8;
+public const ARITH_WRAPPING: u8 = 1u8;
+public const ARITH_SATURATING: u8 = 2u8;
+public const ARITH_TRAPPING: u8 = 3u8;
+
+// Constraint subject tags.
+public const SUBJ_DECLARED: u8 = 0u8;
+public const SUBJ_OTHER: u8 = 1u8;
+
+public const INVALID_SYMBOL: u32 = 0u32;
+
+public data ProcessExitCandidate [copy] {
+    is_boundary: bool;
+    is_public: bool;
+    trait_lifetime_count: u32;
+    trait_type_param_count: u32;
+    trait_signature_count: u32;
+    sig_lifetime_count: u32;
+    sig_type_param_count: u32;
+    sig_callback_param_count: u32;
+    suspends: bool;
+    blocks: bool;
+    declares_no_crash_route: bool;
+    unconditional_terminates: bool;
+    param_count: u32;
+    param_is_erased: bool;
+    param_is_const: bool;
+    param_is_mutable: bool;
+    param_is_i32: bool;
+    return_is_nominal_never: bool;
+    sealed_process_exit_intrinsic: bool;
+}
+
+public data CallingVocabularyCandidate [copy] {
+    same_source_file: bool;
+    calling_is_boundary: bool;
+    calling_has_refines: bool;
+    policy_is_boundary: bool;
+    policy_has_refines: bool;
+    calling_param_count: u32;
+    valid_policy_binder: bool;
+    calling_sig_count: u32;
+    policy_type_param_count: u32;
+    policy_plan_sig_count: u32;
+    plan_param_count: u32;
+    plan_type_param_count: u32;
+    plan_callback_param_count: u32;
+    plan_param_is_const: bool;
+    plan_param_is_relevant: bool;
+    plan_param_is_boundary_sig: bool;
+    plan_return_is_boundary_plan_result: bool;
+}
+
+public data DomainConstraintRow [copy] {
+    subject: u8;
+    policy: u8;
+}
+
+public data TemplateStep [copy] {
+    owner: u32;
+    template: u32;
+    ambiguous: bool;
+}
+
+// 1:1 port of `exact_process_exit_requirement` + `exact_process_exit_signature`.
+public machine classify_process_exit_completion(
+    cand: ProcessExitCandidate
+) -> u8
+    reaches none
+{
+    let ok: bool = cand.is_boundary && cand.is_public && cand.trait_lifetime_count == 0u32 && cand.trait_type_param_count == 0u32 && cand.trait_signature_count == 1u32
+        && cand.sig_lifetime_count == 0u32 && cand.sig_type_param_count == 0u32 && cand.sig_callback_param_count == 0u32 && !cand.suspends && !cand.blocks
+        && cand.declares_no_crash_route && cand.unconditional_terminates && cand.param_count == 1u32 && !cand.param_is_erased && !cand.param_is_const
+        && !cand.param_is_mutable && cand.param_is_i32 && cand.return_is_nominal_never && cand.sealed_process_exit_intrinsic;
+    match ok {
+        true -> COMP_EXTERNAL_PROCESS_EXIT,
+        false -> COMP_NORMAL_RETURN
+    }
+}
+
+// 1:1 port of `machine_completion` conformance propagation:
+// a bodyless machine inherits an external completion only when all external satisfied
+// requirements agree on the exact same external completion kind.
+public machine propagate_external_completion(
+    body_is_present: bool,
+    satisfied_completions: @[u8],
+    own_completion: u8
+) -> u8
+    reaches none
+{
+    match body_is_present {
+        true -> own_completion,
+        false -> scan(satisfied_completions, own_completion, 0u64, false, COMP_NORMAL_RETURN)
+    }
+
+    machine scan(
+        items: @[u8],
+        fallback: u8,
+        idx: u64,
+        has_ext: bool,
+        first_ext: u8
+    ) -> u8
+        requires idx <= items.length
+        reaches none
+        terminates by items.length - idx
+    {
+        match idx < items.length {
+            false ->
+                match has_ext {
+                    true -> first_ext,
+                    false -> fallback
+                },
+            true -> {
+                let c: u8 = items[idx];
+                match c == COMP_NORMAL_RETURN {
+                    true -> scan(items, fallback, idx + 1u64, has_ext, first_ext),
+                    false ->
+                        match has_ext {
+                            false -> scan(items, fallback, idx + 1u64, true, c),
+                            true ->
+                                match c == first_ext {
+                                    true -> scan(items, fallback, idx + 1u64, true, first_ext),
+                                    false -> fallback
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `has_calling_interface` in `calling_vocabulary.rs`.
+public machine is_valid_calling_vocabulary_pair(
+    cand: CallingVocabularyCandidate
+) -> bool
+    reaches none
+{
+    cand.same_source_file && !cand.calling_is_boundary && !cand.calling_has_refines && !cand.policy_is_boundary && !cand.policy_has_refines && cand.calling_param_count == 1u32
+        && cand.valid_policy_binder && cand.calling_sig_count == 0u32 && cand.policy_type_param_count == 0u32 && cand.policy_plan_sig_count == 1u32
+        && cand.plan_param_count == 1u32 && cand.plan_type_param_count == 0u32 && cand.plan_callback_param_count == 0u32 && !cand.plan_param_is_const
+        && cand.plan_param_is_relevant && cand.plan_param_is_boundary_sig && cand.plan_return_is_boundary_plan_result
+}
+
+// 1:1 port of `primitive_numeric_type` and `cast_numeric_conversion` in `numeric_intrinsics.rs`.
+public machine is_numeric_primitive(
+    prim_kind: u8
+) -> bool
+    reaches none
+{
+    prim_kind == PRIM_INT_SIGNED || prim_kind == PRIM_INT_UNSIGNED || prim_kind == PRIM_F32 || prim_kind == PRIM_F64
+}
+
+public machine is_float_primitive(
+    prim_kind: u8
+) -> bool
+    reaches none
+{
+    prim_kind == PRIM_F32 || prim_kind == PRIM_F64
+}
+
+public machine cast_requires_numeric_conversion(
+    cast_form: u8,
+    semantic_domain_empty: bool,
+    src_kind: u8,
+    src_bits: u16,
+    dst_kind: u8,
+    dst_bits: u16
+) -> bool
+    reaches none
+{
+    match cast_form != CAST_VALUE || !semantic_domain_empty {
+        true -> false,
+        false ->
+            match is_numeric_primitive(src_kind) && is_numeric_primitive(dst_kind) {
+                false -> false,
+                true -> {
+                    let distinct: bool = src_kind != dst_kind || src_bits != dst_bits;
+                    distinct && (is_float_primitive(src_kind) || is_float_primitive(dst_kind))
+                }
+            }
+    }
+}
+
+// 1:1 port of `TypedTrees::return_arithmetic_domain`:
+// returns `legacy_domain` when non-Exact; otherwise folds declared policy constraints,
+// failing closed to `ARITH_EXACT` when two distinct non-Exact policies conflict.
+public machine resolve_declared_arithmetic_policy(
+    legacy_domain: u8,
+    constraints: @[DomainConstraintRow]
+) -> u8
+    reaches none
+{
+    match legacy_domain != ARITH_EXACT {
+        true -> legacy_domain,
+        false -> walk(constraints, 0u64, ARITH_EXACT)
+    }
+
+    machine walk(
+        rows: @[DomainConstraintRow],
+        idx: u64,
+        policy: u8
+    ) -> u8
+        requires idx <= rows.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx < rows.length {
+            false -> policy,
+            true -> {
+                let row: DomainConstraintRow = rows[idx];
+                match row.subject != SUBJ_DECLARED || row.policy == ARITH_EXACT {
+                    true -> walk(rows, idx + 1u64, policy),
+                    false ->
+                        match policy != ARITH_EXACT && policy != row.policy {
+                            true -> ARITH_EXACT,
+                            false -> walk(rows, idx + 1u64, row.policy)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `TypedTrees::lifetime_declaration_owner_with_templates`:
+// follows unique template links from `start_owner`, returning `INVALID_SYMBOL` on
+// ambiguity or cycles (with a zero-write fast path when `start_owner` has no template).
+public machine resolve_lifetime_declaration_owner(
+    steps: @[TemplateStep],
+    start_owner: u32,
+    visited: @mutable [u32]
+) -> u32
+    reaches none
+{
+    let max_steps: u64 = visited.length;
+    walk(steps, start_owner, visited, 0u64, max_steps)
+
+    machine find_step(
+        rows: @[TemplateStep],
+        owner: u32,
+        idx: u64
+    ) -> u64
+        requires idx <= rows.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx < rows.length {
+            false -> rows.length,
+            true ->
+                match rows[idx].owner == owner {
+                    true -> idx,
+                    false -> find_step(rows, owner, idx + 1u64)
+                }
+        }
+    }
+
+    machine seen(
+        buf: @[u32],
+        count: u64,
+        needle: u32,
+        idx: u64
+    ) -> bool
+        requires idx <= count, count <= buf.length
+        reaches none
+        terminates by count - idx
+    {
+        match idx < count {
+            false -> false,
+            true ->
+                match buf[idx] == needle {
+                    true -> true,
+                    false -> seen(buf, count, needle, idx + 1u64)
+                }
+        }
+    }
+
+    machine walk(
+        rows: @[TemplateStep],
+        cur: u32,
+        vis: @mutable [u32],
+        vis_len: u64,
+        budget: u64
+    ) -> u32
+        requires vis_len <= vis.length
+        reaches none
+        terminates by budget
+    {
+        let pos: u64 = find_step(rows, cur, 0u64);
+        match pos < rows.length {
+            false -> cur,
+            true -> {
+                let s: TemplateStep = rows[pos];
+                match s.ambiguous {
+                    true -> INVALID_SYMBOL,
+                    false ->
+                        match seen(vis, vis_len, cur, 0u64) {
+                            true -> INVALID_SYMBOL,
+                            false ->
+                                match budget == 0u64 || vis_len >= vis.length {
+                                    true -> INVALID_SYMBOL,
+                                    false -> {
+                                        vis[vis_len] = cur;
+                                        walk(rows, s.template, vis, vis_len + 1u64, budget - 1u64)
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
