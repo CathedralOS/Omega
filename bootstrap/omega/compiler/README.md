@@ -394,7 +394,10 @@ and enabling a case twice refuses the activation. The current Alpha publisher
 reports Incomplete at the first selected operation if a completed Build needs
 an optimization profile. [Build selections](construction/optimizations.epsilon)
 
-The ground Build evaluator resolves immutable locals within the declaring machine.
+The ground Build evaluator resolves immutable locals within the declaring machine. A
+local can have a target's name. A bare target value in a provider selection or
+native binding must still resolve to the toolchain target at that statement.
+A qualified ProgramEntry slot resolves its target namespace independently.
 A source value can pass through a dependency description before registration.
 Evaluating the registration publishes one edge even when its result is discarded.
 A path selects an invocation-supplied package root. A bundled name selects the

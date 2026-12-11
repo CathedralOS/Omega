@@ -44,6 +44,9 @@ def deployments():
         build_start = wire[-arena_size:].index(prelude)
         return wire, roots, rows[0][1], build_start
 
+    wire, roots, _, _ = case(registration('interpreter', '../left') + right)
+    yield 'build-receipt-named-interpreter', wire, roots, 42
+
     source = b'let origin: Source = Source::Path {location:"../left"};'
     describe = b'let specification: DependencyDescription = |dependency|::from_source(origin);'
     install = b'_ = Build::dependency(builder, specification);'
@@ -291,6 +294,10 @@ def deployments():
          None, None, b'use extra.omg;', b'', b''),
         ('build-rejects-bind-native-generic-alpha',
          b'Build::bind_native::<|extra|::NativeIo::spawn<|extra|::WorkerEntry::run>>(builder, alpha_bootstrap, 0);',
+         None, None, b'use extra.omg;', b'', b''),
+        ('build-native-target-hidden-by-local',
+         b'let linux_x86_64: Source = Source::Bundled {name:"system"};'
+         b'Build::bind_native::<|extra|::NativeIo::ping>(builder, linux_x86_64, 0);',
          None, None, b'use extra.omg;', b'', b''),
         ('build-rejects-duplicate-other-provider',
          b'Build::select_provider::<|extra|::Clock, |extra|::LocalClock>(builder, linux_x86_64);'

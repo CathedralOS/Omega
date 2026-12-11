@@ -220,6 +220,13 @@ The ordinary Build selects the toolchain module
 `compiler/<build-prelude>/Optimizations/mod.omg`, SHA-256
 `b6638997fdeac3f1d3512283db153ff956d8d195607a9e78113b6b77672e582b`.
 
+With Build locals and target values resolved at their statement boundaries,
+the same 7,021 bytes selected all ten choices and issued eight path
+registrations. The standalone body next requested the twelve service
+references in `system_reach` (line 64, byte 3,902). Resolving this array
+requires the imported service declarations and the preceding Build's supplier
+scope.
+
 ```sh
 python3 tests/bootstrap/independent/hosted_build_stage.py /tmp/omega-hosted-plan \
   "$work/hosted-stage" --evaluator "$epsilon_evaluator"
