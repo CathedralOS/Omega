@@ -60,10 +60,10 @@ impl Program<'_> {
             .values()
             .map(|row| row.source)
             .collect::<Vec<_>>();
-        demanded.sort_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
+        demanded.sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
         demanded.dedup();
         let mut selected = self.external_providers.selected.clone();
-        selected.sort_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
+        selected.sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
         selected.dedup();
         let contains = |symbols: &[SymbolHandle], symbol: SymbolHandle| {
             symbols
@@ -73,10 +73,10 @@ impl Program<'_> {
                 .is_ok()
         };
         for machine in typed.machines() {
-            let chosen = contains(&selected, machine.symbol);
             if !has_native_provider_owner(typed, machine) {
                 continue;
             }
+            let chosen = contains(&selected, machine.symbol);
             for (satisfaction, edge) in machine
                 .satisfies
                 .handles()
@@ -244,8 +244,7 @@ impl Program<'_> {
             )
             .unwrap_or(language_core::CallableContractAxes::OPEN),
         };
-        let mut operational = declared.clone();
-        if operational.service_reach_row == ServiceReachRowId::NULL {
+        let operational = if declared.service_reach_row == ServiceReachRowId::NULL {
             if sealed_intrinsic.is_none() {
                 return Err(foreign(
                     context,
@@ -255,9 +254,13 @@ impl Program<'_> {
             // The authenticated sealed physical leaf has no outgoing
             // Omega service calls. This is its catalog-owned inventory,
             // not an inference about an unknown foreign implementation.
+            let mut operational = declared.clone();
             operational.service_reach_row = ServiceReachRowTable::EMPTY_ROW;
-        }
-        let mut envelope = self.signature_envelope(context, &operational)?;
+            std::borrow::Cow::Owned(operational)
+        } else {
+            std::borrow::Cow::Borrowed(&declared)
+        };
+        let mut envelope = self.signature_envelope(context, operational.as_ref())?;
         // Every exact native satisfaction contributes its service use to the
         // leaf's one public header. Choosing another conformance cannot change
         // the meaning of a direct call of this source declaration.
@@ -283,8 +286,12 @@ impl Program<'_> {
             let required = self.signature_envelope(context, requirement)?;
             envelope.service_reach.extend(required.service_reach);
         }
-        envelope.service_reach.sort_by_key(|service| service.0);
-        envelope.service_reach.dedup();
+        if envelope.service_reach.len() > 1 {
+            envelope
+                .service_reach
+                .sort_unstable_by_key(|service| service.0);
+            envelope.service_reach.dedup();
+        }
         let (mut signature, _) = self.boundary_signature(context, &declared)?;
         signature.termination = match &envelope.termination {
             terminal_psi::TerminalCallableTermination::NotGuaranteed => {
@@ -369,39 +376,57 @@ impl Program<'_> {
         if typed.machine_trait_conformances(machine).is_empty() {
             return Ok(None);
         }
-        let source = self.native_provider_source(context, machine, machine.satisfies.start())?;
-        let signature = source.signature.clone();
-        let owner = crate::source_state::provider_declarations::satisfaction_provider_declaration(
-            typed, machine,
-        )
-        .unwrap_or(target);
-        let boundary = self
-            .boundaries
-            .rows
-            .push(crate::declare::boundaries::BoundarySource {
-                source: target,
-                owner,
-                signature: signature.clone(),
-                envelope: source.envelope.clone(),
-                completion: source.completion,
-                owning_service: None,
-                declaration: source.declaration.clone(),
-                kind: semantic_vocabulary::BoundaryRequirementKind::Machine,
-                accessor: None,
-                names: crate::MachineNames::default(),
-            });
-        let mut source = source;
-        source.boundary = Some(boundary);
-        if let Some(existing) = self
+        let mut source =
+            self.native_provider_source(context, machine, machine.satisfies.start())?;
+        let owner = source
+            .provider
+            .as_ref()
+            .map_or(target, |provider| provider.nominal);
+        let existing_index = self
             .external_providers
             .rows
-            .iter_mut()
-            .find(|row| row.source == target && row.satisfaction == source.satisfaction)
-        {
-            existing.boundary = Some(boundary);
+            .iter()
+            .position(|row| row.source == target && row.satisfaction == source.satisfaction);
+        let (signature, boundary) = if let Some(index) = existing_index {
+            let signature = source.signature.clone();
+            let boundary = self
+                .boundaries
+                .rows
+                .push(crate::declare::boundaries::BoundarySource {
+                    source: target,
+                    owner,
+                    signature: source.signature,
+                    envelope: source.envelope,
+                    completion: source.completion,
+                    owning_service: None,
+                    declaration: source.declaration,
+                    kind: semantic_vocabulary::BoundaryRequirementKind::Machine,
+                    accessor: None,
+                    names: crate::MachineNames::default(),
+                });
+            self.external_providers.rows[index].boundary = Some(boundary);
+            (signature, boundary)
         } else {
+            let signature = source.signature.clone();
+            let boundary = self
+                .boundaries
+                .rows
+                .push(crate::declare::boundaries::BoundarySource {
+                    source: target,
+                    owner,
+                    signature: signature.clone(),
+                    envelope: source.envelope.clone(),
+                    completion: source.completion,
+                    owning_service: None,
+                    declaration: source.declaration.clone(),
+                    kind: semantic_vocabulary::BoundaryRequirementKind::Machine,
+                    accessor: None,
+                    names: crate::MachineNames::default(),
+                });
+            source.boundary = Some(boundary);
             self.external_providers.rows.push(source);
-        }
+            (signature, boundary)
+        };
         if !self.external_providers.selected.contains(&target) {
             self.external_providers.selected.push(target);
         }

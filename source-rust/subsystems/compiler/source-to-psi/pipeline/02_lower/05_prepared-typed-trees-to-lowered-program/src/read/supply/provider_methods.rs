@@ -109,17 +109,24 @@ impl<'program> Program<'program> {
         }
         let mut bindings = Vec::new();
         let mut sources = Vec::new();
-        let authored = typed.lifetime_declaration_owner(member.symbol);
-        let template_parameters = typed
-            .closed_requirement_application(required.symbol)
-            .map(|closed| closed.template)
-            .or_else(|| {
-                typed
-                    .owned_conformance_realization(authored)
-                    .map(|(_, row)| row.requirement)
-            })
-            .and_then(|req| typed.trait_machine_signature(req))
-            .map(|(_, signature)| typed.state_signature_type_parameters(signature));
+        let has_type_parameter = parameters
+            .iter()
+            .any(|parameter| parameter.kind == TypeParameterKind::Type);
+        let template_parameters = if has_type_parameter {
+            let authored = typed.lifetime_declaration_owner(member.symbol);
+            typed
+                .closed_requirement_application(required.symbol)
+                .map(|closed| closed.template)
+                .or_else(|| {
+                    typed
+                        .owned_conformance_realization(authored)
+                        .map(|(_, row)| row.requirement)
+                })
+                .and_then(|req| typed.trait_machine_signature(req))
+                .map(|(_, signature)| typed.state_signature_type_parameters(signature))
+        } else {
+            None
+        };
         for (index, (public, private)) in
             parameters.iter().zip(member_parameters.iter()).enumerate()
         {
@@ -567,9 +574,6 @@ impl<'program> Program<'program> {
         requirement: SymbolHandle,
     ) -> Checked<SymbolHandle> {
         let typed = self.typed;
-        let generic = typed.machine_by_symbol(member).is_some_and(|machine| {
-            !machine.type_parameters.is_empty() || !machine.conformance_bounds.is_empty()
-        });
         let target = match call {
             crate::source_state::references::StaticArgumentCall::Expression(_, call) => {
                 call.target_symbol
@@ -578,7 +582,13 @@ impl<'program> Program<'program> {
                 call.target_symbol
             }
         };
-        if !generic || typed.closed_requirement_application(target).is_none() {
+        if typed.closed_requirement_application(target).is_none() {
+            return Ok(member);
+        }
+        let generic = typed.machine_by_symbol(member).is_some_and(|machine| {
+            !machine.type_parameters.is_empty() || !machine.conformance_bounds.is_empty()
+        });
+        if !generic {
             return Ok(member);
         }
         let mut selected = None;

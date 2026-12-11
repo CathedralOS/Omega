@@ -54,8 +54,7 @@ pub(in crate::read) fn check_construction<'a>(
             "package witness count differs from the declaration",
         ));
     }
-    let mut substitutions = Vec::new();
-    if !data.type_parameters.is_empty() {
+    let mut substitutions = if !data.type_parameters.is_empty() {
         let public = literal.application_type;
         if !types.contains_type_reference(public) {
             return Err(invalid("package literal has no public type application"));
@@ -78,13 +77,17 @@ pub(in crate::read) fn check_construction<'a>(
                 "package literal has another public type application",
             ));
         }
+        let mut substitutions = Vec::with_capacity(parameters.len() + binders.len());
         substitutions.extend(
             parameters
                 .iter()
                 .zip(visible)
                 .map(|(p, &ty)| (p.symbol, ty)),
         );
-    }
+        substitutions
+    } else {
+        Vec::with_capacity(binders.len())
+    };
     substitutions.extend(
         binders
             .iter()
@@ -107,16 +110,23 @@ pub(in crate::read) fn check_construction<'a>(
     {
         return Err(invalid("package construction has an unsized witness"));
     }
-    let mut rows: Vec<_> = package.fields.iter().collect();
-    rows.sort_unstable_by_key(|field| symbol_key(field.symbol));
     let members = typed
         .data_members
         .span(data.members)
         .ok_or_else(|| invalid("package declaration has a stale field roster"))?;
-    if rows.len() != members.len() || rows.windows(2).any(|pair| pair[0].symbol == pair[1].symbol) {
+    if package.fields.len() != members.len() {
         return Err(invalid(
             "package construction has missing, repeated or extra field types",
         ));
+    }
+    let mut rows: Vec<_> = package.fields.iter().collect();
+    if rows.len() > 1 {
+        rows.sort_unstable_by_key(|field| symbol_key(field.symbol));
+        if rows.windows(2).any(|pair| pair[0].symbol == pair[1].symbol) {
+            return Err(invalid(
+                "package construction has missing, repeated or extra field types",
+            ));
+        }
     }
     let fields = PackageFields(rows);
     for member in members {
@@ -214,13 +224,15 @@ impl crate::read::Program<'_> {
     /// witness, even when used only as an index in an ownership domain.
     pub(in crate::read) fn is_package_witness_symbol(&self, symbol: SymbolHandle) -> bool {
         let typed = self.typed;
-        if !typed.symbols.symbols().nodes().is_valid(symbol)
-            || typed.symbols.get(symbol).kind != symbols::SymbolKind::TypeParameter
-        {
+        if !typed.symbols.symbols().nodes().is_valid(symbol) {
+            return false;
+        }
+        let node = typed.symbols.get(symbol);
+        if node.kind != symbols::SymbolKind::TypeParameter {
             return false;
         }
         let types = &typed.type_reference_table;
-        let owner = typed.symbols.get(symbol).parent;
+        let owner = node.parent;
         let declared = owner.is_valid()
             && typed
                 .unique_data_definition_by_symbol(owner)
@@ -320,23 +332,18 @@ impl crate::read::Program<'_> {
             .data_type_parameters
             .span(data.package_parameters)
             .ok_or_else(|| identity(machine, "package schema lost its binder roster"))?;
+        let types = &typed.type_reference_table;
         let mut witnesses = Vec::with_capacity(parameters.len());
         for parameter in parameters {
             let missing = || identity(machine, "package schema lost its declared witness");
-            let types = &typed.type_reference_table;
-            let reference = types
-                .find_named_type_reference(parameter.symbol)
-                .ok_or_else(missing)?;
-            if !self
-                .typed
-                .symbols
-                .symbols()
-                .nodes()
-                .is_valid(parameter.symbol)
+            if !typed.symbols.symbols().nodes().is_valid(parameter.symbol)
                 || typed.symbols.get(parameter.symbol).parent != data.symbol
             {
                 return Err(missing());
             }
+            let reference = types
+                .find_named_type_reference(parameter.symbol)
+                .ok_or_else(missing)?;
             // Ensure S has an opaque row even when used only as an index
             // (such as Resident<P, S>), where reading the field never created one.
             let Some(crate::body::ValueType::Record(witness, ..)) =
