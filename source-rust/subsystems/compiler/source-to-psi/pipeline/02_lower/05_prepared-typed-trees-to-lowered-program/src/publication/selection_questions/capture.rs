@@ -606,6 +606,9 @@ impl Capture<'_> {
             }
             return Ok(Vec::new());
         }
+        if inputs.inputs.is_empty() {
+            return Ok(Vec::new());
+        }
         let attached = self
             .typed
             .expression_table

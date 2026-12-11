@@ -45,7 +45,7 @@ impl CompletedCall {
 
 /// A known-false guard has a checked predicate and no target. After a
 /// statically completed arm only another closed type predicate is read.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum TransitionRead {
     None,
     Guard,
@@ -177,6 +177,9 @@ impl CompletedOperators {
         owner: SymbolHandle,
         statement: StatementHandle,
     ) -> TransitionRead {
+        if self.transition_reads.is_empty() {
+            return TransitionRead::GuardAndTarget;
+        }
         self.transition_reads
             .binary_search_by_key(
                 &source_location(owner, statement),
@@ -185,6 +188,10 @@ impl CompletedOperators {
             .map_or(TransitionRead::GuardAndTarget, |position| {
                 self.transition_reads[position].2
             })
+    }
+
+    pub(super) fn has_calls(&self) -> bool {
+        !self.calls.is_empty()
     }
 
     /// Record the machine one type alternative's read selected for a call
@@ -212,38 +219,54 @@ impl CompletedOperators {
         owner: SymbolHandle,
         expression: ExpressionHandle,
         occurrence: AuthoredDeclarationSelectionOccurrenceId,
-    ) -> Vec<SymbolHandle> {
-        let read = CompletedOperatorRead {
-            owner,
-            expression,
-            occurrence,
+    ) -> impl ExactSizeIterator<Item = SymbolHandle> + '_ {
+        let slice: &[CompletedCall] = if self.calls.is_empty() {
+            &[]
+        } else {
+            let read = CompletedOperatorRead {
+                owner,
+                expression,
+                occurrence,
+            };
+            let key = read.key();
+            let start = self.calls.partition_point(|call| call.read.key() < key);
+            let tail = &self.calls[start..];
+            let count = tail.iter().take_while(|call| call.read == read).count();
+            &tail[..count]
         };
-        self.calls
-            .iter()
-            .filter(|call| call.read == read)
-            .map(|call| call.selected)
-            .collect()
+        slice.iter().map(|call| call.selected)
     }
 
     pub(crate) fn finish(&mut self) {
-        self.reads.sort_unstable_by_key(CompletedOperatorRead::key);
-        self.reads.dedup();
-        self.calls.sort_unstable_by_key(CompletedCall::key);
-        self.calls.dedup();
-        self.vacuous
-            .sort_unstable_by_key(|&(owner, expression)| source_location(owner, expression));
-        self.vacuous.dedup();
+        if self.reads.len() > 1 {
+            self.reads.sort_unstable_by_key(CompletedOperatorRead::key);
+            self.reads.dedup();
+        }
+        if self.calls.len() > 1 {
+            self.calls.sort_unstable_by_key(CompletedCall::key);
+            self.calls.dedup();
+        }
+        if self.vacuous.len() > 1 {
+            self.vacuous
+                .sort_unstable_by_key(|&(owner, expression)| source_location(owner, expression));
+            self.vacuous.dedup();
+        }
+        if self.transition_reads.is_empty() {
+            return;
+        }
         if self
             .transition_reads
             .iter()
             .any(|&(_, _, read)| read != TransitionRead::GuardAndTarget)
         {
-            self.transition_reads
-                .sort_unstable_by_key(|&(owner, statement, read)| {
-                    (source_location(owner, statement), std::cmp::Reverse(read))
-                });
-            self.transition_reads
-                .dedup_by_key(|&mut (owner, statement, _)| source_location(owner, statement));
+            if self.transition_reads.len() > 1 {
+                self.transition_reads
+                    .sort_unstable_by_key(|&(owner, statement, read)| {
+                        (source_location(owner, statement), std::cmp::Reverse(read))
+                    });
+                self.transition_reads
+                    .dedup_by_key(|&mut (owner, statement, _)| source_location(owner, statement));
+            }
             self.transition_reads
                 .retain(|&(_, _, read)| read != TransitionRead::GuardAndTarget);
         } else {
@@ -252,6 +275,9 @@ impl CompletedOperators {
     }
 
     pub(super) fn is_vacuous(&self, owner: SymbolHandle, expression: ExpressionHandle) -> bool {
+        if self.vacuous.is_empty() {
+            return false;
+        }
         self.vacuous
             .binary_search_by_key(
                 &source_location(owner, expression),
@@ -266,6 +292,9 @@ impl CompletedOperators {
         expression: ExpressionHandle,
         occurrence: AuthoredDeclarationSelectionOccurrenceId,
     ) -> bool {
+        if self.reads.is_empty() {
+            return false;
+        }
         self.reads
             .binary_search_by_key(
                 &CompletedOperatorRead {
@@ -277,5 +306,87 @@ impl CompletedOperators {
                 CompletedOperatorRead::key,
             )
             .is_ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::declaration_selection::{
+        AuthoredDeclarationSelectionExposure, AuthoredDeclarationSelectionKind,
+        AuthoredDeclarationSelectionLateBinding,
+    };
+    use crate::source_selections::AuthoredDeclarationSelections;
+
+    fn sym(index: u32) -> SymbolHandle {
+        SymbolHandle::from_parts(index, 1)
+    }
+
+    fn expr(index: u32) -> ExpressionHandle {
+        ExpressionHandle::from_parts(index, 1)
+    }
+
+    fn stmt(index: u32) -> StatementHandle {
+        StatementHandle::from_parts(index, 1)
+    }
+
+    fn mint_occ(
+        ledger: &mut AuthoredDeclarationSelections,
+    ) -> AuthoredDeclarationSelectionOccurrenceId {
+        ledger
+            .record_late_bound(
+                source_text::SourceSpan::default(),
+                AuthoredDeclarationSelectionExposure::PrivateImplementation,
+                AuthoredDeclarationSelectionKind::Call,
+                AuthoredDeclarationSelectionLateBinding::CheckedCall,
+            )
+            .expect("mint occurrence")
+    }
+
+    #[test]
+    fn binary_search_calls_and_transition_compaction_keep_exact_sets() {
+        let mut ledger = AuthoredDeclarationSelections::default();
+        let occ_a = mint_occ(&mut ledger);
+        let occ_b = mint_occ(&mut ledger);
+        let occ_c = mint_occ(&mut ledger);
+
+        let mut ops = CompletedOperators::default();
+        assert!(!ops.has_calls());
+        assert_eq!(ops.calls(sym(1), expr(2), occ_a).len(), 0);
+        assert_eq!(
+            ops.transition_read(sym(1), stmt(1)),
+            TransitionRead::GuardAndTarget
+        );
+
+        ops.record_call(sym(2), expr(9), occ_a, sym(50));
+        ops.record_call(sym(1), expr(4), occ_b, sym(20));
+        ops.record_call(sym(1), expr(4), occ_b, sym(10));
+        ops.record_call(sym(1), expr(4), occ_b, sym(20));
+        ops.record_call(sym(1), expr(4), occ_c, sym(30));
+
+        ops.record_vacuous(sym(2), expr(5));
+        ops.record_vacuous(sym(1), expr(2));
+        ops.record_vacuous(sym(2), expr(5));
+
+        ops.record_transition(sym(1), stmt(10), TransitionRead::None);
+        ops.record_transition(sym(1), stmt(10), TransitionRead::Guard);
+        ops.record_transition(sym(1), stmt(20), TransitionRead::None);
+        ops.record_transition(sym(1), stmt(20), TransitionRead::GuardAndTarget);
+        ops.record_transition(sym(2), stmt(5), TransitionRead::None);
+
+        ops.finish();
+
+        assert!(ops.has_calls());
+        let selected: Vec<_> = ops.calls(sym(1), expr(4), occ_b).collect();
+        assert_eq!(selected, vec![sym(10), sym(20)]);
+        assert_eq!(ops.calls(sym(9), expr(1), occ_a).len(), 0);
+        assert!(ops.is_vacuous(sym(2), expr(5)));
+        assert!(!ops.is_vacuous(sym(2), expr(6)));
+        assert_eq!(ops.transition_read(sym(1), stmt(10)), TransitionRead::Guard);
+        assert_eq!(
+            ops.transition_read(sym(1), stmt(20)),
+            TransitionRead::GuardAndTarget
+        );
+        assert_eq!(ops.transition_read(sym(2), stmt(5)), TransitionRead::None);
     }
 }
