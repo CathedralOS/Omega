@@ -7302,3 +7302,424 @@ fn specializes_cross_block_local_descriptor_encoded_scalar_load_and_store() {
         "expected cross-block descriptor load/store to collapse to direct Load32 + Store(4)"
     );
 }
+
+#[test]
+fn x86_64_folds_address_offset_into_packed_load_and_store_256() {
+    let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+        .unwrap();
+    let keys = env.selected_keys();
+    let addr_off_key = keys.address_offset.unwrap();
+    let addr_off_row = env.constraint(addr_off_key).unwrap();
+    let load256_key = keys.packed_load_256.unwrap();
+    let load256_row = env.constraint(load256_key).unwrap();
+    let store256_key = keys.packed_store_256.unwrap();
+    let store256_row = env.constraint(store256_key).unwrap();
+    let ret_key = keys.return_unit;
+    let gpr_class = addr_off_row.operands[0].class;
+    let vec256_class = load256_row.operands[1].class;
+
+    let base_ptr = VirtualRegisterId(0);
+    let ptr_load = VirtualRegisterId(1);
+    let ptr_store = VirtualRegisterId(2);
+    let vec_val = VirtualRegisterId(3);
+    let u256_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+    let mk = |id: u32,
+              kind: SelectedInstructionKind,
+              key: register_model::RegisterConstraintKey,
+              row: &register_model::RegisterInstructionConstraint,
+              ops: &[VirtualRegisterId]| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint: key,
+        operands: make_operands(row, ops),
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+
+    let vregs = vec![
+        VirtualRegister {
+            id: base_ptr,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(1).unwrap(),
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: ptr_load,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(0),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: ptr_store,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(2),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: vec_val,
+            scalar_type: u256_ty,
+            class: vec256_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(1),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+    ];
+
+    let insts = vec![
+        mk(
+            0,
+            SelectedInstructionKind::AddressOffset { byte_offset: 32 },
+            addr_off_key,
+            addr_off_row,
+            &[base_ptr, ptr_load],
+        ),
+        mk(
+            1,
+            SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+            load256_key,
+            load256_row,
+            &[ptr_load, vec_val],
+        ),
+        mk(
+            2,
+            SelectedInstructionKind::AddressOffset { byte_offset: 64 },
+            addr_off_key,
+            addr_off_row,
+            &[base_ptr, ptr_store],
+        ),
+        mk(
+            3,
+            SelectedInstructionKind::PackedStore256 { byte_offset: 32 },
+            store256_key,
+            store256_row,
+            &[ptr_store, vec_val],
+        ),
+    ];
+
+    let mut func = base_function(vec![], vregs, insts, SelectedInstructionId(4), ret_key);
+    promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
+
+    let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            SelectedInstructionKind::PackedLoad256 { byte_offset: 32 },
+            SelectedInstructionKind::PackedStore256 { byte_offset: 96 },
+            SelectedInstructionKind::VZeroUpper,
+        ],
+        "expected AddressOffset to fold directly into PackedLoad256 and PackedStore256"
+    );
+    assert_eq!(
+        func.blocks[0].instructions[0].operands[0].virtual_register,
+        base_ptr
+    );
+    assert_eq!(
+        func.blocks[0].instructions[1].operands[0].virtual_register,
+        base_ptr
+    );
+}
+
+#[test]
+fn x86_64_folds_indexed_store_and_other_slots_despite_shared_operation_address_local() {
+    let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+        .unwrap();
+    let keys = env.selected_keys();
+    let fa_key = keys.frame_address.unwrap();
+    let fa_row = env.constraint(fa_key).unwrap();
+    let add_key = keys
+        .for_semantic(selected_instructions::MachineSemanticKind::WrappingAddI64)
+        .unwrap();
+    let add_row = env.constraint(add_key).unwrap();
+    let store_key = keys.store.unwrap();
+    let store_row = env.constraint(store_key).unwrap();
+    let ret_key = keys.return_unit;
+    let gpr_class = fa_row.operands[0].class;
+
+    let shared_op = semantic_vocabulary::OperationId::new(42).unwrap();
+    let slot_a = LocalStorageSlotId::Structural {
+        operation: shared_op,
+        place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+    };
+    let slot_b = LocalStorageSlotId::Structural {
+        operation: shared_op,
+        place: semantic_vocabulary::PlaceId::new(2).unwrap(),
+    };
+    let base_ptr = VirtualRegisterId(0);
+    let idx = VirtualRegisterId(1);
+    let val = VirtualRegisterId(2);
+    let addr_a = VirtualRegisterId(3);
+    let addr_b = VirtualRegisterId(4);
+    let indexed_ptr = VirtualRegisterId(5);
+
+    let mk = |id: u32,
+              kind: SelectedInstructionKind,
+              key: register_model::RegisterConstraintKey,
+              row: &register_model::RegisterInstructionConstraint,
+              ops: &[VirtualRegisterId]| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint: key,
+        operands: make_operands(row, ops),
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::from_data(
+            selected_instructions::SelectedInstructionProvenanceData {
+                operations: vec![shared_op],
+                ..selected_instructions::SelectedInstructionProvenanceData::default()
+            },
+        ),
+    };
+
+    let vregs = vec![
+        VirtualRegister {
+            id: base_ptr,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(1).unwrap(),
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: idx,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(2).unwrap(),
+                parameter_index: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: val,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(3).unwrap(),
+                parameter_index: 2,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: addr_a,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(0),
+                operand: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: addr_b,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(2),
+                operand: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: indexed_ptr,
+            scalar_type: i64_ty(),
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(4),
+                operand: 2,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+    ];
+
+    let insts = vec![
+        mk(
+            0,
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(slot_a),
+                byte_offset: 0,
+            },
+            fa_key,
+            fa_row,
+            &[addr_a],
+        ),
+        mk(
+            1,
+            SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 8,
+            },
+            store_key,
+            store_row,
+            &[addr_a, val],
+        ),
+        mk(
+            2,
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(slot_b),
+                byte_offset: 0,
+            },
+            fa_key,
+            fa_row,
+            &[addr_b],
+        ),
+        mk(
+            3,
+            SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 8,
+            },
+            store_key,
+            store_row,
+            &[addr_b, val],
+        ),
+        mk(
+            4,
+            SelectedInstructionKind::WrappingAddI64,
+            add_key,
+            add_row,
+            &[base_ptr, idx, indexed_ptr],
+        ),
+        mk(
+            5,
+            SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 4,
+            },
+            store_key,
+            store_row,
+            &[indexed_ptr, val],
+        ),
+    ];
+
+    let mut func = base_function(
+        vec![
+            SelectedLocalStorageSlot {
+                id: slot_a,
+                byte_size: 8,
+                alignment: 8,
+            },
+            SelectedLocalStorageSlot {
+                id: slot_b,
+                byte_size: 8,
+                alignment: 8,
+            },
+        ],
+        vregs,
+        insts,
+        SelectedInstructionId(6),
+        ret_key,
+    );
+    // Simulate a function with calls and an AddressLocal on `slot_a` sharing `shared_op`
+    // (as happens for instructions originating from an inlined callee).
+    func.calls
+        .push(selected_instructions::SelectedCallContract {
+            instruction: SelectedInstructionId(6),
+            owner: target_vocabulary::CallSiteOwner::Operation(shared_op),
+            call: target_vocabulary::LegalizedScalarCall {
+                suspension_crossing: None,
+                descriptor_origins: Vec::new(),
+                access_bindings: Vec::new(),
+                source: target_vocabulary::NativeCallOrigin::Authored,
+                target: target_vocabulary::NativeCallTarget::Machine(MachineId::new(2).unwrap()),
+                call_plan: calling_conventions::CallPlan {
+                    policy: calling_conventions::CallingPolicy::SystemVAMD64,
+                    parameters: Vec::new(),
+                    result: None,
+                    callback_materializations: Vec::new(),
+                    ordinary_clobbers: Default::default(),
+                    stack_alignment: 16,
+                    shadow_bytes: 0,
+                    entry_control: calling_conventions::EntryControl::CallReturn,
+                },
+                arguments: Vec::new(),
+                result_placement: None,
+                structural_result: None,
+                claim_transfers: Vec::new(),
+                requirement_obligations: Vec::new(),
+                crash_continuations: Vec::new(),
+            },
+            effect: operation_evidence::provenance::EffectLink {
+                input: 0,
+                output: 1,
+            },
+            ownership: Vec::new(),
+            inlined_from_callee: true,
+        });
+    func.memory_accesses
+        .push(selected_instructions::SelectedMemoryAccess {
+            instruction: SelectedInstructionId(0),
+            origin: selected_instructions::SelectedMemoryAccessOrigin::Operation(shared_op),
+            place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+            byte_offset: 0,
+            byte_count: 8,
+            role: SelectedMemoryAccessRole::AddressLocal { slot: slot_a },
+        });
+
+    super::super::address_mode_fold::fold_load_store_addressing_modes(
+        &mut func,
+        &env,
+        &keys,
+        gpr_class,
+        |_| false,
+    );
+
+    let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(slot_a),
+                byte_offset: 0,
+            },
+            SelectedInstructionKind::Store {
+                byte_offset: 0,
+                byte_size: 8,
+            },
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(slot_b),
+                byte_offset: 0,
+            },
+            SelectedInstructionKind::Store64 {
+                slot: FrameStorageSlotId::Local(slot_b),
+                byte_offset: 0,
+            },
+            SelectedInstructionKind::WrappingAddI64,
+            SelectedInstructionKind::StoreIndexed {
+                byte_offset: 0,
+                byte_size: 4,
+                scale: 1,
+            },
+        ],
+        "expected slot_a to remain protected while slot_b folds to Store64 and indexed store folds to StoreIndexed"
+    );
+}

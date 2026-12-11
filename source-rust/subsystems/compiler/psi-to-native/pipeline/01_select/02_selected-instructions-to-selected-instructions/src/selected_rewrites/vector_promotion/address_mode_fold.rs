@@ -138,22 +138,26 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
     let protected_foreign_ops = super::cleanup::collect_protected_foreign_ops(function);
 
     let has_calls = !function.calls.is_empty();
-    let mut protected_address_ops: Vec<semantic_vocabulary::OperationId> = if has_calls {
+    let mut protected_address_op_slots: Vec<(
+        semantic_vocabulary::OperationId,
+        LocalStorageSlotId,
+    )> = if has_calls {
         function
             .memory_accesses
             .iter()
-            .filter(|ma| matches!(ma.role, SelectedMemoryAccessRole::AddressLocal { .. }))
-            .filter_map(|ma| match ma.origin {
-                selected_instructions::SelectedMemoryAccessOrigin::Operation(op) => Some(op),
-                selected_instructions::SelectedMemoryAccessOrigin::Edge(_)
-                | selected_instructions::SelectedMemoryAccessOrigin::Block(_) => None,
+            .filter_map(|ma| match (ma.role, ma.origin) {
+                (
+                    SelectedMemoryAccessRole::AddressLocal { slot },
+                    selected_instructions::SelectedMemoryAccessOrigin::Operation(op),
+                ) if ma.byte_offset == 0 => Some((op, slot)),
+                _ => None,
             })
             .collect()
     } else {
         Vec::new()
     };
-    protected_address_ops.sort_unstable();
-    protected_address_ops.dedup();
+    protected_address_op_slots.sort_unstable();
+    protected_address_op_slots.dedup();
 
     // Protect `StructuralObservation` loads: `liveness::edge_values::case_payload`
     // requires signed case-payload observation loads in `EdgeTransfer` blocks to
@@ -210,11 +214,15 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
         }
     }
 
-    let is_protected_addr_op = |inst: &SelectedInstruction| {
-        inst.provenance
-            .operations
-            .last()
-            .is_some_and(|op| protected_address_ops.binary_search(op).is_ok())
+    let is_protected_addr_slot = |inst: &SelectedInstruction, slot: FrameStorageSlotId| {
+        let FrameStorageSlotId::Local(local) = slot else {
+            return false;
+        };
+        inst.provenance.operations.last().is_some_and(|&op| {
+            protected_address_op_slots
+                .binary_search(&(op, local))
+                .is_ok()
+        })
     };
     let can_fold = |inst: &SelectedInstruction| {
         !inst
@@ -682,7 +690,6 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                             .iter()
                             .any(|u| !existing.contains(u) && live_after.contains(u))
                     };
-                let is_protected_addr_op = is_protected_addr_op(inst);
                 if can_fold(inst) {
                     // 1. FrameAddress(Local/Outgoing(slot), off1) + AddressOffset(off2)
                     //    -> FrameAddress(slot, off1 + off2)
@@ -768,6 +775,12 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                 | SelectedInstructionKind::PackedStore128 { byte_offset } => {
                                     Some((byte_offset, 16, true))
                                 }
+                                SelectedInstructionKind::PackedLoad256 { byte_offset }
+                                | SelectedInstructionKind::PackedStore256 { byte_offset }
+                                    if is_x86_64 =>
+                                {
+                                    Some((byte_offset, 32, true))
+                                }
                                 SelectedInstructionKind::AddressOffset { byte_offset } => {
                                     Some((byte_offset, 1, false))
                                 }
@@ -833,6 +846,16 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                     }
                                     SelectedInstructionKind::PackedStore128 { .. } => {
                                         SelectedInstructionKind::PackedStore128 {
+                                            byte_offset: combined,
+                                        }
+                                    }
+                                    SelectedInstructionKind::PackedLoad256 { .. } => {
+                                        SelectedInstructionKind::PackedLoad256 {
+                                            byte_offset: combined,
+                                        }
+                                    }
+                                    SelectedInstructionKind::PackedStore256 { .. } => {
+                                        SelectedInstructionKind::PackedStore256 {
                                             byte_offset: combined,
                                         }
                                     }
@@ -961,7 +984,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                         byte_offset,
                                         byte_size,
                                     } if allow_store
-                                        && !(is_protected_addr_op
+                                        && !(is_protected_addr_slot(inst, slot)
                                             && byte_offset == 0
                                             && off1 == 0) =>
                                     {
@@ -1079,7 +1102,6 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                 }
                             }
                         } else if is_x86_64
-                            && !is_protected_addr_op
                             && let Some(&(slot, off1)) = local_incoming_addr
                                 .get(ptr.0)
                                 .or_else(|| global_incoming_addr.get(ptr.0))
@@ -1206,8 +1228,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                 byte_offset,
                                 byte_size,
                             } if (is_x86_64 || (is_aarch64 && byte_offset == 0))
-                                && matches!(byte_size, 1 | 2 | 4 | 8)
-                                && !is_protected_addr_op =>
+                                && matches!(byte_size, 1 | 2 | 4 | 8) =>
                             {
                                 Some((IndexedMemKind::ScalarStore(byte_size), byte_offset))
                             }
@@ -1217,7 +1238,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                 Some((IndexedMemKind::PackedLoad32ZeroExtend, 0))
                             }
                             SelectedInstructionKind::PackedStore32 { byte_offset: 0 }
-                                if (is_aarch64 || is_x86_64) && !is_protected_addr_op =>
+                                if is_aarch64 || is_x86_64 =>
                             {
                                 Some((IndexedMemKind::PackedStore32, 0))
                             }
@@ -1227,8 +1248,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                 Some((IndexedMemKind::PackedLoad128, byte_offset))
                             }
                             SelectedInstructionKind::PackedStore128 { byte_offset }
-                                if (is_x86_64 || (is_aarch64 && byte_offset == 0))
-                                    && !is_protected_addr_op =>
+                                if is_x86_64 || (is_aarch64 && byte_offset == 0) =>
                             {
                                 Some((IndexedMemKind::PackedStore128, byte_offset))
                             }
@@ -1569,9 +1589,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                     byte_offset,
                                     byte_size,
                                     scale,
-                                } if !is_protected_addr_op => {
-                                    Some((true, false, byte_offset, byte_size, scale, false))
-                                }
+                                } => Some((true, false, byte_offset, byte_size, scale, false)),
                                 SelectedInstructionKind::PackedLoad128Indexed {
                                     byte_offset,
                                     scale,
@@ -1579,9 +1597,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                                 SelectedInstructionKind::PackedStore128Indexed {
                                     byte_offset,
                                     scale,
-                                } if !is_protected_addr_op => {
-                                    Some((true, true, byte_offset, 16, scale, false))
-                                }
+                                } => Some((true, true, byte_offset, 16, scale, false)),
                                 _ => None,
                             };
                             if let Some((
@@ -1668,7 +1684,6 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
                     //    AArch64 `add dst, base, idx, lsl #shift` for `1..=63`).
                     let max_add_shift = if is_x86_64 { 3 } else { 63 };
                     if (is_x86_64 || is_aarch64)
-                        && !is_protected_addr_op
                         && matches!(
                             inst.kind,
                             SelectedInstructionKind::WrappingAddI64
@@ -1920,7 +1935,7 @@ pub(super) fn fold_load_store_addressing_modes_with_policy(
             environment,
             keys,
             &is_multi_def,
-            |inst| can_fold(inst) && !is_protected_addr_op(inst),
+            can_fold,
             alloc_scratch,
         );
     }

@@ -29,9 +29,11 @@ pub(crate) const fn consumer_shape(
         Load32 { .. } | PackedLoad32ZeroExtend { .. } => Some((4, RegisterOperandAccess::Def)),
         Load64 { .. } | PackedLoad64ZeroExtend { .. } => Some((8, RegisterOperandAccess::Def)),
         PackedLoad128 { .. } => Some((16, RegisterOperandAccess::Def)),
+        PackedLoad256 { .. } => Some((32, RegisterOperandAccess::Def)),
         PackedStore32 { .. } => Some((4, RegisterOperandAccess::Use)),
         PackedStore64 { .. } => Some((8, RegisterOperandAccess::Use)),
         PackedStore128 { .. } => Some((16, RegisterOperandAccess::Use)),
+        PackedStore256 { .. } => Some((32, RegisterOperandAccess::Use)),
         Store { byte_size, .. } => match byte_size {
             1 | 2 | 4 | 8 => Some((byte_size as u32, RegisterOperandAccess::Use)),
             _ => None,
@@ -255,6 +257,9 @@ pub(crate) fn admit<'source>(
         SelectedInstructionKind::PackedLoad128 { .. } => SelectedInstructionKind::PackedLoad128 {
             byte_offset: combined,
         },
+        SelectedInstructionKind::PackedLoad256 { .. } => SelectedInstructionKind::PackedLoad256 {
+            byte_offset: combined,
+        },
         SelectedInstructionKind::PackedStore32 { .. } => SelectedInstructionKind::PackedStore32 {
             byte_offset: combined,
         },
@@ -262,6 +267,9 @@ pub(crate) fn admit<'source>(
             byte_offset: combined,
         },
         SelectedInstructionKind::PackedStore128 { .. } => SelectedInstructionKind::PackedStore128 {
+            byte_offset: combined,
+        },
+        SelectedInstructionKind::PackedStore256 { .. } => SelectedInstructionKind::PackedStore256 {
             byte_offset: combined,
         },
         SelectedInstructionKind::AddressOffset { .. } => SelectedInstructionKind::AddressOffset {
