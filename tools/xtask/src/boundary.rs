@@ -1746,7 +1746,7 @@ fn parse_build_path_location(line: &str) -> Option<&str> {
     let location_field_offset = code.find("location:")?;
     let location_text = code[location_field_offset + "location:".len()..].trim_start();
     let location_text = location_text.strip_prefix('"')?;
-    let end = rest.find('"')?;
+    let closing_quote_offset = location_text.find('"')?;
     Some(&location_text[..closing_quote_offset])
 }
 
