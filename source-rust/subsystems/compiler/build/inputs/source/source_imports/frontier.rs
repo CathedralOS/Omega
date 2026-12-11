@@ -30,7 +30,8 @@ pub(crate) struct SourceStorage {
     pub resolved_imports: Vec<super::ResolvedSourceImport>, // Discovered imports resolved to paths.
     pub(super) default_package_root: PathBuf, // Root directory of the primary package or standalone project.
     default_package_identity: Option<PackageKeyIdentity>, // Bound `PackageKeyIdentity` (`None` while an anonymous Build is unbound).
-    anonymous_capture: Option<std::sync::Arc<build_consent::source_acquisition::capture::CapturedSourceTree>>, // Original root capture retained through named and completed source joins.
+    anonymous_capture:
+        Option<std::sync::Arc<build_consent::source_acquisition::capture::CapturedSourceTree>>, // Original root capture retained through named and completed source joins.
     pub(crate) unbound_acquisition: Option<crate::CapturedLocalSource>,
     core_capture: Option<crate::CapturedLocalSource>, // Exact core input shared by Build imports, Product typing and owner derivation.
     pub(crate) package_roots: Vec<RegisteredPackageRoot>, // Dense registered source-owner rows; inventories belong to their exact capture.
@@ -156,7 +157,8 @@ impl SourceStorage {
                 ]);
             }
         }
-        let mut supplier_filesystem = build_consent::source_acquisition::capture::SourceFileSystem::new();
+        let mut supplier_filesystem =
+            build_consent::source_acquisition::capture::SourceFileSystem::new();
         supplier_filesystem
             .add_capture(root.clone(), capture.tree().clone())
             .map_err(|error| {
@@ -279,7 +281,7 @@ impl SourceStorage {
     ) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
         let root = &self.default_package_root;
         let nested_packages = self.nested_package_roots(root, catalogue);
-        let build_units = self
+        let mut build_units: Vec<&Path> = self
             .sources
             .selected_files()
             .filter(|file| file.dependency_scope == source_provenance::DependencyScope::Build)
@@ -290,7 +292,13 @@ impl SourceStorage {
                     .filter(|owner| owner.root == *root)
                     .flat_map(|owner| owner.build_files.iter().map(PathBuf::as_path)),
             )
-            .collect::<std::collections::HashSet<_>>();
+            .collect();
+        if build_units.len() > 1 {
+            if !build_units.is_sorted() {
+                build_units.sort_unstable();
+            }
+            build_units.dedup();
+        }
         let mut paths = self.filesystem.captured_files(root).map_err(|reason| {
             vec![
                 Diagnostic::error(format!(
@@ -302,7 +310,7 @@ impl SourceStorage {
         })?;
         paths.retain(|path| {
             path.extension().is_some_and(|extension| extension == "omg")
-                && !build_units.contains(path.as_path())
+                && build_units.binary_search(&path.as_path()).is_err()
                 && !nested_packages
                     .iter()
                     .any(|package| path.starts_with(package))
@@ -317,7 +325,7 @@ impl SourceStorage {
         frontier: &[(PathBuf, source_provenance::DependencyScope)],
         catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<Vec<(PathBuf, source_provenance::DependencyScope)>, Vec<Diagnostic>> {
-        let mut nested_by_root = std::collections::HashMap::<PathBuf, Vec<PathBuf>>::new();
+        let mut nested_by_root: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
         let mut discovered = Vec::new();
         for (path, scope) in frontier {
             if *scope != source_provenance::DependencyScope::Product {
@@ -332,10 +340,16 @@ impl SourceStorage {
             {
                 continue;
             }
-            let excluded = nested_by_root
-                .entry(root.clone())
-                .or_insert_with(|| self.nested_package_roots(&root, catalogue))
-                .clone();
+            let excluded = match nested_by_root
+                .binary_search_by(|(existing_root, _)| existing_root.as_path().cmp(root.as_path()))
+            {
+                Ok(existing_index) => nested_by_root[existing_index].1.clone(),
+                Err(insert_index) => {
+                    let computed = self.nested_package_roots(&root, catalogue);
+                    nested_by_root.insert(insert_index, (root.clone(), computed.clone()));
+                    computed
+                }
+            };
             let paths = self.package_roots.operator_family_sources(
                 &root,
                 path,
@@ -619,7 +633,10 @@ impl SourceStorage {
 
     pub(crate) fn retain_anonymous_owner(
         &mut self,
-        generated: &[(source_text::SourceId, build_consent::build_output::PackageGeneratedSource)],
+        generated: &[(
+            source_text::SourceId,
+            build_consent::build_output::PackageGeneratedSource,
+        )],
     ) -> Result<Option<crate::AnonymousSourceCapture>, Vec<Diagnostic>> {
         if self.default_package_identity.is_some() {
             return Ok(None);
@@ -806,11 +823,12 @@ impl SourceStorage {
                 .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
             ]
         };
-        let capture = build_consent::source_acquisition::local::operations::capture_local_source_input(
-            root,
-            build_consent::source_acquisition::LocalSourceLimits::default(),
-        )
-        .map_err(|error| refuse(error.to_string()))?;
+        let capture =
+            build_consent::source_acquisition::local::operations::capture_local_source_input(
+                root,
+                build_consent::source_acquisition::LocalSourceLimits::default(),
+            )
+            .map_err(|error| refuse(error.to_string()))?;
         let canonical = capture.canonical_live_root();
         if canonical != root {
             return Err(refuse("designated package directory is redirected".into()));
