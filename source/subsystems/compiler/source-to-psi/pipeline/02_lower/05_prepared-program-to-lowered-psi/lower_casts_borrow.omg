@@ -1786,7 +1786,7 @@ machine prove_projected_case(
             true -> |lcor|::emit_val_inst_local(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, actual, expected, 0, pos, ir),
             _ -> 0
         };
-        eq > 0 && |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASSERT_REQ, type_id: |psi|::TY_BOOL, arg0: eq, src_tok: pos,.. }, pos) > 0
+        eq > 0 && |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASSERT_REQ, type_id: |psi|::TY_BOOL, arg0: eq, imm: |psi|::ASSERT_SELECTED_CASE, src_tok: pos,.. }, pos) > 0
     }
 
     machine find_tag(

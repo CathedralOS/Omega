@@ -1987,13 +1987,14 @@ public const OP_GET_TAG: u8 = 45; // dst = ValId (u8), arg0 = sum/borrow PlaceId
 public const OP_CASE_PAYLOAD: u8 = 46; // dst = ValId, arg0 = sum/borrow PlaceId, arg1 = tag, imm = byte_off
 public const OP_UNREACHABLE: u8 = 47; // Terminator: must be statically unreachable (else CHK_NON_EXHAUSTIVE)
 public const OP_ASSUME: u8 = 48; // Erased: assume bool ValId arg0 == 1
-public const OP_ASSERT_REQ: u8 = 49; // Erased: prove bool ValId arg0 == 1 (else CHK_CALL_PRECOND); imm selects probe mode
+public const OP_ASSERT_REQ: u8 = 49; // Erased: prove bool ValId arg0 == 1; imm selects the obligation or establishment probe
 public const ASSERT_REQ_FATAL: u64 = 0;
 public const EST_PROBE_BEGIN: u64 = 1;
 public const EST_PROBE_CLAUSE: u64 = 2;
 public const EST_PROBE_COMMIT: u64 = 3;
 public const ASSERT_IF_EST: u64 = 4;
 public const ASSERT_DATA_INV_CONDITIONAL: u64 = 5;
+public const ASSERT_SELECTED_CASE: u64 = 6;
 public const OP_ASSERT_ENS: u8 = 50; // Erased: prove bool ValId arg0 == 1 (else CHK_POSTCOND)
 public const OP_MOVE: u8 = 51; // dst = ValId, arg0 = src PlaceId, imm = field_idx (FIELD_WHOLE = whole place)
 public const OP_BORROW_FIELD: u8 = 52; // dst = ValId, arg0 = target PlaceId, arg1 = field_idx, imm = access (1=sh, 2=mut, 3=write)
