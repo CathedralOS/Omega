@@ -1,5 +1,6 @@
 use numerics_and_io.omg as nio;
 use native_provider_codecs.omg as npc;
+use native_provider_reference_outputs.omg as npro;
 use native_provider_shapes.omg as nps;
 use clock_and_wasm_host.omg as cwh;
 use program_launch_policy.omg as plp;
@@ -1382,4 +1383,107 @@ public machine test_wasi_preview2_codecs_and_cabi_packing()
     mutable dent_wire: [u8; 20];
     |wp2|::encode_preview2_directory_entry_result(true, |wp2|::WASI_P1_FILETYPE_DIRECTORY, 64u32, 5u32, @mutable dent_wire[..]);
     require_true(dent_wire[0u64] == 0u8 && dent_wire[4u64] == 1u8 && dent_wire[8u64] == 3u8 && dent_wire[12u64] == 64u8 && dent_wire[16u64] == 5u8);
+}
+
+public machine test_native_provider_reference_outputs_and_pointer_plan()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap
+{
+    // 1. Lazy structural-type retention skips cloning when no reference outputs or regions exist.
+    require_true(!|npro|::needs_retained_type_table(0u64, false, 0u64));
+    require_true(|npro|::needs_retained_type_table(1u64, false, 0u64));
+    require_true(|npro|::needs_retained_type_table(0u64, true, 0u64));
+    require_true(|npro|::needs_retained_type_table(0u64, false, 2u64));
+
+    // 2. Unique captured input reference correlation and access/ambiguity rejection.
+    let captures: [|npro|::CapturedReferenceEntry; 3] = [
+        |npro|::CapturedReferenceEntry {
+            argument_index: 0u64,
+            path_key: 11u64,
+            view_type_id: 50u64,
+            access: |npro|::ACCESS_MUTABLE_BORROW
+        },
+        |npro|::CapturedReferenceEntry {
+            argument_index: 1u64,
+            path_key: 22u64,
+            view_type_id: 60u64,
+            access: |npro|::ACCESS_WRITE_ONLY_BORROW
+        },
+        |npro|::CapturedReferenceEntry {
+            argument_index: 1u64,
+            path_key: 22u64,
+            view_type_id: 60u64,
+            access: |npro|::ACCESS_SHARED_BORROW
+        }
+    ];
+    let hit: |npro|::CaptureCorrelationResult = |npro|::correlate_captured_input_reference(@captures[..], 3u64, 0u64, 11u64, 50u64);
+    require_true(hit.status == |npro|::CORRELATE_OK && hit.capture_index == 0u64);
+    let write_only: |npro|::CaptureCorrelationResult = |npro|::correlate_captured_input_reference(@captures[..], 2u64, 1u64, 22u64, 60u64);
+    require_true(write_only.status == |npro|::CORRELATE_VIEW_OR_ACCESS_MISMATCH);
+    let ambiguous: |npro|::CaptureCorrelationResult = |npro|::correlate_captured_input_reference(@captures[..], 3u64, 1u64, 22u64, 60u64);
+    require_true(ambiguous.status == |npro|::CORRELATE_AMBIGUOUS);
+    let missing: |npro|::CaptureCorrelationResult = |npro|::correlate_captured_input_reference(@captures[..], 3u64, 2u64, 99u64, 50u64);
+    require_true(missing.status == |npro|::CORRELATE_MISSING);
+
+    // 3. Lifetime dependency anchoring (`Referent` vs `Stored`).
+    let deps: [|npro|::LifetimeDependencyRow; 2] = [
+        |npro|::LifetimeDependencyRow {
+            kind: |npro|::DEP_REFERENT,
+            argument_index: 0u64,
+            anchor_prefix_key: 0u64,
+            access: |npro|::ACCESS_MUTABLE_BORROW
+        },
+        |npro|::LifetimeDependencyRow {
+            kind: |npro|::DEP_STORED,
+            argument_index: 1u64,
+            anchor_prefix_key: 77u64,
+            access: |npro|::ACCESS_SHARED_BORROW
+        }
+    ];
+    require_true(|npro|::capture_is_lifetime_anchored(@deps[..], 2u64, |npro|::ACCESS_SHARED_BORROW, 0u64, false, 0u64));
+    require_true(!|npro|::capture_is_lifetime_anchored(@deps[..], 2u64, |npro|::ACCESS_SHARED_BORROW, 0u64, true, 0u64));
+    require_true(|npro|::capture_is_lifetime_anchored(@deps[..], 2u64, |npro|::ACCESS_SHARED_BORROW, 1u64, true, 77u64));
+    require_true(!|npro|::capture_is_lifetime_anchored(@deps[..], 2u64, |npro|::ACCESS_MUTABLE_BORROW, 1u64, true, 77u64));
+
+    // 4. Returned reference region filtering & exact_result_capture gate.
+    let regions: [|npro|::ResultRegionRow; 1] = [|npro|::ResultRegionRow { path_empty: true, access: |npro|::ACCESS_SHARED_BORROW, origin_argument_index: 0u64, source_prefix_matches: true }];
+    require_true(!|npro|::returned_reference_candidate_admitted(
+        @regions[..],
+        0u64,
+        false,
+        50u64,
+        |npro|::ACCESS_SHARED_BORROW,
+        0u64,
+        true,
+        50u64,
+        |npro|::ACCESS_SHARED_BORROW
+    ));
+    require_true(|npro|::returned_reference_candidate_admitted(
+        @regions[..],
+        1u64,
+        true,
+        50u64,
+        |npro|::ACCESS_MUTABLE_BORROW,
+        0u64,
+        true,
+        50u64,
+        |npro|::ACCESS_SHARED_BORROW
+    ));
+    require_true(!|npro|::returned_reference_candidate_admitted(
+        @regions[..],
+        1u64,
+        true,
+        50u64,
+        |npro|::ACCESS_MUTABLE_BORROW,
+        0u64,
+        false,
+        50u64,
+        |npro|::ACCESS_SHARED_BORROW
+    ));
+
+    // 5. PointerOutputPlan opaque region classification.
+    require_true(|npro|::classify_pointer_output_region(true, false, 0u64, 16u64, 16u64, 8u64) == |npro|::POINTER_REGION_SELECTED);
+    require_true(|npro|::classify_pointer_output_region(true, true, 0u64, 16u64, 16u64, 8u64) == |npro|::POINTER_REGION_INCOMPATIBLE);
+    require_true(|npro|::classify_pointer_output_region(false, false, 4u64, 4u64, 16u64, 8u64) == |npro|::POINTER_REGION_OVERLAP);
+    require_true(|npro|::classify_pointer_output_region(false, false, 8u64, 4u64, 16u64, 8u64) == |npro|::POINTER_REGION_DISJOINT);
 }

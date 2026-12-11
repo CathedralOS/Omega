@@ -1,0 +1,291 @@
+// Native-provider reference output admission, capture correlation, lifetime anchor
+// authentication, and pointer-output overlap classification.
+// Mirrors:
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/native_provider/reference_outputs.rs
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/storage/borrowed_storage/borrowed_storage.rs
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const DEP_REFERENT: u8 = 0u8;
+public const DEP_STORED: u8 = 1u8;
+
+public const CORRELATE_OK: u8 = 0u8;
+public const CORRELATE_MISSING: u8 = 1u8;
+public const CORRELATE_AMBIGUOUS: u8 = 2u8;
+public const CORRELATE_VIEW_OR_ACCESS_MISMATCH: u8 = 3u8;
+
+public const POINTER_REGION_SELECTED: u8 = 0u8;
+public const POINTER_REGION_OVERLAP: u8 = 1u8;
+public const POINTER_REGION_DISJOINT: u8 = 2u8;
+public const POINTER_REGION_INCOMPATIBLE: u8 = 3u8;
+
+public data CapturedReferenceEntry [copy] {
+    argument_index: u64;
+    path_key: u64;
+    view_type_id: u64;
+    access: u8;
+}
+
+public data CaptureCorrelationResult [copy] {
+    status: u8;
+    capture_index: u64;
+}
+
+public data LifetimeDependencyRow [copy] {
+    kind: u8;
+    argument_index: u64;
+    anchor_prefix_key: u64;
+    access: u8;
+}
+
+public data ResultRegionRow [copy] {
+    path_empty: bool;
+    access: u8;
+    origin_argument_index: u64;
+    source_prefix_matches: bool;
+}
+
+// Mirrors `StructuralAccess::admits_referent`.
+public machine access_admits_referent(
+    required_access: u8,
+    captured_access: u8
+) -> bool
+    reaches none
+{
+    match required_access == ACCESS_SHARED_BORROW {
+        true -> captured_access == ACCESS_SHARED_BORROW || captured_access == ACCESS_MUTABLE_BORROW || captured_access == ACCESS_OWNED,
+        false ->
+            match required_access == ACCESS_MUTABLE_BORROW {
+                true -> captured_access == ACCESS_MUTABLE_BORROW || captured_access == ACCESS_OWNED,
+                false ->
+                    match required_access == ACCESS_WRITE_ONLY_BORROW {
+                        true -> captured_access == ACCESS_WRITE_ONLY_BORROW || captured_access == ACCESS_MUTABLE_BORROW || captured_access == ACCESS_OWNED,
+                        false -> captured_access == ACCESS_OWNED
+                    }
+            }
+    }
+}
+
+// Mirrors `ReferenceOutputs::admit`: skip cloning the program structural-type catalog
+// when the boundary declaration has no reference outputs or result reference regions.
+public machine needs_retained_type_table(
+    reference_output_count: u64,
+    has_capture_candidate: bool,
+    result_region_count: u64
+) -> bool
+    reaches none
+{
+    reference_output_count > 0u64 || has_capture_candidate || result_region_count > 0u64
+}
+
+// Mirrors `ReferenceOutputs::input_reference`: find the unique captured entry
+// for `(argument_index, path_key)`, verify `view_type_id == expected_referent`,
+// and verify `SharedBorrow.admits_referent(capture.access)`.
+public machine correlate_captured_input_reference(
+    captures: @[CapturedReferenceEntry],
+    capture_count: u64,
+    argument_index: u64,
+    path_key: u64,
+    expected_referent: u64
+) -> CaptureCorrelationResult
+    requires capture_count <= captures.length
+    reaches none
+{
+    scan_captures(captures, capture_count, argument_index, path_key, expected_referent, 0u64, false, 0u64, 0u64, 0u8)
+
+    machine scan_captures(
+        captures: @[CapturedReferenceEntry],
+        capture_count: u64,
+        argument_index: u64,
+        path_key: u64,
+        expected_referent: u64,
+        capture_index: u64,
+        found_first: bool,
+        first_index: u64,
+        first_view: u64,
+        first_access: u8
+    ) -> CaptureCorrelationResult
+        requires capture_count <= captures.length && capture_index <= capture_count
+        terminates by capture_count - capture_index
+    {
+        transition capture_index < capture_count {
+            false ->
+                match !found_first {
+                    true -> CaptureCorrelationResult { status: CORRELATE_MISSING, capture_index: 0u64 },
+                    false ->
+                        match first_view != expected_referent || !access_admits_referent(ACCESS_SHARED_BORROW, first_access) {
+                            true -> CaptureCorrelationResult {
+                                    status: CORRELATE_VIEW_OR_ACCESS_MISMATCH,
+                                    capture_index: first_index
+                                },
+                            false -> CaptureCorrelationResult { status: CORRELATE_OK, capture_index: first_index }
+                        }
+                },
+            true -> {
+                let row: CapturedReferenceEntry = captures[capture_index];
+                match row.argument_index == argument_index && row.path_key == path_key {
+                    false ->
+                        scan_captures(
+                            captures,
+                            capture_count,
+                            argument_index,
+                            path_key,
+                            expected_referent,
+                            capture_index + 1u64,
+                            found_first,
+                            first_index,
+                            first_view,
+                            first_access
+                        ),
+                    true ->
+                        match found_first {
+                            true -> CaptureCorrelationResult { status: CORRELATE_AMBIGUOUS, capture_index: first_index },
+                            false ->
+                                scan_captures(
+                                    captures,
+                                    capture_count,
+                                    argument_index,
+                                    path_key,
+                                    expected_referent,
+                                    capture_index + 1u64,
+                                    true,
+                                    capture_index,
+                                    row.view_type_id,
+                                    row.access
+                                )
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ReferenceOutputs::anchored`: checks both `Referent` (no Referent step in path)
+// and `Stored` (prefix before last Referent step matches dependency anchor) dependencies.
+public machine capture_is_lifetime_anchored(
+    dependencies: @[LifetimeDependencyRow],
+    dependency_count: u64,
+    output_access: u8,
+    capture_argument_index: u64,
+    path_has_referent_step: bool,
+    path_prefix_before_last_referent: u64
+) -> bool
+    requires dependency_count <= dependencies.length
+    reaches none
+{
+    scan_dependencies(dependencies, dependency_count, output_access, capture_argument_index, path_has_referent_step, path_prefix_before_last_referent, 0u64)
+
+    machine scan_dependencies(
+        dependencies: @[LifetimeDependencyRow],
+        dependency_count: u64,
+        output_access: u8,
+        capture_argument_index: u64,
+        path_has_referent_step: bool,
+        path_prefix_before_last_referent: u64,
+        dependency_index: u64
+    ) -> bool
+        requires dependency_count <= dependencies.length && dependency_index <= dependency_count
+        terminates by dependency_count - dependency_index
+    {
+        transition dependency_index < dependency_count {
+            false -> false,
+            true -> {
+                let dep: LifetimeDependencyRow = dependencies[dependency_index];
+                let access_ok: bool = dep.argument_index == capture_argument_index && access_admits_referent(output_access, dep.access);
+                let matched: bool = match access_ok {
+                    false -> false,
+                    true ->
+                        match dep.kind == DEP_REFERENT {
+                            true -> !path_has_referent_step,
+                            false -> path_has_referent_step && path_prefix_before_last_referent == dep.anchor_prefix_key
+                        }
+                };
+                match matched {
+                    true -> true,
+                    false ->
+                        scan_dependencies(
+                            dependencies,
+                            dependency_count,
+                            output_access,
+                            capture_argument_index,
+                            path_has_referent_step,
+                            path_prefix_before_last_referent,
+                            dependency_index + 1u64
+                        )
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `ReferenceOutputs::returned_reference` candidate admission.
+public machine returned_reference_candidate_admitted(
+    result_regions: @[ResultRegionRow],
+    region_count: u64,
+    exact_result_capture: bool,
+    capture_view: u64,
+    capture_access: u8,
+    capture_argument_index: u64,
+    capture_path_empty: bool,
+    expected_referent: u64,
+    expected_access: u8
+) -> bool
+    requires region_count <= result_regions.length
+    reaches none
+{
+    match region_count == 0u64 || capture_view != expected_referent || !access_admits_referent(expected_access, capture_access) || (exact_result_capture
+            && !capture_path_empty) {
+        true -> false,
+        false -> scan_regions(result_regions, region_count, capture_argument_index, expected_access, 0u64)
+    }
+
+    machine scan_regions(
+        result_regions: @[ResultRegionRow],
+        region_count: u64,
+        capture_argument_index: u64,
+        expected_access: u8,
+        region_index: u64
+    ) -> bool
+        requires region_count <= result_regions.length && region_index <= region_count
+        terminates by region_count - region_index
+    {
+        transition region_index < region_count {
+            false -> false,
+            true -> {
+                let region: ResultRegionRow = result_regions[region_index];
+                match region.path_empty && region.access == expected_access && region.origin_argument_index == capture_argument_index && region.source_prefix_matches {
+                    true -> true,
+                    false -> scan_regions(result_regions, region_count, capture_argument_index, expected_access, region_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PointerOutputPlan::prepare` opaque-region classification in `borrowed_storage.rs`.
+public machine classify_pointer_output_region(
+    matches_declared_path: bool,
+    already_selected: bool,
+    byte_offset: u64,
+    region_byte_size: u64,
+    descriptor_byte_size: u64,
+    pointer_byte_size: u64
+) -> u8
+    reaches none
+{
+    match matches_declared_path {
+        true ->
+            match byte_offset != 0u64 || region_byte_size != descriptor_byte_size || already_selected {
+                true -> POINTER_REGION_INCOMPATIBLE,
+                false -> POINTER_REGION_SELECTED
+            },
+        false ->
+            match byte_offset < pointer_byte_size && region_byte_size != 0u64 {
+                true -> POINTER_REGION_OVERLAP,
+                false -> POINTER_REGION_DISJOINT
+            }
+    }
+}

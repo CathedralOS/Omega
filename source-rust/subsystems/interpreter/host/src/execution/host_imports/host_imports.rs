@@ -64,6 +64,58 @@ mod wasm;
 mod windows_gui;
 mod windows_network;
 
+/// O(log T) `StructuralDeclarations` view over a canonically sorted slice of
+/// `StructuralTypeDeclaration` rows (such as `program.module().types.structural_types`).
+#[derive(Clone, Copy)]
+pub(in crate::execution::host_imports) struct SortedStructuralTypes<'a>(
+    pub(in crate::execution::host_imports) &'a [terminal_psi::StructuralTypeDeclaration],
+);
+
+impl<'a> terminal_semantics::StructuralDeclarations<'a> for SortedStructuralTypes<'a> {
+    fn unique(
+        &self,
+        id: semantic_vocabulary::StructuralTypeId,
+    ) -> Option<&'a terminal_psi::StructuralTypeDeclaration> {
+        let declaration_index = self.0.binary_search_by_key(&id, |row| row.id).ok()?;
+        Some(&self.0[declaration_index])
+    }
+
+    fn representation_view(
+        &self,
+        view: semantic_vocabulary::StructuralTypeId,
+        stored: Option<semantic_vocabulary::ScalarType>,
+    ) -> Option<&'a terminal_psi::StructuralTypeDeclaration> {
+        terminal_semantics::representation_view_declaration(
+            std::iter::once(self.unique(view)?),
+            view,
+            stored,
+        )
+    }
+
+    fn inline_carrier(
+        &self,
+        field: &terminal_psi::StructuralFieldDeclaration,
+    ) -> Option<&'a terminal_psi::StructuralTypeDeclaration> {
+        if field.relevance.is_erased() {
+            return None;
+        }
+        terminal_semantics::inline_carrier_declaration(
+            std::iter::once(self.unique(field.inline_carrier?)?),
+            field,
+        )
+    }
+
+    fn leaf_declaration(
+        &self,
+        field_type: &terminal_psi::StructuralFieldType,
+    ) -> Option<&'a terminal_psi::StructuralTypeDeclaration> {
+        if let terminal_psi::StructuralFieldType::Structural(id) = field_type {
+            return self.unique(*id);
+        }
+        field_type.leaf_declaration(self.0.iter())
+    }
+}
+
 use io::{buffered_output, descriptor_io, descriptor_mode, network_address};
 use numerics::{
     affine_transform, c_integer_word, c_string_length, integer_division, integer_parsing,

@@ -80,9 +80,10 @@ impl IntegerParsingImport {
                 "strtol needs one authenticated normal-completion reference output",
             ));
         };
-        let types = program.module().types.structural_types.iter();
+        let sorted_types =
+            super::super::SortedStructuralTypes(&program.module().types.structural_types);
         let endpoint = terminal_semantics::runtime_structural_path_tip(
-            types,
+            sorted_types,
             output.structural_type,
             &reference_output.path,
         )
