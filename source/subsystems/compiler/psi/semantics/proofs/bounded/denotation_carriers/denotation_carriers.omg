@@ -1,0 +1,233 @@
+// 1:1 port of `bounded_denotation/denotation/carriers.rs`:
+// IEEE-754 Binary32/Binary64 literal meaning classification, IEEE comparison
+// canonicalization, float-to-integer transport gating, integer-float exactness
+// parameters, and scalar term opaque-op / lowering dispatch.
+
+public const MEANING_NAN: u64 = 0u64;
+public const MEANING_NEG_INF: u64 = 1u64;
+public const MEANING_POS_INF: u64 = 2u64;
+public const MEANING_NEG_ZERO: u64 = 3u64;
+public const MEANING_FINITE: u64 = 4u64;
+
+public const FLOAT_FMT_BINARY32: u64 = 0u64;
+public const FLOAT_FMT_BINARY64: u64 = 1u64;
+
+public const CMP_EQUAL: u64 = 0u64;
+public const CMP_LESS_THAN: u64 = 1u64;
+public const CMP_LESS_OR_EQUAL: u64 = 2u64;
+public const CMP_NOT_EQUAL: u64 = 3u64;
+public const CMP_NOT_LESS_THAN: u64 = 4u64;
+public const CMP_NOT_LESS_OR_EQUAL: u64 = 5u64;
+
+public const SCALAR_OP_VALUE: u64 = 0u64;
+public const SCALAR_OP_LITERAL: u64 = 1u64;
+public const SCALAR_OP_EXACT_ADD: u64 = 2u64;
+public const SCALAR_OP_SAT_SUB: u64 = 3u64;
+public const SCALAR_OP_SAT_ADD: u64 = 4u64;
+public const SCALAR_OP_WRAP_ADD: u64 = 5u64;
+public const SCALAR_OP_WRAP_DIV: u64 = 6u64;
+public const SCALAR_OP_SAT_DIV: u64 = 7u64;
+public const SCALAR_OP_REM: u64 = 8u64;
+public const SCALAR_OP_BIT_AND: u64 = 9u64;
+public const SCALAR_OP_BIT_OR: u64 = 10u64;
+public const SCALAR_OP_EXACT_SHL: u64 = 11u64;
+public const SCALAR_OP_WRAP_SHL: u64 = 12u64;
+
+public const LOWER_MATH_LITERAL: u64 = 1u64;
+public const LOWER_MATH_VALUE: u64 = 2u64;
+public const LOWER_EXACT_BINARY: u64 = 3u64;
+public const LOWER_CLAMP_NONNEG: u64 = 4u64;
+public const LOWER_CLAMP_RANGE: u64 = 5u64;
+public const LOWER_WRAP_RANGE: u64 = 6u64;
+public const LOWER_QUOT: u64 = 7u64;
+public const LOWER_WRAP_QUOT: u64 = 8u64;
+public const LOWER_CLAMP_QUOT: u64 = 9u64;
+public const LOWER_REM: u64 = 10u64;
+public const LOWER_BITWISE: u64 = 11u64;
+public const LOWER_EXACT_SHIFT: u64 = 12u64;
+public const LOWER_WRAP_SHIFT: u64 = 13u64;
+
+public data IeeeFloatParts [copy] {
+    meaning_tag: u64;
+    is_neg: bool;
+    magnitude: u64;
+}
+
+public data CanonicalIeeeCmp [copy] {
+    canonical_kind: u64;
+    expected_one: bool;
+}
+
+public data FloatExactParams [copy] {
+    precision: u64;
+    maximum_exponent: u64;
+}
+
+machine classify_ieee_fields(
+    sign: bool,
+    exp_all_ones: bool,
+    frac_nonzero: bool,
+    mag: u64
+) -> IeeeFloatParts {
+    transition exp_all_ones {
+        true -> {
+            transition frac_nonzero {
+                true -> IeeeFloatParts { meaning_tag: MEANING_NAN, is_neg: false, magnitude: 0u64 },
+                false -> {
+                    transition sign {
+                        true -> IeeeFloatParts { meaning_tag: MEANING_NEG_INF, is_neg: true, magnitude: 0u64 },
+                        false -> IeeeFloatParts { meaning_tag: MEANING_POS_INF, is_neg: false, magnitude: 0u64 }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition mag == 0u64 {
+                true -> {
+                    transition sign {
+                        true -> IeeeFloatParts { meaning_tag: MEANING_NEG_ZERO, is_neg: true, magnitude: 0u64 },
+                        false -> IeeeFloatParts { meaning_tag: MEANING_FINITE, is_neg: false, magnitude: 0u64 }
+                    }
+                },
+                false -> IeeeFloatParts { meaning_tag: MEANING_FINITE, is_neg: sign, magnitude: mag }
+            }
+        }
+    }
+}
+
+public machine classify_ieee_f32_literal(
+    bits: u64
+) -> IeeeFloatParts {
+    let sign: bool = ((bits >> 31u64) & 1u64) != 0u64;
+    let exp_all_ones: bool = ((bits >> 23u64) & 255u64) == 255u64;
+    let frac_nonzero: bool = (bits & 8388607u64) != 0u64;
+    let mag: u64 = bits & 2147483647u64;
+    classify_ieee_fields(sign, exp_all_ones, frac_nonzero, mag)
+}
+
+public machine classify_ieee_f64_literal(
+    bits: u64
+) -> IeeeFloatParts {
+    let sign: bool = ((bits >> 63u64) & 1u64) != 0u64;
+    let exp_all_ones: bool = ((bits >> 52u64) & 2047u64) == 2047u64;
+    let frac_nonzero: bool = (bits & 4503599627370495u64) != 0u64;
+    let mag: u64 = bits & 9223372036854775807u64;
+    classify_ieee_fields(sign, exp_all_ones, frac_nonzero, mag)
+}
+
+public machine canonicalize_ieee_comparison(
+    kind: u64
+) -> CanonicalIeeeCmp {
+    transition kind == CMP_EQUAL || kind == CMP_LESS_THAN || kind == CMP_LESS_OR_EQUAL {
+        true -> CanonicalIeeeCmp { canonical_kind: kind, expected_one: true },
+        false -> {
+            transition kind == CMP_NOT_EQUAL {
+                true -> CanonicalIeeeCmp { canonical_kind: CMP_EQUAL, expected_one: false },
+                false -> {
+                    transition kind == CMP_NOT_LESS_THAN {
+                        true -> CanonicalIeeeCmp { canonical_kind: CMP_LESS_THAN, expected_one: false },
+                        false -> CanonicalIeeeCmp { canonical_kind: CMP_LESS_OR_EQUAL, expected_one: false }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine integer_float_exact_params(
+    format: u64
+) -> FloatExactParams {
+    transition format == FLOAT_FMT_BINARY32 {
+        true -> FloatExactParams { precision: 24u64, maximum_exponent: 127u64 },
+        false -> FloatExactParams { precision: 53u64, maximum_exponent: 1023u64 }
+    }
+}
+
+public machine float_int_transport_admissible(
+    parts: IeeeFloatParts,
+    goal_matches_subject_or_format: bool
+) -> bool {
+    parts.meaning_tag == MEANING_FINITE && parts.magnitude != 0u64 && goal_matches_subject_or_format
+}
+
+public machine op_is_opaque_integer(
+    op_kind: u64
+) -> bool {
+    op_kind == SCALAR_OP_BIT_AND || op_kind == SCALAR_OP_BIT_OR || op_kind == SCALAR_OP_WRAP_DIV || op_kind == SCALAR_OP_SAT_DIV || op_kind == SCALAR_OP_REM
+}
+
+public machine classify_scalar_lowering(
+    op_kind: u64,
+    is_signed: bool,
+    computational_fixed: bool
+) -> u64 {
+    transition op_kind == SCALAR_OP_LITERAL {
+        true -> LOWER_MATH_LITERAL,
+        false -> {
+            transition op_kind == SCALAR_OP_VALUE {
+                true -> LOWER_MATH_VALUE,
+                false -> {
+                    transition op_kind == SCALAR_OP_EXACT_ADD {
+                        true -> LOWER_EXACT_BINARY,
+                        false -> {
+                            transition op_kind == SCALAR_OP_SAT_SUB {
+                                true -> {
+                                    transition !is_signed {
+                                        true -> LOWER_CLAMP_NONNEG,
+                                        false -> LOWER_CLAMP_RANGE
+                                    }
+                                },
+                                false -> {
+                                    transition op_kind == SCALAR_OP_SAT_ADD {
+                                        true -> LOWER_CLAMP_RANGE,
+                                        false -> {
+                                            transition op_kind == SCALAR_OP_WRAP_ADD {
+                                                true -> LOWER_WRAP_RANGE,
+                                                false -> {
+                                                    transition op_kind == SCALAR_OP_WRAP_DIV {
+                                                        true -> {
+                                                            transition is_signed && computational_fixed {
+                                                                true -> LOWER_WRAP_QUOT,
+                                                                false -> LOWER_QUOT
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            transition op_kind == SCALAR_OP_SAT_DIV {
+                                                                true -> {
+                                                                    transition is_signed && computational_fixed {
+                                                                        true -> LOWER_CLAMP_QUOT,
+                                                                        false -> LOWER_QUOT
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    transition op_kind == SCALAR_OP_REM {
+                                                                        true -> LOWER_REM,
+                                                                        false -> {
+                                                                            transition op_kind == SCALAR_OP_BIT_AND || op_kind == SCALAR_OP_BIT_OR {
+                                                                                true -> LOWER_BITWISE,
+                                                                                false -> {
+                                                                                    transition op_kind == SCALAR_OP_EXACT_SHL {
+                                                                                        true -> LOWER_EXACT_SHIFT,
+                                                                                        false -> LOWER_WRAP_SHIFT
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

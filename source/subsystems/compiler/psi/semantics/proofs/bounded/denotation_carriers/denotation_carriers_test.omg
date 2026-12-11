@@ -1,0 +1,97 @@
+use denotation_carriers.omg as dc;
+
+public trait BoundedDenotationCarriersTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_ieee_f32_and_f64_literal_classification()
+    satisfies BoundedDenotationCarriersTests::run
+    crashes? Trap
+{
+    // Binary32: +0.0 (0x00000000), -0.0 (0x80000000), +1.0 (0x3f800000), -1.0 (0xbf800000), +inf (0x7f800000), -inf (0xff800000), qNaN (0x7fc00000).
+    let p_zero: |dc|::IeeeFloatParts = |dc|::classify_ieee_f32_literal(0u64);
+    assert_true(p_zero.meaning_tag == |dc|::MEANING_FINITE && !p_zero.is_neg && p_zero.magnitude == 0u64);
+    let n_zero: |dc|::IeeeFloatParts = |dc|::classify_ieee_f32_literal(2147483648u64);
+    assert_true(n_zero.meaning_tag == |dc|::MEANING_NEG_ZERO && n_zero.is_neg);
+    let p_one: |dc|::IeeeFloatParts = |dc|::classify_ieee_f32_literal(1065353216u64);
+    assert_true(p_one.meaning_tag == |dc|::MEANING_FINITE && !p_one.is_neg && p_one.magnitude == 1065353216u64);
+    let n_one: |dc|::IeeeFloatParts = |dc|::classify_ieee_f32_literal(3212836864u64);
+    assert_true(n_one.meaning_tag == |dc|::MEANING_FINITE && n_one.is_neg && n_one.magnitude == 1065353216u64);
+    let p_inf: |dc|::IeeeFloatParts = |dc|::classify_ieee_f32_literal(2139095040u64);
+    assert_true(p_inf.meaning_tag == |dc|::MEANING_POS_INF);
+    let n_inf: |dc|::IeeeFloatParts = |dc|::classify_ieee_f32_literal(4286578688u64);
+    assert_true(n_inf.meaning_tag == |dc|::MEANING_NEG_INF);
+    let qnan: |dc|::IeeeFloatParts = |dc|::classify_ieee_f32_literal(2143289344u64);
+    assert_true(qnan.meaning_tag == |dc|::MEANING_NAN);
+
+    // Binary64: +1.0 (0x3ff0000000000000), -0.0 (0x8000000000000000), +inf (0x7ff0000000000000).
+    let d_one: |dc|::IeeeFloatParts = |dc|::classify_ieee_f64_literal(4607182418800017408u64);
+    assert_true(d_one.meaning_tag == |dc|::MEANING_FINITE && !d_one.is_neg && d_one.magnitude == 4607182418800017408u64);
+    let d_nzero: |dc|::IeeeFloatParts = |dc|::classify_ieee_f64_literal(9223372036854775808u64);
+    assert_true(d_nzero.meaning_tag == |dc|::MEANING_NEG_ZERO);
+    let d_pinf: |dc|::IeeeFloatParts = |dc|::classify_ieee_f64_literal(9218868437227405312u64);
+    assert_true(d_pinf.meaning_tag == |dc|::MEANING_POS_INF);
+}
+
+public machine test_ieee_comparison_and_transport_gating()
+    satisfies BoundedDenotationCarriersTests::run
+    crashes? Trap
+{
+    let eq_c: |dc|::CanonicalIeeeCmp = |dc|::canonicalize_ieee_comparison(|dc|::CMP_EQUAL);
+    assert_true(eq_c.canonical_kind == |dc|::CMP_EQUAL && eq_c.expected_one);
+    let ne_c: |dc|::CanonicalIeeeCmp = |dc|::canonicalize_ieee_comparison(|dc|::CMP_NOT_EQUAL);
+    assert_true(ne_c.canonical_kind == |dc|::CMP_EQUAL && !ne_c.expected_one);
+    let nlt_c: |dc|::CanonicalIeeeCmp = |dc|::canonicalize_ieee_comparison(|dc|::CMP_NOT_LESS_THAN);
+    assert_true(nlt_c.canonical_kind == |dc|::CMP_LESS_THAN && !nlt_c.expected_one);
+    let nle_c: |dc|::CanonicalIeeeCmp = |dc|::canonicalize_ieee_comparison(|dc|::CMP_NOT_LESS_OR_EQUAL);
+    assert_true(nle_c.canonical_kind == |dc|::CMP_LESS_OR_EQUAL && !nle_c.expected_one);
+
+    let p32: |dc|::FloatExactParams = |dc|::integer_float_exact_params(|dc|::FLOAT_FMT_BINARY32);
+    assert_true(p32.precision == 24u64 && p32.maximum_exponent == 127u64);
+    let p64: |dc|::FloatExactParams = |dc|::integer_float_exact_params(|dc|::FLOAT_FMT_BINARY64);
+    assert_true(p64.precision == 53u64 && p64.maximum_exponent == 1023u64);
+
+    // Transport accepts finite nonzero literal with matching goal, rejects +0.0 / -0.0 / NaN / mismatched goal.
+    let one: |dc|::IeeeFloatParts = |dc|::classify_ieee_f32_literal(1065353216u64);
+    let zero: |dc|::IeeeFloatParts = |dc|::classify_ieee_f32_literal(0u64);
+    let nan: |dc|::IeeeFloatParts = |dc|::classify_ieee_f32_literal(2143289344u64);
+    assert_true(|dc|::float_int_transport_admissible(one, true));
+    assert_true(!|dc|::float_int_transport_admissible(one, false));
+    assert_true(!|dc|::float_int_transport_admissible(zero, true));
+    assert_true(!|dc|::float_int_transport_admissible(nan, true));
+}
+
+public machine test_opaque_integer_ops_and_scalar_lowering()
+    satisfies BoundedDenotationCarriersTests::run
+    crashes? Trap
+{
+    assert_true(!|dc|::op_is_opaque_integer(|dc|::SCALAR_OP_VALUE));
+    assert_true(!|dc|::op_is_opaque_integer(|dc|::SCALAR_OP_EXACT_ADD));
+    assert_true(|dc|::op_is_opaque_integer(|dc|::SCALAR_OP_BIT_AND));
+    assert_true(|dc|::op_is_opaque_integer(|dc|::SCALAR_OP_REM));
+    assert_true(|dc|::op_is_opaque_integer(|dc|::SCALAR_OP_WRAP_DIV));
+
+    assert_true(|dc|::classify_scalar_lowering(|dc|::SCALAR_OP_SAT_SUB, false, true) == |dc|::LOWER_CLAMP_NONNEG);
+    assert_true(|dc|::classify_scalar_lowering(|dc|::SCALAR_OP_SAT_SUB, true, true) == |dc|::LOWER_CLAMP_RANGE);
+    assert_true(|dc|::classify_scalar_lowering(|dc|::SCALAR_OP_WRAP_DIV, true, true) == |dc|::LOWER_WRAP_QUOT);
+    assert_true(|dc|::classify_scalar_lowering(|dc|::SCALAR_OP_WRAP_DIV, false, true) == |dc|::LOWER_QUOT);
+    assert_true(|dc|::classify_scalar_lowering(|dc|::SCALAR_OP_SAT_DIV, true, true) == |dc|::LOWER_CLAMP_QUOT);
+    assert_true(|dc|::classify_scalar_lowering(|dc|::SCALAR_OP_SAT_DIV, false, true) == |dc|::LOWER_QUOT);
+    assert_true(|dc|::classify_scalar_lowering(|dc|::SCALAR_OP_WRAP_SHL, true, true) == |dc|::LOWER_WRAP_SHIFT);
+}
