@@ -67,26 +67,26 @@ fn fstatat_name(parent: RawFd, name: &CStr, flags: libc::c_int) -> io::Result<Me
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct FileTypeInner {
-    mode_type: u32,
+    mode_type: libc::mode_t,
 }
 
 impl FileTypeInner {
-    fn from_mode(mode: u32) -> Self {
+    fn from_mode(mode: libc::mode_t) -> Self {
         Self {
-            mode_type: mode & (libc::S_IFMT as u32),
+            mode_type: mode & libc::S_IFMT,
         }
     }
 
     pub(super) fn is_dir(&self) -> bool {
-        self.mode_type == (libc::S_IFDIR as u32)
+        self.mode_type == libc::S_IFDIR
     }
 
     pub(super) fn is_file(&self) -> bool {
-        self.mode_type == (libc::S_IFREG as u32)
+        self.mode_type == libc::S_IFREG
     }
 
     pub(super) fn is_symlink(&self) -> bool {
-        self.mode_type == (libc::S_IFLNK as u32)
+        self.mode_type == libc::S_IFLNK
     }
 }
 
@@ -159,7 +159,7 @@ impl MetadataInner {
     }
 
     pub(super) fn file_type(&self) -> FileTypeInner {
-        FileTypeInner::from_mode(self.mode)
+        FileTypeInner::from_mode(self.mode as libc::mode_t)
     }
 
     pub(super) fn len(&self) -> u64 {
@@ -240,13 +240,13 @@ impl DirEntryInner {
 
     pub(super) fn file_type(&self) -> io::Result<FileTypeInner> {
         let mode_type = match self.d_type {
-            libc::DT_REG => Some(libc::S_IFREG as u32),
-            libc::DT_DIR => Some(libc::S_IFDIR as u32),
-            libc::DT_LNK => Some(libc::S_IFLNK as u32),
-            libc::DT_FIFO => Some(libc::S_IFIFO as u32),
-            libc::DT_SOCK => Some(libc::S_IFSOCK as u32),
-            libc::DT_BLK => Some(libc::S_IFBLK as u32),
-            libc::DT_CHR => Some(libc::S_IFCHR as u32),
+            libc::DT_REG => Some(libc::S_IFREG),
+            libc::DT_DIR => Some(libc::S_IFDIR),
+            libc::DT_LNK => Some(libc::S_IFLNK),
+            libc::DT_FIFO => Some(libc::S_IFIFO),
+            libc::DT_SOCK => Some(libc::S_IFSOCK),
+            libc::DT_BLK => Some(libc::S_IFBLK),
+            libc::DT_CHR => Some(libc::S_IFCHR),
             _ => None,
         };
         if let Some(mode_type) = mode_type {
