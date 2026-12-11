@@ -34,6 +34,13 @@ pub(crate) fn spine(arena: &TermArena, term: TermHandle) -> (TermHandle, Vec<Ter
     (head, arguments)
 }
 
+fn spine_head(arena: &TermArena, mut term: TermHandle) -> TermHandle {
+    while let Term::Apply { function, .. } = arena.get(term) {
+        term = function;
+    }
+    term
+}
+
 /// What each declaration of a signature is to the normalizer, and the shape
 /// of each data declaration by its entry.
 pub(crate) struct Definitions(
@@ -42,25 +49,33 @@ pub(crate) struct Definitions(
     /// Whether an abbreviation is for now left as its name: the first
     /// attempt of [`prove_licensed`].
     pub(super) std::cell::Cell<bool>,
+    /// Whether any entry in `self.0` is `Definition::Abbreviation`.
+    pub(super) bool,
 );
 
 impl Definitions {
     /// An identity signature uses ordinary definitions and kernel-declared
     /// inductive types. Compute their recursors on known constructors.
     pub(crate) fn plain(context: &Context) -> Self {
+        let mut has_abbreviation = false;
+        let defs = context
+            .signature()
+            .declarations()
+            .iter()
+            .map(|declaration| match declaration.kind {
+                proof_admission::DeclarationKind::Recursor { .. } => Definition::KernelEncoding,
+                _ if declaration.body.is_some() => {
+                    has_abbreviation = true;
+                    Definition::Abbreviation
+                }
+                _ => Definition::Opaque,
+            })
+            .collect();
         Self(
-            context
-                .signature()
-                .declarations()
-                .iter()
-                .map(|declaration| match declaration.kind {
-                    proof_admission::DeclarationKind::Recursor { .. } => Definition::KernelEncoding,
-                    _ if declaration.body.is_some() => Definition::Abbreviation,
-                    _ => Definition::Opaque,
-                })
-                .collect(),
+            defs,
             Vec::new(),
             std::cell::Cell::new(false),
+            has_abbreviation,
         )
     }
 
@@ -71,51 +86,56 @@ impl Definitions {
             Some(SignatureEntryKind::Data { shape, .. }) => Some(shape),
             _ => None,
         };
+        let mut has_abbreviation = false;
+        let defs = entries
+            .iter()
+            .map(|entry| match &entry.kind {
+                SignatureEntryKind::Encoding { data }
+                    if shape(*data).is_some_and(|shape| shape.is_mutual())
+                        || matches!(
+                            entries.get(*data as usize).map(|entry| &entry.kind),
+                            Some(SignatureEntryKind::GenericData { .. })
+                        ) =>
+                {
+                    Definition::KernelEncoding
+                }
+                SignatureEntryKind::Data { .. }
+                | SignatureEntryKind::Record { .. }
+                | SignatureEntryKind::Boolean
+                | SignatureEntryKind::TypeParameter { .. }
+                | SignatureEntryKind::FunctionType
+                | SignatureEntryKind::Encoding { .. }
+                | SignatureEntryKind::Scheme
+                | SignatureEntryKind::GenericData { .. }
+                | SignatureEntryKind::Quotient { .. }
+                | SignatureEntryKind::Statement { .. }
+                | SignatureEntryKind::BodyGuarantee { .. }
+                | SignatureEntryKind::Proof { .. } => Definition::Opaque,
+                SignatureEntryKind::Constructor { data, case } => match shape(*data) {
+                    Some(shape) => Definition::Constructor {
+                        data: *data,
+                        case: *case,
+                        arity: shape.arity(*case as usize),
+                    },
+                    None => Definition::Opaque,
+                },
+                SignatureEntryKind::Function {
+                    cases: Some(cases), ..
+                } => match shape(cases.data) {
+                    Some(shape) => Definition::Recursion {
+                        cases: cases.clone(),
+                        induction: shape.induction_entry(cases.data),
+                    },
+                    None => Definition::Opaque,
+                },
+                SignatureEntryKind::Function { cases: None, .. } => {
+                    has_abbreviation = true;
+                    Definition::Abbreviation
+                }
+            })
+            .collect();
         Self(
-            entries
-                .iter()
-                .map(|entry| match &entry.kind {
-                    SignatureEntryKind::Encoding { data }
-                        if shape(*data).is_some_and(|shape| shape.is_mutual())
-                            || matches!(
-                                entries.get(*data as usize).map(|entry| &entry.kind),
-                                Some(SignatureEntryKind::GenericData { .. })
-                            ) =>
-                    {
-                        Definition::KernelEncoding
-                    }
-                    SignatureEntryKind::Data { .. }
-                    | SignatureEntryKind::Record { .. }
-                    | SignatureEntryKind::Boolean
-                    | SignatureEntryKind::TypeParameter { .. }
-                    | SignatureEntryKind::FunctionType
-                    | SignatureEntryKind::Encoding { .. }
-                    | SignatureEntryKind::Scheme
-                    | SignatureEntryKind::GenericData { .. }
-                    | SignatureEntryKind::Quotient { .. }
-                    | SignatureEntryKind::Statement { .. }
-                    | SignatureEntryKind::BodyGuarantee { .. }
-                    | SignatureEntryKind::Proof { .. } => Definition::Opaque,
-                    SignatureEntryKind::Constructor { data, case } => match shape(*data) {
-                        Some(shape) => Definition::Constructor {
-                            data: *data,
-                            case: *case,
-                            arity: shape.arity(*case as usize),
-                        },
-                        None => Definition::Opaque,
-                    },
-                    SignatureEntryKind::Function {
-                        cases: Some(cases), ..
-                    } => match shape(cases.data) {
-                        Some(shape) => Definition::Recursion {
-                            cases: cases.clone(),
-                            induction: shape.induction_entry(cases.data),
-                        },
-                        None => Definition::Opaque,
-                    },
-                    SignatureEntryKind::Function { cases: None, .. } => Definition::Abbreviation,
-                })
-                .collect(),
+            defs,
             entries
                 .iter()
                 .enumerate()
@@ -125,6 +145,7 @@ impl Definitions {
                 })
                 .collect(),
             std::cell::Cell::new(false),
+            has_abbreviation,
         )
     }
 
@@ -137,9 +158,7 @@ impl Definitions {
     }
 
     pub(super) fn abbreviates(&self) -> bool {
-        self.0
-            .iter()
-            .any(|definition| matches!(definition, Definition::Abbreviation))
+        self.3
     }
 
     /// The case and fields of a term that is a case of `data` applied to
@@ -179,7 +198,7 @@ impl Definitions {
         (usize, Vec<TermHandle>),
         (usize, Vec<TermHandle>),
     )> {
-        let (head, _) = spine(arena, equality.from);
+        let head = spine_head(arena, equality.from);
         let Term::Constant { declaration, .. } = arena.get(head) else {
             return None;
         };
@@ -187,7 +206,11 @@ impl Definitions {
             return None;
         };
         let data = *data;
-        let (_, shape) = self.1.iter().find(|(entry, _)| *entry == data)?;
+        let shape_index = self
+            .1
+            .binary_search_by_key(&data, |(entry, _)| *entry)
+            .ok()?;
+        let (_, shape) = &self.1[shape_index];
         Some((
             data,
             shape,
