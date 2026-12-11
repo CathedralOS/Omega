@@ -8323,3 +8323,105 @@ fn ml_tensor_dot_half_and_reductions_match_psi_and_native() {
     );
     assert!(output.status.success(), "{report}");
 }
+
+#[test]
+fn packed_avx2_f32x8_min_max_and_converts_agree_psi_native_and_cross_targets() {
+    let source = r#"
+use {omega}/language/core/float/float.omg as flt;
+use {system}/simd/simd.omg as simd;
+use {system}/simd/f32x8.omg as f32x8;
+use {system}/simd/i32x8.omg as i32x8;
+
+public machine main() crashes? Trap terminates? {
+    let nan: f32 = 0.0f32 / 0.0f32;
+    let pos_inf: f32 = 1.0f32 / 0.0f32;
+    let neg_inf: f32 = -1.0f32 / 0.0f32;
+
+    let fa: |simd|::Lanes<f32, 8> = |f32x8|::load(@[
+        -3.5f32, 2.25f32, -0.0f32, nan, 5.0f32, pos_inf, neg_inf, 100.0f32
+    ]);
+    let fb: |simd|::Lanes<f32, 8> = |f32x8|::load(@[
+        1.5f32, -4.25f32, 0.0f32, 7.0f32, nan, 1.0f32, -1.0f32, 100.0f32
+    ]);
+    let fmin: |simd|::Lanes<f32, 8> = |f32x8|::min(@fa, @fb);
+    let fmax: |simd|::Lanes<f32, 8> = |f32x8|::max(@fa, @fb);
+
+    let ok_minmax: bool =
+        fmin.values[0] == -3.5f32
+        && fmin.values[1] == -4.25f32
+        && |flt|::to_bits(fmin.values[2]) == |flt|::to_bits(-0.0f32)
+        && fmin.values[3] == 7.0f32
+        && fmin.values[4] == 5.0f32
+        && fmin.values[5] == 1.0f32
+        && fmin.values[6] == neg_inf
+        && fmin.values[7] == 100.0f32
+        && fmax.values[0] == 1.5f32
+        && fmax.values[1] == 2.25f32
+        && |flt|::to_bits(fmax.values[2]) == |flt|::to_bits(0.0f32)
+        && fmax.values[3] == 7.0f32
+        && fmax.values[4] == 5.0f32
+        && fmax.values[5] == pos_inf
+        && fmax.values[6] == -1.0f32
+        && fmax.values[7] == 100.0f32;
+
+    let fconv_in: |simd|::Lanes<f32, 8> = |f32x8|::load(@[
+        -3.9f32, 42.7f32, 0.0f32, nan, 3000000000.0f32, -3000000000.0f32, pos_inf, neg_inf
+    ]);
+    let sat_i32: |simd|::Lanes<i32, 8> = |f32x8|::to_i32x8_saturating(@fconv_in);
+    let ok_to_i32: bool =
+        sat_i32.values[0] == -3i32
+        && sat_i32.values[1] == 42i32
+        && sat_i32.values[2] == 0i32
+        && sat_i32.values[3] == 0i32
+        && sat_i32.values[4] == 2147483647i32
+        && sat_i32.values[5] == -2147483648i32
+        && sat_i32.values[6] == 2147483647i32
+        && sat_i32.values[7] == -2147483648i32;
+
+    let i32_in: |simd|::Lanes<i32, 8> = |i32x8|::load(@[
+        0i32, 1i32, -1i32, 12345i32, -54321i32, 16777216i32, -2147483648i32, 256i32
+    ]);
+    let from_i32: |simd|::Lanes<f32, 8> = |f32x8|::from_i32x8(@i32_in);
+    let ok_from_i32: bool =
+        from_i32.values[0] == 0.0f32
+        && from_i32.values[1] == 1.0f32
+        && from_i32.values[2] == -1.0f32
+        && from_i32.values[3] == 12345.0f32
+        && from_i32.values[4] == -54321.0f32
+        && from_i32.values[5] == 16777216.0f32
+        && from_i32.values[6] == -2147483648.0f32
+        && from_i32.values[7] == 256.0f32;
+
+    transition ok_minmax && ok_to_i32 && ok_from_i32 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    assert_silent_return_under_each_selection(source);
+
+    for selected in SELECTIONS {
+        let scratch = selected_project_source(source, selected);
+        let build = scratch.path().join("build.omg");
+        let base = fs::read_to_string(&build).unwrap();
+        for target in ["linux_x86_64", "linux_arm64", "macos_arm64"] {
+            let build_source = base
+                .lines()
+                .filter(|line| !line.contains("Build::bind(") || line.contains(target))
+                .collect::<Vec<_>>()
+                .join("\n");
+            fs::write(&build, build_source).unwrap();
+            let (output, report) = observations::run(
+                &scratch,
+                &["--every-validator", "--target", target],
+                &["build.omg"],
+            );
+            assert!(
+                output.status.success(),
+                "{target} build ({selected:?}): {report}"
+            );
+        }
+    }
+}

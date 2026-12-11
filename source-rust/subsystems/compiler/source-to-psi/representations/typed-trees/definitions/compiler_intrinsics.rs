@@ -1141,8 +1141,11 @@ fn packed_integer_header(
             PackedIntegerPrimitive::AddF32x8
             | PackedIntegerPrimitive::SubF32x8
             | PackedIntegerPrimitive::MulF32x8
+            | PackedIntegerPrimitive::MinF32x8
+            | PackedIntegerPrimitive::MaxF32x8
             | PackedIntegerPrimitive::FmaF32x8
-            | PackedIntegerPrimitive::HsumF32x8 => (f32_atom, 8),
+            | PackedIntegerPrimitive::HsumF32x8
+            | PackedIntegerPrimitive::ConvertF32x8ToI32x8Saturating => (f32_atom, 8),
             PackedIntegerPrimitive::SplatF32x8 => (f32_atom, 1),
             PackedIntegerPrimitive::WrappingAddI32x4
             | PackedIntegerPrimitive::WrappingMulI32x4
@@ -1233,7 +1236,8 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::BitOrI32x8
             | PackedIntegerPrimitive::ShiftRightLogicalI32x8
             | PackedIntegerPrimitive::PermuteVarI32x8
-            | PackedIntegerPrimitive::BitcastI32x8ToU8x32 => (i32_atom, 8),
+            | PackedIntegerPrimitive::BitcastI32x8ToU8x32
+            | PackedIntegerPrimitive::ConvertI32x8ToF32x8 => (i32_atom, 8),
             PackedIntegerPrimitive::WrappingAddU8x32
             | PackedIntegerPrimitive::WrappingSubU8x32
             | PackedIntegerPrimitive::BitXorU8x32
@@ -1392,8 +1396,11 @@ fn packed_integer_header(
             PackedIntegerPrimitive::AddF32x8
             | PackedIntegerPrimitive::SubF32x8
             | PackedIntegerPrimitive::MulF32x8
+            | PackedIntegerPrimitive::MinF32x8
+            | PackedIntegerPrimitive::MaxF32x8
             | PackedIntegerPrimitive::FmaF32x8
-            | PackedIntegerPrimitive::SplatF32x8 => (f32_atom, 8),
+            | PackedIntegerPrimitive::SplatF32x8
+            | PackedIntegerPrimitive::ConvertI32x8ToF32x8 => (f32_atom, 8),
             PackedIntegerPrimitive::HsumF32x8
             | PackedIntegerPrimitive::HsumF32x4
             | PackedIntegerPrimitive::HminF32x4
@@ -1436,7 +1443,8 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::BitAndI32x8
             | PackedIntegerPrimitive::BitOrI32x8
             | PackedIntegerPrimitive::ShiftRightLogicalI32x8
-            | PackedIntegerPrimitive::PermuteVarI32x8 => (i32_atom, 8),
+            | PackedIntegerPrimitive::PermuteVarI32x8
+            | PackedIntegerPrimitive::ConvertF32x8ToI32x8Saturating => (i32_atom, 8),
             PackedIntegerPrimitive::WrappingAddI32x4
             | PackedIntegerPrimitive::WrappingMulI32x4
             | PackedIntegerPrimitive::WrappingSubI32x4

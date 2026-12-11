@@ -935,10 +935,17 @@ impl SelectedConstraintKeys {
             | MachineSemanticKind::PackedUnpackHighBytesU8x32Reg => {
                 return self.rows.packed_add_f32x8_reg;
             }
+            MachineSemanticKind::PackedMinF32x8Reg | MachineSemanticKind::PackedMaxF32x8Reg => {
+                return self.rows.packed_binary_256_clobber_ymm0_3_reg;
+            }
+            MachineSemanticKind::PackedConvertF32x8ToI32x8SaturatingReg => {
+                return self.rows.packed_unary_256_clobber_ymm0_3_reg;
+            }
             MachineSemanticKind::PackedSraI16x16Reg
             | MachineSemanticKind::PackedSraI32x8Reg
             | MachineSemanticKind::PackedSrlI32x8Reg
             | MachineSemanticKind::PackedSllI16x16Reg
+            | MachineSemanticKind::PackedConvertI32x8ToF32x8Reg
             | MachineSemanticKind::PackedWidenLowInLanesU8x32Reg
             | MachineSemanticKind::PackedWidenHighInLanesU8x32Reg => {
                 return self.rows.packed_copy_256_reg;

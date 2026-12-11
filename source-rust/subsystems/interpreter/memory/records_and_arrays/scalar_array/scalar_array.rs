@@ -787,10 +787,17 @@ impl TerminalExecution<'_> {
             return outcome;
         }
         if let OperationKind::PackedFloatUnary {
-            operation: op @ PackedFloatUnaryOperation::ConvertF32x4ToI32x4Saturating,
+            operation:
+                op @ (PackedFloatUnaryOperation::ConvertF32x4ToI32x4Saturating
+                | PackedFloatUnaryOperation::ConvertF32x8ToI32x8Saturating),
             source,
         } = &operation.kind
         {
+            let lanes = if matches!(op, PackedFloatUnaryOperation::ConvertF32x8ToI32x8Saturating) {
+                8
+            } else {
+                4
+            };
             let ScalarType::Integer(result_int) =
                 terminal_semantics::packed_float_unary_operand_type(
                     self.structural_types().values(),
@@ -802,7 +809,7 @@ impl TerminalExecution<'_> {
             else {
                 return Err(malformed());
             };
-            let s = self.packed_input_f32_vec(source, 4, |ty| {
+            let s = self.packed_input_f32_vec(source, lanes, |ty| {
                 terminal_semantics::packed_float_unary_operand_type(
                     self.structural_types().values(),
                     ty,
@@ -810,7 +817,7 @@ impl TerminalExecution<'_> {
                     PackedFloatRole::FirstInput,
                 )
             })?;
-            let elements = (0..4).map(|i| {
+            let elements = (0..lanes).map(|i| {
                 let v = s[i];
                 let lane: i32 = if v.is_nan() {
                     0
@@ -829,7 +836,7 @@ impl TerminalExecution<'_> {
             let snapshot = TerminalScalarArrayValue::collect(
                 result.structural_type,
                 Vec::new(),
-                4,
+                lanes as u64,
                 elements,
                 self.account.as_ref(),
             )?;
@@ -977,7 +984,9 @@ impl TerminalExecution<'_> {
                     }
                     PackedFloatBinaryOperation::AddF32x8
                     | PackedFloatBinaryOperation::SubF32x8
-                    | PackedFloatBinaryOperation::MulF32x8 => {
+                    | PackedFloatBinaryOperation::MulF32x8
+                    | PackedFloatBinaryOperation::MinF32x8
+                    | PackedFloatBinaryOperation::MaxF32x8 => {
                         let l = self.packed_input_f32_vec(left, 8, |ty| {
                             terminal_semantics::packed_float_binary_operand_type(
                                 self.structural_types().values(),
@@ -1000,6 +1009,12 @@ impl TerminalExecution<'_> {
                                 PackedFloatBinaryOperation::AddF32x8 => l[i] + r[i],
                                 PackedFloatBinaryOperation::SubF32x8 => l[i] - r[i],
                                 PackedFloatBinaryOperation::MulF32x8 => l[i] * r[i],
+                                PackedFloatBinaryOperation::MinF32x8 => {
+                                    ieee_min_num_f32(l[i], r[i])
+                                }
+                                PackedFloatBinaryOperation::MaxF32x8 => {
+                                    ieee_max_num_f32(l[i], r[i])
+                                }
                                 _ => unreachable!(),
                             });
                         }
@@ -1085,7 +1100,14 @@ impl TerminalExecution<'_> {
                             a[usize::from((control >> 6) & 3)],
                         ]
                     }
-                    PackedFloatUnaryOperation::ConvertI32x4ToF32x4 => {
+                    PackedFloatUnaryOperation::ConvertI32x4ToF32x4
+                    | PackedFloatUnaryOperation::ConvertI32x8ToF32x8 => {
+                        let lanes = if matches!(op, PackedFloatUnaryOperation::ConvertI32x8ToF32x8)
+                        {
+                            8
+                        } else {
+                            4
+                        };
                         if source.access != StructuralAccess::SharedBorrow {
                             return Err(malformed());
                         }
@@ -1107,10 +1129,10 @@ impl TerminalExecution<'_> {
                         };
                         let snapshot = self.scalar_array_snapshot(source, source_type)?;
                         let actual = snapshot.elements();
-                        if actual.len() != 4 {
+                        if actual.len() != lanes {
                             return Err(malformed());
                         }
-                        let mut out = Vec::with_capacity(4);
+                        let mut out = Vec::with_capacity(lanes);
                         for value in actual {
                             let TerminalScalarValue::Integer {
                                 scalar_type,
@@ -1129,6 +1151,7 @@ impl TerminalExecution<'_> {
                     }
                     PackedFloatUnaryOperation::SqrtF64x2
                     | PackedFloatUnaryOperation::ConvertF32x4ToI32x4Saturating
+                    | PackedFloatUnaryOperation::ConvertF32x8ToI32x8Saturating
                     | PackedFloatUnaryOperation::ConvertF16x4ToF32x4
                     | PackedFloatUnaryOperation::ConvertF32x4ToF16x4
                     | PackedFloatUnaryOperation::ConvertF16x8ToF32x8

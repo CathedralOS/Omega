@@ -1995,6 +1995,10 @@ fn encoded_effects(
         | S::PackedConvertF16x8ToF32x8Reg
         | S::PackedConvertF32x8ToF16x8Reg
         | S::PackedHsumF32x8ToF32Reg
+        | S::PackedMinF32x8Reg
+        | S::PackedMaxF32x8Reg
+        | S::PackedConvertF32x8ToI32x8SaturatingReg
+        | S::PackedConvertI32x8ToF32x8Reg
         | S::PackedAddI16x16Reg
         | S::PackedSubI16x16Reg
         | S::PackedMaddI16x16ToI32x8Reg

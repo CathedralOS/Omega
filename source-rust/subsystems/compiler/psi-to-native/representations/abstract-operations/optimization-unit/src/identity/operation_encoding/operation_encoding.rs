@@ -572,6 +572,10 @@ field!(
         semantic_vocabulary::PackedFloatUnaryOperation::ConvertF16x8ToF32x8 => bytes.u8(23),
         semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x4ToF16x4 => bytes.u8(22),
         semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x8ToF16x8 => bytes.u8(24),
+        semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x8ToI32x8Saturating => {
+            bytes.u8(25)
+        }
+        semantic_vocabulary::PackedFloatUnaryOperation::ConvertI32x8ToF32x8 => bytes.u8(26),
     }
 );
 field!(
@@ -598,6 +602,8 @@ field!(
         semantic_vocabulary::PackedFloatBinaryOperation::MaxF32x4 => bytes.u8(20),
         semantic_vocabulary::PackedFloatBinaryOperation::MinF64x2 => bytes.u8(21),
         semantic_vocabulary::PackedFloatBinaryOperation::MaxF64x2 => bytes.u8(22),
+        semantic_vocabulary::PackedFloatBinaryOperation::MinF32x8 => bytes.u8(23),
+        semantic_vocabulary::PackedFloatBinaryOperation::MaxF32x8 => bytes.u8(24),
     }
 );
 field!(

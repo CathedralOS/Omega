@@ -366,6 +366,8 @@ pub(super) fn packed_instruction_primitive(
                 FB::AddF32x8 => P::AddF32x8,
                 FB::SubF32x8 => P::SubF32x8,
                 FB::MulF32x8 => P::MulF32x8,
+                FB::MinF32x8 => P::MinF32x8,
+                FB::MaxF32x8 => P::MaxF32x8,
             })
         }
         LegalizedScalarInstructionKind::PackedFloatUnary { operation, .. } => {
@@ -395,6 +397,8 @@ pub(super) fn packed_instruction_primitive(
                 FU::StoreLeF32x4 => P::StoreLeF32x4,
                 FU::LoadLeF64x2 => P::LoadLeF64x2,
                 FU::StoreLeF64x2 => P::StoreLeF64x2,
+                FU::ConvertF32x8ToI32x8Saturating => P::ConvertF32x8ToI32x8Saturating,
+                FU::ConvertI32x8ToF32x8 => P::ConvertI32x8ToF32x8,
             })
         }
         LegalizedScalarInstructionKind::PackedFloatTernary { operation, .. } => {
@@ -1347,7 +1351,9 @@ pub(super) fn packed_consumer_admits_vector(
                 }
                 semantic_vocabulary::PackedFloatBinaryOperation::AddF32x8
                 | semantic_vocabulary::PackedFloatBinaryOperation::SubF32x8
-                | semantic_vocabulary::PackedFloatBinaryOperation::MulF32x8 => return false,
+                | semantic_vocabulary::PackedFloatBinaryOperation::MulF32x8
+                | semantic_vocabulary::PackedFloatBinaryOperation::MinF32x8
+                | semantic_vocabulary::PackedFloatBinaryOperation::MaxF32x8 => return false,
             };
             packed_reg_equivalent(sel_kind, keys).is_some()
                 && check_arg(left, 16)
@@ -1416,7 +1422,11 @@ pub(super) fn packed_consumer_admits_vector(
                     SelectedInstructionKind::PackedCopy128Reg
                 }
                 semantic_vocabulary::PackedFloatUnaryOperation::SplatF32x8
-                | semantic_vocabulary::PackedFloatUnaryOperation::HsumF32x8 => return false,
+                | semantic_vocabulary::PackedFloatUnaryOperation::HsumF32x8
+                | semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x8ToI32x8Saturating
+                | semantic_vocabulary::PackedFloatUnaryOperation::ConvertI32x8ToF32x8 => {
+                    return false;
+                }
             };
             packed_reg_equivalent(sel_kind, keys).is_some() && check_arg(source, 16)
         }

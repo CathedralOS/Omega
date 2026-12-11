@@ -273,11 +273,13 @@ fn keys() -> SelectedConstraintKeys {
             packed_sub_f32x8_reg: Some(instruction(1051)),
             packed_mul_f32x8_reg: Some(instruction(1052)),
             packed_fma_f32x8_reg: Some(instruction(1053)),
-            packed_sdot_add_i8x32_to_i32x8_reg: None,
-            packed_usdot_add_u8_i8x32_to_i32x8_reg: None,
-            packed_convert_f16x8_to_f32x8_reg: None,
-            packed_convert_f32x8_to_f16x8_reg: None,
+            packed_sdot_add_i8x32_to_i32x8_reg: Some(instruction(1908)),
+            packed_usdot_add_u8_i8x32_to_i32x8_reg: Some(instruction(1909)),
+            packed_convert_f16x8_to_f32x8_reg: Some(instruction(1910)),
+            packed_convert_f32x8_to_f16x8_reg: Some(instruction(1911)),
             packed_hsum_f32x8_to_f32_reg: Some(instruction(1054)),
+            packed_binary_256_clobber_ymm0_3_reg: Some(instruction(1055)),
+            packed_unary_256_clobber_ymm0_3_reg: Some(instruction(1056)),
             packed_sub_u8x16: Some(instruction(1100)),
             packed_min_u8x16: Some(instruction(1101)),
             packed_max_u8x16: Some(instruction(1102)),
@@ -1110,7 +1112,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 594] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 602] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::CpuPause, 1902),
@@ -1800,6 +1802,13 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 594] = [
     (MachineAlternativeFamily::PackedMinI16x16Reg, 717),
     (MachineAlternativeFamily::PackedMaxI16x16Reg, 718),
     (MachineAlternativeFamily::PackedSllI16x16Reg, 719),
+    (MachineAlternativeFamily::PackedMinF32x8Reg, 724),
+    (MachineAlternativeFamily::PackedMaxF32x8Reg, 725),
+    (
+        MachineAlternativeFamily::PackedConvertF32x8ToI32x8SaturatingReg,
+        726,
+    ),
+    (MachineAlternativeFamily::PackedConvertI32x8ToF32x8Reg, 727),
     (MachineAlternativeFamily::ShiftedAluI64, 604),
     (MachineAlternativeFamily::ShiftedAluI32, 698),
     (MachineAlternativeFamily::HostedReadByte, 32),

@@ -803,6 +803,10 @@ pub enum SelectedInstructionKind {
     PackedSllI16x16Reg {
         count: u8,
     },
+    PackedMinF32x8Reg,
+    PackedMaxF32x8Reg,
+    PackedConvertF32x8ToI32x8SaturatingReg,
+    PackedConvertI32x8ToF32x8Reg,
     PackedWidenU8x16ToI16x16Reg,
     PackedWidenI16x8ToI32x8Reg,
     PackedAddU8x32Reg,
@@ -1666,6 +1670,10 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedMinI16x16Reg
             | $crate::SelectedInstructionKind::PackedMaxI16x16Reg
             | $crate::SelectedInstructionKind::PackedSllI16x16Reg { .. }
+            | $crate::SelectedInstructionKind::PackedMinF32x8Reg
+            | $crate::SelectedInstructionKind::PackedMaxF32x8Reg
+            | $crate::SelectedInstructionKind::PackedConvertF32x8ToI32x8SaturatingReg
+            | $crate::SelectedInstructionKind::PackedConvertI32x8ToF32x8Reg
             | $crate::SelectedInstructionKind::PackedWidenU8x16ToI16x16Reg
             | $crate::SelectedInstructionKind::PackedWidenI16x8ToI32x8Reg
             | $crate::SelectedInstructionKind::PackedAddU8x32Reg

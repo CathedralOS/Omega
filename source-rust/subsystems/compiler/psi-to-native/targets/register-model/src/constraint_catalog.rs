@@ -339,6 +339,8 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub packed_convert_f16x8_to_f32x8_reg: Option<RegisterConstraintKey>,
     pub packed_convert_f32x8_to_f16x8_reg: Option<RegisterConstraintKey>,
     pub packed_hsum_f32x8_to_f32_reg: Option<RegisterConstraintKey>,
+    pub packed_binary_256_clobber_ymm0_3_reg: Option<RegisterConstraintKey>,
+    pub packed_unary_256_clobber_ymm0_3_reg: Option<RegisterConstraintKey>,
     pub packed_sub_f32x4_reg: Option<RegisterConstraintKey>,
     pub packed_mul_f32x4_reg: Option<RegisterConstraintKey>,
     pub packed_fma_f32x4_reg: Option<RegisterConstraintKey>,

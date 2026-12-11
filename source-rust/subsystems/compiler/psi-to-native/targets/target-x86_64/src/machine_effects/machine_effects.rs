@@ -489,6 +489,17 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = cached.xmm0_1.clone();
             effects
         }
+        Semantic::PackedConvertI32x8ToF32x8Reg => plain(vec![0], vec![1]),
+        Semantic::PackedConvertF32x8ToI32x8SaturatingReg => {
+            let mut effects = plain(vec![0], vec![1]);
+            effects.implicit_unit_clobbers = cached.ymm0_3.clone();
+            effects
+        }
+        Semantic::PackedMinF32x8Reg | Semantic::PackedMaxF32x8Reg => {
+            let mut effects = plain(vec![0, 1], vec![2]);
+            effects.implicit_unit_clobbers = cached.ymm0_3.clone();
+            effects
+        }
         Semantic::FloatResultPolicy(form) => {
             crate::form_effects::float_result_policy::effects(form)
         }
@@ -1270,12 +1281,15 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedWidenU8x16ToI16x16Reg
         | Semantic::PackedWidenI16x8ToI32x8Reg
         | Semantic::PackedWidenU8x8ToI32x8Reg => Size::ExactBytes(5),
+        Semantic::PackedConvertI32x8ToF32x8Reg => crate::encoder_resolved(4, Some(5)),
+        Semantic::PackedConvertF32x8ToI32x8SaturatingReg => crate::encoder_resolved(50, Some(58)),
+        Semantic::PackedMinF32x8Reg | Semantic::PackedMaxF32x8Reg => {
+            crate::encoder_resolved(42, Some(60))
+        }
         Semantic::PackedSraI16x16Reg
         | Semantic::PackedSraI32x8Reg
         | Semantic::PackedSrlI32x8Reg
-        | Semantic::PackedSllI16x16Reg => {
-            crate::encoder_resolved(5, Some(6))
-        }
+        | Semantic::PackedSllI16x16Reg => crate::encoder_resolved(5, Some(6)),
         Semantic::PackedBlendHalvesI256Reg | Semantic::PackedExtractHigh128Of256Reg => {
             Size::ExactBytes(6)
         }

@@ -282,6 +282,10 @@ pub enum PackedIntegerPrimitive {
     BitOrI16x16,
     ShiftLeftI16x16,
     BitcastI16x16ToU8x32,
+    MinF32x8,
+    MaxF32x8,
+    ConvertF32x8ToI32x8Saturating,
+    ConvertI32x8ToF32x8,
 }
 
 macro_rules! packed_integer_mnemonics {
@@ -304,7 +308,7 @@ macro_rules! packed_integer_mnemonics {
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 279] = [
+    pub const ALL: [Self; 283] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -584,6 +588,10 @@ impl PackedIntegerPrimitive {
         Self::BitOrI16x16,
         Self::ShiftLeftI16x16,
         Self::BitcastI16x16ToU8x32,
+        Self::MinF32x8,
+        Self::MaxF32x8,
+        Self::ConvertF32x8ToI32x8Saturating,
+        Self::ConvertI32x8ToF32x8,
     ];
 
     packed_integer_mnemonics! {
@@ -869,6 +877,10 @@ impl PackedIntegerPrimitive {
             Self::BitOrI16x16 => "vpor_i16x16",
             Self::ShiftLeftI16x16 => "vpsllw_i16x16",
             Self::BitcastI16x16ToU8x32 => "bitcast_i16x16_to_u8x32",
+            Self::MinF32x8 => "min_f32x8",
+            Self::MaxF32x8 => "max_f32x8",
+            Self::ConvertF32x8ToI32x8Saturating => "vcvttps2dq_f32x8",
+            Self::ConvertI32x8ToF32x8 => "vcvtdq2ps_i32x8",
     }
 
     pub fn inputs(self) -> usize {
@@ -937,6 +949,8 @@ impl PackedIntegerPrimitive {
             | Self::AddF32x8
             | Self::SubF32x8
             | Self::MulF32x8
+            | Self::MinF32x8
+            | Self::MaxF32x8
             | Self::WrappingSubU8x16
             | Self::MinU8x16
             | Self::MaxU8x16
@@ -1151,7 +1165,9 @@ impl PackedIntegerPrimitive {
             | Self::ShiftRightLogicalI32x8
             | Self::BitcastI32x8ToU8x32
             | Self::ShiftLeftI16x16
-            | Self::BitcastI16x16ToU8x32 => 1,
+            | Self::BitcastI16x16ToU8x32
+            | Self::ConvertF32x8ToI32x8Saturating
+            | Self::ConvertI32x8ToF32x8 => 1,
         }
     }
 

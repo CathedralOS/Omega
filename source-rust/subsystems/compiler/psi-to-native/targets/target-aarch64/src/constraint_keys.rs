@@ -388,6 +388,8 @@ fn build_aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Select
             packed_convert_f16x8_to_f32x8_reg: None,
             packed_convert_f32x8_to_f16x8_reg: None,
             packed_hsum_f32x8_to_f32_reg: None,
+            packed_binary_256_clobber_ymm0_3_reg: None,
+            packed_unary_256_clobber_ymm0_3_reg: None,
             packed_sub_f32x4_reg: Some(crate::AARCH64_PACKED_SUB_F32X4_REG),
             packed_mul_f32x4_reg: Some(crate::AARCH64_PACKED_MUL_F32X4_REG),
             packed_fma_f32x4_reg: Some(crate::AARCH64_PACKED_FMA_F32X4_REG),

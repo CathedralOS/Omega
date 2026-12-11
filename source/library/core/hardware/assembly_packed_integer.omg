@@ -1896,3 +1896,29 @@ public machine vusdot_add_u8_i8_x32<'a, 'b, 'acc>(
     acc: @'acc[i32; 8]
 ) -> [i32; 8]
     reaches none;
+
+// Lane-wise IEEE-754 minNum across eight binary32 lanes (256-bit).
+public machine min_f32x8<'left, 'right>(
+    left: @'left[f32; 8],
+    right: @'right[f32; 8]
+) -> [f32; 8]
+    reaches none;
+
+// Lane-wise IEEE-754 maxNum across eight binary32 lanes (256-bit).
+public machine max_f32x8<'left, 'right>(
+    left: @'left[f32; 8],
+    right: @'right[f32; 8]
+) -> [f32; 8]
+    reaches none;
+
+// Lane-wise truncating saturating conversion from eight binary32 lanes to eight signed i32 lanes (256-bit).
+public machine vcvttps2dq_f32x8<'input>(
+    source: @'input[f32; 8]
+) -> [i32; 8]
+    reaches none;
+
+// Lane-wise conversion from eight signed i32 lanes to eight binary32 lanes (256-bit).
+public machine vcvtdq2ps_i32x8<'input>(
+    source: @'input[i32; 8]
+) -> [f32; 8]
+    reaches none;
