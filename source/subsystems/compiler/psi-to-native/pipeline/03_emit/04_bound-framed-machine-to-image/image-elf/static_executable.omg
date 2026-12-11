@@ -258,9 +258,7 @@ public machine write_elf_header(
     shentsize: u16,
     shnum: u16,
     shstrndx: u16
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     let ident: [u8; 16] = [
         127u8,
         69u8,
@@ -315,9 +313,7 @@ public machine write_program_header(
     file_size: u64,
     memory_size: u64,
     alignment: u64
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     let r0: |cb|::WriteResult = |cb|::write_u32(out, pos, segment_type);
     let r1: |cb|::WriteResult = |cb|::write_u32(out, r0.next_pos, flags);
     let r2: |cb|::WriteResult = |cb|::write_u64(out, r1.next_pos, offset);
@@ -358,9 +354,7 @@ public machine emit_static_elf_executable(
     entry_offset: u64,
     bss_size: u64,
     bss_alignment: u64
-) -> StaticEmitResult
-    terminates?
-{
+) -> StaticEmitResult {
     let machine_id: u16 = elf_machine_for_arch(arch);
     let sections: ElfSections = plan_elf_sections(arch, text.length, data.length, bss_size, bss_alignment);
     match machine_id == 0u16 {

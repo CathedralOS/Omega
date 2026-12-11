@@ -211,7 +211,6 @@ public machine plan_dynamic_layout(
     plan: @mutable DynamicLayoutPlan
 ) -> bool
     reaches none
-    terminates?
 {
     plan.ok = false;
     let is_x64: bool = inp.arch == |tp|::ARCH_X86_64;

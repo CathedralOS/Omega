@@ -260,8 +260,8 @@ fn emit_dynamic_bytes(
             continue;
         }
         let payload: &[u8] = match section.index {
-            x if x == DynamicSectionIndex::Interpreter as u32 => &plan.tables.interpreter,
-            x if x == DynamicSectionIndex::DynamicString as u32 => &plan.tables.dynstr,
+            x if x == DynamicSectionIndex::Interpreter as u32 => plan.tables.interpreter(),
+            x if x == DynamicSectionIndex::DynamicString as u32 => plan.tables.dynstr(),
             x if x == DynamicSectionIndex::DynamicSymbol as u32 => &plan.tables.dynsym,
             x if x == DynamicSectionIndex::SystemVHash as u32 => &plan.tables.sysv_hash,
             x if x == DynamicSectionIndex::GnuSymbolVersion as u32 => &plan.tables.versym,
