@@ -1,6 +1,51 @@
 use crate::*;
 use semantic_vocabulary::MachineId;
 
+const DENSE_MACHINE_LIMIT: usize = 65_536;
+
+#[derive(Default)]
+struct DenseMachineSet {
+    dense: Vec<bool>,
+    sparse: Vec<MachineId>,
+}
+
+impl DenseMachineSet {
+    fn insert(&mut self, id: MachineId) -> bool {
+        let raw = id.get() - 1;
+        if raw < DENSE_MACHINE_LIMIT as u64 {
+            let index = raw as usize;
+            if index >= self.dense.len() {
+                self.dense.resize(index + 1, false);
+            }
+            if self.dense[index] {
+                return false;
+            }
+            self.dense[index] = true;
+            true
+        } else if self.sparse.last().is_some_and(|&last| last < id) {
+            self.sparse.push(id);
+            true
+        } else {
+            match self.sparse.binary_search(&id) {
+                Ok(_) => false,
+                Err(slot) => {
+                    self.sparse.insert(slot, id);
+                    true
+                }
+            }
+        }
+    }
+
+    fn contains(&self, id: MachineId) -> bool {
+        let raw = id.get() - 1;
+        if raw < DENSE_MACHINE_LIMIT as u64 {
+            self.dense.get(raw as usize).copied().unwrap_or(false)
+        } else {
+            self.sparse.binary_search(&id).is_ok()
+        }
+    }
+}
+
 impl Psi {
     pub fn blocks(&self) -> impl Iterator<Item = &Block> + '_ {
         self.machines.iter().flat_map(|machine| &machine.blocks)
@@ -31,14 +76,24 @@ impl Psi {
     /// Conservative reachability check for `can_end_the_process()` rooted at
     /// one entry machine so sibling entries in a shared cohort do not widen it.
     pub fn can_end_the_process_from(&self, entry: MachineId) -> bool {
-        let mut visited = Vec::new();
+        let mut visited = DenseMachineSet::default();
         let mut pending = vec![entry];
-        let has_providers = !self.interfaces.provider_candidates.is_empty();
+        let provider_candidates = &self.interfaces.provider_candidates;
+        let has_providers = !provider_candidates.is_empty();
+        let sorted_providers = if provider_candidates.len() > 16 {
+            let mut pairs: Vec<_> = provider_candidates
+                .iter()
+                .map(|row| (row.boundary, row.candidate))
+                .collect();
+            pairs.sort_unstable_by_key(|&(boundary, _)| boundary);
+            Some(pairs)
+        } else {
+            None
+        };
         let has_structural_types = !self.types.structural_types.is_empty();
         while let Some(id) = pending.pop() {
-            match visited.binary_search(&id) {
-                Ok(_) => continue,
-                Err(slot) => visited.insert(slot, id),
+            if !visited.insert(id) {
+                continue;
             }
             let Some(machine) = self.machine(id) else {
                 continue;
@@ -58,17 +113,30 @@ impl Psi {
                 return self.can_end_the_process();
             }
             for call in machine.module_invocations() {
-                if visited.binary_search(&call.inputs.callee).is_err() {
+                if !visited.contains(call.inputs.callee) {
                     pending.push(call.inputs.callee);
                 }
             }
             if has_providers {
                 for call in machine.boundary_invocations() {
-                    for candidate in &self.interfaces.provider_candidates {
-                        if candidate.boundary == call.boundary
-                            && visited.binary_search(&candidate.candidate).is_err()
-                        {
-                            pending.push(candidate.candidate);
+                    if let Some(pairs) = &sorted_providers {
+                        let start =
+                            pairs.partition_point(|&(boundary, _)| boundary < call.boundary);
+                        for &(boundary, candidate) in &pairs[start..] {
+                            if boundary != call.boundary {
+                                break;
+                            }
+                            if !visited.contains(candidate) {
+                                pending.push(candidate);
+                            }
+                        }
+                    } else {
+                        for candidate in provider_candidates {
+                            if candidate.boundary == call.boundary
+                                && !visited.contains(candidate.candidate)
+                            {
+                                pending.push(candidate.candidate);
+                            }
                         }
                     }
                 }
@@ -81,7 +149,7 @@ impl Psi {
                                 decl.id
                             })
                         && let Some(cleanup) = &structural.nominal_cleanup
-                        && visited.binary_search(&cleanup.cleanup_machine).is_err()
+                        && !visited.contains(cleanup.cleanup_machine)
                     {
                         pending.push(cleanup.cleanup_machine);
                     }
@@ -95,9 +163,8 @@ impl Psi {
         &self,
         id: MachineId,
     ) -> Option<&crate::UnoptimizedMachineBehavior> {
-        self.execution
-            .unoptimized_behavior
-            .iter()
-            .find(|body| body.machine == id)
+        crate::find_by_identity(&self.execution.unoptimized_behavior, id, |body| {
+            body.machine
+        })
     }
 }

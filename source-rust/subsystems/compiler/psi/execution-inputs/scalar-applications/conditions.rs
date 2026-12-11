@@ -359,12 +359,37 @@ impl<'artifact> ScalarConditionSelection<'artifact> {
     }
 
     pub fn applications(&self) -> Result<Vec<ScalarApplicationId>, String> {
+        const DENSE_LIMIT: usize = 65_536;
         let mut applications = Vec::new();
-        let mut seen = Vec::new();
+        let mut dense_seen: Vec<bool> = Vec::new();
+        let mut sparse_seen: Vec<ScalarApplicationId> = Vec::new();
         for row in self.rows() {
             visit_condition_applications(self.conditions, row, |application| {
-                if let Err(slot) = seen.binary_search(&application) {
-                    seen.insert(slot, application);
+                let raw = application.get() - 1;
+                let inserted = if raw < DENSE_LIMIT as u64 {
+                    let index = raw as usize;
+                    if index >= dense_seen.len() {
+                        dense_seen.resize(index + 1, false);
+                    }
+                    if dense_seen[index] {
+                        false
+                    } else {
+                        dense_seen[index] = true;
+                        true
+                    }
+                } else if sparse_seen.last().is_some_and(|&last| last < application) {
+                    sparse_seen.push(application);
+                    true
+                } else {
+                    match sparse_seen.binary_search(&application) {
+                        Ok(_) => false,
+                        Err(slot) => {
+                            sparse_seen.insert(slot, application);
+                            true
+                        }
+                    }
+                };
+                if inserted {
                     applications.push(application);
                 }
             })?;
@@ -373,11 +398,41 @@ impl<'artifact> ScalarConditionSelection<'artifact> {
     }
 }
 
-fn extend_unique<T: PartialEq>(selected: &mut Vec<T>, extra: impl IntoIterator<Item = T>) {
-    for value in extra {
-        if !selected.contains(&value) {
-            selected.push(value);
+fn extend_unique<T: Copy + Ord>(selected: &mut Vec<T>, extra: impl IntoIterator<Item = T>) {
+    let extra = extra.into_iter();
+    if selected.len() <= 16 {
+        for value in extra {
+            if !selected.contains(&value) {
+                selected.push(value);
+            }
         }
+        return;
+    }
+    let mut existing = selected.clone();
+    existing.sort_unstable();
+    existing.dedup();
+    let mut added: Vec<T> = Vec::new();
+    for value in extra {
+        if existing.binary_search(&value).is_err() {
+            added.push(value);
+        }
+    }
+    if added.len() <= 16 {
+        for value in added {
+            if !selected.contains(&value) {
+                selected.push(value);
+            }
+        }
+    } else {
+        let mut indexed: Vec<(T, usize)> = added
+            .into_iter()
+            .enumerate()
+            .map(|(order, value)| (value, order))
+            .collect();
+        indexed.sort_unstable();
+        indexed.dedup_by(|right, left| left.0 == right.0);
+        indexed.sort_unstable_by_key(|&(_, order)| order);
+        selected.extend(indexed.into_iter().map(|(value, _)| value));
     }
 }
 

@@ -36,9 +36,7 @@ public data SelectCounts [copy] {
 public machine contains_u64(
     items: @[u64],
     needle: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     scan(items, needle, 0u64)
 
     machine scan(
@@ -47,7 +45,7 @@ public machine contains_u64(
         i: u64
     ) -> bool
         requires i <= items.length
-        terminates?
+        terminates by items.length - i
     {
         transition i < items.length {
             true ->
@@ -63,32 +61,42 @@ public machine contains_u64(
 public machine contains_sorted_u64(
     items: @[u64],
     needle: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     bsearch(items, needle, 0u64, items.length)
 
     machine bsearch(
         items: @[u64],
         needle: u64,
         lo: u64,
-        hi: u64
+        span: u64
     ) -> bool
-        requires lo <= hi
-        requires hi <= items.length
-        terminates?
+        requires lo <= items.length
+        requires span <= items.length - lo
+        terminates by span
     {
-        transition lo < hi {
+        transition span > 0u64 {
             true -> {
-                let mid: u64 = lo + ((hi - lo) / 2u64);
-                let cur: u64 = items[mid];
-                match cur == needle {
-                    true -> true,
-                    _ ->
-                        match cur < needle {
-                            true -> bsearch(items, needle, mid + 1u64, hi),
-                            _ -> bsearch(items, needle, lo, mid)
+                let half: u64 = span / 2u64;
+                transition half < span && half <= items.length - lo {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let cur: u64 = items[mid];
+                        match cur == needle {
+                            true -> true,
+                            _ ->
+                                match cur < needle {
+                                    true -> {
+                                        let rem: u64 = span - half;
+                                        transition rem > 0u64 && mid + 1u64 <= items.length && rem - 1u64 <= items.length - (mid + 1u64) {
+                                            true -> bsearch(items, needle, mid + 1u64, rem - 1u64),
+                                            _ -> false
+                                        }
+                                    },
+                                    _ -> bsearch(items, needle, lo, half)
+                                }
                         }
+                    },
+                    _ -> false
                 }
             },
             _ -> false
@@ -104,9 +112,7 @@ public machine condition_row_applies(
     declarations: @[u64],
     all_declarations: @[u64],
     demanded: @[u64]
-) -> bool
-    terminates?
-{
+) -> bool {
     let source_formation: bool = scope_kind != SCOPE_INVOCATION && scope_kind != SCOPE_ABI_STORAGE;
     match row.subject_kind == SUBJECT_MODULE {
         true -> true,
@@ -139,7 +145,6 @@ public machine select_condition_rows(
     requires rows.length <= out_ranges.length
     requires rows.length <= out_predicates.length
     requires rows.length <= out_completions.length
-    terminates?
 {
     loop_rows(
         rows,
@@ -181,7 +186,7 @@ public machine select_condition_rows(
         requires rc <= i
         requires pc <= i
         requires cc <= i
-        terminates?
+        terminates by rows.length - i
     {
         transition i < rows.length {
             true -> {
@@ -289,24 +294,31 @@ public machine merge_unique_sorted_u64(
         val: u64
     ) -> u64
         requires w <= out.length
-        terminates?
     {
-        let dup: bool = match w > 0u64 {
+        transition w > 0u64 {
             true -> {
-                out[w - 1u64] == val
+                transition out[w - 1u64] == val {
+                    true -> w,
+                    _ -> {
+                        transition w < out.length {
+                            true -> {
+                                out[w] = val;
+                                w + 1u64
+                            },
+                            _ -> w
+                        }
+                    }
+                }
             },
-            _ -> false
-        };
-        match dup {
-            true -> w,
-            _ ->
-                match w < out.length {
+            _ -> {
+                transition w < out.length {
                     true -> {
                         out[w] = val;
                         w + 1u64
                     },
                     _ -> w
                 }
+            }
         }
     }
 
@@ -369,7 +381,7 @@ public machine merge_unique_sorted_u64(
         requires ia <= a.length
         requires ib <= b.length
         requires w <= out.length
-        terminates?
+        terminates by a.length - ia
     {
         transition ia < a.length {
             true -> {
@@ -391,7 +403,7 @@ public machine merge_unique_sorted_u64(
     ) -> u64
         requires ib <= b.length
         requires w <= out.length
-        terminates?
+        terminates by b.length - ib
     {
         transition ib < b.length {
             true -> {
@@ -412,9 +424,7 @@ public machine admits_machine(
     has_owner: bool,
     owner_id: u64,
     members: @[u64]
-) -> bool
-    terminates?
-{
+) -> bool {
     match entry_membership_kind == ENTRY_MEMBERSHIP_SOURCE {
         true -> true,
         _ ->
