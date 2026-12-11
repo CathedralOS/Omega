@@ -3590,6 +3590,17 @@ machine instantiate_callable_application(
                     _ -> false
                 }
             },
+            len > 0 && gp.kind == |arena|::GPARAM_CONST && gp.const_ty_id == |psi|::TY_U64 -> {
+                let value: |mcor|::ConstEvalRes = |mcor|::eval_const_u64(src, prog, start, len, enclosing);
+                match value.ok {
+                    true -> {
+                        sub.arg_kinds[k] = gp.kind;
+                        sub.arg_consts[k] = value.val;
+                        true
+                    },
+                    _ -> false
+                }
+            },
             len > 0 && gp.kind == |arena|::GPARAM_CALLABLE -> {
                 let forwarded: u64 = bound_callable_target(src, prog, enclosing, start, len);
                 let fid: u64 = prog.mods.active_fid;

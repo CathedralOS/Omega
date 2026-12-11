@@ -5697,11 +5697,58 @@ public machine lower_index_read_mono(
             true -> idx_res.next_tok + 1,
             _ -> 4095
         };
-        let has_dot: bool = rb_ok && p.elem_type != |psi|::TY_ARRAY && after_rb < 4093 && (|psi|::is_data_type(p.elem_type) || |psi|::is_layout_storage_type(p.elem_type))
-            && |lcor|::tok_kind(ts, after_rb) == |lex|::TOK_DOT && |lcor|::tok_kind(ts, after_rb + 1) == |lex|::TOK_IDENT;
+        let element_layout: u16 = |psi|::strip_domains(prog, p.elem_type);
+        let projected_element: u16 = match p.type_id == |psi|::TY_ARRAY && |psi|::is_data_type(element_layout) && readable_element(
+                prog,
+                |psi|::type_domain_mask(prog, p.elem_type),
+                4
+            ) {
+            true -> element_layout,
+            _ -> p.elem_type
+        };
+        let has_dot: bool = rb_ok && after_rb < 4093 && (|psi|::is_data_type(projected_element) || |psi|::is_layout_storage_type(projected_element))
+            && |lcor|::tok_kind(ts, after_rb) == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, after_rb + 1));
         transition has_dot && cur_ic < 1023 {
-            true -> emit_sub_m(src, prog, mono, ts, after_rb, pos, cur_ic + 1, op, pid, idx_res.val_id, p.elem_type, p.field_count, expected_ty, base, ir),
+            true ->
+                emit_sub_m(
+                    src,
+                    prog,
+                    mono,
+                    ts,
+                    after_rb,
+                    pos,
+                    cur_ic + 1,
+                    op,
+                    pid,
+                    idx_res.val_id,
+                    projected_element,
+                    p.elem_type != projected_element,
+                    p.field_count,
+                    expected_ty,
+                    base,
+                    ir
+                ),
             _ -> |lidx|::lower_index_read(src, prog, ts, i, base, expected_ty, ir)
+        }
+    }
+    // The indexed-read checker checks the root place's policy. A restricted
+    // element needs a checked element access before its fields can be projected.
+    machine readable_element(
+        prog: @|pops|::ProgramArena,
+        mask: u64,
+        bit: u64
+    ) -> bool
+        terminates?
+    {
+        transition mask != 0 && bit < 64 {
+            true -> {
+                let has_domain: bool = (mask & |arena|::bit_u64(bit as u8)) != 0;
+                transition has_domain && prog.access_policies.reader_restricted[bit] != 0 {
+                    true -> false,
+                    _ -> readable_element(prog, mask, bit + 1)
+                }
+            },
+            _ -> true
         }
     }
     machine emit_sub_m(
@@ -5716,6 +5763,7 @@ public machine lower_index_read_mono(
         pid: u64,
         idx_v: u64,
         ety: u16,
+        qualified_element: bool,
         arr_len: u64,
         expected_ty: u16,
         base: u64,
@@ -5752,7 +5800,13 @@ public machine lower_index_read_mono(
             true -> resolve_sub_field_arr_ety(src, prog, mono, sub),
             _ -> sub.type_id
         };
+        let permitted: bool = !qualified_element || (dot_i < 4093 && sub.next_tok == dot_i + 2 && !|lcor|::is_sum_decl(prog, did) && sub.member_slot > 0
+            && sub.member_slot < |arena|::MAX_MEMBERS && (prog.member_flags[sub.member_slot] & |arena|::MEMBER_ERASED) == 0 && |lcor|::is_int_type_p(
+            prog,
+            eff_sub_ty
+        ));
         transition {
+            !permitted -> |lcor|::err_expr_d(ir, 162, pos),
             is_sub_arr && sub.byte_off <= 16777215 && stride > 0 && stride <= 65535 && arr_len > 0 && arr_len <= 16777215 ->
                 emit_sub_arr_m(
                     src,
