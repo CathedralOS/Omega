@@ -1,0 +1,8 @@
+use lookup_and_source_queries_test.omg as lqtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "symbol_resolved_trees_lookup_and_source_queries" };
+    _ = builder.tests.group::<|lqtest|::LookupAndSourceQueriesTests::run>();
+}

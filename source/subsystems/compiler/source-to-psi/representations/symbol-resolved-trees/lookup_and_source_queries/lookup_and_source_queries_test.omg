@@ -1,0 +1,301 @@
+use lexical_lookup.omg as lex;
+use source_custody_queries.omg as scq;
+
+public trait LookupAndSourceQueriesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_lexical_lookup_and_top_level_precedence()
+    satisfies LookupAndSourceQueriesTests::run
+    crashes? Trap
+{
+    // Tree:
+    // 0: Root
+    // 1: outer Machine (parent 0)
+    // 2: inner Machine (parent 1)
+    // 3: Data name=10 in outer (parent 1)
+    // 4: Data name=10 in inner (parent 2)
+    // 5: Data name=20 in inner (parent 2)
+    // 6: Data name=20 in inner (parent 2) -> ambiguous in inner, shadows outer!
+    // 7: Data name=20 in outer (parent 1)
+    let rows: [|lex|::LexicalSymbolRow; 8] = [
+        |lex|::LexicalSymbolRow {
+            parent: 0u32,
+            kind: |lex|::KIND_ROOT,
+            name_id: 0u32,
+            selected: true
+        },
+        |lex|::LexicalSymbolRow {
+            parent: 0u32,
+            kind: |lex|::KIND_MACHINE,
+            name_id: 1u32,
+            selected: true
+        },
+        |lex|::LexicalSymbolRow {
+            parent: 1u32,
+            kind: |lex|::KIND_MACHINE,
+            name_id: 2u32,
+            selected: true
+        },
+        |lex|::LexicalSymbolRow {
+            parent: 1u32,
+            kind: |lex|::KIND_DATA,
+            name_id: 10u32,
+            selected: true
+        },
+        |lex|::LexicalSymbolRow {
+            parent: 2u32,
+            kind: |lex|::KIND_DATA,
+            name_id: 10u32,
+            selected: true
+        },
+        |lex|::LexicalSymbolRow {
+            parent: 2u32,
+            kind: |lex|::KIND_DATA,
+            name_id: 20u32,
+            selected: true
+        },
+        |lex|::LexicalSymbolRow {
+            parent: 2u32,
+            kind: |lex|::KIND_DATA,
+            name_id: 20u32,
+            selected: true
+        },
+        |lex|::LexicalSymbolRow {
+            parent: 1u32,
+            kind: |lex|::KIND_DATA,
+            name_id: 20u32,
+            selected: true
+        }
+    ];
+    let data_mask: u32 = |lex|::symbol_kind_bit(|lex|::KIND_DATA);
+
+    // Inner shadows outer uniquely.
+    let inner_unique: |lex|::SymbolLookup = |lex|::lexical_declaration_lookup(@rows[..], 2u32, 10u32, data_mask);
+    require_true(inner_unique.tag == |lex|::LOOKUP_UNIQUE && inner_unique.first == 4u32);
+
+    // Inner ambiguity stops early and shadows outer.
+    let inner_ambig: |lex|::SymbolLookup = |lex|::lexical_declaration_lookup(@rows[..], 2u32, 20u32, data_mask);
+    require_true(inner_ambig.tag == |lex|::LOOKUP_AMBIGUOUS && inner_ambig.first == 5u32 && inner_ambig.second == 6u32);
+
+    // Lookup combination: distinct unique lookups become ambiguous.
+    let combined: |lex|::SymbolLookup = |lex|::combine_source_type_lookups(|lex|::lookup_unique(3u32), |lex|::lookup_unique(4u32));
+    require_true(combined.tag == |lex|::LOOKUP_AMBIGUOUS && combined.first == 3u32 && combined.second == 4u32);
+
+    // Exact + leaf positioned roster merge preserves order and deduplicates equal position+symbol.
+    let exact: [|lex|::PositionedSymbol; 2] = [
+        |lex|::PositionedSymbol { position: 1u32, symbol: 10u32 },
+        |lex|::PositionedSymbol { position: 5u32, symbol: 50u32 }
+    ];
+    let leaves: [|lex|::PositionedSymbol; 3] = [
+        |lex|::PositionedSymbol { position: 1u32, symbol: 10u32 },
+        |lex|::PositionedSymbol { position: 3u32, symbol: 30u32 },
+        |lex|::PositionedSymbol { position: 5u32, symbol: 51u32 }
+    ];
+    mutable merged: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let merged_len: u64 = |lex|::merge_exact_and_leaf_rosters(@exact[..], 2u64, @leaves[..], 3u64, @mutable merged[..]);
+    require_true(merged_len == 4u64);
+    require_true(merged[0u64] == 10u32);
+    require_true(merged[1u64] == 30u32);
+    require_true(merged[2u64] == 50u32);
+    require_true(merged[3u64] == 51u32);
+
+    // Top-level ordinary precedence: same source > same checked instance > first.
+    mutable cands: [|lex|::TopLevelCandidateInfo; 3] = [
+        |lex|::TopLevelCandidateInfo {
+            symbol: 100u32,
+            source_id: 1u32,
+            same_checked_instance: false,
+            same_source_package: false
+        },
+        |lex|::TopLevelCandidateInfo {
+            symbol: 200u32,
+            source_id: 2u32,
+            same_checked_instance: true,
+            same_source_package: true
+        },
+        |lex|::TopLevelCandidateInfo {
+            symbol: 300u32,
+            source_id: 3u32,
+            same_checked_instance: true,
+            same_source_package: true
+        }
+    ];
+    let ord_same_src: |lex|::SymbolLookup = |lex|::select_ordinary_top_level(@cands[..], 3u64, 3u32);
+    require_true(ord_same_src.tag == |lex|::LOOKUP_UNIQUE && ord_same_src.first == 300u32);
+
+    let ord_same_inst: |lex|::SymbolLookup = |lex|::select_ordinary_top_level(@cands[..], 3u64, 99u32);
+    require_true(ord_same_inst.tag == |lex|::LOOKUP_UNIQUE && ord_same_inst.first == 200u32);
+
+    // Signature-free narrowing compacts same-package candidates in place.
+    let narrowed: u64 = |lex|::narrow_signature_free_candidates(@mutable cands[..], 3u64);
+    require_true(narrowed == 2u64);
+    require_true(cands[0u64].symbol == 200u32);
+    require_true(cands[1u64].symbol == 300u32);
+}
+
+public machine test_provenance_custody_and_product_selection()
+    satisfies LookupAndSourceQueriesTests::run
+    crashes? Trap
+{
+    let rows: [|scq|::ProvenanceSymbolRow; 5] = [
+        // 0: User package 7 authored root symbol
+        |scq|::ProvenanceSymbolRow {
+            parent: |scq|::INVALID_SYMBOL,
+            generated_from: |scq|::INVALID_SYMBOL,
+            has_source_span: true,
+            source_id: 1u32,
+            origin: |scq|::ORIGIN_USER,
+            has_package_id: true,
+            package_id: 7u32,
+            is_builtin_atom: false,
+            is_explicit_import_core_file: false
+        },
+        // 1: Specialized machine generated from 0 (no own span)
+        |scq|::ProvenanceSymbolRow {
+            parent: 0u32,
+            generated_from: 0u32,
+            has_source_span: false,
+            source_id: 0u32,
+            origin: |scq|::ORIGIN_NONE,
+            has_package_id: false,
+            package_id: 0u32,
+            is_builtin_atom: false,
+            is_explicit_import_core_file: false
+        },
+        // 2: Toolchain ambient file
+        |scq|::ProvenanceSymbolRow {
+            parent: |scq|::INVALID_SYMBOL,
+            generated_from: |scq|::INVALID_SYMBOL,
+            has_source_span: true,
+            source_id: 2u32,
+            origin: |scq|::ORIGIN_TOOLCHAIN,
+            has_package_id: false,
+            package_id: 0u32,
+            is_builtin_atom: false,
+            is_explicit_import_core_file: false
+        },
+        // 3: Toolchain explicit-import core file (not ambient)
+        |scq|::ProvenanceSymbolRow {
+            parent: |scq|::INVALID_SYMBOL,
+            generated_from: |scq|::INVALID_SYMBOL,
+            has_source_span: true,
+            source_id: 3u32,
+            origin: |scq|::ORIGIN_TOOLCHAIN,
+            has_package_id: false,
+            package_id: 0u32,
+            is_builtin_atom: false,
+            is_explicit_import_core_file: true
+        },
+        // 4: Source-free builtin type atom
+        |scq|::ProvenanceSymbolRow {
+            parent: |scq|::INVALID_SYMBOL,
+            generated_from: |scq|::INVALID_SYMBOL,
+            has_source_span: false,
+            source_id: 0u32,
+            origin: |scq|::ORIGIN_NONE,
+            has_package_id: false,
+            package_id: 0u32,
+            is_builtin_atom: true,
+            is_explicit_import_core_file: false
+        }
+    ];
+
+    require_true(|scq|::authored_origin(@rows[..], 1u32) == 0u32);
+    require_true(|scq|::provenance_owner(@rows[..], 1u32) == 0u32);
+
+    let custody1: |scq|::DeclarationCustody = |scq|::declaration_custody(@rows[..], 1u32);
+    require_true(custody1.tag == |scq|::CUSTODY_PACKAGE && custody1.package_id == 7u32);
+
+    let custody4: |scq|::DeclarationCustody = |scq|::declaration_custody(@rows[..], 4u32);
+    require_true(custody4.tag == |scq|::CUSTODY_TOOLCHAIN);
+
+    require_true(!|scq|::is_ambient_toolchain_symbol(@rows[..], 0u32));
+    require_true(|scq|::is_ambient_toolchain_symbol(@rows[..], 2u32));
+    require_true(!|scq|::is_ambient_toolchain_symbol(@rows[..], 3u32));
+    require_true(|scq|::is_ambient_toolchain_symbol(@rows[..], 4u32));
+
+    // Product selection: exact path overrides short-name match, and operator
+    // overloads at the same path+package+source_package coalesce cleanly.
+    let cands: [|scq|::ProductCandidate; 3] = [
+        |scq|::ProductCandidate {
+            symbol: 10u32,
+            authorized: true,
+            exact_path: false,
+            short_name_matches: true,
+            is_operator: false,
+            is_token_bound_machine: false,
+            path_id: 1u32,
+            package_id: 7u32,
+            source_package_id: 1u32
+        },
+        |scq|::ProductCandidate {
+            symbol: 20u32,
+            authorized: true,
+            exact_path: true,
+            short_name_matches: true,
+            is_operator: true,
+            is_token_bound_machine: false,
+            path_id: 2u32,
+            package_id: 7u32,
+            source_package_id: 1u32
+        },
+        |scq|::ProductCandidate {
+            symbol: 21u32,
+            authorized: true,
+            exact_path: true,
+            short_name_matches: true,
+            is_operator: true,
+            is_token_bound_machine: false,
+            path_id: 2u32,
+            package_id: 7u32,
+            source_package_id: 1u32
+        }
+    ];
+    let selected: |scq|::ProductSelection = |scq|::find_product_declaration(@cands[..], 3u64, true);
+    require_true(selected.found && selected.symbol == 20u32);
+
+    // Distinct non-operator machines at the same exact path are ambiguous.
+    let conflict: [|scq|::ProductCandidate; 2] = [
+        |scq|::ProductCandidate {
+            symbol: 30u32,
+            authorized: true,
+            exact_path: true,
+            short_name_matches: true,
+            is_operator: false,
+            is_token_bound_machine: false,
+            path_id: 2u32,
+            package_id: 7u32,
+            source_package_id: 1u32
+        },
+        |scq|::ProductCandidate {
+            symbol: 31u32,
+            authorized: true,
+            exact_path: true,
+            short_name_matches: true,
+            is_operator: false,
+            is_token_bound_machine: false,
+            path_id: 2u32,
+            package_id: 7u32,
+            source_package_id: 1u32
+        }
+    ];
+    let conflict_sel: |scq|::ProductSelection = |scq|::find_product_declaration(@conflict[..], 2u64, true);
+    require_true(!conflict_sel.found);
+}
