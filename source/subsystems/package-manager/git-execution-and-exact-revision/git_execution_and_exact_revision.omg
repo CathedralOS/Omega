@@ -44,12 +44,13 @@ machine scan_unix_canonical_loop(
     pos: u64,
     len: u64,
     seg_len: u64,
-    dot_count: u64,
-    rem: u64
+    dot_count: u64
 ) -> bool
-    terminates by rem
+    requires len <= 64u64
+    requires pos <= len
+    terminates by len - pos
 {
-    transition (rem == 0u64 || pos >= len || pos >= 64u64) {
+    transition (pos >= len) {
         true -> {
             // Final segment must be non-empty and neither "." nor ".."
             seg_len > 0u64 && !((seg_len == 1u64 && dot_count == 1u64) || (seg_len == 2u64 && dot_count == 2u64))
@@ -61,14 +62,14 @@ machine scan_unix_canonical_loop(
                     let bad_seg: bool = seg_len == 0u64 || (seg_len == 1u64 && dot_count == 1u64) || (seg_len == 2u64 && dot_count == 2u64);
                     transition (bad_seg) {
                         true -> false,
-                        false -> scan_unix_canonical_loop(buf, pos + 1u64, len, 0u64, 0u64, rem - 1u64)
+                        false -> scan_unix_canonical_loop(buf, pos + 1u64, len, 0u64, 0u64)
                     }
                 },
                 false -> {
                     let next_seg: u64 = (seg_len & 127u64) + 1u64;
                     transition (b == 46u8) {
-                        true -> scan_unix_canonical_loop(buf, pos + 1u64, len, next_seg, (dot_count & 127u64) + 1u64, rem - 1u64),
-                        false -> scan_unix_canonical_loop(buf, pos + 1u64, len, next_seg, dot_count, rem - 1u64)
+                        true -> scan_unix_canonical_loop(buf, pos + 1u64, len, next_seg, (dot_count & 127u64) + 1u64),
+                        false -> scan_unix_canonical_loop(buf, pos + 1u64, len, next_seg, dot_count)
                     }
                 }
             }
@@ -94,8 +95,8 @@ public machine is_lexically_canonical_unix_bytes(
                                 true -> false,
                                 false -> {
                                     transition (buf[0u64] == 47u8) {
-                                        true -> scan_unix_canonical_loop(buf, 1u64, len, 0u64, 0u64, len),
-                                        false -> scan_unix_canonical_loop(buf, 0u64, len, 0u64, 0u64, len)
+                                        true -> scan_unix_canonical_loop(buf, 1u64, len, 0u64, 0u64),
+                                        false -> scan_unix_canonical_loop(buf, 0u64, len, 0u64, 0u64)
                                     }
                                 }
                             }
