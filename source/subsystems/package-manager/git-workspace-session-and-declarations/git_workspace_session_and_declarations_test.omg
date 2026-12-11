@@ -81,6 +81,34 @@ public machine test_declaration_limits_and_root_member_budgets()
     let dup_res: |mod|::MemberBudgetOutcome = |mod|::validate_member_declarations(source_limits, decl_limits, 100u64, @dup_members, 2u64);
     assert_eq_u64(dup_res.status, |mod|::ERR_DUPLICATE_MEMBER);
 
+    // Unsorted unique roster passes via fallback; unsorted duplicate is rejected.
+    let unsorted_unique: [|mod|::DeclarationEntry; 8] = [
+        |mod|::DeclarationEntry { member_id: 30u64, kind: |mod|::ENTRY_KIND_FILE, size: 40u64 },
+        |mod|::DeclarationEntry { member_id: 10u64, kind: |mod|::ENTRY_KIND_FILE, size: 40u64 },
+        |mod|::DeclarationEntry { member_id: 20u64, kind: |mod|::ENTRY_KIND_FILE, size: 40u64 },
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    let unsorted_ok: |mod|::MemberBudgetOutcome = |mod|::validate_member_declarations(source_limits, decl_limits, 100u64, @unsorted_unique, 3u64);
+    assert_eq_u64(unsorted_ok.status, |mod|::STATUS_OK);
+    assert_eq_u64(unsorted_ok.accepted_count, 3u64);
+
+    let unsorted_dup: [|mod|::DeclarationEntry; 8] = [
+        |mod|::DeclarationEntry { member_id: 30u64, kind: |mod|::ENTRY_KIND_FILE, size: 40u64 },
+        |mod|::DeclarationEntry { member_id: 10u64, kind: |mod|::ENTRY_KIND_FILE, size: 40u64 },
+        |mod|::DeclarationEntry { member_id: 30u64, kind: |mod|::ENTRY_KIND_FILE, size: 40u64 },
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    let unsorted_dup_res: |mod|::MemberBudgetOutcome = |mod|::validate_member_declarations(source_limits, decl_limits, 100u64, @unsorted_dup, 3u64);
+    assert_eq_u64(unsorted_dup_res.status, |mod|::ERR_DUPLICATE_MEMBER);
+
     let sym_members: [|mod|::DeclarationEntry; 8] = [
         |mod|::DeclarationEntry {
             member_id: 10u64,
@@ -205,4 +233,73 @@ public machine test_inventory_policy_filtering_and_symlink_tracking()
     assert_eq_u64(summary_sym.file_count, 1u64);
     assert_eq_u64(summary_sym.byte_count, 0u64);
     assert_eq_bool(summary_sym.has_symlink, true);
+
+    // Byte-level LocalPackage exclusion parity: root build/omega.lock/.git and nested .git.
+    let root_source: [u8; 9] = [98u8, 117u8, 105u8, 108u8, 100u8, 46u8, 111u8, 109u8, 103u8]; // build.omg
+    let root_build_dir: [u8; 11] = [
+        98u8,
+        117u8,
+        105u8,
+        108u8,
+        100u8,
+        47u8,
+        97u8,
+        46u8,
+        111u8,
+        109u8,
+        103u8
+    ]; // build/a.omg
+    let nested_build_dir: [u8; 13] = [
+        115u8,
+        47u8,
+        98u8,
+        117u8,
+        105u8,
+        108u8,
+        100u8,
+        47u8,
+        97u8,
+        46u8,
+        111u8,
+        109u8,
+        103u8
+    ]; // s/build/a.omg
+    let root_lock_mixed: [u8; 10] = [79u8, 109u8, 101u8, 103u8, 97u8, 46u8, 76u8, 79u8, 67u8, 75u8]; // Omega.LOCK
+    let nested_lock: [u8; 12] = [
+        115u8,
+        47u8,
+        111u8,
+        109u8,
+        101u8,
+        103u8,
+        97u8,
+        46u8,
+        108u8,
+        111u8,
+        99u8,
+        107u8
+    ]; // s/omega.lock
+    let nested_dot_git: [u8; 13] = [
+        115u8,
+        47u8,
+        46u8,
+        103u8,
+        105u8,
+        116u8,
+        47u8,
+        99u8,
+        111u8,
+        110u8,
+        102u8,
+        105u8,
+        103u8
+    ]; // s/.git/config
+    let root_dot_git: [u8; 4] = [46u8, 103u8, 105u8, 116u8]; // .git
+    assert_eq_bool(|mod|::catalog_entry_excluded_bytes(@root_source[..]), false);
+    assert_eq_bool(|mod|::catalog_entry_excluded_bytes(@root_build_dir[..]), true);
+    assert_eq_bool(|mod|::catalog_entry_excluded_bytes(@nested_build_dir[..]), false);
+    assert_eq_bool(|mod|::catalog_entry_excluded_bytes(@root_lock_mixed[..]), true);
+    assert_eq_bool(|mod|::catalog_entry_excluded_bytes(@nested_lock[..]), false);
+    assert_eq_bool(|mod|::catalog_entry_excluded_bytes(@nested_dot_git[..]), true);
+    assert_eq_bool(|mod|::catalog_entry_excluded_bytes(@root_dot_git[..]), true);
 }

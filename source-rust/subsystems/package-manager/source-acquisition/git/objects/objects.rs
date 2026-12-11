@@ -106,15 +106,14 @@ impl AuthenticatedGitTreeInspection {
         Ok(entries)
     }
 
-    pub(crate) fn open_regular_files(
+    pub(crate) fn open_regular_files<P: AsRef<[u8]>>(
         &self,
         executor: &GitExecutor,
         repository: &VerifiedGitRepository,
-        exact_paths: impl IntoIterator<Item = Vec<u8>>,
+        exact_paths: &[P],
         limits: LocalSourceLimits,
     ) -> Result<Vec<GitTreeEntry>, SourceResolveError> {
-        let mut entries =
-            select_regular_files(&self.graph, exact_paths.into_iter().collect(), limits)?;
+        let mut entries = select_regular_files(&self.graph, exact_paths, limits)?;
         read_git_blobs_batch(executor, repository, &mut entries, limits)?;
         authenticate_git_tree_payloads(self.graph.root_tree_oid(), &entries)?;
         Ok(entries)
