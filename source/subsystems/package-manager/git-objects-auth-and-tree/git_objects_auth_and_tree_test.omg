@@ -371,3 +371,125 @@ public machine test_entries_already_in_git_tree_order()
     };
     assert_eq_u64(plain_ok, 0u64);
 }
+
+machine make_indexed_name(
+    tag: u8
+) -> [u8; 16] {
+    [
+        101u8,
+        95u8,
+        tag,
+        46u8,
+        111u8,
+        109u8,
+        103u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ]
+}
+
+machine push_entries_loop(
+    dir: @mutable |goat|::FlatGitDirectoryIndex,
+    idx: u64,
+    limit: u64,
+    rem: u64
+)
+    crashes? Trap
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= limit || idx >= 20u64) {
+        true -> {
+        },
+        false -> {
+            let tag: u8 = (65u64 + idx) as u8;
+            let name: [u8; 16] = make_indexed_name(tag);
+            let entry: |goat|::GitDirectoryEntrySummary = |goat|::GitDirectoryEntrySummary { name: name, name_length: 7u64, is_tree: false };
+            let inserted: u64 = match |goat|::flat_git_dir_push_unique(dir, entry) {
+                true -> 1u64,
+                false -> 0u64
+            };
+            assert_eq_u64(inserted, 1u64);
+            let found: u64 = |goat|::flat_git_dir_lookup(dir, @name, 7u64);
+            assert_eq_u64(found, idx);
+            push_entries_loop(dir, idx + 1u64, limit, rem - 1u64)
+        }
+    }
+}
+
+machine verify_entries_loop(
+    dir: @mutable |goat|::FlatGitDirectoryIndex,
+    idx: u64,
+    limit: u64,
+    rem: u64
+)
+    crashes? Trap
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= limit || idx >= 20u64) {
+        true -> {
+        },
+        false -> {
+            let tag: u8 = (65u64 + idx) as u8;
+            let name: [u8; 16] = make_indexed_name(tag);
+            let found: u64 = |goat|::flat_git_dir_lookup(dir, @name, 7u64);
+            assert_eq_u64(found, idx);
+            let dup_entry: |goat|::GitDirectoryEntrySummary = |goat|::GitDirectoryEntrySummary { name: name, name_length: 7u64, is_tree: false };
+            let dup_inserted: u64 = match |goat|::flat_git_dir_push_unique(dir, dup_entry) {
+                true -> 1u64,
+                false -> 0u64
+            };
+            assert_eq_u64(dup_inserted, 0u64);
+            verify_entries_loop(dir, idx + 1u64, limit, rem - 1u64)
+        }
+    }
+}
+
+public machine test_flat_git_directory_index_linear_and_open_addressed()
+    satisfies GitObjectsAuthAndTreeTests::run
+    crashes? Trap
+{
+    mutable dir: |goat|::FlatGitDirectoryIndex = zero_value::<|goat|::FlatGitDirectoryIndex>();
+    |goat|::flat_git_dir_reset(@mutable dir);
+
+    // Linear scan regime (8 entries): index stays inactive, duplicates rejected.
+    push_entries_loop(@mutable dir, 0u64, 8u64, 8u64);
+    let active_at_8: u64 = match dir.index_active {
+        true -> 1u64,
+        false -> 0u64
+    };
+    assert_eq_u64(active_at_8, 0u64);
+
+    // Negative twin: absent name returns GIT_DIR_NOT_FOUND.
+    let missing: [u8; 16] = make_indexed_name(122u8);
+    assert_eq_u64(|goat|::flat_git_dir_lookup(@dir, @missing, 7u64), |goat|::GIT_DIR_NOT_FOUND);
+
+    // Cross threshold (> 8) into open-addressed bucket regime up to 16 entries.
+    push_entries_loop(@mutable dir, 8u64, 16u64, 8u64);
+    let active_at_16: u64 = match dir.index_active {
+        true -> 1u64,
+        false -> 0u64
+    };
+    assert_eq_u64(active_at_16, 1u64);
+    assert_eq_u64(dir.entry_count, 16u64);
+
+    // Positive + negative twin across all 16 entries under open-addressed lookup.
+    verify_entries_loop(@mutable dir, 0u64, 16u64, 16u64);
+    assert_eq_u64(|goat|::flat_git_dir_lookup(@dir, @missing, 7u64), |goat|::GIT_DIR_NOT_FOUND);
+
+    // Clearing the index drops open-addressed lookup while preserving entries.
+    |goat|::flat_git_dir_clear_index(@mutable dir);
+    let active_after_clear: u64 = match dir.index_active {
+        true -> 1u64,
+        false -> 0u64
+    };
+    assert_eq_u64(active_after_clear, 0u64);
+    let first: [u8; 16] = make_indexed_name(65u8);
+    assert_eq_u64(|goat|::flat_git_dir_lookup(@dir, @first, 7u64), 0u64);
+}
