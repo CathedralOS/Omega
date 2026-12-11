@@ -260,40 +260,44 @@ impl MachinePropositions {
                         | P::StructuralCaseMembership { .. }
                         | P::ContentConservation(_) => (Span::EMPTY, false),
                         _ => {
-                            let mut inline = [ValueId::new(1).unwrap(); 4];
-                            let mut inline_len = 0usize;
-                            let mut spilled = false;
-                            let complete = term.visit_value_ids(|id| {
-                                if spilled {
-                                    scratch.push(id);
-                                } else if inline_len < inline.len() {
-                                    inline[inline_len] = id;
-                                    inline_len += 1;
+                            let mut inline_value_ids = [ValueId::new(1).unwrap(); 4];
+                            let mut inline_value_count = 0usize;
+                            let mut using_spill_buffer = false;
+                            let complete = term.visit_value_ids(|value_id| {
+                                if using_spill_buffer {
+                                    scratch.push(value_id);
+                                } else if inline_value_count < inline_value_ids.len() {
+                                    inline_value_ids[inline_value_count] = value_id;
+                                    inline_value_count += 1;
                                 } else {
                                     scratch.clear();
-                                    scratch.extend_from_slice(&inline);
-                                    scratch.push(id);
-                                    spilled = true;
+                                    scratch.extend_from_slice(&inline_value_ids);
+                                    scratch.push(value_id);
+                                    using_spill_buffer = true;
                                 }
                             });
-                            let span = if spilled {
+                            let span = if using_spill_buffer {
                                 scratch.sort_unstable();
                                 scratch.dedup();
                                 self.input_values.intern(&scratch)
                             } else {
-                                let slice = &mut inline[..inline_len];
-                                if slice.len() > 1 {
-                                    slice.sort_unstable();
-                                    let mut unique = 1usize;
-                                    for i in 1..slice.len() {
-                                        if slice[i] != slice[unique - 1] {
-                                            slice[unique] = slice[i];
-                                            unique += 1;
+                                let inline_values = &mut inline_value_ids[..inline_value_count];
+                                if inline_values.len() > 1 {
+                                    inline_values.sort_unstable();
+                                    let mut unique_value_count = 1usize;
+                                    for value_index in 1..inline_values.len() {
+                                        if inline_values[value_index]
+                                            != inline_values[unique_value_count - 1]
+                                        {
+                                            inline_values[unique_value_count] =
+                                                inline_values[value_index];
+                                            unique_value_count += 1;
                                         }
                                     }
-                                    self.input_values.intern(&slice[..unique])
+                                    self.input_values
+                                        .intern(&inline_values[..unique_value_count])
                                 } else {
-                                    self.input_values.intern(slice)
+                                    self.input_values.intern(inline_values)
                                 }
                             };
                             (span, complete)
@@ -471,7 +475,7 @@ mod tests {
         ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"))
     }
 
-    fn val(raw: u64) -> ScalarTerm {
+    fn scalar_for_value_id(raw: u64) -> ScalarTerm {
         ScalarTerm::value(ValueId::new(raw).expect("non-zero value id"), u64_type())
     }
 
@@ -486,10 +490,10 @@ mod tests {
     #[test]
     fn bottom_up_value_inputs_match_visit_value_ids_across_forms() {
         let mut table = MachinePropositions::default();
-        let v1 = val(1);
-        let v2 = val(2);
-        let v3 = val(3);
-        let v4 = val(4);
+        let v1 = scalar_for_value_id(1);
+        let v2 = scalar_for_value_id(2);
+        let v3 = scalar_for_value_id(3);
+        let v4 = scalar_for_value_id(4);
         let eq_12 = Proposition::Equal(v1.clone(), v2.clone());
         let lt_23 = Proposition::LessThan(v2.clone(), v3.clone());
         let le_34 = Proposition::LessOrEqual(v3.clone(), v4.clone());
@@ -567,8 +571,8 @@ mod tests {
     #[test]
     fn share_body_and_deep_chains_preserve_exact_value_inputs() {
         let mut base = MachinePropositions::default();
-        let leaf_a = Proposition::Equal(val(10), val(20));
-        let leaf_b = Proposition::LessThan(val(20), val(30));
+        let leaf_a = Proposition::Equal(scalar_for_value_id(10), scalar_for_value_id(20));
+        let leaf_b = Proposition::LessThan(scalar_for_value_id(20), scalar_for_value_id(30));
         let body_id = base.intern_ref(&leaf_a);
         base.share_body();
 
@@ -576,7 +580,10 @@ mod tests {
         assert_eq!(phase.intern_ref(&leaf_a), body_id);
         let mut chain = leaf_a.clone();
         for step in 0..128u64 {
-            let extra = Proposition::LessOrEqual(val(10 + (step % 5)), val(20 + (step % 3)));
+            let extra = Proposition::LessOrEqual(
+                scalar_for_value_id(10 + (step % 5)),
+                scalar_for_value_id(20 + (step % 3)),
+            );
             chain = Proposition::Conjunction(vec![chain, extra, leaf_b.clone()]);
         }
         let chain = Proposition::Universal {
@@ -604,8 +611,8 @@ mod tests {
     #[test]
     fn conjuncts_fast_path_nesting_and_spill_inputs_preserve_exact_semantics() {
         let mut table = MachinePropositions::default();
-        let leaf_a = Proposition::Equal(val(5), val(2));
-        let leaf_b = Proposition::LessThan(val(2), val(9));
+        let leaf_a = Proposition::Equal(scalar_for_value_id(5), scalar_for_value_id(2));
+        let leaf_b = Proposition::LessThan(scalar_for_value_id(2), scalar_for_value_id(9));
         let leaf_c = Proposition::Truth;
         let a_id = table.intern_ref(&leaf_a);
         let nested = Proposition::Conjunction(vec![
@@ -630,17 +637,17 @@ mod tests {
         // Leaf proposition with >4 distinct ValueIds exercises spill-to-scratch path.
         let sum_left = IntegerMathTerm::Add(
             Box::new(IntegerMathTerm::Add(
-                Box::new(IntegerMathTerm::embed(val(50)).unwrap()),
-                Box::new(IntegerMathTerm::embed(val(10)).unwrap()),
+                Box::new(IntegerMathTerm::embed(scalar_for_value_id(50)).unwrap()),
+                Box::new(IntegerMathTerm::embed(scalar_for_value_id(10)).unwrap()),
             )),
-            Box::new(IntegerMathTerm::embed(val(30)).unwrap()),
+            Box::new(IntegerMathTerm::embed(scalar_for_value_id(30)).unwrap()),
         );
         let sum_right = IntegerMathTerm::Add(
             Box::new(IntegerMathTerm::Add(
-                Box::new(IntegerMathTerm::embed(val(20)).unwrap()),
-                Box::new(IntegerMathTerm::embed(val(40)).unwrap()),
+                Box::new(IntegerMathTerm::embed(scalar_for_value_id(20)).unwrap()),
+                Box::new(IntegerMathTerm::embed(scalar_for_value_id(40)).unwrap()),
             )),
-            Box::new(IntegerMathTerm::embed(val(10)).unwrap()),
+            Box::new(IntegerMathTerm::embed(scalar_for_value_id(10)).unwrap()),
         );
         let wide = Proposition::IntegerMathEqual(sum_left, sum_right);
         let wide_id = table.intern_ref(&wide);

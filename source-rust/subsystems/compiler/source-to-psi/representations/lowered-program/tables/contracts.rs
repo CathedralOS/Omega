@@ -643,21 +643,35 @@ mod static_record_instance_tests {
             FormalScalars::new(true, true, None),
             FormalScalars::new(false, true, Some(0)),
         ];
-        let val = |raw| ValueId::new(raw);
+        let value_id = |raw_value_id| ValueId::new(raw_value_id);
         assert_eq!(
             formal_value_columns(shapes.into_iter(), true),
-            vec![val(1), val(4), None, val(2), val(6), None]
+            vec![
+                value_id(1),
+                value_id(4),
+                None,
+                value_id(2),
+                value_id(6),
+                None
+            ]
         );
         assert_eq!(
             formal_value_columns(shapes.into_iter(), false),
-            vec![val(1), val(3), None, val(2), val(5), None]
+            vec![
+                value_id(1),
+                value_id(3),
+                None,
+                value_id(2),
+                value_id(5),
+                None
+            ]
         );
         assert_eq!(
             formal_value_columns(
                 [FormalScalars::Runtime, FormalScalars::None].into_iter(),
                 true
             ),
-            vec![val(1), None]
+            vec![value_id(1), None]
         );
     }
 }
