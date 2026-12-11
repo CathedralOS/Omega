@@ -4,7 +4,9 @@ use crate::source_acquisition::error::SourceResolveError;
 use crate::source_acquisition::git::cache::repository::VerifiedGitRepository;
 use crate::source_acquisition::git::executable::GitExecutor;
 use crate::source_acquisition::git::objects::authentication::authenticate_git_commit;
-use crate::source_acquisition::git::objects::{ExactGitObjectAvailability, ExactGitObjectKind, probe_exact_git_object};
+use crate::source_acquisition::git::objects::{
+    ExactGitObjectAvailability, ExactGitObjectKind, probe_exact_git_object,
+};
 use crate::source_acquisition::identity::GitObjectIdAlgorithm;
 use crate::source_acquisition::limits::{GIT_CONFIG_SHA1, GIT_CONFIG_SHA256, LocalSourceLimits};
 
@@ -34,18 +36,20 @@ pub(super) fn exact_revision_needs_fetch(
         &revision.commit,
         ExactGitObjectKind::Commit,
     )?;
+    let authenticated_tree;
     let tree = if commit_present {
-        Some(authenticate_git_commit(
+        authenticated_tree = authenticate_git_commit(
             executor,
             repository,
             &revision.commit,
             revision.tree.as_deref(),
-        )?)
+        )?;
+        Some(authenticated_tree.as_str())
     } else {
-        revision.tree.clone()
+        revision.tree.as_deref()
     };
     let tree_present = match tree {
-        Some(tree) => present(executor, repository, &tree, ExactGitObjectKind::Tree)?,
+        Some(tree) => present(executor, repository, tree, ExactGitObjectKind::Tree)?,
         None => false,
     };
     repository.verify_current(limits)?;

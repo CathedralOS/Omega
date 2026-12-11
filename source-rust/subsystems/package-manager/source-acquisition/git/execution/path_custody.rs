@@ -18,35 +18,63 @@ pub(crate) fn require_absolute(path: &Path, name: &str) -> io::Result<()> {
 }
 
 pub(crate) fn require_lexically_canonical_bounded_path(path: &Path, name: &str) -> io::Result<()> {
-    use std::path::Component;
-
     if path_encoding_length(path) > RESOLVER_EXECUTION_PATH_BYTE_LIMIT {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!("{name} exceeds its fixed encoding limit"),
         ));
     }
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
-            Component::RootDir => normalized.push(std::path::MAIN_SEPARATOR_STR),
-            Component::Normal(component) => normalized.push(component),
-            Component::CurDir | Component::ParentDir => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!("{name} is not lexically canonical"),
-                ));
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        if !is_lexically_canonical_unix_bytes(path.as_os_str().as_bytes()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{name} is not lexically canonical"),
+            ));
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        use std::path::Component;
+
+        let mut normalized = PathBuf::new();
+        for component in path.components() {
+            match component {
+                Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
+                Component::RootDir => normalized.push(std::path::MAIN_SEPARATOR_STR),
+                Component::Normal(component) => normalized.push(component),
+                Component::CurDir | Component::ParentDir => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!("{name} is not lexically canonical"),
+                    ));
+                }
             }
         }
+        if normalized.as_os_str() != path.as_os_str() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{name} is not lexically canonical"),
+            ));
+        }
+        Ok(())
     }
-    if normalized.as_os_str() != path.as_os_str() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("{name} is not lexically canonical"),
-        ));
+}
+
+#[cfg(unix)]
+fn is_lexically_canonical_unix_bytes(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes == b"/" {
+        return true;
     }
-    Ok(())
+    if bytes.ends_with(b"/") {
+        return false;
+    }
+    let body = bytes.strip_prefix(b"/").unwrap_or(bytes);
+    !body
+        .split(|&byte| byte == b'/')
+        .any(|component| component.is_empty() || component == b"." || component == b"..")
 }
 
 pub(crate) fn require_regular_file(path: &Path, name: &str) -> io::Result<()> {

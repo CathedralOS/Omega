@@ -64,8 +64,10 @@ impl ResolverExecutionBackend {
             )
         })?;
         require_regular_file(&canonical, "resolver executable")?;
-        require_lexically_canonical_bounded_path(&canonical, "resolver executable")?;
-        require_outside_roots(&canonical, package_controlled_roots, "resolver executable")?;
+        if canonical != executable {
+            require_lexically_canonical_bounded_path(&canonical, "resolver executable")?;
+            require_outside_roots(&canonical, package_controlled_roots, "resolver executable")?;
+        }
         Ok(Self {
             executable: canonical,
         })
