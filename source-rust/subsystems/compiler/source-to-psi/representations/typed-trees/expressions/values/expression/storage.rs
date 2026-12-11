@@ -360,12 +360,22 @@ impl ExpressionTable {
         application: StaticMachineApplicationHandle,
         arguments: &[StaticMachineArgument],
     ) {
-        let arguments = self
-            .static_machine_arguments
-            .insert_many(arguments.iter().cloned());
-        self.static_machine_applications
-            .get_mut(application)
-            .arguments = arguments;
+        let previous = self.static_machine_applications.get(application).arguments;
+        if self.static_machine_arguments.span_or_empty(previous) == arguments {
+            return;
+        }
+        if previous.len() == arguments.len() {
+            self.static_machine_arguments
+                .span_mut_or_empty(previous)
+                .clone_from_slice(arguments);
+        } else {
+            let arguments = self
+                .static_machine_arguments
+                .insert_many(arguments.iter().cloned());
+            self.static_machine_applications
+                .get_mut(application)
+                .arguments = arguments;
+        }
     }
 
     pub fn static_machine_applications(
@@ -407,9 +417,11 @@ impl ExpressionTable {
         &mut self,
         application: StaticMachineApplicationHandle,
     ) -> HandleSpan<StaticMachineBinding> {
-        let mut bindings = self
-            .static_machine_application_bindings(application)
-            .to_vec();
+        let existing = self.static_machine_application_bindings(application);
+        if existing.is_empty() {
+            return HandleSpan::empty();
+        }
+        let mut bindings = existing.to_vec();
         for binding in &mut bindings {
             if let crate::source_state::static_applications::StaticMachineBindingValue::Machine(argument)
             | crate::source_state::static_applications::StaticMachineBindingValue::Proof(
@@ -497,15 +509,25 @@ impl ExpressionTable {
         application: StaticMachineApplicationHandle,
         selected: &[StaticMachineArgument],
     ) {
-        if self.static_machine_application_selected_machines(application) == selected {
+        let previous = self
+            .static_machine_applications
+            .get(application)
+            .selected_machine_arguments;
+        if self.static_machine_arguments.span_or_empty(previous) == selected {
             return;
         }
-        let selected = self
-            .static_machine_arguments
-            .insert_many(selected.iter().cloned());
-        self.static_machine_applications
-            .get_mut(application)
-            .selected_machine_arguments = selected;
+        if previous.len() == selected.len() {
+            self.static_machine_arguments
+                .span_mut_or_empty(previous)
+                .clone_from_slice(selected);
+        } else {
+            let selected = self
+                .static_machine_arguments
+                .insert_many(selected.iter().cloned());
+            self.static_machine_applications
+                .get_mut(application)
+                .selected_machine_arguments = selected;
+        }
     }
 
     pub fn static_machine_application_lifetimes(
@@ -524,13 +546,11 @@ impl ExpressionTable {
         declaration: SymbolHandle,
         bindings: &[StaticMachineLifetimeBinding],
     ) {
-        self.static_machine_applications
-            .get_mut(application)
-            .lifetime_binding_declaration = declaration;
-        let previous = self
-            .static_machine_applications
-            .get(application)
-            .lifetime_bindings;
+        let entry = self.static_machine_applications.get_mut(application);
+        if entry.lifetime_binding_declaration != declaration {
+            entry.lifetime_binding_declaration = declaration;
+        }
+        let previous = entry.lifetime_bindings;
         if self
             .static_machine_lifetime_bindings
             .span_or_empty(previous)

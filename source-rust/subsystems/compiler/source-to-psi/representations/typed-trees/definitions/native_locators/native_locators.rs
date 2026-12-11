@@ -115,7 +115,7 @@ pub fn application_widths(
     let import_parameters = exact_width_parameters(typed, import)?;
     validate_dll_import_shape(typed, import, import_parameters)?;
     validate_binding_shape(typed, binding, parameters, import.symbol)?;
-    binding_widths(typed, binding.symbol, reference).map_err(locator_error)
+    binding_widths_from_application(typed, binding.symbol, application).map_err(locator_error)
 }
 
 pub fn export_application_widths(
@@ -137,40 +137,18 @@ pub fn export_application_widths(
     )?;
     let parameters = exact_export_width_parameters(typed, export)?;
     validate_foreign_export_shape(typed, export, parameters)?;
-    binding_widths(typed, export.symbol, reference).map_err(locator_error)
+    binding_widths_from_application(typed, export.symbol, application).map_err(locator_error)
 }
 
 fn exact_export_width_parameters(
     typed: &TypedTrees,
     definition: &DataDefinition,
 ) -> Result<[SymbolHandle; 3], Vec<Diagnostic>> {
-    let parameters = typed.data_type_parameters(definition);
-    if parameters.len() != 3 {
-        return Err(locator_error(format!(
-            "compiler-owned `{}` must retain exactly three width parameters",
-            definition.name
-        )));
-    }
-    let names = ["SymbolLength", "VersionLength", "SectionLength"];
-    let mut symbols = [SymbolHandle::invalid(); 3];
-    for (index, (parameter, expected_name)) in parameters.iter().zip(names).enumerate() {
-        let TypeParameterKind::Const { type_reference } = parameter.kind else {
-            return Err(locator_error(format!(
-                "compiler-owned `{}` parameter `{expected_name}` must remain const u64",
-                definition.name
-            )));
-        };
-        if parameter.name.as_str() != expected_name
-            || typed.primitive_type_reference(type_reference) != Some(PrimitiveType::U64)
-        {
-            return Err(locator_error(format!(
-                "compiler-owned `{}` parameter `{expected_name}` drifted from const u64",
-                definition.name
-            )));
-        }
-        symbols[index] = parameter.symbol;
-    }
-    Ok(symbols)
+    exact_named_width_parameters(
+        typed,
+        definition,
+        ["SymbolLength", "VersionLength", "SectionLength"],
+    )
 }
 
 fn validate_foreign_export_shape(
@@ -245,12 +223,10 @@ fn validate_foreign_export_shape(
     Ok(())
 }
 
-fn exact_vocabulary(
-    typed: &TypedTrees,
-    symbol: SymbolHandle,
+fn vocabulary_name(
     vocabulary: language_core::core_vocabulary::ExternalBindingVocabulary,
-) -> Result<&DataDefinition, Vec<Diagnostic>> {
-    let name = match vocabulary {
+) -> &'static str {
+    match vocabulary {
         language_core::core_vocabulary::ExternalBindingVocabulary::FunctionFieldBinding => {
             "FunctionFieldBinding"
         }
@@ -259,25 +235,43 @@ fn exact_vocabulary(
         }
         language_core::core_vocabulary::ExternalBindingVocabulary::DllImport => "DllImport",
         language_core::core_vocabulary::ExternalBindingVocabulary::ForeignExport => "ForeignExport",
-    };
-    let definition = typed
-        .unique_data_definition_by_symbol(symbol)
-        .ok_or_else(|| {
-            locator_error(format!(
-                "native binding lost the exact `{name}` template declaration"
-            ))
-        })?;
+    }
+}
+
+pub(super) fn exact_vocabulary_definition<'a>(
+    typed: &TypedTrees,
+    symbol: SymbolHandle,
+    definition: &'a DataDefinition,
+    vocabulary: language_core::core_vocabulary::ExternalBindingVocabulary,
+) -> Result<&'a DataDefinition, Vec<Diagnostic>> {
     let admitted = typed.symbols.core_vocabulary(symbol)
         == Some(language_core::core_vocabulary::CoreVocabulary::ExternalBinding(vocabulary))
         && definition.generic_instance.is_none()
         && definition.is_public
         && definition.supply_mode == language_core::DataSupplyMode::CheckedShape;
     if !admitted {
+        let name = vocabulary_name(vocabulary);
         return Err(locator_error(format!(
             "native binding requires the exact compiler-owned `{name}` declaration"
         )));
     }
     Ok(definition)
+}
+
+fn exact_vocabulary(
+    typed: &TypedTrees,
+    symbol: SymbolHandle,
+    vocabulary: language_core::core_vocabulary::ExternalBindingVocabulary,
+) -> Result<&DataDefinition, Vec<Diagnostic>> {
+    let definition = typed
+        .unique_data_definition_by_symbol(symbol)
+        .ok_or_else(|| {
+            let name = vocabulary_name(vocabulary);
+            locator_error(format!(
+                "native binding lost the exact `{name}` template declaration"
+            ))
+        })?;
+    exact_vocabulary_definition(typed, symbol, definition, vocabulary)
 }
 
 fn binding_application(
@@ -294,9 +288,10 @@ fn binding_application(
     }
 }
 
-fn exact_width_parameters(
+fn exact_named_width_parameters(
     typed: &TypedTrees,
     definition: &DataDefinition,
+    names: [&str; 3],
 ) -> Result<[SymbolHandle; 3], Vec<Diagnostic>> {
     let parameters = typed.data_type_parameters(definition);
     if parameters.len() != 3 {
@@ -305,7 +300,6 @@ fn exact_width_parameters(
             definition.name
         )));
     }
-    let names = ["ObjectLength", "SymbolLength", "VersionLength"];
     let mut symbols = [SymbolHandle::invalid(); 3];
     for (index, (parameter, expected_name)) in parameters.iter().zip(names).enumerate() {
         let TypeParameterKind::Const { type_reference } = parameter.kind else {
@@ -325,6 +319,17 @@ fn exact_width_parameters(
         symbols[index] = parameter.symbol;
     }
     Ok(symbols)
+}
+
+fn exact_width_parameters(
+    typed: &TypedTrees,
+    definition: &DataDefinition,
+) -> Result<[SymbolHandle; 3], Vec<Diagnostic>> {
+    exact_named_width_parameters(
+        typed,
+        definition,
+        ["ObjectLength", "SymbolLength", "VersionLength"],
+    )
 }
 
 fn validate_dll_import_shape(
@@ -516,6 +521,14 @@ pub fn binding_widths(
             );
         }
     };
+    binding_widths_from_application(typed, binding_symbol, application)
+}
+
+fn binding_widths_from_application(
+    typed: &TypedTrees,
+    binding_symbol: SymbolHandle,
+    application: TypeReferenceHandle,
+) -> Result<[u64; 3], String> {
     let TypeReferenceNode::Generic {
         base_symbol,
         arguments,
