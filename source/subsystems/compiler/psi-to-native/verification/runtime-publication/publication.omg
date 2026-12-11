@@ -55,9 +55,7 @@ public data SelectIndicesResult [copy] {
 public machine digest32_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     loop_eq(a, b, 0u64)
 
     machine loop_eq(
@@ -66,7 +64,7 @@ public machine digest32_eq(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true ->
@@ -89,9 +87,7 @@ public machine is_power_of_two_u32(
 public machine validate_same_stack(
     component: RuntimeComponentView,
     call: ComponentCallProvision
-) -> bool
-    terminates?
-{
+) -> bool {
     digest32_eq(call.same_stack_plan, component.plan_commitment) && call.same_stack_bytes == component.stack_bytes && call.same_stack_alignment == (component.stack_alignment as u64)
         && call.same_stack_frames_hash == component.hosted_frames_hash
 }
@@ -102,9 +98,7 @@ public machine validate_spilled_reload(
     expected_semantic: [u8; 32],
     actual_manifest: [u8; 32],
     actual_semantic: [u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     digest32_eq(expected_manifest, actual_manifest) && digest32_eq(expected_semantic, actual_semantic)
 }
 
@@ -112,9 +106,7 @@ machine component_matches_call(
     receiver_psi: [u8; 32],
     call: ComponentCallProvision,
     comp: RuntimeComponentView
-) -> bool
-    terminates?
-{
+) -> bool {
     comp.receiving_boundary == call.boundary_id && comp.candidate_machine == call.candidate_machine && comp.entry_plan_hash == call.entry_plan_hash
         && digest32_eq(comp.receiver_psi, receiver_psi) && digest32_eq(comp.provider_psi, call.provider_psi) && digest32_eq(
         comp.locator_digest,
@@ -128,7 +120,6 @@ machine contains_index(
     target: u64
 ) -> bool
     requires count <= indices.length
-    terminates?
 {
     scan(indices, count, target, 0u64)
 
@@ -140,7 +131,7 @@ machine contains_index(
     ) -> bool
         requires len <= xs.length
         requires i <= len
-        terminates?
+        terminates by len - i
     {
         transition i < len {
             true ->
@@ -160,9 +151,7 @@ public machine select_component_indices(
     calls: @[ComponentCallProvision],
     components: @[RuntimeComponentView],
     out_indices: @mutable [u64]
-) -> SelectIndicesResult
-    terminates?
-{
+) -> SelectIndicesResult {
     match calls.length == 0u64 {
         true -> SelectIndicesResult { status: ROSTER_OK, count: 0u64 },
         _ ->
@@ -181,7 +170,7 @@ public machine select_component_indices(
         found_idx: u64
     ) -> SelectIndicesResult
         requires j <= comps.length
-        terminates?
+        terminates by comps.length - j
     {
         transition j < comps.length {
             true ->
@@ -212,7 +201,7 @@ public machine select_component_indices(
         requires i <= calls.length
         requires calls.length <= out.length
         requires written <= i
-        terminates?
+        terminates by calls.length - i
     {
         transition i < calls.length {
             true -> {
@@ -256,7 +245,6 @@ public machine validate_component_roster(
 ) -> u8
     requires components.length <= states.length
     requires stack_idx.length == stack_ret.length
-    terminates?
 {
     let root_sel: SelectIndicesResult = select_component_indices(root_psi, root_calls, components, children_scratch);
     match root_sel.status != ROSTER_OK {
@@ -300,7 +288,7 @@ public machine validate_component_roster(
     )
         requires len <= st.length
         requires i <= len
-        terminates?
+        terminates by len - i
     {
         transition i < len {
             true -> {
@@ -323,7 +311,7 @@ public machine validate_component_roster(
         requires s_idx.length == s_ret.length
         requires i <= count
         requires sp <= s_idx.length
-        terminates?
+        terminates by count - i
     {
         transition i < count {
             true ->
@@ -352,7 +340,7 @@ public machine validate_component_roster(
         requires comps.length <= st.length
         requires s_idx.length == s_ret.length
         requires sp <= s_idx.length
-        terminates?
+        terminates by fuel
     {
         transition sp > 0u64 && fuel > 0u64 {
             true -> {
@@ -421,7 +409,7 @@ public machine validate_component_roster(
     ) -> bool
         requires len <= st.length
         requires i <= len
-        terminates?
+        terminates by len - i
     {
         transition i < len {
             true ->

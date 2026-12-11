@@ -25,9 +25,7 @@ public data AdmittedOperation [copy] {
 public machine terminal_identity_eq(
     a: TerminalExecutionIdentity,
     b: TerminalExecutionIdentity
-) -> bool
-    terminates?
-{
+) -> bool {
     transition a.vocabulary_marker != b.vocabulary_marker {
         true -> false,
         _ -> cmp(a.program_fingerprint, b.program_fingerprint, 0u64)
@@ -39,7 +37,7 @@ public machine terminal_identity_eq(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true -> {
@@ -56,9 +54,7 @@ public machine terminal_identity_eq(
 public machine operations_for_artifact(
     admitted_terminal: TerminalExecutionIdentity,
     receiving_terminal: TerminalExecutionIdentity
-) -> u8
-    terminates?
-{
+) -> u8 {
     match terminal_identity_eq(admitted_terminal, receiving_terminal) {
         true -> ADMIT_OK,
         _ -> ADMIT_ERR_ANOTHER_ARTIFACT
@@ -71,7 +67,6 @@ public machine realizes_boundary(
     boundary_id: u64
 ) -> bool
     requires count <= ops.length
-    terminates?
 {
     scan(ops, count, boundary_id, 0u64)
 
@@ -83,7 +78,7 @@ public machine realizes_boundary(
     ) -> bool
         requires count <= ops.length
         requires i <= count
-        terminates?
+        terminates by count - i
     {
         transition i < count {
             true -> {
@@ -126,9 +121,7 @@ public machine record_admitted_operation(
     count: @mutable u64,
     boundary_id: u64,
     realization: |cat|::NearestIeeeFloatArithmeticRealization
-) -> u8
-    terminates?
-{
+) -> u8 {
     let n: u64 = $count;
     transition n > ops.length {
         true -> ADMIT_ERR_CAPACITY_EXCEEDED,
@@ -157,9 +150,7 @@ public machine merge_direct_numeric_operation(
     count: @mutable u64,
     boundary_id: u64,
     realization: |cat|::NearestIeeeFloatArithmeticRealization
-) -> u8
-    terminates?
-{
+) -> u8 {
     let n: u64 = $count;
     transition n > ops.length {
         true -> ADMIT_ERR_CAPACITY_EXCEEDED,
@@ -198,7 +189,7 @@ public machine merge_direct_numeric_operation(
     ) -> u64
         requires n <= ops.length
         requires i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {

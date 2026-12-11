@@ -42,9 +42,7 @@ public machine validate_retained_provider_owners(
     rows: @[SelectedRowOwnerView],
     external_providers: @[ExternalProviderRow],
     retained_requirements: @[u64]
-) -> u8
-    terminates?
-{
+) -> u8 {
     let perr: u8 = check_plan_lengths(plans, 0u64);
     transition perr != SEL_OK {
         true -> perr,
@@ -56,7 +54,7 @@ public machine validate_retained_provider_owners(
         i: u64
     ) -> u8
         requires i <= plans.length
-        terminates?
+        terminates by plans.length - i
     {
         transition i < plans.length {
             true -> {
@@ -75,7 +73,7 @@ public machine validate_retained_provider_owners(
         i: u64
     ) -> bool
         requires i <= retained.length
-        terminates?
+        terminates by retained.length - i
     {
         transition i < retained.length {
             true -> {
@@ -96,7 +94,7 @@ public machine validate_retained_provider_owners(
         found: bool
     ) -> u8
         requires i <= external_providers.length
-        terminates?
+        terminates by external_providers.length - i
     {
         // Returns 0 = ok & not found, 1 = ok & found, or SEL_ERR_WRONG_DECLARING_OWNER.
         transition i < external_providers.length {
@@ -130,7 +128,7 @@ public machine validate_retained_provider_owners(
         i: u64
     ) -> u8
         requires i <= rows.length
-        terminates?
+        terminates by rows.length - i
     {
         transition i < rows.length {
             true -> {

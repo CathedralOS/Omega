@@ -24,9 +24,7 @@ public data SiteLookupResult [copy] {
 public machine cmp_source_site_key(
     a: SourceSiteKey,
     b: SourceSiteKey
-) -> i8
-    terminates?
-{
+) -> i8 {
     match a.caller_machine < b.caller_machine {
         true -> -1i8,
         _ ->
@@ -65,10 +63,8 @@ public machine cmp_source_site_key(
 public machine lookup_unique_source_site(
     sorted_sites: @[SourceSiteKey],
     target: SourceSiteKey
-) -> SiteLookupResult
-    terminates?
-{
-    let start: u64 = lower_bound(sorted_sites, target, 0, sorted_sites.length);
+) -> SiteLookupResult {
+    let start: u64 = lower_bound(sorted_sites, target, 0u64, sorted_sites.length, sorted_sites.length);
     match start < sorted_sites.length {
         true ->
             match cmp_source_site_key(sorted_sites[start], target) == 0i8 {
@@ -92,18 +88,19 @@ public machine lookup_unique_source_site(
         ss: @[SourceSiteKey],
         key: SourceSiteKey,
         lo: u64,
-        hi: u64
+        hi: u64,
+        remaining: u64
     ) -> u64
         requires lo <= hi
         requires hi <= ss.length
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2;
+                let mid: u64 = lo + (hi - lo) / 2u64;
                 match cmp_source_site_key(ss[mid], key) < 0i8 {
-                    true -> lower_bound(ss, key, mid + 1, hi),
-                    _ -> lower_bound(ss, key, lo, mid)
+                    true -> lower_bound(ss, key, mid + 1u64, hi, remaining - 1u64),
+                    _ -> lower_bound(ss, key, lo, mid, remaining - 1u64)
                 }
             },
             _ -> lo

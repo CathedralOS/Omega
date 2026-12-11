@@ -7,8 +7,7 @@ use function_field.omg as ff;
 
 public trait NativeBindingsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -31,9 +30,7 @@ machine require_true(
 
 machine d32(
     b0: u8
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     [
         b0,
         0u8,
@@ -73,9 +70,7 @@ machine d32(
 machine digests_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     scan(a, b, 0)
 
     machine scan(
@@ -84,7 +79,7 @@ machine digests_eq(
         i: u64
     ) -> bool
         requires i <= 32
-        terminates?
+        terminates by 32 - i
     {
         transition i < 32 {
             true ->
@@ -100,7 +95,6 @@ machine digests_eq(
 public machine test_bindings_digest_and_admission()
     satisfies NativeBindingsTests::run
     crashes? Trap
-    terminates?
 {
     let rows: [|bd|::RetainedBindingDigestRow; 1] = [|bd|::RetainedBindingDigestRow { boundary_id: 7, receipt_digest: d32(1u8), schema_digest: d32(2u8) }];
     let sup_a: [|bd|::EntryTableSupplier; 1] = [|bd|::EntryTableSupplier { kind: |bd|::SUPPLIER_PHYSICAL_ENTRY, machine_id: 11, boundary_id: 7 }];
@@ -173,7 +167,6 @@ public machine test_bindings_digest_and_admission()
 public machine test_function_field_resolution()
     satisfies NativeBindingsTests::run
     crashes? Trap
-    terminates?
 {
     let fields: [|ff|::FunctionFieldCandidate; 3] = [
         |ff|::FunctionFieldCandidate {
@@ -226,7 +219,6 @@ public machine test_function_field_resolution()
 public machine test_native_calling_realization_and_opaque_roster()
     satisfies NativeBindingsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Calling application gates: dispatch_only_formal requires function_field binding;
     // retained calling apps must match commitment and promise; callback binders must be closed.
@@ -319,7 +311,6 @@ public machine test_native_calling_realization_and_opaque_roster()
 public machine test_function_field_dispatch_and_issuer_provenance()
     satisfies NativeBindingsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Interleaved scalar/structural parameter_order -> structural lane selection.
     let order: [u8; 4] = [

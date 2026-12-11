@@ -34,9 +34,7 @@ public machine resolve_function_field_candidate(
     pointer_bytes: u64,
     require_readable: bool,
     candidates: @[FunctionFieldCandidate]
-) -> FunctionFieldResult
-    terminates?
-{
+) -> FunctionFieldResult {
     match !owner_matches {
         true -> FunctionFieldResult { status: FF_OWNER_MISMATCH, byte_offset: 0u32 },
         _ -> scan(candidates, target_member_hash, pointer_bytes, require_readable, 0, 0, 0)
@@ -53,7 +51,7 @@ public machine resolve_function_field_candidate(
     ) -> FunctionFieldResult
         requires i <= cs.length
         requires matched_idx <= cs.length
-        terminates?
+        terminates by cs.length - i
     {
         transition i < cs.length {
             true ->
@@ -159,9 +157,7 @@ public machine select_table_formal(
     declaration_position: u64,
     parameter_order: @[u8],
     structural_params: @[StructuralParamSlot]
-) -> TableFormalSelection
-    terminates?
-{
+) -> TableFormalSelection {
     match !requirement_matches {
         true -> TableFormalSelection {
                 status: SEL_ERR_REQ_MISMATCH,
@@ -215,7 +211,7 @@ public machine select_table_formal(
         acc: u64
     ) -> u64
         requires limit <= order.length && i <= limit && acc <= i
-        terminates?
+        terminates by limit - i
     {
         transition i < limit {
             true -> {
@@ -260,9 +256,7 @@ public machine compute_function_field_dispatch(
 // view boundary without indirect calls, raw BorrowAt, or constructing fresh Extents.
 public machine verify_wrapper_closure_ops(
     ops: @[WrapperClosureOp]
-) -> bool
-    terminates?
-{
+) -> bool {
     scan(ops, 0u64, false)
 
     machine scan(
@@ -271,7 +265,7 @@ public machine verify_wrapper_closure_ops(
         invoked_view: bool
     ) -> bool
         requires i <= ops.length
-        terminates?
+        terminates by ops.length - i
     {
         transition i < ops.length {
             true -> {
@@ -314,9 +308,7 @@ public machine admits_sealed_table_domain(
     has_sealed_routes: bool,
     external_entry_supplies: bool,
     routes: @[SealedIssuerRoute]
-) -> bool
-    terminates?
-{
+) -> bool {
     match !carrier_matches || !has_sealed_routes {
         true -> false,
         _ ->
@@ -343,7 +335,7 @@ public machine admits_sealed_table_domain(
         i: u64
     ) -> bool
         requires i <= routes.length
-        terminates?
+        terminates by routes.length - i
     {
         transition i < routes.length {
             true ->

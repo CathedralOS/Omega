@@ -55,9 +55,7 @@ public data BindingContractCheck [copy] {
 }
 
 machine bindings_digest_domain(
-) -> [u8; 31]
-    terminates?
-{
+) -> [u8; 31] {
     // "omega.native-build-bindings.v1\0"
     [
         111u8,
@@ -98,9 +96,7 @@ machine bindings_digest_domain(
 public machine identity_digest(
     rows: @[RetainedBindingDigestRow],
     suppliers: @[EntryTableSupplier]
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     mutable enc: |de|::DomainDigestEncoder;
     let domain: [u8; 31] = bindings_digest_domain();
     |de|::dde_init(@mutable enc, @domain[..]);
@@ -116,7 +112,7 @@ public machine identity_digest(
         i: u64
     )
         requires i <= rs.length
-        terminates?
+        terminates by rs.length - i
     {
         transition i < rs.length {
             true -> {
@@ -137,7 +133,7 @@ public machine identity_digest(
         i: u64
     )
         requires i <= ss.length
-        terminates?
+        terminates by ss.length - i
     {
         transition i < ss.length {
             true -> {
@@ -163,9 +159,7 @@ public machine identity_digest(
 
 public machine check_unique_boundaries(
     boundary_ids: @[u64]
-) -> bool
-    terminates?
-{
+) -> bool {
     outer(boundary_ids, 0)
 
     machine outer(
@@ -173,7 +167,7 @@ public machine check_unique_boundaries(
         i: u64
     ) -> bool
         requires i <= ids.length
-        terminates?
+        terminates by ids.length - i
     {
         transition i < ids.length {
             true ->
@@ -191,7 +185,7 @@ public machine check_unique_boundaries(
         j: u64
     ) -> bool
         requires j <= ids.length
-        terminates?
+        terminates by ids.length - j
     {
         transition j < ids.length {
             true ->
@@ -206,9 +200,7 @@ public machine check_unique_boundaries(
 
 public machine validate_binding_contract(
     c: BindingContractCheck
-) -> u8
-    terminates?
-{
+) -> u8 {
     match !c.target_matches {
         true -> ADMIT_TARGET_MISMATCH,
         _ ->
@@ -256,9 +248,7 @@ public machine validate_binding_contract(
 public machine validate_erased_structural_result(
     erased_by_external: bool,
     proved_empty: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     erased_by_external || proved_empty
 }
 
@@ -342,9 +332,7 @@ public data OpaqueCustodyRow [copy] {
 public machine validate_native_calling_gates(
     c: CallingApplicationCheck,
     retained_apps: @[RetainedCallingAppEntry]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match !c.abi_matches || !c.target_matches || (c.has_dispatch_only_formal && !c.is_function_field_binding) {
         true -> CALL_ERR_ABI_TARGET_DISPATCH,
         _ ->
@@ -373,7 +361,7 @@ public machine validate_native_calling_gates(
         i: u64
     ) -> bool
         requires i <= apps.length
-        terminates?
+        terminates by apps.length - i
     {
         transition i < apps.length {
             true -> {
@@ -448,9 +436,7 @@ public machine validate_foreign_reference_shape(
 public machine validate_opaque_applications_roster(
     expected: @[OpaqueCustodyRow],
     actual: @[OpaqueCustodyRow]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match actual.length != expected.length {
         true -> OPAQUE_ERR_LEN_MISMATCH,
         _ ->
@@ -482,7 +468,7 @@ public machine validate_opaque_applications_roster(
         i: u64
     ) -> bool
         requires i <= xs.length
-        terminates?
+        terminates by xs.length - i
     {
         transition i < xs.length {
             true ->
@@ -500,7 +486,7 @@ public machine validate_opaque_applications_roster(
         i: u64
     ) -> bool
         requires i <= expected.length
-        terminates?
+        terminates by expected.length - i
     {
         transition i < expected.length {
             true ->
@@ -518,7 +504,7 @@ public machine validate_opaque_applications_roster(
         i: u64
     ) -> bool
         requires i <= actual.length
-        terminates?
+        terminates by actual.length - i
     {
         transition i < actual.length {
             true -> {

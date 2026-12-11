@@ -9,8 +9,7 @@ use verify_published_objects.omg as vpo;
 
 public trait PublishedObjectsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -33,9 +32,7 @@ machine require_true(
 
 machine key32(
     b0: u8
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     [
         b0,
         0u8,
@@ -75,7 +72,6 @@ machine key32(
 public machine test_replay_archive_and_opt_policy()
     satisfies PublishedObjectsTests::run
     crashes? Trap
-    terminates?
 {
     let k1: [u8; 32] = key32(1u8);
     let k2: [u8; 32] = key32(2u8);
@@ -121,7 +117,6 @@ public machine test_replay_archive_and_opt_policy()
 public machine test_allocation_and_source_sites()
     satisfies PublishedObjectsTests::run
     crashes? Trap
-    terminates?
 {
     let good_roots: |al|::AllocationRootsCheck = |al|::AllocationRootsCheck {
         selected_matches: true,
@@ -176,7 +171,6 @@ public machine test_allocation_and_source_sites()
 public machine test_backing_geometry_and_cleanup_sites()
     satisfies PublishedObjectsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Source operation positions reject missing and duplicate identities.
     let ops_ok: [|bg|::SourceOpRow; 3] = [
@@ -303,7 +297,6 @@ public machine test_backing_geometry_and_cleanup_sites()
 public machine test_verify_published_objects_abis_and_gates()
     satisfies PublishedObjectsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Retained target join & object check.
     require_true(|vpo|::check_object_originals(false, 1u64, 1u64, true) == |vpo|::AUDIT_ERR_REPLAY_UNAVAILABLE);
