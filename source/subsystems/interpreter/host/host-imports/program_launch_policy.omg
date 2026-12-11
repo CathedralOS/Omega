@@ -1,0 +1,285 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/program_launch.rs
+//
+// Native executable image header verification (ELF, Mach-O, PE), logical & relative
+// resource path validation, timeout clamping, process CPU budget scaling, and
+// staging file/byte/depth & argument limits.
+
+public const DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS: u64 = 60000u64;
+public const MAX_RUNTIME_PROGRAM_TIMEOUT_MS: u64 = 300000u64;
+
+public const MAX_STAGED_BYTES: u64 = 67108864u64;
+public const MAX_STAGED_FILES: u64 = 2048u64;
+public const MAX_STAGED_DEPTH: u64 = 32u64;
+public const MAX_ARGUMENTS: u64 = 4096u64;
+public const MAX_ARGUMENT_BYTES: u64 = 4194304u64;
+
+public const IMAGE_FORMAT_ELF: u8 = 0u8;
+public const IMAGE_FORMAT_MACHO: u8 = 1u8;
+public const IMAGE_FORMAT_PE_X64: u8 = 2u8;
+public const IMAGE_FORMAT_PE_ARM64: u8 = 3u8;
+
+public const PE_CHARACTERISTIC_EXECUTABLE: u16 = 2u16;
+public const PE_CHARACTERISTIC_DLL: u16 = 8192u16;
+
+public const STAGE_BUDGET_OK: u8 = 0u8;
+public const STAGE_BUDGET_DEPTH_EXCEEDED: u8 = 1u8;
+public const STAGE_BUDGET_FILE_COUNT_EXCEEDED: u8 = 2u8;
+public const STAGE_BUDGET_BYTES_EXCEEDED: u8 = 3u8;
+
+public data StagingBudget [copy] {
+    bytes_remaining: u64;
+    files_remaining: u64;
+}
+
+public data TimeoutValidationResult [copy] {
+    is_valid: bool;
+    timeout_milliseconds: u64;
+}
+
+machine u16_from_le_bytes(
+    b0: u8,
+    b1: u8
+) -> u16
+    terminates?
+{
+    (b0 as u16) | ((b1 as u16) << 8u16)
+}
+
+machine u32_from_le_bytes(
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8
+) -> u32
+    terminates?
+{
+    (b0 as u32) | ((b1 as u32) << 8u32) | ((b2 as u32) << 16u32) | ((b3 as u32) << 24u32)
+}
+
+machine verify_pe_coff_header(
+    pe_header: @[u8],
+    expected_machine: u16
+) -> bool
+    terminates?
+{
+    match pe_header.length < 24u64 {
+        true -> false,
+        false -> {
+            let has_pe: bool = (pe_header[0u64] == 80u8) && (pe_header[1u64] == 69u8) && (pe_header[2u64] == 0u8) && (pe_header[3u64] == 0u8);
+            let machine_code: u16 = u16_from_le_bytes(pe_header[4u64], pe_header[5u64]);
+            let characteristics: u16 = u16_from_le_bytes(pe_header[22u64], pe_header[23u64]);
+            let is_exe: bool = (characteristics & PE_CHARACTERISTIC_EXECUTABLE) != 0u16;
+            let is_dll: bool = (characteristics & PE_CHARACTERISTIC_DLL) != 0u16;
+            has_pe && (machine_code == expected_machine) && is_exe && !is_dll
+        }
+    }
+}
+
+public machine verify_executable_image_header(
+    image_format: u8,
+    header: @[u8]
+) -> bool
+    terminates?
+{
+    match image_format == IMAGE_FORMAT_ELF {
+        true ->
+            match header.length < 4u64 {
+                true -> false,
+                false -> (header[0u64] == 127u8) && (header[1u64] == 69u8) && (header[2u64] == 76u8) && (header[3u64] == 70u8)
+            },
+        false ->
+            match image_format == IMAGE_FORMAT_MACHO {
+                true ->
+                    match header.length < 4u64 {
+                        true -> false,
+                        false -> {
+                            let magic: u32 = u32_from_le_bytes(header[0u64], header[1u64], header[2u64], header[3u64]);
+                            (magic == 4277009102u32) || (magic == 4277009103u32) || (magic == 3472551422u32) || (magic == 3489328638u32) || (magic == 3405691582u32)
+                                || (magic == 3199925962u32)
+                        }
+                    },
+                false ->
+                    match image_format == IMAGE_FORMAT_PE_X64 || image_format == IMAGE_FORMAT_PE_ARM64 {
+                        false -> false,
+                        true ->
+                            match header.length < 64u64 {
+                                true -> false,
+                                false -> {
+                                    let has_mz: bool = (header[0u64] == 77u8) && (header[1u64] == 90u8);
+                                    match has_mz {
+                                        false -> false,
+                                        true -> {
+                                            let pe_offset: u64 = u32_from_le_bytes(header[60u64], header[61u64], header[62u64], header[63u64]) as u64;
+                                            let max_pe_offset: u64 = header.length - 24u64;
+                                            match pe_offset > max_pe_offset {
+                                                true -> false,
+                                                false -> {
+                                                    let expected_machine: u16 = match image_format == IMAGE_FORMAT_PE_X64 {
+                                                        true -> 34404u16,
+                                                        false -> 43620u16
+                                                    };
+                                                    verify_pe_coff_header(@header[pe_offset..pe_offset + 24u64], expected_machine)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine validate_segments_loop(
+    path: @[u8],
+    byte_index: u64,
+    byte_count: u64,
+    segment_length: u64,
+    all_dots_in_segment: bool,
+    reject_colon: bool
+) -> bool
+    requires byte_count <= path.length
+    requires byte_index <= byte_count
+    terminates?
+{
+    match byte_index == byte_count {
+        true -> (segment_length > 0u64) && !(all_dots_in_segment && segment_length <= 2u64),
+        false -> {
+            let byte_value: u8 = path[byte_index];
+            match byte_value == 0u8 || byte_value == 92u8 || (reject_colon && byte_value == 58u8) {
+                true -> false,
+                false ->
+                    match byte_value == 47u8 {
+                        true ->
+                            match (segment_length == 0u64) || (all_dots_in_segment && segment_length <= 2u64) {
+                                true -> false,
+                                false -> validate_segments_loop(path, byte_index + 1u64, byte_count, 0u64, true, reject_colon)
+                            },
+                        false -> {
+                            let is_dot: bool = byte_value == 46u8;
+                            let next_length: u64 = match segment_length < 18446744073709551615u64 {
+                                true -> segment_length + 1u64,
+                                false -> segment_length
+                            };
+                            validate_segments_loop(path, byte_index + 1u64, byte_count, next_length, all_dots_in_segment && is_dot, reject_colon)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_logical_program_path(
+    path: @[u8],
+    reject_colon: bool
+) -> bool
+    terminates?
+{
+    match path.length < 2u64 {
+        true -> false,
+        false ->
+            match path[0u64] == 47u8 {
+                false -> false,
+                true -> validate_segments_loop(path, 1u64, path.length, 0u64, true, reject_colon)
+            }
+    }
+}
+
+public machine validate_relative_resource_path(
+    path: @[u8],
+    reject_colon: bool
+) -> bool
+    terminates?
+{
+    match path.length == 0u64 {
+        true -> false,
+        false ->
+            match path[0u64] == 47u8 {
+                true -> false,
+                false -> validate_segments_loop(path, 0u64, path.length, 0u64, true, reject_colon)
+            }
+    }
+}
+
+public machine validate_grant_timeout_ms(
+    has_timeout: bool,
+    requested_timeout_ms: u64
+) -> TimeoutValidationResult
+    terminates?
+{
+    let candidate_ms: u64 = match has_timeout {
+        true -> requested_timeout_ms,
+        false -> DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS
+    };
+    match candidate_ms >= 1u64 && candidate_ms <= MAX_RUNTIME_PROGRAM_TIMEOUT_MS {
+        true -> TimeoutValidationResult { is_valid: true, timeout_milliseconds: candidate_ms },
+        false -> TimeoutValidationResult { is_valid: false, timeout_milliseconds: 0u64 }
+    }
+}
+
+public machine effective_launch_timeout_ms(
+    grant_timeout_ms: u64,
+    call_timeout_ms: u64
+) -> u64
+    terminates?
+{
+    match call_timeout_ms == 0u64 || call_timeout_ms > grant_timeout_ms {
+        true -> grant_timeout_ms,
+        false -> call_timeout_ms
+    }
+}
+
+public machine compute_process_cpu_seconds(
+    timeout_seconds: u64
+) -> u64
+    terminates?
+{
+    let clamped: u64 = match timeout_seconds < 1u64 {
+        true -> 1u64,
+        false ->
+            match timeout_seconds > 300u64 {
+                true -> 300u64,
+                false -> timeout_seconds
+            }
+    };
+    let scaled: u64 = clamped * 16u64;
+    match scaled < 60u64 {
+        true -> 60u64,
+        false -> scaled
+    }
+}
+
+public machine charge_staging_file(
+    budget: @mutable StagingBudget,
+    directory_depth: u64,
+    file_byte_length: u64
+) -> u8
+    terminates?
+{
+    match directory_depth > MAX_STAGED_DEPTH {
+        true -> STAGE_BUDGET_DEPTH_EXCEEDED,
+        false ->
+            match budget.files_remaining == 0u64 {
+                true -> STAGE_BUDGET_FILE_COUNT_EXCEEDED,
+                false ->
+                    match file_byte_length > budget.bytes_remaining {
+                        true -> STAGE_BUDGET_BYTES_EXCEEDED,
+                        false -> {
+                            budget.files_remaining = budget.files_remaining - 1u64;
+                            budget.bytes_remaining = budget.bytes_remaining - file_byte_length;
+                            STAGE_BUDGET_OK
+                        }
+                    }
+            }
+    }
+}
+
+public machine check_argument_limits(
+    argument_count: u64,
+    total_argument_bytes: u64
+) -> bool
+    terminates?
+{
+    (argument_count <= MAX_ARGUMENTS) && (total_argument_bytes <= MAX_ARGUMENT_BYTES)
+}

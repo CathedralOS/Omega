@@ -179,8 +179,8 @@ impl RuntimeProgramGrant {
                 format!("program `{logical_path}` has an invalid logical resource path: {why}")
             })?;
         }
-        read_paths.sort();
-        write_paths.sort();
+        read_paths.sort_unstable();
+        write_paths.sort_unstable();
         if read_paths.windows(2).any(|p| p[0] == p[1])
             || write_paths.windows(2).any(|p| p[0] == p[1])
         {
@@ -475,18 +475,17 @@ fn validate_timeout(logical_path: &str, timeout: Option<Duration>) -> Result<u64
         })
 }
 
-fn safe_scratch_path(work_dir: &Path, raw: &[u8]) -> Result<PathBuf, String> {
-    let text = validate_resource_path(raw).map_err(str::to_owned)?;
+fn join_validated_scratch_path(work_dir: &Path, validated_relative: &str) -> PathBuf {
     let mut joined = work_dir.to_path_buf();
-    for segment in text.split('/') {
+    for segment in validated_relative.split('/') {
         joined.push(segment);
     }
-    Ok(joined)
+    joined
 }
 
-fn logical_guest_path(raw: &[u8]) -> Result<String, String> {
+fn safe_scratch_path(work_dir: &Path, raw: &[u8]) -> Result<PathBuf, String> {
     let text = validate_resource_path(raw).map_err(str::to_owned)?;
-    Ok(format!("/{text}"))
+    Ok(join_validated_scratch_path(work_dir, text))
 }
 
 struct ReadonlyCleanup(Vec<PathBuf>);
@@ -652,7 +651,7 @@ fn stage_read_path(
     readonly_paths: &mut Vec<PathBuf>,
 ) -> Result<(), String> {
     let rel_text = validate_resource_path(raw_path).map_err(str::to_owned)?;
-    let guest_path = logical_guest_path(raw_path)?;
+    let guest_path = format!("/{rel_text}");
     let (mapping, relative) = mappings.resolve_entry(guest_path.as_bytes()).map_err(|e| {
         format!("cannot resolve readable program resource `{rel_text}` in Product directories: {e}")
     })?;
@@ -674,7 +673,7 @@ fn stage_read_path(
         let mut file = mapping
             .open_read(relative)
             .map_err(|e| format!("cannot open readable program resource `{rel_text}`: {e}"))?;
-        let target = safe_scratch_path(work_dir, raw_path)?;
+        let target = join_validated_scratch_path(work_dir, rel_text);
         stage_read_file(
             &mut file,
             rel_text,
@@ -686,21 +685,21 @@ fn stage_read_path(
     }
 }
 
-fn verify_writable_grant(mappings: &DirectoryMappings, raw_path: &[u8]) -> Result<(), String> {
-    let guest_path = logical_guest_path(raw_path)?;
+fn verify_writable_grant<'a>(
+    mappings: &DirectoryMappings,
+    raw_path: &'a [u8],
+) -> Result<&'a str, String> {
+    let rel_text = validate_resource_path(raw_path).map_err(str::to_owned)?;
+    let guest_path = format!("/{rel_text}");
     let (mapping, _) = mappings.resolve_file(guest_path.as_bytes()).map_err(|e| {
-        format!(
-            "cannot resolve writable program resource `{}` in Product directories: {e}",
-            String::from_utf8_lossy(raw_path)
-        )
+        format!("cannot resolve writable program resource `{rel_text}` in Product directories: {e}")
     })?;
     if mapping.access() != DirectoryAccess::ReadWrite {
         return Err(format!(
-            "writable program resource `{}` targets a read-only Product directory",
-            String::from_utf8_lossy(raw_path)
+            "writable program resource `{rel_text}` targets a read-only Product directory"
         ));
     }
-    Ok(())
+    Ok(rel_text)
 }
 
 fn write_back_outputs(
@@ -711,21 +710,20 @@ fn write_back_outputs(
     use std::io::Write;
     let mut budget = MAX_STAGED_BYTES;
     for raw_path in write_paths {
-        let scratch = safe_scratch_path(work_dir, raw_path)?;
+        let rel_text = validate_resource_path(raw_path).map_err(str::to_owned)?;
+        let scratch = join_validated_scratch_path(work_dir, rel_text);
         let metadata = match fs::symlink_metadata(&scratch) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             Err(error) => {
                 return Err(format!(
-                    "cannot inspect program output `{}`: {error}",
-                    String::from_utf8_lossy(raw_path)
+                    "cannot inspect program output `{rel_text}`: {error}"
                 ));
             }
             Ok(metadata) => metadata,
         };
         if metadata.file_type().is_symlink() || !metadata.is_file() {
             return Err(format!(
-                "program output `{}` must be a regular file inside scratch",
-                String::from_utf8_lossy(raw_path)
+                "program output `{rel_text}` must be a regular file inside scratch"
             ));
         }
         let len = usize::try_from(metadata.len())
@@ -733,37 +731,23 @@ fn write_back_outputs(
         budget = budget
             .checked_sub(len)
             .ok_or_else(|| "program outputs exceed their staging budget".to_owned())?;
-        let bytes = fs::read(&scratch).map_err(|e| {
-            format!(
-                "cannot read staged program output `{}`: {e}",
-                String::from_utf8_lossy(raw_path)
-            )
-        })?;
-        let guest_path = logical_guest_path(raw_path)?;
-        let (mapping, relative) = mappings.resolve_file(guest_path.as_bytes()).map_err(|e| {
-            format!(
-                "cannot resolve writable program resource `{}`: {e}",
-                String::from_utf8_lossy(raw_path)
-            )
-        })?;
+        let bytes = fs::read(&scratch)
+            .map_err(|e| format!("cannot read staged program output `{rel_text}`: {e}"))?;
+        let guest_path = format!("/{rel_text}");
+        let (mapping, relative) = mappings
+            .resolve_file(guest_path.as_bytes())
+            .map_err(|e| format!("cannot resolve writable program resource `{rel_text}`: {e}"))?;
         if mapping.access() != DirectoryAccess::ReadWrite {
             return Err(format!(
-                "writable program resource `{}` targets a read-only Product directory",
-                String::from_utf8_lossy(raw_path)
+                "writable program resource `{rel_text}` targets a read-only Product directory"
             ));
         }
-        let mut destination = mapping.open_write(relative).map_err(|e| {
-            format!(
-                "cannot write program output `{}`: {e}",
-                String::from_utf8_lossy(raw_path)
-            )
-        })?;
-        destination.write_all(&bytes).map_err(|e| {
-            format!(
-                "cannot commit program output `{}`: {e}",
-                String::from_utf8_lossy(raw_path)
-            )
-        })?;
+        let mut destination = mapping
+            .open_write(relative)
+            .map_err(|e| format!("cannot write program output `{rel_text}`: {e}"))?;
+        destination
+            .write_all(&bytes)
+            .map_err(|e| format!("cannot commit program output `{rel_text}`: {e}"))?;
     }
     Ok(())
 }
@@ -798,7 +782,7 @@ fn resolve_mapped_executable_grant(
 
 fn execute_grant(
     grant: &RuntimeProgramGrant,
-    arguments: &[Vec<u8>],
+    arguments: &[&[u8]],
     call_timeout_ms: u64,
     stdout_cap: usize,
     stderr_cap: usize,
@@ -851,8 +835,8 @@ fn execute_grant(
             )?;
         }
         for write_path in &grant.write_paths {
-            verify_writable_grant(mappings, write_path)?;
-            let target = safe_scratch_path(&work_dir, write_path)?;
+            let rel_text = verify_writable_grant(mappings, write_path)?;
+            let target = join_validated_scratch_path(&work_dir, rel_text);
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent)
                     .map_err(|e| format!("cannot prepare scratch directory for output: {e}"))?;
@@ -976,7 +960,7 @@ fn start_failed() -> LaunchObservation {
 fn read_borrowed_byte_views(
     storage: &[TerminalBoundaryStorageBuffer],
     expected_argument_index: usize,
-) -> Result<Option<Vec<Vec<u8>>>, TerminalEffectRejection> {
+) -> Result<Option<Vec<&[u8]>>, TerminalEffectRejection> {
     let [TerminalBoundaryStorageBuffer::Structural(argument)] = storage else {
         return Err(TerminalEffectRejection::new(
             "launcher argument requires one shared byte-view array",
@@ -1024,7 +1008,7 @@ fn read_borrowed_byte_views(
             return Ok(None);
         };
         bytes_left = remaining;
-        items.push(bytes.to_vec());
+        items.push(bytes.as_ref());
     }
     Ok(Some(items))
 }
