@@ -205,8 +205,10 @@ fn bind_access_plan(
     for (_, callers) in normalized.readers.iter().chain(&normalized.writers) {
         requested.extend(callers.iter().cloned());
     }
-    requested.sort_unstable();
-    requested.dedup();
+    if requested.len() > 1 {
+        requested.sort_unstable();
+        requested.dedup();
+    }
     let bindings = crate::source_state::reflection::construction::callable_description_sources(
         typed, &requested,
     )
@@ -217,7 +219,9 @@ fn bind_access_plan(
             .map_err(foreign)?;
         callers.push((description.clone(), route));
     }
-    callers.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    if callers.len() > 1 {
+        callers.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    }
     normalized.clone().try_bind(
         |node| {
             regions
@@ -283,6 +287,12 @@ fn establishment_routes(
         }
         crate::source_state::domain::DomainIssuance::Only(routes) => routes,
     };
+    if routes.is_empty() {
+        return Ok(Some(EstablishmentRoutes {
+            routes: Vec::new(),
+            issuers: Vec::new(),
+        }));
+    }
     let mut retained = Vec::with_capacity(routes.len());
     let mut issuers = Vec::new();
     for route in routes {
@@ -394,19 +404,29 @@ fn establishment_routes(
             }
         }
     }
+    if retained.len() <= 1 {
+        return Ok(Some(EstablishmentRoutes {
+            routes: retained,
+            issuers,
+        }));
+    }
     let mut ordered: Vec<_> = retained.into_iter().enumerate().collect();
     ordered.sort_unstable_by(|(_, left), (_, right)| left.cmp(right));
     if ordered.windows(2).any(|pair| pair[0].1 == pair[1].1) {
         return Err(foreign("domain repeats an establishment route"));
     }
+    let mut remap = vec![u32::MAX; ordered.len()];
+    for (new_position, &(original, _)) in ordered.iter().enumerate() {
+        remap[original] =
+            u32::try_from(new_position).map_err(|_| foreign("domain issuer ordinal overflow"))?;
+    }
     for (_, ordinal) in &mut issuers {
-        *ordinal = u32::try_from(
-            ordered
-                .iter()
-                .position(|(original, _)| *original == *ordinal as usize)
-                .ok_or_else(|| foreign("domain issuer order lost its route"))?,
-        )
-        .map_err(|_| foreign("domain issuer ordinal overflow"))?;
+        let mapped = remap
+            .get(*ordinal as usize)
+            .copied()
+            .filter(|&slot| slot != u32::MAX)
+            .ok_or_else(|| foreign("domain issuer order lost its route"))?;
+        *ordinal = mapped;
     }
     Ok(Some(EstablishmentRoutes {
         routes: ordered.into_iter().map(|(_, route)| route).collect(),
@@ -415,6 +435,59 @@ fn establishment_routes(
 }
 
 impl Qualifications {
+    fn scalar_domain_row(&self, id: ScalarDomainId) -> Option<&ScalarDomainDeclaration> {
+        if let Some(index) = id
+            .get()
+            .checked_sub(1)
+            .and_then(|v| usize::try_from(v).ok())
+            && let Some(row) = self.catalog.domains.get(index)
+            && row.id == id
+        {
+            return Some(row);
+        }
+        self.catalog
+            .domains
+            .binary_search_by_key(&id, |row| row.id)
+            .ok()
+            .map(|index| &self.catalog.domains[index])
+    }
+
+    fn structural_domain_row(
+        &self,
+        id: StructuralDomainId,
+    ) -> Option<&StructuralDomainDeclaration> {
+        if let Some(index) = id
+            .get()
+            .checked_sub(1)
+            .and_then(|v| usize::try_from(v).ok())
+            && let Some(row) = self.structural.get(index)
+            && row.id == id
+        {
+            return Some(row);
+        }
+        self.structural
+            .binary_search_by_key(&id, |row| row.id)
+            .ok()
+            .map(|index| &self.structural[index])
+    }
+
+    fn scalar_set_row(&self, set: ScalarQualificationSetId) -> Option<&ScalarQualificationSet> {
+        if let Some(index) = set
+            .get()
+            .checked_sub(1)
+            .and_then(|v| usize::try_from(v).ok())
+            && let Some(row) = self.catalog.sets.get(index)
+            && row.id == set
+        {
+            return Some(row);
+        }
+        self.catalog
+            .sets
+            .binary_search_by_key(&set, |row| row.id)
+            .ok()
+            .map(|index| &self.catalog.sets[index])
+    }
+
     pub(crate) fn scalar_domain_id(&self, instance: DomainInstance) -> Option<ScalarDomainId> {
         self.domains
             .iter()
@@ -445,17 +518,13 @@ impl Qualifications {
                 .iter()
                 .filter(|(source, _)| *source == instance)
                 .find_map(|(_, id)| {
-                    self.catalog
-                        .domains
-                        .iter()
-                        .find(|row| row.id == *id && row.carrier == carrier)
+                    self.scalar_domain_row(*id)
+                        .filter(|row| row.carrier == carrier)
                 })
                 .map(|row| row.semantic_domain),
             ValueType::Record(carrier, ..) => {
                 let id = self.structural_domain_id(instance, carrier)?;
-                self.structural
-                    .iter()
-                    .find(|row| row.id == id)
+                self.structural_domain_row(id)
                     .map(|row| row.semantic_domain)
             }
             ValueType::Rigid(_) => None,
@@ -796,14 +865,9 @@ impl Qualifications {
                         "primitive scalar storage lost its scalar domain declaration",
                     ));
                 };
-                let scalar_row = result
-                    .catalog
-                    .domains
-                    .iter()
-                    .find(|row| row.id == scalar_id)
-                    .ok_or_else(|| {
-                        foreign("primitive scalar storage lost its scalar domain row")
-                    })?;
+                let scalar_row = result.scalar_domain_row(scalar_id).ok_or_else(|| {
+                    foreign("primitive scalar storage lost its scalar domain row")
+                })?;
                 let closure = scalar_row
                     .required_domain_closure(&result.catalog.domains)
                     .ok_or_else(|| {
@@ -817,10 +881,7 @@ impl Qualifications {
             }
             for scalar_id in needed {
                 let scalar_row = result
-                    .catalog
-                    .domains
-                    .iter()
-                    .find(|row| row.id == scalar_id)
+                    .scalar_domain_row(scalar_id)
                     .cloned()
                     .ok_or_else(|| {
                         foreign("primitive scalar storage lost its scalar domain row")
@@ -938,102 +999,96 @@ impl Qualifications {
         use terminal_psi::{
             ScalarReturnOrigin, ScalarReturnQualification, ScalarReturnSite, Terminator,
         };
-        let mut returns = Vec::new();
-        let mut values: Vec<_> =
-            terminal_semantics::scalar_qualifications::values(machine).collect();
-        values.sort_unstable_by_key(|value| value.id);
-        let value = |id| {
-            values
-                .binary_search_by_key(&id, |value| value.id)
-                .ok()
-                .map(|index| values[index])
-        };
         let coercions = self
             .catalog
             .coercions
             .get(coercions_start..)
             .ok_or_else(|| identity(machine.id, "qualification slice is outside its producer"))?;
-        for coercion in coercions {
-            if coercion.machine != machine.id {
-                return Err(identity_at(
-                    machine.id,
-                    Construct::Edge(coercion.edge),
-                    "qualification slice contains another machine",
-                ));
+        let mut returns = Vec::new();
+        if !coercions.is_empty() {
+            let mut values: Vec<_> =
+                terminal_semantics::scalar_qualifications::values(machine).collect();
+            if values.len() > 1 {
+                values.sort_unstable_by_key(|value| value.id);
             }
-            let source = value(coercion.source).ok_or_else(|| {
-                identity_at(
-                    machine.id,
-                    Construct::Edge(coercion.edge),
-                    "qualification source",
-                )
-            })?;
-            let destination = value(coercion.destination).ok_or_else(|| {
-                identity_at(
-                    machine.id,
-                    Construct::Edge(coercion.edge),
-                    "qualification destination",
-                )
-            })?;
-            let before = self.members(machine.id, source.qualifications)?;
-            for id in self
-                .members(machine.id, destination.qualifications)?
-                .iter()
-                .filter(|id| !before.contains(id))
-            {
-                let domain = self
-                    .catalog
-                    .domains
+            let value = |id| {
+                values
+                    .binary_search_by_key(&id, |value| value.id)
+                    .ok()
+                    .map(|index| values[index])
+            };
+            for coercion in coercions {
+                if coercion.machine != machine.id {
+                    return Err(identity_at(
+                        machine.id,
+                        Construct::Edge(coercion.edge),
+                        "qualification slice contains another machine",
+                    ));
+                }
+                let source = value(coercion.source).ok_or_else(|| {
+                    identity_at(
+                        machine.id,
+                        Construct::Edge(coercion.edge),
+                        "qualification source",
+                    )
+                })?;
+                let destination = value(coercion.destination).ok_or_else(|| {
+                    identity_at(
+                        machine.id,
+                        Construct::Edge(coercion.edge),
+                        "qualification destination",
+                    )
+                })?;
+                let before = self.members(machine.id, source.qualifications)?;
+                for id in self
+                    .members(machine.id, destination.qualifications)?
                     .iter()
-                    .find(|domain| domain.id == *id)
-                    .ok_or_else(|| {
+                    .filter(|id| !before.contains(id))
+                {
+                    let domain = self.scalar_domain_row(*id).ok_or_else(|| {
                         identity_at(
                             machine.id,
                             Construct::Edge(coercion.edge),
                             "qualification domain",
                         )
                     })?;
-                let origin = if domain.establishment_routes.is_some() {
-                    match self
-                        .issuers
-                        .iter()
-                        .find(|(issuer, declared, _)| *issuer == machine.id && *declared == *id)
-                        .map(|(_, _, route)| *route)
-                    {
-                        Some(route) => ScalarReturnOrigin::Established { route },
-                        None => ScalarReturnOrigin::Forwarded,
-                    }
-                } else if domain.predicate.is_some() {
-                    ScalarReturnOrigin::Proved
-                } else {
-                    ScalarReturnOrigin::Vacuous
-                };
-                returns.push(ScalarReturnQualification {
-                    site: ScalarReturnSite::Completion {
-                        argument_ordinal: coercion.argument_ordinal,
-                    },
-                    machine: machine.id,
-                    edge: coercion.edge,
-                    source: source.id,
-                    result: destination.id,
-                    domain: *id,
-                    origins: vec![origin],
-                });
+                    let origin = if domain.establishment_routes.is_some() {
+                        match self
+                            .issuers
+                            .iter()
+                            .find(|(issuer, declared, _)| *issuer == machine.id && *declared == *id)
+                            .map(|(_, _, route)| *route)
+                        {
+                            Some(route) => ScalarReturnOrigin::Established { route },
+                            None => ScalarReturnOrigin::Forwarded,
+                        }
+                    } else if domain.predicate.is_some() {
+                        ScalarReturnOrigin::Proved
+                    } else {
+                        ScalarReturnOrigin::Vacuous
+                    };
+                    returns.push(ScalarReturnQualification {
+                        site: ScalarReturnSite::Completion {
+                            argument_ordinal: coercion.argument_ordinal,
+                        },
+                        machine: machine.id,
+                        edge: coercion.edge,
+                        source: source.id,
+                        result: destination.id,
+                        domain: *id,
+                        origins: vec![origin],
+                    });
+                }
             }
         }
-        if let Some(result) = machine.result.scalar_ref() {
-            for domain in
-                self.catalog
-                    .sets
-                    .iter()
-                    .filter(|set| set.id == result.qualifications)
-                    .flat_map(|set| &set.domains)
-                    .filter(|id| {
-                        self.catalog.domains.iter().any(|domain| {
-                            domain.id == **id && domain.establishment_routes.is_some()
-                        })
-                    })
-            {
+        if let Some(result) = machine.result.scalar_ref()
+            && !result.qualifications.is_empty()
+            && let Some(set) = self.scalar_set_row(result.qualifications)
+        {
+            for &domain in set.domains.iter().filter(|id| {
+                self.scalar_domain_row(**id)
+                    .is_some_and(|domain| domain.establishment_routes.is_some())
+            }) {
                 for block in &machine.blocks {
                     if let Terminator::Return { edge, value, .. } = block.terminator {
                         returns.push(ScalarReturnQualification {
@@ -1042,14 +1097,16 @@ impl Qualifications {
                             edge,
                             source: value,
                             result: result.id,
-                            domain: *domain,
+                            domain,
                             origins: vec![ScalarReturnOrigin::Forwarded],
                         });
                     }
                 }
             }
         }
-        returns.sort_unstable_by_key(|row| (row.machine, row.edge, row.domain));
+        if returns.len() > 1 {
+            returns.sort_unstable_by_key(|row| (row.machine, row.edge, row.domain));
+        }
         self.catalog.returns.extend(returns);
         Ok(())
     }
@@ -1203,22 +1260,25 @@ impl Qualifications {
         if qualification.policy.is_some() {
             return Err(foreign("arithmetic policy on a data type"));
         }
+        if qualification.domains.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut domains = Vec::with_capacity(DomainSet::CAPACITY);
         for symbol in qualification.domains.members() {
             let id = self
                 .structural_domain_id(symbol, carrier)
                 .ok_or_else(|| foreign("data qualification has no retained domain declaration"))?;
             if self
-                .structural
-                .iter()
-                .find(|domain| domain.id == id)
+                .structural_domain_row(id)
                 .is_none_or(|domain| domain.carrier != carrier)
             {
                 return Err(foreign("data qualification has another carrier"));
             }
             domains.push(id);
         }
-        domains.sort_unstable();
+        if domains.len() > 1 {
+            domains.sort_unstable();
+        }
         Ok(domains)
     }
 
@@ -1229,17 +1289,16 @@ impl Qualifications {
         machine: MachineId,
         added: &[StructuralDomainId],
     ) -> Checked<Vec<terminal_psi::ResultQualificationEstablishment>> {
+        if added.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut rows = Vec::new();
         for id in added {
             // A cast can transfer existing content, even in an issuer, but only
             // the admitted boundary or installed entry can introduce a root.
-            let can_issue = self
-                .structural
-                .iter()
-                .find(|domain| domain.id == *id)
-                .is_some_and(|domain| {
-                    domain.establishment_routes.is_some() && domain.content_projection.is_none()
-                });
+            let can_issue = self.structural_domain_row(*id).is_some_and(|domain| {
+                domain.establishment_routes.is_some() && domain.content_projection.is_none()
+            });
             if !can_issue {
                 continue;
             }
@@ -1255,7 +1314,9 @@ impl Qualifications {
             };
             rows.push(terminal_psi::ResultQualificationEstablishment { domain: *id, route });
         }
-        rows.sort_unstable();
+        if rows.len() > 1 {
+            rows.sort_unstable();
+        }
         Ok(rows)
     }
 
@@ -1267,10 +1328,7 @@ impl Qualifications {
         if set.is_empty() {
             return Ok(&[]);
         }
-        self.catalog
-            .sets
-            .iter()
-            .find(|row| row.id == set)
+        self.scalar_set_row(set)
             .map(|row| row.domains.as_slice())
             .ok_or_else(|| identity(machine, "scalar qualification set has no declaration"))
     }
@@ -1282,7 +1340,11 @@ impl Qualifications {
         qualification: Qualification,
     ) -> Checked<Vec<ScalarDomainId>> {
         let foreign = |detail| identity(machine, detail);
-        let mut domains = Vec::with_capacity(DomainSet::CAPACITY);
+        let mut domains = if qualification.domains.is_empty() {
+            Vec::new()
+        } else {
+            Vec::with_capacity(DomainSet::CAPACITY)
+        };
         for symbol in qualification.domains.members() {
             let id = self
                 .domains
@@ -1293,10 +1355,7 @@ impl Qualifications {
                     foreign("scalar qualification has no retained domain declaration")
                 })?;
             if self
-                .catalog
-                .domains
-                .iter()
-                .find(|domain| domain.id == id)
+                .scalar_domain_row(id)
                 .is_none_or(|domain| domain.carrier != carrier)
             {
                 return Err(foreign("scalar qualification has another carrier"));
@@ -1306,7 +1365,9 @@ impl Qualifications {
         if qualification.policy.is_some() && !matches!(carrier, ScalarType::Integer(_)) {
             return Err(foreign("arithmetic policy on a noninteger carrier"));
         }
-        domains.sort_unstable();
+        if domains.len() > 1 {
+            domains.sort_unstable();
+        }
         Ok(domains)
     }
 
@@ -1351,10 +1412,7 @@ impl Qualifications {
                     foreign("scalar qualification has no retained domain declaration")
                 })?;
             if self
-                .catalog
-                .domains
-                .iter()
-                .find(|domain| domain.id == id)
+                .scalar_domain_row(id)
                 .is_none_or(|domain| domain.carrier != carrier)
             {
                 return Err(foreign("scalar qualification has another carrier"));
@@ -1397,7 +1455,9 @@ impl Qualifications {
             };
             domains.push(id);
         }
-        domains.sort_unstable();
+        if domains.len() > 1 {
+            domains.sort_unstable();
+        }
         if let Some(set) = self.catalog.sets.iter().find(|set| set.domains == domains) {
             return Ok(set.id);
         }
@@ -1535,6 +1595,118 @@ mod tests {
         assert_eq!(
             access_refusal.detail,
             "access rules lost their source identity"
+        );
+    }
+
+    #[test]
+    fn dense_and_sparse_lookup_helpers_and_empty_fast_paths() {
+        let mut qualifications = Qualifications::default();
+        let machine = MachineId::new(1).unwrap();
+        let carrier = StructuralTypeId::new(1).unwrap();
+        let d2 = ScalarDomainId::new(2).unwrap();
+        let d5 = ScalarDomainId::new(5).unwrap();
+        let s2 = ScalarQualificationSetId::new(2);
+        let sd1 = StructuralDomainId::new(1).unwrap();
+        let sd4 = StructuralDomainId::new(4).unwrap();
+        let ident = qualifications.identities.intern("dom");
+
+        // Sparse sorted IDs exercise binary-search fallback; dense slot 1 exercises O(1) probe.
+        qualifications
+            .catalog
+            .domains
+            .push(ScalarDomainDeclaration {
+                id: d2,
+                semantic_domain: DomainSemanticId::new(2).unwrap(),
+                identity: ident,
+                carrier: ScalarType::Boolean,
+                predicate: None,
+                required_memberships: Some(Vec::new()),
+                establishment_routes: None,
+                access_policy: None,
+            });
+        qualifications
+            .catalog
+            .domains
+            .push(ScalarDomainDeclaration {
+                id: d5,
+                semantic_domain: DomainSemanticId::new(5).unwrap(),
+                identity: ident,
+                carrier: ScalarType::Boolean,
+                predicate: None,
+                required_memberships: Some(Vec::new()),
+                establishment_routes: Some(Vec::new()),
+                access_policy: None,
+            });
+        qualifications.catalog.sets.push(ScalarQualificationSet {
+            id: s2,
+            domains: vec![d2, d5],
+        });
+        qualifications.structural.push(StructuralDomainDeclaration {
+            id: sd1,
+            semantic_domain: DomainSemanticId::new(1).unwrap(),
+            identity: ident,
+            subject_identity: ident,
+            carrier,
+            predicate: None,
+            complete_predicate_theory: false,
+            required_memberships: Some(Vec::new()),
+            content_projection: None,
+            byte_predicate: None,
+            establishment_routes: Some(Vec::new()),
+            access_policy: None,
+        });
+        qualifications.structural.push(StructuralDomainDeclaration {
+            id: sd4,
+            semantic_domain: DomainSemanticId::new(4).unwrap(),
+            identity: ident,
+            subject_identity: ident,
+            carrier,
+            predicate: None,
+            complete_predicate_theory: false,
+            required_memberships: Some(Vec::new()),
+            content_projection: None,
+            byte_predicate: None,
+            establishment_routes: Some(Vec::new()),
+            access_policy: None,
+        });
+        qualifications.structural_issuers.push((machine, sd1, 0));
+        qualifications.structural_issuers.push((machine, sd4, 2));
+
+        assert_eq!(qualifications.members(machine, s2).unwrap(), &[d2, d5]);
+        assert!(qualifications.scalar_domain_row(d5).is_some());
+        assert!(
+            qualifications
+                .scalar_domain_row(ScalarDomainId::new(3).unwrap())
+                .is_none()
+        );
+        assert!(qualifications.structural_domain_row(sd1).is_some());
+        assert!(qualifications.structural_domain_row(sd4).is_some());
+        assert!(
+            qualifications
+                .structural_establishments(machine, &[])
+                .unwrap()
+                .is_empty()
+        );
+        let established = qualifications
+            .structural_establishments(machine, &[sd4, sd1])
+            .unwrap();
+        assert_eq!(established.len(), 2);
+        assert_eq!(established[0].domain, sd1);
+        assert_eq!(established[0].route, 0);
+        assert_eq!(established[1].domain, sd4);
+        assert_eq!(established[1].route, 2);
+        assert!(
+            qualifications
+                .structural(
+                    machine,
+                    carrier,
+                    Qualification {
+                        policy: None,
+                        domains: DomainSet::EMPTY,
+                    },
+                )
+                .unwrap()
+                .is_empty()
         );
     }
 }
