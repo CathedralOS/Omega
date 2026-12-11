@@ -1,0 +1,239 @@
+public data RelativeSpellings [copy] {
+    full_len: u64;
+    has_members: bool;
+    members_start: u64;
+    members_len: u64;
+    has_leaf: bool;
+    leaf_start: u64;
+    leaf_len: u64;
+}
+
+public data SymbolKind [copy] {
+    case Field;
+    case State;
+    case Other;
+}
+
+public data FieldDeclaration [copy] {
+    symbol: u32;
+    identity: u32;
+    relevance: u32;
+}
+
+public data UniqueFieldResult [copy] {
+    found: bool;
+    canonical: FieldDeclaration;
+}
+
+machine find_first_colon_pair(
+    bytes: @[u8],
+    idx: u64
+) -> u64
+    requires idx <= bytes.length
+    ensures result <= bytes.length
+    terminates by bytes.length - idx
+{
+    match bytes.length >= 2u64 && idx <= bytes.length - 2u64 {
+        false -> bytes.length,
+        true ->
+            match bytes[idx] == 58u8 && bytes[idx + 1u64] == 58u8 {
+                true -> idx,
+                false -> find_first_colon_pair(bytes, idx + 1u64)
+            }
+    }
+}
+
+machine find_last_colon_pair(
+    bytes: @[u8],
+    end_pos: u64
+) -> u64
+    requires end_pos <= bytes.length
+    ensures result <= bytes.length
+    terminates by end_pos
+{
+    match end_pos < 2u64 {
+        true -> bytes.length,
+        false -> {
+            let left: u64 = end_pos - 2u64;
+            match bytes[left] == 58u8 && bytes[left + 1u64] == 58u8 {
+                true -> left,
+                false -> find_last_colon_pair(bytes, end_pos - 1u64)
+            }
+        }
+    }
+}
+
+machine slices_equal_loop(
+    bytes: @[u8],
+    a_start: u64,
+    b_start: u64,
+    len: u64,
+    offset: u64
+) -> bool
+    requires offset <= len && a_start <= bytes.length && b_start <= bytes.length && len <= bytes.length - a_start && len <= bytes.length - b_start
+    terminates by len - offset
+{
+    match offset == len {
+        true -> true,
+        false ->
+            match bytes[a_start + offset] != bytes[b_start + offset] {
+                true -> false,
+                false -> slices_equal_loop(bytes, a_start, b_start, len, offset + 1u64)
+            }
+    }
+}
+
+machine subslice_eq(
+    bytes: @[u8],
+    a_start: u64,
+    a_len: u64,
+    b_start: u64,
+    b_len: u64
+) -> bool
+    requires a_start <= bytes.length && b_start <= bytes.length && a_len <= bytes.length - a_start && b_len <= bytes.length - b_start
+{
+    match a_len != b_len {
+        true -> false,
+        false -> slices_equal_loop(bytes, a_start, b_start, a_len, 0u64)
+    }
+}
+
+public machine split_relative_spellings(
+    bytes: @[u8]
+) -> RelativeSpellings {
+    let first_sep: u64 = find_first_colon_pair(bytes, 0u64);
+    match first_sep == bytes.length || bytes.length - first_sep < 2u64 {
+        true ->
+            RelativeSpellings {
+                full_len: bytes.length,
+                has_members: false,
+                members_start: 0u64,
+                members_len: 0u64,
+                has_leaf: false,
+                leaf_start: 0u64,
+                leaf_len: 0u64
+            },
+        false -> {
+            let members_start: u64 = first_sep + 2u64;
+            let members_len: u64 = bytes.length - members_start;
+            let has_members: bool = !subslice_eq(bytes, members_start, members_len, 0u64, bytes.length);
+            let last_sep: u64 = find_last_colon_pair(bytes, bytes.length);
+            match last_sep == bytes.length || bytes.length - last_sep < 2u64 {
+                true ->
+                    RelativeSpellings {
+                        full_len: bytes.length,
+                        has_members: has_members,
+                        members_start: members_start,
+                        members_len: members_len,
+                        has_leaf: false,
+                        leaf_start: 0u64,
+                        leaf_len: 0u64
+                    },
+                false -> {
+                    let leaf_start: u64 = last_sep + 2u64;
+                    let leaf_len: u64 = bytes.length - leaf_start;
+                    let leaf_same_as_full: bool = subslice_eq(bytes, leaf_start, leaf_len, 0u64, bytes.length);
+                    let leaf_same_as_members: bool = subslice_eq(bytes, leaf_start, leaf_len, members_start, members_len);
+                    let has_leaf: bool = !leaf_same_as_full && !leaf_same_as_members;
+                    RelativeSpellings {
+                        full_len: bytes.length,
+                        has_members: has_members,
+                        members_start: members_start,
+                        members_len: members_len,
+                        has_leaf: has_leaf,
+                        leaf_start: leaf_start,
+                        leaf_len: leaf_len
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine field_decl_eq(
+    a: FieldDeclaration,
+    b: FieldDeclaration
+) -> bool {
+    a.symbol == b.symbol && a.identity == b.identity && a.relevance == b.relevance
+}
+
+machine all_match_canonical(
+    fields: @[FieldDeclaration],
+    count: u64,
+    idx: u64,
+    canonical: FieldDeclaration
+) -> bool
+    requires idx <= count && count <= fields.length
+    terminates by count - idx
+{
+    match idx == count {
+        true -> true,
+        false ->
+            match !field_decl_eq(fields[idx], canonical) {
+                true -> false,
+                false -> all_match_canonical(fields, count, idx + 1u64, canonical)
+            }
+    }
+}
+
+public machine is_record_field_declaration(
+    symbol_valid: bool,
+    kind: SymbolKind,
+    is_trait_requirement_on_owner: bool,
+    has_live_position: bool
+) -> bool {
+    match symbol_valid {
+        false -> false,
+        true ->
+            match kind {
+                SymbolKind::Field -> true,
+                SymbolKind::State -> is_trait_requirement_on_owner && has_live_position,
+                SymbolKind::Other -> false
+            }
+    }
+}
+
+public machine resolve_unique_declared_field(
+    symbol_valid: bool,
+    kind: SymbolKind,
+    is_trait_requirement_on_owner: bool,
+    fields: @[FieldDeclaration],
+    count: u64
+) -> UniqueFieldResult
+    requires count <= fields.length
+{
+    let empty: FieldDeclaration = FieldDeclaration { symbol: 0u32, identity: 0u32, relevance: 0u32 };
+    match !symbol_valid || count == 0u64 {
+        true -> UniqueFieldResult { found: false, canonical: empty },
+        false -> {
+            let is_state_req: bool = match kind {
+                SymbolKind::Field -> false,
+                SymbolKind::State -> is_trait_requirement_on_owner,
+                SymbolKind::Other -> false
+            };
+            let allowed: bool = match kind {
+                SymbolKind::Field -> true,
+                SymbolKind::State -> is_trait_requirement_on_owner,
+                SymbolKind::Other -> false
+            };
+            match allowed {
+                false -> UniqueFieldResult { found: false, canonical: empty },
+                true ->
+                    match count == 1u64 {
+                        true -> UniqueFieldResult { found: true, canonical: fields[0u64] },
+                        false ->
+                            match is_state_req {
+                                true -> {
+                                    let canonical: FieldDeclaration = fields[0u64];
+                                    match all_match_canonical(fields, count, 1u64, canonical) {
+                                        true -> UniqueFieldResult { found: true, canonical: canonical },
+                                        false -> UniqueFieldResult { found: false, canonical: empty }
+                                    }
+                                },
+                                false -> UniqueFieldResult { found: false, canonical: empty }
+                            }
+                    }
+            }
+        }
+    }
+}

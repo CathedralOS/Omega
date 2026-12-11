@@ -1,4 +1,4 @@
-use super::spelled_declarations::{insert_handle_ordered, roster_offset};
+use super::spelled_declarations::{insert_handle_ordered, remove_handle_ordered, roster_offset};
 use crate::source_state::constant::ConstDeclaration;
 use crate::source_state::machine::Machine;
 use arena::{Arena, Handle, HandleKeyMap, HandleSpan, RootedArena};
@@ -124,6 +124,9 @@ impl ConstDeclarationTable {
     pub fn from_rooted_arena(arena: RootedArena<ConstDeclaration>) -> Self {
         let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<ConstDeclaration>>> =
             HandleKeyMap::default();
+        if !arena.is_empty() {
+            by_symbol.reserve(arena.len());
+        }
         let mut by_evaluation_entry: HandleKeyMap<Handle<Machine>, Vec<Handle<ConstDeclaration>>> =
             HandleKeyMap::default();
         for (handle, declaration) in arena.iter() {
@@ -210,7 +213,7 @@ impl ConstDeclarationTable {
         if freed && let Some((symbol, evaluation_entry)) = removed {
             let by_symbol = Arc::make_mut(&mut self.by_symbol);
             if let Some(rows) = by_symbol.get_mut(&symbol) {
-                rows.retain(|&existing| existing != handle);
+                remove_handle_ordered(rows, handle);
                 if rows.is_empty() {
                     by_symbol.remove(&symbol);
                 }
@@ -218,7 +221,7 @@ impl ConstDeclarationTable {
             if evaluation_entry.is_valid() {
                 let by_entry = Arc::make_mut(&mut self.by_evaluation_entry);
                 if let Some(rows) = by_entry.get_mut(&evaluation_entry) {
-                    rows.retain(|&existing| existing != handle);
+                    remove_handle_ordered(rows, handle);
                     if rows.is_empty() {
                         by_entry.remove(&evaluation_entry);
                     }
@@ -295,7 +298,7 @@ impl ConstDeclarationTable {
     ) {
         let by_symbol = Arc::make_mut(&mut self.by_symbol);
         if let Some(rows) = by_symbol.get_mut(&old_symbol) {
-            rows.retain(|&existing| existing != handle);
+            remove_handle_ordered(rows, handle);
             if rows.is_empty() {
                 by_symbol.remove(&old_symbol);
             }
@@ -313,7 +316,7 @@ impl ConstDeclarationTable {
         if old_entry.is_valid()
             && let Some(rows) = by_entry.get_mut(&old_entry)
         {
-            rows.retain(|&existing| existing != handle);
+            remove_handle_ordered(rows, handle);
             if rows.is_empty() {
                 by_entry.remove(&old_entry);
             }

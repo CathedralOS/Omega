@@ -1,0 +1,143 @@
+use span_envelope.omg as se;
+use field_positions.omg as fp;
+
+public trait DeclarationIndexAndTablesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_span_envelope_and_ordered_handles()
+    satisfies DeclarationIndexAndTablesTests::run
+    crashes? Trap
+{
+    let roster: |se|::HandleSpanKey = |se|::HandleSpanKey { start_index: 10u32, generation: 3u32, count: 5u32 };
+    let hit: |se|::RosterOffsetResult = |se|::roster_offset(roster, 4u32, |se|::HandleKey { arena_index: 12u32, generation: 3u32 });
+    require_true(hit.found && hit.offset == 2u32);
+    let wrong_gen: |se|::RosterOffsetResult = |se|::roster_offset(roster, 4u32, |se|::HandleKey { arena_index: 12u32, generation: 2u32 });
+    require_true(!wrong_gen.found);
+    let past_live: |se|::RosterOffsetResult = |se|::roster_offset(roster, 4u32, |se|::HandleKey { arena_index: 14u32, generation: 3u32 });
+    require_true(!past_live.found);
+
+    // Ordered handle insert, dedup, and removal.
+    let z: |se|::HandleKey = |se|::HandleKey { arena_index: 0u32, generation: 0u32 };
+    mutable rows: [|se|::HandleKey; 8] = [z, z, z, z, z, z, z, z];
+    let h5: |se|::HandleKey = |se|::HandleKey { arena_index: 5u32, generation: 1u32 };
+    let h2: |se|::HandleKey = |se|::HandleKey { arena_index: 2u32, generation: 1u32 };
+    let h9: |se|::HandleKey = |se|::HandleKey { arena_index: 9u32, generation: 1u32 };
+    let len1: u64 = |se|::insert_handle_ordered(@mutable rows[..], 0u64, h5);
+    require_true(len1 == 1u64);
+    let len2: u64 = |se|::insert_handle_ordered(@mutable rows[..], len1, h2);
+    require_true(len2 == 2u64);
+    let len3: u64 = |se|::insert_handle_ordered(@mutable rows[..], len2, h9);
+    require_true(len3 == 3u64);
+    let len4: u64 = |se|::insert_handle_ordered(@mutable rows[..], len3, h5);
+    require_true(len4 == 3u64);
+    require_true(rows[0u64].arena_index == 2u32);
+    require_true(rows[1u64].arena_index == 5u32);
+    require_true(rows[2u64].arena_index == 9u32);
+    require_true(|se|::partition_point(@rows[..], len4, 5u32) == 1u64);
+    let len5: u64 = |se|::remove_handle_ordered(@mutable rows[..], len4, h5);
+    require_true(len5 == 2u64);
+    require_true(rows[0u64].arena_index == 2u32);
+    require_true(rows[1u64].arena_index == 9u32);
+
+    // Inline-first SpanEnvelope: single-gen, multi-gen, promotion on unrecord, invalid bounds.
+    mutable extra_gens: [u32; 4] = zero_value::<[u32; 4]>();
+    mutable extra_counts: [u32; 4] = zero_value::<[u32; 4]>();
+    let env0: |se|::SpanEnvelope = |se|::empty_envelope();
+    let p0: |se|::PrefixResult = |se|::single_generation_prefix(env0);
+    require_true(p0.valid && p0.generation == 0u32 && p0.max_end == 0u32);
+
+    let s1: |se|::HandleSpanKey = |se|::HandleSpanKey { start_index: 1u32, generation: 7u32, count: 4u32 };
+    let s2: |se|::HandleSpanKey = |se|::HandleSpanKey { start_index: 3u32, generation: 7u32, count: 5u32 };
+    let s_other: |se|::HandleSpanKey = |se|::HandleSpanKey { start_index: 1u32, generation: 9u32, count: 2u32 };
+    let s_bad: |se|::HandleSpanKey = |se|::HandleSpanKey { start_index: 0u32, generation: 7u32, count: 1u32 };
+
+    let env1: |se|::SpanEnvelope = |se|::record_span(env0, @mutable extra_gens[..], @mutable extra_counts[..], s1);
+    require_true(env1.extra_len == 0u64);
+    let env2: |se|::SpanEnvelope = |se|::record_span(env1, @mutable extra_gens[..], @mutable extra_counts[..], s2);
+    require_true(env2.extra_len == 0u64);
+    let p1: |se|::PrefixResult = |se|::single_generation_prefix(env2);
+    require_true(p1.valid && p1.generation == 7u32 && p1.max_end == 7u32);
+
+    // Add second generation -> multi-generation invalidates single prefix.
+    let env3: |se|::SpanEnvelope = |se|::record_span(env2, @mutable extra_gens[..], @mutable extra_counts[..], s_other);
+    require_true(env3.extra_len == 1u64);
+    let p2: |se|::PrefixResult = |se|::single_generation_prefix(env3);
+    require_true(!p2.valid);
+
+    // Unrecord both primary spans -> promotes generation 9 into primary slot!
+    let env4: |se|::SpanEnvelope = |se|::unrecord_span(env3, @mutable extra_gens[..], @mutable extra_counts[..], s1);
+    let env5: |se|::SpanEnvelope = |se|::unrecord_span(env4, @mutable extra_gens[..], @mutable extra_counts[..], s2);
+    require_true(env5.extra_len == 0u64);
+    let p3: |se|::PrefixResult = |se|::single_generation_prefix(env5);
+    require_true(p3.valid && p3.generation == 9u32 && p3.max_end == 7u32);
+
+    // Record and unrecord invalid span.
+    let env6: |se|::SpanEnvelope = |se|::record_span(env5, @mutable extra_gens[..], @mutable extra_counts[..], s_bad);
+    require_true(!|se|::single_generation_prefix(env6).valid);
+    let env7: |se|::SpanEnvelope = |se|::unrecord_span(env6, @mutable extra_gens[..], @mutable extra_counts[..], s_bad);
+    require_true(|se|::single_generation_prefix(env7).valid);
+}
+
+public machine test_relative_spellings_and_unique_fields()
+    satisfies DeclarationIndexAndTablesTests::run
+    crashes? Trap
+{
+    // "a::b::c" -> full(0..7), members("b::c", 3..7), leaf("c", 6..7)
+    let path3: [u8; 7] = [97u8, 58u8, 58u8, 98u8, 58u8, 58u8, 99u8];
+    let r3: |fp|::RelativeSpellings = |fp|::split_relative_spellings(@path3[..]);
+    require_true(r3.full_len == 7u64);
+    require_true(r3.has_members && r3.members_start == 3u64 && r3.members_len == 4u64);
+    require_true(r3.has_leaf && r3.leaf_start == 6u64 && r3.leaf_len == 1u64);
+
+    // "a::b" -> full(0..4), members("b", 3..4), no duplicate leaf
+    let path2: [u8; 4] = [97u8, 58u8, 58u8, 98u8];
+    let r2: |fp|::RelativeSpellings = |fp|::split_relative_spellings(@path2[..]);
+    require_true(r2.has_members && r2.members_start == 3u64 && r2.members_len == 1u64);
+    require_true(!r2.has_leaf);
+
+    // "abc" -> full(0..3), no members, no leaf
+    let path1: [u8; 3] = [97u8, 98u8, 99u8];
+    let r1: |fp|::RelativeSpellings = |fp|::split_relative_spellings(@path1[..]);
+    require_true(!r1.has_members && !r1.has_leaf);
+
+    // Unique field resolution for Field vs State requirements.
+    let f1: |fp|::FieldDeclaration = |fp|::FieldDeclaration { symbol: 11u32, identity: 100u32, relevance: 1u32 };
+    let f2: |fp|::FieldDeclaration = |fp|::FieldDeclaration { symbol: 11u32, identity: 100u32, relevance: 1u32 };
+    let f_diff: |fp|::FieldDeclaration = |fp|::FieldDeclaration { symbol: 11u32, identity: 200u32, relevance: 1u32 };
+    let single_arr: [|fp|::FieldDeclaration; 1] = [f1];
+    let dup_same: [|fp|::FieldDeclaration; 2] = [f1, f2];
+    let dup_diff: [|fp|::FieldDeclaration; 2] = [f1, f_diff];
+
+    require_true(|fp|::is_record_field_declaration(true, |fp|::SymbolKind::Field, false, false));
+    require_true(|fp|::is_record_field_declaration(true, |fp|::SymbolKind::State, true, true));
+    require_true(!|fp|::is_record_field_declaration(true, |fp|::SymbolKind::State, true, false));
+
+    // Single Field succeeds; duplicate Field fails.
+    let u_field_one: |fp|::UniqueFieldResult = |fp|::resolve_unique_declared_field(true, |fp|::SymbolKind::Field, false, @single_arr[..], 1u64);
+    require_true(u_field_one.found && u_field_one.canonical.identity == 100u32);
+    let u_field_dup: |fp|::UniqueFieldResult = |fp|::resolve_unique_declared_field(true, |fp|::SymbolKind::Field, false, @dup_same[..], 2u64);
+    require_true(!u_field_dup.found);
+
+    // Inherited State requirement with identical duplicates succeeds; mismatched fails.
+    let u_state_same: |fp|::UniqueFieldResult = |fp|::resolve_unique_declared_field(true, |fp|::SymbolKind::State, true, @dup_same[..], 2u64);
+    require_true(u_state_same.found && u_state_same.canonical.symbol == 11u32);
+    let u_state_diff: |fp|::UniqueFieldResult = |fp|::resolve_unique_declared_field(true, |fp|::SymbolKind::State, true, @dup_diff[..], 2u64);
+    require_true(!u_state_diff.found);
+}

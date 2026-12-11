@@ -149,6 +149,9 @@ impl DomainDeclarationTable {
     pub fn from_rooted_arena(arena: RootedArena<DomainDefinition>) -> Self {
         let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<DomainDefinition>>> =
             HandleKeyMap::default();
+        if !arena.is_empty() {
+            by_symbol.reserve(arena.len());
+        }
         let mut by_relative_spelling: HandleKeyMap<Box<str>, Vec<Handle<DomainDefinition>>> =
             HandleKeyMap::default();
         let mut by_operator: HandleKeyMap<
@@ -727,9 +730,26 @@ pub(crate) fn insert_handle_ordered<T>(rows: &mut Vec<Handle<T>>, handle: Handle
     }
 }
 
+pub(crate) fn remove_handle_ordered<T>(rows: &mut Vec<Handle<T>>, handle: Handle<T>) {
+    if rows.len() <= 4 {
+        rows.retain(|&existing| existing != handle);
+        return;
+    }
+    let mut pos = rows.partition_point(|existing| existing.arena_index() < handle.arena_index());
+    while pos < rows.len() && rows[pos].arena_index() == handle.arena_index() {
+        if rows[pos] == handle {
+            rows.remove(pos);
+        } else {
+            pos += 1;
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct SpanEnvelope {
-    generations: HandleKeyMap<u32, u32>,
+    primary_generation: u32,
+    primary_count: u32,
+    extra_generations: Vec<(u32, u32)>,
     max_end: u32,
     invalid_bounds: u32,
 }
@@ -748,10 +768,21 @@ impl SpanEnvelope {
             return;
         };
         self.max_end = self.max_end.max(end);
-        *self
-            .generations
-            .entry(span.start().generation())
-            .or_insert(0) += 1;
+        let generation = span.start().generation();
+        if self.primary_count == 0 {
+            self.primary_generation = generation;
+            self.primary_count = 1;
+        } else if self.primary_generation == generation {
+            self.primary_count += 1;
+        } else if let Some((_, count)) = self
+            .extra_generations
+            .iter_mut()
+            .find(|(existing, _)| *existing == generation)
+        {
+            *count += 1;
+        } else {
+            self.extra_generations.push((generation, 1));
+        }
     }
 
     pub(crate) fn unrecord<T>(&mut self, span: HandleSpan<T>) {
@@ -768,14 +799,23 @@ impl SpanEnvelope {
             return;
         }
         let generation = span.start().generation();
-        let remove = if let Some(count) = self.generations.get_mut(&generation) {
-            *count = count.saturating_sub(1);
-            *count == 0
-        } else {
-            false
-        };
-        if remove {
-            self.generations.remove(&generation);
+        if self.primary_count > 0 && self.primary_generation == generation {
+            self.primary_count -= 1;
+            if self.primary_count == 0
+                && let Some((promoted_generation, promoted_count)) = self.extra_generations.pop()
+            {
+                self.primary_generation = promoted_generation;
+                self.primary_count = promoted_count;
+            }
+        } else if let Some(index) = self
+            .extra_generations
+            .iter()
+            .position(|&(existing, _)| existing == generation)
+        {
+            self.extra_generations[index].1 -= 1;
+            if self.extra_generations[index].1 == 0 {
+                self.extra_generations.swap_remove(index);
+            }
         }
     }
 
@@ -798,14 +838,13 @@ impl SpanEnvelope {
         if self.invalid_bounds > 0 {
             return None;
         }
-        if self.generations.is_empty() {
+        if self.primary_count == 0 {
             return Some((0, 0));
         }
-        if self.generations.len() > 1 {
+        if !self.extra_generations.is_empty() {
             return None;
         }
-        let (&generation, _) = self.generations.iter().next()?;
-        Some((generation, self.max_end))
+        Some((self.primary_generation, self.max_end))
     }
 }
 

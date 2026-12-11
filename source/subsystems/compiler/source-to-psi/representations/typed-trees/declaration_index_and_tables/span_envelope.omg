@@ -1,0 +1,527 @@
+public data HandleKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data HandleSpanKey [copy] {
+    start_index: u32;
+    generation: u32;
+    count: u32;
+}
+
+public data RosterOffsetResult [copy] {
+    found: bool;
+    offset: u32;
+}
+
+public data SpanEnvelope [copy] {
+    primary_generation: u32;
+    primary_count: u32;
+    extra_len: u64;
+    max_end: u32;
+    invalid_bounds: u32;
+}
+
+public data PrefixResult [copy] {
+    valid: bool;
+    generation: u32;
+    max_end: u32;
+}
+
+public machine handle_eq(
+    a: HandleKey,
+    b: HandleKey
+) -> bool {
+    a.arena_index == b.arena_index && a.generation == b.generation
+}
+
+public machine roster_offset(
+    roster: HandleSpanKey,
+    live_len: u32,
+    handle: HandleKey
+) -> RosterOffsetResult {
+    match live_len == 0u32 || handle.generation != roster.generation || handle.arena_index < roster.start_index {
+        true -> RosterOffsetResult { found: false, offset: 0u32 },
+        false -> {
+            let offset: u32 = handle.arena_index - roster.start_index;
+            match offset < live_len {
+                true -> RosterOffsetResult { found: true, offset: offset },
+                false -> RosterOffsetResult { found: false, offset: 0u32 }
+            }
+        }
+    }
+}
+
+machine partition_point_loop(
+    rows: @[HandleKey],
+    lo: u64,
+    size: u64,
+    limit: u64,
+    target_index: u32
+) -> u64
+    requires lo <= limit && limit <= rows.length && size <= limit - lo
+    ensures result <= limit
+    terminates by size
+{
+    match size == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = size / 2u64;
+            match half < size {
+                true ->
+                    match half <= limit - lo {
+                        true -> {
+                            let rem: u64 = size - half;
+                            match rem >= 1u64 {
+                                true ->
+                                    match rows[lo + half].arena_index < target_index {
+                                        true -> partition_point_loop(rows, lo + half + 1u64, rem - 1u64, limit, target_index),
+                                        false -> partition_point_loop(rows, lo, half, limit, target_index)
+                                    },
+                                false -> lo
+                            }
+                        },
+                        false -> lo
+                    },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine partition_point_mut(
+    rows: @mutable [HandleKey],
+    lo: u64,
+    size: u64,
+    limit: u64,
+    target_index: u32
+) -> u64
+    requires lo <= limit && limit <= rows.length && size <= limit - lo
+    ensures result <= limit
+    terminates by size
+{
+    match size == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = size / 2u64;
+            match half < size {
+                true ->
+                    match half <= limit - lo {
+                        true -> {
+                            let rem: u64 = size - half;
+                            match rem >= 1u64 {
+                                true ->
+                                    match rows[lo + half].arena_index < target_index {
+                                        true -> partition_point_mut(rows, lo + half + 1u64, rem - 1u64, limit, target_index),
+                                        false -> partition_point_mut(rows, lo, half, limit, target_index)
+                                    },
+                                false -> lo
+                            }
+                        },
+                        false -> lo
+                    },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine shift_right_from(
+    rows: @mutable [HandleKey],
+    pos: u64,
+    cur: u64
+) -> bool
+    requires pos <= cur && cur < rows.length
+    terminates by cur - pos
+{
+    match cur > pos {
+        true -> {
+            rows[cur] = rows[cur - 1u64];
+            shift_right_from(rows, pos, cur - 1u64)
+        },
+        false -> true
+    }
+}
+
+machine shift_left_from(
+    rows: @mutable [HandleKey],
+    cur: u64,
+    end_len: u64
+) -> bool
+    requires cur < end_len && end_len <= rows.length
+    terminates by end_len - cur
+{
+    match cur < end_len - 1u64 {
+        true -> {
+            rows[cur] = rows[cur + 1u64];
+            shift_left_from(rows, cur + 1u64, end_len)
+        },
+        false -> true
+    }
+}
+
+public machine insert_handle_ordered(
+    rows: @mutable [HandleKey],
+    len: u64,
+    handle: HandleKey
+) -> u64
+    ensures result <= rows.length
+{
+    match len < rows.length {
+        false ->
+            match len <= rows.length {
+                true -> len,
+                false -> rows.length
+            },
+        true ->
+            match len == 0u64 {
+                true -> {
+                    rows[0u64] = handle;
+                    1u64
+                },
+                false ->
+                    match rows[len - 1u64].arena_index < handle.arena_index {
+                        true -> {
+                            rows[len] = handle;
+                            len + 1u64
+                        },
+                        false -> {
+                            let pos: u64 = partition_point_mut(rows, 0u64, len, len, handle.arena_index);
+                            match pos < len {
+                                true ->
+                                    match handle_eq(rows[pos], handle) {
+                                        true -> len,
+                                        false -> {
+                                            _ = shift_right_from(rows, pos, len);
+                                            rows[pos] = handle;
+                                            len + 1u64
+                                        }
+                                    },
+                                false -> {
+                                    _ = shift_right_from(rows, pos, len);
+                                    rows[pos] = handle;
+                                    len + 1u64
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine remove_matching_run(
+    rows: @mutable [HandleKey],
+    pos: u64,
+    len: u64,
+    handle: HandleKey
+) -> u64
+    requires pos <= len && len <= rows.length
+    ensures result <= len
+    terminates by len - pos
+{
+    match pos == len {
+        true -> len,
+        false ->
+            match rows[pos].arena_index != handle.arena_index {
+                true -> len,
+                false ->
+                    match handle_eq(rows[pos], handle) {
+                        true -> {
+                            _ = shift_left_from(rows, pos, len);
+                            remove_matching_run(rows, pos, len - 1u64, handle)
+                        },
+                        false -> remove_matching_run(rows, pos + 1u64, len, handle)
+                    }
+            }
+    }
+}
+
+public machine remove_handle_ordered(
+    rows: @mutable [HandleKey],
+    len: u64,
+    handle: HandleKey
+) -> u64
+    ensures result <= len
+{
+    match len == 0u64 || len > rows.length {
+        true -> len,
+        false -> {
+            let pos: u64 = partition_point_mut(rows, 0u64, len, len, handle.arena_index);
+            remove_matching_run(rows, pos, len, handle)
+        }
+    }
+}
+
+public machine partition_point(
+    rows: @[HandleKey],
+    len: u64,
+    target_index: u32
+) -> u64
+    ensures result <= len
+{
+    match len <= rows.length {
+        true -> partition_point_loop(rows, 0u64, len, len, target_index),
+        false -> len
+    }
+}
+
+public machine empty_envelope(
+) -> SpanEnvelope
+    ensures result.extra_len == 0u64
+{
+    SpanEnvelope {
+        primary_generation: 0u32,
+        primary_count: 0u32,
+        extra_len: 0u64,
+        max_end: 0u32,
+        invalid_bounds: 0u32
+    }
+}
+
+machine find_extra_generation(
+    extra_gens: @mutable [u32],
+    extra_len: u64,
+    idx: u64,
+    generation: u32
+) -> u64
+    requires idx <= extra_len && extra_len <= extra_gens.length
+    ensures result <= extra_len
+    terminates by extra_len - idx
+{
+    match idx == extra_len {
+        true -> extra_len,
+        false ->
+            match extra_gens[idx] == generation {
+                true -> idx,
+                false -> find_extra_generation(extra_gens, extra_len, idx + 1u64, generation)
+            }
+    }
+}
+
+machine sat_inc_u32(
+    v: u32
+) -> u32 {
+    match v < 4294967295u32 {
+        true -> v + 1u32,
+        false -> v
+    }
+}
+
+machine sat_dec_u32(
+    v: u32
+) -> u32 {
+    match v > 0u32 {
+        true -> v - 1u32,
+        false -> 0u32
+    }
+}
+
+public machine record_span(
+    env: SpanEnvelope,
+    extra_gens: @mutable [u32],
+    extra_counts: @mutable [u32],
+    span: HandleSpanKey
+) -> SpanEnvelope {
+    match extra_gens.length != extra_counts.length || env.extra_len >= extra_gens.length {
+        true -> env,
+        false ->
+            match span.count == 0u32 {
+                true -> env,
+                false ->
+                    match span.start_index == 0u32 {
+                        true ->
+                            SpanEnvelope {
+                                primary_generation: env.primary_generation,
+                                primary_count: env.primary_count,
+                                extra_len: env.extra_len,
+                                max_end: env.max_end,
+                                invalid_bounds: sat_inc_u32(env.invalid_bounds)
+                            },
+                        false -> {
+                            let end64: u64 = ((span.start_index - 1u32) as u64) + (span.count as u64);
+                            match end64 > 4294967295u64 {
+                                true ->
+                                    SpanEnvelope {
+                                        primary_generation: env.primary_generation,
+                                        primary_count: env.primary_count,
+                                        extra_len: env.extra_len,
+                                        max_end: env.max_end,
+                                        invalid_bounds: sat_inc_u32(env.invalid_bounds)
+                                    },
+                                false -> {
+                                    let end32: u32 = end64 as u32;
+                                    let next_max_end: u32 = match end32 > env.max_end {
+                                        true -> end32,
+                                        false -> env.max_end
+                                    };
+                                    match env.primary_count == 0u32 {
+                                        true ->
+                                            SpanEnvelope {
+                                                primary_generation: span.generation,
+                                                primary_count: 1u32,
+                                                extra_len: env.extra_len,
+                                                max_end: next_max_end,
+                                                invalid_bounds: env.invalid_bounds
+                                            },
+                                        false ->
+                                            match env.primary_generation == span.generation {
+                                                true ->
+                                                    SpanEnvelope {
+                                                        primary_generation: env.primary_generation,
+                                                        primary_count: sat_inc_u32(env.primary_count),
+                                                        extra_len: env.extra_len,
+                                                        max_end: next_max_end,
+                                                        invalid_bounds: env.invalid_bounds
+                                                    },
+                                                false -> {
+                                                    let found: u64 = find_extra_generation(extra_gens, env.extra_len, 0u64, span.generation);
+                                                    match found < env.extra_len {
+                                                        true -> {
+                                                            extra_counts[found] = sat_inc_u32(extra_counts[found]);
+                                                            SpanEnvelope {
+                                                                primary_generation: env.primary_generation,
+                                                                primary_count: env.primary_count,
+                                                                extra_len: env.extra_len,
+                                                                max_end: next_max_end,
+                                                                invalid_bounds: env.invalid_bounds
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            extra_gens[env.extra_len] = span.generation;
+                                                            extra_counts[env.extra_len] = 1u32;
+                                                            SpanEnvelope {
+                                                                primary_generation: env.primary_generation,
+                                                                primary_count: env.primary_count,
+                                                                extra_len: env.extra_len + 1u64,
+                                                                max_end: next_max_end,
+                                                                invalid_bounds: env.invalid_bounds
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine unrecord_span(
+    env: SpanEnvelope,
+    extra_gens: @mutable [u32],
+    extra_counts: @mutable [u32],
+    span: HandleSpanKey
+) -> SpanEnvelope {
+    match extra_gens.length != extra_counts.length || env.extra_len > extra_gens.length {
+        true -> env,
+        false ->
+            match span.count == 0u32 {
+                true -> env,
+                false ->
+                    match span.start_index == 0u32 {
+                        true ->
+                            SpanEnvelope {
+                                primary_generation: env.primary_generation,
+                                primary_count: env.primary_count,
+                                extra_len: env.extra_len,
+                                max_end: env.max_end,
+                                invalid_bounds: sat_dec_u32(env.invalid_bounds)
+                            },
+                        false -> {
+                            let end64: u64 = ((span.start_index - 1u32) as u64) + (span.count as u64);
+                            match end64 > 4294967295u64 {
+                                true ->
+                                    SpanEnvelope {
+                                        primary_generation: env.primary_generation,
+                                        primary_count: env.primary_count,
+                                        extra_len: env.extra_len,
+                                        max_end: env.max_end,
+                                        invalid_bounds: sat_dec_u32(env.invalid_bounds)
+                                    },
+                                false ->
+                                    match env.primary_count > 0u32 && env.primary_generation == span.generation {
+                                        true -> {
+                                            let next_primary: u32 = env.primary_count - 1u32;
+                                            match next_primary == 0u32 && env.extra_len > 0u64 {
+                                                true -> {
+                                                    let last: u64 = env.extra_len - 1u64;
+                                                    SpanEnvelope {
+                                                        primary_generation: extra_gens[last],
+                                                        primary_count: extra_counts[last],
+                                                        extra_len: last,
+                                                        max_end: env.max_end,
+                                                        invalid_bounds: env.invalid_bounds
+                                                    }
+                                                },
+                                                false ->
+                                                    SpanEnvelope {
+                                                        primary_generation: env.primary_generation,
+                                                        primary_count: next_primary,
+                                                        extra_len: env.extra_len,
+                                                        max_end: env.max_end,
+                                                        invalid_bounds: env.invalid_bounds
+                                                    }
+                                            }
+                                        },
+                                        false -> {
+                                            let found: u64 = find_extra_generation(extra_gens, env.extra_len, 0u64, span.generation);
+                                            match found < env.extra_len {
+                                                true ->
+                                                    match extra_counts[found] > 1u32 {
+                                                        true -> {
+                                                            extra_counts[found] = extra_counts[found] - 1u32;
+                                                            env
+                                                        },
+                                                        false -> {
+                                                            let last: u64 = env.extra_len - 1u64;
+                                                            match found < last {
+                                                                true -> {
+                                                                    extra_gens[found] = extra_gens[last];
+                                                                    extra_counts[found] = extra_counts[last];
+                                                                },
+                                                                false -> {
+                                                                }
+                                                            };
+                                                            SpanEnvelope {
+                                                                primary_generation: env.primary_generation,
+                                                                primary_count: env.primary_count,
+                                                                extra_len: last,
+                                                                max_end: env.max_end,
+                                                                invalid_bounds: env.invalid_bounds
+                                                            }
+                                                        }
+                                                    },
+                                                false -> env
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine single_generation_prefix(
+    env: SpanEnvelope
+) -> PrefixResult {
+    match env.invalid_bounds > 0u32 {
+        true -> PrefixResult { valid: false, generation: 0u32, max_end: 0u32 },
+        false ->
+            match env.primary_count == 0u32 {
+                true -> PrefixResult { valid: true, generation: 0u32, max_end: 0u32 },
+                false ->
+                    match env.extra_len > 0u64 {
+                        true -> PrefixResult { valid: false, generation: 0u32, max_end: 0u32 },
+                        false -> PrefixResult {
+                                valid: true,
+                                generation: env.primary_generation,
+                                max_end: env.max_end
+                            }
+                    }
+            }
+    }
+}
