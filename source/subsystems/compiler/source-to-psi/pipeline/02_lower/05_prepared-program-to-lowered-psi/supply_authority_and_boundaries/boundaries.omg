@@ -1,0 +1,462 @@
+public data BoundaryAppInput [copy] {
+    is_boundary_trait: bool;
+    is_bodyless_boundary_machine: bool;
+    is_boundary_operator: bool;
+    target_id: u64;
+    owner_id: u64;
+    declaration_id: u64;
+    application_valid: bool;
+    has_machine_specialization: bool;
+    has_non_empty_static_fields: bool;
+    has_registration_op: bool;
+    registration_op_id: u64;
+}
+
+public data BoundaryAppResult [copy] {
+    status: u64;
+    is_empty: bool;
+}
+
+public data SlotBoundaryInput [copy] {
+    slot_valid: bool;
+    target_is_trait_machine: bool;
+    declaring_owner_is_boundary: bool;
+    slot_is_boundary: bool;
+    slot_has_params: bool;
+    cached_row_exists: bool;
+    declaring_owner_has_params: bool;
+    target_is_closed_req: bool;
+    slot_inherits_declaring_owner: bool;
+    req_matches_declaring_scope: bool;
+}
+
+public data RunCustodyInput [copy] {
+    primitive_kind: u64;
+    has_instantiation: bool;
+    has_expected_binders: bool;
+    p_is_rigid: bool;
+    p_has_domains: bool;
+    t_is_rigid: bool;
+    p_erased_matches_t: bool;
+    t_domains_subset_of_p: bool;
+    t_is_record: bool;
+    t_has_domains: bool;
+    t_is_linear_or_disposed: bool;
+}
+
+public data BoundaryReadDispatchInput [copy] {
+    mathematical_mode: bool;
+    is_admission_claim: bool;
+    cached_row_exists: bool;
+    sealed_callable_kind: u64;
+    has_borrow_factory: bool;
+    sealed_intrinsic_kind: u64;
+    hosted_unique_req_matches: bool;
+    hosted_sig_matches: bool;
+    is_boundary_operator: bool;
+    is_standalone_req: bool;
+    standalone_single_state: bool;
+    is_trait_machine: bool;
+    trait_owner_is_boundary: bool;
+    trait_owner_has_params: bool;
+    has_closed_application: bool;
+}
+
+public machine bnd_ok(
+) -> u64 {
+    0u64
+}
+
+public machine bnd_err_unspent_app(
+) -> u64 {
+    1u64
+}
+
+public machine bnd_route_delegate_plain(
+) -> u64 {
+    10u64
+}
+
+public machine bnd_route_none(
+) -> u64 {
+    11u64
+}
+
+public machine bnd_route_cached(
+) -> u64 {
+    12u64
+}
+
+public machine bnd_route_register_slot(
+) -> u64 {
+    13u64
+}
+
+public machine bnd_err_slot_unclosed(
+) -> u64 {
+    14u64
+}
+
+public machine bnd_err_declaring_unclosed(
+) -> u64 {
+    15u64
+}
+
+public machine bnd_err_slot_not_inheriting(
+) -> u64 {
+    16u64
+}
+
+public machine bnd_err_slot_wrong_parent_app(
+) -> u64 {
+    17u64
+}
+
+public machine prim_other(
+) -> u64 {
+    0u64
+}
+
+public machine prim_run_slice(
+) -> u64 {
+    1u64
+}
+
+public machine prim_zeroed_run(
+) -> u64 {
+    2u64
+}
+
+public machine prim_retire_plain_run(
+) -> u64 {
+    3u64
+}
+
+public machine prim_byte_run_no_t(
+) -> u64 {
+    4u64
+}
+
+public machine err_run_lost_receipt(
+) -> u64 {
+    20u64
+}
+
+public machine err_run_lost_binders(
+) -> u64 {
+    21u64
+}
+
+public machine err_run_rigid_p(
+) -> u64 {
+    22u64
+}
+
+public machine err_run_p_no_domains(
+) -> u64 {
+    23u64
+}
+
+public machine err_run_rigid_t(
+) -> u64 {
+    24u64
+}
+
+public machine err_run_p_t_carrier_mismatch(
+) -> u64 {
+    25u64
+}
+
+public machine err_run_t_domains_not_subset(
+) -> u64 {
+    26u64
+}
+
+public machine err_zeroed_run_not_record(
+) -> u64 {
+    27u64
+}
+
+public machine err_zeroed_run_t_has_domain(
+) -> u64 {
+    28u64
+}
+
+public machine err_zeroed_run_linear_or_disposed(
+) -> u64 {
+    29u64
+}
+
+public machine sc_none(
+) -> u64 {
+    0u64
+}
+
+public machine sc_placement_lifecycle(
+) -> u64 {
+    1u64
+}
+
+public machine sc_layout_or_bodyless(
+) -> u64 {
+    2u64
+}
+
+public machine si_none(
+) -> u64 {
+    0u64
+}
+
+public machine si_float_op(
+) -> u64 {
+    1u64
+}
+
+public machine si_hosted_prim(
+) -> u64 {
+    2u64
+}
+
+public machine disp_none(
+) -> u64 {
+    0u64
+}
+
+public machine disp_cached(
+) -> u64 {
+    1u64
+}
+
+public machine disp_compiler_op(
+) -> u64 {
+    2u64
+}
+
+public machine disp_float_op(
+) -> u64 {
+    3u64
+}
+
+public machine disp_hosted_prim(
+) -> u64 {
+    4u64
+}
+
+public machine disp_boundary_op(
+) -> u64 {
+    5u64
+}
+
+public machine disp_standalone_req(
+) -> u64 {
+    6u64
+}
+
+public machine disp_trait_req(
+) -> u64 {
+    7u64
+}
+
+public machine disp_native_boundary(
+) -> u64 {
+    8u64
+}
+
+public machine disp_err_hosted_req(
+) -> u64 {
+    30u64
+}
+
+public machine disp_err_hosted_sig(
+) -> u64 {
+    31u64
+}
+
+public machine disp_err_standalone_entry(
+) -> u64 {
+    32u64
+}
+
+public machine disp_err_trait_unclosed(
+) -> u64 {
+    33u64
+}
+
+public machine boundary_application_is_empty(
+    input: @BoundaryAppInput
+) -> BoundaryAppResult {
+    let is_boundary_decl: bool = input.is_boundary_trait || input.is_bodyless_boundary_machine || input.is_boundary_operator;
+    match !is_boundary_decl {
+        true -> BoundaryAppResult { status: bnd_ok(), is_empty: false },
+        false ->
+            match !input.application_valid {
+                true -> BoundaryAppResult { status: bnd_ok(), is_empty: true },
+                false ->
+                    match input.has_machine_specialization {
+                        true -> BoundaryAppResult { status: bnd_ok(), is_empty: false },
+                        false -> {
+                            let bad_reg: bool = input.has_registration_op && input.registration_op_id != input.target_id && input.registration_op_id != input.owner_id
+                                && input.registration_op_id != input.declaration_id;
+                            match input.has_non_empty_static_fields || bad_reg {
+                                true -> BoundaryAppResult { status: bnd_err_unspent_app(), is_empty: false },
+                                false -> BoundaryAppResult { status: bnd_ok(), is_empty: true }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine read_slot_boundary_route(
+    input: @SlotBoundaryInput
+) -> u64 {
+    match !input.slot_valid || !input.target_is_trait_machine || input.declaring_owner_is_boundary {
+        true -> bnd_route_delegate_plain(),
+        false ->
+            match !input.slot_is_boundary {
+                true -> bnd_route_none(),
+                false ->
+                    match input.slot_has_params {
+                        true -> bnd_err_slot_unclosed(),
+                        false ->
+                            match input.cached_row_exists {
+                                true -> bnd_route_cached(),
+                                false -> {
+                                    // Inspect closed requirement status once for both checks.
+                                    let is_closed: bool = input.target_is_closed_req;
+                                    match input.declaring_owner_has_params && !is_closed {
+                                        true -> bnd_err_declaring_unclosed(),
+                                        false ->
+                                            match !input.slot_inherits_declaring_owner {
+                                                true -> bnd_err_slot_not_inheriting(),
+                                                false ->
+                                                    match is_closed && !input.req_matches_declaring_scope {
+                                                        true -> bnd_err_slot_wrong_parent_app(),
+                                                        false -> bnd_route_register_slot()
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine read_boundary_dispatch(
+    input: @BoundaryReadDispatchInput
+) -> u64 {
+    match input.mathematical_mode && input.is_admission_claim {
+        true -> disp_none(),
+        false ->
+            match input.cached_row_exists {
+                true -> disp_cached(),
+                false -> {
+                    let is_placement: bool = input.sealed_callable_kind == sc_placement_lifecycle() && !input.has_borrow_factory;
+                    match is_placement || input.sealed_callable_kind == sc_layout_or_bodyless() {
+                        true -> disp_compiler_op(),
+                        false ->
+                            match input.sealed_intrinsic_kind == si_float_op() {
+                                true -> disp_float_op(),
+                                false ->
+                                    match input.sealed_intrinsic_kind == si_hosted_prim() {
+                                        true ->
+                                            match !input.hosted_unique_req_matches {
+                                                true -> disp_err_hosted_req(),
+                                                false ->
+                                                    match !input.hosted_sig_matches {
+                                                        true -> disp_err_hosted_sig(),
+                                                        false -> disp_hosted_prim()
+                                                    }
+                                            },
+                                        false ->
+                                            match input.is_boundary_operator {
+                                                true -> disp_boundary_op(),
+                                                false ->
+                                                    match input.is_standalone_req {
+                                                        true ->
+                                                            match !input.standalone_single_state {
+                                                                true -> disp_err_standalone_entry(),
+                                                                false -> disp_standalone_req()
+                                                            },
+                                                        false ->
+                                                            match !input.is_trait_machine {
+                                                                true -> disp_native_boundary(),
+                                                                false ->
+                                                                    match !input.trait_owner_is_boundary {
+                                                                        true -> disp_none(),
+                                                                        false ->
+                                                                            match input.trait_owner_has_params && !input.has_closed_application {
+                                                                                true -> disp_err_trait_unclosed(),
+                                                                                false -> disp_trait_req()
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine validate_run_custody_placement(
+    input: @RunCustodyInput
+) -> u64 {
+    let is_t_prim: bool = input.primitive_kind == prim_run_slice() || input.primitive_kind == prim_zeroed_run() || input.primitive_kind == prim_retire_plain_run();
+    let is_byte_prim: bool = input.primitive_kind == prim_byte_run_no_t();
+    match !is_t_prim && !is_byte_prim {
+        true -> bnd_ok(),
+        false ->
+            match !input.has_instantiation {
+                true -> err_run_lost_receipt(),
+                false ->
+                    match !input.has_expected_binders {
+                        true -> err_run_lost_binders(),
+                        false ->
+                            match input.p_is_rigid {
+                                true -> err_run_rigid_p(),
+                                false ->
+                                    match !input.p_has_domains {
+                                        true -> err_run_p_no_domains(),
+                                        false ->
+                                            match !is_t_prim {
+                                                true -> bnd_ok(),
+                                                false ->
+                                                    match input.t_is_rigid {
+                                                        true -> err_run_rigid_t(),
+                                                        false ->
+                                                            match !input.p_erased_matches_t {
+                                                                true -> err_run_p_t_carrier_mismatch(),
+                                                                false ->
+                                                                    match !input.t_domains_subset_of_p {
+                                                                        true -> err_run_t_domains_not_subset(),
+                                                                        false ->
+                                                                            match input.primitive_kind != prim_zeroed_run() {
+                                                                                true -> bnd_ok(),
+                                                                                false ->
+                                                                                    match !input.t_is_record {
+                                                                                        true -> err_zeroed_run_not_record(),
+                                                                                        false ->
+                                                                                            match input.t_has_domains {
+                                                                                                true -> err_zeroed_run_t_has_domain(),
+                                                                                                false ->
+                                                                                                    match input.t_is_linear_or_disposed {
+                                                                                                        true -> err_zeroed_run_linear_or_disposed(),
+                                                                                                        false -> bnd_ok()
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
