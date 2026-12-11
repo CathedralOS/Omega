@@ -29,6 +29,7 @@ pub struct SourceTarget {
     pub entry_contract: Option<SourceEntryContract>,
     pub layout: Option<layout_plans::LayoutTargetFacts>,
     pub address_model: Option<semantic_vocabulary::ScalarAddressModel>,
+    pub cpu_feature_policies: Option<language_core::cpu_features::TargetCpuFeaturePolicies>,
     pub numeric_support: language_core::float_operations::NumericTargetCapabilities,
 }
 

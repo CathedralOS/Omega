@@ -18,6 +18,7 @@ terminal-check-tables = { path = "../lowered-program" }
 source-provenance = { path = "../../../foundation/source-provenance" }
 arena = { path = "../../../../../foundation/arena" }
 diagnostics = { path = "../../../../../foundation/diagnostics" }
+language-core = { path = "../../../foundation/language-core" }
 numerics = { path = "../../../foundation/numerics" }
 semantic-vocabulary = { path = "../../../foundation/semantic-records" }
 symbols = { path = "../../../foundation/declaration-identity" }

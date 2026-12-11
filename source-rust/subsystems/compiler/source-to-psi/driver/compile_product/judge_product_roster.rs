@@ -209,6 +209,7 @@ pub(super) fn prepare_roster(
             exported_machines.push(binding.implementation_symbol);
         }
     }
+    let mut cpu_feature_policies = Vec::new();
     let mut address_model: Option<semantic_vocabulary::ScalarAddressModel> = None;
     for name in build
         .calling_targets
@@ -217,6 +218,9 @@ pub(super) fn prepare_roster(
     {
         let profile = crate::compile_product::source_targets::target_named(build.targets, name)
             .map_err(|error| vec![error])?;
+        if !cpu_feature_policies.contains(&profile.cpu_feature_policies) {
+            cpu_feature_policies.push(profile.cpu_feature_policies);
+        }
         if let Some(model) = &profile.address_model {
             match &address_model {
                 Some(existing) if existing.carrier.bits() != model.carrier.bits() => {
@@ -244,6 +248,7 @@ pub(super) fn prepare_roster(
         exported_data: Vec::new(),
         exported_machines,
         address_model,
+        cpu_feature_policies,
     };
     let mut preparation_compilation = roster.preparation_compilation()?;
     let mut review_metadata = Vec::new();

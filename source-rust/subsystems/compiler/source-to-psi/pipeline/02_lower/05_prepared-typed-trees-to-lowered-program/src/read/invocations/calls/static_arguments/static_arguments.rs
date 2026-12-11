@@ -1466,7 +1466,10 @@ impl<'t> Program<'t> {
             let feature =
                 self.read_cpu_feature(id, target, architecture, invocation.arguments, source)?;
             return Ok(CallBinding::Generic(Expression {
-                kind: ExpressionKind::CpuSupports(feature),
+                kind: self.shared.folded_cpu_support(feature).map_or(
+                    ExpressionKind::CpuSupports(feature),
+                    ExpressionKind::Boolean,
+                ),
                 result: Some(ValueType::plain(semantic_vocabulary::ScalarType::Boolean)),
                 source,
                 call_context: None,

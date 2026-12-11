@@ -1,2 +1,27 @@
-machine main() {
+use {omega}/language/core/hardware/x86_64.omg as x86;
+
+machine main()
+    crashes? Trap
+{
+    transition |x86|::cpu_supports(|x86|::Feature::Avx) {
+        true -> check_disabled(),
+        false -> unexpected()
+    }
+
+    machine check_disabled()
+        crashes? Trap
+    {
+        transition |x86|::cpu_supports(|x86|::Feature::CompareExchange16Bytes) {
+            true -> unexpected(),
+            false -> done()
+        }
+    }
+
+    machine done() {}
+
+    machine unexpected()
+        crashes Trap
+    {
+        crash Trap;
+    }
 }

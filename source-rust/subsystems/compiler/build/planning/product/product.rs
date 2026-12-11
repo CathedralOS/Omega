@@ -207,14 +207,25 @@ impl PlannedProduct {
                 include_profile(profile);
             }
         }
+        let mut targets =
+            package_compilation::source_imports::source_targets(packages, &bound_profiles)?;
+        for (target, profile) in targets.iter_mut().zip(bound_profiles) {
+            target.cpu_feature_policies =
+                configuration
+                    .config
+                    .settings
+                    .cpu_feature_policies_for(profile)
+                    .map_err(|reason| {
+                        vec![Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::BuildRefusalKind::ProductPlanningInvalid,
+                        )]
+                    })?;
+        }
         Ok(ProductStage {
             product: self,
             entries,
             rollback: None,
-            targets: package_compilation::source_imports::source_targets(
-                packages,
-                &bound_profiles,
-            )?,
+            targets,
             deployments: deployments
                 .iter()
                 .map(|target| target.target_name())

@@ -82,6 +82,7 @@ pub(super) fn lower_roster_closure_demanded(
             address_type,
             demanded,
             roster.deferred_subject_machines.as_deref(),
+            &roster.cpu_feature_policies,
         )?
     };
     Ok(LoweredRosterClosure {

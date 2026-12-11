@@ -61,6 +61,7 @@ fn source_target(
                 commitment: model.commitment(),
             }
         }),
+        cpu_feature_policies: None,
         numeric_support: profile.numeric_source_capabilities(),
     })
 }

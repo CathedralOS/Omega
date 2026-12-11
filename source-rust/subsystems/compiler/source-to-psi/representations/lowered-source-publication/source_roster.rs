@@ -130,6 +130,8 @@ pub struct SourceCompilationRoster {
     /// Unified target address representation when the active compilation targets
     /// share a single address width (`32` or `64`); `None` uses the default.
     pub address_model: Option<semantic_vocabulary::ScalarAddressModel>,
+    /// Normalized policies for every target sharing this lowered program.
+    pub cpu_feature_policies: Vec<Option<language_core::cpu_features::TargetCpuFeaturePolicies>>,
 }
 
 impl SourceCompilationRoster {
