@@ -11,6 +11,7 @@ use representations/mono.omg;
 use representations/mono_core.omg as mcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
+use pipeline/03_check/06_lowered-psi-to-checked-psi/check_intervals.omg as intervals;
 use {compiler_foundation}/check_state.omg as cst;
 use case_copies_test.omg as case_copies;
 
@@ -4143,6 +4144,26 @@ machine require_zero(
     crashes? Trap
 {
     require_true(rc == 0);
+}
+
+// Consecutive machine checks reuse this arena. Cover a full reset batch and its tail.
+machine check_place_versions_reset(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |case_copies|::CheckIrTests::run
+    crashes? Trap
+    terminates?
+{
+    cs.dirty_places = 5;
+    cs.place_ver[1] = 1;
+    cs.place_ver[2] = 2;
+    cs.place_ver[3] = 3;
+    cs.place_ver[4] = 4;
+    cs.place_ver[5] = 5;
+    |intervals|::reset_check_state(cs);
+    require_true(cs.place_ver[1] == 0 && cs.place_ver[2] == 0 && cs.place_ver[3] == 0 && cs.place_ver[4] == 0 && cs.place_ver[5] == 0);
 }
 
 machine check_lifecycle_example(
