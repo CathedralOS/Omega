@@ -232,11 +232,11 @@ impl TypedTrees {
         self.product_operand_applications
             .iter()
             .find_map(|(handle, application)| {
-                (application.operand == *operand
-                    && application.environment.as_deref() == environment
-                    && application.owner == owner
-                    && application.role == Some(role))
-                .then_some(handle)
+                (application.owner == owner
+                    && application.role == Some(role)
+                    && application.operand == *operand
+                    && application.environment.as_deref() == environment)
+                    .then_some(handle)
             })
     }
 

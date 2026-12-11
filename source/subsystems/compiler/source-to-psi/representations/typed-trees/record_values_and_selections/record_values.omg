@@ -1,0 +1,273 @@
+public data InheritedScopeRow [copy] {
+    is_boundary: bool;
+    trait_symbol: u32;
+    matches_application: bool;
+    has_witness_field: bool;
+    reaches_closed: bool;
+    crashes_closed: bool;
+}
+
+public data SlotViewStatus [copy] {
+    case Ok;
+    case NotBoundary;
+    case TargetIsBoundary;
+    case NotClosed;
+    case DoesNotInherit;
+    case MismatchedArguments;
+    case Ambiguous;
+    case WitnessField;
+    case OpenReaches;
+    case OpenCrashes;
+}
+
+public data SlotViewResult [copy] {
+    status: SlotViewStatus;
+    parent_index: u64;
+}
+
+public data ConstChainNode [copy] {
+    symbol: u32;
+    schema_matches: bool;
+    evaluated_conformance: u32;
+    init_is_valid: bool;
+    init_is_name: bool;
+    init_target: u32;
+}
+
+public data ChainWalkStatus [copy] {
+    case Resolved;
+    case Cycle;
+    case BadSchema;
+    case LostInit;
+    case ComputedInit;
+}
+
+public data ChainWalkResult [copy] {
+    status: ChainWalkStatus;
+    terminal_symbol: u32;
+    hops: u64;
+}
+
+machine scan_inherited_scopes(
+    scopes: @[InheritedScopeRow],
+    required_trait: u32,
+    closed_schema: bool,
+    idx: u64,
+    saw_same_trait: bool,
+    has_matched: bool,
+    matched_idx: u64
+) -> SlotViewResult
+    requires idx <= scopes.length && matched_idx <= scopes.length
+    terminates by scopes.length - idx
+{
+    match idx == scopes.length {
+        true ->
+            match has_matched {
+                false ->
+                    match saw_same_trait {
+                        false -> SlotViewResult { status: SlotViewStatus::DoesNotInherit, parent_index: 0u64 },
+                        true -> SlotViewResult {
+                                status: SlotViewStatus::MismatchedArguments,
+                                parent_index: 0u64
+                            }
+                    },
+                true ->
+                    match matched_idx < scopes.length {
+                        true -> {
+                            let parent: InheritedScopeRow = scopes[matched_idx];
+                            match parent.has_witness_field {
+                                true -> SlotViewResult {
+                                        status: SlotViewStatus::WitnessField,
+                                        parent_index: matched_idx
+                                    },
+                                false ->
+                                    match !parent.reaches_closed {
+                                        true -> SlotViewResult {
+                                                status: SlotViewStatus::OpenReaches,
+                                                parent_index: matched_idx
+                                            },
+                                        false ->
+                                            match !parent.crashes_closed {
+                                                true -> SlotViewResult {
+                                                        status: SlotViewStatus::OpenCrashes,
+                                                        parent_index: matched_idx
+                                                    },
+                                                false -> SlotViewResult { status: SlotViewStatus::Ok, parent_index: matched_idx }
+                                            }
+                                    }
+                            }
+                        },
+                        false -> SlotViewResult { status: SlotViewStatus::DoesNotInherit, parent_index: 0u64 }
+                    }
+            },
+        false -> {
+            let row: InheritedScopeRow = scopes[idx];
+            match row.is_boundary || row.trait_symbol != required_trait {
+                true -> scan_inherited_scopes(scopes, required_trait, closed_schema, idx + 1u64, saw_same_trait, has_matched, matched_idx),
+                false ->
+                    match !closed_schema || row.matches_application {
+                        true ->
+                            match has_matched {
+                                true -> SlotViewResult { status: SlotViewStatus::Ambiguous, parent_index: 0u64 },
+                                false -> scan_inherited_scopes(scopes, required_trait, closed_schema, idx + 1u64, true, true, idx)
+                            },
+                        false -> scan_inherited_scopes(scopes, required_trait, closed_schema, idx + 1u64, true, has_matched, matched_idx)
+                    }
+            }
+        }
+    }
+}
+
+public machine resolve_boundary_slot_view(
+    slot_is_boundary: bool,
+    slot_has_params: bool,
+    required_is_boundary: bool,
+    required_trait: u32,
+    closed_schema: bool,
+    inherited_scopes: @[InheritedScopeRow]
+) -> SlotViewResult {
+    match !slot_is_boundary {
+        true -> SlotViewResult { status: SlotViewStatus::NotBoundary, parent_index: 0u64 },
+        false ->
+            match required_is_boundary {
+                true -> SlotViewResult { status: SlotViewStatus::TargetIsBoundary, parent_index: 0u64 },
+                false ->
+                    match slot_has_params {
+                        true -> SlotViewResult { status: SlotViewStatus::NotClosed, parent_index: 0u64 },
+                        false -> scan_inherited_scopes(inherited_scopes, required_trait, closed_schema, 0u64, false, false, 0u64)
+                    }
+            }
+    }
+}
+
+machine find_const_node(
+    nodes: @[ConstChainNode],
+    symbol: u32,
+    idx: u64
+) -> u64
+    requires idx <= nodes.length
+    ensures result <= nodes.length
+    terminates by nodes.length - idx
+{
+    match idx == nodes.length {
+        true -> nodes.length,
+        false ->
+            match nodes[idx].symbol == symbol {
+                true -> idx,
+                false -> find_const_node(nodes, symbol, idx + 1u64)
+            }
+    }
+}
+
+machine seen_contains(
+    seen: @mutable [u32],
+    len: u64,
+    idx: u64,
+    symbol: u32
+) -> bool
+    requires idx <= len && len <= seen.length
+    terminates by len - idx
+{
+    match idx == len {
+        true -> false,
+        false ->
+            match seen[idx] == symbol {
+                true -> true,
+                false -> seen_contains(seen, len, idx + 1u64, symbol)
+            }
+    }
+}
+
+machine walk_const_chain_step(
+    nodes: @[ConstChainNode],
+    seen: @mutable [u32],
+    seen_len: u64,
+    symbol: u32,
+    fuel: u64
+) -> ChainWalkResult
+    requires seen_len <= seen.length
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> ChainWalkResult {
+                status: ChainWalkStatus::Cycle,
+                terminal_symbol: symbol,
+                hops: seen_len
+            },
+        false -> {
+            let pos: u64 = find_const_node(nodes, symbol, 0u64);
+            match pos == nodes.length {
+                true -> ChainWalkResult {
+                        status: ChainWalkStatus::Resolved,
+                        terminal_symbol: symbol,
+                        hops: seen_len
+                    },
+                false ->
+                    match seen_contains(seen, seen_len, 0u64, symbol) {
+                        true -> ChainWalkResult {
+                                status: ChainWalkStatus::Cycle,
+                                terminal_symbol: symbol,
+                                hops: seen_len
+                            },
+                        false -> {
+                            let node: ConstChainNode = nodes[pos];
+                            match !node.schema_matches {
+                                true -> ChainWalkResult {
+                                        status: ChainWalkStatus::BadSchema,
+                                        terminal_symbol: symbol,
+                                        hops: seen_len
+                                    },
+                                false -> {
+                                    let next_seen: u64 = match seen_len < seen.length {
+                                        true -> {
+                                            seen[seen_len] = symbol;
+                                            seen_len + 1u64
+                                        },
+                                        false -> seen_len
+                                    };
+                                    match node.evaluated_conformance != 0u32 {
+                                        true ->
+                                            ChainWalkResult {
+                                                status: ChainWalkStatus::Resolved,
+                                                terminal_symbol: node.evaluated_conformance,
+                                                hops: next_seen
+                                            },
+                                        false ->
+                                            match !node.init_is_valid {
+                                                true -> ChainWalkResult {
+                                                        status: ChainWalkStatus::LostInit,
+                                                        terminal_symbol: symbol,
+                                                        hops: next_seen
+                                                    },
+                                                false ->
+                                                    match !node.init_is_name {
+                                                        true ->
+                                                            ChainWalkResult {
+                                                                status: ChainWalkStatus::ComputedInit,
+                                                                terminal_symbol: symbol,
+                                                                hops: next_seen
+                                                            },
+                                                        false -> walk_const_chain_step(nodes, seen, next_seen, node.init_target, fuel - 1u64)
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine walk_const_alias_chain(
+    nodes: @[ConstChainNode],
+    seen: @mutable [u32],
+    start_symbol: u32
+) -> ChainWalkResult {
+    let fuel: u64 = match nodes.length < 18446744073709551615u64 {
+        true -> nodes.length + 1u64,
+        false -> nodes.length
+    };
+    walk_const_chain_step(nodes, seen, 0u64, start_symbol, fuel)
+}
