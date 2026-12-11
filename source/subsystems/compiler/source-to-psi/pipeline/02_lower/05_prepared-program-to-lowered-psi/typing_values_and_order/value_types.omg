@@ -1,0 +1,822 @@
+// Stage 05 value-type resolution, storage-carrier unwrapping, scalar carriers,
+// and type qualification (`read/typing/types/value_types.rs`).
+
+public const STATUS_OK_VALUE: u64 = 0u64;
+public const STATUS_OK_STORAGE: u64 = 1u64;
+public const STATUS_FOREIGN_IDENTITY: u64 = 2u64;
+public const STATUS_UNSUPPORTED: u64 = 3u64;
+public const STATUS_REJECTED: u64 = 4u64;
+
+public const REF_NAMED: u64 = 0u64;
+public const REF_CONSTRAINED: u64 = 1u64;
+public const REF_GENERIC: u64 = 2u64;
+public const REF_CALLABLE: u64 = 3u64;
+public const REF_REFERENCE: u64 = 4u64;
+public const REF_FIXED_ARRAY: u64 = 5u64;
+public const REF_SLICE: u64 = 6u64;
+public const REF_CONST_EXPR: u64 = 7u64;
+public const REF_UNIT: u64 = 8u64;
+
+public const SYM_DATA: u64 = 0u64;
+public const SYM_TYPE_PARAM: u64 = 1u64;
+public const SYM_TYPE_ALIAS: u64 = 2u64;
+public const SYM_CONST: u64 = 3u64;
+public const SYM_OTHER: u64 = 4u64;
+
+public const PURPOSE_VALUE: u64 = 0u64;
+public const PURPOSE_STORAGE: u64 = 1u64;
+
+public const POLICY_NONE: u64 = 0u64;
+public const POLICY_EXACT: u64 = 1u64;
+public const POLICY_WRAPPING: u64 = 2u64;
+public const POLICY_SATURATING: u64 = 3u64;
+public const POLICY_TRAPPING: u64 = 4u64;
+
+public const CONSTRAINT_ARITHMETIC_POLICY: u64 = 0u64;
+public const CONSTRAINT_DECLARED_DOMAIN: u64 = 1u64;
+public const CONSTRAINT_COMPILER_OWNED: u64 = 2u64;
+public const CONSTRAINT_UNKNOWN_NAMED: u64 = 3u64;
+
+public data SymbolRow [copy] {
+    valid: bool;
+    kind: u64;
+    is_builtin_atom: bool;
+    builtin_scalar_id: u64;
+    is_integer_family: bool;
+    integer_is_signed: bool;
+    has_data_decl: bool;
+}
+
+public data TypeRefRow [copy] {
+    kind: u64;
+    symbol: u64;
+    base_type: u64;
+    lifetime_arg_count: u64;
+    arg_start: u64;
+    arg_len: u64;
+    has_closed_data: bool;
+    contract_id: u64;
+    contract_valid: bool;
+    contract_prepared: bool;
+    const_identity: u64;
+}
+
+public data ScopeEntry [copy] {
+    symbol: u64;
+    has_declared: bool;
+    is_rigid: bool;
+    value_id: u64;
+}
+
+public data ConstScopeEntry [copy] {
+    symbol: u64;
+    is_width_binder: bool;
+    owner: u64;
+    value: u64;
+}
+
+public data OpenWidthEntry [copy] {
+    identity: u64;
+    owner: u64;
+    value: u64;
+}
+
+public data SubstitutionEntry [copy] {
+    from_ref: u64;
+    to_ref: u64;
+}
+
+public data ConstraintRow [copy] {
+    kind: u64;
+    policy: u64;
+    domain_id: u64;
+    domain_visible: bool;
+}
+
+public data CarrierResult [copy] {
+    status: u64;
+    handle: u64;
+}
+
+public data ScalarResult [copy] {
+    status: u64;
+    scalar_tag: u64;
+    is_signed: bool;
+    owner: u64;
+    value: u64;
+}
+
+public data DomainSet4 [copy] {
+    len: u64;
+    d0: u64;
+    d1: u64;
+    d2: u64;
+    d3: u64;
+}
+
+public data QualificationState [copy] {
+    status: u64;
+    policy: u64;
+    domains: DomainSet4;
+}
+
+public machine scope_find_loop(
+    scope: @[ScopeEntry],
+    symbol: u64,
+    lo: u64,
+    hi: u64,
+    steps: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= scope.length
+    terminates by steps
+    ensures result <= scope.length
+{
+    match steps == 0u64 || lo >= hi {
+        true -> scope.length,
+        false -> {
+            let span: u64 = hi - lo;
+            let half: u64 = span / 2u64;
+            let mid: u64 = lo + half;
+            let entry: ScopeEntry = scope[mid];
+            match entry.symbol == symbol {
+                true -> mid,
+                false ->
+                    match entry.symbol < symbol {
+                        true -> scope_find_loop(scope, symbol, mid + 1u64, hi, steps - 1u64),
+                        false -> scope_find_loop(scope, symbol, lo, mid, steps - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine scope_find(
+    scope: @[ScopeEntry],
+    symbol: u64
+) -> u64
+    ensures result <= scope.length
+{
+    match scope.length == 0u64 {
+        true -> 0u64,
+        false -> scope_find_loop(scope, symbol, 0u64, scope.length, scope.length)
+    }
+}
+
+public machine const_scope_find_loop(
+    const_scope: @[ConstScopeEntry],
+    symbol: u64,
+    lo: u64,
+    hi: u64,
+    steps: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= const_scope.length
+    terminates by steps
+    ensures result <= const_scope.length
+{
+    match steps == 0u64 || lo >= hi {
+        true -> const_scope.length,
+        false -> {
+            let span: u64 = hi - lo;
+            let half: u64 = span / 2u64;
+            let mid: u64 = lo + half;
+            let entry: ConstScopeEntry = const_scope[mid];
+            match entry.symbol == symbol {
+                true -> mid,
+                false ->
+                    match entry.symbol < symbol {
+                        true -> const_scope_find_loop(const_scope, symbol, mid + 1u64, hi, steps - 1u64),
+                        false -> const_scope_find_loop(const_scope, symbol, lo, mid, steps - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine const_scope_find(
+    const_scope: @[ConstScopeEntry],
+    symbol: u64
+) -> u64
+    ensures result <= const_scope.length
+{
+    match const_scope.length == 0u64 {
+        true -> 0u64,
+        false -> const_scope_find_loop(const_scope, symbol, 0u64, const_scope.length, const_scope.length)
+    }
+}
+
+public machine find_substitution_loop(
+    subs: @[SubstitutionEntry],
+    handle: u64,
+    idx: u64
+) -> u64
+    requires idx <= subs.length
+    terminates by subs.length - idx
+{
+    match idx >= subs.length {
+        true -> handle,
+        false -> {
+            let entry: SubstitutionEntry = subs[idx];
+            match entry.from_ref == handle {
+                true -> entry.to_ref,
+                false -> find_substitution_loop(subs, handle, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine source_head_is_readable(
+    refs: @[TypeRefRow],
+    symbols: @[SymbolRow],
+    scope: @[ScopeEntry],
+    handle: u64
+) -> bool {
+    match handle >= refs.length {
+        true -> false,
+        false -> {
+            let row: TypeRefRow = refs[handle];
+            match row.kind == REF_NAMED {
+                true ->
+                    match row.symbol >= symbols.length {
+                        true -> false,
+                        false -> {
+                            let sym: SymbolRow = symbols[row.symbol];
+                            match sym.valid {
+                                false -> false,
+                                true -> {
+                                    let in_scope: bool = scope_find(scope, row.symbol) < scope.length;
+                                    in_scope || sym.is_builtin_atom || sym.is_integer_family || sym.has_data_decl
+                                }
+                            }
+                        }
+                    },
+                false -> true
+            }
+        }
+    }
+}
+
+public machine declared_value_shape_loop(
+    refs: @[TypeRefRow],
+    symbols: @[SymbolRow],
+    scope: @[ScopeEntry],
+    subs: @[SubstitutionEntry],
+    reading_schema: bool,
+    handle: u64,
+    steps: u64
+) -> u64
+    terminates by steps
+{
+    match steps == 0u64 || handle >= refs.length {
+        true -> STATUS_FOREIGN_IDENTITY,
+        false -> {
+            let supplied: u64 = find_substitution_loop(subs, handle, 0u64);
+            let active: u64 = match source_head_is_readable(refs, symbols, scope, supplied) {
+                true -> supplied,
+                false -> handle
+            };
+            match active >= refs.length {
+                true -> STATUS_FOREIGN_IDENTITY,
+                false -> {
+                    let row: TypeRefRow = refs[active];
+                    match row.kind == REF_NAMED {
+                        true ->
+                            match row.symbol >= symbols.length {
+                                true -> STATUS_FOREIGN_IDENTITY,
+                                false -> {
+                                    let sym: SymbolRow = symbols[row.symbol];
+                                    match sym.valid {
+                                        false -> STATUS_FOREIGN_IDENTITY,
+                                        true -> {
+                                            let pos: u64 = scope_find(scope, row.symbol);
+                                            match pos < scope.length {
+                                                true -> {
+                                                    let entry: ScopeEntry = scope[pos];
+                                                    match entry.has_declared && (reading_schema || !entry.is_rigid) {
+                                                        true -> STATUS_OK_VALUE,
+                                                        false -> STATUS_OK_STORAGE
+                                                    }
+                                                },
+                                                false ->
+                                                    match sym.is_builtin_atom {
+                                                        true -> STATUS_OK_VALUE,
+                                                        false ->
+                                                            match sym.has_data_decl {
+                                                                true -> STATUS_OK_STORAGE,
+                                                                false ->
+                                                                    match sym.kind == SYM_TYPE_PARAM {
+                                                                        true -> STATUS_UNSUPPORTED,
+                                                                        false -> STATUS_REJECTED
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                        false ->
+                            match row.kind == REF_CONSTRAINED {
+                                true -> declared_value_shape_loop(refs, symbols, scope, subs, reading_schema, row.base_type, steps - 1u64),
+                                false ->
+                                    match row.kind == REF_GENERIC {
+                                        true ->
+                                            match row.symbol >= symbols.length {
+                                                true -> STATUS_REJECTED,
+                                                false -> {
+                                                    let sym: SymbolRow = symbols[row.symbol];
+                                                    match sym.is_integer_family {
+                                                        true -> STATUS_OK_VALUE,
+                                                        false ->
+                                                            match row.has_closed_data || sym.has_data_decl {
+                                                                true -> STATUS_OK_STORAGE,
+                                                                false ->
+                                                                    match sym.valid && sym.kind == SYM_TYPE_ALIAS {
+                                                                        true -> STATUS_UNSUPPORTED,
+                                                                        false -> STATUS_REJECTED
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            },
+                                        false ->
+                                            match row.kind == REF_CALLABLE {
+                                                true ->
+                                                    match row.contract_valid {
+                                                        true -> STATUS_OK_VALUE,
+                                                        false -> STATUS_FOREIGN_IDENTITY
+                                                    },
+                                                false ->
+                                                    match row.kind == REF_REFERENCE || row.kind == REF_FIXED_ARRAY || row.kind == REF_SLICE {
+                                                        true -> STATUS_OK_STORAGE,
+                                                        false -> STATUS_REJECTED
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine declared_value_shape(
+    refs: @[TypeRefRow],
+    symbols: @[SymbolRow],
+    scope: @[ScopeEntry],
+    subs: @[SubstitutionEntry],
+    reading_schema: bool,
+    handle: u64
+) -> u64 {
+    let budget: u64 = match refs.length < 18446744073709551615u64 {
+        true -> refs.length + 1u64,
+        false -> refs.length
+    };
+    declared_value_shape_loop(refs, symbols, scope, subs, reading_schema, handle, budget)
+}
+
+public machine visited_contains_loop(
+    visited: @[u64],
+    count: u64,
+    needle: u64,
+    idx: u64
+) -> bool
+    requires count <= visited.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> false,
+        false ->
+            match visited[idx] == needle {
+                true -> true,
+                false -> visited_contains_loop(visited, count, needle, idx + 1u64)
+            }
+    }
+}
+
+// Zero-allocation `storage_carrier`: fast-paths `PURPOSE_VALUE` and
+// non-`Constrained` heads directly, and tracks chains in a 16-slot inline stack.
+public machine storage_carrier_chain(
+    refs: @[TypeRefRow],
+    visited: @mutable [u64],
+    count: u64,
+    handle: u64,
+    steps: u64
+) -> CarrierResult
+    requires count <= visited.length
+    terminates by steps
+{
+    match steps == 0u64 || handle >= refs.length {
+        true -> CarrierResult { status: STATUS_FOREIGN_IDENTITY, handle: 0u64 },
+        false ->
+            match visited_contains_loop(@visited[..], count, handle, 0u64) {
+                true -> CarrierResult { status: STATUS_FOREIGN_IDENTITY, handle: 0u64 },
+                false -> {
+                    let row: TypeRefRow = refs[handle];
+                    match row.kind == REF_CONSTRAINED {
+                        true ->
+                            match count >= visited.length {
+                                true -> CarrierResult { status: STATUS_FOREIGN_IDENTITY, handle: 0u64 },
+                                false -> {
+                                    visited[count] = handle;
+                                    storage_carrier_chain(refs, visited, count + 1u64, row.base_type, steps - 1u64)
+                                }
+                            },
+                        false -> CarrierResult { status: STATUS_OK_VALUE, handle: handle }
+                    }
+                }
+            }
+    }
+}
+
+public machine storage_carrier(
+    refs: @[TypeRefRow],
+    purpose: u64,
+    handle: u64
+) -> CarrierResult {
+    match purpose == PURPOSE_VALUE {
+        true -> CarrierResult { status: STATUS_OK_VALUE, handle: handle },
+        false ->
+            match handle >= refs.length {
+                true -> CarrierResult { status: STATUS_FOREIGN_IDENTITY, handle: 0u64 },
+                false -> {
+                    let row: TypeRefRow = refs[handle];
+                    match row.kind == REF_CONSTRAINED {
+                        true -> {
+                            mutable visited: [u64; 16] = [
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64
+                            ];
+                            visited[0u64] = handle;
+                            storage_carrier_chain(refs, @mutable visited[..], 1u64, row.base_type, 16u64)
+                        },
+                        false -> CarrierResult { status: STATUS_OK_VALUE, handle: handle }
+                    }
+                }
+            }
+    }
+}
+
+public machine open_width_find_loop(
+    open_widths: @[OpenWidthEntry],
+    identity: u64,
+    idx: u64
+) -> u64
+    requires idx <= open_widths.length
+    terminates by open_widths.length - idx
+    ensures result <= open_widths.length
+{
+    match idx >= open_widths.length {
+        true -> open_widths.length,
+        false ->
+            match open_widths[idx].identity == identity {
+                true -> idx,
+                false -> open_width_find_loop(open_widths, identity, idx + 1u64)
+            }
+    }
+}
+
+public machine scalar_type(
+    refs: @[TypeRefRow],
+    arg_pool: @[u64],
+    symbols: @[SymbolRow],
+    const_scope: @[ConstScopeEntry],
+    open_widths: @[OpenWidthEntry],
+    handle: u64
+) -> ScalarResult {
+    let err_foreign: ScalarResult = ScalarResult {
+        status: STATUS_FOREIGN_IDENTITY,
+        scalar_tag: 0u64,
+        is_signed: false,
+        owner: 0u64,
+        value: 0u64
+    };
+    let err_reject: ScalarResult = ScalarResult {
+        status: STATUS_REJECTED,
+        scalar_tag: 0u64,
+        is_signed: false,
+        owner: 0u64,
+        value: 0u64
+    };
+    let err_unserved: ScalarResult = ScalarResult {
+        status: STATUS_UNSUPPORTED,
+        scalar_tag: 0u64,
+        is_signed: false,
+        owner: 0u64,
+        value: 0u64
+    };
+    match handle >= refs.length {
+        true -> err_foreign,
+        false -> {
+            let row: TypeRefRow = refs[handle];
+            match row.kind == REF_NAMED {
+                true ->
+                    match row.symbol >= symbols.length {
+                        true -> err_foreign,
+                        false -> {
+                            let sym: SymbolRow = symbols[row.symbol];
+                            match sym.valid {
+                                false -> err_foreign,
+                                true ->
+                                    match sym.is_builtin_atom {
+                                        true ->
+                                            ScalarResult {
+                                                status: STATUS_OK_VALUE,
+                                                scalar_tag: sym.builtin_scalar_id,
+                                                is_signed: false,
+                                                owner: 0u64,
+                                                value: 0u64
+                                            },
+                                        false -> err_reject
+                                    }
+                            }
+                        }
+                    },
+                false ->
+                    match row.kind == REF_GENERIC {
+                        true ->
+                            match row.symbol >= symbols.length {
+                                true -> err_reject,
+                                false -> {
+                                    let sym: SymbolRow = symbols[row.symbol];
+                                    match sym.is_integer_family {
+                                        false -> err_reject,
+                                        true ->
+                                            match row.lifetime_arg_count != 0u64 || row.arg_len != 1u64 || row.arg_start >= arg_pool.length {
+                                                true -> err_reject,
+                                                false -> {
+                                                    let arg_ref: u64 = arg_pool[row.arg_start];
+                                                    match arg_ref >= refs.length {
+                                                        true -> err_foreign,
+                                                        false -> {
+                                                            let arg_row: TypeRefRow = refs[arg_ref];
+                                                            match arg_row.kind == REF_NAMED {
+                                                                true ->
+                                                                    match arg_row.symbol >= symbols.length {
+                                                                        true -> err_foreign,
+                                                                        false -> {
+                                                                            let arg_sym: SymbolRow = symbols[arg_row.symbol];
+                                                                            match arg_sym.valid {
+                                                                                false -> err_foreign,
+                                                                                true -> {
+                                                                                    let pos: u64 = const_scope_find(const_scope, arg_row.symbol);
+                                                                                    match pos < const_scope.length {
+                                                                                        true -> {
+                                                                                            let binding: ConstScopeEntry = const_scope[pos];
+                                                                                            match binding.is_width_binder {
+                                                                                                true ->
+                                                                                                    ScalarResult {
+                                                                                                        status: STATUS_OK_VALUE,
+                                                                                                        scalar_tag: 100u64,
+                                                                                                        is_signed: sym.integer_is_signed,
+                                                                                                        owner: binding.owner,
+                                                                                                        value: binding.value
+                                                                                                    },
+                                                                                                false -> err_reject
+                                                                                            }
+                                                                                        },
+                                                                                        false ->
+                                                                                            match arg_sym.kind == SYM_TYPE_PARAM || arg_sym.kind == SYM_CONST {
+                                                                                                true -> err_unserved,
+                                                                                                false -> err_reject
+                                                                                            }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    },
+                                                                false ->
+                                                                    match arg_row.kind == REF_CONST_EXPR {
+                                                                        true -> {
+                                                                            let ow_pos: u64 = open_width_find_loop(open_widths, arg_row.const_identity, 0u64);
+                                                                            match ow_pos < open_widths.length {
+                                                                                true -> {
+                                                                                    let ow: OpenWidthEntry = open_widths[ow_pos];
+                                                                                    ScalarResult {
+                                                                                        status: STATUS_OK_VALUE,
+                                                                                        scalar_tag: 100u64,
+                                                                                        is_signed: sym.integer_is_signed,
+                                                                                        owner: ow.owner,
+                                                                                        value: ow.value
+                                                                                    }
+                                                                                },
+                                                                                false -> err_unserved
+                                                                            }
+                                                                        },
+                                                                        false -> err_reject
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            },
+                        false ->
+                            match row.kind == REF_CALLABLE {
+                                true ->
+                                    match row.contract_valid {
+                                        false -> err_foreign,
+                                        true ->
+                                            match row.contract_prepared {
+                                                true ->
+                                                    ScalarResult {
+                                                        status: STATUS_OK_VALUE,
+                                                        scalar_tag: 200u64,
+                                                        is_signed: false,
+                                                        owner: row.contract_id,
+                                                        value: 0u64
+                                                    },
+                                                false -> err_unserved
+                                            }
+                                    },
+                                false -> err_reject
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine domain_set_contains(
+    domains: DomainSet4,
+    domain_id: u64
+) -> bool {
+    let c0: bool = domains.len > 0u64 && domains.d0 == domain_id;
+    let c1: bool = domains.len > 1u64 && domains.d1 == domain_id;
+    let c2: bool = domains.len > 2u64 && domains.d2 == domain_id;
+    let c3: bool = domains.len > 3u64 && domains.d3 == domain_id;
+    c0 || c1 || c2 || c3
+}
+
+public machine domain_set_push(
+    domains: DomainSet4,
+    domain_id: u64
+) -> DomainSet4 {
+    match domains.len == 0u64 {
+        true -> DomainSet4 {
+                len: 1u64,
+                d0: domain_id,
+                d1: domains.d1,
+                d2: domains.d2,
+                d3: domains.d3
+            },
+        false ->
+            match domains.len == 1u64 {
+                true -> DomainSet4 {
+                        len: 2u64,
+                        d0: domains.d0,
+                        d1: domain_id,
+                        d2: domains.d2,
+                        d3: domains.d3
+                    },
+                false ->
+                    match domains.len == 2u64 {
+                        true -> DomainSet4 {
+                                len: 3u64,
+                                d0: domains.d0,
+                                d1: domains.d1,
+                                d2: domain_id,
+                                d3: domains.d3
+                            },
+                        false -> DomainSet4 {
+                                len: 4u64,
+                                d0: domains.d0,
+                                d1: domains.d1,
+                                d2: domains.d2,
+                                d3: domain_id
+                            }
+                    }
+            }
+    }
+}
+
+public machine type_qualification_loop(
+    constraints: @[ConstraintRow],
+    idx: u64,
+    is_integer_carrier: bool,
+    is_unbounded_integer: bool,
+    state: QualificationState
+) -> QualificationState
+    requires idx <= constraints.length
+    terminates by constraints.length - idx
+{
+    match idx >= constraints.length {
+        true -> state,
+        false -> {
+            let c: ConstraintRow = constraints[idx];
+            match c.kind == CONSTRAINT_ARITHMETIC_POLICY {
+                true ->
+                    match c.policy == POLICY_EXACT || c.policy == POLICY_NONE {
+                        true -> type_qualification_loop(constraints, idx + 1u64, is_integer_carrier, is_unbounded_integer, state),
+                        false ->
+                            match state.policy != POLICY_NONE || !is_integer_carrier || is_unbounded_integer {
+                                true -> QualificationState {
+                                        status: STATUS_REJECTED,
+                                        policy: state.policy,
+                                        domains: state.domains
+                                    },
+                                false ->
+                                    type_qualification_loop(
+                                        constraints,
+                                        idx + 1u64,
+                                        is_integer_carrier,
+                                        is_unbounded_integer,
+                                        QualificationState {
+                                            status: STATUS_OK_VALUE,
+                                            policy: c.policy,
+                                            domains: state.domains
+                                        }
+                                    )
+                            }
+                    },
+                false ->
+                    match c.kind == CONSTRAINT_DECLARED_DOMAIN {
+                        true ->
+                            match !c.domain_visible || domain_set_contains(state.domains, c.domain_id) {
+                                true -> QualificationState {
+                                        status: STATUS_REJECTED,
+                                        policy: state.policy,
+                                        domains: state.domains
+                                    },
+                                false ->
+                                    match state.domains.len >= 4u64 {
+                                        true -> QualificationState {
+                                                status: STATUS_UNSUPPORTED,
+                                                policy: state.policy,
+                                                domains: state.domains
+                                            },
+                                        false ->
+                                            type_qualification_loop(
+                                                constraints,
+                                                idx + 1u64,
+                                                is_integer_carrier,
+                                                is_unbounded_integer,
+                                                QualificationState {
+                                                    status: STATUS_OK_VALUE,
+                                                    policy: state.policy,
+                                                    domains: domain_set_push(state.domains, c.domain_id)
+                                                }
+                                            )
+                                    }
+                            },
+                        false ->
+                            match c.kind == CONSTRAINT_COMPILER_OWNED {
+                                true -> QualificationState {
+                                        status: STATUS_UNSUPPORTED,
+                                        policy: state.policy,
+                                        domains: state.domains
+                                    },
+                                false -> QualificationState {
+                                        status: STATUS_REJECTED,
+                                        policy: state.policy,
+                                        domains: state.domains
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine type_qualification(
+    constraints: @[ConstraintRow],
+    is_integer_carrier: bool,
+    is_unbounded_integer: bool,
+    initial_policy: u64
+) -> QualificationState {
+    let init: QualificationState = QualificationState {
+        status: STATUS_OK_VALUE,
+        policy: initial_policy,
+        domains: DomainSet4 { len: 0u64, d0: 0u64, d1: 0u64, d2: 0u64, d3: 0u64 }
+    };
+    type_qualification_loop(constraints, 0u64, is_integer_carrier, is_unbounded_integer, init)
+}
+
+public machine result_type_is_unit(
+    refs: @[TypeRefRow],
+    handle: u64
+) -> bool {
+    match handle >= refs.length {
+        true -> true,
+        false -> refs[handle].kind == REF_UNIT
+    }
+}
