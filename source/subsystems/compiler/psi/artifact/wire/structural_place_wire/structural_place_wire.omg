@@ -1,0 +1,514 @@
+// 1:1 Omega port of
+// source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/structural_wire/structural_place_wire.rs
+//
+// Encodes and decodes TerminalAffineCleanupAction (tags 1, 2, 4, 6; explicitly
+// refusing retired borrowed-cleanup tags 3 and 5), ResidualDiscard,
+// OwnedCleanup headers, and bounded structural argument list counts.
+
+public const OK: u32 = 0u32;
+public const ERR_BUFFER_TOO_SMALL: u32 = 1u32;
+public const ERR_UNEXPECTED_END: u32 = 2u32;
+public const ERR_INVALID_TAG: u32 = 3u32;
+public const ERR_ZERO_IDENTITY: u32 = 4u32;
+
+public const TAG_CLEANUP_DISCARD_ROOT: u8 = 1u8;
+public const TAG_CLEANUP_DISCARD_RESIDUAL: u8 = 2u8;
+// Borrowed-cleanup tags 3 and 5 remain retired.
+public const TAG_CLEANUP_RETIRED_BORROWED_3: u8 = 3u8;
+public const TAG_CLEANUP_RETIRE_HOME: u8 = 4u8;
+public const TAG_CLEANUP_RETIRED_BORROWED_5: u8 = 5u8;
+public const TAG_CLEANUP_INVOKE_OWNED: u8 = 6u8;
+
+public const ACCESS_OWNED: u8 = 1u8;
+public const ACCESS_SHARED_BORROW: u8 = 2u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 3u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 4u8;
+
+public const MIN_STRUCTURAL_ARG_BYTES: u64 = 13u64;
+public const ID_WIRE_BYTES: u64 = 8u64;
+
+public data WireCursor [copy] {
+    code: u32;
+    offset: u64;
+}
+
+public data ReadU8 [copy] {
+    code: u32;
+    offset: u64;
+    value: u8;
+}
+
+public data ReadU32 [copy] {
+    code: u32;
+    offset: u64;
+    value: u32;
+}
+
+public data ReadU64 [copy] {
+    code: u32;
+    offset: u64;
+    value: u64;
+}
+
+public data AffineCleanupAction [copy] {
+    tag: u8;
+    slot_id: u64;
+    access: u8;
+    structural_type: u64;
+    cleanup_machine: u64;
+    claim_transfer_count: u32;
+    obligation_count: u32;
+}
+
+public data DecodeCleanupAction [copy] {
+    code: u32;
+    offset: u64;
+    value: AffineCleanupAction;
+}
+
+public machine write_u8(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u8
+) -> WireCursor {
+    match offset >= buf.length {
+        true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        false -> {
+            buf[offset] = value;
+            WireCursor { code: OK, offset: offset + 1u64 }
+        }
+    }
+}
+
+public machine write_u32_le(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u32
+) -> WireCursor {
+    match buf.length < 4u64 {
+        true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        false ->
+            match offset > buf.length - 4u64 {
+                true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+                false -> {
+                    buf[offset] = (value & 255u32) as u8;
+                    buf[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
+                    buf[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
+                    buf[offset + 3u64] = ((value >> 24u32) & 255u32) as u8;
+                    WireCursor { code: OK, offset: offset + 4u64 }
+                }
+            }
+    }
+}
+
+public machine write_u64_le(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u64
+) -> WireCursor {
+    let lo: u32 = (value & 4294967295u64) as u32;
+    let hi: u32 = ((value >> 32u64) & 4294967295u64) as u32;
+    let r0: WireCursor = write_u32_le(buf, offset, lo);
+    match r0.code == OK {
+        false -> r0,
+        true -> write_u32_le(buf, r0.offset, hi)
+    }
+}
+
+public machine read_u8(
+    buf: @[u8],
+    offset: u64
+) -> ReadU8 {
+    match offset >= buf.length {
+        true -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u8 },
+        false -> ReadU8 { code: OK, offset: offset + 1u64, value: buf[offset] }
+    }
+}
+
+public machine read_u32_le(
+    buf: @[u8],
+    offset: u64
+) -> ReadU32 {
+    match buf.length < 4u64 {
+        true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
+        false ->
+            match offset > buf.length - 4u64 {
+                true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
+                false -> {
+                    let b0: u32 = buf[offset] as u32;
+                    let b1: u32 = (buf[offset + 1u64] as u32) << 8u32;
+                    let b2: u32 = (buf[offset + 2u64] as u32) << 16u32;
+                    let b3: u32 = (buf[offset + 3u64] as u32) << 24u32;
+                    ReadU32 { code: OK, offset: offset + 4u64, value: b0 | b1 | b2 | b3 }
+                }
+            }
+    }
+}
+
+public machine read_u64_le(
+    buf: @[u8],
+    offset: u64
+) -> ReadU64 {
+    let r0: ReadU32 = read_u32_le(buf, offset);
+    match r0.code == OK {
+        false -> ReadU64 { code: r0.code, offset: offset, value: 0u64 },
+        true -> {
+            let r1: ReadU32 = read_u32_le(buf, r0.offset);
+            match r1.code == OK {
+                false -> ReadU64 { code: r1.code, offset: offset, value: 0u64 },
+                true -> {
+                    let lo: u64 = r0.value as u64;
+                    let hi: u64 = (r1.value as u64) << 32u64;
+                    ReadU64 { code: OK, offset: r1.offset, value: lo | hi }
+                }
+            }
+        }
+    }
+}
+
+public machine read_bounded_count(
+    buf: @[u8],
+    offset: u64,
+    min_elem_bytes: u64
+) -> ReadU32
+    requires min_elem_bytes > 0u64
+{
+    let r: ReadU32 = read_u32_le(buf, offset);
+    match r.code == OK {
+        false -> r,
+        true ->
+            match r.offset > buf.length {
+                true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
+                false -> {
+                    let count: u64 = r.value as u64;
+                    let rem: u64 = buf.length - r.offset;
+                    match count > rem / min_elem_bytes {
+                        true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
+                        false -> r
+                    }
+                }
+            }
+    }
+}
+
+public machine is_valid_cleanup_tag(
+    tag: u8
+) -> bool {
+    tag == TAG_CLEANUP_DISCARD_ROOT || tag == TAG_CLEANUP_DISCARD_RESIDUAL || tag == TAG_CLEANUP_RETIRE_HOME || tag == TAG_CLEANUP_INVOKE_OWNED
+}
+
+public machine encode_affine_cleanup_action(
+    buf: @mutable [u8],
+    offset: u64,
+    action: AffineCleanupAction
+) -> WireCursor {
+    match is_valid_cleanup_tag(action.tag) {
+        false -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
+        true ->
+            match action.slot_id == 0u64 {
+                true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+                false ->
+                    match action.tag == TAG_CLEANUP_DISCARD_ROOT || action.tag == TAG_CLEANUP_RETIRE_HOME {
+                        true -> {
+                            let r0: WireCursor = write_u8(buf, offset, action.tag);
+                            match r0.code == OK {
+                                false -> r0,
+                                true -> write_u64_le(buf, r0.offset, action.slot_id)
+                            }
+                        },
+                        false ->
+                            match action.tag == TAG_CLEANUP_DISCARD_RESIDUAL {
+                                true ->
+                                    match action.structural_type == 0u64 {
+                                        true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+                                        false -> {
+                                            let r0: WireCursor = write_u8(buf, offset, TAG_CLEANUP_DISCARD_RESIDUAL);
+                                            match r0.code == OK {
+                                                false -> r0,
+                                                true -> {
+                                                    let r1: WireCursor = write_u64_le(buf, r0.offset, action.slot_id);
+                                                    match r1.code == OK {
+                                                        false -> r1,
+                                                        true -> {
+                                                            // Empty step count (0) followed by structural_type.
+                                                            let r2: WireCursor = write_u32_le(buf, r1.offset, 0u32);
+                                                            match r2.code == OK {
+                                                                false -> r2,
+                                                                true -> write_u64_le(buf, r2.offset, action.structural_type)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                false ->
+                                    match action.structural_type == 0u64 || action.cleanup_machine == 0u64 {
+                                        true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+                                        false ->
+                                            match action.access < ACCESS_OWNED || action.access > ACCESS_WRITE_ONLY_BORROW {
+                                                true -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
+                                                false -> {
+                                                    let r0: WireCursor = write_u8(buf, offset, TAG_CLEANUP_INVOKE_OWNED);
+                                                    match r0.code == OK {
+                                                        false -> r0,
+                                                        true -> {
+                                                            let r1: WireCursor = write_u64_le(buf, r0.offset, action.slot_id);
+                                                            match r1.code == OK {
+                                                                false -> r1,
+                                                                true -> {
+                                                                    let r2: WireCursor = write_u8(buf, r1.offset, action.access);
+                                                                    match r2.code == OK {
+                                                                        false -> r2,
+                                                                        true -> {
+                                                                            let r3: WireCursor = write_u32_le(buf, r2.offset, 0u32);
+                                                                            match r3.code == OK {
+                                                                                false -> r3,
+                                                                                true -> {
+                                                                                    let r4: WireCursor = write_u64_le(buf, r3.offset, action.structural_type);
+                                                                                    match r4.code == OK {
+                                                                                        false -> r4,
+                                                                                        true -> {
+                                                                                            let r5: WireCursor = write_u64_le(
+                                                                                                buf,
+                                                                                                r4.offset,
+                                                                                                action.cleanup_machine
+                                                                                            );
+                                                                                            match r5.code == OK {
+                                                                                                false -> r5,
+                                                                                                true -> {
+                                                                                                    let r6: WireCursor = write_u32_le(
+                                                                                                        buf,
+                                                                                                        r5.offset,
+                                                                                                        action.claim_transfer_count
+                                                                                                    );
+                                                                                                    match r6.code == OK {
+                                                                                                        false -> r6,
+                                                                                                        true ->
+                                                                                                            write_u32_le(
+                                                                                                                buf,
+                                                                                                                r6.offset,
+                                                                                                                action.obligation_count
+                                                                                                            )
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine decode_affine_cleanup_action(
+    buf: @[u8],
+    offset: u64
+) -> DecodeCleanupAction {
+    let fallback: AffineCleanupAction = AffineCleanupAction {
+        tag: 0u8,
+        slot_id: 0u64,
+        access: 0u8,
+        structural_type: 0u64,
+        cleanup_machine: 0u64,
+        claim_transfer_count: 0u32,
+        obligation_count: 0u32
+    };
+    let r0: ReadU8 = read_u8(buf, offset);
+    match r0.code == OK {
+        false -> DecodeCleanupAction { code: r0.code, offset: offset, value: fallback },
+        true ->
+            match is_valid_cleanup_tag(r0.value) {
+                false -> DecodeCleanupAction { code: ERR_INVALID_TAG, offset: offset, value: fallback },
+                true ->
+                    match r0.value == TAG_CLEANUP_DISCARD_ROOT || r0.value == TAG_CLEANUP_RETIRE_HOME {
+                        true -> {
+                            let r1: ReadU64 = read_u64_le(buf, r0.offset);
+                            match r1.code == OK {
+                                false -> DecodeCleanupAction { code: r1.code, offset: offset, value: fallback },
+                                true ->
+                                    match r1.value == 0u64 {
+                                        true -> DecodeCleanupAction { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
+                                        false ->
+                                            DecodeCleanupAction {
+                                                code: OK,
+                                                offset: r1.offset,
+                                                value: AffineCleanupAction {
+                                                    tag: r0.value,
+                                                    slot_id: r1.value,
+                                                    access: 0u8,
+                                                    structural_type: 0u64,
+                                                    cleanup_machine: 0u64,
+                                                    claim_transfer_count: 0u32,
+                                                    obligation_count: 0u32
+                                                }
+                                            }
+                                    }
+                            }
+                        },
+                        false ->
+                            match r0.value == TAG_CLEANUP_DISCARD_RESIDUAL {
+                                true -> {
+                                    let r1: ReadU64 = read_u64_le(buf, r0.offset);
+                                    match r1.code == OK {
+                                        false -> DecodeCleanupAction { code: r1.code, offset: offset, value: fallback },
+                                        true ->
+                                            match r1.value == 0u64 {
+                                                true -> DecodeCleanupAction { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
+                                                false -> {
+                                                    let r2: ReadU32 = read_u32_le(buf, r1.offset);
+                                                    match r2.code == OK {
+                                                        false -> DecodeCleanupAction { code: r2.code, offset: offset, value: fallback },
+                                                        true -> {
+                                                            let r3: ReadU64 = read_u64_le(buf, r2.offset);
+                                                            match r3.code == OK {
+                                                                false -> DecodeCleanupAction { code: r3.code, offset: offset, value: fallback },
+                                                                true ->
+                                                                    match r3.value == 0u64 {
+                                                                        true -> DecodeCleanupAction { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
+                                                                        false ->
+                                                                            DecodeCleanupAction {
+                                                                                code: OK,
+                                                                                offset: r3.offset,
+                                                                                value: AffineCleanupAction {
+                                                                                    tag: TAG_CLEANUP_DISCARD_RESIDUAL,
+                                                                                    slot_id: r1.value,
+                                                                                    access: 0u8,
+                                                                                    structural_type: r3.value,
+                                                                                    cleanup_machine: 0u64,
+                                                                                    claim_transfer_count: 0u32,
+                                                                                    obligation_count: 0u32
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                },
+                                false -> {
+                                    let r1: ReadU64 = read_u64_le(buf, r0.offset);
+                                    match r1.code == OK {
+                                        false -> DecodeCleanupAction { code: r1.code, offset: offset, value: fallback },
+                                        true ->
+                                            match r1.value == 0u64 {
+                                                true -> DecodeCleanupAction { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
+                                                false -> {
+                                                    let r2: ReadU8 = read_u8(buf, r1.offset);
+                                                    match r2.code == OK {
+                                                        false -> DecodeCleanupAction { code: r2.code, offset: offset, value: fallback },
+                                                        true ->
+                                                            match r2.value < ACCESS_OWNED || r2.value > ACCESS_WRITE_ONLY_BORROW {
+                                                                true -> DecodeCleanupAction { code: ERR_INVALID_TAG, offset: offset, value: fallback },
+                                                                false -> {
+                                                                    let r3: ReadU32 = read_u32_le(buf, r2.offset);
+                                                                    match r3.code == OK {
+                                                                        false -> DecodeCleanupAction { code: r3.code, offset: offset, value: fallback },
+                                                                        true -> {
+                                                                            let r4: ReadU64 = read_u64_le(buf, r3.offset);
+                                                                            match r4.code == OK {
+                                                                                false -> DecodeCleanupAction { code: r4.code, offset: offset, value: fallback },
+                                                                                true ->
+                                                                                    match r4.value == 0u64 {
+                                                                                        true ->
+                                                                                            DecodeCleanupAction {
+                                                                                                code: ERR_ZERO_IDENTITY,
+                                                                                                offset: offset,
+                                                                                                value: fallback
+                                                                                            },
+                                                                                        false -> {
+                                                                                            let r5: ReadU64 = read_u64_le(buf, r4.offset);
+                                                                                            match r5.code == OK {
+                                                                                                false ->
+                                                                                                    DecodeCleanupAction {
+                                                                                                        code: r5.code,
+                                                                                                        offset: offset,
+                                                                                                        value: fallback
+                                                                                                    },
+                                                                                                true ->
+                                                                                                    match r5.value == 0u64 {
+                                                                                                        true ->
+                                                                                                            DecodeCleanupAction {
+                                                                                                                code: ERR_ZERO_IDENTITY,
+                                                                                                                offset: offset,
+                                                                                                                value: fallback
+                                                                                                            },
+                                                                                                        false -> {
+                                                                                                            let r6: ReadU32 = read_u32_le(buf, r5.offset);
+                                                                                                            match r6.code == OK {
+                                                                                                                false ->
+                                                                                                                    DecodeCleanupAction {
+                                                                                                                        code: r6.code,
+                                                                                                                        offset: offset,
+                                                                                                                        value: fallback
+                                                                                                                    },
+                                                                                                                true -> {
+                                                                                                                    let r7: ReadU32 = read_bounded_count(
+                                                                                                                        buf,
+                                                                                                                        r6.offset,
+                                                                                                                        ID_WIRE_BYTES
+                                                                                                                    );
+                                                                                                                    match r7.code == OK {
+                                                                                                                        false ->
+                                                                                                                            DecodeCleanupAction {
+                                                                                                                                code: r7.code,
+                                                                                                                                offset: offset,
+                                                                                                                                value: fallback
+                                                                                                                            },
+                                                                                                                        true ->
+                                                                                                                            DecodeCleanupAction {
+                                                                                                                                code: OK,
+                                                                                                                                offset: r7.offset,
+                                                                                                                                value: AffineCleanupAction {
+                                                                                                                                    tag: TAG_CLEANUP_INVOKE_OWNED,
+                                                                                                                                    slot_id: r1.value,
+                                                                                                                                    access: r2.value,
+                                                                                                                                    structural_type: r4.value,
+                                                                                                                                    cleanup_machine: r5.value,
+                                                                                                                                    claim_transfer_count: r6.value,
+                                                                                                                                    obligation_count: r7.value
+                                                                                                                                }
+                                                                                                                            }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine decode_structural_arguments_count(
+    buf: @[u8],
+    offset: u64
+) -> ReadU32 {
+    read_bounded_count(buf, offset, MIN_STRUCTURAL_ARG_BYTES)
+}
