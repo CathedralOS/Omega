@@ -99,7 +99,7 @@ pub(super) fn payload_contract_at_cut(
                 retire_scalar_instances(&mut before, definitions);
             }
             let step = machine.flow.get(&current)?;
-            let mut source_values = BTreeMap::new();
+            let mut source_values = FlatIdMap::new();
             for (actual, destination) in &step.derivations {
                 if !machine.storage_derivations.is_empty()
                     && machine.storage_derivations.contains(&(
@@ -110,15 +110,15 @@ pub(super) fn payload_contract_at_cut(
                 {
                     continue;
                 }
-                if let Some(contract) = before.values.get(&actual.root) {
-                    source_values.entry(actual.root).or_insert_with(|| {
-                        let mut contract = contract.clone();
-                        extend_canonical_premises(
-                            &mut contract.scalar_requirements,
-                            &before.shared_requirements,
-                        );
-                        contract
-                    });
+                if !source_values.contains_key(&actual.root)
+                    && let Some(contract) = before.values.get(&actual.root)
+                {
+                    let mut contract = contract.clone();
+                    extend_canonical_premises(
+                        &mut contract.scalar_requirements,
+                        &before.shared_requirements,
+                    );
+                    source_values.insert(actual.root, contract);
                 }
             }
             let mut after = before;

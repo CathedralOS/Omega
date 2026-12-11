@@ -1,7 +1,5 @@
 use semantic_vocabulary::{Proposition, ScalarTerm, ValueId};
 use std::borrow::Borrow;
-use std::collections::BTreeSet;
-use std::ops::Bound;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
@@ -80,30 +78,36 @@ impl Ord for SharedPremise {
 
 #[derive(Default)]
 pub(crate) struct PremiseTable {
-    rows: BTreeSet<SharedPremise>,
+    rows: Vec<SharedPremise>,
 }
 
 impl PremiseTable {
     pub(crate) fn intern(&mut self, proposition: Proposition) -> SharedPremise {
-        if let Some(existing) = self.rows.get(&proposition) {
-            return existing.clone();
+        match self
+            .rows
+            .binary_search_by(|row| row.0.proposition.cmp(&proposition))
+        {
+            Ok(index) => self.rows[index].clone(),
+            Err(index) => self.insert_at(index, proposition),
         }
-        self.insert(proposition)
     }
 
     pub(crate) fn intern_ref(&mut self, proposition: &Proposition) -> SharedPremise {
-        if let Some(existing) = self.rows.get(proposition) {
-            return existing.clone();
+        match self
+            .rows
+            .binary_search_by(|row| row.0.proposition.cmp(proposition))
+        {
+            Ok(index) => self.rows[index].clone(),
+            Err(index) => self.insert_at(index, proposition.clone()),
         }
-        self.insert(proposition.clone())
     }
 
-    fn insert(&mut self, proposition: Proposition) -> SharedPremise {
-        let rank = match self.free_rank(&proposition) {
+    fn insert_at(&mut self, index: usize, proposition: Proposition) -> SharedPremise {
+        let rank = match self.free_rank_at(index) {
             Some(rank) => rank,
             None => {
                 self.renumber();
-                self.free_rank(&proposition)
+                self.free_rank_at(index)
                     .expect("renumbered premise ranks leave a gap between neighbors")
             }
         };
@@ -121,21 +125,16 @@ impl PremiseTable {
             substitution_stable,
             rank: AtomicU64::new(rank),
         }));
-        self.rows.insert(premise.clone());
+        self.rows.insert(index, premise.clone());
         premise
     }
 
-    fn free_rank(&self, proposition: &Proposition) -> Option<u64> {
-        let below = self
-            .rows
-            .range::<Proposition, _>((Bound::Unbounded, Bound::Excluded(proposition)))
-            .next_back()
+    fn free_rank_at(&self, index: usize) -> Option<u64> {
+        let below = index
+            .checked_sub(1)
+            .and_then(|prev| self.rows.get(prev))
             .map(SharedPremise::rank);
-        let above = self
-            .rows
-            .range::<Proposition, _>((Bound::Excluded(proposition), Bound::Unbounded))
-            .next()
-            .map(SharedPremise::rank);
+        let above = self.rows.get(index).map(SharedPremise::rank);
         match (below, above) {
             (None, None) => Some(RANK_SPACING),
             (Some(below), None) => below.checked_add(RANK_SPACING),

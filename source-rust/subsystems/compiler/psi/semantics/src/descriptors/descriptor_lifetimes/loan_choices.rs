@@ -6,7 +6,7 @@ use super::{
     DescriptorPosition,
 };
 use semantic_vocabulary::{EdgeId, ObligationId};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) type LoanChoiceLocation = (DescriptorPosition, DescriptorLocation);
 
@@ -136,17 +136,25 @@ pub(crate) fn joined_loan_authority(
             .map(|(id, life)| (LoanChoice::Loan(*id), *life))
             .chain(incoming.map(|(input, life)| (LoanChoice::Incoming(input.clone()), life)))
     };
-    let mut predecessors = HashMap::<
+    let step_positions: Vec<DescriptorPosition> = steps.keys().copied().collect();
+    let mut predecessors: Vec<Vec<(DescriptorPosition, &DescriptorFlowEdge)>> =
+        vec![Vec::new(); step_positions.len()];
+    let mut overflow_predecessors: Vec<(
         DescriptorPosition,
         Vec<(DescriptorPosition, &DescriptorFlowEdge)>,
-        arena::BuildIndexHasher,
-    >::with_capacity_and_hasher(steps.len(), arena::BuildIndexHasher);
-    for (position, step) in steps {
+    )> = Vec::new();
+    for (&position, step) in steps {
         for edge in &step.successors {
-            predecessors
-                .entry(edge.target)
-                .or_default()
-                .push((*position, edge));
+            if let Ok(idx) = step_positions.binary_search(&edge.target) {
+                predecessors[idx].push((position, edge));
+            } else {
+                match overflow_predecessors.binary_search_by_key(&edge.target, |(p, _)| *p) {
+                    Ok(idx) => overflow_predecessors[idx].1.push((position, edge)),
+                    Err(idx) => {
+                        overflow_predecessors.insert(idx, (edge.target, vec![(position, edge)]));
+                    }
+                }
+            }
         }
     }
 
@@ -178,7 +186,19 @@ pub(crate) fn joined_loan_authority(
         }
 
         let mut arrivals = Vec::new();
-        for &(from, edge) in predecessors.get(at)? {
+        let incoming = if let Ok(idx) = step_positions.binary_search(at) {
+            let list = &predecessors[idx];
+            if list.is_empty() {
+                return None;
+            }
+            list.as_slice()
+        } else {
+            let idx = overflow_predecessors
+                .binary_search_by_key(at, |(p, _)| *p)
+                .ok()?;
+            overflow_predecessors[idx].1.as_slice()
+        };
+        for &(from, edge) in incoming {
             names.clear();
             for (_, lifetime) in sources() {
                 if let Some(surviving) = lifetime.surviving.get(&from) {
