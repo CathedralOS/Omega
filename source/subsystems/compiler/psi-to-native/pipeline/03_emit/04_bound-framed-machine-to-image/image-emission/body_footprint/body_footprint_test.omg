@@ -1,0 +1,81 @@
+use body_footprint.omg as bf;
+
+public trait BodyFootprintTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_encoded_row_index_fast_path_and_lookup()
+    satisfies BodyFootprintTests::run
+    crashes? Trap
+{
+    let owners: [|bf|::RowKey; 3] = [
+        |bf|::RowKey { machine_id: 1u64, instruction_id: 10u64 },
+        |bf|::RowKey { machine_id: 1u64, instruction_id: 20u64 },
+        |bf|::RowKey { machine_id: 2u64, instruction_id: 5u64 }
+    ];
+    let check_ok: |bf|::RowIndexCheck = |bf|::index_encoded_rows_check(@owners[..], @owners[..]);
+    assert_true(check_ok.status == |bf|::STATUS_OK && check_ok.strictly_sorted);
+
+    let hit: |bf|::RowLookupResult = |bf|::lookup_encoded_row(@owners[..], |bf|::RowKey { machine_id: 1u64, instruction_id: 20u64 });
+    assert_true(hit.found && hit.index == 1u64);
+
+    let miss: |bf|::RowLookupResult = |bf|::lookup_encoded_row(@owners[..], |bf|::RowKey { machine_id: 1u64, instruction_id: 15u64 });
+    assert_true(!miss.found);
+
+    // Unsorted (but matching) owners marks strictly_sorted = false so fallback sort runs
+    let unsorted: [|bf|::RowKey; 2] = [
+        |bf|::RowKey { machine_id: 2u64, instruction_id: 1u64 },
+        |bf|::RowKey { machine_id: 1u64, instruction_id: 1u64 }
+    ];
+    let check_unsorted: |bf|::RowIndexCheck = |bf|::index_encoded_rows_check(@unsorted[..], @unsorted[..]);
+    assert_true(check_unsorted.status == |bf|::STATUS_OK && !check_unsorted.strictly_sorted);
+}
+
+public machine test_family_states_transport_and_opaque_preemption()
+    satisfies BodyFootprintTests::run
+    crashes? Trap
+{
+    assert_true(|bf|::is_valid_internal_call_transport(|bf|::ARCH_X86_64, |bf|::FIXUP_X86_CALL_REL32));
+    assert_true(!|bf|::is_valid_internal_call_transport(|bf|::ARCH_X86_64, |bf|::FIXUP_AARCH64_BL_IMM26));
+    assert_true(|bf|::is_valid_internal_call_transport(|bf|::ARCH_AARCH64, |bf|::FIXUP_AARCH64_B_IMM26));
+
+    let seg: |bf|::FamilyStateEffect = |bf|::classify_family_machine_states(|bf|::FAM_CODE_SEGMENT_RELOAD);
+    assert_true(seg.states_mask == (|bf|::STATE_CONTROL | |bf|::STATE_SEGMENT) && seg.clobbers_mask == |bf|::STATE_SEGMENT);
+
+    let fx_save: |bf|::FamilyStateEffect = |bf|::classify_family_machine_states(|bf|::FAM_FX_STATE_SAVE);
+    assert_true(fx_save.clobbers_mask == 0u64 && (fx_save.states_mask & |bf|::STATE_EXTENDED) != 0u64);
+
+    let gdt_load: |bf|::FamilyStateEffect = |bf|::classify_family_machine_states(|bf|::FAM_GDT_LOAD);
+    assert_true(gdt_load.states_mask == |bf|::STATE_CONTROL && gdt_load.clobbers_mask == |bf|::STATE_CONTROL);
+
+    let opaque_ok: |bf|::OpaqueCallCheck = |bf|::validate_opaque_provider_call(
+        |bf|::PREEMPTION_MASKED,
+        |bf|::PREEMPTION_MASKED,
+        0u64,
+        |bf|::STATE_EXTENDED | |bf|::STATE_FLAGS
+    );
+    assert_true(opaque_ok.status == |bf|::STATUS_OK && opaque_ok.opaque_control);
+
+    let opaque_unmasked: |bf|::OpaqueCallCheck = |bf|::validate_opaque_provider_call(
+        |bf|::PREEMPTION_MASKED,
+        |bf|::PREEMPTION_UNMASKED,
+        0u64,
+        |bf|::STATE_FLAGS
+    );
+    assert_true(opaque_unmasked.status == |bf|::ERR_UNSUPPORTED);
+}

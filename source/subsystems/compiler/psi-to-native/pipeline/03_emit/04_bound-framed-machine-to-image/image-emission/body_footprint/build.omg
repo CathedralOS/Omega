@@ -1,0 +1,8 @@
+use body_footprint_test.omg as bftest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "image_emission_body_footprint" };
+    _ = builder.tests.group::<|bftest|::BodyFootprintTests::run>();
+}

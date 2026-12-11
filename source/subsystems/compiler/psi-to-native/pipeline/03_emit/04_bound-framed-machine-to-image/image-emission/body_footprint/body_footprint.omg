@@ -1,0 +1,253 @@
+public const STATUS_OK: u64 = 0u64;
+public const ERR_MISMATCH: u64 = 1u64;
+public const ERR_UNSUPPORTED: u64 = 2u64;
+
+public const ARCH_X86_64: u64 = 1u64;
+public const ARCH_AARCH64: u64 = 2u64;
+public const ARCH_WASM32: u64 = 3u64;
+
+public const FIXUP_X86_CALL_REL32: u64 = 1u64;
+public const FIXUP_X86_JMP_REL32: u64 = 2u64;
+public const FIXUP_AARCH64_BL_IMM26: u64 = 3u64;
+public const FIXUP_AARCH64_B_IMM26: u64 = 4u64;
+
+public const PREEMPTION_UNMASKED: u64 = 0u64;
+public const PREEMPTION_MASKED: u64 = 1u64;
+
+public const STATE_CONTROL: u64 = 1u64;
+public const STATE_SEGMENT: u64 = 2u64;
+public const STATE_VECTOR_REGISTERS: u64 = 4u64;
+public const STATE_EXTENDED: u64 = 8u64;
+public const STATE_FLAGS: u64 = 16u64;
+public const STATE_INSTRUCTION_POINTER: u64 = 32u64;
+public const STATE_STACK_POINTER: u64 = 64u64;
+
+public const FAM_ORDINARY: u64 = 0u64;
+public const FAM_CODE_SEGMENT_RELOAD: u64 = 1u64;
+public const FAM_DATA_SEGMENT_RELOAD: u64 = 2u64;
+public const FAM_FX_STATE_SAVE: u64 = 3u64;
+public const FAM_FX_STATE_RESTORE: u64 = 4u64;
+public const FAM_PRIVILEGE_RETURN: u64 = 5u64;
+public const FAM_SEGMENT_SELECTOR_READ: u64 = 6u64;
+public const FAM_CONTROL_REG_READ: u64 = 7u64;
+public const FAM_CONTROL_REG_WRITE: u64 = 8u64;
+public const FAM_GDT_LOAD: u64 = 9u64;
+public const FAM_GDT_STORE: u64 = 10u64;
+public const FAM_TASK_REG_ACTIVATE: u64 = 11u64;
+public const FAM_TASK_REG_READ: u64 = 12u64;
+public const FAM_INTERRUPT_CPU_CHECK: u64 = 13u64;
+public const FAM_INTERRUPT_TASK_COMMIT: u64 = 14u64;
+public const FAM_INTERRUPT_TABLE_PUB: u64 = 15u64;
+
+public data RowKey [copy] {
+    machine_id: u64;
+    instruction_id: u64;
+}
+
+public data RowIndexCheck [copy] {
+    status: u64;
+    strictly_sorted: bool;
+}
+
+public data RowLookupResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data FamilyStateEffect [copy] {
+    states_mask: u64;
+    clobbers_mask: u64;
+}
+
+public data OpaqueCallCheck [copy] {
+    status: u64;
+    opaque_control: bool;
+    added_states: u64;
+    added_clobbers: u64;
+}
+
+machine key_less(
+    a: RowKey,
+    b: RowKey
+) -> bool {
+    a.machine_id < b.machine_id || (a.machine_id == b.machine_id && a.instruction_id < b.instruction_id)
+}
+
+machine key_equal(
+    a: RowKey,
+    b: RowKey
+) -> bool {
+    a.machine_id == b.machine_id && a.instruction_id == b.instruction_id
+}
+
+machine verify_owners_loop(
+    owners: @[RowKey],
+    rows: @[RowKey],
+    idx: u64,
+    strictly_sorted: bool
+) -> RowIndexCheck
+    requires idx <= owners.length && owners.length == rows.length
+    terminates by owners.length - idx
+{
+    match idx >= owners.length {
+        true -> RowIndexCheck { status: STATUS_OK, strictly_sorted: strictly_sorted },
+        false -> {
+            let owner: RowKey = owners[idx];
+            let row: RowKey = rows[idx];
+            match !key_equal(owner, row) {
+                true -> RowIndexCheck { status: ERR_MISMATCH, strictly_sorted: false },
+                false -> {
+                    let next_sorted: bool = match idx == 0u64 {
+                        true -> strictly_sorted,
+                        false -> strictly_sorted && key_less(rows[idx - 1u64], row)
+                    };
+                    verify_owners_loop(owners, rows, idx + 1u64, next_sorted)
+                }
+            }
+        }
+    }
+}
+
+public machine index_encoded_rows_check(
+    owners: @[RowKey],
+    rows: @[RowKey]
+) -> RowIndexCheck {
+    match owners.length != rows.length {
+        true -> RowIndexCheck { status: ERR_MISMATCH, strictly_sorted: false },
+        false -> verify_owners_loop(owners, rows, 0u64, true)
+    }
+}
+
+machine bs_row_key(
+    rows: @[RowKey],
+    target: RowKey,
+    lo: u64,
+    hi: u64,
+    steps: u64
+) -> RowLookupResult
+    requires lo <= hi && hi <= rows.length
+    terminates by steps
+{
+    match steps == 0u64 {
+        true -> RowLookupResult { found: false, index: 0u64 },
+        false ->
+            match lo >= hi {
+                true -> RowLookupResult { found: false, index: 0u64 },
+                false -> {
+                    let mid: u64 = lo + (hi - lo) / 2u64;
+                    let row: RowKey = rows[mid];
+                    match key_equal(row, target) {
+                        true -> RowLookupResult { found: true, index: mid },
+                        false ->
+                            match key_less(row, target) {
+                                true -> bs_row_key(rows, target, mid + 1u64, hi, steps - 1u64),
+                                false -> bs_row_key(rows, target, lo, mid, steps - 1u64)
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine lookup_encoded_row(
+    rows: @[RowKey],
+    target: RowKey
+) -> RowLookupResult {
+    bs_row_key(rows, target, 0u64, rows.length, rows.length)
+}
+
+public machine is_valid_internal_call_transport(
+    architecture: u64,
+    fixup_kind: u64
+) -> bool {
+    match architecture == ARCH_X86_64 {
+        true -> fixup_kind == FIXUP_X86_CALL_REL32 || fixup_kind == FIXUP_X86_JMP_REL32,
+        false ->
+            match architecture == ARCH_AARCH64 {
+                true -> fixup_kind == FIXUP_AARCH64_BL_IMM26 || fixup_kind == FIXUP_AARCH64_B_IMM26,
+                false -> false
+            }
+    }
+}
+
+public machine classify_family_machine_states(
+    family: u64
+) -> FamilyStateEffect {
+    match family == FAM_CODE_SEGMENT_RELOAD || family == FAM_DATA_SEGMENT_RELOAD {
+        true -> FamilyStateEffect {
+                states_mask: STATE_CONTROL | STATE_SEGMENT,
+                clobbers_mask: STATE_SEGMENT
+            },
+        false ->
+            match family == FAM_FX_STATE_SAVE {
+                true -> FamilyStateEffect {
+                        states_mask: STATE_VECTOR_REGISTERS | STATE_EXTENDED | STATE_CONTROL,
+                        clobbers_mask: 0u64
+                    },
+                false ->
+                    match family == FAM_FX_STATE_RESTORE {
+                        true -> {
+                            let m: u64 = STATE_VECTOR_REGISTERS | STATE_EXTENDED | STATE_CONTROL;
+                            FamilyStateEffect { states_mask: m, clobbers_mask: m }
+                        },
+                        false ->
+                            match family == FAM_PRIVILEGE_RETURN {
+                                true -> {
+                                    let m: u64 = STATE_CONTROL | STATE_SEGMENT | STATE_FLAGS | STATE_INSTRUCTION_POINTER | STATE_STACK_POINTER;
+                                    FamilyStateEffect { states_mask: m, clobbers_mask: m }
+                                },
+                                false ->
+                                    match family == FAM_SEGMENT_SELECTOR_READ {
+                                        true -> FamilyStateEffect { states_mask: STATE_SEGMENT, clobbers_mask: 0u64 },
+                                        false ->
+                                            match family == FAM_CONTROL_REG_READ || family == FAM_GDT_STORE || family == FAM_INTERRUPT_CPU_CHECK
+                                                    || family == FAM_TASK_REG_READ {
+                                                true -> FamilyStateEffect { states_mask: STATE_CONTROL, clobbers_mask: 0u64 },
+                                                false ->
+                                                    match family == FAM_GDT_LOAD || family == FAM_TASK_REG_ACTIVATE || family == FAM_INTERRUPT_TASK_COMMIT
+                                                            || family == FAM_INTERRUPT_TABLE_PUB || family == FAM_CONTROL_REG_WRITE {
+                                                        true -> FamilyStateEffect { states_mask: STATE_CONTROL, clobbers_mask: STATE_CONTROL },
+                                                        false -> FamilyStateEffect { states_mask: 0u64, clobbers_mask: 0u64 }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_opaque_provider_call(
+    caller_preemption: u64,
+    provider_preemption: u64,
+    callback_count: u64,
+    permitted_transitive_mask: u64
+) -> OpaqueCallCheck {
+    match callback_count != 0u64 {
+        true -> OpaqueCallCheck {
+                status: ERR_UNSUPPORTED,
+                opaque_control: false,
+                added_states: 0u64,
+                added_clobbers: 0u64
+            },
+        false ->
+            match caller_preemption == PREEMPTION_MASKED && provider_preemption != PREEMPTION_MASKED {
+                true -> OpaqueCallCheck {
+                        status: ERR_UNSUPPORTED,
+                        opaque_control: false,
+                        added_states: 0u64,
+                        added_clobbers: 0u64
+                    },
+                false -> {
+                    let ctrl_ext: u64 = STATE_CONTROL | STATE_EXTENDED;
+                    let touches_ctrl: bool = (permitted_transitive_mask & ctrl_ext) != 0u64;
+                    OpaqueCallCheck {
+                        status: STATUS_OK,
+                        opaque_control: touches_ctrl,
+                        added_states: permitted_transitive_mask,
+                        added_clobbers: permitted_transitive_mask
+                    }
+                }
+            }
+    }
+}

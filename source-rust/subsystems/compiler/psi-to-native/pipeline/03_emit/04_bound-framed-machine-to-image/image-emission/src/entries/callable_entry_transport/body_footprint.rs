@@ -81,7 +81,8 @@ pub(super) fn collect_from(
         MachineStateSet::empty(),
     );
     let mut visited = arena::IdSet::<MachineId>::default();
-    let mut pending = vec![entry];
+    let mut pending = Vec::with_capacity(1 + callable_invocations.roots.len());
+    pending.push(entry);
     pending.extend(callable_invocations.roots.iter().copied());
     let mut frame_floating_control = false;
     let mut opaque_control = false;
@@ -375,12 +376,38 @@ pub(super) fn collect_from(
     Ok(NativeBodyCpuState(effects))
 }
 
-fn index_encoded_rows(
+enum EncodedRowsIndex<'a> {
+    Direct(&'a [PlacedInstructionEffects]),
+    Sorted(Vec<&'a PlacedInstructionEffects>),
+}
+
+impl<'a> EncodedRowsIndex<'a> {
+    fn get(
+        &self,
+        machine: MachineId,
+        instruction: SelectedInstructionId,
+    ) -> Option<&'a PlacedInstructionEffects> {
+        let key = (machine, instruction);
+        match self {
+            Self::Direct(rows) => rows
+                .binary_search_by_key(&key, |row| (row.machine, row.instruction))
+                .ok()
+                .map(|position| &rows[position]),
+            Self::Sorted(rows) => rows
+                .binary_search_by_key(&key, |row| (row.machine, row.instruction))
+                .ok()
+                .map(|position| rows[position]),
+        }
+    }
+}
+
+fn index_encoded_rows<'a>(
     owners: impl IntoIterator<Item = (MachineId, SelectedInstructionId)>,
-    rows: &[PlacedInstructionEffects],
-) -> Result<Vec<&PlacedInstructionEffects>, Error> {
+    rows: &'a [PlacedInstructionEffects],
+) -> Result<EncodedRowsIndex<'a>, Error> {
     let mut encoded = rows.iter();
-    let mut indexed = Vec::with_capacity(rows.len());
+    let mut prev_key: Option<(MachineId, SelectedInstructionId)> = None;
+    let mut strictly_sorted = true;
     for owner in owners {
         let row = encoded.next().ok_or(Error::Mismatch(
             "interrupt encoding omits a physical instruction",
@@ -390,13 +417,20 @@ fn index_encoded_rows(
                 "interrupt encoding differs from physical instruction order",
             ));
         }
-        indexed.push(row);
+        if prev_key.is_some_and(|prev| prev >= owner) {
+            strictly_sorted = false;
+        }
+        prev_key = Some(owner);
     }
     if encoded.next().is_some() {
         return Err(Error::Mismatch(
             "interrupt encoding has an unowned physical instruction",
         ));
     }
+    if strictly_sorted {
+        return Ok(EncodedRowsIndex::Direct(rows));
+    }
+    let mut indexed: Vec<&'a PlacedInstructionEffects> = rows.iter().collect();
     indexed.sort_unstable_by_key(|row| (row.machine, row.instruction));
     if indexed.windows(2).any(|pair| {
         pair[0].machine == pair[1].machine && pair[0].instruction == pair[1].instruction
@@ -405,19 +439,15 @@ fn index_encoded_rows(
             "interrupt function repeats a physical instruction identity",
         ));
     }
-    Ok(indexed)
+    Ok(EncodedRowsIndex::Sorted(indexed))
 }
 
 fn encoded_row<'a>(
-    rows: &[&'a PlacedInstructionEffects],
+    rows: &EncodedRowsIndex<'a>,
     machine: MachineId,
     instruction: SelectedInstructionId,
 ) -> Option<&'a PlacedInstructionEffects> {
-    rows.binary_search_by_key(&(machine, instruction), |row| {
-        (row.machine, row.instruction)
-    })
-    .ok()
-    .map(|position| rows[position])
+    rows.get(machine, instruction)
 }
 
 fn direct_call_effects(architecture: target::Architecture) -> Result<StateEffectsEvidence, Error> {
