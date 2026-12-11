@@ -60,6 +60,7 @@ pub(super) fn establishes(goal: &Proposition) -> Result<bool, ClosedIntegerEvalu
         return Err(ResourceLimitExceeded);
     }
     let equality = matches!(goal, Proposition::Equal(..));
+    let strict = matches!(goal, Proposition::LessThan(..));
     let mut values: Vec<u64> = vec![0u64; tape.len()];
     // Evaluate from the most significant 64-bit limb down so ordered
     // comparisons settle at the highest differing bit across arbitrary widths.
@@ -82,24 +83,26 @@ pub(super) fn establishes(goal: &Proposition) -> Result<bool, ClosedIntegerEvalu
         } else {
             0
         };
+        // Constant limb values do not vary across input truth-table rows.
+        for (slot, &op) in tape.iter().enumerate() {
+            if let Word::Constant(base) = op {
+                values[slot] = constants[base + limb] & mask;
+            }
+        }
         let mut may_be_greater = 0u64;
         let mut must_be_less = mask;
         for row in 0..rows {
             for (slot, &op) in tape.iter().enumerate() {
-                values[slot] = match op {
+                match op {
+                    Word::Constant(_) => {}
                     Word::Atom(bit) => {
-                        if row & (1 << bit) == 0 {
-                            0
-                        } else {
-                            mask
-                        }
+                        values[slot] = if row & (1 << bit) == 0 { 0 } else { mask };
                     }
-                    Word::Constant(base) => constants[base + limb] & mask,
-                    Word::Not(x) => !values[x] & mask,
-                    Word::And(x, y) => values[x] & values[y],
-                    Word::Or(x, y) => values[x] | values[y],
-                    Word::Xor(x, y) => values[x] ^ values[y],
-                };
+                    Word::Not(x) => values[slot] = !values[x] & mask,
+                    Word::And(x, y) => values[slot] = values[x] & values[y],
+                    Word::Or(x, y) => values[slot] = values[x] | values[y],
+                    Word::Xor(x, y) => values[slot] = values[x] ^ values[y],
+                }
             }
             let (lhs, rhs) = (values[left] ^ bias, values[right] ^ bias);
             if equality {
@@ -110,6 +113,12 @@ pub(super) fn establishes(goal: &Proposition) -> Result<bool, ClosedIntegerEvalu
             }
             may_be_greater |= lhs & !rhs;
             must_be_less &= !lhs & rhs;
+            // `may_be_greater` only grows and `must_be_less` only shrinks, so
+            // once `may_be_greater > must_be_less` the final outcome for this
+            // limb is guaranteed `Ordering::Greater` (both `<` and `<=` fail).
+            if may_be_greater > must_be_less || (limbs == 1 && strict && must_be_less == 0) {
+                return Ok(false);
+            }
         }
         if !equality && may_be_greater != must_be_less {
             ordered_outcome = may_be_greater.cmp(&must_be_less);

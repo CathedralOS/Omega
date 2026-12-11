@@ -35,9 +35,11 @@ struct Comparison {
 
 struct Decision {
     carrier: IntegerType,
+    literal_stride: usize,
     terms: Vec<(Word, usize)>,
     atoms: Vec<ValueId>,
-    literals: Vec<Vec<u8>>,
+    literals: Vec<u8>,
+    literal_count: usize,
     visits: usize,
     state_bits: usize,
     comparisons: Vec<Comparison>,
@@ -62,11 +64,21 @@ impl Decision {
             ScalarTerm::Integer { .. } | ScalarTerm::WideInteger { .. } => {
                 let (_, big) = term.integer_big()?;
                 let bytes = self.carrier.to_twos_complement_le_bytes(&big)?;
-                let slot = if let Some(index) = self.literals.iter().position(|b| *b == bytes) {
+                let stride = self.literal_stride;
+                let existing = (0..self.literal_count).find(|&slot| {
+                    let row = &self.literals[slot * stride..(slot + 1) * stride];
+                    let copy_len = bytes.len().min(stride);
+                    row[..copy_len] == bytes[..copy_len] && row[copy_len..].iter().all(|&b| b == 0)
+                });
+                let slot = if let Some(index) = existing {
                     index
                 } else {
-                    let index = self.literals.len();
-                    self.literals.push(bytes);
+                    let index = self.literal_count;
+                    let base = self.literals.len();
+                    self.literals.resize(base + stride, 0);
+                    let copy_len = bytes.len().min(stride);
+                    self.literals[base..base + copy_len].copy_from_slice(&bytes[..copy_len]);
+                    self.literal_count += 1;
                     index
                 };
                 Word::Literal(slot)
@@ -121,10 +133,22 @@ impl Decision {
         Some(bit)
     }
 
+    fn literal_bits_at(&self, byte_index: usize, bit_offset: u8) -> u128 {
+        let mut mask = 0u128;
+        if byte_index < self.literal_stride {
+            for slot in 0..self.literal_count {
+                let byte = self.literals[slot * self.literal_stride + byte_index];
+                if (byte >> bit_offset) & 1 != 0 {
+                    mask |= 1u128 << slot;
+                }
+            }
+        }
+        mask
+    }
+
     fn step(
         &self,
-        byte_index: usize,
-        bit_offset: u8,
+        literal_bits: u128,
         sign_bit: bool,
         row: usize,
         before: u16,
@@ -133,11 +157,7 @@ impl Decision {
         let mut after = 0u16;
         for (index, &(op, carry)) in self.terms.iter().enumerate() {
             let value = match op {
-                Word::Literal(slot) => {
-                    let bytes = &self.literals[slot];
-                    let byte = bytes.get(byte_index).copied().unwrap_or(0);
-                    (byte >> bit_offset) & 1 != 0
-                }
+                Word::Literal(slot) => (literal_bits >> slot) & 1 != 0,
                 Word::Atom(bit) => row & bit != 0,
                 Word::Add(left, right) | Word::Subtract(left, right) => {
                     let (a, b, c) = (values[left], values[right], before & (carry as u16) != 0);
@@ -194,9 +214,11 @@ pub(super) fn establishes(proposition: &Proposition) -> Option<bool> {
     }
     let mut decision = Decision {
         carrier,
+        literal_stride: usize::from(width).div_ceil(8),
         terms: vec![],
         atoms: vec![],
         literals: vec![],
+        literal_count: 0,
         visits: MAX_TERMS,
         state_bits: 0,
         comparisons: vec![],
@@ -237,12 +259,12 @@ pub(super) fn establishes(proposition: &Proposition) -> Option<bool> {
         let sign_bit = pos + 1 == width && carrier.sign() == IntegerSign::Signed;
         let byte_index = usize::from(pos / 8);
         let bit_offset = (pos % 8) as u8;
+        let literal_bits = decision.literal_bits_at(byte_index, bit_offset);
         next.clear();
         for &before in &current {
             budget = budget.checked_sub(step_cost)?;
             for row in 0..rows {
-                let after =
-                    decision.step(byte_index, bit_offset, sign_bit, row, before, &mut values);
+                let after = decision.step(literal_bits, sign_bit, row, before, &mut values);
                 let word = usize::from(after) >> 6;
                 let mask = 1u64 << (after & 63);
                 if seen[word] & mask == 0 {
