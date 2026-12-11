@@ -36,14 +36,18 @@ pub(super) fn candidate<'a>(
     let mut reviews = Vec::new();
     super::limits::reserve(&mut reviews, count)?;
     reviews.extend(candidate.reviews());
-    reviews.sort_unstable_by(|left, right| {
-        (left.key(), left.checked_context().purpose())
-            .cmp(&(right.key(), right.checked_context().purpose()))
-    });
+    if reviews.len() > 1 {
+        reviews.sort_unstable_by(|left, right| {
+            (left.key(), left.checked_context().purpose())
+                .cmp(&(right.key(), right.checked_context().purpose()))
+        });
+    }
     let mut custodies = Vec::new();
     super::limits::reserve(&mut custodies, sources.source_closure().custodies().len())?;
     custodies.extend(sources.source_closure().custodies());
-    custodies.sort_unstable_by(|left, right| left.key().cmp(right.key()));
+    if custodies.len() > 1 {
+        custodies.sort_unstable_by(|left, right| left.key().cmp(right.key()));
+    }
     if let Some(pair) = reviews.windows(2).find(|pair| {
         pair[0].key() == pair[1].key()
             && pair[0].checked_context().purpose() == pair[1].checked_context().purpose()
@@ -94,30 +98,32 @@ pub(super) fn candidate<'a>(
             ));
         }
     }
+    let mut review_index = 0usize;
+    let mut first_unexpected: Option<&PackageKey> = None;
     for custody in &custodies {
-        let start = reviews.partition_point(|review| review.key() < custody.key());
-        let selected = &reviews[start..]
-            [..reviews[start..].partition_point(|review| review.key() == custody.key())];
-        if selected.is_empty() {
+        while review_index < reviews.len() && reviews[review_index].key() < custody.key() {
+            first_unexpected.get_or_insert_with(|| reviews[review_index].key());
+            review_index += 1;
+        }
+        let start = review_index;
+        while review_index < reviews.len() && reviews[review_index].key() == custody.key() {
+            if reviews[review_index].resolution() != custody.resolution() {
+                return Err(invalid(
+                    custody.key(),
+                    "immutable source resolution differs",
+                ));
+            }
+            review_index += 1;
+        }
+        if review_index == start {
             return Err(invalid(custody.key(), "missing review"));
         }
-        if selected
-            .iter()
-            .any(|review| review.resolution() != custody.resolution())
-        {
-            return Err(invalid(
-                custody.key(),
-                "immutable source resolution differs",
-            ));
-        }
     }
-    for review in &reviews {
-        if custodies
-            .binary_search_by(|custody| custody.key().cmp(review.key()))
-            .is_err()
-        {
-            return Err(invalid(review.key(), "unexpected review"));
-        }
+    if let Some(unexpected) = first_unexpected {
+        return Err(invalid(unexpected, "unexpected review"));
+    }
+    if let Some(unexpected) = reviews.get(review_index) {
+        return Err(invalid(unexpected.key(), "unexpected review"));
     }
     Ok(reviews)
 }

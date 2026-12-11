@@ -30,14 +30,19 @@ pub(super) fn packages(
     let new_roster = PackageOccurrenceRoster::derive(source)?;
     let old_sources = accepted.map_or(&[][..], |old| old.source().packages());
     let new_sources = source.packages();
-    let shared_count = old_sources
-        .iter()
-        .filter(|old| {
-            new_sources
-                .binary_search_by(|new| new.key().cmp(old.key()))
-                .is_ok()
-        })
-        .count();
+    let mut shared_count = 0usize;
+    let (mut old_scan, mut new_scan) = (0usize, 0usize);
+    while old_scan < old_sources.len() && new_scan < new_sources.len() {
+        match old_sources[old_scan].key().cmp(new_sources[new_scan].key()) {
+            std::cmp::Ordering::Less => old_scan += 1,
+            std::cmp::Ordering::Greater => new_scan += 1,
+            std::cmp::Ordering::Equal => {
+                shared_count += 1;
+                old_scan += 1;
+                new_scan += 1;
+            }
+        }
+    }
     let count = old_sources
         .len()
         .checked_add(new_sources.len())

@@ -1,0 +1,267 @@
+// 1:1 Omega port of `review/compare/assembly.rs`:
+// - O(old + new) two-pointer shared-package & union-size counting (matching Rust backport)
+// - Sorted union assembly of per-package policy change flags (`source_changed`,
+//   `source_association_changed`, `occurrence_contexts_changed`, `audit_recommended`)
+
+public data PackageSnapshotRow [copy] {
+    key_id: u64;
+    resolution_id: u64;
+    path_hash: u64;
+    nav_hash: u64;
+    dep_proj_hash: u64;
+    occ_context_hash: u64;
+    audit_present: bool;
+    row_audit_changed: bool;
+}
+
+public data UnionCountOutcome [copy] {
+    shared_count: u64;
+    union_count: u64;
+    comparisons: u64;
+}
+
+public data PackageChangeSummary [copy] {
+    key_id: u64;
+    in_baseline: bool;
+    in_candidate: bool;
+    source_changed: bool;
+    source_association_changed: bool;
+    occurrence_contexts_changed: bool;
+    audit_recommended: bool;
+}
+
+machine count_shared_loop(
+    old_pkgs: @[PackageSnapshotRow; 16],
+    oi: u64,
+    old_count: u64,
+    new_pkgs: @[PackageSnapshotRow; 16],
+    ni: u64,
+    new_count: u64,
+    shared: u64,
+    comps: u64,
+    rem: u64
+) -> UnionCountOutcome
+    terminates by rem
+{
+    transition (rem > 0u64 && oi < old_count && oi < 16u64 && ni < new_count && ni < 16u64 && shared < 16u64 && comps < 64u64) {
+        true -> {
+            let ok: u64 = old_pkgs[oi].key_id;
+            let nk: u64 = new_pkgs[ni].key_id;
+            transition (ok < nk) {
+                true -> {
+                    count_shared_loop(old_pkgs, oi + 1u64, old_count, new_pkgs, ni, new_count, shared, comps + 1u64, rem - 1u64)
+                },
+                false -> {
+                    transition (ok > nk) {
+                        true -> {
+                            count_shared_loop(old_pkgs, oi, old_count, new_pkgs, ni + 1u64, new_count, shared, comps + 1u64, rem - 1u64)
+                        },
+                        false -> {
+                            count_shared_loop(old_pkgs, oi + 1u64, old_count, new_pkgs, ni + 1u64, new_count, shared + 1u64, comps + 1u64, rem - 1u64)
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            UnionCountOutcome { shared_count: shared, union_count: 0u64, comparisons: comps }
+        }
+    }
+}
+
+public machine count_shared_sorted_packages(
+    old_pkgs: @[PackageSnapshotRow; 16],
+    old_count: u64,
+    new_pkgs: @[PackageSnapshotRow; 16],
+    new_count: u64
+) -> UnionCountOutcome {
+    transition (old_count <= 16u64 && new_count <= 16u64) {
+        true -> {
+            let raw: UnionCountOutcome = count_shared_loop(old_pkgs, 0u64, old_count, new_pkgs, 0u64, new_count, 0u64, 0u64, 32u64);
+            let sum_both: u64 = old_count + new_count;
+            transition (raw.shared_count <= sum_both) {
+                true -> {
+                    UnionCountOutcome {
+                        shared_count: raw.shared_count,
+                        union_count: sum_both - raw.shared_count,
+                        comparisons: raw.comparisons
+                    }
+                },
+                false -> {
+                    UnionCountOutcome {
+                        shared_count: 0u64,
+                        union_count: 0u64,
+                        comparisons: raw.comparisons
+                    }
+                }
+            }
+        },
+        false -> {
+            UnionCountOutcome { shared_count: 0u64, union_count: 0u64, comparisons: 0u64 }
+        }
+    }
+}
+
+machine build_change_both(
+    old_p: PackageSnapshotRow,
+    new_p: PackageSnapshotRow,
+    has_accepted_lock: bool
+) -> PackageChangeSummary {
+    let src_changed: bool = old_p.resolution_id != new_p.resolution_id;
+    let assoc_changed: bool = old_p.path_hash != new_p.path_hash || (has_accepted_lock && (old_p.nav_hash != new_p.nav_hash || old_p.dep_proj_hash != new_p.dep_proj_hash));
+    let ctx_changed: bool = old_p.occ_context_hash != new_p.occ_context_hash;
+    let audit_rec: bool = new_p.audit_present || new_p.row_audit_changed || (has_accepted_lock && (src_changed || assoc_changed || ctx_changed));
+    PackageChangeSummary {
+        key_id: old_p.key_id,
+        in_baseline: true,
+        in_candidate: true,
+        source_changed: src_changed,
+        source_association_changed: assoc_changed,
+        occurrence_contexts_changed: ctx_changed,
+        audit_recommended: audit_rec
+    }
+}
+
+machine build_change_old_only(
+    old_p: PackageSnapshotRow,
+    has_accepted_lock: bool
+) -> PackageChangeSummary {
+    let audit_rec: bool = old_p.row_audit_changed || has_accepted_lock;
+    PackageChangeSummary {
+        key_id: old_p.key_id,
+        in_baseline: true,
+        in_candidate: false,
+        source_changed: true,
+        source_association_changed: true,
+        occurrence_contexts_changed: true,
+        audit_recommended: audit_rec
+    }
+}
+
+machine build_change_new_only(
+    new_p: PackageSnapshotRow,
+    has_accepted_lock: bool
+) -> PackageChangeSummary {
+    let audit_rec: bool = new_p.audit_present || new_p.row_audit_changed || has_accepted_lock;
+    PackageChangeSummary {
+        key_id: new_p.key_id,
+        in_baseline: false,
+        in_candidate: true,
+        source_changed: true,
+        source_association_changed: true,
+        occurrence_contexts_changed: true,
+        audit_recommended: audit_rec
+    }
+}
+
+machine assemble_union_loop(
+    old_pkgs: @[PackageSnapshotRow; 16],
+    oi: u64,
+    old_count: u64,
+    new_pkgs: @[PackageSnapshotRow; 16],
+    ni: u64,
+    new_count: u64,
+    has_accepted_lock: bool,
+    out: @mutable [PackageChangeSummary; 32],
+    out_idx: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && out_idx < 32u64) {
+        true -> {
+            let has_old: bool = oi < old_count && oi < 16u64;
+            let has_new: bool = ni < new_count && ni < 16u64;
+            transition (has_old && has_new) {
+                true -> {
+                    let old_p: PackageSnapshotRow = old_pkgs[oi];
+                    let new_p: PackageSnapshotRow = new_pkgs[ni];
+                    transition (old_p.key_id < new_p.key_id) {
+                        true -> {
+                            out[out_idx] = build_change_old_only(old_p, has_accepted_lock);
+                            assemble_union_loop(old_pkgs, oi + 1u64, old_count, new_pkgs, ni, new_count, has_accepted_lock, out, out_idx + 1u64, rem - 1u64)
+                        },
+                        false -> {
+                            transition (old_p.key_id > new_p.key_id) {
+                                true -> {
+                                    out[out_idx] = build_change_new_only(new_p, has_accepted_lock);
+                                    assemble_union_loop(
+                                        old_pkgs,
+                                        oi,
+                                        old_count,
+                                        new_pkgs,
+                                        ni + 1u64,
+                                        new_count,
+                                        has_accepted_lock,
+                                        out,
+                                        out_idx + 1u64,
+                                        rem - 1u64
+                                    )
+                                },
+                                false -> {
+                                    out[out_idx] = build_change_both(old_p, new_p, has_accepted_lock);
+                                    assemble_union_loop(
+                                        old_pkgs,
+                                        oi + 1u64,
+                                        old_count,
+                                        new_pkgs,
+                                        ni + 1u64,
+                                        new_count,
+                                        has_accepted_lock,
+                                        out,
+                                        out_idx + 1u64,
+                                        rem - 1u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (has_old) {
+                        true -> {
+                            out[out_idx] = build_change_old_only(old_pkgs[oi], has_accepted_lock);
+                            assemble_union_loop(old_pkgs, oi + 1u64, old_count, new_pkgs, ni, new_count, has_accepted_lock, out, out_idx + 1u64, rem - 1u64)
+                        },
+                        false -> {
+                            transition (has_new) {
+                                true -> {
+                                    out[out_idx] = build_change_new_only(new_pkgs[ni], has_accepted_lock);
+                                    assemble_union_loop(
+                                        old_pkgs,
+                                        oi,
+                                        old_count,
+                                        new_pkgs,
+                                        ni + 1u64,
+                                        new_count,
+                                        has_accepted_lock,
+                                        out,
+                                        out_idx + 1u64,
+                                        rem - 1u64
+                                    )
+                                },
+                                false -> {
+                                    out_idx
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            out_idx
+        }
+    }
+}
+
+public machine assemble_package_changes(
+    old_pkgs: @[PackageSnapshotRow; 16],
+    old_count: u64,
+    new_pkgs: @[PackageSnapshotRow; 16],
+    new_count: u64,
+    has_accepted_lock: bool,
+    out: @mutable [PackageChangeSummary; 32]
+) -> u64 {
+    assemble_union_loop(old_pkgs, 0u64, old_count, new_pkgs, 0u64, new_count, has_accepted_lock, out, 0u64, 32u64)
+}
