@@ -30,8 +30,18 @@ impl OverlayFields {
         if !record.requires.is_empty() {
             return Err("overlay writes need proof of the record requirements");
         }
-        let mut members = layout.overlay_members.clone();
-        members.sort_unstable_by_key(|m| (m.group, m.field));
+        let sorted_members;
+        let members = if layout
+            .overlay_members
+            .is_sorted_by_key(|member| (member.group, member.field))
+        {
+            layout.overlay_members.as_slice()
+        } else {
+            let mut cloned = layout.overlay_members.clone();
+            cloned.sort_unstable_by_key(|member| (member.group, member.field));
+            sorted_members = cloned;
+            sorted_members.as_slice()
+        };
         let mut coordinates = Vec::new();
         let mut fields = Vec::new();
         for group in members.chunk_by(|a, b| a.group == b.group) {
@@ -99,10 +109,12 @@ impl OverlayFields {
                 }
                 fields.push((member.field, ScalarType::Integer(integer), addresses));
             }
-            if coordinates.len() > 1 && !coordinates.is_sorted() {
-                coordinates.sort_unstable();
+            if coordinates.windows(2).any(|pair| pair[0] >= pair[1]) {
+                if !coordinates.is_sorted() {
+                    coordinates.sort_unstable();
+                }
+                coordinates.dedup();
             }
-            coordinates.dedup();
             let index = self.groups.len();
             let mut placed = Vec::with_capacity(fields.len());
             for (field, scalar, addresses) in fields.drain(..) {
@@ -150,9 +162,7 @@ impl OverlayFields {
         for group in &self.groups {
             uses.clear();
             let bit_count: usize = group.iter().map(|field| field.bits.len()).sum();
-            if uses.capacity() < bit_count {
-                uses.reserve(bit_count - uses.capacity());
-            }
+            uses.reserve(bit_count);
             uses.extend(group.iter().flat_map(|field| {
                 field
                     .bits
