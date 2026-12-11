@@ -308,41 +308,19 @@ impl WindowsCommandLineOperation {
         ) {
             return Ok(None);
         }
-        for (export, operation) in [
-            (
-                b"GetCommandLineA".as_slice(),
-                Self::Get(CommandLineEncoding::Narrow),
-            ),
-            (
-                b"GetCommandLineW".as_slice(),
-                Self::Get(CommandLineEncoding::Wide),
-            ),
-            (
-                b"lstrcpynA".as_slice(),
-                Self::Copy(CommandLineEncoding::Narrow),
-            ),
-            (
-                b"lstrcpynW".as_slice(),
-                Self::Copy(CommandLineEncoding::Wide),
-            ),
-        ] {
-            let offered = target::normalize_foreign_locator(
-                ForeignLocatorCandidate::PeByName {
-                    library: b"kernel32.dll".to_vec(),
-                    export: export.to_vec(),
-                },
-                target,
-            )
-            .map_err(|_| {
-                TerminalRuntimeError::InvalidProvision(
-                    "Windows command-line import has an invalid locator",
-                )
-            })?;
-            if offered == *locator {
-                return Ok(Some(operation));
-            }
+        let ForeignLocatorCandidate::PeByName { library, export } = locator.locator() else {
+            return Ok(None);
+        };
+        if library.as_slice() != b"kernel32.dll" {
+            return Ok(None);
         }
-        Ok(None)
+        Ok(match export.as_slice() {
+            b"GetCommandLineA" => Some(Self::Get(CommandLineEncoding::Narrow)),
+            b"GetCommandLineW" => Some(Self::Get(CommandLineEncoding::Wide)),
+            b"lstrcpynA" => Some(Self::Copy(CommandLineEncoding::Narrow)),
+            b"lstrcpynW" => Some(Self::Copy(CommandLineEncoding::Wide)),
+            _ => None,
+        })
     }
 }
 
@@ -975,27 +953,21 @@ impl MacosCommandLineOperation {
         if !matches!(target, TargetProfile::MacosArm64 | TargetProfile::MacosX64) {
             return Ok(None);
         }
-        for (symbol, operation) in [
-            (b"_getpid".as_slice(), Self::GetPid),
-            (b"_sysctl".as_slice(), Self::Sysctl),
-        ] {
-            let offered = target::normalize_foreign_locator(
-                ForeignLocatorCandidate::MachODylibSymbol {
-                    install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
-                    symbol: symbol.to_vec(),
-                },
-                target,
-            )
-            .map_err(|_| {
-                TerminalRuntimeError::InvalidProvision(
-                    "macOS command-line import has an invalid locator",
-                )
-            })?;
-            if offered == *locator {
-                return Ok(Some(operation));
-            }
+        let ForeignLocatorCandidate::MachODylibSymbol {
+            install_name,
+            symbol,
+        } = locator.locator()
+        else {
+            return Ok(None);
+        };
+        if install_name.as_slice() != b"/usr/lib/libSystem.B.dylib" {
+            return Ok(None);
         }
-        Ok(None)
+        Ok(match symbol.as_slice() {
+            b"_getpid" => Some(Self::GetPid),
+            b"_sysctl" => Some(Self::Sysctl),
+            _ => None,
+        })
     }
 }
 

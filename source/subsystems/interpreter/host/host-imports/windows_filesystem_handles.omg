@@ -1,0 +1,287 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/filesystem/windows/windows.rs
+//
+// Isolated guest Windows HANDLE table (with lowest-slot reuse via first_free_slot
+// and Uncertain close tombstones), NtOpenFile object-attributes/unicode/operand
+// contract validation, and UTF-16 WCHAR NUL-terminator validation.
+
+public const HANDLE_SLOT_EMPTY: u8 = 0u8;
+public const HANDLE_SLOT_OPEN: u8 = 1u8;
+public const HANDLE_SLOT_UNCERTAIN: u8 = 2u8;
+
+public const FIRST_GUEST_WINDOWS_HANDLE: i64 = 3i64;
+public const MAX_WINDOWS_HANDLE_SLOT_INDEX: u64 = 9223372036854775804u64;
+
+public const HANDLE_TRANSLATE_OK: u8 = 0u8;
+public const HANDLE_TRANSLATE_UNCERTAIN: u8 = 1u8;
+public const HANDLE_TRANSLATE_UNKNOWN: u8 = 2u8;
+
+public data WindowsHandleSlot [copy] {
+    state: u8;
+    native_handle: i64;
+}
+
+public data WindowsHandleTableState [copy] {
+    active_length: u64;
+    first_free_slot: u64;
+}
+
+public data WindowsHandleAcquireResult [copy] {
+    succeeded: bool;
+    guest_handle: i64;
+    table_state: WindowsHandleTableState;
+}
+
+public data WindowsHandleTranslateResult [copy] {
+    status: u8;
+    native_handle: i64;
+}
+
+public data UnicodeLengthResult [copy] {
+    is_valid: bool;
+    utf16_unit_count: u64;
+}
+
+public machine translate_windows_guest_handle(
+    slots: @[WindowsHandleSlot],
+    active_length: u64,
+    guest_handle: i64
+) -> WindowsHandleTranslateResult
+    requires active_length <= slots.length
+    terminates?
+{
+    match guest_handle == 0i64 {
+        true -> WindowsHandleTranslateResult { status: HANDLE_TRANSLATE_OK, native_handle: 0i64 },
+        false ->
+            match guest_handle >= FIRST_GUEST_WINDOWS_HANDLE {
+                true -> {
+                    let slot_index: u64 = (guest_handle - FIRST_GUEST_WINDOWS_HANDLE) as u64;
+                    match slot_index < active_length {
+                        true -> {
+                            let slot: WindowsHandleSlot = slots[slot_index];
+                            match slot.state == HANDLE_SLOT_OPEN {
+                                true -> WindowsHandleTranslateResult {
+                                        status: HANDLE_TRANSLATE_OK,
+                                        native_handle: slot.native_handle
+                                    },
+                                false ->
+                                    match slot.state == HANDLE_SLOT_UNCERTAIN {
+                                        true -> WindowsHandleTranslateResult { status: HANDLE_TRANSLATE_UNCERTAIN, native_handle: -1i64 },
+                                        false -> WindowsHandleTranslateResult { status: HANDLE_TRANSLATE_UNKNOWN, native_handle: -1i64 }
+                                    }
+                            }
+                        },
+                        false -> WindowsHandleTranslateResult { status: HANDLE_TRANSLATE_UNKNOWN, native_handle: -1i64 }
+                    }
+                },
+                false -> WindowsHandleTranslateResult { status: HANDLE_TRANSLATE_UNKNOWN, native_handle: -1i64 }
+            }
+    }
+}
+
+machine acquire_windows_handle_scan(
+    slots: @mutable [WindowsHandleSlot],
+    table_state: WindowsHandleTableState,
+    native_handle: i64,
+    scan_index: u64
+) -> WindowsHandleAcquireResult
+    requires table_state.active_length <= slots.length
+    requires table_state.first_free_slot <= table_state.active_length
+    requires scan_index <= table_state.active_length
+    ensures result.table_state.active_length <= slots.length
+    ensures result.table_state.first_free_slot <= result.table_state.active_length
+    terminates?
+{
+    match scan_index < table_state.active_length {
+        true ->
+            match slots[scan_index].state == HANDLE_SLOT_EMPTY {
+                true ->
+                    match scan_index <= MAX_WINDOWS_HANDLE_SLOT_INDEX {
+                        true -> {
+                            slots[scan_index] = WindowsHandleSlot { state: HANDLE_SLOT_OPEN, native_handle: native_handle };
+                            WindowsHandleAcquireResult {
+                                succeeded: true,
+                                guest_handle: (scan_index as i64) + FIRST_GUEST_WINDOWS_HANDLE,
+                                table_state: WindowsHandleTableState {
+                                    active_length: table_state.active_length,
+                                    first_free_slot: scan_index + 1u64
+                                }
+                            }
+                        },
+                        false -> WindowsHandleAcquireResult {
+                                succeeded: false,
+                                guest_handle: -1i64,
+                                table_state: table_state
+                            }
+                    },
+                false -> acquire_windows_handle_scan(slots, table_state, native_handle, scan_index + 1u64)
+            },
+        false ->
+            match table_state.active_length < slots.length && table_state.active_length <= MAX_WINDOWS_HANDLE_SLOT_INDEX {
+                true -> {
+                    let appended_index: u64 = table_state.active_length;
+                    slots[appended_index] = WindowsHandleSlot { state: HANDLE_SLOT_OPEN, native_handle: native_handle };
+                    let next_length: u64 = appended_index + 1u64;
+                    WindowsHandleAcquireResult {
+                        succeeded: true,
+                        guest_handle: (appended_index as i64) + FIRST_GUEST_WINDOWS_HANDLE,
+                        table_state: WindowsHandleTableState { active_length: next_length, first_free_slot: next_length }
+                    }
+                },
+                false -> WindowsHandleAcquireResult {
+                        succeeded: false,
+                        guest_handle: -1i64,
+                        table_state: table_state
+                    }
+            }
+    }
+}
+
+public machine acquire_windows_guest_handle(
+    slots: @mutable [WindowsHandleSlot],
+    table_state: WindowsHandleTableState,
+    native_handle: i64
+) -> WindowsHandleAcquireResult
+    requires table_state.active_length <= slots.length
+    requires table_state.first_free_slot <= table_state.active_length
+    ensures result.table_state.active_length <= slots.length
+    ensures result.table_state.first_free_slot <= result.table_state.active_length
+    terminates?
+{
+    match native_handle == 0i64 || native_handle == -1i64 {
+        true -> WindowsHandleAcquireResult {
+                succeeded: true,
+                guest_handle: native_handle,
+                table_state: table_state
+            },
+        false -> acquire_windows_handle_scan(slots, table_state, native_handle, table_state.first_free_slot)
+    }
+}
+
+public machine close_windows_handle_succeeded(
+    slots: @mutable [WindowsHandleSlot],
+    table_state: WindowsHandleTableState,
+    guest_handle: i64
+) -> WindowsHandleTableState
+    requires table_state.active_length <= slots.length
+    requires table_state.first_free_slot <= table_state.active_length
+    ensures result.active_length <= slots.length
+    ensures result.first_free_slot <= result.active_length
+    terminates?
+{
+    match guest_handle >= FIRST_GUEST_WINDOWS_HANDLE {
+        true -> {
+            let slot_index: u64 = (guest_handle - FIRST_GUEST_WINDOWS_HANDLE) as u64;
+            match slot_index < table_state.active_length {
+                true -> {
+                    slots[slot_index] = WindowsHandleSlot { state: HANDLE_SLOT_EMPTY, native_handle: 0i64 };
+                    match slot_index < table_state.first_free_slot {
+                        true -> WindowsHandleTableState {
+                                active_length: table_state.active_length,
+                                first_free_slot: slot_index
+                            },
+                        false -> table_state
+                    }
+                },
+                false -> table_state
+            }
+        },
+        false -> table_state
+    }
+}
+
+public machine mark_windows_handle_uncertain(
+    slots: @mutable [WindowsHandleSlot],
+    active_length: u64,
+    guest_handle: i64
+)
+    requires active_length <= slots.length
+    terminates?
+{
+    match guest_handle >= FIRST_GUEST_WINDOWS_HANDLE {
+        true -> {
+            let slot_index: u64 = (guest_handle - FIRST_GUEST_WINDOWS_HANDLE) as u64;
+            match slot_index < active_length {
+                true -> {
+                    slots[slot_index] = WindowsHandleSlot { state: HANDLE_SLOT_UNCERTAIN, native_handle: 0i64 };
+                },
+                false -> {
+                }
+            };
+        },
+        false -> {
+        }
+    };
+}
+
+public machine validate_open_relative_attributes(
+    record_length: u32,
+    root_guest_handle: i64,
+    attributes_flags: u32,
+    security_descriptor_address: u64,
+    quality_of_service_address: u64
+) -> bool
+    terminates?
+{
+    record_length == 48u32 && root_guest_handle != 0i64 && root_guest_handle != -1i64 && attributes_flags == 4096u32 && security_descriptor_address == 0u64
+        && quality_of_service_address == 0u64
+}
+
+public machine validate_open_relative_unicode(
+    name_byte_length: u16,
+    name_byte_capacity: u16
+) -> UnicodeLengthResult
+    terminates?
+{
+    match name_byte_length > 0u16 && name_byte_length <= 8190u16 && (name_byte_length & 1u16) == 0u16 && name_byte_capacity == 8192u16 {
+        true -> UnicodeLengthResult {
+                is_valid: true,
+                utf16_unit_count: (name_byte_length / 2u16) as u64
+            },
+        false -> UnicodeLengthResult { is_valid: false, utf16_unit_count: 0u64 }
+    }
+}
+
+public machine validate_open_relative_operands(
+    desired_access: u32,
+    share_access: u32,
+    open_options: u32
+) -> bool
+    terminates?
+{
+    (desired_access == 1114240u32 || desired_access == 1114241u32) && share_access == 7u32 && open_options == 2113568u32
+}
+
+machine scan_wide_nul_loop(
+    raw_bytes: @[u8],
+    pair_offset: u64
+) -> bool
+    requires pair_offset <= raw_bytes.length
+    terminates?
+{
+    match pair_offset < raw_bytes.length {
+        true -> {
+            let second_offset: u64 = pair_offset + 1u64;
+            match second_offset < raw_bytes.length {
+                true ->
+                    match raw_bytes[pair_offset] == 0u8 && raw_bytes[second_offset] == 0u8 {
+                        true -> true,
+                        false -> scan_wide_nul_loop(raw_bytes, second_offset + 1u64)
+                    },
+                false -> false
+            }
+        },
+        false -> false
+    }
+}
+
+public machine validate_wide_path_terminated(
+    raw_bytes: @[u8]
+) -> bool
+    terminates?
+{
+    match (raw_bytes.length & 1u64) == 0u64 {
+        true -> scan_wide_nul_loop(raw_bytes, 0u64),
+        false -> false
+    }
+}

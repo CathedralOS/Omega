@@ -71,55 +71,35 @@ fn select_operation(
     };
     let target = locator.target();
     if target.imports_through_pe() {
-        for (export, operation) in [
-            (
-                b"VirtualAlloc".as_slice(),
-                VirtualMemoryOperation::WindowsVirtualAlloc,
-            ),
-            (
-                b"VirtualFree".as_slice(),
-                VirtualMemoryOperation::WindowsVirtualFree,
-            ),
-        ] {
-            let offered = target::normalize_foreign_locator(
-                target::ForeignLocatorCandidate::PeByName {
-                    library: b"kernel32.dll".to_vec(),
-                    export: export.to_vec(),
-                },
-                target,
-            )
-            .map_err(|_| {
-                TerminalRuntimeError::InvalidProvision(
-                    "virtual-memory implementation has an invalid locator",
-                )
-            })?;
-            if offered == *locator {
-                return Ok(Some(operation));
-            }
+        let target::ForeignLocatorCandidate::PeByName { library, export } = locator.locator()
+        else {
+            return Ok(None);
+        };
+        if library.as_slice() != b"kernel32.dll" {
+            return Ok(None);
         }
-        return Ok(None);
+        return Ok(match export.as_slice() {
+            b"VirtualAlloc" => Some(VirtualMemoryOperation::WindowsVirtualAlloc),
+            b"VirtualFree" => Some(VirtualMemoryOperation::WindowsVirtualFree),
+            _ => None,
+        });
     }
     if matches!(target, TargetProfile::MacosArm64 | TargetProfile::MacosX64) {
-        for (symbol, operation) in [
-            (b"_mmap".as_slice(), VirtualMemoryOperation::DarwinMmap),
-            (b"_munmap".as_slice(), VirtualMemoryOperation::DarwinMunmap),
-        ] {
-            let offered = target::normalize_foreign_locator(
-                target::ForeignLocatorCandidate::MachODylibSymbol {
-                    install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
-                    symbol: symbol.to_vec(),
-                },
-                target,
-            )
-            .map_err(|_| {
-                TerminalRuntimeError::InvalidProvision(
-                    "virtual-memory implementation has an invalid locator",
-                )
-            })?;
-            if offered == *locator {
-                return Ok(Some(operation));
-            }
+        let target::ForeignLocatorCandidate::MachODylibSymbol {
+            install_name,
+            symbol,
+        } = locator.locator()
+        else {
+            return Ok(None);
+        };
+        if install_name.as_slice() != b"/usr/lib/libSystem.B.dylib" {
+            return Ok(None);
         }
+        return Ok(match symbol.as_slice() {
+            b"_mmap" => Some(VirtualMemoryOperation::DarwinMmap),
+            b"_munmap" => Some(VirtualMemoryOperation::DarwinMunmap),
+            _ => None,
+        });
     }
     Ok(None)
 }
