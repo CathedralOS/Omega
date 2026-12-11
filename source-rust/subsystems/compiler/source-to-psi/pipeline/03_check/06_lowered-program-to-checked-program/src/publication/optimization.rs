@@ -1468,52 +1468,163 @@ fn number_global_values(
         }
     }
 
+    enum CseSlot {
+        Empty,
+        Tombstone,
+        Occupied((PureExprKey, QualifiedScalarType), ValueId),
+    }
+
+    #[derive(Default)]
+    struct CseMap {
+        slots: Vec<CseSlot>,
+        len: usize,
+        used: usize,
+    }
+
+    impl CseMap {
+        fn hash_key(key: &(PureExprKey, QualifiedScalarType)) -> usize {
+            use std::hash::BuildHasher;
+            arena::BuildIndexHasher.hash_one(key) as usize
+        }
+
+        fn grow(&mut self) {
+            let target = if self.slots.is_empty() {
+                8
+            } else if (self.len + 1) * 10 >= self.slots.len() * 5 {
+                self.slots.len() * 2
+            } else {
+                self.slots.len()
+            };
+            let mut next = Vec::with_capacity(target);
+            next.resize_with(target, || CseSlot::Empty);
+            let mask = target - 1;
+            let mut count = 0;
+            for entry in self.slots.drain(..) {
+                if let CseSlot::Occupied(key, value) = entry {
+                    let mut slot = Self::hash_key(&key) & mask;
+                    while matches!(next[slot], CseSlot::Occupied(..)) {
+                        slot = (slot + 1) & mask;
+                    }
+                    next[slot] = CseSlot::Occupied(key, value);
+                    count += 1;
+                }
+            }
+            self.slots = next;
+            self.len = count;
+            self.used = count;
+        }
+
+        fn clear(&mut self) {
+            if self.used > 0 {
+                for slot in &mut self.slots {
+                    *slot = CseSlot::Empty;
+                }
+                self.len = 0;
+                self.used = 0;
+            }
+        }
+
+        fn get(&self, key: &(PureExprKey, QualifiedScalarType)) -> Option<&ValueId> {
+            if self.len == 0 {
+                return None;
+            }
+            let mask = self.slots.len() - 1;
+            let mut slot = Self::hash_key(key) & mask;
+            loop {
+                match &self.slots[slot] {
+                    CseSlot::Occupied(existing, value) if existing == key => return Some(value),
+                    CseSlot::Occupied(..) | CseSlot::Tombstone => slot = (slot + 1) & mask,
+                    CseSlot::Empty => return None,
+                }
+            }
+        }
+
+        fn insert(&mut self, key: (PureExprKey, QualifiedScalarType), value: ValueId) {
+            if self.slots.is_empty() || (self.used + 1) * 10 >= self.slots.len() * 7 {
+                self.grow();
+            }
+            let mask = self.slots.len() - 1;
+            let mut slot = Self::hash_key(&key) & mask;
+            let mut first_tombstone = None;
+            loop {
+                match &mut self.slots[slot] {
+                    CseSlot::Occupied(existing, existing_value) if existing == &key => {
+                        *existing_value = value;
+                        return;
+                    }
+                    CseSlot::Occupied(..) => slot = (slot + 1) & mask,
+                    CseSlot::Tombstone => {
+                        if first_tombstone.is_none() {
+                            first_tombstone = Some(slot);
+                        }
+                        slot = (slot + 1) & mask;
+                    }
+                    CseSlot::Empty => {
+                        let target = first_tombstone.unwrap_or(slot);
+                        if first_tombstone.is_none() {
+                            self.used += 1;
+                        }
+                        self.slots[target] = CseSlot::Occupied(key, value);
+                        self.len += 1;
+                        return;
+                    }
+                }
+            }
+        }
+
+        fn remove(&mut self, key: &(PureExprKey, QualifiedScalarType)) {
+            if self.len == 0 {
+                return;
+            }
+            let mask = self.slots.len() - 1;
+            let mut slot = Self::hash_key(key) & mask;
+            loop {
+                match &self.slots[slot] {
+                    CseSlot::Occupied(existing, _) if existing == key => {
+                        self.slots[slot] = CseSlot::Tombstone;
+                        self.len -= 1;
+                        return;
+                    }
+                    CseSlot::Occupied(..) | CseSlot::Tombstone => slot = (slot + 1) & mask,
+                    CseSlot::Empty => return,
+                }
+            }
+        }
+    }
+
     let mut aliases: IdTable<ValueId, Option<ValueId>> = tables.values.map(|_, _| None);
     let mut has_aliases = false;
-    let mut seen: arena::HandleKeyMap<(PureExprKey, QualifiedScalarType), ValueId> =
-        arena::HandleKeyMap::default();
-    let mut local_consts: arena::HandleKeyMap<(PureExprKey, QualifiedScalarType), ValueId> =
-        arena::HandleKeyMap::default();
+    let mut seen = CseMap::default();
+    let mut local_consts = CseMap::default();
     let mut inserted: Vec<(PureExprKey, QualifiedScalarType)> = Vec::new();
 
-    let process_block =
-        |block: &Block,
-         seen: &mut arena::HandleKeyMap<(PureExprKey, QualifiedScalarType), ValueId>,
-         local_consts: &mut arena::HandleKeyMap<(PureExprKey, QualifiedScalarType), ValueId>,
-         inserted: &mut Vec<(PureExprKey, QualifiedScalarType)>,
-         aliases: &mut IdTable<ValueId, Option<ValueId>>,
-         has_aliases: &mut bool| {
-            local_consts.clear();
-            for operation in &block.operations {
-                let Some(result) = operation.result.scalar() else {
-                    continue;
-                };
-                if result.qualifications != ScalarQualificationSetId::ZERO {
-                    continue;
-                }
-                let Some(key) = pure_expr_key(&operation.kind, |id| {
-                    let resolved = resolve_alias(id, aliases);
-                    const_operands
-                        .get(resolved)
-                        .copied()
-                        .flatten()
-                        .unwrap_or(GvnOperand::Value(resolved))
-                }) else {
-                    continue;
-                };
-                let entry = (key, result.value_type());
-                if key.is_constant() {
-                    if let Some(&earlier) = local_consts.get(&entry) {
-                        if !protected.contains(result.id)
-                            && let Some(slot) = aliases.get_mut(result.id)
-                        {
-                            *slot = Some(earlier);
-                            *has_aliases = true;
-                        }
-                    } else {
-                        local_consts.insert(entry, result.id);
-                    }
-                } else if let Some(&earlier) = seen.get(&entry) {
+    let process_block = |block: &Block,
+                         seen: &mut CseMap,
+                         local_consts: &mut CseMap,
+                         inserted: &mut Vec<(PureExprKey, QualifiedScalarType)>,
+                         aliases: &mut IdTable<ValueId, Option<ValueId>>,
+                         has_aliases: &mut bool| {
+        local_consts.clear();
+        for operation in &block.operations {
+            let Some(result) = operation.result.scalar() else {
+                continue;
+            };
+            if result.qualifications != ScalarQualificationSetId::ZERO {
+                continue;
+            }
+            let Some(key) = pure_expr_key(&operation.kind, |id| {
+                let resolved = resolve_alias(id, aliases);
+                const_operands
+                    .get(resolved)
+                    .copied()
+                    .flatten()
+                    .unwrap_or(GvnOperand::Value(resolved))
+            }) else {
+                continue;
+            };
+            let entry = (key, result.value_type());
+            if key.is_constant() {
+                if let Some(&earlier) = local_consts.get(&entry) {
                     if !protected.contains(result.id)
                         && let Some(slot) = aliases.get_mut(result.id)
                     {
@@ -1521,11 +1632,21 @@ fn number_global_values(
                         *has_aliases = true;
                     }
                 } else {
-                    seen.insert(entry, result.id);
-                    inserted.push(entry);
+                    local_consts.insert(entry, result.id);
                 }
+            } else if let Some(&earlier) = seen.get(&entry) {
+                if !protected.contains(result.id)
+                    && let Some(slot) = aliases.get_mut(result.id)
+                {
+                    *slot = Some(earlier);
+                    *has_aliases = true;
+                }
+            } else {
+                seen.insert(entry, result.id);
+                inserted.push(entry);
             }
-        };
+        }
+    };
 
     if let Ok(graph) = crate::Graph::new(machine.id, machine, tables) {
         let mut dom_children: Vec<Vec<BlockId>> = vec![Vec::new(); machine.blocks.len()];

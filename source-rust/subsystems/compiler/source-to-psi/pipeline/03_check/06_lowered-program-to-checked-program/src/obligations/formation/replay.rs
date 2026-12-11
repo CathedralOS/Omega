@@ -1,8 +1,6 @@
 //! Whole-module replay preparation (`ReplayScope`) and borrowed formed-module
 //! views (`FormedModule`) shared across inference and discharge.
 
-use std::collections::BTreeSet;
-
 use semantic_vocabulary::MachineId;
 use terminal_check_tables::{Checked, Construct, Refusal, RefusalReason};
 use terminal_psi::TerminalModule;
@@ -140,16 +138,13 @@ pub fn prepare_replay_collecting<'source>(
         &elaboration.tables.evidence_field_citations,
         activity,
     )?;
-    let requirements = elaboration
-        .requirements
-        .iter()
-        .copied()
-        .collect::<BTreeSet<_>>();
+    let mut requirements = elaboration.requirements.clone();
+    requirements.sort_unstable();
     let bodies = elaboration
         .module
         .machines
         .iter()
-        .filter(|machine| !requirements.contains(&machine.id))
+        .filter(|machine| requirements.binary_search(&machine.id).is_err())
         .map(|machine| machine.id)
         .collect::<Vec<_>>();
     // Expose prepared provider candidates during qualification validation so

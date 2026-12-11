@@ -7,9 +7,9 @@ use super::{Evidence, refusal};
 use crate::ProofSearchActivity;
 use crate::control_flow::graph::Graph;
 use crate::proofs::prove;
-use arena::{HandleKeyMap, IdTable};
+use arena::IdTable;
 use proof_admission::{
-    AcceptedFact, ProofEvidenceEnvelope, EvidenceRoute, Obligation, ObligationClass,
+    AcceptedFact, EvidenceRoute, Obligation, ObligationClass, ProofEvidenceEnvelope,
     ProofSystemMarker, verify_obligation,
 };
 use semantic_vocabulary::{
@@ -98,6 +98,85 @@ pub(crate) fn hypotheses(
     })
 }
 
+struct PtrMap<V> {
+    entries: Vec<(usize, V)>,
+    slots: Vec<Option<usize>>,
+}
+
+impl<V> Default for PtrMap<V> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            slots: Vec::new(),
+        }
+    }
+}
+
+impl<V> PtrMap<V> {
+    fn hash_key(key: usize) -> usize {
+        use std::hash::BuildHasher;
+        arena::BuildIndexHasher.hash_one(key) as usize
+    }
+
+    fn grow(&mut self) {
+        let target = if self.slots.is_empty() {
+            8
+        } else {
+            self.slots.len() * 2
+        };
+        let mut next = vec![None; target];
+        let mask = target - 1;
+        for (index, (key, _)) in self.entries.iter().enumerate() {
+            let mut slot = Self::hash_key(*key) & mask;
+            while next[slot].is_some() {
+                slot = (slot + 1) & mask;
+            }
+            next[slot] = Some(index);
+        }
+        self.slots = next;
+    }
+
+    fn get(&self, key: &usize) -> Option<&V> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot = Self::hash_key(*key) & mask;
+        loop {
+            match self.slots[slot] {
+                Some(index) if self.entries[index].0 == *key => {
+                    return Some(&self.entries[index].1);
+                }
+                Some(_) => slot = (slot + 1) & mask,
+                None => return None,
+            }
+        }
+    }
+
+    fn insert(&mut self, key: usize, value: V) {
+        if self.slots.is_empty() || (self.entries.len() + 1) * 10 >= self.slots.len() * 7 {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot = Self::hash_key(key) & mask;
+        loop {
+            match self.slots[slot] {
+                Some(index) if self.entries[index].0 == key => {
+                    self.entries[index].1 = value;
+                    return;
+                }
+                Some(_) => slot = (slot + 1) & mask,
+                None => {
+                    let index = self.entries.len();
+                    self.entries.push((key, value));
+                    self.slots[slot] = Some(index);
+                    return;
+                }
+            }
+        }
+    }
+}
+
 /// Collect every ambient assumption index (`< ambient_count`) and graph axiom
 /// index (`< graph_axiom_count`) referenced by `node`. Returns `false` if a
 /// rule with non-standard indexing is present so the caller keeps the full
@@ -108,7 +187,7 @@ fn collect_referenced_indices(
     graph_axiom_count: usize,
     assumptions: &mut Vec<usize>,
     axioms: &mut Vec<usize>,
-    seen: &mut HandleKeyMap<usize, bool>,
+    seen: &mut PtrMap<bool>,
 ) -> bool {
     use terminal_psi::ProofRule;
     let ptr = node as *const terminal_psi::ProofNode as usize;
@@ -118,7 +197,7 @@ fn collect_referenced_indices(
     let visit = |child: &terminal_psi::ProofNode,
                  assumptions: &mut Vec<usize>,
                  axioms: &mut Vec<usize>,
-                 seen: &mut HandleKeyMap<usize, bool>| {
+                 seen: &mut PtrMap<bool>| {
         collect_referenced_indices(
             child,
             ambient_count,
@@ -284,13 +363,10 @@ fn collect_referenced_indices(
     ok
 }
 
-type RemappedProofNodes = HandleKeyMap<
-    usize,
-    (
-        std::sync::Arc<terminal_psi::ProofNode>,
-        std::sync::Arc<terminal_psi::ProofNode>,
-    ),
->;
+type RemappedProofNodes = PtrMap<(
+    std::sync::Arc<terminal_psi::ProofNode>,
+    std::sync::Arc<terminal_psi::ProofNode>,
+)>;
 
 fn remap_shared_proof_node(
     child: &mut std::sync::Arc<terminal_psi::ProofNode>,
@@ -525,7 +601,7 @@ fn referenced_compaction(
     }
     let mut kept_assumptions = Vec::new();
     let mut kept_axioms = Vec::new();
-    let mut seen = HandleKeyMap::default();
+    let mut seen = PtrMap::default();
     if !collect_referenced_indices(
         proof,
         old_ambient,
@@ -570,7 +646,10 @@ pub(super) fn compact_premises(
     Some((kept_assumptions, kept_axioms))
 }
 
-fn compact_for_verification(hypotheses: &mut Hypotheses, proof_evidence: &mut ProofEvidenceEnvelope) {
+fn compact_for_verification(
+    hypotheses: &mut Hypotheses,
+    proof_evidence: &mut ProofEvidenceEnvelope,
+) {
     if let Some((assumptions, axioms)) = compact_premises(
         proof_evidence,
         &mut hypotheses.assumptions,

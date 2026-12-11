@@ -2,7 +2,6 @@
 //! projected default domains and data-domain qualification guards.
 
 use std::cell::OnceCell;
-use std::collections::BTreeSet;
 
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment as Segment, ContentPlaceVersion as Version, MachineId, PlaceId,
@@ -489,7 +488,7 @@ where
     'types: 'clauses,
 {
     let types = &scope.module.types.structural_types;
-    let mut visited = BTreeSet::new();
+    let mut visited: Vec<Vec<semantic_vocabulary::CanonicalStructuralPathSegment>> = Vec::new();
     let mut defaults = Vec::new();
     while let Some(subject) = pending.pop() {
         // A finite inline value has no type repeated on one storage path.
@@ -521,7 +520,8 @@ where
                         return;
                     }
                     let prefix = [subject.prefix.as_slice(), &path[..depth]].concat();
-                    if visited.insert(prefix.clone()) {
+                    if let Err(index) = visited.binary_search(&prefix) {
+                        visited.insert(index, prefix.clone());
                         pending.push(DataSubject {
                             carrier,
                             subject: default_subject,
