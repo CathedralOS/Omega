@@ -1,0 +1,305 @@
+use domain_zero_gates.omg;
+use mathematical_binders_and_clauses.omg;
+
+public trait Stage02ClauseResolutionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Zero-folding over fields, collection measures, and binary comparisons drives conservative zero gates.
+public machine test_zero_fold_and_data_zero_gate_evaluation()
+    satisfies Stage02ClauseResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Node 0: field symbol 10 (folds to 0)
+    // Node 1: collection measure on node 0 (folds to 0)
+    // Node 2: integer literal 0
+    // Node 3: node 1 == node 2 (folds to 1 -> admits zero!)
+    // Node 4: integer literal 1
+    // Node 5: node 0 >= node 4 (folds to 0 -> gates zero!)
+    mutable nodes: [|domain_zero_gates|::ZeroFoldExpressionNode; 6];
+    nodes[0u64] = |domain_zero_gates|::ZeroFoldExpressionNode {
+        node_kind: |domain_zero_gates|::FOLD_EXPRESSION_NAME,
+        symbol: 10u32,
+        integer_value: 0i64,
+        boolean_value: false,
+        binary_operator: |domain_zero_gates|::BINARY_OPERATOR_OTHER,
+        left_expression: |domain_zero_gates|::CLAUSE_ABSENT,
+        right_expression: |domain_zero_gates|::CLAUSE_ABSENT
+    };
+    nodes[1u64] = |domain_zero_gates|::ZeroFoldExpressionNode {
+        node_kind: |domain_zero_gates|::FOLD_EXPRESSION_COLLECTION_MEASURE,
+        symbol: |domain_zero_gates|::CLAUSE_ABSENT,
+        integer_value: 0i64,
+        boolean_value: false,
+        binary_operator: |domain_zero_gates|::BINARY_OPERATOR_OTHER,
+        left_expression: 0u32,
+        right_expression: |domain_zero_gates|::CLAUSE_ABSENT
+    };
+    nodes[2u64] = |domain_zero_gates|::ZeroFoldExpressionNode {
+        node_kind: |domain_zero_gates|::FOLD_EXPRESSION_INTEGER,
+        symbol: |domain_zero_gates|::CLAUSE_ABSENT,
+        integer_value: 0i64,
+        boolean_value: false,
+        binary_operator: |domain_zero_gates|::BINARY_OPERATOR_OTHER,
+        left_expression: |domain_zero_gates|::CLAUSE_ABSENT,
+        right_expression: |domain_zero_gates|::CLAUSE_ABSENT
+    };
+    nodes[3u64] = |domain_zero_gates|::ZeroFoldExpressionNode {
+        node_kind: |domain_zero_gates|::FOLD_EXPRESSION_BINARY,
+        symbol: |domain_zero_gates|::CLAUSE_ABSENT,
+        integer_value: 0i64,
+        boolean_value: false,
+        binary_operator: |domain_zero_gates|::BINARY_OPERATOR_EQUAL,
+        left_expression: 1u32,
+        right_expression: 2u32
+    };
+    nodes[4u64] = |domain_zero_gates|::ZeroFoldExpressionNode {
+        node_kind: |domain_zero_gates|::FOLD_EXPRESSION_INTEGER,
+        symbol: |domain_zero_gates|::CLAUSE_ABSENT,
+        integer_value: 1i64,
+        boolean_value: false,
+        binary_operator: |domain_zero_gates|::BINARY_OPERATOR_OTHER,
+        left_expression: |domain_zero_gates|::CLAUSE_ABSENT,
+        right_expression: |domain_zero_gates|::CLAUSE_ABSENT
+    };
+    nodes[5u64] = |domain_zero_gates|::ZeroFoldExpressionNode {
+        node_kind: |domain_zero_gates|::FOLD_EXPRESSION_BINARY,
+        symbol: |domain_zero_gates|::CLAUSE_ABSENT,
+        integer_value: 0i64,
+        boolean_value: false,
+        binary_operator: |domain_zero_gates|::BINARY_OPERATOR_GREATER_OR_EQUAL,
+        left_expression: 0u32,
+        right_expression: 4u32
+    };
+    mutable fields: [u32; 1];
+    fields[0u64] = 10u32;
+    mutable fact_indices: [u32; 2];
+    fact_indices[0u64] = 3u32;
+    fact_indices[1u64] = 5u32;
+
+    let admitted_summary: |domain_zero_gates|::DeclarationFactSummary = |domain_zero_gates|::DeclarationFactSummary {
+        has_membership_fact: false,
+        all_memberships_admit_zero: true,
+        expression_fact_start: 0u32,
+        expression_fact_count: 1u32,
+        first_variant_fact_start: 0u32,
+        first_variant_fact_count: 0u32
+    };
+    assert_equal_bool(|domain_zero_gates|::evaluate_data_zero_gate(admitted_summary, @nodes[..], @fields[..], @fact_indices[..]), false);
+
+    let gated_summary: |domain_zero_gates|::DeclarationFactSummary = |domain_zero_gates|::DeclarationFactSummary {
+        has_membership_fact: false,
+        all_memberships_admit_zero: true,
+        expression_fact_start: 1u32,
+        expression_fact_count: 1u32,
+        first_variant_fact_start: 0u32,
+        first_variant_fact_count: 0u32
+    };
+    assert_equal_bool(|domain_zero_gates|::evaluate_data_zero_gate(gated_summary, @nodes[..], @fields[..], @fact_indices[..]), true);
+}
+
+// 2. Guarded case payload selection rejects conflicting variants and lexical subjects preserve ambiguity.
+public machine test_guarded_case_selection_and_lexical_subject_ambiguity()
+    satisfies Stage02ClauseResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable selections: [|domain_zero_gates|::GuardedCaseSelectionRow; 2];
+    selections[0u64] = |domain_zero_gates|::GuardedCaseSelectionRow { subject_storage_hash: 500u64, variant_symbol: 20u32 };
+    selections[1u64] = |domain_zero_gates|::GuardedCaseSelectionRow { subject_storage_hash: 500u64, variant_symbol: 20u32 };
+    mutable variant_fields: [|domain_zero_gates|::VariantPayloadFieldRow; 1];
+    variant_fields[0u64] = |domain_zero_gates|::VariantPayloadFieldRow {
+        variant_symbol: 20u32,
+        field_name_hash: 777u64,
+        field_symbol: 21u32
+    };
+
+    let resolved: |domain_zero_gates|::GuardedCaseMemberResult = |domain_zero_gates|::resolve_guarded_case_member(
+        @selections[..],
+        @variant_fields[..],
+        500u64,
+        777u64
+    );
+    assert_equal_bool(resolved.matched, true);
+    assert_equal_u32(resolved.variant_symbol, 20u32);
+    assert_equal_u32(resolved.field_symbol, 21u32);
+
+    // Conflicting guard variants on the same subject must refuse to bind.
+    selections[1u64] = |domain_zero_gates|::GuardedCaseSelectionRow { subject_storage_hash: 500u64, variant_symbol: 22u32 };
+    let conflicted: |domain_zero_gates|::GuardedCaseMemberResult = |domain_zero_gates|::resolve_guarded_case_member(
+        @selections[..],
+        @variant_fields[..],
+        500u64,
+        777u64
+    );
+    assert_equal_bool(conflicted.matched, false);
+
+    // Duplicate lexical subjects report Ambiguous rather than selecting the first.
+    mutable locals: [|domain_zero_gates|::LexicalSymbolRow; 2];
+    locals[0u64] = |domain_zero_gates|::LexicalSymbolRow { name_hash: 888u64, symbol: 30u32 };
+    locals[1u64] = |domain_zero_gates|::LexicalSymbolRow { name_hash: 888u64, symbol: 31u32 };
+    let ambiguous: |domain_zero_gates|::LexicalSubjectResult = |domain_zero_gates|::resolve_lexical_subject_binding(@locals[..], 888u64);
+    assert_equal_u32(ambiguous.status, |domain_zero_gates|::LEXICAL_BINDING_AMBIGUOUS);
+}
+
+// 3. Local arrow binder collection visits arrow -> domain -> codomain in deterministic stack order.
+public machine test_local_arrow_binder_collection_order()
+    satisfies Stage02ClauseResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Node 0: Arrow (has_binder=true, domain=1, codomain=2)
+    // Node 1: Arrow (has_binder=true, domain=3, codomain=3)
+    // Node 2: Application (callee=4)
+    // Node 3: Ordinary
+    // Node 4: Arrow (has_binder=true, domain=3, codomain=3)
+    mutable type_nodes: [|mathematical_binders_and_clauses|::MathematicalTypeNode; 5];
+    type_nodes[0u64] = |mathematical_binders_and_clauses|::MathematicalTypeNode {
+        node_kind: |mathematical_binders_and_clauses|::MATH_TYPE_ARROW,
+        has_binder: true,
+        domain_type: 1u32,
+        codomain_type: 2u32,
+        callee_type: |mathematical_binders_and_clauses|::MATH_ABSENT
+    };
+    type_nodes[1u64] = |mathematical_binders_and_clauses|::MathematicalTypeNode {
+        node_kind: |mathematical_binders_and_clauses|::MATH_TYPE_ARROW,
+        has_binder: true,
+        domain_type: 3u32,
+        codomain_type: 3u32,
+        callee_type: |mathematical_binders_and_clauses|::MATH_ABSENT
+    };
+    type_nodes[2u64] = |mathematical_binders_and_clauses|::MathematicalTypeNode {
+        node_kind: |mathematical_binders_and_clauses|::MATH_TYPE_APPLICATION,
+        has_binder: false,
+        domain_type: |mathematical_binders_and_clauses|::MATH_ABSENT,
+        codomain_type: |mathematical_binders_and_clauses|::MATH_ABSENT,
+        callee_type: 4u32
+    };
+    type_nodes[3u64] = |mathematical_binders_and_clauses|::MathematicalTypeNode {
+        node_kind: |mathematical_binders_and_clauses|::MATH_TYPE_ORDINARY,
+        has_binder: false,
+        domain_type: |mathematical_binders_and_clauses|::MATH_ABSENT,
+        codomain_type: |mathematical_binders_and_clauses|::MATH_ABSENT,
+        callee_type: |mathematical_binders_and_clauses|::MATH_ABSENT
+    };
+    type_nodes[4u64] = |mathematical_binders_and_clauses|::MathematicalTypeNode {
+        node_kind: |mathematical_binders_and_clauses|::MATH_TYPE_ARROW,
+        has_binder: true,
+        domain_type: 3u32,
+        codomain_type: 3u32,
+        callee_type: |mathematical_binders_and_clauses|::MATH_ABSENT
+    };
+    mutable roots: [u32; 1];
+    roots[0u64] = 0u32;
+    mutable work_stack: [u32; 8];
+    mutable handles: [u32; 8];
+
+    let count: u32 = |mathematical_binders_and_clauses|::collect_local_arrow_binders(@roots[..], @type_nodes[..], @mutable work_stack[..], @mutable handles[..]);
+    assert_equal_u32(count, 3u32);
+    assert_equal_u32(handles[0u64], 0u32);
+    assert_equal_u32(handles[1u64], 1u32);
+    assert_equal_u32(handles[2u64], 4u32);
+}
+
+// 4. Sort-level binding resolves innermost shadowed level binder and max/succ builtins, plus fast-skip decisions.
+public machine test_sort_level_binder_shadowing_and_fast_skip_predicates()
+    satisfies Stage02ClauseResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Innermost binder `u` (symbol 61) shadows outer `u` (symbol 60).
+    mutable binders: [|mathematical_binders_and_clauses|::LevelBinderRow; 2];
+    binders[0u64] = |mathematical_binders_and_clauses|::LevelBinderRow { name_hash: 100u64, symbol: 60u32 };
+    binders[1u64] = |mathematical_binders_and_clauses|::LevelBinderRow { name_hash: 100u64, symbol: 61u32 };
+    // Node 0: max(node 1, node 2)
+    // Node 1: succ(node 2)
+    // Node 2: name `u`
+    mutable level_nodes: [|mathematical_binders_and_clauses|::LevelExpressionNode; 3];
+    level_nodes[0u64] = |mathematical_binders_and_clauses|::LevelExpressionNode {
+        node_kind: |mathematical_binders_and_clauses|::LEVEL_NODE_CALL_MAX,
+        name_hash: 0u64,
+        argument_start: 0u32,
+        argument_count: 2u32,
+        resolved_symbol: |mathematical_binders_and_clauses|::MATH_ABSENT
+    };
+    level_nodes[1u64] = |mathematical_binders_and_clauses|::LevelExpressionNode {
+        node_kind: |mathematical_binders_and_clauses|::LEVEL_NODE_CALL_SUCC,
+        name_hash: 0u64,
+        argument_start: 2u32,
+        argument_count: 1u32,
+        resolved_symbol: |mathematical_binders_and_clauses|::MATH_ABSENT
+    };
+    level_nodes[2u64] = |mathematical_binders_and_clauses|::LevelExpressionNode {
+        node_kind: |mathematical_binders_and_clauses|::LEVEL_NODE_NAME,
+        name_hash: 100u64,
+        argument_start: 0u32,
+        argument_count: 0u32,
+        resolved_symbol: |mathematical_binders_and_clauses|::MATH_ABSENT
+    };
+    mutable call_arguments: [u32; 3];
+    call_arguments[0u64] = 1u32;
+    call_arguments[1u64] = 2u32;
+    call_arguments[2u64] = 2u32;
+    mutable work_stack: [u32; 8];
+
+    let bound_count: u32 = |mathematical_binders_and_clauses|::bind_sort_level_expression(
+        0u32,
+        @binders[..],
+        @call_arguments[..],
+        @mutable level_nodes[..],
+        @mutable work_stack[..]
+    );
+    assert_equal_u32(bound_count, 4u32);
+    assert_equal_u32(level_nodes[0u64].resolved_symbol, |mathematical_binders_and_clauses|::BUILTIN_LEVEL_MAXIMUM);
+    assert_equal_u32(level_nodes[1u64].resolved_symbol, |mathematical_binders_and_clauses|::BUILTIN_LEVEL_SUCCESSOR);
+    assert_equal_u32(level_nodes[2u64].resolved_symbol, 61u32);
+
+    // Fast-skip and zero-clone contract scope mode checks.
+    assert_equal_bool(|mathematical_binders_and_clauses|::declaration_needs_clause_scope(0u32, 0u32), false);
+    assert_equal_bool(|mathematical_binders_and_clauses|::declaration_needs_clause_scope(0u32, 1u32), true);
+    assert_equal_u32(
+        |mathematical_binders_and_clauses|::select_contract_type_scope_mode(0u32, 3u32),
+        |mathematical_binders_and_clauses|::CONTRACT_SCOPE_BORROW_OWNER
+    );
+    assert_equal_u32(
+        |mathematical_binders_and_clauses|::select_contract_type_scope_mode(2u32, 0u32),
+        |mathematical_binders_and_clauses|::CONTRACT_SCOPE_BORROW_SIGNATURE
+    );
+    assert_equal_u32(
+        |mathematical_binders_and_clauses|::select_contract_type_scope_mode(2u32, 3u32),
+        |mathematical_binders_and_clauses|::CONTRACT_SCOPE_MERGE_OWNED
+    );
+}

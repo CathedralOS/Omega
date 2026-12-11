@@ -107,11 +107,11 @@ pub(in crate::names) fn assign_contract_reference_symbols(
     if assign_all_declarations {
         for machine in roots.machines.iter() {
             let data_definition = data_definitions.by_symbol(machine.attached_data_symbol);
-            let invocation_scope = crate::names::scopes::declaration_type_scope(
+            let invocation_scope = scoped_type_parameters(
                 data_type_parameters.span_or_empty(machine.type_parameters),
                 conformance_scopes.parameters(machine.symbol),
             );
-            let lexical_scope = crate::names::scopes::declaration_type_scope(
+            let lexical_scope = scoped_type_parameters(
                 &invocation_scope,
                 data_definition.map_or(&[], |definition| {
                     data_type_parameters.span_or_empty(definition.type_parameters)
@@ -226,23 +226,35 @@ pub(in crate::names) fn assign_contract_reference_symbols(
             let Some(signature) = parameter.kind.contract_signature() else {
                 continue;
             };
-            let owner_parameters = roots
-                .machines
-                .iter()
-                .find_map(|machine| {
-                    let parameters = data_type_parameters.span_or_empty(machine.type_parameters);
-                    parameters
-                        .iter()
-                        .any(|candidate| {
-                            candidate.symbol.is_valid() && candidate.symbol == parameter.symbol
+            let owner_parameters = if parameter.symbol.is_valid() {
+                let parent = symbols.get(parameter.symbol).parent;
+                roots
+                    .machines
+                    .unique_by_symbol(parent)
+                    .map(|machine| data_type_parameters.span_or_empty(machine.type_parameters))
+                    .filter(|parameters| {
+                        parameters
+                            .iter()
+                            .any(|candidate| candidate.symbol == parameter.symbol)
+                    })
+                    .or_else(|| {
+                        roots.machines.iter().find_map(|machine| {
+                            let parameters =
+                                data_type_parameters.span_or_empty(machine.type_parameters);
+                            parameters
+                                .iter()
+                                .any(|candidate| candidate.symbol == parameter.symbol)
+                                .then_some(parameters)
                         })
-                        .then(|| parameters.to_vec())
-                })
-                .unwrap_or_default();
+                    })
+                    .unwrap_or(&[])
+            } else {
+                &[]
+            };
             let scope = scope_context.scope(
                 signature.symbol,
                 crate::names::scopes::LexicalRequirements::none(),
-                &owner_parameters,
+                owner_parameters,
                 SymbolHandle::invalid(),
                 None,
                 &[],
@@ -294,6 +306,19 @@ pub(in crate::names) fn assign_contract_reference_symbols(
     Ok(())
 }
 
+fn scoped_type_parameters<'scope>(
+    local: &'scope [crate::source_resolved::data::TypeParameter],
+    owner: &'scope [crate::source_resolved::data::TypeParameter],
+) -> std::borrow::Cow<'scope, [crate::source_resolved::data::TypeParameter]> {
+    if local.is_empty() {
+        std::borrow::Cow::Borrowed(owner)
+    } else if owner.is_empty() {
+        std::borrow::Cow::Borrowed(local)
+    } else {
+        std::borrow::Cow::Owned(crate::names::scopes::declaration_type_scope(local, owner))
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn assign_callable_value_symbols(
     symbols: &SymbolTable,
@@ -312,10 +337,8 @@ fn assign_callable_value_symbols(
     expression_table: &mut crate::source_resolved::expression::ExpressionTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
 ) {
-    let type_parameters = crate::names::scopes::declaration_type_scope(
-        signature_type_parameters,
-        machine.type_parameters,
-    );
+    let type_parameters =
+        scoped_type_parameters(signature_type_parameters, machine.type_parameters);
     let contract_scope = &MachineScope {
         type_parameters: &type_parameters,
         contract_result_data: return_type

@@ -1,0 +1,8 @@
+use clause_resolution_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_clause_resolution" };
+    _ = builder.tests.group::<|clause_resolution_test|::Stage02ClauseResolutionTests::run>();
+}

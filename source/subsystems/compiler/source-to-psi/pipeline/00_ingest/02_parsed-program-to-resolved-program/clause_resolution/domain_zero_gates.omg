@@ -1,0 +1,622 @@
+// Stage 02 declaration proof-fact zero-folding, conservative zero-gate evaluation,
+// guarded case payload member selection, and lexical subject binding.
+// Mirrors source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/names/clauses/domain_facts.rs.
+
+public const CLAUSE_ABSENT: u32 = 4294967295u32;
+
+public const FOLD_EXPRESSION_NAME: u32 = 0u32;
+public const FOLD_EXPRESSION_COLLECTION_MEASURE: u32 = 1u32;
+public const FOLD_EXPRESSION_INTEGER: u32 = 2u32;
+public const FOLD_EXPRESSION_BOOLEAN: u32 = 3u32;
+public const FOLD_EXPRESSION_BINARY: u32 = 4u32;
+public const FOLD_EXPRESSION_OTHER: u32 = 5u32;
+
+public const BINARY_OPERATOR_ADD: u32 = 0u32;
+public const BINARY_OPERATOR_SUBTRACT: u32 = 1u32;
+public const BINARY_OPERATOR_MULTIPLY: u32 = 2u32;
+public const BINARY_OPERATOR_LESS_OR_EQUAL: u32 = 3u32;
+public const BINARY_OPERATOR_LESS: u32 = 4u32;
+public const BINARY_OPERATOR_GREATER_OR_EQUAL: u32 = 5u32;
+public const BINARY_OPERATOR_GREATER: u32 = 6u32;
+public const BINARY_OPERATOR_EQUAL: u32 = 7u32;
+public const BINARY_OPERATOR_NOT_EQUAL: u32 = 8u32;
+public const BINARY_OPERATOR_AND: u32 = 9u32;
+public const BINARY_OPERATOR_OR: u32 = 10u32;
+public const BINARY_OPERATOR_OTHER: u32 = 11u32;
+
+public const LEXICAL_BINDING_NOT_FOUND: u32 = 0u32;
+public const LEXICAL_BINDING_UNIQUE: u32 = 1u32;
+public const LEXICAL_BINDING_AMBIGUOUS: u32 = 2u32;
+
+public data ZeroFoldExpressionNode [copy] {
+    node_kind: u32;
+    symbol: u32;
+    integer_value: i64;
+    boolean_value: bool;
+    binary_operator: u32;
+    left_expression: u32;
+    right_expression: u32;
+}
+
+public data ZeroFoldValue [copy] {
+    is_known: bool;
+    value: i64;
+}
+
+public data DeclarationFactSummary [copy] {
+    has_membership_fact: bool;
+    all_memberships_admit_zero: bool;
+    expression_fact_start: u32;
+    expression_fact_count: u32;
+    first_variant_fact_start: u32;
+    first_variant_fact_count: u32;
+}
+
+public data GuardedCaseSelectionRow [copy] {
+    subject_storage_hash: u64;
+    variant_symbol: u32;
+}
+
+public data VariantPayloadFieldRow [copy] {
+    variant_symbol: u32;
+    field_name_hash: u64;
+    field_symbol: u32;
+}
+
+public data GuardedCaseMemberResult [copy] {
+    matched: bool;
+    variant_symbol: u32;
+    field_symbol: u32;
+}
+
+public data LexicalSymbolRow [copy] {
+    name_hash: u64;
+    symbol: u32;
+}
+
+public data LexicalSubjectResult [copy] {
+    status: u32;
+    symbol: u32;
+}
+
+machine field_symbol_belongs_to_data(
+    field_symbols: @[u32],
+    target_symbol: u32,
+    field_index: u64
+) -> bool
+    terminates?
+{
+    transition field_index >= field_symbols.length {
+        true -> false,
+        false ->
+            match field_symbols[field_index] == target_symbol {
+                true -> true,
+                false -> field_symbol_belongs_to_data(field_symbols, target_symbol, field_index +% 1u64)
+            }
+    }
+}
+
+machine checked_add_i64(
+    left: i64,
+    right: i64
+) -> ZeroFoldValue {
+    let min_i64: i64 = -9223372036854775807i64 - 1i64;
+    let max_i64: i64 = 9223372036854775807i64;
+    match right > 0i64 {
+        true ->
+            match left <= max_i64 - right {
+                true -> ZeroFoldValue { is_known: true, value: left + right },
+                false -> ZeroFoldValue { is_known: false, value: 0i64 }
+            },
+        false ->
+            match left >= min_i64 - right {
+                true -> ZeroFoldValue { is_known: true, value: left + right },
+                false -> ZeroFoldValue { is_known: false, value: 0i64 }
+            }
+    }
+}
+
+machine checked_subtract_i64(
+    left: i64,
+    right: i64
+) -> ZeroFoldValue {
+    let min_i64: i64 = -9223372036854775807i64 - 1i64;
+    let max_i64: i64 = 9223372036854775807i64;
+    match right >= 0i64 {
+        true ->
+            match left >= min_i64 + right {
+                true -> ZeroFoldValue { is_known: true, value: left - right },
+                false -> ZeroFoldValue { is_known: false, value: 0i64 }
+            },
+        false ->
+            match left <= max_i64 + right {
+                true -> ZeroFoldValue { is_known: true, value: left - right },
+                false -> ZeroFoldValue { is_known: false, value: 0i64 }
+            }
+    }
+}
+
+machine bool_to_i64(
+    flag: bool
+) -> i64 {
+    match flag {
+        true -> 1i64,
+        false -> 0i64
+    }
+}
+
+data FoldWorkFrame [copy] {
+    expression_index: u32;
+    stage: u32;
+}
+
+machine evaluate_binary_zero_fold(
+    operator: u32,
+    left: ZeroFoldValue,
+    right: ZeroFoldValue
+) -> ZeroFoldValue {
+    match left.is_known && right.is_known {
+        false -> ZeroFoldValue { is_known: false, value: 0i64 },
+        true ->
+            match operator {
+                0u32 -> checked_add_i64(left.value, right.value),
+                1u32 -> checked_subtract_i64(left.value, right.value),
+                2u32 ->
+                    match left.value >= -2147483647i64 && left.value <= 2147483647i64 && right.value >= -2147483647i64 && right.value <= 2147483647i64 {
+                        true -> ZeroFoldValue { is_known: true, value: left.value * right.value },
+                        false -> ZeroFoldValue { is_known: false, value: 0i64 }
+                    },
+                3u32 -> ZeroFoldValue {
+                        is_known: true,
+                        value: bool_to_i64(left.value <= right.value)
+                    },
+                4u32 -> ZeroFoldValue { is_known: true, value: bool_to_i64(left.value < right.value) },
+                5u32 -> ZeroFoldValue {
+                        is_known: true,
+                        value: bool_to_i64(left.value >= right.value)
+                    },
+                6u32 -> ZeroFoldValue { is_known: true, value: bool_to_i64(left.value > right.value) },
+                7u32 -> ZeroFoldValue {
+                        is_known: true,
+                        value: bool_to_i64(left.value == right.value)
+                    },
+                8u32 -> ZeroFoldValue {
+                        is_known: true,
+                        value: bool_to_i64(left.value != right.value)
+                    },
+                9u32 -> ZeroFoldValue {
+                        is_known: true,
+                        value: bool_to_i64(left.value != 0i64 && right.value != 0i64)
+                    },
+                10u32 -> ZeroFoldValue {
+                        is_known: true,
+                        value: bool_to_i64(left.value != 0i64 || right.value != 0i64)
+                    },
+                _ -> ZeroFoldValue { is_known: false, value: 0i64 }
+            }
+    }
+}
+
+// Evaluate a declaration `requires` expression assuming every stored field is zero,
+// using an explicit post-order evaluation stack bounded by `remaining_steps`.
+public machine zero_fold_expression(
+    nodes: @[ZeroFoldExpressionNode],
+    data_field_symbols: @[u32],
+    expression_index: u32,
+    remaining_steps: u32
+) -> ZeroFoldValue
+    terminates?
+{
+    mutable work_stack: [FoldWorkFrame; 32];
+    mutable value_stack: [ZeroFoldValue; 32];
+    work_stack[0u64] = FoldWorkFrame { expression_index: expression_index, stage: 0u32 };
+    drain_fold_stack(nodes, data_field_symbols, @mutable work_stack[..], 1u64, @mutable value_stack[..], 0u64, remaining_steps)
+
+    machine drain_fold_stack(
+        nodes: @[ZeroFoldExpressionNode],
+        data_field_symbols: @[u32],
+        work_stack: @mutable [FoldWorkFrame],
+        work_depth: u64,
+        value_stack: @mutable [ZeroFoldValue],
+        value_depth: u64,
+        remaining_steps: u32
+    ) -> ZeroFoldValue
+        terminates?
+    {
+        transition work_depth == 0u64 {
+            true ->
+                match value_depth == 1u64 && value_stack.length > 0u64 {
+                    true -> value_stack[0u64],
+                    false -> ZeroFoldValue { is_known: false, value: 0i64 }
+                },
+            false -> {
+                transition remaining_steps == 0u32 {
+                    true -> ZeroFoldValue { is_known: false, value: 0i64 },
+                    false -> {
+                        let popped_work_depth: u64 = work_depth - 1u64;
+                        transition popped_work_depth >= work_stack.length {
+                            true -> ZeroFoldValue { is_known: false, value: 0i64 },
+                            false -> {
+                                let frame: FoldWorkFrame = work_stack[popped_work_depth];
+                                transition (frame.expression_index as u64) >= nodes.length {
+                                    true -> ZeroFoldValue { is_known: false, value: 0i64 },
+                                    false -> {
+                                        let node: ZeroFoldExpressionNode = nodes[frame.expression_index as u64];
+                                        match frame.stage {
+                                            0u32 ->
+                                                match node.node_kind {
+                                                    0u32 -> {
+                                                        transition value_depth >= value_stack.length {
+                                                            true -> ZeroFoldValue { is_known: false, value: 0i64 },
+                                                            false -> {
+                                                                let is_field: bool = node.symbol != CLAUSE_ABSENT && field_symbol_belongs_to_data(
+                                                                    data_field_symbols,
+                                                                    node.symbol,
+                                                                    0u64
+                                                                );
+                                                                value_stack[value_depth] = ZeroFoldValue { is_known: is_field, value: 0i64 };
+                                                                drain_fold_stack(
+                                                                    nodes,
+                                                                    data_field_symbols,
+                                                                    work_stack,
+                                                                    popped_work_depth,
+                                                                    value_stack,
+                                                                    value_depth +% 1u64,
+                                                                    remaining_steps - 1u32
+                                                                )
+                                                            }
+                                                        }
+                                                    },
+                                                    1u32 -> {
+                                                        transition work_stack.length < 2u64 || popped_work_depth > work_stack.length - 2u64 {
+                                                            true -> ZeroFoldValue { is_known: false, value: 0i64 },
+                                                            false -> {
+                                                                work_stack[popped_work_depth] = FoldWorkFrame {
+                                                                    expression_index: frame.expression_index,
+                                                                    stage: 1u32
+                                                                };
+                                                                work_stack[popped_work_depth + 1u64] = FoldWorkFrame {
+                                                                    expression_index: node.left_expression,
+                                                                    stage: 0u32
+                                                                };
+                                                                drain_fold_stack(
+                                                                    nodes,
+                                                                    data_field_symbols,
+                                                                    work_stack,
+                                                                    popped_work_depth + 2u64,
+                                                                    value_stack,
+                                                                    value_depth,
+                                                                    remaining_steps - 1u32
+                                                                )
+                                                            }
+                                                        }
+                                                    },
+                                                    2u32 -> {
+                                                        transition value_depth >= value_stack.length {
+                                                            true -> ZeroFoldValue { is_known: false, value: 0i64 },
+                                                            false -> {
+                                                                value_stack[value_depth] = ZeroFoldValue { is_known: true, value: node.integer_value };
+                                                                drain_fold_stack(
+                                                                    nodes,
+                                                                    data_field_symbols,
+                                                                    work_stack,
+                                                                    popped_work_depth,
+                                                                    value_stack,
+                                                                    value_depth +% 1u64,
+                                                                    remaining_steps - 1u32
+                                                                )
+                                                            }
+                                                        }
+                                                    },
+                                                    4u32 -> {
+                                                        transition work_stack.length < 3u64 || popped_work_depth > work_stack.length - 3u64 {
+                                                            true -> ZeroFoldValue { is_known: false, value: 0i64 },
+                                                            false -> {
+                                                                work_stack[popped_work_depth] = FoldWorkFrame {
+                                                                    expression_index: frame.expression_index,
+                                                                    stage: 2u32
+                                                                };
+                                                                work_stack[popped_work_depth + 1u64] = FoldWorkFrame {
+                                                                    expression_index: node.right_expression,
+                                                                    stage: 0u32
+                                                                };
+                                                                work_stack[popped_work_depth + 2u64] = FoldWorkFrame {
+                                                                    expression_index: node.left_expression,
+                                                                    stage: 0u32
+                                                                };
+                                                                drain_fold_stack(
+                                                                    nodes,
+                                                                    data_field_symbols,
+                                                                    work_stack,
+                                                                    popped_work_depth + 3u64,
+                                                                    value_stack,
+                                                                    value_depth,
+                                                                    remaining_steps - 1u32
+                                                                )
+                                                            }
+                                                        }
+                                                    },
+                                                    _ -> {
+                                                        transition value_depth >= value_stack.length {
+                                                            true -> ZeroFoldValue { is_known: false, value: 0i64 },
+                                                            false -> {
+                                                                value_stack[value_depth] = ZeroFoldValue { is_known: false, value: 0i64 };
+                                                                drain_fold_stack(
+                                                                    nodes,
+                                                                    data_field_symbols,
+                                                                    work_stack,
+                                                                    popped_work_depth,
+                                                                    value_stack,
+                                                                    value_depth +% 1u64,
+                                                                    remaining_steps - 1u32
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                            1u32 -> {
+                                                transition value_depth == 0u64 || value_depth > value_stack.length {
+                                                    true -> ZeroFoldValue { is_known: false, value: 0i64 },
+                                                    false -> {
+                                                        let receiver: ZeroFoldValue = value_stack[value_depth - 1u64];
+                                                        value_stack[value_depth - 1u64] = ZeroFoldValue {
+                                                            is_known: receiver.is_known && receiver.value == 0i64,
+                                                            value: 0i64
+                                                        };
+                                                        drain_fold_stack(
+                                                            nodes,
+                                                            data_field_symbols,
+                                                            work_stack,
+                                                            popped_work_depth,
+                                                            value_stack,
+                                                            value_depth,
+                                                            remaining_steps - 1u32
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            _ -> {
+                                                transition value_depth < 2u64 || value_depth > value_stack.length {
+                                                    true -> ZeroFoldValue { is_known: false, value: 0i64 },
+                                                    false -> {
+                                                        let right: ZeroFoldValue = value_stack[value_depth - 1u64];
+                                                        let left: ZeroFoldValue = value_stack[value_depth - 2u64];
+                                                        value_stack[value_depth - 2u64] = evaluate_binary_zero_fold(node.binary_operator, left, right);
+                                                        drain_fold_stack(
+                                                            nodes,
+                                                            data_field_symbols,
+                                                            work_stack,
+                                                            popped_work_depth,
+                                                            value_stack,
+                                                            value_depth - 1u64,
+                                                            remaining_steps - 1u32
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine fact_expression_is_constant_false(
+    nodes: @[ZeroFoldExpressionNode],
+    expression_index: u32
+) -> bool {
+    match (expression_index as u64) < nodes.length {
+        false -> false,
+        true -> {
+            let node: ZeroFoldExpressionNode = nodes[expression_index as u64];
+            match node.node_kind {
+                2u32 -> node.integer_value == 0i64,
+                3u32 -> node.boolean_value == false,
+                _ -> false
+            }
+        }
+    }
+}
+
+machine any_expression_gates_zero(
+    nodes: @[ZeroFoldExpressionNode],
+    data_field_symbols: @[u32],
+    fact_expression_indices: @[u32],
+    fact_offset: u64,
+    remaining_count: u64
+) -> bool
+    terminates?
+{
+    transition remaining_count == 0u64 || fact_offset >= fact_expression_indices.length {
+        true -> false,
+        false -> {
+            let folded: ZeroFoldValue = zero_fold_expression(nodes, data_field_symbols, fact_expression_indices[fact_offset], 32u32);
+            match folded.is_known == false || folded.value == 0i64 {
+                true -> true,
+                false -> any_expression_gates_zero(nodes, data_field_symbols, fact_expression_indices, fact_offset +% 1u64, remaining_count - 1u64)
+            }
+        }
+    }
+}
+
+machine any_variant_fact_is_constant_false(
+    nodes: @[ZeroFoldExpressionNode],
+    fact_expression_indices: @[u32],
+    fact_offset: u64,
+    remaining_count: u64
+) -> bool
+    terminates?
+{
+    transition remaining_count == 0u64 || fact_offset >= fact_expression_indices.length {
+        true -> false,
+        false ->
+            match fact_expression_is_constant_false(nodes, fact_expression_indices[fact_offset]) {
+                true -> true,
+                false -> any_variant_fact_is_constant_false(nodes, fact_expression_indices, fact_offset +% 1u64, remaining_count - 1u64)
+            }
+    }
+}
+
+// Compute conservative `definition.zero_gated` from declaration requires facts,
+// membership byte-predicate zero admission, and first-variant constant-false facts.
+public machine evaluate_data_zero_gate(
+    summary: DeclarationFactSummary,
+    nodes: @[ZeroFoldExpressionNode],
+    data_field_symbols: @[u32],
+    fact_expression_indices: @[u32]
+) -> bool
+    terminates?
+{
+    let membership_gates: bool = summary.has_membership_fact && (summary.all_memberships_admit_zero == false);
+    transition membership_gates {
+        true -> true,
+        false -> {
+            let expression_gates: bool = any_expression_gates_zero(
+                nodes,
+                data_field_symbols,
+                fact_expression_indices,
+                summary.expression_fact_start as u64,
+                summary.expression_fact_count as u64
+            );
+            match expression_gates {
+                true -> true,
+                false ->
+                    any_variant_fact_is_constant_false(
+                        nodes,
+                        fact_expression_indices,
+                        summary.first_variant_fact_start as u64,
+                        summary.first_variant_fact_count as u64
+                    )
+            }
+        }
+    }
+}
+
+// Resolve a guarded case payload projection when every matching case guard on the
+// exact same storage path agrees on one variant and that variant owns one matching field.
+public machine resolve_guarded_case_member(
+    selections: @[GuardedCaseSelectionRow],
+    variant_fields: @[VariantPayloadFieldRow],
+    receiver_storage_hash: u64,
+    member_name_hash: u64
+) -> GuardedCaseMemberResult
+    terminates?
+{
+    let agreed_variant: u32 = find_agreed_variant(selections, receiver_storage_hash, 0u64, CLAUSE_ABSENT);
+    transition agreed_variant == CLAUSE_ABSENT {
+        true -> GuardedCaseMemberResult {
+                matched: false,
+                variant_symbol: CLAUSE_ABSENT,
+                field_symbol: CLAUSE_ABSENT
+            },
+        false -> {
+            let field_symbol: u32 = find_unique_variant_field(variant_fields, agreed_variant, member_name_hash, 0u64, CLAUSE_ABSENT);
+            match field_symbol == CLAUSE_ABSENT {
+                true -> GuardedCaseMemberResult {
+                        matched: false,
+                        variant_symbol: CLAUSE_ABSENT,
+                        field_symbol: CLAUSE_ABSENT
+                    },
+                false -> GuardedCaseMemberResult {
+                        matched: true,
+                        variant_symbol: agreed_variant,
+                        field_symbol: field_symbol
+                    }
+            }
+        }
+    }
+
+    machine find_agreed_variant(
+        selections: @[GuardedCaseSelectionRow],
+        receiver_storage_hash: u64,
+        selection_index: u64,
+        chosen_variant: u32
+    ) -> u32
+        terminates?
+    {
+        transition selection_index >= selections.length {
+            true -> chosen_variant,
+            false -> {
+                let row: GuardedCaseSelectionRow = selections[selection_index];
+                match row.subject_storage_hash == receiver_storage_hash {
+                    false -> find_agreed_variant(selections, receiver_storage_hash, selection_index +% 1u64, chosen_variant),
+                    true ->
+                        match chosen_variant == CLAUSE_ABSENT || chosen_variant == row.variant_symbol {
+                            true -> find_agreed_variant(selections, receiver_storage_hash, selection_index +% 1u64, row.variant_symbol),
+                            false -> CLAUSE_ABSENT
+                        }
+                }
+            }
+        }
+    }
+
+    machine find_unique_variant_field(
+        variant_fields: @[VariantPayloadFieldRow],
+        variant_symbol: u32,
+        member_name_hash: u64,
+        field_index: u64,
+        matched_field: u32
+    ) -> u32
+        terminates?
+    {
+        transition field_index >= variant_fields.length {
+            true -> matched_field,
+            false -> {
+                let row: VariantPayloadFieldRow = variant_fields[field_index];
+                let matches: bool = row.variant_symbol == variant_symbol && row.field_name_hash == member_name_hash;
+                match matches {
+                    false -> find_unique_variant_field(variant_fields, variant_symbol, member_name_hash, field_index +% 1u64, matched_field),
+                    true ->
+                        match matched_field == CLAUSE_ABSENT {
+                            true -> find_unique_variant_field(variant_fields, variant_symbol, member_name_hash, field_index +% 1u64, row.field_symbol),
+                            false -> CLAUSE_ABSENT
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Resolve a lexical subject inside a declaration proof fact: a single match binds,
+// multiple matches report Ambiguous without falling through to outer declarations.
+public machine resolve_lexical_subject_binding(
+    local_symbols: @[LexicalSymbolRow],
+    target_name_hash: u64
+) -> LexicalSubjectResult
+    terminates?
+{
+    scan_locals(local_symbols, target_name_hash, 0u64, CLAUSE_ABSENT)
+
+    machine scan_locals(
+        local_symbols: @[LexicalSymbolRow],
+        target_name_hash: u64,
+        local_index: u64,
+        first_match: u32
+    ) -> LexicalSubjectResult
+        terminates?
+    {
+        transition local_index >= local_symbols.length {
+            true ->
+                match first_match == CLAUSE_ABSENT {
+                    true -> LexicalSubjectResult { status: LEXICAL_BINDING_NOT_FOUND, symbol: CLAUSE_ABSENT },
+                    false -> LexicalSubjectResult { status: LEXICAL_BINDING_UNIQUE, symbol: first_match }
+                },
+            false -> {
+                let row: LexicalSymbolRow = local_symbols[local_index];
+                match row.name_hash == target_name_hash {
+                    false -> scan_locals(local_symbols, target_name_hash, local_index +% 1u64, first_match),
+                    true ->
+                        match first_match == CLAUSE_ABSENT {
+                            true -> scan_locals(local_symbols, target_name_hash, local_index +% 1u64, row.symbol),
+                            false -> LexicalSubjectResult { status: LEXICAL_BINDING_AMBIGUOUS, symbol: CLAUSE_ABSENT }
+                        }
+                }
+            }
+        }
+    }
+}
