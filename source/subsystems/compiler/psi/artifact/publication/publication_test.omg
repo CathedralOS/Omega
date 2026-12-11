@@ -30,15 +30,13 @@ public trait PublicationTests {
     machine run(
         bufs: @mutable PublicationTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data PublicationTestFn = machine(bufs: @mutable PublicationTestBufs) crashes? Trap terminates?;
+public data PublicationTestFn = machine(bufs: @mutable PublicationTestBufs) crashes? Trap;
 
 public machine with_publication_bufs<const Test: PublicationTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: PublicationTestBufs;
     Test(@mutable bufs);
@@ -65,26 +63,24 @@ machine require_true(
 machine bytes_eq_slice(
     a: @[u8],
     b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.length == b.length {
         true -> scan(a, b, 0u64),
         _ -> false
     }
 
     machine scan(
-        a: @[u8],
-        b: @[u8],
-        i: u64
+        left_bytes: @[u8],
+        right_bytes: @[u8],
+        byte_index: u64
     ) -> bool
-        requires i <= a.length && a.length == b.length
-        terminates?
+        requires byte_index <= left_bytes.length && left_bytes.length == right_bytes.length
+        terminates by left_bytes.length - byte_index
     {
-        transition i < a.length {
+        transition byte_index < left_bytes.length {
             true ->
-                match a[i] == b[i] {
-                    true -> scan(a, b, i + 1u64),
+                match left_bytes[byte_index] == right_bytes[byte_index] {
+                    true -> scan(left_bytes, right_bytes, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -97,7 +93,6 @@ public machine test_machine_provenance_root_attribution_and_wire(
 )
     satisfies PublicationTests::run
     crashes? Trap
-    terminates?
 {
     let zero_span: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(0u64), |st|::span_new(0u64, 0u64));
     let root_span: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(7u64), |st|::span_new(10u64, 42u64));
@@ -113,10 +108,48 @@ public machine test_machine_provenance_root_attribution_and_wire(
         |mp|::BehaviorEdge { machine: 2u64, kind: |mp|::EDGE_DIRECT, target: 3u64 },
         |mp|::BehaviorEdge { machine: 2u64, kind: |mp|::EDGE_BOUNDARY, target: 99u64 }
     ];
-    let providers: [|mp|::ProviderCandidateEdge; 1] = [|mp|::ProviderCandidateEdge { boundary: 99u64, candidate: 5u64 }];
+    let sorted_providers: [|mp|::ProviderCandidateEdge; 3] = [
+        |mp|::ProviderCandidateEdge { boundary: 10u64, candidate: 6u64 },
+        |mp|::ProviderCandidateEdge { boundary: 99u64, candidate: 5u64 },
+        |mp|::ProviderCandidateEdge { boundary: 120u64, candidate: 7u64 }
+    ];
+    let unsorted_providers: [|mp|::ProviderCandidateEdge; 3] = [
+        |mp|::ProviderCandidateEdge { boundary: 120u64, candidate: 7u64 },
+        |mp|::ProviderCandidateEdge { boundary: 10u64, candidate: 6u64 },
+        |mp|::ProviderCandidateEdge { boundary: 99u64, candidate: 5u64 }
+    ];
 
     let sel: [u8; 20] = "selected application";
-    require_true(|mp|::prov_for_root(@bufs.prov_a, @edges[..], @providers[..], 1u64, true, @sel[..], true, root_span, @mutable bufs.bfs, @mutable bufs.prov_b));
+    // Exercise unsorted provider scan path first.
+    require_true(|mp|::prov_for_root(
+        @bufs.prov_a,
+        @edges[..],
+        @unsorted_providers[..],
+        1u64,
+        true,
+        @sel[..],
+        true,
+        root_span,
+        @mutable bufs.bfs,
+        @mutable bufs.prov_b
+    ));
+    let unsorted_anc5: |mp|::MachineNameLookup = |mp|::prov_named_ancestor(@bufs.prov_b, 5u64);
+    let unsorted_anc6: |mp|::MachineNameLookup = |mp|::prov_named_ancestor(@bufs.prov_b, 6u64);
+    require_true(unsorted_anc5.found && unsorted_anc5.machine == 1u64 && !unsorted_anc6.found);
+
+    // Exercise sorted binary-search provider path.
+    require_true(|mp|::prov_for_root(
+        @bufs.prov_a,
+        @edges[..],
+        @sorted_providers[..],
+        1u64,
+        true,
+        @sel[..],
+        true,
+        root_span,
+        @mutable bufs.bfs,
+        @mutable bufs.prov_b
+    ));
 
     // Cleanup(3) and Provider(5) both attribute to Entry(1) ("selected application") and inherit its SourceSpan.
     let anc3: |mp|::MachineNameLookup = |mp|::prov_named_ancestor(@bufs.prov_b, 3u64);
@@ -126,9 +159,10 @@ public machine test_machine_provenance_root_attribution_and_wire(
     let sp3: |mp|::SourceSpanLookup = |mp|::prov_source_span(@bufs.prov_b, 3u64);
     require_true(sp3.found && sp3.span.source_id.index == 7u64 && sp3.span.span.start == 10u64 && sp3.span.span.end == 42u64);
 
-    // Other(4) has no named ancestor in Entry(1)'s rooted provenance.
+    // Other(4) and unrelated Provider(6) have no named ancestor in Entry(1)'s rooted provenance.
     let anc4: |mp|::MachineNameLookup = |mp|::prov_named_ancestor(@bufs.prov_b, 4u64);
-    require_true(!anc4.found);
+    let anc6: |mp|::MachineNameLookup = |mp|::prov_named_ancestor(@bufs.prov_b, 6u64);
+    require_true(!anc4.found && !anc6.found);
 
     // Shared source provenance must remain untouched.
     let orig1: |mp|::ExactNameLookup = |mp|::prov_exact_name(@bufs.prov_a, 1u64);
@@ -157,7 +191,6 @@ public machine test_published_entry_wire_and_validation(
 )
     satisfies PublicationTests::run
     crashes? Trap
-    terminates?
 {
     let lim: |rlim|::RecordLimits = |rlim|::record_limits_default();
     |pe|::pub_init(@mutable bufs.pub_a, false);
@@ -260,26 +293,24 @@ public machine test_published_entry_wire_and_validation(
 }
 
 machine make_digest(
-    v: u8
-) -> [u8; 32]
-    terminates?
-{
-    mutable d: [u8; 32];
-    fill(@mutable d, v, 0u64);
-    d
+    fill_byte: u8
+) -> [u8; 32] {
+    mutable digest_bytes: [u8; 32];
+    fill(@mutable digest_bytes, fill_byte, 0u64);
+    digest_bytes
 
     machine fill(
-        d: @mutable [u8; 32],
-        v: u8,
-        i: u64
+        digest_bytes: @mutable [u8; 32],
+        fill_byte: u8,
+        byte_index: u64
     )
-        requires i <= 32u64
-        terminates?
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true -> {
-                d[i] = v;
-                fill(d, v, i + 1u64)
+                digest_bytes[byte_index] = fill_byte;
+                fill(digest_bytes, fill_byte, byte_index + 1u64)
             },
             _ -> {
             }
@@ -292,7 +323,6 @@ public machine test_checked_program_entry_receipt_roundtrip(
 )
     satisfies PublicationTests::run
     crashes? Trap
-    terminates?
 {
     let sig: [u8; 32] = make_digest(3u8);
     let fp: [u8; 32] = make_digest(9u8);
@@ -321,7 +351,6 @@ public machine test_rust_named_machine_declaration(
 )
     satisfies PublicationTests::run
     crashes? Trap
-    terminates?
 {
     // The 21 declaration bytes from Rust `psi inspect --machine tick --output tick.psi main.omg`
     // for `machine tick(x: u32) -> u32 { x +% 1u32 }` in a package.
@@ -355,24 +384,7 @@ public machine test_rust_named_machine_declaration(
     require_true(bufs.pub_b.provenance.machine_count == 1 && bufs.pub_b.provenance.machines[0].machine == 1);
     |rw|::rw_init(@mutable bufs.writer, limits);
     require_true(|pe|::pub_write(@bufs.pub_b, @mutable bufs.writer, @mutable bufs.wire_b[..]).code == |rlim|::REC_OK);
-    require_true(bufs.writer.pos == bytes.length && equal(@bytes[..], @bufs.wire_b[0..21], 0));
+    require_true(bufs.writer.pos == bytes.length && bytes_eq_slice(@bytes[..], @bufs.wire_b[0..21]));
     require_true(|rr|::rr_init(@mutable bufs.reader, 20, limits).code == |rlim|::REC_OK);
     require_true(|pe|::pub_read(@mutable bufs.reader, @bytes[0..20], @mutable bufs.pub_b).code != |rlim|::REC_OK);
-
-    machine equal(
-        a: @[u8],
-        b: @[u8],
-        i: u64
-    ) -> bool
-        terminates?
-    {
-        transition i < a.length && i < b.length {
-            true ->
-                match a[i] == b[i] {
-                    true -> equal(a, b, i + 1),
-                    _ -> false
-                },
-            _ -> (a.length == b.length)
-        }
-    }
 }
