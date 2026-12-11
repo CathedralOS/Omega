@@ -1,0 +1,196 @@
+/*
+    Indexed intrinsic requirement resolution (O(1) symbol/entry-state index
+    lookup), namespace::name splitting, and schema identity selection
+    (`declarations/intrinsic_requirements.rs`, `numeric_intrinsics.rs`).
+*/
+
+public const INVALID_ID: u32 = 4294967295u32;
+
+public const REQ_NONE: u8 = 0u8;
+public const REQ_OPERATOR: u8 = 1u8;
+public const REQ_TOP_LEVEL: u8 = 2u8;
+
+public const DOMAIN_EXACT: u8 = 0u8;
+public const DOMAIN_WRAPPING: u8 = 1u8;
+public const DOMAIN_SATURATING: u8 = 2u8;
+public const DOMAIN_TRAPPING: u8 = 3u8;
+
+public data MachineReqRow [copy] {
+    symbol: u32;
+    entry_state_symbol: u32;
+    is_top_level_req: bool;
+    body_is_present: bool;
+    type_param_count: u32;
+    state_count: u32;
+    has_two_segment_name: bool;
+    has_non_empty_identity: bool;
+    has_token_binding: bool;
+}
+
+public data OperatorReqRow [copy] {
+    symbol: u32;
+    is_boundary: bool;
+    path_segment_count: u32;
+    has_non_empty_identity: bool;
+}
+
+public data ResolvedIntrinsicReq [copy] {
+    kind: u8;
+    symbol: u32;
+    call_target: u32;
+    uses_requirement_identity_as_schema: bool;
+}
+
+public machine resolve_from_machine_row(
+    row: MachineReqRow
+) -> ResolvedIntrinsicReq {
+    let valid: bool = row.is_top_level_req && !row.body_is_present && row.type_param_count == 0u32 && row.state_count == 1u32 && row.has_two_segment_name
+        && row.has_non_empty_identity;
+    match valid {
+        false -> ResolvedIntrinsicReq {
+                kind: REQ_NONE,
+                symbol: INVALID_ID,
+                call_target: INVALID_ID,
+                uses_requirement_identity_as_schema: false
+            },
+        true ->
+            ResolvedIntrinsicReq {
+                kind: REQ_TOP_LEVEL,
+                symbol: row.symbol,
+                call_target: row.entry_state_symbol,
+                uses_requirement_identity_as_schema: row.has_token_binding
+            }
+    }
+}
+
+public machine resolve_from_operator_row(
+    op: OperatorReqRow,
+    machines: @[MachineReqRow],
+    machine_by_sym: @[u32]
+) -> ResolvedIntrinsicReq {
+    match !op.is_boundary {
+        true -> ResolvedIntrinsicReq {
+                kind: REQ_NONE,
+                symbol: INVALID_ID,
+                call_target: INVALID_ID,
+                uses_requirement_identity_as_schema: false
+            },
+        false -> {
+            let sym_idx: u64 = op.symbol as u64;
+            let mapped_machine: u32 = match sym_idx < machine_by_sym.length {
+                true -> machine_by_sym[sym_idx],
+                false -> INVALID_ID
+            };
+            let m_idx: u64 = mapped_machine as u64;
+            match mapped_machine != INVALID_ID && m_idx < machines.length {
+                true -> resolve_from_machine_row(machines[m_idx]),
+                false ->
+                    match op.path_segment_count == 2u32 && op.has_non_empty_identity {
+                        false ->
+                            ResolvedIntrinsicReq {
+                                kind: REQ_NONE,
+                                symbol: INVALID_ID,
+                                call_target: INVALID_ID,
+                                uses_requirement_identity_as_schema: false
+                            },
+                        true ->
+                            ResolvedIntrinsicReq {
+                                kind: REQ_OPERATOR,
+                                symbol: op.symbol,
+                                call_target: op.symbol,
+                                uses_requirement_identity_as_schema: true
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// O(1) indexed lookup by operator symbol, machine symbol, or entry-state symbol.
+public machine resolve_intrinsic_by_symbol_indexed(
+    symbol: u32,
+    operators: @[OperatorReqRow],
+    op_by_sym: @[u32],
+    machines: @[MachineReqRow],
+    machine_by_sym: @[u32],
+    machine_by_entry_sym: @[u32]
+) -> ResolvedIntrinsicReq {
+    let empty: ResolvedIntrinsicReq = ResolvedIntrinsicReq {
+        kind: REQ_NONE,
+        symbol: INVALID_ID,
+        call_target: INVALID_ID,
+        uses_requirement_identity_as_schema: false
+    };
+    let s_idx: u64 = symbol as u64;
+    match symbol == INVALID_ID {
+        true -> empty,
+        false -> {
+            let op_slot: u32 = match s_idx < op_by_sym.length {
+                true -> op_by_sym[s_idx],
+                false -> INVALID_ID
+            };
+            let op_idx: u64 = op_slot as u64;
+            match op_slot != INVALID_ID && op_idx < operators.length {
+                true -> resolve_from_operator_row(operators[op_idx], machines, machine_by_sym),
+                false -> {
+                    let m_slot_direct: u32 = match s_idx < machine_by_sym.length {
+                        true -> machine_by_sym[s_idx],
+                        false -> INVALID_ID
+                    };
+                    let m_slot: u32 = match m_slot_direct != INVALID_ID {
+                        true -> m_slot_direct,
+                        false ->
+                            match s_idx < machine_by_entry_sym.length {
+                                true -> machine_by_entry_sym[s_idx],
+                                false -> INVALID_ID
+                            }
+                    };
+                    let m_idx: u64 = m_slot as u64;
+                    match m_slot != INVALID_ID && m_idx < machines.length {
+                        true -> resolve_from_machine_row(machines[m_idx]),
+                        false -> empty
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_policy_domain_loop(
+    policies: @[u8],
+    idx: u64,
+    selected: u8
+) -> u8
+    requires idx <= policies.length
+    terminates by policies.length - idx
+{
+    match idx == policies.length {
+        true -> selected,
+        false -> {
+            let p: u8 = policies[idx];
+            match p == DOMAIN_EXACT {
+                true -> resolve_policy_domain_loop(policies, idx + 1u64, selected),
+                false ->
+                    match selected == DOMAIN_EXACT {
+                        true -> resolve_policy_domain_loop(policies, idx + 1u64, p),
+                        false ->
+                            match selected == p {
+                                true -> resolve_policy_domain_loop(policies, idx + 1u64, selected),
+                                // Conflicting policies cancel back to Exact.
+                                false -> DOMAIN_EXACT
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine return_arithmetic_domain(
+    legacy_domain: u8,
+    declared_policies: @[u8]
+) -> u8 {
+    match legacy_domain != DOMAIN_EXACT {
+        true -> legacy_domain,
+        false -> resolve_policy_domain_loop(declared_policies, 0u64, DOMAIN_EXACT)
+    }
+}

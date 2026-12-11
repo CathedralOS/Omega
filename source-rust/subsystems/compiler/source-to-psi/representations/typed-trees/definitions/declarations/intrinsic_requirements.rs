@@ -94,17 +94,12 @@ impl<'typed> IntrinsicRequirement<'typed> {
         if let Some(operator) = typed.operator_definition_by_symbol(symbol) {
             return Self::from_operator(typed, operator);
         }
-        typed
-            .machines()
-            .iter()
-            .find(|machine| {
-                machine.symbol == symbol
-                    || typed
-                        .machine_states(machine)
-                        .first()
-                        .is_some_and(|entry| entry.symbol == symbol)
-            })
-            .and_then(|machine| Self::from_requirement(typed, machine))
+        let machine = typed.machine(symbol).or_else(|| {
+            typed
+                .machine_by_entry_state_symbol(symbol)
+                .map(|(machine, _)| machine)
+        })?;
+        Self::from_requirement(typed, machine)
     }
 
     pub fn contracts(

@@ -96,6 +96,9 @@ impl DataDefinition {
                 DataMember::Field(_) => has_fields = true,
                 DataMember::Variant(_) => has_variants = true,
             }
+            if has_fields && has_variants {
+                return DataShapeKind::Mixed;
+            }
         }
 
         match (has_fields, has_variants) {

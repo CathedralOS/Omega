@@ -115,13 +115,13 @@ impl Supply {
         // Read retired data-owned sources far enough for the normal
         // declaration check to report the attachment violation.
         let mut realizing = typed.machines().iter().filter(|machine| {
-            crate::source_state::provider_declarations::satisfaction_provider_declaration(
-                typed, machine,
-            ) == Some(self.provider)
-                && typed
-                    .machine_trait_conformances(machine)
-                    .iter()
-                    .any(|clause| clause.requirement_symbol == requirement)
+            typed
+                .machine_trait_conformances(machine)
+                .iter()
+                .any(|clause| clause.requirement_symbol == requirement)
+                && crate::source_state::provider_declarations::satisfaction_provider_declaration(
+                    typed, machine,
+                ) == Some(self.provider)
         });
         match (realizing.next(), realizing.next()) {
             (Some(machine), None) => Ok(machine),
