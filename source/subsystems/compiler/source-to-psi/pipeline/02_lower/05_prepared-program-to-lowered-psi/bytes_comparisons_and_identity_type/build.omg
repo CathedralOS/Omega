@@ -1,0 +1,8 @@
+use bytes_comparisons_and_identity_type_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_bytes_comparisons_and_identity_type" };
+    _ = builder.tests.group::<|tests|::Stage05BytesComparisonsAndIdentityTypeTests::run>();
+}

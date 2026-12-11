@@ -1,0 +1,455 @@
+// Stage 05 Identity type-application verification and template carrier matching.
+// Mirrors `read/clauses/contracts/identity_type.rs` with zero-stack Named-root
+// fast path, inline stack nested-generic walk, and pre-checked !applied gating.
+
+use bytes_and_comparisons.omg as bc;
+
+public const TYREF_NAMED: u64 = 0u64;
+public const TYREF_GENERIC: u64 = 1u64;
+public const TYREF_UNSUPPORTED: u64 = 2u64;
+
+public data TypeRefRow [copy] {
+    kind: u64;
+    symbol: u64;
+    symbol_valid: bool;
+    is_type_param: bool;
+    has_data_def: bool;
+    def_lifetime_count: u64;
+    def_type_param_count: u64;
+    def_all_params_are_type: bool;
+    lifetime_arg_count: u64;
+    arg_start: u64;
+    arg_len: u64;
+}
+
+public data SelectionSpanRow [copy] {
+    source_id: u64;
+    start: u64;
+    end: u64;
+    symbol: u64;
+}
+
+public data BindingRow [copy] {
+    parameter: u64;
+    is_type_binding: bool;
+}
+
+public data IdentityTypeCheckResult [copy] {
+    status: u64;
+    consumed_selections: u64;
+    used_stack: bool;
+}
+
+machine in_scope_or_bindings_loop(
+    scope_syms: @[u64],
+    idx: u64,
+    sym: u64
+) -> bool
+    requires idx <= scope_syms.length
+    terminates?
+{
+    match idx >= scope_syms.length {
+        true -> false,
+        false ->
+            match scope_syms[idx] == sym {
+                true -> true,
+                false -> in_scope_or_bindings_loop(scope_syms, idx + 1u64, sym)
+            }
+    }
+}
+
+machine in_type_bindings_loop(
+    bindings: @[BindingRow],
+    idx: u64,
+    sym: u64
+) -> bool
+    requires idx <= bindings.length
+    terminates?
+{
+    match idx >= bindings.length {
+        true -> false,
+        false -> {
+            let b: BindingRow = bindings[idx];
+            match b.parameter == sym && b.is_type_binding {
+                true -> true,
+                false -> in_type_bindings_loop(bindings, idx + 1u64, sym)
+            }
+        }
+    }
+}
+
+machine push_rev_args_loop(
+    arg_refs: @[u64],
+    start: u64,
+    rem: u64,
+    stack: @mutable [u64],
+    sp: u64
+) -> u64
+    requires start <= arg_refs.length && rem <= arg_refs.length - start
+    requires sp <= stack.length && stack.length <= 64u64
+    ensures result <= stack.length
+    terminates?
+{
+    match rem == 0u64 || sp >= stack.length {
+        true -> sp,
+        false -> {
+            let arg_idx: u64 = start + (rem - 1u64);
+            stack[sp] = arg_refs[arg_idx];
+            push_rev_args_loop(arg_refs, start, rem - 1u64, stack, sp + 1u64)
+        }
+    }
+}
+
+machine check_nested_loop(
+    refs: @[TypeRefRow],
+    arg_refs: @[u64],
+    scope_syms: @[u64],
+    bindings: @[BindingRow],
+    call_source_id: u64,
+    call_end: u64,
+    selections: @[SelectionSpanRow],
+    sel_idx: u64,
+    prev_end: u64,
+    stack: @mutable [u64],
+    sp: u64,
+    steps_left: u64
+) -> IdentityTypeCheckResult
+    requires sel_idx <= selections.length
+    requires sp <= stack.length && stack.length <= 64u64
+    terminates?
+{
+    match sp == 0u64 {
+        true ->
+            match sel_idx < selections.length {
+                true -> IdentityTypeCheckResult {
+                        status: |bc|::STATUS_FOREIGN,
+                        consumed_selections: sel_idx,
+                        used_stack: true
+                    },
+                false -> IdentityTypeCheckResult {
+                        status: |bc|::STATUS_OK,
+                        consumed_selections: sel_idx,
+                        used_stack: true
+                    }
+            },
+        false ->
+            match steps_left == 0u64 {
+                true -> IdentityTypeCheckResult {
+                        status: |bc|::STATUS_FOREIGN,
+                        consumed_selections: sel_idx,
+                        used_stack: true
+                    },
+                false -> {
+                    let cur: u64 = stack[sp - 1u64];
+                    let next_sp: u64 = sp - 1u64;
+                    match cur >= refs.length {
+                        true -> IdentityTypeCheckResult {
+                                status: |bc|::STATUS_FOREIGN,
+                                consumed_selections: sel_idx,
+                                used_stack: true
+                            },
+                        false -> {
+                            let r: TypeRefRow = refs[cur];
+                            match r.kind == TYREF_UNSUPPORTED {
+                                true -> IdentityTypeCheckResult {
+                                        status: |bc|::STATUS_UNSERVED,
+                                        consumed_selections: sel_idx,
+                                        used_stack: true
+                                    },
+                                false ->
+                                    match !r.symbol_valid {
+                                        true -> IdentityTypeCheckResult {
+                                                status: |bc|::STATUS_FOREIGN,
+                                                consumed_selections: sel_idx,
+                                                used_stack: true
+                                            },
+                                        false ->
+                                            match r.kind == TYREF_GENERIC {
+                                                true ->
+                                                    match !r.has_data_def {
+                                                        true ->
+                                                            IdentityTypeCheckResult {
+                                                                status: |bc|::STATUS_UNSERVED,
+                                                                consumed_selections: sel_idx,
+                                                                used_stack: true
+                                                            },
+                                                        false ->
+                                                            match r.lifetime_arg_count != r.def_lifetime_count || (r.lifetime_arg_count == 0u64
+                                                                    && r.arg_len == 0u64) || r.def_type_param_count != r.arg_len || r.arg_start > arg_refs.length
+                                                                    || r.arg_len > arg_refs.length - r.arg_start {
+                                                                true ->
+                                                                    IdentityTypeCheckResult {
+                                                                        status: |bc|::STATUS_FOREIGN,
+                                                                        consumed_selections: sel_idx,
+                                                                        used_stack: true
+                                                                    },
+                                                                false ->
+                                                                    match !r.def_all_params_are_type {
+                                                                        true ->
+                                                                            IdentityTypeCheckResult {
+                                                                                status: |bc|::STATUS_UNSERVED,
+                                                                                consumed_selections: sel_idx,
+                                                                                used_stack: true
+                                                                            },
+                                                                        false ->
+                                                                            match sel_idx >= selections.length {
+                                                                                true ->
+                                                                                    IdentityTypeCheckResult {
+                                                                                        status: |bc|::STATUS_FOREIGN,
+                                                                                        consumed_selections: sel_idx,
+                                                                                        used_stack: true
+                                                                                    },
+                                                                                false -> {
+                                                                                    let sel: SelectionSpanRow = selections[sel_idx];
+                                                                                    let bad_sel: bool = sel.source_id != call_source_id || sel.start < prev_end
+                                                                                        || sel.start >= sel.end || sel.end > call_end || sel.symbol != r.symbol;
+                                                                                    match bad_sel {
+                                                                                        true ->
+                                                                                            IdentityTypeCheckResult {
+                                                                                                status: |bc|::STATUS_FOREIGN,
+                                                                                                consumed_selections: sel_idx,
+                                                                                                used_stack: true
+                                                                                            },
+                                                                                        false -> {
+                                                                                            let pushed: u64 = push_rev_args_loop(
+                                                                                                arg_refs,
+                                                                                                r.arg_start,
+                                                                                                r.arg_len,
+                                                                                                stack,
+                                                                                                next_sp
+                                                                                            );
+                                                                                            check_nested_loop(
+                                                                                                refs,
+                                                                                                arg_refs,
+                                                                                                scope_syms,
+                                                                                                bindings,
+                                                                                                call_source_id,
+                                                                                                call_end,
+                                                                                                selections,
+                                                                                                sel_idx + 1u64,
+                                                                                                sel.end,
+                                                                                                stack,
+                                                                                                pushed,
+                                                                                                steps_left - 1u64
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    },
+                                                false ->
+                                                    match r.is_type_param {
+                                                        true -> {
+                                                            let known: bool = in_scope_or_bindings_loop(scope_syms, 0u64, r.symbol) || in_type_bindings_loop(
+                                                                bindings,
+                                                                0u64,
+                                                                r.symbol
+                                                            );
+                                                            match !known {
+                                                                true ->
+                                                                    IdentityTypeCheckResult {
+                                                                        status: |bc|::STATUS_FOREIGN,
+                                                                        consumed_selections: sel_idx,
+                                                                        used_stack: true
+                                                                    },
+                                                                false ->
+                                                                    check_nested_loop(
+                                                                        refs,
+                                                                        arg_refs,
+                                                                        scope_syms,
+                                                                        bindings,
+                                                                        call_source_id,
+                                                                        call_end,
+                                                                        selections,
+                                                                        sel_idx,
+                                                                        prev_end,
+                                                                        stack,
+                                                                        next_sp,
+                                                                        steps_left - 1u64
+                                                                    )
+                                                            }
+                                                        },
+                                                        false ->
+                                                            match sel_idx >= selections.length {
+                                                                true ->
+                                                                    IdentityTypeCheckResult {
+                                                                        status: |bc|::STATUS_FOREIGN,
+                                                                        consumed_selections: sel_idx,
+                                                                        used_stack: true
+                                                                    },
+                                                                false -> {
+                                                                    let sel: SelectionSpanRow = selections[sel_idx];
+                                                                    let bad_sel: bool = sel.source_id != call_source_id || sel.start < prev_end
+                                                                        || sel.start >= sel.end || sel.end > call_end || sel.symbol != r.symbol;
+                                                                    match bad_sel {
+                                                                        true ->
+                                                                            IdentityTypeCheckResult {
+                                                                                status: |bc|::STATUS_FOREIGN,
+                                                                                consumed_selections: sel_idx,
+                                                                                used_stack: true
+                                                                            },
+                                                                        false ->
+                                                                            check_nested_loop(
+                                                                                refs,
+                                                                                arg_refs,
+                                                                                scope_syms,
+                                                                                bindings,
+                                                                                call_source_id,
+                                                                                call_end,
+                                                                                selections,
+                                                                                sel_idx + 1u64,
+                                                                                sel.end,
+                                                                                stack,
+                                                                                next_sp,
+                                                                                steps_left - 1u64
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors Program::check_identity_type_application with a zero-stack fast path
+// for non-generic Named roots (selections assumed sorted by start).
+public machine check_identity_type_application(
+    refs: @[TypeRefRow],
+    arg_refs: @[u64],
+    root_idx: u64,
+    scope_syms: @[u64],
+    bindings: @[BindingRow],
+    call_source_id: u64,
+    call_end: u64,
+    head_end: u64,
+    selections: @[SelectionSpanRow]
+) -> IdentityTypeCheckResult
+    terminates?
+{
+    match root_idx >= refs.length {
+        true -> IdentityTypeCheckResult {
+                status: |bc|::STATUS_FOREIGN,
+                consumed_selections: 0u64,
+                used_stack: false
+            },
+        false -> {
+            let root: TypeRefRow = refs[root_idx];
+            match root.kind == TYREF_UNSUPPORTED {
+                true -> IdentityTypeCheckResult {
+                        status: |bc|::STATUS_UNSERVED,
+                        consumed_selections: 0u64,
+                        used_stack: false
+                    },
+                false ->
+                    match !root.symbol_valid {
+                        true -> IdentityTypeCheckResult {
+                                status: |bc|::STATUS_FOREIGN,
+                                consumed_selections: 0u64,
+                                used_stack: false
+                            },
+                        false ->
+                            match root.kind == TYREF_NAMED {
+                                true ->
+                                    match selections.length > 0u64 {
+                                        true -> IdentityTypeCheckResult {
+                                                status: |bc|::STATUS_FOREIGN,
+                                                consumed_selections: 0u64,
+                                                used_stack: false
+                                            },
+                                        false -> IdentityTypeCheckResult {
+                                                status: |bc|::STATUS_OK,
+                                                consumed_selections: 0u64,
+                                                used_stack: false
+                                            }
+                                    },
+                                false ->
+                                    match !root.has_data_def {
+                                        true -> IdentityTypeCheckResult {
+                                                status: |bc|::STATUS_UNSERVED,
+                                                consumed_selections: 0u64,
+                                                used_stack: false
+                                            },
+                                        false ->
+                                            match root.lifetime_arg_count != root.def_lifetime_count || (root.lifetime_arg_count == 0u64 && root.arg_len == 0u64)
+                                                    || root.def_type_param_count != root.arg_len || root.arg_start > arg_refs.length || root.arg_len > arg_refs.length - root.arg_start {
+                                                true -> IdentityTypeCheckResult {
+                                                        status: |bc|::STATUS_FOREIGN,
+                                                        consumed_selections: 0u64,
+                                                        used_stack: false
+                                                    },
+                                                false ->
+                                                    match !root.def_all_params_are_type {
+                                                        true ->
+                                                            IdentityTypeCheckResult {
+                                                                status: |bc|::STATUS_UNSERVED,
+                                                                consumed_selections: 0u64,
+                                                                used_stack: false
+                                                            },
+                                                        false -> {
+                                                            mutable stack: [u64; 16] = [
+                                                                0u64,
+                                                                0u64,
+                                                                0u64,
+                                                                0u64,
+                                                                0u64,
+                                                                0u64,
+                                                                0u64,
+                                                                0u64,
+                                                                0u64,
+                                                                0u64,
+                                                                0u64,
+                                                                0u64,
+                                                                0u64,
+                                                                0u64,
+                                                                0u64,
+                                                                0u64
+                                                            ];
+                                                            let sp: u64 = push_rev_args_loop(arg_refs, root.arg_start, root.arg_len, @mutable stack[..], 0u64);
+                                                            check_nested_loop(
+                                                                refs,
+                                                                arg_refs,
+                                                                scope_syms,
+                                                                bindings,
+                                                                call_source_id,
+                                                                call_end,
+                                                                selections,
+                                                                0u64,
+                                                                head_end,
+                                                                @mutable stack[..],
+                                                                sp,
+                                                                64u64
+                                                            )
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors the !applied early check in Program::identity_in_template before
+// building substitution arrays.
+public machine identity_template_should_substitute(
+    applied: bool,
+    authored_is_named: bool,
+    authored_symbol: u64,
+    bindings: @[BindingRow]
+) -> bool
+    terminates?
+{
+    match applied {
+        true -> true,
+        false -> authored_is_named && in_type_bindings_loop(bindings, 0u64, authored_symbol)
+    }
+}

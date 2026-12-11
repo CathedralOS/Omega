@@ -1,0 +1,419 @@
+// Stage 05 byte-view predicate subjects, mathematical/rational expression
+// classifiers, and float comparison call validation.
+// Mirrors `read/clauses/contracts/bytes_and_comparisons.rs` with zero-stack
+// root/unary fast paths and fixed inline work stacks.
+
+public const STATUS_OK: u64 = 0u64;
+public const STATUS_FOREIGN: u64 = 1u64;
+public const STATUS_VIOLATION: u64 = 2u64;
+public const STATUS_UNSERVED: u64 = 3u64;
+
+public const SHAPE_OTHER: u64 = 0u64;
+public const SHAPE_SHARED_BYTE_VIEW: u64 = 1u64;
+public const SHAPE_OTHER_BYTE_SEQ: u64 = 2u64;
+public const SHAPE_FIXED_U8_ARRAY: u64 = 3u64;
+public const SHAPE_FIXED_OTHER_ARRAY: u64 = 4u64;
+
+public const EXPR_OTHER: u64 = 0u64;
+public const EXPR_EMBED_OR_INT_MATH: u64 = 1u64;
+public const EXPR_UNARY: u64 = 2u64;
+public const EXPR_BINARY_ADD_SUB_MUL: u64 = 3u64;
+public const EXPR_BINARY_DIVIDE: u64 = 4u64;
+public const EXPR_BINARY_OTHER: u64 = 5u64;
+public const EXPR_UNSUFFIXED_FLOAT: u64 = 6u64;
+public const EXPR_MATCH: u64 = 7u64;
+
+public data ByteSubjectInput [copy] {
+    is_borrow_expr: bool;
+    borrow_is_shared: bool;
+    has_whole_observation_subject: bool;
+    has_storage_projection: bool;
+    is_record_value: bool;
+    is_shared_borrowed_slot: bool;
+    storage_shape: u64;
+    array_is_readable: bool;
+}
+
+public data ClauseExprRow [copy] {
+    kind: u64;
+    left_or_operand: u64;
+    right_idx: u64;
+    arm_start: u64;
+    arm_len: u64;
+}
+
+public data NumericComparisonInput [copy] {
+    is_float_op_intrinsic: bool;
+    has_special_call_flags: bool;
+    has_numeric_meaning: bool;
+    has_float_signature: bool;
+    arg_count: u64;
+    left_matches_plain_operand: bool;
+    right_matches_plain_operand: bool;
+}
+
+public data ClassifyResult [copy] {
+    matched: bool;
+    used_stack: bool;
+}
+
+// Mirrors Program::byte_predicate_subject.
+public machine validate_byte_predicate_subject(
+    input: ByteSubjectInput
+) -> u64 {
+    match input.is_borrow_expr && !input.borrow_is_shared {
+        true -> STATUS_VIOLATION,
+        false ->
+            match !input.has_whole_observation_subject {
+                true -> STATUS_UNSERVED,
+                false ->
+                    match !input.has_storage_projection || !input.is_record_value {
+                        true -> STATUS_VIOLATION,
+                        false -> {
+                            let explicit_loan: bool = input.is_borrow_expr || input.is_shared_borrowed_slot;
+                            match input.storage_shape == SHAPE_SHARED_BYTE_VIEW {
+                                true -> STATUS_OK,
+                                false ->
+                                    match input.storage_shape == SHAPE_OTHER_BYTE_SEQ && explicit_loan {
+                                        true -> STATUS_OK,
+                                        false ->
+                                            match input.storage_shape == SHAPE_FIXED_U8_ARRAY && explicit_loan && input.array_is_readable {
+                                                true -> STATUS_OK,
+                                                false -> STATUS_VIOLATION
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine push_arms_loop(
+    arms: @[u64],
+    cur: u64,
+    end: u64,
+    stack: @mutable [u64],
+    sp: u64
+) -> u64
+    requires cur <= end && end <= arms.length
+    requires sp <= stack.length && stack.length <= 64u64
+    ensures result <= stack.length
+    terminates?
+{
+    match cur >= end || sp >= stack.length {
+        true -> sp,
+        false -> {
+            stack[sp] = arms[cur];
+            push_arms_loop(arms, cur + 1u64, end, stack, sp + 1u64)
+        }
+    }
+}
+
+machine math_stack_loop(
+    nodes: @[ClauseExprRow],
+    arms: @[u64],
+    stack: @mutable [u64],
+    sp: u64,
+    steps_left: u64
+) -> bool
+    requires sp <= stack.length && stack.length <= 64u64
+    terminates?
+{
+    match sp == 0u64 || steps_left == 0u64 {
+        true -> false,
+        false -> {
+            let cur: u64 = stack[sp - 1u64];
+            let next_sp: u64 = sp - 1u64;
+            match cur >= nodes.length {
+                true -> math_stack_loop(nodes, arms, stack, next_sp, steps_left - 1u64),
+                false -> {
+                    let n: ClauseExprRow = nodes[cur];
+                    match n.kind == EXPR_EMBED_OR_INT_MATH {
+                        true -> true,
+                        false ->
+                            match n.kind == EXPR_UNARY {
+                                true -> {
+                                    stack[next_sp] = n.left_or_operand;
+                                    math_stack_loop(nodes, arms, stack, next_sp + 1u64, steps_left - 1u64)
+                                },
+                                false ->
+                                    match n.kind == EXPR_BINARY_ADD_SUB_MUL || n.kind == EXPR_BINARY_DIVIDE || n.kind == EXPR_BINARY_OTHER {
+                                        true ->
+                                            match next_sp + 2u64 <= stack.length {
+                                                true -> {
+                                                    stack[next_sp] = n.left_or_operand;
+                                                    stack[next_sp + 1u64] = n.right_idx;
+                                                    math_stack_loop(nodes, arms, stack, next_sp + 2u64, steps_left - 1u64)
+                                                },
+                                                false -> math_stack_loop(nodes, arms, stack, next_sp, steps_left - 1u64)
+                                            },
+                                        false ->
+                                            match n.kind == EXPR_MATCH && n.arm_start <= arms.length && n.arm_len <= arms.length - n.arm_start {
+                                                true -> {
+                                                    let pushed_sp: u64 = push_arms_loop(arms, n.arm_start, n.arm_start + n.arm_len, stack, next_sp);
+                                                    math_stack_loop(nodes, arms, stack, pushed_sp, steps_left - 1u64)
+                                                },
+                                                false -> math_stack_loop(nodes, arms, stack, next_sp, steps_left - 1u64)
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine math_unary_fast_loop(
+    nodes: @[ClauseExprRow],
+    arms: @[u64],
+    cur: u64,
+    steps_left: u64
+) -> ClassifyResult
+    terminates?
+{
+    match cur >= nodes.length || steps_left == 0u64 {
+        true -> ClassifyResult { matched: false, used_stack: false },
+        false -> {
+            let n: ClauseExprRow = nodes[cur];
+            match n.kind == EXPR_EMBED_OR_INT_MATH {
+                true -> ClassifyResult { matched: true, used_stack: false },
+                false ->
+                    match n.kind == EXPR_UNARY {
+                        true -> math_unary_fast_loop(nodes, arms, n.left_or_operand, steps_left - 1u64),
+                        false ->
+                            match n.kind == EXPR_BINARY_ADD_SUB_MUL || n.kind == EXPR_BINARY_DIVIDE || n.kind == EXPR_BINARY_OTHER {
+                                true -> {
+                                    mutable stack: [u64; 16] = [
+                                        n.left_or_operand,
+                                        n.right_idx,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64
+                                    ];
+                                    ClassifyResult {
+                                        matched: math_stack_loop(nodes, arms, @mutable stack[..], 2u64, 64u64),
+                                        used_stack: true
+                                    }
+                                },
+                                false ->
+                                    match n.kind == EXPR_MATCH && n.arm_start <= arms.length && n.arm_len <= arms.length - n.arm_start {
+                                        true -> {
+                                            mutable stack: [u64; 16] = [
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64
+                                            ];
+                                            let sp: u64 = push_arms_loop(arms, n.arm_start, n.arm_start + n.arm_len, @mutable stack[..], 0u64);
+                                            ClassifyResult {
+                                                matched: math_stack_loop(nodes, arms, @mutable stack[..], sp, 64u64),
+                                                used_stack: true
+                                            }
+                                        },
+                                        false -> ClassifyResult { matched: false, used_stack: false }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors Program::mathematical with a zero-stack root/unary fast path.
+public machine classify_mathematical_expr(
+    nodes: @[ClauseExprRow],
+    arms: @[u64],
+    root_idx: u64
+) -> ClassifyResult
+    terminates?
+{
+    math_unary_fast_loop(nodes, arms, root_idx, 64u64)
+}
+
+machine rational_stack_loop(
+    nodes: @[ClauseExprRow],
+    arms: @[u64],
+    stack: @mutable [u64],
+    sp: u64,
+    steps_left: u64
+) -> bool
+    requires sp <= stack.length && stack.length <= 64u64
+    terminates?
+{
+    match sp == 0u64 || steps_left == 0u64 {
+        true -> false,
+        false -> {
+            let cur: u64 = stack[sp - 1u64];
+            let next_sp: u64 = sp - 1u64;
+            match cur >= nodes.length {
+                true -> rational_stack_loop(nodes, arms, stack, next_sp, steps_left - 1u64),
+                false -> {
+                    let n: ClauseExprRow = nodes[cur];
+                    match n.kind == EXPR_BINARY_DIVIDE || n.kind == EXPR_UNSUFFIXED_FLOAT {
+                        true -> true,
+                        false ->
+                            match n.kind == EXPR_UNARY {
+                                true -> {
+                                    stack[next_sp] = n.left_or_operand;
+                                    rational_stack_loop(nodes, arms, stack, next_sp + 1u64, steps_left - 1u64)
+                                },
+                                false ->
+                                    match n.kind == EXPR_BINARY_ADD_SUB_MUL {
+                                        true ->
+                                            match next_sp + 2u64 <= stack.length {
+                                                true -> {
+                                                    stack[next_sp] = n.left_or_operand;
+                                                    stack[next_sp + 1u64] = n.right_idx;
+                                                    rational_stack_loop(nodes, arms, stack, next_sp + 2u64, steps_left - 1u64)
+                                                },
+                                                false -> rational_stack_loop(nodes, arms, stack, next_sp, steps_left - 1u64)
+                                            },
+                                        false ->
+                                            match n.kind == EXPR_MATCH && n.arm_start <= arms.length && n.arm_len <= arms.length - n.arm_start {
+                                                true -> {
+                                                    let pushed_sp: u64 = push_arms_loop(arms, n.arm_start, n.arm_start + n.arm_len, stack, next_sp);
+                                                    rational_stack_loop(nodes, arms, stack, pushed_sp, steps_left - 1u64)
+                                                },
+                                                false -> rational_stack_loop(nodes, arms, stack, next_sp, steps_left - 1u64)
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine rational_unary_fast_loop(
+    nodes: @[ClauseExprRow],
+    arms: @[u64],
+    cur: u64,
+    steps_left: u64
+) -> ClassifyResult
+    terminates?
+{
+    match cur >= nodes.length || steps_left == 0u64 {
+        true -> ClassifyResult { matched: false, used_stack: false },
+        false -> {
+            let n: ClauseExprRow = nodes[cur];
+            match n.kind == EXPR_BINARY_DIVIDE || n.kind == EXPR_UNSUFFIXED_FLOAT {
+                true -> ClassifyResult { matched: true, used_stack: false },
+                false ->
+                    match n.kind == EXPR_UNARY {
+                        true -> rational_unary_fast_loop(nodes, arms, n.left_or_operand, steps_left - 1u64),
+                        false ->
+                            match n.kind == EXPR_BINARY_ADD_SUB_MUL {
+                                true -> {
+                                    mutable stack: [u64; 16] = [
+                                        n.left_or_operand,
+                                        n.right_idx,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64
+                                    ];
+                                    ClassifyResult {
+                                        matched: rational_stack_loop(nodes, arms, @mutable stack[..], 2u64, 64u64),
+                                        used_stack: true
+                                    }
+                                },
+                                false ->
+                                    match n.kind == EXPR_MATCH && n.arm_start <= arms.length && n.arm_len <= arms.length - n.arm_start {
+                                        true -> {
+                                            mutable stack: [u64; 16] = [
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64
+                                            ];
+                                            let sp: u64 = push_arms_loop(arms, n.arm_start, n.arm_start + n.arm_len, @mutable stack[..], 0u64);
+                                            ClassifyResult {
+                                                matched: rational_stack_loop(nodes, arms, @mutable stack[..], sp, 64u64),
+                                                used_stack: true
+                                            }
+                                        },
+                                        false -> ClassifyResult { matched: false, used_stack: false }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors Program::is_rational_expression with a zero-stack root/unary fast path.
+public machine classify_rational_expr(
+    nodes: @[ClauseExprRow],
+    arms: @[u64],
+    root_idx: u64
+) -> ClassifyResult
+    terminates?
+{
+    rational_unary_fast_loop(nodes, arms, root_idx, 64u64)
+}
+
+// Mirrors Program::numeric_comparison_clause validation.
+public machine validate_numeric_comparison_call(
+    input: NumericComparisonInput
+) -> u64 {
+    match !input.is_float_op_intrinsic {
+        true -> STATUS_OK,
+        false ->
+            match input.has_special_call_flags || !input.has_numeric_meaning || !input.has_float_signature || input.arg_count != 2u64 {
+                true -> STATUS_FOREIGN,
+                false ->
+                    match !input.left_matches_plain_operand || !input.right_matches_plain_operand {
+                        true -> STATUS_VIOLATION,
+                        false -> STATUS_OK
+                    }
+            }
+    }
+}
