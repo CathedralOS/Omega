@@ -46,7 +46,7 @@ pub(in crate::planning::package_review) fn identities(
     // Terminal schemas use the pair (physical declaration, receiver
     // application). A Build nomination can retain the same receiver through
     // its own declaration. Join the Product source before selecting its schema.
-    let mut surfaces = Vec::new();
+    let mut surfaces = Vec::with_capacity(module.interfaces.service_schemas.len());
     for schema in &module.interfaces.service_schemas {
         let key = module
             .identities
@@ -56,15 +56,14 @@ pub(in crate::planning::package_review) fn identities(
             .binary_search_by(|entry| entry.0.as_str().cmp(key))
             .is_ok()
         {
-            match surfaces.binary_search_by_key(&schema.application, |&(app, _)| app) {
-                Ok(_) => {
-                    return Err(unavailable(
-                        "one Product declaration per service application",
-                    ));
-                }
-                Err(slot) => surfaces.insert(slot, (schema.application, schema)),
-            }
+            surfaces.push((schema.application, schema));
         }
+    }
+    surfaces.sort_unstable_by_key(|&(app, _)| app);
+    if surfaces.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err(unavailable(
+            "one Product declaration per service application",
+        ));
     }
     module
         .interfaces
@@ -88,15 +87,9 @@ pub(in crate::planning::package_review) fn identities(
                 .identities
                 .text(schema.declaration)
                 .ok_or_else(|| unavailable("the exported service's physical declaration"))?;
-            let start = declarations.partition_point(|entry| entry.0.as_str() < key);
-            let end = declarations.partition_point(|entry| entry.0.as_str() <= key);
-            let owner = if end == start + 1 {
-                declarations[start].1
-            } else {
-                return Err(unavailable(
-                    "a unique original declaration of the exported service",
-                ));
-            };
+            let owner = unique_entry_by_key(&declarations, key).ok_or_else(|| {
+                unavailable("a unique original declaration of the exported service")
+            })?;
             let applied =
                 !owner.type_parameters.is_empty() || !owner.lifetime_parameters.is_empty();
             Ok(ReviewedService {
@@ -111,6 +104,23 @@ pub(in crate::planning::package_review) fn identities(
             })
         })
         .collect()
+}
+
+/// Finds the unique value matching `key` in a key-sorted slice using a single
+/// binary search plus an O(1) adjacent uniqueness check.
+fn unique_entry_by_key<T: Copy>(entries: &[(String, T)], key: &str) -> Option<T> {
+    let start = entries.partition_point(|entry| entry.0.as_str() < key);
+    let (found_key, value) = entries.get(start)?;
+    if found_key != key {
+        return None;
+    }
+    if entries
+        .get(start + 1)
+        .is_some_and(|(next_key, _)| next_key == key)
+    {
+        return None;
+    }
+    Some(*value)
 }
 
 pub(in crate::planning::package_review) fn reviewed_services(
@@ -292,5 +302,25 @@ impl<'a> PolicySource<'a> {
         Err(unavailable(
             "the typed source of the selected service application",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unique_entry_by_key_accepts_unique_and_rejects_missing_or_duplicate() {
+        let entries = vec![
+            ("alpha".to_owned(), 10u32),
+            ("beta".to_owned(), 20u32),
+            ("beta".to_owned(), 21u32),
+            ("gamma".to_owned(), 30u32),
+        ];
+        assert_eq!(unique_entry_by_key(&entries, "alpha"), Some(10));
+        assert_eq!(unique_entry_by_key(&entries, "gamma"), Some(30));
+        assert_eq!(unique_entry_by_key(&entries, "beta"), None);
+        assert_eq!(unique_entry_by_key(&entries, "delta"), None);
+        assert_eq!(unique_entry_by_key(&entries, "aaa"), None);
     }
 }

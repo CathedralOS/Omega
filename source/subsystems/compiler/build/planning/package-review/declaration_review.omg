@@ -1,0 +1,363 @@
+// Package-review carried-type supplier binding, exposure promotion, dense
+// generation-stamped arena handle visited set, and unique service declaration
+// joins.
+// Mirrors `source-rust/subsystems/compiler/build/planning/package_review/declaration_review/`:
+// - `carried_types.rs`
+// - `services.rs`
+
+use authority_review.omg as ar;
+
+// PackageReviewSemanticDependencyExposure tags (`carried_types.rs`).
+public const EXPOSURE_PRIVATE_IMPLEMENTATION: u8 = 0u8;
+public const EXPOSURE_PUBLIC_INTERFACE: u8 = 1u8;
+
+// Status codes for carried-type supplier/use registration.
+public const CARRIED_OK: u8 = 0u8;
+public const CARRIED_ERR_TARGET_MISMATCH: u8 = 1u8;
+public const CARRIED_ERR_DUPLICATE_SUPPLIER: u8 = 2u8;
+public const CARRIED_ERR_MISSING_SUPPLIER: u8 = 3u8;
+public const CARRIED_ERR_CAPACITY: u8 = 4u8;
+
+public const CARRIED_MAX_SUPPLIERS: u64 = 32u64;
+public const CARRIED_MAX_USES: u64 = 64u64;
+public const ARENA_VISITED_MAX: u64 = 128u64;
+
+// ---------------------------------------------------------------------------
+// 1. Carried types & supplier commitment table (`carried_types.rs`)
+// ---------------------------------------------------------------------------
+
+public data SupplierCommitment [copy] {
+    package_digest: [u8; 32];
+    source_commitment: [u8; 32];
+}
+
+public data CarriedTypeUse [copy] {
+    owner_package: [u8; 32];
+    declaration_hash: [u8; 32];
+    supplier_commitment: [u8; 32];
+    exposure: u8;
+}
+
+public data CarriedTypesTable {
+    target_profile: u8;
+    supplier_count: u64;
+    suppliers: [SupplierCommitment; 32];
+    use_count: u64;
+    uses: [CarriedTypeUse; 64];
+}
+
+public machine carried_init(
+    table: @mutable CarriedTypesTable,
+    target_profile: u8
+) {
+    table.target_profile = target_profile;
+    table.supplier_count = 0u64;
+    table.use_count = 0u64;
+}
+
+// Registers one Product-scope supplier handoff, rejecting mismatched targets
+// or duplicate supplier packages (`CarriedTypes::new`).
+public machine carried_add_supplier(
+    table: @mutable CarriedTypesTable,
+    handoff_target: u8,
+    package_digest: [u8; 32],
+    source_commitment: [u8; 32]
+) -> u8 {
+    match handoff_target != table.target_profile {
+        true -> CARRIED_ERR_TARGET_MISMATCH,
+        _ ->
+            match table.supplier_count <= CARRIED_MAX_SUPPLIERS {
+                true ->
+                    match find_supplier(table, @package_digest[..], 0u64, table.supplier_count) < table.supplier_count {
+                        true -> CARRIED_ERR_DUPLICATE_SUPPLIER,
+                        _ ->
+                            match table.supplier_count < CARRIED_MAX_SUPPLIERS {
+                                true -> {
+                                    let slot: u64 = table.supplier_count;
+                                    table.suppliers[slot] = SupplierCommitment {
+                                        package_digest: package_digest,
+                                        source_commitment: source_commitment
+                                    };
+                                    table.supplier_count = slot + 1u64;
+                                    CARRIED_OK
+                                },
+                                _ -> CARRIED_ERR_CAPACITY
+                            }
+                    },
+                _ -> CARRIED_ERR_CAPACITY
+            }
+    }
+}
+
+machine find_supplier(
+    table: @CarriedTypesTable,
+    pkg: @[u8],
+    i: u64,
+    count: u64
+) -> u64
+    requires i <= count && count <= 32u64
+    terminates by count - i
+{
+    transition i < count {
+        true ->
+            match |ar|::bytes_eq(@table.suppliers[i].package_digest[..], pkg) {
+                true -> i,
+                _ -> find_supplier(table, pkg, i + 1u64, count)
+            },
+        _ -> count
+    }
+}
+
+machine find_use(
+    table: @CarriedTypesTable,
+    owner: @[u8],
+    decl: @[u8],
+    i: u64,
+    count: u64
+) -> u64
+    requires i <= count && count <= 64u64
+    terminates by count - i
+{
+    transition i < count {
+        true ->
+            match |ar|::bytes_eq(@table.uses[i].owner_package[..], owner) && |ar|::bytes_eq(@table.uses[i].declaration_hash[..], decl) {
+                true -> i,
+                _ -> find_use(table, owner, decl, i + 1u64, count)
+            },
+        _ -> count
+    }
+}
+
+// Retains a carried type dependency, binding it to its supplier's Product source
+// commitment. `EXPOSURE_PUBLIC_INTERFACE` subsumes `EXPOSURE_PRIVATE_IMPLEMENTATION`
+// and is never downgraded (`CarriedTypes::retain`).
+public machine carried_retain(
+    table: @mutable CarriedTypesTable,
+    owner_package: [u8; 32],
+    declaration_hash: [u8; 32],
+    exposure: u8
+) -> u8 {
+    match table.supplier_count <= CARRIED_MAX_SUPPLIERS && table.use_count <= CARRIED_MAX_USES {
+        true -> {
+            let sidx: u64 = find_supplier(table, @owner_package[..], 0u64, table.supplier_count);
+            match sidx < table.supplier_count {
+                true -> {
+                    let commitment: [u8; 32] = table.suppliers[sidx].source_commitment;
+                    let uidx: u64 = find_use(table, @owner_package[..], @declaration_hash[..], 0u64, table.use_count);
+                    match uidx < table.use_count {
+                        true -> {
+                            match exposure == EXPOSURE_PUBLIC_INTERFACE {
+                                true -> {
+                                    table.uses[uidx].exposure = EXPOSURE_PUBLIC_INTERFACE;
+                                },
+                                _ -> {
+                                }
+                            };
+                            CARRIED_OK
+                        },
+                        _ ->
+                            match table.use_count < CARRIED_MAX_USES {
+                                true -> {
+                                    let slot: u64 = table.use_count;
+                                    table.uses[slot] = CarriedTypeUse {
+                                        owner_package: owner_package,
+                                        declaration_hash: declaration_hash,
+                                        supplier_commitment: commitment,
+                                        exposure: exposure
+                                    };
+                                    table.use_count = slot + 1u64;
+                                    CARRIED_OK
+                                },
+                                _ -> CARRIED_ERR_CAPACITY
+                            }
+                    }
+                },
+                _ -> CARRIED_ERR_MISSING_SUPPLIER
+            }
+        },
+        _ -> CARRIED_ERR_CAPACITY
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Dense O(1) generation-stamped arena visited set (`ArenaHandleVisitedSet`)
+// ---------------------------------------------------------------------------
+
+public data ArenaHandleVisitedSet {
+    generations: [u64; 128];
+}
+
+public machine arena_visited_init(
+    set: @mutable ArenaHandleVisitedSet
+) {
+    zero(set, 0u64)
+
+    machine zero(
+        s: @mutable ArenaHandleVisitedSet,
+        i: u64
+    )
+        requires i <= 128u64
+        terminates by 128u64 - i
+    {
+        transition i < 128u64 {
+            true -> {
+                s.generations[i] = 0u64;
+                zero(s, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Returns true iff `(arena_index, generation)` was not yet visited.
+public machine arena_visited_insert(
+    set: @mutable ArenaHandleVisitedSet,
+    arena_index: u32,
+    generation: u32
+) -> bool {
+    let idx: u64 = arena_index as u64;
+    match idx < ARENA_VISITED_MAX {
+        true -> {
+            let stamp: u64 = (generation as u64) + 1u64;
+            match set.generations[idx] == stamp {
+                true -> false,
+                _ -> {
+                    set.generations[idx] = stamp;
+                    true
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Unique service declaration join & reviewed service lookup (`services.rs`)
+// ---------------------------------------------------------------------------
+
+public data ServiceDeclRow [copy] {
+    key_id: u64;
+    owner_symbol: u32;
+}
+
+public data UniqueJoinResult [copy] {
+    found_unique: bool;
+    owner_symbol: u32;
+}
+
+// Mirrors `services.rs::unique_entry_by_key`: single binary search + O(1)
+// neighbor check to reject missing or ambiguous duplicate declarations.
+public machine unique_declaration_by_key(
+    rows: @[ServiceDeclRow],
+    key_id: u64
+) -> UniqueJoinResult {
+    let start: u64 = lower_bound(rows, key_id, 0u64, rows.length);
+    match start < rows.length {
+        true ->
+            match rows[start].key_id == key_id {
+                true -> {
+                    let has_dup: bool = match start + 1u64 < rows.length {
+                        true -> rows[start + 1u64].key_id == key_id,
+                        _ -> false
+                    };
+                    match has_dup {
+                        true -> UniqueJoinResult { found_unique: false, owner_symbol: 0u32 },
+                        _ -> UniqueJoinResult { found_unique: true, owner_symbol: rows[start].owner_symbol }
+                    }
+                },
+                _ -> UniqueJoinResult { found_unique: false, owner_symbol: 0u32 }
+            },
+        _ -> UniqueJoinResult { found_unique: false, owner_symbol: 0u32 }
+    }
+
+    machine lower_bound(
+        rs: @[ServiceDeclRow],
+        target: u64,
+        lo: u64,
+        span: u64
+    ) -> u64
+        requires lo <= rs.length && span <= rs.length - lo
+        terminates by span
+    {
+        transition span > 0u64 {
+            true -> {
+                let half: u64 = span / 2u64;
+                match half < span {
+                    true -> {
+                        let rem: u64 = span - half;
+                        match rem > 0u64 && half <= rs.length - lo {
+                            true -> {
+                                let mid: u64 = lo + half;
+                                match rs[mid].key_id < target {
+                                    true -> lower_bound(rs, target, mid + 1u64, rem - 1u64),
+                                    _ -> lower_bound(rs, target, lo, half)
+                                }
+                            },
+                            _ -> lo
+                        }
+                    },
+                    _ -> lo
+                }
+            },
+            _ -> lo
+        }
+    }
+}
+
+public data ReviewedServiceRow [copy] {
+    service_id: u32;
+    owner_symbol: u32;
+    is_applied: bool;
+}
+
+public data ReviewedServiceLookup [copy] {
+    found: bool;
+    slot: u64;
+}
+
+// Binary-search lookup over `service_id`-sorted `ReviewedServiceRow` (`services.rs::reviewed_service`).
+public machine reviewed_service_lookup(
+    rows: @[ReviewedServiceRow],
+    service_id: u32
+) -> ReviewedServiceLookup {
+    search(rows, service_id, 0u64, rows.length)
+
+    machine search(
+        rs: @[ReviewedServiceRow],
+        target: u32,
+        lo: u64,
+        span: u64
+    ) -> ReviewedServiceLookup
+        requires lo <= rs.length && span <= rs.length - lo
+        terminates by span
+    {
+        transition span > 0u64 {
+            true -> {
+                let half: u64 = span / 2u64;
+                match half < span {
+                    true -> {
+                        let rem: u64 = span - half;
+                        match rem > 0u64 && half <= rs.length - lo {
+                            true -> {
+                                let mid: u64 = lo + half;
+                                let cur: u32 = rs[mid].service_id;
+                                match cur == target {
+                                    true -> ReviewedServiceLookup { found: true, slot: mid },
+                                    _ ->
+                                        match cur < target {
+                                            true -> search(rs, target, mid + 1u64, rem - 1u64),
+                                            _ -> search(rs, target, lo, half)
+                                        }
+                                }
+                            },
+                            _ -> ReviewedServiceLookup { found: false, slot: lo }
+                        }
+                    },
+                    _ -> ReviewedServiceLookup { found: false, slot: lo }
+                }
+            },
+            _ -> ReviewedServiceLookup { found: false, slot: lo }
+        }
+    }
+}

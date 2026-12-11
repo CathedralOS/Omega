@@ -41,17 +41,13 @@ impl CarriedTypes {
                     "a unique checked supplier source occurrence on this target",
                 ));
             }
-            let package = handoff.package();
-            match suppliers.binary_search_by_key(&package, |&(key, _)| key) {
-                Ok(_) => {
-                    return Err(unavailable(
-                        "a unique checked supplier source occurrence on this target",
-                    ));
-                }
-                Err(slot) => {
-                    suppliers.insert(slot, (package, handoff.source_consumption_commitment()));
-                }
-            }
+            suppliers.push((handoff.package(), handoff.source_consumption_commitment()));
+        }
+        suppliers.sort_unstable_by_key(|&(key, _)| key);
+        if suppliers.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(unavailable(
+                "a unique checked supplier source occurrence on this target",
+            ));
         }
         Ok(Self {
             suppliers,
@@ -87,6 +83,34 @@ impl CarriedTypes {
     }
 }
 
+/// Dense O(1) generation-stamped visited set for `(arena_index, generation)`
+/// handles, avoiding O(N^2) sorted `Vec::insert` shifts over type occurrences.
+struct ArenaHandleVisitedSet {
+    generations: Vec<u64>,
+}
+
+impl ArenaHandleVisitedSet {
+    fn new() -> Self {
+        Self {
+            generations: Vec::new(),
+        }
+    }
+
+    /// Returns `true` if `(arena_index, generation)` was newly inserted.
+    fn insert(&mut self, arena_index: u32, generation: u32) -> bool {
+        let idx = arena_index as usize;
+        let stamp = u64::from(generation) + 1;
+        if idx >= self.generations.len() {
+            self.generations.resize(idx + 1, 0);
+        }
+        if self.generations[idx] == stamp {
+            return false;
+        }
+        self.generations[idx] = stamp;
+        true
+    }
+}
+
 impl PolicySource<'_> {
     pub(in crate::planning::package_review) fn carried_dependencies(
         &self,
@@ -109,15 +133,13 @@ impl PolicySource<'_> {
                         )
                 }),
         );
-        let mut visited: Vec<(u32, u32)> = Vec::new();
+        let mut visited = ArenaHandleVisitedSet::new();
         for occurrence in collect_selected_program_type_occurrences(source, &owners) {
-            let key = (
+            if !visited.insert(
                 occurrence.reference.arena_index(),
                 occurrence.reference.generation(),
-            );
-            match visited.binary_search(&key) {
-                Ok(_) => continue,
-                Err(slot) => visited.insert(slot, key),
+            ) {
+                continue;
             }
             for symbol in collect_type_symbol_dependencies(source, occurrence.reference) {
                 if !symbols.symbols().nodes().is_valid(symbol) {
@@ -150,5 +172,58 @@ impl PolicySource<'_> {
                 }
             })
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arena_handle_visited_set_deduplicates_by_index_and_generation() {
+        let mut visited = ArenaHandleVisitedSet::new();
+        assert!(visited.insert(0, 0));
+        assert!(!visited.insert(0, 0));
+        assert!(visited.insert(0, 1));
+        assert!(!visited.insert(0, 1));
+        assert!(visited.insert(17, u32::MAX));
+        assert!(!visited.insert(17, u32::MAX));
+    }
+
+    #[test]
+    fn carried_types_promotes_private_to_public_and_never_downgrades() {
+        let pkg = PackageKeyIdentity::from_digest([5u8; 32]).unwrap();
+        let other = PackageKeyIdentity::from_digest([9u8; 32]).unwrap();
+        let commitment = PackageSourceConsumptionCommitment::from_retained_digest([3u8; 32]);
+        let table = CarriedTypes {
+            suppliers: vec![(pkg, commitment)],
+            uses: RefCell::default(),
+        };
+        let nominal = PackageReviewNominalIdentity {
+            owner: PackageReviewNominalOwner::Package(pkg),
+            path: "mod::Widget".to_owned(),
+        };
+        table
+            .retain(nominal.clone(), Exposure::PrivateImplementation)
+            .unwrap();
+        assert_eq!(table.uses.borrow()[0].2, Exposure::PrivateImplementation);
+        table
+            .retain(nominal.clone(), Exposure::PublicInterface)
+            .unwrap();
+        assert_eq!(table.uses.borrow()[0].2, Exposure::PublicInterface);
+        table
+            .retain(nominal.clone(), Exposure::PrivateImplementation)
+            .unwrap();
+        assert_eq!(table.uses.borrow()[0].2, Exposure::PublicInterface);
+
+        let missing = PackageReviewNominalIdentity {
+            owner: PackageReviewNominalOwner::Package(other),
+            path: "mod::Missing".to_owned(),
+        };
+        assert!(
+            table
+                .retain(missing, Exposure::PrivateImplementation)
+                .is_err()
+        );
     }
 }

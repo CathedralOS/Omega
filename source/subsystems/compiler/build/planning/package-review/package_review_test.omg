@@ -5,10 +5,13 @@
 use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
 use {compiler_build_providers}/acceptance.omg as acc;
 use authority_review.omg as ar;
+use declaration_review.omg as dr;
 
 public data PackageReviewTestBufs {
     graph: |ar|::CsrCallGraph;
     bfs: |ar|::BfsCallPathScratch;
+    carried: |dr|::CarriedTypesTable;
+    visited: |dr|::ArenaHandleVisitedSet;
 }
 
 public trait PackageReviewTests {
@@ -279,4 +282,70 @@ public machine test_csr_call_paths_unsafe_admission_and_target_scope(
     require_true(s_same.ok && s_same.scoped.selected_target == 2u8);
     let s_mismatch: |ar|::TargetScopeResult = |ar|::review_build_request_for_target(s_ok.scoped, 3u8);
     require_true(!s_mismatch.ok);
+}
+
+public machine test_carried_types_exposure_promotion_and_service_joins(
+    bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+    terminates?
+{
+    // CarriedTypes supplier uniqueness, target check, and exposure promotion (`carried_types.rs`).
+    let pkg_a: [u8; 32] = fill_digest(5u8);
+    let pkg_b: [u8; 32] = fill_digest(9u8);
+    let comm_a: [u8; 32] = fill_digest(3u8);
+    let decl_widget: [u8; 32] = fill_digest(11u8);
+
+    |dr|::carried_init(@mutable bufs.carried, 2u8);
+    require_true(|dr|::carried_add_supplier(@mutable bufs.carried, 1u8, pkg_a, comm_a) == |dr|::CARRIED_ERR_TARGET_MISMATCH);
+    require_true(|dr|::carried_add_supplier(@mutable bufs.carried, 2u8, pkg_a, comm_a) == |dr|::CARRIED_OK);
+    require_true(|dr|::carried_add_supplier(@mutable bufs.carried, 2u8, pkg_a, comm_a) == |dr|::CARRIED_ERR_DUPLICATE_SUPPLIER);
+
+    // Private use recorded first, promoted to PublicInterface, never downgraded back to Private.
+    require_true(|dr|::carried_retain(@mutable bufs.carried, pkg_a, decl_widget, |dr|::EXPOSURE_PRIVATE_IMPLEMENTATION) == |dr|::CARRIED_OK);
+    require_true(bufs.carried.use_count == 1u64 && bufs.carried.uses[0].exposure == |dr|::EXPOSURE_PRIVATE_IMPLEMENTATION);
+    require_true(|ar|::bytes_eq(@bufs.carried.uses[0].supplier_commitment[..], @comm_a[..]));
+
+    require_true(|dr|::carried_retain(@mutable bufs.carried, pkg_a, decl_widget, |dr|::EXPOSURE_PUBLIC_INTERFACE) == |dr|::CARRIED_OK);
+    require_true(bufs.carried.use_count == 1u64 && bufs.carried.uses[0].exposure == |dr|::EXPOSURE_PUBLIC_INTERFACE);
+
+    require_true(|dr|::carried_retain(@mutable bufs.carried, pkg_a, decl_widget, |dr|::EXPOSURE_PRIVATE_IMPLEMENTATION) == |dr|::CARRIED_OK);
+    require_true(bufs.carried.use_count == 1u64 && bufs.carried.uses[0].exposure == |dr|::EXPOSURE_PUBLIC_INTERFACE);
+
+    // Missing supplier package is refused.
+    require_true(|dr|::carried_retain(@mutable bufs.carried, pkg_b, decl_widget, |dr|::EXPOSURE_PRIVATE_IMPLEMENTATION) == |dr|::CARRIED_ERR_MISSING_SUPPLIER);
+
+    // Dense O(1) ArenaHandleVisitedSet deduplicates by (arena_index, generation).
+    |dr|::arena_visited_init(@mutable bufs.visited);
+    require_true(|dr|::arena_visited_insert(@mutable bufs.visited, 0u32, 0u32));
+    require_true(!|dr|::arena_visited_insert(@mutable bufs.visited, 0u32, 0u32));
+    require_true(|dr|::arena_visited_insert(@mutable bufs.visited, 0u32, 1u32));
+    require_true(!|dr|::arena_visited_insert(@mutable bufs.visited, 0u32, 1u32));
+    require_true(|dr|::arena_visited_insert(@mutable bufs.visited, 17u32, 4294967295u32));
+    require_true(!|dr|::arena_visited_insert(@mutable bufs.visited, 17u32, 4294967295u32));
+
+    // Unique service declaration join (`services.rs::unique_entry_by_key`).
+    let decls: [|dr|::ServiceDeclRow; 4] = [
+        |dr|::ServiceDeclRow { key_id: 100u64, owner_symbol: 10u32 },
+        |dr|::ServiceDeclRow { key_id: 200u64, owner_symbol: 20u32 },
+        |dr|::ServiceDeclRow { key_id: 200u64, owner_symbol: 21u32 },
+        |dr|::ServiceDeclRow { key_id: 300u64, owner_symbol: 30u32 }
+    ];
+    let j100: |dr|::UniqueJoinResult = |dr|::unique_declaration_by_key(@decls[..], 100u64);
+    require_true(j100.found_unique && j100.owner_symbol == 10u32);
+    let j300: |dr|::UniqueJoinResult = |dr|::unique_declaration_by_key(@decls[..], 300u64);
+    require_true(j300.found_unique && j300.owner_symbol == 30u32);
+    require_true(!|dr|::unique_declaration_by_key(@decls[..], 200u64).found_unique);
+    require_true(!|dr|::unique_declaration_by_key(@decls[..], 250u64).found_unique);
+
+    // Reviewed service lookup (`services.rs::reviewed_service`).
+    let svcs: [|dr|::ReviewedServiceRow; 3] = [
+        |dr|::ReviewedServiceRow { service_id: 1u32, owner_symbol: 10u32, is_applied: false },
+        |dr|::ReviewedServiceRow { service_id: 4u32, owner_symbol: 40u32, is_applied: true },
+        |dr|::ReviewedServiceRow { service_id: 9u32, owner_symbol: 90u32, is_applied: false }
+    ];
+    let lk4: |dr|::ReviewedServiceLookup = |dr|::reviewed_service_lookup(@svcs[..], 4u32);
+    require_true(lk4.found && lk4.slot == 1u64);
+    require_true(!|dr|::reviewed_service_lookup(@svcs[..], 5u32).found);
 }
