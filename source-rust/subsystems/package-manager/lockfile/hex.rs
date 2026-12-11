@@ -22,6 +22,15 @@ impl<B: AsRef<[u8]> + ?Sized> fmt::Display for Hex<'_, B> {
     }
 }
 
+pub(crate) fn encode_hex_digest(digest: &[u8; 32]) -> [u8; 64] {
+    let mut buffer = [0u8; 64];
+    for (index, &byte) in digest.iter().enumerate() {
+        buffer[index * 2] = LOWER_HEX[(byte >> 4) as usize];
+        buffer[index * 2 + 1] = LOWER_HEX[(byte & 0x0f) as usize];
+    }
+    buffer
+}
+
 #[inline]
 fn lower_hex_nibble(byte: u8) -> Option<u8> {
     match byte {
@@ -31,8 +40,7 @@ fn lower_hex_nibble(byte: u8) -> Option<u8> {
     }
 }
 
-pub(crate) fn hex_digest(text: &str) -> Option<[u8; 32]> {
-    let bytes = text.as_bytes();
+pub(crate) fn hex_digest_bytes(bytes: &[u8]) -> Option<[u8; 32]> {
     if bytes.len() != 64 {
         return None;
     }
@@ -44,4 +52,8 @@ pub(crate) fn hex_digest(text: &str) -> Option<[u8; 32]> {
         *slot = (high << 4) | low;
     }
     Some(digest)
+}
+
+pub(crate) fn hex_digest(text: &str) -> Option<[u8; 32]> {
+    hex_digest_bytes(text.as_bytes())
 }

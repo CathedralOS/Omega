@@ -206,13 +206,21 @@ fn validate_order(previous: Option<Subject>, subject: Subject) -> Result<(), Err
 }
 
 fn parse_number(text: &str) -> Result<usize, Error> {
-    if text.is_empty()
-        || (text.len() > 1 && text.starts_with('0'))
-        || !text.bytes().all(|byte| byte.is_ascii_digit())
-    {
+    let bytes = text.as_bytes();
+    if bytes.is_empty() || (bytes.len() > 1 && bytes[0] == b'0') {
         return Err(Error::InvalidFraming);
     }
-    text.parse().map_err(|_| Error::InvalidFraming)
+    let mut value = 0usize;
+    for &byte in bytes {
+        if !byte.is_ascii_digit() {
+            return Err(Error::InvalidFraming);
+        }
+        value = value
+            .checked_mul(10)
+            .and_then(|current| current.checked_add(usize::from(byte - b'0')))
+            .ok_or(Error::InvalidFraming)?;
+    }
+    Ok(value)
 }
 
 fn parse_digest(text: &str) -> Result<[u8; 32], Error> {
@@ -229,13 +237,11 @@ fn parse_disposition(
     }
 }
 
-fn decimal_digit_count(mut value: usize) -> usize {
-    let mut digits = 1usize;
-    while value >= 10 {
-        value /= 10;
-        digits += 1;
+const fn decimal_digit_count(value: usize) -> usize {
+    match value.checked_ilog10() {
+        Some(power) => power as usize + 1,
+        None => 1,
     }
-    digits
 }
 
 fn disposition_token(disposition: ReviewOnlyRootPolicyDisposition) -> &'static str {

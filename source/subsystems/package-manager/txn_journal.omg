@@ -26,14 +26,14 @@ use security.omg as sec;
 public const CHK_TXN_JOURNAL_INVALID: u8 = 231;
 
 public const TXN_CMD_INSTALL: u8 = 1;
-public const TXN_CMD_UPDATE: u8  = 2;
+public const TXN_CMD_UPDATE: u8 = 2;
 
 public const RESUME_FORWARD_COMPLETE: u8 = 1; // apply after_build + after_lock
-public const RESUME_ALREADY_APPLIED: u8  = 2; // live == after_*; remove journal
-public const RESUME_CONFLICT: u8         = 3; // concurrent external edit -> refuse
+public const RESUME_ALREADY_APPLIED: u8 = 2; // live == after_*; remove journal
+public const RESUME_CONFLICT: u8 = 3; // concurrent external edit -> refuse
 
 public data JournalRecord {
-    cmd_kind: u8;               // TXN_CMD_INSTALL or TXN_CMD_UPDATE
+    cmd_kind: u8; // TXN_CMD_INSTALL or TXN_CMD_UPDATE
     proposal_digest: |pkey|::Digest32;
     before_build: [u8; 512];
     before_build_len: u64;
@@ -46,7 +46,9 @@ public data JournalRecord {
     after_lock_len: u64;
 }
 
-public machine reset_journal_record(rec: @mutable JournalRecord) terminates? {
+public machine reset_journal_record(
+    rec: @mutable JournalRecord
+) {
     rec.cmd_kind = 0;
     rec.before_build_len = 0;
     rec.after_build_len = 0;
@@ -54,17 +56,31 @@ public machine reset_journal_record(rec: @mutable JournalRecord) terminates? {
     rec.before_lock_len = 0;
     rec.after_lock_len = 0;
     clr_d(rec, 0);
-    machine clr_d(rec: @mutable JournalRecord, i: u64) terminates? {
-        transition i < 32 { true -> step(rec, i), _ -> {} }
-    }
-    machine step(rec: @mutable JournalRecord, i: u64)
-    requires i < 32 terminates? {
-        rec.proposal_digest.bytes[i] = 0;
-        transition { _ -> clr_d(rec, i + 1) }
+    machine clr_d(
+        rec: @mutable JournalRecord,
+        i: u64
+    )
+        requires i <= 32
+        terminates by 32 - i
+    {
+        transition i < 32 {
+            true -> {
+                rec.proposal_digest.bytes[i] = 0;
+                clr_d(rec, i + 1)
+            },
+            _ -> {
+            }
+        }
     }
 }
 
-machine j_append_bytes(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, src: @[u8], s_len: u64) -> bool terminates? {
+machine j_append_bytes(
+    dst: @mutable [u8; 2560],
+    pos: @mutable u64,
+    lim: u64,
+    src: @[u8],
+    s_len: u64
+) -> bool {
     let p: u64 = $pos;
     transition s_len <= src.length && lim <= 2560 && p <= lim && s_len <= lim - p && s_len <= 2560 - p {
         true -> {
@@ -74,18 +90,33 @@ machine j_append_bytes(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, sr
         },
         _ -> false
     }
-    machine walk(dst: @mutable [u8; 2560], p: u64, src: @[u8], i: u64, n: u64)
-    requires p <= 2560, n <= 2560 - p, n <= src.length, i <= n terminates? {
-        transition i < n { true -> step(dst, p, src, i, n), _ -> {} }
-    }
-    machine step(dst: @mutable [u8; 2560], p: u64, src: @[u8], i: u64, n: u64)
-    requires p <= 2560, n <= 2560 - p, n <= src.length, i < n terminates? {
-        dst[p + i] = src[i];
-        transition { _ -> walk(dst, p, src, i + 1, n) }
+    machine walk(
+        dst: @mutable [u8; 2560],
+        p: u64,
+        src: @[u8],
+        i: u64,
+        n: u64
+    )
+        requires p <= 2560, n <= 2560 - p, n <= src.length, i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                dst[p + i] = src[i];
+                walk(dst, p, src, i + 1, n)
+            },
+            _ -> {
+            }
+        }
     }
 }
 
-machine j_append_byte(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, b: u8) -> bool terminates? {
+machine j_append_byte(
+    dst: @mutable [u8; 2560],
+    pos: @mutable u64,
+    lim: u64,
+    b: u8
+) -> bool {
     let p: u64 = $pos;
     transition lim <= 2560 && p < lim {
         true -> {
@@ -97,22 +128,41 @@ machine j_append_byte(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, b: 
     }
 }
 
-machine j_append_dec(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, val: u64) -> bool terminates? {
+machine j_append_dec(
+    dst: @mutable [u8; 2560],
+    pos: @mutable u64,
+    lim: u64,
+    val: u64
+) -> bool {
     mutable tmp: [u8; 20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     let cnt: u64 = fill_rev(@mutable tmp, val, 0);
     emit_rev(dst, pos, lim, @tmp, cnt)
 
-    machine fill_rev(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
-    requires k <= 20
-    ensures result <= 20 terminates? {
+    machine fill_rev(
+        tmp: @mutable [u8; 20],
+        v: u64,
+        k: u64
+    ) -> u64
+        requires k <= 20
+        ensures result <= 20
+    {
         transition k == 0 && v == 0 {
-            true -> { tmp[0] = 48; 1 },
+            true -> {
+                tmp[0] = 48;
+                1
+            },
             _ -> loop_d(tmp, v, k)
         }
     }
-    machine loop_d(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
-    requires k <= 20
-    ensures result <= 20 terminates? {
+    machine loop_d(
+        tmp: @mutable [u8; 20],
+        v: u64,
+        k: u64
+    ) -> u64
+        requires k <= 20
+        ensures result <= 20
+        terminates by 20 - k
+    {
         transition v > 0 && k < 20 {
             true -> {
                 tmp[k] = (48 + (v % 10)) as u8;
@@ -121,42 +171,81 @@ machine j_append_dec(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, val:
             _ -> k
         }
     }
-    machine emit_rev(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, tmp: @[u8; 20], k: u64) -> bool
-    requires k <= 20 terminates? {
+    machine emit_rev(
+        dst: @mutable [u8; 2560],
+        pos: @mutable u64,
+        lim: u64,
+        tmp: @[u8; 20],
+        k: u64
+    ) -> bool
+        requires k <= 20
+        terminates by k
+    {
         transition k == 0 {
             true -> true,
-            _ -> step_e(dst, pos, lim, tmp, k - 1)
-        }
-    }
-    machine step_e(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, tmp: @[u8; 20], idx: u64) -> bool
-    requires idx < 20 terminates? {
-        let ok: bool = j_append_byte(dst, pos, lim, tmp[idx]);
-        transition ok {
-            true -> emit_rev(dst, pos, lim, tmp, idx),
-            _ -> false
+            _ -> {
+                let idx: u64 = k - 1;
+                let ok: bool = j_append_byte(dst, pos, lim, tmp[idx]);
+                transition ok {
+                    true -> emit_rev(dst, pos, lim, tmp, idx),
+                    _ -> false
+                }
+            }
         }
     }
 }
 
-machine j_append_hex64(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, d: |pkey|::Digest32) -> bool terminates? {
+machine j_append_hex64(
+    dst: @mutable [u8; 2560],
+    pos: @mutable u64,
+    lim: u64,
+    d: |pkey|::Digest32
+) -> bool {
     walk(dst, pos, lim, d, 0)
-    machine hx(n: u8) -> u8
-    requires n < 16 terminates? {
-        transition n < 10 { true -> (48 + n), _ -> (87 + n) }
+    machine hx(
+        n: u8
+    ) -> u8
+        requires n < 16
+    {
+        transition n < 10 {
+            true -> (48 + n),
+            _ -> (87 + n)
+        }
     }
-    machine walk(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, d: |pkey|::Digest32, i: u64) -> bool terminates? {
-        transition i < 32 { true -> step(dst, pos, lim, d, i), _ -> true }
-    }
-    machine step(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, d: |pkey|::Digest32, i: u64) -> bool
-    requires i < 32 terminates? {
-        let b: u8 = d.bytes[i];
-        let ok1: bool = j_append_byte(dst, pos, lim, hx((b >> 4) & 15));
-        let ok2: bool = ok1 && j_append_byte(dst, pos, lim, hx(b & 15));
-        transition ok2 { true -> walk(dst, pos, lim, d, i + 1), _ -> false }
+    machine walk(
+        dst: @mutable [u8; 2560],
+        pos: @mutable u64,
+        lim: u64,
+        d: |pkey|::Digest32,
+        i: u64
+    ) -> bool
+        requires i <= 32
+        terminates by 32 - i
+    {
+        transition i < 32 {
+            true -> {
+                let b: u8 = d.bytes[i];
+                let ok1: bool = j_append_byte(dst, pos, lim, hx((b >> 4) & 15));
+                let ok2: bool = ok1 && j_append_byte(dst, pos, lim, hx(b & 15));
+                transition ok2 {
+                    true -> walk(dst, pos, lim, d, i + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
     }
 }
 
-machine j_append_row(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, max_file: u64, label: @[u8], data: @[u8], d_len: u64) -> bool terminates? {
+machine j_append_row(
+    dst: @mutable [u8; 2560],
+    pos: @mutable u64,
+    lim: u64,
+    max_file: u64,
+    label: @[u8],
+    data: @[u8],
+    d_len: u64
+) -> bool {
     transition d_len <= max_file && d_len <= data.length {
         true -> {
             let ok1: bool = j_append_bytes(dst, pos, lim, label, label.length);
@@ -175,9 +264,12 @@ public machine txn_journal_encode(
     max_journal_bytes: u64,
     out_buf: @mutable [u8; 2560],
     out_len: @mutable u64
-) -> u8 terminates? {
+) -> u8 {
     $out_len = 0;
-    let lim: u64 = match max_journal_bytes <= 2560 { true -> max_journal_bytes, _ -> 2560 };
+    let lim: u64 = match max_journal_bytes <= 2560 {
+        true -> max_journal_bytes,
+        _ -> 2560
+    };
     mutable p: u64 = 0;
     let ok_hdr: bool = j_append_bytes(out_buf, @mutable p, lim, "omega-package-transaction 2\n", 28);
     let ok_cmd: bool = match rec.cmd_kind {
@@ -194,36 +286,55 @@ public machine txn_journal_encode(
     };
     let ok_al: bool = ok_bl && j_append_row(out_buf, @mutable p, lim, max_file_bytes, "after-lock ", @rec.after_lock[..], rec.after_lock_len);
     transition ok_al {
-        true -> { $out_len = p; 0 },
+        true -> {
+            $out_len = p;
+            0
+        },
         _ -> CHK_TXN_JOURNAL_INVALID
     }
 }
 
 // --- Byte-exact v2 journal decoder ---
 
-machine j_consume(buf: @[u8], lim: u64, pos: @mutable u64, lit: @[u8]) -> bool terminates? {
+machine j_consume(
+    buf: @[u8],
+    lim: u64,
+    pos: @mutable u64,
+    lit: @[u8]
+) -> bool {
     let p: u64 = $pos;
     transition lim <= buf.length && p <= lim && lit.length <= lim - p && lit.length <= buf.length - p {
         true -> check(buf, p, pos, lit, 0),
         _ -> false
     }
-    machine check(buf: @[u8], p: u64, pos: @mutable u64, lit: @[u8], i: u64) -> bool
-    requires p <= buf.length, lit.length <= buf.length - p terminates? {
+    machine check(
+        buf: @[u8],
+        p: u64,
+        pos: @mutable u64,
+        lit: @[u8],
+        i: u64
+    ) -> bool
+        requires p <= buf.length, lit.length <= buf.length - p, i <= lit.length
+        terminates by lit.length - i
+    {
         transition i < lit.length {
-            true -> step(buf, p, pos, lit, i),
-            _ -> { $pos = p + lit.length; true }
-        }
-    }
-    machine step(buf: @[u8], p: u64, pos: @mutable u64, lit: @[u8], i: u64) -> bool
-    requires p <= buf.length, lit.length <= buf.length - p, i < lit.length terminates? {
-        transition buf[p + i] == lit[i] {
-            true -> check(buf, p, pos, lit, i + 1),
-            _ -> false
+            true -> {
+                transition buf[p + i] == lit[i] {
+                    true -> check(buf, p, pos, lit, i + 1),
+                    _ -> false
+                }
+            },
+            _ -> {
+                $pos = p + lit.length;
+                true
+            }
         }
     }
 }
 
-machine j_hex_nibble(b: u8) -> u8 terminates? {
+machine j_hex_nibble(
+    b: u8
+) -> u8 {
     transition b >= 48 && b <= 57 {
         true -> (b - 48),
         _ -> {
@@ -235,37 +346,50 @@ machine j_hex_nibble(b: u8) -> u8 terminates? {
     }
 }
 
-machine j_read_hex64(buf: @[u8], lim: u64, pos: @mutable u64, out_d: @mutable |pkey|::Digest32) -> bool terminates? {
+machine j_read_hex64(
+    buf: @[u8],
+    lim: u64,
+    pos: @mutable u64,
+    out_d: @mutable |pkey|::Digest32
+) -> bool {
     let p: u64 = $pos;
     transition lim <= buf.length && p <= lim && p <= 2560 && 64 <= lim - p && 64 <= buf.length - p {
         true -> walk(buf, p, pos, out_d, 0),
         _ -> false
     }
-    machine walk(buf: @[u8], p: u64, pos: @mutable u64, out_d: @mutable |pkey|::Digest32, i: u64) -> bool
-    requires p <= buf.length, p <= 2560, 64 <= buf.length - p terminates? {
+    machine walk(
+        buf: @[u8],
+        p: u64,
+        pos: @mutable u64,
+        out_d: @mutable |pkey|::Digest32,
+        i: u64
+    ) -> bool
+        requires p <= buf.length, p <= 2560, 64 <= buf.length - p, i <= 32
+        terminates by 32 - i
+    {
         transition i < 32 {
-            true -> step(buf, p, pos, out_d, i),
-            _ -> { $pos = p + 64; true }
-        }
-    }
-    machine step(buf: @[u8], p: u64, pos: @mutable u64, out_d: @mutable |pkey|::Digest32, i: u64) -> bool
-    requires p <= buf.length, p <= 2560, 64 <= buf.length - p, i < 32 terminates? {
-        let off: u64 = p + i * 2;
-        transition off + 1 < buf.length {
-            true -> rd_pair(buf, p, off, pos, out_d, i),
-            _ -> false
-        }
-    }
-    machine rd_pair(buf: @[u8], p: u64, off: u64, pos: @mutable u64, out_d: @mutable |pkey|::Digest32, i: u64) -> bool
-    requires p <= buf.length, p <= 2560, 64 <= buf.length - p, i < 32, off <= 2624, off + 1 < buf.length terminates? {
-        let hi: u8 = j_hex_nibble(buf[off]);
-        let lo: u8 = j_hex_nibble(buf[off + 1]);
-        transition hi < 16 && lo < 16 {
             true -> {
-                out_d.bytes[i] = (hi << 4) | lo;
-                walk(buf, p, pos, out_d, i + 1)
+                let off: u64 = p + i + i;
+                let off1: u64 = off + 1;
+                transition off < buf.length && off1 < buf.length {
+                    true -> {
+                        let hi: u8 = j_hex_nibble(buf[off]);
+                        let lo: u8 = j_hex_nibble(buf[off1]);
+                        transition hi < 16 && lo < 16 {
+                            true -> {
+                                out_d.bytes[i] = (hi << 4) | lo;
+                                walk(buf, p, pos, out_d, i + 1)
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
             },
-            _ -> false
+            _ -> {
+                $pos = p + 64;
+                true
+            }
         }
     }
 }
@@ -277,51 +401,92 @@ machine j_read_payload(
     max_file: u64,
     dst: @mutable [u8; 512],
     dst_len: @mutable u64
-) -> bool terminates? {
+) -> bool {
     let p: u64 = $pos;
     transition lim <= buf.length && p < lim {
         true -> parse_len(buf, lim, p, pos, max_file, dst, dst_len),
         _ -> false
     }
-    machine parse_len(buf: @[u8], lim: u64, p: u64, pos: @mutable u64, max_file: u64, dst: @mutable [u8; 512], dst_len: @mutable u64) -> bool
-    requires lim <= buf.length, p < lim terminates? {
+    machine parse_len(
+        buf: @[u8],
+        lim: u64,
+        p: u64,
+        pos: @mutable u64,
+        max_file: u64,
+        dst: @mutable [u8; 512],
+        dst_len: @mutable u64
+    ) -> bool
+        requires lim <= buf.length, p < lim
+    {
         let first: u8 = buf[p];
         transition first < 48 || first > 57 {
             true -> false,
             _ -> scan_digits(buf, lim, p, p, 0, first == 48, pos, max_file, dst, dst_len)
         }
     }
-    machine scan_digits(buf: @[u8], lim: u64, p0: u64, cur: u64, acc: u64, lead_zero: bool, pos: @mutable u64, max_file: u64, dst: @mutable [u8; 512], dst_len: @mutable u64) -> bool
-    requires lim <= buf.length, p0 <= cur, cur <= lim terminates? {
+    machine scan_digits(
+        buf: @[u8],
+        lim: u64,
+        p0: u64,
+        cur: u64,
+        acc: u64,
+        lead_zero: bool,
+        pos: @mutable u64,
+        max_file: u64,
+        dst: @mutable [u8; 512],
+        dst_len: @mutable u64
+    ) -> bool
+        requires lim <= buf.length, p0 <= cur, cur <= lim
+        terminates by lim - cur
+    {
         transition cur >= lim {
             true -> false,
-            _ -> step_d(buf, lim, p0, cur, acc, lead_zero, pos, max_file, dst, dst_len)
-        }
-    }
-    machine step_d(buf: @[u8], lim: u64, p0: u64, cur: u64, acc: u64, lead_zero: bool, pos: @mutable u64, max_file: u64, dst: @mutable [u8; 512], dst_len: @mutable u64) -> bool
-    requires lim <= buf.length, p0 <= cur, cur < lim terminates? {
-        let b: u8 = buf[cur];
-        transition b == 10 {
-            true -> finish_len(buf, lim, p0, cur, acc, lead_zero, pos, max_file, dst, dst_len),
             _ -> {
-                // Reject non-digits or non-canonical leading zero (`01`, `00`)
-                match b >= 48 && b <= 57 && !lead_zero && acc <= 1000000 {
-                    true -> scan_digits(buf, lim, p0, cur + 1, acc * 10 + ((b - 48) as u64), false, pos, max_file, dst, dst_len),
-                    _ -> false
+                let b: u8 = buf[cur];
+                transition b == 10 {
+                    true -> finish_len(buf, lim, p0, cur, acc, lead_zero, pos, max_file, dst, dst_len),
+                    _ -> {
+                        // Reject non-digits or non-canonical leading zero (`01`, `00`)
+                        transition b >= 48 && b <= 57 && !lead_zero && acc <= 1000000 {
+                            true -> scan_digits(buf, lim, p0, cur + 1, acc * 10 + ((b - 48) as u64), false, pos, max_file, dst, dst_len),
+                            _ -> false
+                        }
+                    }
                 }
             }
         }
     }
-    machine finish_len(buf: @[u8], lim: u64, p0: u64, nl_pos: u64, plen: u64, lead_zero: bool, pos: @mutable u64, max_file: u64, dst: @mutable [u8; 512], dst_len: @mutable u64) -> bool
-    requires lim <= buf.length, p0 <= nl_pos, nl_pos < lim terminates? {
+    machine finish_len(
+        buf: @[u8],
+        lim: u64,
+        p0: u64,
+        nl_pos: u64,
+        plen: u64,
+        lead_zero: bool,
+        pos: @mutable u64,
+        max_file: u64,
+        dst: @mutable [u8; 512],
+        dst_len: @mutable u64
+    ) -> bool
+        requires lim <= buf.length, p0 <= nl_pos, nl_pos < lim
+    {
         let d_start: u64 = nl_pos + 1;
         transition plen <= max_file && plen <= 512 && d_start <= lim && plen < lim - d_start && plen < buf.length - d_start {
             true -> copy_p(buf, lim, d_start, plen, pos, dst, dst_len),
             _ -> false
         }
     }
-    machine copy_p(buf: @[u8], lim: u64, d_start: u64, plen: u64, pos: @mutable u64, dst: @mutable [u8; 512], dst_len: @mutable u64) -> bool
-    requires lim <= buf.length, d_start <= lim, plen <= 512, plen < lim - d_start, plen < buf.length - d_start terminates? {
+    machine copy_p(
+        buf: @[u8],
+        lim: u64,
+        d_start: u64,
+        plen: u64,
+        pos: @mutable u64,
+        dst: @mutable [u8; 512],
+        dst_len: @mutable u64
+    ) -> bool
+        requires lim <= buf.length, d_start <= lim, plen <= 512, plen < lim - d_start, plen < buf.length - d_start
+    {
         transition buf[d_start + plen] == 10 {
             true -> {
                 copy_loop(buf, d_start, 0, plen, dst);
@@ -332,14 +497,24 @@ machine j_read_payload(
             _ -> false
         }
     }
-    machine copy_loop(buf: @[u8], d_start: u64, i: u64, plen: u64, dst: @mutable [u8; 512])
-    requires d_start <= buf.length, plen <= buf.length - d_start, plen <= 512, i <= plen terminates? {
-        transition i < plen { true -> cstep(buf, d_start, i, plen, dst), _ -> {} }
-    }
-    machine cstep(buf: @[u8], d_start: u64, i: u64, plen: u64, dst: @mutable [u8; 512])
-    requires d_start <= buf.length, plen <= buf.length - d_start, plen <= 512, i < plen terminates? {
-        dst[i] = buf[d_start + i];
-        transition { _ -> copy_loop(buf, d_start, i + 1, plen, dst) }
+    machine copy_loop(
+        buf: @[u8],
+        d_start: u64,
+        i: u64,
+        plen: u64,
+        dst: @mutable [u8; 512]
+    )
+        requires d_start <= buf.length, plen <= buf.length - d_start, plen <= 512, i <= plen
+        terminates by plen - i
+    {
+        transition i < plen {
+            true -> {
+                dst[i] = buf[d_start + i];
+                copy_loop(buf, d_start, i + 1, plen, dst)
+            },
+            _ -> {
+            }
+        }
     }
 }
 
@@ -349,32 +524,69 @@ public machine txn_journal_decode(
     max_file_bytes: u64,
     max_journal_bytes: u64,
     out_rec: @mutable JournalRecord
-) -> u8 terminates? {
+) -> u8 {
     reset_journal_record(out_rec);
     transition bytes_len > max_journal_bytes || bytes_len > bytes.length {
         true -> CHK_TXN_JOURNAL_INVALID,
         _ -> parse(bytes, bytes_len, max_file_bytes, out_rec)
     }
-    machine parse(bytes: @[u8], lim: u64, max_file: u64, rec: @mutable JournalRecord) -> u8 terminates? {
+    machine parse(
+        bytes: @[u8],
+        lim: u64,
+        max_file: u64,
+        rec: @mutable JournalRecord
+    ) -> u8 {
         mutable pos: u64 = 0;
         let ok_hdr: bool = j_consume(bytes, lim, @mutable pos, "omega-package-transaction 2\n");
         let is_inst: bool = ok_hdr && j_consume(bytes, lim, @mutable pos, "install ");
-        let is_upd: bool  = ok_hdr && !is_inst && j_consume(bytes, lim, @mutable pos, "update ");
-        let ok_cmd: bool  = is_inst || is_upd;
-        rec.cmd_kind = match is_inst { true -> TXN_CMD_INSTALL, _ -> match is_upd { true -> TXN_CMD_UPDATE, _ -> 0 } };
+        let is_upd: bool = ok_hdr && !is_inst && j_consume(bytes, lim, @mutable pos, "update ");
+        let ok_cmd: bool = is_inst || is_upd;
+        rec.cmd_kind = match is_inst {
+            true -> TXN_CMD_INSTALL,
+            _ ->
+                match is_upd {
+                    true -> TXN_CMD_UPDATE,
+                    _ -> 0
+                }
+        };
         let ok_dig: bool = ok_cmd && j_read_hex64(bytes, lim, @mutable pos, @mutable rec.proposal_digest) && j_consume(bytes, lim, @mutable pos, "\n");
-        let ok_bb: bool  = ok_dig && j_consume(bytes, lim, @mutable pos, "before-build ") && j_read_payload(bytes, lim, @mutable pos, max_file, @mutable rec.before_build, @mutable rec.before_build_len);
-        let ok_ab: bool  = ok_bb && j_consume(bytes, lim, @mutable pos, "after-build ") && j_read_payload(bytes, lim, @mutable pos, max_file, @mutable rec.after_build, @mutable rec.after_build_len);
+        let ok_bb: bool = ok_dig && j_consume(bytes, lim, @mutable pos, "before-build ") && j_read_payload(
+            bytes,
+            lim,
+            @mutable pos,
+            max_file,
+            @mutable rec.before_build,
+            @mutable rec.before_build_len
+        );
+        let ok_ab: bool = ok_bb && j_consume(bytes, lim, @mutable pos, "after-build ") && j_read_payload(
+            bytes,
+            lim,
+            @mutable pos,
+            max_file,
+            @mutable rec.after_build,
+            @mutable rec.after_build_len
+        );
         let ok_bl_lbl: bool = ok_ab && j_consume(bytes, lim, @mutable pos, "before-lock ");
         let bl_abs: bool = ok_bl_lbl && j_consume(bytes, lim, @mutable pos, "absent\n");
         let ok_bl: bool = match bl_abs {
-            true -> { rec.has_before_lock = false; rec.before_lock_len = 0; true },
+            true -> {
+                rec.has_before_lock = false;
+                rec.before_lock_len = 0;
+                true
+            },
             _ -> {
                 rec.has_before_lock = true;
                 ok_bl_lbl && j_read_payload(bytes, lim, @mutable pos, max_file, @mutable rec.before_lock, @mutable rec.before_lock_len)
             }
         };
-        let ok_al: bool = ok_bl && j_consume(bytes, lim, @mutable pos, "after-lock ") && j_read_payload(bytes, lim, @mutable pos, max_file, @mutable rec.after_lock, @mutable rec.after_lock_len);
+        let ok_al: bool = ok_bl && j_consume(bytes, lim, @mutable pos, "after-lock ") && j_read_payload(
+            bytes,
+            lim,
+            @mutable pos,
+            max_file,
+            @mutable rec.after_lock,
+            @mutable rec.after_lock_len
+        );
         // Reject trailing bytes
         transition ok_al && pos == lim {
             true -> 0,
@@ -385,18 +597,34 @@ public machine txn_journal_decode(
 
 // --- Forward-completing `--resume` & `--discard-review` ---
 
-machine bytes_eq_len(a: @[u8], alen: u64, b: @[u8], blen: u64) -> bool terminates? {
+machine bytes_eq_len(
+    a: @[u8],
+    alen: u64,
+    b: @[u8],
+    blen: u64
+) -> bool {
     transition alen == blen && alen <= a.length && blen <= b.length {
         true -> walk(a, b, 0, alen),
         _ -> false
     }
-    machine walk(a: @[u8], b: @[u8], i: u64, n: u64) -> bool
-    requires n <= a.length, n <= b.length, i <= n terminates? {
-        transition i < n { true -> step(a, b, i, n), _ -> true }
-    }
-    machine step(a: @[u8], b: @[u8], i: u64, n: u64) -> bool
-    requires n <= a.length, n <= b.length, i < n terminates? {
-        transition a[i] == b[i] { true -> walk(a, b, i + 1, n), _ -> false }
+    machine walk(
+        a: @[u8],
+        b: @[u8],
+        i: u64,
+        n: u64
+    ) -> bool
+        requires n <= a.length, n <= b.length, i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                transition a[i] == b[i] {
+                    true -> walk(a, b, i + 1, n),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
     }
 }
 
@@ -408,9 +636,9 @@ public machine txn_resume_forward(
     live_lock: @[u8],
     live_lock_len: u64,
     out_action: @mutable u8
-) -> u8 terminates? {
+) -> u8 {
     let b_is_before: bool = bytes_eq_len(live_build, live_build_len, @rec.before_build[..], rec.before_build_len);
-    let b_is_after: bool  = bytes_eq_len(live_build, live_build_len, @rec.after_build[..], rec.after_build_len);
+    let b_is_after: bool = bytes_eq_len(live_build, live_build_len, @rec.after_build[..], rec.after_build_len);
     let l_is_before: bool = match rec.has_before_lock {
         true -> live_has_lock && bytes_eq_len(live_lock, live_lock_len, @rec.before_lock[..], rec.before_lock_len),
         _ -> !live_has_lock
@@ -418,11 +646,20 @@ public machine txn_resume_forward(
     let l_is_after: bool = live_has_lock && bytes_eq_len(live_lock, live_lock_len, @rec.after_lock[..], rec.after_lock_len);
 
     transition b_is_after && l_is_after {
-        true -> { $out_action = RESUME_ALREADY_APPLIED; 0 },
+        true -> {
+            $out_action = RESUME_ALREADY_APPLIED;
+            0
+        },
         _ -> {
             match (b_is_before && l_is_before) || (b_is_after && l_is_before) {
-                true -> { $out_action = RESUME_FORWARD_COMPLETE; 0 },
-                _ -> { $out_action = RESUME_CONFLICT; CHK_TXN_JOURNAL_INVALID }
+                true -> {
+                    $out_action = RESUME_FORWARD_COMPLETE;
+                    0
+                },
+                _ -> {
+                    $out_action = RESUME_CONFLICT;
+                    CHK_TXN_JOURNAL_INVALID
+                }
             }
         }
     }
@@ -435,7 +672,7 @@ public machine txn_discard_review(
     live_has_lock: bool,
     live_lock: @[u8],
     live_lock_len: u64
-) -> u8 terminates? {
+) -> u8 {
     let b_is_before: bool = bytes_eq_len(live_build, live_build_len, @rec.before_build[..], rec.before_build_len);
     let l_is_before: bool = match rec.has_before_lock {
         true -> live_has_lock && bytes_eq_len(live_lock, live_lock_len, @rec.before_lock[..], rec.before_lock_len),
@@ -453,7 +690,7 @@ public machine txn_discard_review(
 public data PmLiveTxnResult {
     ok: bool;
     err_code: u8;
-    resume_action: u8;          // 0, RESUME_FORWARD_COMPLETE, RESUME_ALREADY_APPLIED, RESUME_CONFLICT
+    resume_action: u8; // 0, RESUME_FORWARD_COMPLETE, RESUME_ALREADY_APPLIED, RESUME_CONFLICT
     after_build: [u8; 2048];
     after_build_len: u64;
     after_lock: [u8; 512];
@@ -473,7 +710,9 @@ public data PmAuditDetailsOut {
     text_len: u64;
 }
 
-public machine reset_pm_live_txn_result(out: @mutable PmLiveTxnResult) terminates? {
+public machine reset_pm_live_txn_result(
+    out: @mutable PmLiveTxnResult
+) {
     out.ok = false;
     out.err_code = 0;
     out.resume_action = 0;
@@ -482,17 +721,27 @@ public machine reset_pm_live_txn_result(out: @mutable PmLiveTxnResult) terminate
     out.journal_len = 0;
     out.hardened_git_arg_count = 0;
     clr_d(out, 0);
-    machine clr_d(out: @mutable PmLiveTxnResult, i: u64) terminates? {
-        transition i < 32 { true -> step(out, i), _ -> {} }
-    }
-    machine step(out: @mutable PmLiveTxnResult, i: u64)
-    requires i < 32 terminates? {
-        out.proposal_digest.bytes[i] = 0;
-        transition { _ -> clr_d(out, i + 1) }
+    machine clr_d(
+        out: @mutable PmLiveTxnResult,
+        i: u64
+    )
+        requires i <= 32
+        terminates by 32 - i
+    {
+        transition i < 32 {
+            true -> {
+                out.proposal_digest.bytes[i] = 0;
+                clr_d(out, i + 1)
+            },
+            _ -> {
+            }
+        }
     }
 }
 
-public machine reset_pm_audit_details_out(out: @mutable PmAuditDetailsOut) terminates? {
+public machine reset_pm_audit_details_out(
+    out: @mutable PmAuditDetailsOut
+) {
     out.ok = false;
     out.err_code = 0;
     out.dep_count = 0;
@@ -500,55 +749,100 @@ public machine reset_pm_audit_details_out(out: @mutable PmAuditDetailsOut) termi
     out.text_len = 0;
 }
 
-machine pm_copy_to_512(dst: @mutable [u8; 512], src: @[u8], n: u64) -> bool terminates? {
+machine pm_copy_to_512(
+    dst: @mutable [u8; 512],
+    src: @[u8],
+    n: u64
+) -> bool {
     transition n <= 512 && n <= src.length {
-        true -> { walk(dst, src, 0, n); true },
+        true -> {
+            walk(dst, src, 0, n);
+            true
+        },
         _ -> false
     }
-    machine walk(dst: @mutable [u8; 512], src: @[u8], i: u64, n: u64)
-    requires n <= 512, n <= src.length, i <= n terminates? {
-        transition i < n { true -> step(dst, src, i, n), _ -> {} }
-    }
-    machine step(dst: @mutable [u8; 512], src: @[u8], i: u64, n: u64)
-    requires n <= 512, n <= src.length, i < n terminates? {
-        dst[i] = src[i];
-        transition { _ -> walk(dst, src, i + 1, n) }
+    machine walk(
+        dst: @mutable [u8; 512],
+        src: @[u8],
+        i: u64,
+        n: u64
+    )
+        requires n <= 512, n <= src.length, i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                dst[i] = src[i];
+                walk(dst, src, i + 1, n)
+            },
+            _ -> {
+            }
+        }
     }
 }
 
-machine pm_copy_to_2048(dst: @mutable [u8; 2048], src: @[u8], n: u64) -> bool terminates? {
+machine pm_copy_to_2048(
+    dst: @mutable [u8; 2048],
+    src: @[u8],
+    n: u64
+) -> bool {
     transition n <= 2048 && n <= src.length {
-        true -> { walk(dst, src, 0, n); true },
+        true -> {
+            walk(dst, src, 0, n);
+            true
+        },
         _ -> false
     }
-    machine walk(dst: @mutable [u8; 2048], src: @[u8], i: u64, n: u64)
-    requires n <= 2048, n <= src.length, i <= n terminates? {
-        transition i < n { true -> step(dst, src, i, n), _ -> {} }
-    }
-    machine step(dst: @mutable [u8; 2048], src: @[u8], i: u64, n: u64)
-    requires n <= 2048, n <= src.length, i < n terminates? {
-        dst[i] = src[i];
-        transition { _ -> walk(dst, src, i + 1, n) }
+    machine walk(
+        dst: @mutable [u8; 2048],
+        src: @[u8],
+        i: u64,
+        n: u64
+    )
+        requires n <= 2048, n <= src.length, i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true -> {
+                dst[i] = src[i];
+                walk(dst, src, i + 1, n)
+            },
+            _ -> {
+            }
+        }
     }
 }
 
-machine pm_append_2048(dst: @mutable [u8; 2048], pos: @mutable u64, src: @[u8]) terminates? {
+machine pm_append_2048(
+    dst: @mutable [u8; 2048],
+    pos: @mutable u64,
+    src: @[u8]
+) {
     let base: u64 = $pos;
     transition base <= 2048 && src.length <= 2048 - base {
         true -> walk(dst, base, src, 0, pos),
-        _ -> {}
-    }
-    machine walk(dst: @mutable [u8; 2048], base: u64, src: @[u8], i: u64, pos: @mutable u64)
-    requires base <= 2048, src.length <= 2048 - base terminates? {
-        transition i < src.length {
-            true -> step(dst, base, src, i, pos),
-            _ -> { $pos = base + src.length; }
+        _ -> {
         }
     }
-    machine step(dst: @mutable [u8; 2048], base: u64, src: @[u8], i: u64, pos: @mutable u64)
-    requires base <= 2048, src.length <= 2048 - base, i < src.length terminates? {
-        dst[base + i] = src[i];
-        transition { _ -> walk(dst, base, src, i + 1, pos) }
+    machine walk(
+        dst: @mutable [u8; 2048],
+        base: u64,
+        src: @[u8],
+        i: u64,
+        pos: @mutable u64
+    )
+        requires base <= 2048, src.length <= 2048 - base, i <= src.length
+        terminates by src.length - i
+    {
+        transition i < src.length {
+            true -> {
+                dst[base + i] = src[i];
+                walk(dst, base, src, i + 1, pos)
+            },
+            _ -> {
+                $pos = base + src.length;
+            }
+        }
     }
 }
 
@@ -557,7 +851,9 @@ machine pm_validate_git_source(
     git_commit_hex: @[u8],
     offline: bool,
     out_arg_count: @mutable u64
-) -> u8 terminates? {
+) -> u8
+    terminates?
+{
     $out_arg_count = 0;
     transition {
         offline -> |fgit|::GIT_ACQ_ERR_OFFLINE,
@@ -565,11 +861,18 @@ machine pm_validate_git_source(
         git_commit_hex.length > 0 && !|fgit|::validate_commit_hex(git_commit_hex) -> |fgit|::GIT_ACQ_ERR_COMMIT_ID,
         _ -> build_args(out_arg_count)
     }
-    machine build_args(out_arg_count: @mutable u64) -> u8 terminates? {
+    machine build_args(
+        out_arg_count: @mutable u64
+    ) -> u8
+        terminates?
+    {
         mutable hargs: |fgit|::HardenedGitArgs;
         let ok: bool = |fgit|::build_hardened_git_args(@mutable hargs);
         transition ok {
-            true -> { $out_arg_count = hargs.count; |fgit|::GIT_ACQ_OK },
+            true -> {
+                $out_arg_count = hargs.count;
+                |fgit|::GIT_ACQ_OK
+            },
             _ -> |fgit|::GIT_ACQ_ERR_PARSE
         }
     }
@@ -593,7 +896,9 @@ machine pm_live_mutate_build(
     restricted_reqs: u64,
     txn: @mutable |rev|::ReviewTxn,
     out: @mutable PmLiveTxnResult
-) -> u8 terminates? {
+) -> u8
+    terminates?
+{
     reset_pm_live_txn_result(out);
     mutable git_arg_cnt: u64 = 0;
     let git_rc: u8 = match is_git {
@@ -604,16 +909,25 @@ machine pm_live_mutate_build(
     |rev|::begin_review_txn(txn, 0);
     |rev|::project_audit_findings(txn, reach_mask, restricted_reqs);
     match accept_all {
-        true -> { let _a: u8 = |rev|::review_accept(txn); },
-        _ -> {}
+        true -> {
+            let _a: u8 = |rev|::review_accept(txn);
+        },
+        _ -> {
+        }
     };
     let gate_rc: u8 = match restricted_reqs != 0 {
         true -> |rev|::can_execute_build_action(txn, restricted_reqs),
         _ -> 0
     };
     transition {
-        git_rc != 0 -> { out.err_code = git_rc; git_rc },
-        gate_rc != 0 -> { out.err_code = gate_rc; gate_rc },
+        git_rc != 0 -> {
+            out.err_code = git_rc;
+            git_rc
+        },
+        gate_rc != 0 -> {
+            out.err_code = gate_rc;
+            gate_rc
+        },
         _ -> apply_edit(cmd_kind, build_src, build_len, has_lock, lock_src, lock_len, dep_name, new_src_expr, out)
     }
 
@@ -627,7 +941,9 @@ machine pm_live_mutate_build(
         dep_name: @[u8],
         new_src_expr: @[u8],
         out: @mutable PmLiveTxnResult
-    ) -> u8 terminates? {
+    ) -> u8
+        terminates?
+    {
         let edit_rc: u8 = match cmd_kind {
             1 -> |ebuild|::editable_build_install(build_src, build_len, dep_name, new_src_expr, @mutable out.after_build, @mutable out.after_build_len),
             2 -> |ebuild|::editable_build_update(build_src, build_len, dep_name, new_src_expr, @mutable out.after_build, @mutable out.after_build_len),
@@ -636,7 +952,10 @@ machine pm_live_mutate_build(
         let ab_len: u64 = out.after_build_len;
         transition edit_rc == 0 && ab_len <= 2048 {
             true -> hash_and_journal(cmd_kind, build_src, build_len, has_lock, lock_src, lock_len, ab_len, out),
-            _ -> { out.err_code = edit_rc; edit_rc }
+            _ -> {
+                out.err_code = edit_rc;
+                edit_rc
+            }
         }
     }
 
@@ -650,7 +969,8 @@ machine pm_live_mutate_build(
         ab_len: u64,
         out: @mutable PmLiveTxnResult
     ) -> u8
-    requires ab_len <= 2048 terminates? {
+        requires ab_len <= 2048
+    {
         mutable hctx: |pkey|::Blake3Ctx;
         |pkey|::blake3_init(@mutable hctx);
         |pkey|::blake3_update_bytes(@mutable hctx, @out.after_build[0..ab_len]);
@@ -673,10 +993,15 @@ machine pm_live_mutate_build(
         let fits_j: bool = lock_ok && build_len <= 512 && out.after_build_len <= 512 && (!has_lock || lock_len <= 512);
         match fits_j {
             true -> encode_j(cmd_kind, build_src, build_len, has_lock, lock_src, lock_len, out),
-            _ -> { out.journal_len = 0; }
+            _ -> {
+                out.journal_len = 0;
+            }
         };
         out.ok = lock_ok;
-        out.err_code = match lock_ok { true -> 0, _ -> CHK_TXN_JOURNAL_INVALID };
+        out.err_code = match lock_ok {
+            true -> 0,
+            _ -> CHK_TXN_JOURNAL_INVALID
+        };
         out.err_code
     }
 
@@ -688,28 +1013,42 @@ machine pm_live_mutate_build(
         lock_src: @[u8],
         lock_len: u64,
         out: @mutable PmLiveTxnResult
-    ) terminates? {
+    ) {
         mutable rec: JournalRecord;
         reset_journal_record(@mutable rec);
         rec.cmd_kind = cmd_kind;
         rec.proposal_digest = out.proposal_digest;
         let ok_bb: bool = pm_copy_to_512(@mutable rec.before_build, build_src, build_len);
-        rec.before_build_len = match ok_bb { true -> build_len, _ -> 0 };
+        rec.before_build_len = match ok_bb {
+            true -> build_len,
+            _ -> 0
+        };
         let ok_ab: bool = pm_copy_to_512(@mutable rec.after_build, @out.after_build[..], out.after_build_len);
-        rec.after_build_len = match ok_ab { true -> out.after_build_len, _ -> 0 };
+        rec.after_build_len = match ok_ab {
+            true -> out.after_build_len,
+            _ -> 0
+        };
         rec.has_before_lock = has_lock;
         let ok_bl: bool = match has_lock {
             true -> pm_copy_to_512(@mutable rec.before_lock, lock_src, lock_len),
             _ -> true
         };
-        rec.before_lock_len = match has_lock && ok_bl { true -> lock_len, _ -> 0 };
+        rec.before_lock_len = match has_lock && ok_bl {
+            true -> lock_len,
+            _ -> 0
+        };
         let ok_al: bool = pm_copy_to_512(@mutable rec.after_lock, @out.after_lock[..], out.after_lock_len);
-        rec.after_lock_len = match ok_al { true -> out.after_lock_len, _ -> 0 };
+        rec.after_lock_len = match ok_al {
+            true -> out.after_lock_len,
+            _ -> 0
+        };
         match ok_bb && ok_ab && ok_bl && ok_al {
             true -> {
                 let _jrc: u8 = txn_journal_encode(@rec, 512, 2560, @mutable out.journal_bytes, @mutable out.journal_len);
             },
-            _ -> { out.journal_len = 0; }
+            _ -> {
+                out.journal_len = 0;
+            }
         }
     }
 }
@@ -733,11 +1072,27 @@ public machine pm_live_install(
     restricted_reqs: u64,
     txn: @mutable |rev|::ReviewTxn,
     out: @mutable PmLiveTxnResult
-) -> u8 terminates? {
+) -> u8
+    terminates?
+{
     pm_live_mutate_build(
-        TXN_CMD_INSTALL, build_src, build_len, has_lock, lock_src, lock_len,
-        dep_name, new_src_expr, is_git, git_locator, git_commit_hex, offline,
-        accept_all, reach_mask, restricted_reqs, txn, out
+        TXN_CMD_INSTALL,
+        build_src,
+        build_len,
+        has_lock,
+        lock_src,
+        lock_len,
+        dep_name,
+        new_src_expr,
+        is_git,
+        git_locator,
+        git_commit_hex,
+        offline,
+        accept_all,
+        reach_mask,
+        restricted_reqs,
+        txn,
+        out
     )
 }
 
@@ -760,11 +1115,27 @@ public machine pm_live_update(
     restricted_reqs: u64,
     txn: @mutable |rev|::ReviewTxn,
     out: @mutable PmLiveTxnResult
-) -> u8 terminates? {
+) -> u8
+    terminates?
+{
     pm_live_mutate_build(
-        TXN_CMD_UPDATE, build_src, build_len, has_lock, lock_src, lock_len,
-        dep_name, new_src_expr, is_git, git_locator, git_commit_hex, offline,
-        accept_all, reach_mask, restricted_reqs, txn, out
+        TXN_CMD_UPDATE,
+        build_src,
+        build_len,
+        has_lock,
+        lock_src,
+        lock_len,
+        dep_name,
+        new_src_expr,
+        is_git,
+        git_locator,
+        git_commit_hex,
+        offline,
+        accept_all,
+        reach_mask,
+        restricted_reqs,
+        txn,
+        out
     )
 }
 
@@ -780,11 +1151,16 @@ public machine pm_live_audit_details(
     custom_audit_mask: u64,
     txn: @mutable |rev|::ReviewTxn,
     out: @mutable PmAuditDetailsOut
-) -> u8 terminates? {
+) -> u8
+    terminates?
+{
     reset_pm_audit_details_out(out);
     let git_bad: bool = is_git && |sec|::check_transport_locator(git_locator) != 0;
     transition git_bad {
-        true -> { out.err_code = |fgit|::GIT_ACQ_ERR_TRANSPORT; |fgit|::GIT_ACQ_ERR_TRANSPORT },
+        true -> {
+            out.err_code = |fgit|::GIT_ACQ_ERR_TRANSPORT;
+            |fgit|::GIT_ACQ_ERR_TRANSPORT
+        },
         _ -> run_audit(build_src, build_len, reach_mask, restricted_reqs, custom_audit_mask, txn, out)
     }
 
@@ -796,7 +1172,9 @@ public machine pm_live_audit_details(
         custom_audit_mask: u64,
         txn: @mutable |rev|::ReviewTxn,
         out: @mutable PmAuditDetailsOut
-    ) -> u8 terminates? {
+    ) -> u8
+        terminates?
+    {
         mutable view: |ebuild|::EditableBuildView;
         let _prc: u8 = |ebuild|::editable_build_project(build_src, build_len, @mutable view);
         |rev|::begin_review_txn(txn, custom_audit_mask);
@@ -809,7 +1187,8 @@ public machine pm_live_audit_details(
         let _frc: u8 = |rev|::format_review_audit_details(txn, @mutable rev_buf, @mutable rev_len);
         match rev_len <= 1024 {
             true -> pm_append_2048(@mutable out.text, @mutable pos, @rev_buf[0..rev_len]),
-            _ -> {}
+            _ -> {
+            }
         };
         append_deps(build_src, build_len, @view, 0, @mutable out.text, @mutable pos);
         out.text_len = pos;
@@ -825,35 +1204,33 @@ public machine pm_live_audit_details(
         i: u64,
         dst: @mutable [u8; 2048],
         pos: @mutable u64
-    ) terminates? {
+    )
+        requires i <= 8
+        terminates by 8 - i
+    {
         transition i < (v.dep_count as u64) && i < 8 {
-            true -> step_d(src, lim, v, i, dst, pos),
-            _ -> {}
+            true -> {
+                let ns: u64 = v.name_start[i] as u64;
+                let nl: u64 = v.name_len[i] as u64;
+                let ne: u64 = match lim <= src.length && ns <= lim && nl <= lim - ns {
+                    true -> ns + nl,
+                    _ -> 0
+                };
+                pm_append_2048(dst, pos, "dep: ");
+                match lim <= src.length && ns <= ne && ne <= src.length && nl > 0 {
+                    true -> pm_append_2048(dst, pos, @src[ns..ne]),
+                    _ -> pm_append_2048(dst, pos, "?")
+                };
+                match v.dep_form[i] {
+                    1 -> pm_append_2048(dst, pos, " (unaliased)\n"),
+                    2 -> pm_append_2048(dst, pos, " (aliased)\n"),
+                    _ -> pm_append_2048(dst, pos, "\n")
+                };
+                append_deps(src, lim, v, i + 1, dst, pos)
+            },
+            _ -> {
+            }
         }
-    }
-
-    machine step_d(
-        src: @[u8],
-        lim: u64,
-        v: @|ebuild|::EditableBuildView,
-        i: u64,
-        dst: @mutable [u8; 2048],
-        pos: @mutable u64
-    ) requires i < 8 terminates? {
-        let ns: u64 = v.name_start[i] as u64;
-        let nl: u64 = v.name_len[i] as u64;
-        let ne: u64 = match lim <= src.length && ns <= lim && nl <= lim - ns { true -> ns + nl, _ -> 0 };
-        pm_append_2048(dst, pos, "dep: ");
-        match lim <= src.length && ns <= ne && ne <= src.length && nl > 0 {
-            true -> pm_append_2048(dst, pos, @src[ns..ne]),
-            _ -> pm_append_2048(dst, pos, "?")
-        };
-        match v.dep_form[i] {
-            1 -> pm_append_2048(dst, pos, " (unaliased)\n"),
-            2 -> pm_append_2048(dst, pos, " (aliased)\n"),
-            _ -> pm_append_2048(dst, pos, "\n")
-        };
-        transition { _ -> append_deps(src, lim, v, i + 1, dst, pos) }
     }
 }
 
@@ -869,12 +1246,15 @@ public machine pm_live_resume(
     live_lock: @[u8],
     live_lock_len: u64,
     out: @mutable PmLiveTxnResult
-) -> u8 terminates? {
+) -> u8 {
     reset_pm_live_txn_result(out);
     mutable rec: JournalRecord;
     let drc: u8 = txn_journal_decode(journal_raw, journal_len, 512, 2560, @mutable rec);
     transition drc != 0 {
-        true -> { out.err_code = drc; drc },
+        true -> {
+            out.err_code = drc;
+            drc
+        },
         _ -> check_resume(@rec, live_build, live_build_len, live_has_lock, live_lock, live_lock_len, out)
     }
     machine check_resume(
@@ -885,20 +1265,32 @@ public machine pm_live_resume(
         live_lock: @[u8],
         live_lock_len: u64,
         out: @mutable PmLiveTxnResult
-    ) -> u8 terminates? {
+    ) -> u8 {
         mutable action: u8 = 0;
         let rrc: u8 = txn_resume_forward(rec, live_build, live_build_len, live_has_lock, live_lock, live_lock_len, @mutable action);
         out.resume_action = action;
         out.proposal_digest = rec.proposal_digest;
         transition rrc != 0 {
-            true -> { out.err_code = rrc; rrc },
+            true -> {
+                out.err_code = rrc;
+                rrc
+            },
             _ -> {
                 let ok_b: bool = pm_copy_to_2048(@mutable out.after_build, @rec.after_build[..], rec.after_build_len);
                 let ok_l: bool = pm_copy_to_512(@mutable out.after_lock, @rec.after_lock[..], rec.after_lock_len);
-                out.after_build_len = match ok_b { true -> rec.after_build_len, _ -> 0 };
-                out.after_lock_len = match ok_l { true -> rec.after_lock_len, _ -> 0 };
+                out.after_build_len = match ok_b {
+                    true -> rec.after_build_len,
+                    _ -> 0
+                };
+                out.after_lock_len = match ok_l {
+                    true -> rec.after_lock_len,
+                    _ -> 0
+                };
                 out.ok = ok_b && ok_l;
-                out.err_code = match out.ok { true -> 0, _ -> CHK_TXN_JOURNAL_INVALID };
+                out.err_code = match out.ok {
+                    true -> 0,
+                    _ -> CHK_TXN_JOURNAL_INVALID
+                };
                 out.err_code
             }
         }
@@ -916,7 +1308,9 @@ public machine pm_live_discard_review(
     live_lock: @[u8],
     live_lock_len: u64,
     txn: @mutable |rev|::ReviewTxn
-) -> u8 terminates? {
+) -> u8
+    terminates?
+{
     mutable rec: JournalRecord;
     let drc: u8 = txn_journal_decode(journal_raw, journal_len, 512, 2560, @mutable rec);
     transition drc != 0 {
@@ -931,13 +1325,18 @@ public machine pm_live_discard_review(
         live_lock: @[u8],
         live_lock_len: u64,
         txn: @mutable |rev|::ReviewTxn
-    ) -> u8 terminates? {
+    ) -> u8
+        terminates?
+    {
         let rc: u8 = txn_discard_review(rec, live_build, live_build_len, live_has_lock, live_lock, live_lock_len);
         transition rc == 0 {
             true -> {
                 match txn.state == |rev|::REV_PENDING {
-                    true -> { let _r: u8 = |rev|::review_reject(txn); },
-                    _ -> {}
+                    true -> {
+                        let _r: u8 = |rev|::review_reject(txn);
+                    },
+                    _ -> {
+                    }
                 };
                 0
             },
