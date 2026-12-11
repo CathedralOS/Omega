@@ -180,7 +180,7 @@ pub(crate) fn compare_package_policy_changes(
         budget.context(old.source().canonical_bytes().len())?;
     }
     let mut context = fingerprints::context(accepted, &source);
-    let mut packages = assembly::packages(
+    let (mut packages, package_identities) = assembly::packages(
         accepted,
         &source,
         &candidate_roster,
@@ -189,8 +189,8 @@ pub(crate) fn compare_package_policy_changes(
         &mut context,
     )?;
     let fingerprint = PackagePolicyChangeFingerprint(context.finalize().into());
-    for package in &mut packages {
-        fingerprints::finish_package(fingerprint, package);
+    for (package, key_identity) in packages.iter_mut().zip(package_identities) {
+        fingerprints::finish_package(fingerprint, package, key_identity);
     }
     let root_key_changed = accepted
         .is_some_and(|old| old.source().root().selected().key() != source.root().selected().key());

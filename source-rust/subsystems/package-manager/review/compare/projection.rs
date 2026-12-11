@@ -38,7 +38,6 @@ pub(super) fn candidate<'a>(
         });
     }
     budget.slots::<&CompilerIssuedPackageReview>(count)?;
-    budget.slots::<&PackageSourceCustody>(sources.source_closure().custodies().len())?;
     let mut reviews = Vec::new();
     super::limits::reserve(&mut reviews, count)?;
     reviews.extend(candidate.reviews());
@@ -53,12 +52,21 @@ pub(super) fn candidate<'a>(
                 .cmp(&(right.key(), right.checked_context().purpose()))
         });
     }
-    let mut custodies = Vec::new();
-    super::limits::reserve(&mut custodies, sources.source_closure().custodies().len())?;
-    custodies.extend(sources.source_closure().custodies());
-    if custodies.len() > 1 && !custodies.is_sorted_by(|left, right| left.key() <= right.key()) {
-        custodies.sort_unstable_by(|left, right| left.key().cmp(right.key()));
-    }
+    let raw_custodies = sources.source_closure().custodies();
+    let sorted_custodies_storage;
+    let custodies_sorted = raw_custodies.len() <= 1
+        || raw_custodies.is_sorted_by(|left, right| left.key() <= right.key());
+    let sorted_custodies: Option<&[&PackageSourceCustody]> = if custodies_sorted {
+        None
+    } else {
+        budget.slots::<&PackageSourceCustody>(raw_custodies.len())?;
+        let mut sorted = Vec::new();
+        super::limits::reserve(&mut sorted, raw_custodies.len())?;
+        sorted.extend(raw_custodies);
+        sorted.sort_unstable_by(|left, right| left.key().cmp(right.key()));
+        sorted_custodies_storage = sorted;
+        Some(&sorted_custodies_storage)
+    };
     if let Some(pair) = reviews.windows(2).find(|pair| {
         pair[0].key() == pair[1].key()
             && pair[0].checked_context().purpose() == pair[1].checked_context().purpose()
@@ -78,16 +86,35 @@ pub(super) fn candidate<'a>(
     let execution_profile = reviews
         .first()
         .and_then(|review| review.checked_context().build_execution_profile());
+    let coverages = roster.coverages();
+    let mut coverage_index = 0usize;
+    let mut last_identity_key: Option<&PackageKey> = None;
+    let mut last_identity = None;
     for review in &reviews {
         budget.context(review.selected_build_machine_identity().len())?;
-        if review.policy().package() != review.key().identity() {
+        let key_identity = if last_identity_key == Some(review.key()) {
+            last_identity.expect("matching key implies computed identity")
+        } else {
+            let computed = review.key().identity();
+            last_identity_key = Some(review.key());
+            last_identity = Some(computed);
+            computed
+        };
+        if review.policy().package() != key_identity {
             return Err(Error::CandidateReview {
                 package: Some(Box::new(review.key().clone())),
                 reason: "normalized policy owner differs",
             });
         }
         let context = review.checked_context();
-        if !roster.is_occurrence(review.key(), context.purpose()) {
+        while coverage_index < coverages.len() && coverages[coverage_index].package() < review.key()
+        {
+            coverage_index += 1;
+        }
+        let in_roster = coverages.get(coverage_index).is_some_and(|coverage| {
+            coverage.package() == review.key() && coverage.purposes().contains(&context.purpose())
+        });
+        if !in_roster {
             return Err(invalid(
                 review.key(),
                 "checked review purpose differs from its source occurrence",
@@ -111,7 +138,12 @@ pub(super) fn candidate<'a>(
     }
     let mut review_index = 0usize;
     let mut first_unexpected: Option<&PackageKey> = None;
-    for custody in &custodies {
+    let custody_count = raw_custodies.len();
+    for custody_index in 0..custody_count {
+        let custody = match sorted_custodies {
+            Some(sorted) => sorted[custody_index],
+            None => &raw_custodies[custody_index],
+        };
         while review_index < reviews.len() && reviews[review_index].key() < custody.key() {
             first_unexpected.get_or_insert_with(|| reviews[review_index].key());
             review_index += 1;

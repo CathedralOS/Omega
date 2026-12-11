@@ -164,6 +164,13 @@ public machine test_bfs_shortest_canonical_path_and_diamond_tiebreak()
     assert_true(p40.steps[0].alias_id == 1u64 && p40.steps[1].alias_id == 3u64);
     assert_true(p40.steps[0].requester_identity == td.root_identity);
     assert_true(p40.steps[0].target_identity == p40.steps[1].requester_identity);
+
+    // Precomputed-identity reconstruction produces identical steps with 0 per-step hashes.
+    let p40_precomputed: |bpr|::ReconstructedPath = |bpr|::reconstruct_shortest_path_precomputed(td, @pkgs, @diamond, 4u64, 40u64, 16u64);
+    assert_true(p40_precomputed.status == |bpr|::PATH_OK && p40_precomputed.step_count == 2u64 && p40_precomputed.identity_hashes == 0u64);
+    assert_true(p40_precomputed.steps[0].alias_id == p40.steps[0].alias_id && p40_precomputed.steps[1].alias_id == p40.steps[1].alias_id);
+    assert_true(p40_precomputed.steps[0].requester_identity == p40.steps[0].requester_identity && p40_precomputed.steps[0].target_identity == p40.steps[0].target_identity);
+    assert_true(p40_precomputed.steps[1].requester_identity == p40.steps[1].requester_identity && p40_precomputed.steps[1].target_identity == p40.steps[1].target_identity);
 }
 
 public machine test_path_limits_unreachable_and_step_reversal()
