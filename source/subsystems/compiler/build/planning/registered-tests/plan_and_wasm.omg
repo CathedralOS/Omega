@@ -1,0 +1,791 @@
+// Ported from:
+//   - source-rust/subsystems/compiler/build/planning/registered_tests/plan/plan.rs
+//   - source-rust/subsystems/compiler/build/planning/registered_tests/registered_tests.rs
+//   - source-rust/subsystems/compiler/build/planning/registered_tests/wasm.rs
+//
+// Engine scheduling policy, default stdin / cohort worker bounds, Wasm shared-memory
+// binary scanner (LEB128 + Import/Memory section inspection + component core-module scan),
+// and wasmtime trap stderr classification.
+
+public const ENGINE_POLICY_DISABLED: u8 = 0u8;
+public const ENGINE_POLICY_IF_AVAILABLE: u8 = 1u8;
+public const ENGINE_POLICY_REQUIRED: u8 = 2u8;
+
+public const EXECUTION_MODE_INTERPRET: u8 = 0u8;
+public const EXECUTION_MODE_AVAILABLE: u8 = 1u8;
+public const EXECUTION_MODE_COMPARE: u8 = 2u8;
+
+public const TARGET_PROFILE_LINUX_X64: u8 = 0u8;
+public const TARGET_PROFILE_LINUX_ARM64: u8 = 1u8;
+public const TARGET_PROFILE_MACOS_ARM64: u8 = 2u8;
+public const TARGET_PROFILE_MACOS_X64: u8 = 3u8;
+public const TARGET_PROFILE_WINDOWS_X64: u8 = 4u8;
+public const TARGET_PROFILE_WINDOWS_ARM64: u8 = 5u8;
+public const TARGET_PROFILE_WASM32_WASI: u8 = 6u8;
+public const TARGET_PROFILE_WASM64_WASI: u8 = 7u8;
+public const TARGET_PROFILE_WASM32_WASI_P2: u8 = 8u8;
+public const TARGET_PROFILE_WASM32_FREESTANDING: u8 = 9u8;
+public const TARGET_PROFILE_WASM64_FREESTANDING: u8 = 10u8;
+public const TARGET_PROFILE_UEFI_X64: u8 = 11u8;
+
+public const ENGINE_UNAVAILABLE_NONE: u8 = 0u8;
+public const ENGINE_UNAVAILABLE_NO_PRIVATE_FS: u8 = 1u8;
+public const ENGINE_UNAVAILABLE_REQUIRES_BUILD: u8 = 2u8;
+public const ENGINE_UNAVAILABLE_CROSS_TARGET: u8 = 3u8;
+
+public const WASMTIME_STDERR_NONE: u8 = 0u8;
+public const WASMTIME_STDERR_TRAP: u8 = 1u8;
+public const WASMTIME_STDERR_RUNNER_FAILED: u8 = 2u8;
+
+public data PlannedEnginesResult [copy] {
+    psi_scheduled: bool;
+    psi_unavailable_reason: u8;
+    has_native_destination: bool;
+    native_scheduled: bool;
+    native_unavailable_reason: u8;
+}
+
+public data LebDecodeResult [copy] {
+    valid: bool;
+    decoded_value: u64;
+    next_offset: u64;
+}
+
+public data LimitsSkipResult [copy] {
+    valid: bool;
+    flags: u8;
+    next_offset: u64;
+}
+
+public data WasmtimeTrapClassification [copy] {
+    status: u8;
+    truncate_offset: u64;
+}
+
+data ImportDescriptorStep [copy] {
+    valid: bool;
+    found_shared_memory: bool;
+    next_offset: u64;
+}
+
+machine target_is_linux(
+    target_profile: u8
+) -> bool
+    terminates?
+{
+    target_profile == TARGET_PROFILE_LINUX_X64 || target_profile == TARGET_PROFILE_LINUX_ARM64
+}
+
+machine target_is_darwin(
+    target_profile: u8
+) -> bool
+    terminates?
+{
+    target_profile == TARGET_PROFILE_MACOS_ARM64 || target_profile == TARGET_PROFILE_MACOS_X64
+}
+
+machine target_is_windows(
+    target_profile: u8
+) -> bool
+    terminates?
+{
+    target_profile == TARGET_PROFILE_WINDOWS_X64 || target_profile == TARGET_PROFILE_WINDOWS_ARM64
+}
+
+machine target_is_wasi(
+    target_profile: u8
+) -> bool
+    terminates?
+{
+    target_profile == TARGET_PROFILE_WASM32_WASI || target_profile == TARGET_PROFILE_WASM64_WASI || target_profile == TARGET_PROFILE_WASM32_WASI_P2
+}
+
+machine target_is_wasm(
+    target_profile: u8
+) -> bool
+    terminates?
+{
+    target_is_wasi(target_profile) || target_profile == TARGET_PROFILE_WASM32_FREESTANDING || target_profile == TARGET_PROFILE_WASM64_FREESTANDING
+}
+
+public machine target_provides_default_finite_stdin(
+    target_profile: u8
+) -> bool
+    terminates?
+{
+    target_is_linux(target_profile) || target_is_darwin(target_profile) || target_is_windows(target_profile) || target_is_wasi(target_profile)
+}
+
+public machine clamp_cohort_worker_count(
+    available_workers: u64,
+    bucket_length: u64
+) -> u64
+    terminates?
+{
+    let capped_by_sixteen: u64 = match available_workers > 16u64 {
+        true -> 16u64,
+        false -> available_workers
+    };
+    let capped_by_bucket: u64 = match capped_by_sixteen > bucket_length {
+        true -> bucket_length,
+        false -> capped_by_sixteen
+    };
+    match capped_by_bucket == 0u64 {
+        true -> 1u64,
+        false -> capped_by_bucket
+    }
+}
+
+public machine plan_test_engines(
+    target_profile: u8,
+    has_supported_host: bool,
+    host_profile: u8,
+    is_windows_host: bool,
+    private_filesystem: bool,
+    psi_policy: u8,
+    native_policy: u8,
+    execution_mode: u8
+) -> PlannedEnginesResult
+    terminates?
+{
+    let is_linux: bool = target_is_linux(target_profile);
+    let is_darwin: bool = target_is_darwin(target_profile);
+    let is_wasi: bool = target_is_wasi(target_profile);
+    let target_matches_host: bool = has_supported_host && host_profile == target_profile;
+    let windows_host_private_psi: bool = is_windows_host && target_is_windows(target_profile) && target_matches_host;
+    let psi_private_filesystem: bool = is_linux || is_darwin || windows_host_private_psi || is_wasi;
+    let psi_unavailable_reason: u8 = match private_filesystem && !psi_private_filesystem {
+        true -> ENGINE_UNAVAILABLE_NO_PRIVATE_FS,
+        false -> ENGINE_UNAVAILABLE_NONE
+    };
+    let native_missing_adapter: u8 = match private_filesystem && !(is_linux || is_wasi) {
+        true -> ENGINE_UNAVAILABLE_NO_PRIVATE_FS,
+        false -> ENGINE_UNAVAILABLE_NONE
+    };
+    let psi_scheduled: bool = psi_policy != ENGINE_POLICY_DISABLED && psi_unavailable_reason == ENGINE_UNAVAILABLE_NONE;
+    match execution_mode == EXECUTION_MODE_INTERPRET {
+        true ->
+            match native_policy == ENGINE_POLICY_REQUIRED {
+                true ->
+                    PlannedEnginesResult {
+                        psi_scheduled: psi_scheduled,
+                        psi_unavailable_reason: psi_unavailable_reason,
+                        has_native_destination: true,
+                        native_scheduled: false,
+                        native_unavailable_reason: ENGINE_UNAVAILABLE_REQUIRES_BUILD
+                    },
+                false ->
+                    PlannedEnginesResult {
+                        psi_scheduled: psi_scheduled,
+                        psi_unavailable_reason: psi_unavailable_reason,
+                        has_native_destination: false,
+                        native_scheduled: false,
+                        native_unavailable_reason: ENGINE_UNAVAILABLE_NONE
+                    }
+            },
+        false -> {
+            let native_unavailable_reason: u8 = match target_matches_host || target_is_wasm(target_profile) {
+                true -> native_missing_adapter,
+                false -> ENGINE_UNAVAILABLE_CROSS_TARGET
+            };
+            let native_scheduled: bool = native_policy != ENGINE_POLICY_DISABLED && native_unavailable_reason == ENGINE_UNAVAILABLE_NONE;
+            PlannedEnginesResult {
+                psi_scheduled: psi_scheduled,
+                psi_unavailable_reason: psi_unavailable_reason,
+                has_native_destination: true,
+                native_scheduled: native_scheduled,
+                native_unavailable_reason: native_unavailable_reason
+            }
+        }
+    }
+}
+
+machine scale_leb_payload_bits(
+    payload_bits: u64,
+    shift_bits: u64
+) -> u64
+    requires payload_bits <= 127u64
+    requires shift_bits <= 63u64
+    terminates?
+{
+    match shift_bits == 0u64 {
+        true -> payload_bits,
+        false ->
+            match shift_bits == 7u64 {
+                true -> payload_bits * 128u64,
+                false ->
+                    match shift_bits == 14u64 {
+                        true -> payload_bits * 16384u64,
+                        false ->
+                            match shift_bits == 21u64 {
+                                true -> payload_bits * 2097152u64,
+                                false ->
+                                    match shift_bits == 28u64 {
+                                        true -> payload_bits * 268435456u64,
+                                        false ->
+                                            match shift_bits == 35u64 {
+                                                true -> payload_bits * 34359738368u64,
+                                                false ->
+                                                    match shift_bits == 42u64 {
+                                                        true -> payload_bits * 4398046511104u64,
+                                                        false ->
+                                                            match shift_bits == 49u64 {
+                                                                true -> payload_bits * 562949953421312u64,
+                                                                false ->
+                                                                    match shift_bits == 56u64 {
+                                                                        true -> payload_bits * 72057594037927936u64,
+                                                                        false ->
+                                                                            match payload_bits == 1u64 {
+                                                                                true -> 9223372036854775808u64,
+                                                                                false -> 0u64
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine read_leb_u64_loop(
+    bytes: @[u8],
+    current_offset: u64,
+    end_offset: u64,
+    accumulated: u64,
+    shift_bits: u64
+) -> LebDecodeResult
+    requires current_offset <= end_offset
+    requires end_offset <= bytes.length
+    requires shift_bits <= 63u64
+    ensures result.next_offset <= end_offset
+    ensures result.next_offset >= current_offset
+    terminates?
+{
+    match current_offset < end_offset {
+        false -> LebDecodeResult {
+                valid: false,
+                decoded_value: 0u64,
+                next_offset: current_offset
+            },
+        true -> {
+            let encoded_byte: u8 = bytes[current_offset];
+            match shift_bits == 63u64 && (encoded_byte & 126u8) != 0u8 {
+                true -> LebDecodeResult {
+                        valid: false,
+                        decoded_value: 0u64,
+                        next_offset: current_offset
+                    },
+                false -> {
+                    let payload_bits: u64 = (encoded_byte & 127u8) as u64;
+                    let shifted_bits: u64 = scale_leb_payload_bits(payload_bits, shift_bits);
+                    let updated_value: u64 = accumulated | shifted_bits;
+                    let next_offset: u64 = current_offset + 1u64;
+                    match (encoded_byte & 128u8) == 0u8 {
+                        true -> LebDecodeResult {
+                                valid: true,
+                                decoded_value: updated_value,
+                                next_offset: next_offset
+                            },
+                        false ->
+                            match shift_bits >= 57u64 {
+                                true -> LebDecodeResult { valid: false, decoded_value: 0u64, next_offset: next_offset },
+                                false -> read_leb_u64_loop(bytes, next_offset, end_offset, updated_value, shift_bits + 7u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine read_leb_u64(
+    bytes: @[u8],
+    start_offset: u64,
+    end_offset: u64
+) -> LebDecodeResult
+    requires start_offset <= end_offset
+    requires end_offset <= bytes.length
+    ensures result.next_offset <= end_offset
+    ensures result.next_offset >= start_offset
+    terminates?
+{
+    read_leb_u64_loop(bytes, start_offset, end_offset, 0u64, 0u64)
+}
+
+machine read_leb_u32(
+    bytes: @[u8],
+    start_offset: u64,
+    end_offset: u64
+) -> LebDecodeResult
+    requires start_offset <= end_offset
+    requires end_offset <= bytes.length
+    ensures result.next_offset <= end_offset
+    ensures result.next_offset >= start_offset
+    terminates?
+{
+    let decoded: LebDecodeResult = read_leb_u64(bytes, start_offset, end_offset);
+    match decoded.valid && decoded.decoded_value <= 4294967295u64 {
+        true -> decoded,
+        false -> LebDecodeResult {
+                valid: false,
+                decoded_value: 0u64,
+                next_offset: decoded.next_offset
+            }
+    }
+}
+
+machine skip_wasm_limits(
+    bytes: @[u8],
+    start_offset: u64,
+    end_offset: u64
+) -> LimitsSkipResult
+    requires start_offset <= end_offset
+    requires end_offset <= bytes.length
+    ensures result.next_offset <= end_offset
+    ensures result.next_offset >= start_offset
+    terminates?
+{
+    match start_offset < end_offset {
+        false -> LimitsSkipResult { valid: false, flags: 0u8, next_offset: start_offset },
+        true -> {
+            let flags: u8 = bytes[start_offset];
+            let min_result: LebDecodeResult = read_leb_u64(bytes, start_offset + 1u64, end_offset);
+            match !min_result.valid {
+                true -> LimitsSkipResult { valid: false, flags: 0u8, next_offset: start_offset },
+                false ->
+                    match (flags & 1u8) != 0u8 {
+                        true -> {
+                            let max_result: LebDecodeResult = read_leb_u64(bytes, min_result.next_offset, end_offset);
+                            match max_result.valid {
+                                true -> LimitsSkipResult {
+                                        valid: true,
+                                        flags: flags,
+                                        next_offset: max_result.next_offset
+                                    },
+                                false -> LimitsSkipResult { valid: false, flags: 0u8, next_offset: start_offset }
+                            }
+                        },
+                        false -> LimitsSkipResult {
+                                valid: true,
+                                flags: flags,
+                                next_offset: min_result.next_offset
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine scan_memory_section_loop(
+    bytes: @[u8],
+    current_offset: u64,
+    end_offset: u64,
+    remaining_memories: u64
+) -> bool
+    requires current_offset <= end_offset
+    requires end_offset <= bytes.length
+    terminates?
+{
+    match remaining_memories == 0u64 {
+        true -> false,
+        false -> {
+            let limits: LimitsSkipResult = skip_wasm_limits(bytes, current_offset, end_offset);
+            match !limits.valid {
+                true -> false,
+                false ->
+                    match (limits.flags & 2u8) != 0u8 {
+                        true -> true,
+                        false -> scan_memory_section_loop(bytes, limits.next_offset, end_offset, remaining_memories - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine advance_wasm_offset(
+    base_offset: u64,
+    delta: u64,
+    end_offset: u64
+) -> u64
+    requires base_offset <= end_offset
+    requires delta <= end_offset - base_offset
+    ensures result <= end_offset
+    ensures result >= base_offset
+    terminates?
+{
+    base_offset + delta
+}
+
+machine scan_import_descriptor(
+    bytes: @[u8],
+    kind_offset: u64,
+    end_offset: u64
+) -> ImportDescriptorStep
+    requires kind_offset < end_offset
+    requires end_offset <= bytes.length
+    ensures result.next_offset <= end_offset
+    ensures result.next_offset >= kind_offset
+    terminates?
+{
+    let import_kind: u8 = bytes[kind_offset];
+    let descriptor_offset: u64 = kind_offset + 1u64;
+    match import_kind == 0u8 {
+        true -> {
+            let type_index: LebDecodeResult = read_leb_u32(bytes, descriptor_offset, end_offset);
+            ImportDescriptorStep {
+                valid: type_index.valid,
+                found_shared_memory: false,
+                next_offset: type_index.next_offset
+            }
+        },
+        false ->
+            match import_kind == 1u8 {
+                true ->
+                    match descriptor_offset < end_offset {
+                        false -> ImportDescriptorStep {
+                                valid: false,
+                                found_shared_memory: false,
+                                next_offset: descriptor_offset
+                            },
+                        true -> {
+                            let table_limits: LimitsSkipResult = skip_wasm_limits(bytes, descriptor_offset + 1u64, end_offset);
+                            ImportDescriptorStep {
+                                valid: table_limits.valid,
+                                found_shared_memory: false,
+                                next_offset: table_limits.next_offset
+                            }
+                        }
+                    },
+                false ->
+                    match import_kind == 2u8 {
+                        true -> {
+                            let memory_limits: LimitsSkipResult = skip_wasm_limits(bytes, descriptor_offset, end_offset);
+                            ImportDescriptorStep {
+                                valid: memory_limits.valid,
+                                found_shared_memory: memory_limits.valid && (memory_limits.flags & 2u8) != 0u8,
+                                next_offset: memory_limits.next_offset
+                            }
+                        },
+                        false ->
+                            match import_kind == 3u8 {
+                                true ->
+                                    match 2u64 <= end_offset - descriptor_offset {
+                                        true ->
+                                            ImportDescriptorStep {
+                                                valid: true,
+                                                found_shared_memory: false,
+                                                next_offset: advance_wasm_offset(descriptor_offset, 2u64, end_offset)
+                                            },
+                                        false -> ImportDescriptorStep {
+                                                valid: false,
+                                                found_shared_memory: false,
+                                                next_offset: descriptor_offset
+                                            }
+                                    },
+                                false -> ImportDescriptorStep {
+                                        valid: false,
+                                        found_shared_memory: false,
+                                        next_offset: descriptor_offset
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine scan_import_section_loop(
+    bytes: @[u8],
+    current_offset: u64,
+    end_offset: u64,
+    remaining_imports: u64
+) -> bool
+    requires current_offset <= end_offset
+    requires end_offset <= bytes.length
+    terminates?
+{
+    match remaining_imports == 0u64 {
+        true -> false,
+        false -> {
+            let module_length: LebDecodeResult = read_leb_u32(bytes, current_offset, end_offset);
+            match module_length.valid && module_length.decoded_value <= end_offset - module_length.next_offset {
+                false -> false,
+                true -> {
+                    let after_module_name: u64 = advance_wasm_offset(module_length.next_offset, module_length.decoded_value, end_offset);
+                    let field_length: LebDecodeResult = read_leb_u32(bytes, after_module_name, end_offset);
+                    match field_length.valid && field_length.decoded_value <= end_offset - field_length.next_offset {
+                        false -> false,
+                        true -> {
+                            let after_field_name: u64 = advance_wasm_offset(field_length.next_offset, field_length.decoded_value, end_offset);
+                            match after_field_name < end_offset {
+                                false -> false,
+                                true -> {
+                                    let step: ImportDescriptorStep = scan_import_descriptor(bytes, after_field_name, end_offset);
+                                    match !step.valid {
+                                        true -> false,
+                                        false ->
+                                            match step.found_shared_memory {
+                                                true -> true,
+                                                false -> scan_import_section_loop(bytes, step.next_offset, end_offset, remaining_imports - 1u64)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_core_module_sections_loop(
+    bytes: @[u8],
+    current_offset: u64,
+    end_offset: u64
+) -> bool
+    requires current_offset <= end_offset
+    requires end_offset <= bytes.length
+    terminates?
+{
+    match current_offset < end_offset {
+        false -> false,
+        true -> {
+            let section_id: u8 = bytes[current_offset];
+            match section_id > 5u8 {
+                true -> false,
+                false -> {
+                    let section_length: LebDecodeResult = read_leb_u32(bytes, current_offset + 1u64, end_offset);
+                    match section_length.valid {
+                        false -> false,
+                        true ->
+                            match section_length.decoded_value <= end_offset - section_length.next_offset {
+                                false -> false,
+                                true -> {
+                                    let payload_start: u64 = section_length.next_offset;
+                                    let payload_end: u64 = payload_start + section_length.decoded_value;
+                                    match section_id == 2u8 {
+                                        true -> {
+                                            let import_count: LebDecodeResult = read_leb_u32(bytes, payload_start, payload_end);
+                                            match import_count.valid && scan_import_section_loop(
+                                                    bytes,
+                                                    import_count.next_offset,
+                                                    payload_end,
+                                                    import_count.decoded_value
+                                                ) {
+                                                true -> true,
+                                                false -> scan_core_module_sections_loop(bytes, payload_end, end_offset)
+                                            }
+                                        },
+                                        false ->
+                                            match section_id == 5u8 {
+                                                true -> {
+                                                    let memory_count: LebDecodeResult = read_leb_u32(bytes, payload_start, payload_end);
+                                                    match memory_count.valid && scan_memory_section_loop(
+                                                            bytes,
+                                                            memory_count.next_offset,
+                                                            payload_end,
+                                                            memory_count.decoded_value
+                                                        ) {
+                                                        true -> true,
+                                                        false -> scan_core_module_sections_loop(bytes, payload_end, end_offset)
+                                                    }
+                                                },
+                                                false -> scan_core_module_sections_loop(bytes, payload_end, end_offset)
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_core_wasm_header(
+    bytes: @[u8],
+    start_offset: u64,
+    end_offset: u64
+) -> bool
+    requires start_offset <= end_offset
+    requires end_offset <= bytes.length
+    terminates?
+{
+    let core_header: [u8; 8] = [0u8, 97u8, 115u8, 109u8, 1u8, 0u8, 0u8, 0u8];
+    slice_matches_at_loop(bytes, start_offset, end_offset, @core_header[..], 0u64)
+}
+
+machine has_component_wasm_header(
+    bytes: @[u8],
+    start_offset: u64,
+    end_offset: u64
+) -> bool
+    requires start_offset <= end_offset
+    requires end_offset <= bytes.length
+    terminates?
+{
+    let component_header: [u8; 8] = [0u8, 97u8, 115u8, 109u8, 13u8, 0u8, 1u8, 0u8];
+    slice_matches_at_loop(bytes, start_offset, end_offset, @component_header[..], 0u64)
+}
+
+machine scan_component_core_modules_loop(
+    bytes: @[u8],
+    current_offset: u64,
+    end_offset: u64
+) -> bool
+    requires current_offset <= end_offset
+    requires end_offset <= bytes.length
+    terminates?
+{
+    match current_offset < end_offset {
+        false -> false,
+        true -> {
+            let section_id: u8 = bytes[current_offset];
+            let section_length: LebDecodeResult = read_leb_u32(bytes, current_offset + 1u64, end_offset);
+            match section_length.valid && section_length.decoded_value <= end_offset - section_length.next_offset {
+                false -> false,
+                true -> {
+                    let payload_start: u64 = section_length.next_offset;
+                    let payload_end: u64 = advance_wasm_offset(payload_start, section_length.decoded_value, end_offset);
+                    match section_id == 1u8 && 8u64 <= payload_end - payload_start {
+                        true -> {
+                            let body_start: u64 = advance_wasm_offset(payload_start, 8u64, payload_end);
+                            match has_core_wasm_header(bytes, payload_start, payload_end) && scan_core_module_sections_loop(bytes, body_start, payload_end) {
+                                true -> true,
+                                false -> scan_component_core_modules_loop(bytes, payload_end, end_offset)
+                            }
+                        },
+                        false -> scan_component_core_modules_loop(bytes, payload_end, end_offset)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine wasm_uses_shared_memory(
+    bytes: @[u8],
+    byte_count: u64
+) -> bool
+    requires byte_count <= bytes.length
+    terminates?
+{
+    match byte_count < 8u64 {
+        true -> false,
+        false ->
+            match has_core_wasm_header(bytes, 0u64, byte_count) {
+                true -> scan_core_module_sections_loop(bytes, 8u64, byte_count),
+                false ->
+                    match has_component_wasm_header(bytes, 0u64, byte_count) {
+                        true -> scan_component_core_modules_loop(bytes, 8u64, byte_count),
+                        false -> false
+                    }
+            }
+    }
+}
+
+machine slice_matches_at_loop(
+    haystack: @[u8],
+    haystack_index: u64,
+    haystack_length: u64,
+    needle: @[u8],
+    needle_index: u64
+) -> bool
+    requires haystack_length <= haystack.length
+    requires haystack_index <= haystack_length
+    requires needle_index <= needle.length
+    terminates?
+{
+    match needle_index < needle.length {
+        false -> true,
+        true ->
+            match haystack_index < haystack_length {
+                false -> false,
+                true ->
+                    match haystack[haystack_index] == needle[needle_index] {
+                        true -> slice_matches_at_loop(haystack, haystack_index + 1u64, haystack_length, needle, needle_index + 1u64),
+                        false -> false
+                    }
+            }
+    }
+}
+
+machine rfind_subslice_loop(
+    haystack: @[u8],
+    haystack_length: u64,
+    needle: @[u8],
+    candidate_offset: u64
+) -> u64
+    requires haystack_length <= haystack.length
+    requires candidate_offset <= haystack_length
+    ensures result <= haystack_length
+    terminates?
+{
+    match slice_matches_at_loop(haystack, candidate_offset, haystack_length, needle, 0u64) {
+        true -> candidate_offset,
+        false ->
+            match candidate_offset == 0u64 {
+                true -> haystack_length,
+                false -> rfind_subslice_loop(haystack, haystack_length, needle, candidate_offset - 1u64)
+            }
+    }
+}
+
+machine contains_subslice_from_loop(
+    haystack: @[u8],
+    haystack_length: u64,
+    needle: @[u8],
+    candidate_offset: u64,
+    max_offset: u64
+) -> bool
+    requires haystack_length <= haystack.length
+    requires max_offset <= haystack_length
+    requires candidate_offset <= max_offset
+    terminates?
+{
+    match slice_matches_at_loop(haystack, candidate_offset, haystack_length, needle, 0u64) {
+        true -> true,
+        false ->
+            match candidate_offset < max_offset {
+                true -> contains_subslice_from_loop(haystack, haystack_length, needle, candidate_offset + 1u64, max_offset),
+                false -> false
+            }
+    }
+}
+
+public machine classify_wasmtime_trap_stderr(
+    stderr_bytes: @[u8],
+    stderr_length: u64,
+    exited_ok: bool
+) -> WasmtimeTrapClassification
+    requires stderr_length <= stderr_bytes.length
+    terminates?
+{
+    let error_prefix: [u8; 21] = "Error: failed to run ";
+    let caused_by_marker: [u8; 11] = "\nCaused by:";
+    let trap_marker: [u8; 10] = "wasm trap:";
+    match exited_ok || stderr_length < 21u64 {
+        true -> WasmtimeTrapClassification { status: WASMTIME_STDERR_NONE, truncate_offset: stderr_length },
+        false -> {
+            let start_offset: u64 = rfind_subslice_loop(stderr_bytes, stderr_length, @error_prefix[..], stderr_length - 21u64);
+            match start_offset == stderr_length {
+                true -> WasmtimeTrapClassification { status: WASMTIME_STDERR_NONE, truncate_offset: stderr_length },
+                false ->
+                    match !contains_subslice_from_loop(stderr_bytes, stderr_length, @caused_by_marker[..], start_offset, stderr_length) {
+                        true -> WasmtimeTrapClassification { status: WASMTIME_STDERR_NONE, truncate_offset: stderr_length },
+                        false ->
+                            match contains_subslice_from_loop(stderr_bytes, stderr_length, @trap_marker[..], start_offset, stderr_length) {
+                                true -> WasmtimeTrapClassification { status: WASMTIME_STDERR_TRAP, truncate_offset: start_offset },
+                                false -> WasmtimeTrapClassification {
+                                        status: WASMTIME_STDERR_RUNNER_FAILED,
+                                        truncate_offset: stderr_length
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}

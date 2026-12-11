@@ -1,4 +1,5 @@
 use file_observations.omg as fo;
+use plan_and_wasm.omg as pw;
 
 public trait FileObservationsTests {
     machine run()
@@ -158,4 +159,183 @@ public machine test_sorted_file_observations_and_comparison()
     ];
     let cmp_len: |fo|::CompareFilesResult = |fo|::compare_observed_files(@pool[..], @psi_files[..], @pool[..], @short_native[..]);
     require_true(cmp_len.verdict == |fo|::CMP_NAMES_DIFFER);
+}
+
+public machine test_engine_planning_wasm_shared_memory_and_trap_stderr()
+    satisfies FileObservationsTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|pw|::target_provides_default_finite_stdin(|pw|::TARGET_PROFILE_MACOS_ARM64));
+    require_true(|pw|::target_provides_default_finite_stdin(|pw|::TARGET_PROFILE_WASM32_WASI_P2));
+    require_true(!|pw|::target_provides_default_finite_stdin(|pw|::TARGET_PROFILE_UEFI_X64));
+    require_true(!|pw|::target_provides_default_finite_stdin(|pw|::TARGET_PROFILE_WASM32_FREESTANDING));
+
+    require_true(|pw|::clamp_cohort_worker_count(32u64, 100u64) == 16u64);
+    require_true(|pw|::clamp_cohort_worker_count(8u64, 3u64) == 3u64);
+    require_true(|pw|::clamp_cohort_worker_count(0u64, 0u64) == 1u64);
+
+    let linux_private_fs: |pw|::PlannedEnginesResult = |pw|::plan_test_engines(
+        |pw|::TARGET_PROFILE_LINUX_X64,
+        true,
+        |pw|::TARGET_PROFILE_LINUX_X64,
+        false,
+        true,
+        |pw|::ENGINE_POLICY_REQUIRED,
+        |pw|::ENGINE_POLICY_REQUIRED,
+        |pw|::EXECUTION_MODE_COMPARE
+    );
+    require_true(linux_private_fs.psi_scheduled && linux_private_fs.native_scheduled);
+
+    let mac_private_fs: |pw|::PlannedEnginesResult = |pw|::plan_test_engines(
+        |pw|::TARGET_PROFILE_MACOS_ARM64,
+        true,
+        |pw|::TARGET_PROFILE_MACOS_ARM64,
+        false,
+        true,
+        |pw|::ENGINE_POLICY_REQUIRED,
+        |pw|::ENGINE_POLICY_IF_AVAILABLE,
+        |pw|::EXECUTION_MODE_AVAILABLE
+    );
+    require_true(mac_private_fs.psi_scheduled && !mac_private_fs.native_scheduled && mac_private_fs.native_unavailable_reason == |pw|::ENGINE_UNAVAILABLE_NO_PRIVATE_FS);
+
+    let interpret_required_native: |pw|::PlannedEnginesResult = |pw|::plan_test_engines(
+        |pw|::TARGET_PROFILE_MACOS_ARM64,
+        true,
+        |pw|::TARGET_PROFILE_MACOS_ARM64,
+        false,
+        false,
+        |pw|::ENGINE_POLICY_REQUIRED,
+        |pw|::ENGINE_POLICY_REQUIRED,
+        |pw|::EXECUTION_MODE_INTERPRET
+    );
+    require_true(interpret_required_native.psi_scheduled && interpret_required_native.has_native_destination && !interpret_required_native.native_scheduled
+        && interpret_required_native.native_unavailable_reason == |pw|::ENGINE_UNAVAILABLE_REQUIRES_BUILD);
+
+    let unshared_wasm: [u8; 13] = [
+        0u8,
+        97u8,
+        115u8,
+        109u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        5u8,
+        3u8,
+        1u8,
+        0u8,
+        1u8
+    ];
+    require_true(!|pw|::wasm_uses_shared_memory(@unshared_wasm[..], 13u64));
+
+    let shared_wasm: [u8; 14] = [
+        0u8,
+        97u8,
+        115u8,
+        109u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        5u8,
+        4u8,
+        1u8,
+        3u8,
+        1u8,
+        16u8
+    ];
+    require_true(|pw|::wasm_uses_shared_memory(@shared_wasm[..], 14u64));
+
+    let shared_import_component: [u8; 29] = [
+        0u8,
+        97u8,
+        115u8,
+        109u8,
+        13u8,
+        0u8,
+        1u8,
+        0u8,
+        1u8,
+        19u8,
+        0u8,
+        97u8,
+        115u8,
+        109u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        2u8,
+        9u8,
+        1u8,
+        1u8,
+        101u8,
+        1u8,
+        109u8,
+        2u8,
+        3u8,
+        1u8,
+        4u8
+    ];
+    let shared_import_core: [u8; 19] = [
+        0u8,
+        97u8,
+        115u8,
+        109u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        2u8,
+        9u8,
+        1u8,
+        1u8,
+        101u8,
+        1u8,
+        109u8,
+        2u8,
+        3u8,
+        1u8,
+        4u8
+    ];
+    require_true(|pw|::wasm_uses_shared_memory(@shared_import_component[..], 29u64));
+    require_true(|pw|::wasm_uses_shared_memory(@shared_import_core[..], 19u64));
+
+    let max_leb: [u8; 10] = [
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        255u8,
+        1u8
+    ];
+    let overflow_leb: [u8; 10] = [
+        128u8,
+        128u8,
+        128u8,
+        128u8,
+        128u8,
+        128u8,
+        128u8,
+        128u8,
+        128u8,
+        2u8
+    ];
+    require_true(|pw|::read_leb_u64(@max_leb[..], 0u64, 10u64).valid);
+    require_true(!|pw|::read_leb_u64(@overflow_leb[..], 0u64, 10u64).valid);
+
+    let trap_stderr: [u8; 66] = "guest\nError: failed to run a.wasm\nCaused by:\n  0: wasm trap: trap\n";
+    let trap_result: |pw|::WasmtimeTrapClassification = |pw|::classify_wasmtime_trap_stderr(@trap_stderr[..], 66u64, false);
+    require_true(trap_result.status == |pw|::WASMTIME_STDERR_TRAP && trap_result.truncate_offset == 6u64);
+    let ok_exit_result: |pw|::WasmtimeTrapClassification = |pw|::classify_wasmtime_trap_stderr(@trap_stderr[..], 66u64, true);
+    require_true(ok_exit_result.status == |pw|::WASMTIME_STDERR_NONE);
+
+    let runner_err: [u8; 56] = "Error: failed to run a.wasm\nCaused by:\n  unknown import\n";
+    let runner_result: |pw|::WasmtimeTrapClassification = |pw|::classify_wasmtime_trap_stderr(@runner_err[..], 56u64, false);
+    require_true(runner_result.status == |pw|::WASMTIME_STDERR_RUNNER_FAILED);
 }

@@ -120,12 +120,13 @@ impl ProductStage<'_> {
                 singles.extend(roots.into_iter().enumerate());
             } else {
                 for (roster_index, root) in roots.into_iter().enumerate() {
-                    let key = plan::PlannedTest::cohort_key(&root, profile, execution);
-                    if let Some((_, items)) =
-                        cohorts.iter_mut().find(|(existing, _)| existing == &key)
+                    if let Some((_, items)) = cohorts
+                        .iter_mut()
+                        .find(|(existing, _)| existing.matches_root(&root, profile, execution))
                     {
                         items.push((roster_index, root));
                     } else {
+                        let key = plan::PlannedTest::cohort_key(&root, profile, execution);
                         cohorts.push((key, vec![(roster_index, root)]));
                     }
                 }
@@ -202,12 +203,17 @@ impl RegisteredTestPlan {
         let mut diagnostics_by_roster_index: Vec<Vec<Diagnostic>> =
             (0..total).map(|_| Vec::new()).collect();
         let mut grouped: Vec<(Option<usize>, Vec<plan::PlannedTest>)> = Vec::new();
+        let mut cohort_bucket_indices: Vec<Option<usize>> = Vec::new();
         for test in self.tests {
             if let Some(cohort_id) = test.cohort_id {
-                if let Some((_, bucket)) = grouped.iter_mut().find(|(id, _)| *id == Some(cohort_id))
-                {
-                    bucket.push(test);
+                if cohort_id >= cohort_bucket_indices.len() {
+                    cohort_bucket_indices.resize(cohort_id + 1, None);
+                }
+                if let Some(bucket_index) = cohort_bucket_indices[cohort_id] {
+                    grouped[bucket_index].1.push(test);
                 } else {
+                    let bucket_index = grouped.len();
+                    cohort_bucket_indices[cohort_id] = Some(bucket_index);
                     grouped.push((Some(cohort_id), vec![test]));
                 }
             } else {
