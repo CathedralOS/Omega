@@ -4370,13 +4370,51 @@ public machine val_issued_by_authorized_call(
             ins.op == |fir|::OP_ADMIT_DOMAIN -> walk_src(prog, ir, cs, ins.arg0, mask, depth + 1),
             (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE) && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES -> {
                 let sl: u64 = |cint|::place_slot(ir, ins.arg0);
-                let pv: u64 = match sl > 0 && sl < |fir|::MAX_PLACES {
+                let pv0: u64 = match sl > 0 && sl < |fir|::MAX_PLACES {
                     true -> cs.place_val[sl],
                     _ -> 0
+                };
+                let pv: u64 = match pv0 > 0 {
+                    true -> pv0,
+                    _ ->
+                        match di > 1 {
+                            true -> last_whole_store_val(ir, ins.arg0, di - 1),
+                            _ -> 0
+                        }
                 };
                 walk_src(prog, ir, cs, pv, mask, depth + 1)
             },
             _ -> false
+        }
+    }
+    machine last_whole_store_val(
+        ir: @|fir|::FlatIR,
+        pid: u64,
+        k: u64
+    ) -> u64
+        terminates?
+    {
+        transition k > 0 && k < |fir|::MAX_INSTS {
+            true -> step_lws(ir, pid, k),
+            _ -> 0
+        }
+    }
+    machine step_lws(
+        ir: @|fir|::FlatIR,
+        pid: u64,
+        k: u64
+    ) -> u64
+        requires k > 0, k < |fir|::MAX_INSTS
+        terminates?
+    {
+        let ins: |fir|::Inst = ir.insts[k];
+        let op: u8 = ins.op;
+        let is_cfg: bool = op == |fir|::OP_JUMP || op == |fir|::OP_BRANCH;
+        let mutates_pid: bool = (op == |fir|::OP_FIELD_WRITE || op == |fir|::OP_INDEX_WRITE) && ins.dst == pid;
+        transition {
+            op == |fir|::OP_STORE && ins.dst == pid -> ins.arg0,
+            is_cfg || mutates_pid -> 0,
+            _ -> last_whole_store_val(ir, pid, k - 1)
         }
     }
     machine chk_call_issuer(
@@ -4434,7 +4472,9 @@ public machine val_issued_by_authorized_call(
     {
         let bmask: u64 = |arena|::bit_u64(bit as u8);
         let need: bool = (mask & bmask) != 0 && prog.access_policies.has_policy[bit] != 0 && prog.access_policies.issuance_kind[bit] == |arena|::ISSUANCE_ONLY;
-        transition !need || (have_mask & bmask) != 0 {
+        let pbit: u8 = prog.domains[bit].parent_bit;
+        let parent_cov: bool = pbit >= 4 && pbit < 64 && (have_mask & |arena|::bit_u64(pbit)) != 0;
+        transition !need || (have_mask & bmask) != 0 || parent_cov {
             true -> restricted_bits_covered(prog, mask, have_mask, bit + 1),
             _ -> false
         }
