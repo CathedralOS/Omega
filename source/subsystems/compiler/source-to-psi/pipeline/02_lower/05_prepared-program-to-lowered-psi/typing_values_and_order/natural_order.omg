@@ -1,0 +1,632 @@
+// Stage 05 natural-order recognition, fuel-lemma suffix matching, ranking
+// validation, and closed inhabitant construction (`read/typing/signature/laws/natural_order.rs`).
+
+public const ORDER_OK: u64 = 0u64;
+public const ORDER_FOREIGN_IDENTITY: u64 = 1u64;
+public const ORDER_VIOLATION: u64 = 2u64;
+
+public const ENTRY_BOOLEAN: u64 = 0u64;
+public const ENTRY_DATA: u64 = 1u64;
+public const ENTRY_RECORD: u64 = 2u64;
+public const ENTRY_FUNCTION: u64 = 3u64;
+public const ENTRY_TYPE_PARAMETER: u64 = 4u64;
+
+public const TERM_TWO_ZERO: u64 = 0u64;
+public const TERM_CONSTANT: u64 = 1u64;
+public const TERM_VARIABLE: u64 = 2u64;
+public const TERM_PAIR: u64 = 3u64;
+
+public data DataShapeRow [copy] {
+    case_count: u64;
+    a0: u64;
+    a1: u64;
+    a2: u64;
+    a3: u64;
+    has_payload: bool;
+    is_mutual: bool;
+}
+
+public data SignatureEntryRow [copy] {
+    kind: u64;
+    shape_idx: u64;
+    field_start: u64;
+    field_len: u64;
+    strict_conditions: u64;
+    has_body: bool;
+    body_fingerprint: u64;
+}
+
+public data TermNode [copy] {
+    kind: u64;
+    a: u64;
+    b: u64;
+}
+
+public data NatTermsResult [copy] {
+    status: u64;
+    zero_ctor: u64;
+    succ_ctor: u64;
+    nat_entry: u64;
+    order_entry: u64;
+}
+
+public data OrderLookupResult [copy] {
+    status: u64;
+    entry: u64;
+}
+
+public data InhabitantResult [copy] {
+    status: u64;
+    term_id: u64;
+    next_term_count: u64;
+}
+
+public data RankingCheckResult [copy] {
+    status: u64;
+    measure_slot: u64;
+}
+
+public machine shape_arity_at(
+    shape: DataShapeRow,
+    idx: u64
+) -> u64 {
+    match idx == 0u64 {
+        true -> shape.a0,
+        false ->
+            match idx == 1u64 {
+                true -> shape.a1,
+                false ->
+                    match idx == 2u64 {
+                        true -> shape.a2,
+                        false -> shape.a3
+                    }
+            }
+    }
+}
+
+public machine find_case_by_arity_loop(
+    shape: DataShapeRow,
+    case_count: u64,
+    target_arity: u64,
+    idx: u64
+) -> u64
+    requires case_count <= 4u64
+    requires idx <= case_count
+    terminates by case_count - idx
+    ensures result <= 4u64
+{
+    match idx >= case_count {
+        true -> 4u64,
+        false ->
+            match shape_arity_at(shape, idx) == target_arity {
+                true -> idx,
+                false -> find_case_by_arity_loop(shape, case_count, target_arity, idx + 1u64)
+            }
+    }
+}
+
+public machine natural_terms(
+    entries: @[SignatureEntryRow],
+    shapes: @[DataShapeRow],
+    data_entry: u64,
+    order_entry: u64
+) -> NatTermsResult {
+    let err: NatTermsResult = NatTermsResult {
+        status: ORDER_FOREIGN_IDENTITY,
+        zero_ctor: 0u64,
+        succ_ctor: 0u64,
+        nat_entry: 0u64,
+        order_entry: 0u64
+    };
+    match data_entry >= entries.length {
+        true -> err,
+        false -> {
+            let row: SignatureEntryRow = entries[data_entry];
+            match row.kind != ENTRY_DATA || row.shape_idx >= shapes.length {
+                true -> err,
+                false -> {
+                    let shape: DataShapeRow = shapes[row.shape_idx];
+                    match shape.case_count > 4u64 {
+                        true -> err,
+                        false -> {
+                            let zero_case: u64 = find_case_by_arity_loop(shape, shape.case_count, 0u64, 0u64);
+                            let succ_case: u64 = find_case_by_arity_loop(shape, shape.case_count, 1u64, 0u64);
+                            match zero_case >= shape.case_count || succ_case >= shape.case_count || data_entry > 18446744073709551600u64 {
+                                true -> err,
+                                false -> {
+                                    let base: u64 = data_entry + 1u64;
+                                    NatTermsResult {
+                                        status: ORDER_OK,
+                                        zero_ctor: base + zero_case,
+                                        succ_ctor: base + succ_case,
+                                        nat_entry: data_entry,
+                                        order_entry: order_entry
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Zero-allocation qualified-name suffix check equivalent to
+// `name == target || name.ends_with(&format!("::{target}"))`.
+public machine bytes_equal_at_loop(
+    haystack: @[u8],
+    needle: @[u8],
+    offset: u64,
+    pos: u64
+) -> bool
+    requires offset <= haystack.length
+    requires needle.length <= haystack.length - offset
+    requires pos <= needle.length
+    terminates by needle.length - pos
+{
+    match pos >= needle.length {
+        true -> true,
+        false ->
+            match haystack[offset + pos] == needle[pos] {
+                true -> bytes_equal_at_loop(haystack, needle, offset, pos + 1u64),
+                false -> false
+            }
+    }
+}
+
+public machine match_qualified_suffix(
+    name: @[u8],
+    target: @[u8]
+) -> bool {
+    match name.length < target.length {
+        true -> false,
+        false -> {
+            let offset: u64 = name.length - target.length;
+            match offset == 0u64 {
+                true -> bytes_equal_at_loop(name, target, 0u64, 0u64),
+                false ->
+                    match offset < 2u64 {
+                        true -> false,
+                        false -> {
+                            let c1: u8 = name[offset - 2u64];
+                            let c2: u8 = name[offset - 1u64];
+                            match c1 == 58u8 && c2 == 58u8 {
+                                true -> bytes_equal_at_loop(name, target, offset, 0u64),
+                                false -> false
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Deterministic canonical fingerprints for `pred(a)` and `saturating_sub(a, b)`
+// over `(data_entry, zero_case, succ_case)` and `pred_entry`.
+public machine canonical_pred_fingerprint(
+    data_entry: u64,
+    zero_case: u64,
+    succ_case: u64
+) -> u64 {
+    match data_entry > 1000000u64 || zero_case > 4u64 || succ_case > 4u64 {
+        true -> 0u64,
+        false -> 1000000000u64 + data_entry * 100u64 + zero_case * 10u64 + succ_case
+    }
+}
+
+public machine canonical_monus_fingerprint(
+    data_entry: u64,
+    zero_case: u64,
+    succ_case: u64,
+    pred_entry: u64
+) -> u64 {
+    match data_entry > 1000000u64 || pred_entry > 1000000u64 || zero_case > 4u64 || succ_case > 4u64 {
+        true -> 0u64,
+        false -> 2000000000u64 + data_entry * 10000000u64 + pred_entry * 100u64 + zero_case * 10u64 + succ_case
+    }
+}
+
+public machine find_function_by_fingerprint_loop(
+    entries: @[SignatureEntryRow],
+    expected_fp: u64,
+    idx: u64
+) -> u64
+    requires idx <= entries.length
+    terminates by entries.length - idx
+    ensures result <= entries.length
+{
+    match idx >= entries.length {
+        true -> entries.length,
+        false -> {
+            let row: SignatureEntryRow = entries[idx];
+            match row.kind == ENTRY_FUNCTION && row.has_body && row.body_fingerprint == expected_fp {
+                true -> idx,
+                false -> find_function_by_fingerprint_loop(entries, expected_fp, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine natural_order_search_loop(
+    entries: @[SignatureEntryRow],
+    data_entry: u64,
+    zero_case: u64,
+    succ_case: u64,
+    pred_fp: u64,
+    idx: u64
+) -> OrderLookupResult
+    requires idx <= entries.length
+    terminates by entries.length - idx
+{
+    match idx >= entries.length {
+        true -> OrderLookupResult { status: ORDER_VIOLATION, entry: 0u64 },
+        false -> {
+            let row: SignatureEntryRow = entries[idx];
+            match row.kind == ENTRY_FUNCTION && row.has_body && row.body_fingerprint == pred_fp {
+                true -> {
+                    let monus_fp: u64 = canonical_monus_fingerprint(data_entry, zero_case, succ_case, idx);
+                    let found: u64 = find_function_by_fingerprint_loop(entries, monus_fp, 0u64);
+                    match found < entries.length {
+                        true -> OrderLookupResult { status: ORDER_OK, entry: found },
+                        false -> natural_order_search_loop(entries, data_entry, zero_case, succ_case, pred_fp, idx + 1u64)
+                    }
+                },
+                false -> natural_order_search_loop(entries, data_entry, zero_case, succ_case, pred_fp, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Direct in-place scan over `entries` without allocating a `functions` Vec.
+public machine natural_order(
+    entries: @[SignatureEntryRow],
+    shapes: @[DataShapeRow],
+    data_entry: u64
+) -> OrderLookupResult {
+    let refused: OrderLookupResult = OrderLookupResult { status: ORDER_VIOLATION, entry: 0u64 };
+    match data_entry >= entries.length {
+        true -> refused,
+        false -> {
+            let row: SignatureEntryRow = entries[data_entry];
+            match row.kind != ENTRY_DATA || row.shape_idx >= shapes.length {
+                true -> refused,
+                false -> {
+                    let shape: DataShapeRow = shapes[row.shape_idx];
+                    match shape.case_count != 2u64 || shape.has_payload || shape.is_mutual {
+                        true -> refused,
+                        false -> {
+                            let zero_case: u64 = find_case_by_arity_loop(shape, 2u64, 0u64, 0u64);
+                            let succ_case: u64 = find_case_by_arity_loop(shape, 2u64, 1u64, 0u64);
+                            match zero_case >= 2u64 || succ_case >= 2u64 {
+                                true -> refused,
+                                false -> {
+                                    let pred_fp: u64 = canonical_pred_fingerprint(data_entry, zero_case, succ_case);
+                                    natural_order_search_loop(entries, data_entry, zero_case, succ_case, pred_fp, 0u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_within_ranking(
+    has_ranking: bool,
+    measure_count: u64,
+    measure_is_slot: bool,
+    measure_slot: u64,
+    formal_count: u64
+) -> RankingCheckResult {
+    match !has_ranking || measure_count != 1u64 || !measure_is_slot {
+        true -> RankingCheckResult { status: ORDER_VIOLATION, measure_slot: 0u64 },
+        false ->
+            match measure_slot >= formal_count {
+                true -> RankingCheckResult { status: ORDER_FOREIGN_IDENTITY, measure_slot: 0u64 },
+                false -> RankingCheckResult { status: ORDER_OK, measure_slot: measure_slot }
+            }
+    }
+}
+
+public machine fold_pairs_right_loop(
+    terms: @mutable [TermNode],
+    term_count: u64,
+    values: @[u64],
+    remaining: u64,
+    acc: u64
+) -> InhabitantResult
+    requires term_count <= terms.length
+    requires remaining <= values.length
+    terminates by remaining
+    ensures result.next_term_count <= terms.length
+{
+    match remaining == 0u64 {
+        true -> InhabitantResult { status: ORDER_OK, term_id: acc, next_term_count: term_count },
+        false ->
+            match term_count >= terms.length {
+                true -> InhabitantResult {
+                        status: ORDER_FOREIGN_IDENTITY,
+                        term_id: 0u64,
+                        next_term_count: term_count
+                    },
+                false -> {
+                    let pos: u64 = remaining - 1u64;
+                    let first: u64 = values[pos];
+                    terms[term_count] = TermNode { kind: TERM_PAIR, a: first, b: acc };
+                    fold_pairs_right_loop(terms, term_count + 1u64, values, pos, term_count)
+                }
+            }
+    }
+}
+
+public machine inhabitant_leaf(
+    entries: @[SignatureEntryRow],
+    shapes: @[DataShapeRow],
+    terms: @mutable [TermNode],
+    term_count: u64,
+    entry: u64
+) -> InhabitantResult
+    requires term_count <= terms.length
+    ensures result.next_term_count <= terms.length
+{
+    match entry >= entries.length {
+        true -> InhabitantResult {
+                status: ORDER_FOREIGN_IDENTITY,
+                term_id: 0u64,
+                next_term_count: term_count
+            },
+        false -> {
+            let row: SignatureEntryRow = entries[entry];
+            match row.kind == ENTRY_BOOLEAN {
+                true ->
+                    match term_count >= terms.length {
+                        true -> InhabitantResult {
+                                status: ORDER_FOREIGN_IDENTITY,
+                                term_id: 0u64,
+                                next_term_count: term_count
+                            },
+                        false -> {
+                            terms[term_count] = TermNode { kind: TERM_TWO_ZERO, a: 0u64, b: 0u64 };
+                            InhabitantResult {
+                                status: ORDER_OK,
+                                term_id: term_count,
+                                next_term_count: term_count + 1u64
+                            }
+                        }
+                    },
+                false ->
+                    match row.kind == ENTRY_DATA {
+                        true ->
+                            match row.shape_idx >= shapes.length {
+                                true -> InhabitantResult {
+                                        status: ORDER_FOREIGN_IDENTITY,
+                                        term_id: 0u64,
+                                        next_term_count: term_count
+                                    },
+                                false -> {
+                                    let shape: DataShapeRow = shapes[row.shape_idx];
+                                    match shape.case_count > 4u64 {
+                                        true -> InhabitantResult {
+                                                status: ORDER_FOREIGN_IDENTITY,
+                                                term_id: 0u64,
+                                                next_term_count: term_count
+                                            },
+                                        false -> {
+                                            let nullary: u64 = find_case_by_arity_loop(shape, shape.case_count, 0u64, 0u64);
+                                            match nullary >= shape.case_count {
+                                                true -> InhabitantResult {
+                                                        status: ORDER_VIOLATION,
+                                                        term_id: 0u64,
+                                                        next_term_count: term_count
+                                                    },
+                                                false ->
+                                                    match term_count >= terms.length || entry > 18446744073709551600u64 {
+                                                        true -> InhabitantResult {
+                                                                status: ORDER_FOREIGN_IDENTITY,
+                                                                term_id: 0u64,
+                                                                next_term_count: term_count
+                                                            },
+                                                        false -> {
+                                                            let ctor: u64 = entry + 1u64 + nullary;
+                                                            terms[term_count] = TermNode { kind: TERM_CONSTANT, a: ctor, b: 0u64 };
+                                                            InhabitantResult {
+                                                                status: ORDER_OK,
+                                                                term_id: term_count,
+                                                                next_term_count: term_count + 1u64
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                        false -> InhabitantResult {
+                                status: ORDER_VIOLATION,
+                                term_id: 0u64,
+                                next_term_count: term_count
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine inhabitant_record_fields_loop(
+    entries: @[SignatureEntryRow],
+    shapes: @[DataShapeRow],
+    field_terms: @[u64],
+    terms: @mutable [TermNode],
+    term_count: u64,
+    field_cur: u64,
+    field_end: u64,
+    out_idx: u64,
+    out_values: @mutable [u64]
+) -> InhabitantResult
+    requires term_count <= terms.length
+    requires field_cur <= field_end
+    requires field_end <= field_terms.length
+    requires out_idx <= out_values.length
+    terminates by field_end - field_cur
+    ensures result.next_term_count <= terms.length
+{
+    match field_cur >= field_end {
+        true ->
+            match out_idx == 0u64 {
+                true -> InhabitantResult {
+                        status: ORDER_FOREIGN_IDENTITY,
+                        term_id: 0u64,
+                        next_term_count: term_count
+                    },
+                false -> {
+                    let last_idx: u64 = out_idx - 1u64;
+                    let last_val: u64 = out_values[last_idx];
+                    fold_pairs_right_loop(terms, term_count, @out_values[..], last_idx, last_val)
+                }
+            },
+        false ->
+            match out_idx >= out_values.length {
+                true -> InhabitantResult {
+                        status: ORDER_FOREIGN_IDENTITY,
+                        term_id: 0u64,
+                        next_term_count: term_count
+                    },
+                false -> {
+                    let f_term_id: u64 = field_terms[field_cur];
+                    match f_term_id >= term_count || f_term_id >= terms.length {
+                        true -> InhabitantResult {
+                                status: ORDER_VIOLATION,
+                                term_id: 0u64,
+                                next_term_count: term_count
+                            },
+                        false -> {
+                            let f_term: TermNode = terms[f_term_id];
+                            match f_term.kind == TERM_CONSTANT {
+                                true -> {
+                                    let sub: InhabitantResult = inhabitant_leaf(entries, shapes, terms, term_count, f_term.a);
+                                    match sub.status == ORDER_OK {
+                                        true -> {
+                                            out_values[out_idx] = sub.term_id;
+                                            inhabitant_record_fields_loop(
+                                                entries,
+                                                shapes,
+                                                field_terms,
+                                                terms,
+                                                sub.next_term_count,
+                                                field_cur + 1u64,
+                                                field_end,
+                                                out_idx + 1u64,
+                                                out_values
+                                            )
+                                        },
+                                        false -> sub
+                                    }
+                                },
+                                false -> InhabitantResult {
+                                        status: ORDER_VIOLATION,
+                                        term_id: 0u64,
+                                        next_term_count: term_count
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine inhabitant_depth(
+    entries: @[SignatureEntryRow],
+    shapes: @[DataShapeRow],
+    field_terms: @[u64],
+    terms: @mutable [TermNode],
+    term_count: u64,
+    entry: u64,
+    depth: u64
+) -> InhabitantResult
+    requires term_count <= terms.length
+    terminates by depth
+    ensures result.next_term_count <= terms.length
+{
+    match depth == 0u64 || entry >= entries.length {
+        true -> InhabitantResult {
+                status: ORDER_FOREIGN_IDENTITY,
+                term_id: 0u64,
+                next_term_count: term_count
+            },
+        false -> {
+            let row: SignatureEntryRow = entries[entry];
+            match row.kind == ENTRY_RECORD {
+                false -> inhabitant_leaf(entries, shapes, terms, term_count, entry),
+                true ->
+                    match row.strict_conditions != 0u64 {
+                        true -> InhabitantResult {
+                                status: ORDER_VIOLATION,
+                                term_id: 0u64,
+                                next_term_count: term_count
+                            },
+                        false ->
+                            match row.field_len == 0u64 {
+                                true -> InhabitantResult {
+                                        status: ORDER_FOREIGN_IDENTITY,
+                                        term_id: 0u64,
+                                        next_term_count: term_count
+                                    },
+                                false ->
+                                    match row.field_start >= field_terms.length || row.field_len > field_terms.length - row.field_start || row.field_len > 8u64 {
+                                        true -> InhabitantResult {
+                                                status: ORDER_FOREIGN_IDENTITY,
+                                                term_id: 0u64,
+                                                next_term_count: term_count
+                                            },
+                                        false ->
+                                            match row.field_len == 1u64 {
+                                                // Single-field record fast path: no intermediate values buffer.
+                                                true -> {
+                                                    let f_term_id: u64 = field_terms[row.field_start];
+                                                    match f_term_id >= term_count || f_term_id >= terms.length {
+                                                        true -> InhabitantResult {
+                                                                status: ORDER_VIOLATION,
+                                                                term_id: 0u64,
+                                                                next_term_count: term_count
+                                                            },
+                                                        false -> {
+                                                            let f_term: TermNode = terms[f_term_id];
+                                                            match f_term.kind == TERM_CONSTANT {
+                                                                true ->
+                                                                    inhabitant_depth(entries, shapes, field_terms, terms, term_count, f_term.a, depth - 1u64),
+                                                                false ->
+                                                                    InhabitantResult {
+                                                                        status: ORDER_VIOLATION,
+                                                                        term_id: 0u64,
+                                                                        next_term_count: term_count
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false -> {
+                                                    mutable field_vals: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+                                                    let field_end: u64 = row.field_start + row.field_len;
+                                                    inhabitant_record_fields_loop(
+                                                        entries,
+                                                        shapes,
+                                                        field_terms,
+                                                        terms,
+                                                        term_count,
+                                                        row.field_start,
+                                                        field_end,
+                                                        0u64,
+                                                        @mutable field_vals[..]
+                                                    )
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
