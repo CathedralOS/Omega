@@ -61,12 +61,21 @@ impl ClosedIntegerEvaluator {
         &mut self,
         root: &IntegerMathTerm,
     ) -> Result<(), ClosedIntegerEvaluationError> {
+        self.check_term_size_at(root, 1)
+    }
+
+    fn check_term_size_at(
+        &mut self,
+        term: &IntegerMathTerm,
+        depth: usize,
+    ) -> Result<(), ClosedIntegerEvaluationError> {
         charge_limit(&mut self.term_nodes, 1, MAXIMUM_TERM_NODES)?;
-        let (first_left, first_right) = match root {
-            IntegerMathTerm::MathValue { .. } | IntegerMathTerm::IntegerLiteral(_) => {
-                return Ok(());
-            }
-            IntegerMathTerm::Embed(scalar) => return self.check_scalar_term_size(scalar, 2),
+        if depth > MAXIMUM_TERM_DEPTH {
+            return Err(ClosedIntegerEvaluationError::ResourceLimitExceeded);
+        }
+        match term {
+            IntegerMathTerm::MathValue { .. } | IntegerMathTerm::IntegerLiteral(_) => Ok(()),
+            IntegerMathTerm::Embed(scalar) => self.check_scalar_term_size(scalar, depth + 1),
             IntegerMathTerm::Add(left, right)
             | IntegerMathTerm::Subtract(left, right)
             | IntegerMathTerm::Multiply(left, right)
@@ -75,63 +84,46 @@ impl ClosedIntegerEvaluator {
             | IntegerMathTerm::ShiftLeft {
                 value: left,
                 count: right,
-            } => (left.as_ref(), right.as_ref()),
-        };
-        let mut pending: Vec<(&IntegerMathTerm, usize)> = vec![(first_right, 2), (first_left, 2)];
-        while let Some((term, depth)) = pending.pop() {
-            charge_limit(&mut self.term_nodes, 1, MAXIMUM_TERM_NODES)?;
-            if depth > MAXIMUM_TERM_DEPTH {
-                return Err(ClosedIntegerEvaluationError::ResourceLimitExceeded);
-            }
-            match term {
-                IntegerMathTerm::MathValue { .. } | IntegerMathTerm::IntegerLiteral(_) => {}
-                IntegerMathTerm::Embed(scalar) => {
-                    self.check_scalar_term_size(scalar, depth + 1)?;
-                }
-                IntegerMathTerm::Add(left, right)
-                | IntegerMathTerm::Subtract(left, right)
-                | IntegerMathTerm::Multiply(left, right)
-                | IntegerMathTerm::Quotient(left, right)
-                | IntegerMathTerm::Remainder(left, right)
-                | IntegerMathTerm::ShiftLeft {
-                    value: left,
-                    count: right,
-                } => {
-                    pending.push((right, depth + 1));
-                    pending.push((left, depth + 1));
-                }
+            } => {
+                self.check_term_size_at(left, depth + 1)?;
+                self.check_term_size_at(right, depth + 1)
             }
         }
-        Ok(())
     }
 
     fn check_scalar_term_size(
         &mut self,
-        root: &semantic_vocabulary::ScalarTerm,
-        root_depth: usize,
+        scalar: &semantic_vocabulary::ScalarTerm,
+        depth: usize,
     ) -> Result<(), ClosedIntegerEvaluationError> {
         charge_limit(&mut self.term_nodes, 1, MAXIMUM_TERM_NODES)?;
-        if root_depth > MAXIMUM_TERM_DEPTH {
+        if depth > MAXIMUM_TERM_DEPTH {
             return Err(ClosedIntegerEvaluationError::ResourceLimitExceeded);
         }
-        let mut children = Vec::new();
-        root.append_operands(&mut children);
-        if children.is_empty() {
-            return Ok(());
-        }
-        let mut pending: Vec<(&semantic_vocabulary::ScalarTerm, usize)> = children
-            .drain(..)
-            .map(|operand| (operand, root_depth + 1))
-            .collect();
-        while let Some((scalar, depth)) = pending.pop() {
-            charge_limit(&mut self.term_nodes, 1, MAXIMUM_TERM_NODES)?;
-            if depth > MAXIMUM_TERM_DEPTH {
-                return Err(ClosedIntegerEvaluationError::ResourceLimitExceeded);
+        match scalar {
+            semantic_vocabulary::ScalarTerm::DeclarationApplication { arguments, .. } => {
+                for argument in arguments {
+                    self.check_scalar_term_size(argument, depth + 1)?;
+                }
+                Ok(())
             }
-            scalar.append_operands(&mut children);
-            pending.extend(children.drain(..).map(|operand| (operand, depth + 1)));
+            semantic_vocabulary::ScalarTerm::StructuralRead { path, .. } => {
+                for segment in path {
+                    if let semantic_vocabulary::ScalarReadProjection::Index(index) = segment {
+                        self.check_scalar_term_size(index, depth + 1)?;
+                    }
+                }
+                Ok(())
+            }
+            semantic_vocabulary::scalar_term_unary_operand!(operand) => {
+                self.check_scalar_term_size(operand, depth + 1)
+            }
+            semantic_vocabulary::scalar_term_binary_operands!(left, right) => {
+                self.check_scalar_term_size(left, depth + 1)?;
+                self.check_scalar_term_size(right, depth + 1)
+            }
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     fn evaluate(

@@ -189,10 +189,9 @@ machine push_children_rev(
     depth: u64
 ) -> PushRes
     requires sp <= stack.length
-    terminates?
 {
     transition start <= children.length && len <= children.length - start {
-        true -> loop_push(stack, sp, remaining, tag, children, start, len, depth, len),
+        true -> loop_push(stack, sp, remaining, tag, children, start, depth, start + len),
         _ -> PushRes { ok: false, sp: sp }
     }
 
@@ -203,19 +202,18 @@ machine push_children_rev(
         tag: u8,
         children: @[u32],
         start: u64,
-        len: u64,
         depth: u64,
-        rem: u64
+        end_index: u64
     ) -> PushRes
-        requires sp <= stack.length, start <= children.length, len <= children.length - start, rem <= len
-        terminates?
+        requires sp <= stack.length, start <= end_index, end_index <= children.length
+        terminates by end_index - start
     {
-        transition rem > 0u64 {
+        transition end_index > start {
             true -> {
-                let idx: u64 = rem - 1u64;
-                let pr: PushRes = push_work(stack, sp, remaining, tag, children[start + idx], depth);
-                transition pr.ok && pr.sp <= stack.length {
-                    true -> loop_push(stack, pr.sp, remaining, tag, children, start, len, depth, idx),
+                let child_index: u64 = end_index - 1u64;
+                let push_res: PushRes = push_work(stack, sp, remaining, tag, children[child_index], depth);
+                transition push_res.ok && push_res.sp <= stack.length {
+                    true -> loop_push(stack, push_res.sp, remaining, tag, children, start, depth, child_index),
                     _ -> PushRes { ok: false, sp: sp }
                 }
             },
@@ -234,12 +232,11 @@ public machine budget_charge_proposition(
     content_children: @[u32],
     work_stack: @mutable [BudgetWorkItem],
     root_id: u32
-) -> bool
-    terminates?
-{
-    let init: PushRes = push_work(work_stack, 0u64, budget.remaining, WORK_PROP, root_id, 0u64);
+) -> bool {
+    let initial_steps: u64 = budget.remaining;
+    let init: PushRes = push_work(work_stack, 0u64, initial_steps, WORK_PROP, root_id, 0u64);
     transition init.ok && init.sp <= work_stack.length {
-        true -> drain(budget, props, prop_children, scalars, maths, contents, content_children, work_stack, init.sp),
+        true -> drain(budget, props, prop_children, scalars, maths, contents, content_children, work_stack, init.sp, initial_steps),
         _ -> false
     }
 
@@ -252,21 +249,45 @@ public machine budget_charge_proposition(
         contents: @[ContentNode],
         content_children: @[u32],
         stack: @mutable [BudgetWorkItem],
-        sp: u64
+        sp: u64,
+        remaining_steps: u64
     ) -> bool
         requires sp <= stack.length
-        terminates?
+        terminates by remaining_steps
     {
-        transition sp > 0u64 {
-            true -> {
-                let next_sp: u64 = sp - 1u64;
-                let item: BudgetWorkItem = stack[next_sp];
-                transition item.depth < MAX_BUDGET_DEPTH && budget_step(budget, item.depth) {
-                    true -> dispatch(budget, props, prop_children, scalars, maths, contents, content_children, stack, next_sp, item),
-                    _ -> false
+        transition sp == 0u64 {
+            true -> true,
+            _ -> {
+                transition remaining_steps > 0u64 {
+                    false -> false,
+                    true -> {
+                        let next_sp: u64 = sp - 1u64;
+                        let item: BudgetWorkItem = stack[next_sp];
+                        transition item.depth < MAX_BUDGET_DEPTH && budget_step(budget, item.depth) {
+                            true -> {
+                                let step_res: PushRes = dispatch(budget, props, prop_children, scalars, maths, contents, content_children, stack, next_sp, item);
+                                transition step_res.ok && step_res.sp <= stack.length {
+                                    true ->
+                                        drain(
+                                            budget,
+                                            props,
+                                            prop_children,
+                                            scalars,
+                                            maths,
+                                            contents,
+                                            content_children,
+                                            stack,
+                                            step_res.sp,
+                                            remaining_steps - 1u64
+                                        ),
+                                    _ -> false
+                                }
+                            },
+                            _ -> false
+                        }
+                    }
                 }
-            },
-            _ -> true
+            }
         }
     }
 
@@ -281,21 +302,20 @@ public machine budget_charge_proposition(
         stack: @mutable [BudgetWorkItem],
         sp: u64,
         item: BudgetWorkItem
-    ) -> bool
+    ) -> PushRes
         requires sp <= stack.length, item.depth < MAX_BUDGET_DEPTH
-        terminates?
     {
-        let next_d: u64 = item.depth + 1u64;
-        let idx: u64 = item.id as u64;
+        let next_depth: u64 = item.depth + 1u64;
+        let node_index: u64 = item.id as u64;
         transition item.tag == WORK_PROP {
-            true -> step_prop(budget, props, prop_children, scalars, maths, contents, content_children, stack, sp, idx, next_d),
+            true -> step_prop(budget, props, prop_children, stack, sp, node_index, next_depth),
             _ -> {
                 transition item.tag == WORK_SCALAR {
-                    true -> step_scalar(budget, props, prop_children, scalars, maths, contents, content_children, stack, sp, idx, next_d),
+                    true -> step_scalar(budget, scalars, stack, sp, node_index, next_depth),
                     _ -> {
                         transition item.tag == WORK_MATH {
-                            true -> step_math(budget, props, prop_children, scalars, maths, contents, content_children, stack, sp, idx, next_d),
-                            _ -> step_content(budget, props, prop_children, scalars, maths, contents, content_children, stack, sp, idx, next_d)
+                            true -> step_math(budget, maths, stack, sp, node_index, next_depth),
+                            _ -> step_content(budget, contents, content_children, stack, sp, node_index, next_depth)
                         }
                     }
                 }
@@ -303,58 +323,21 @@ public machine budget_charge_proposition(
         }
     }
 
-    machine push_pair_and_drain(
-        budget: @mutable PredicateBudget,
-        props: @[PropNode],
-        prop_children: @[u32],
-        scalars: @[ScalarNode],
-        maths: @[MathNode],
-        contents: @[ContentNode],
-        content_children: @[u32],
+    machine push_pair(
+        budget: @PredicateBudget,
         stack: @mutable [BudgetWorkItem],
         sp: u64,
         tag: u8,
-        a: u32,
-        b: u32,
-        next_d: u64
-    ) -> bool
+        first_id: u32,
+        second_id: u32,
+        next_depth: u64
+    ) -> PushRes
         requires sp <= stack.length
-        terminates?
     {
-        let p1: PushRes = push_work(stack, sp, budget.remaining, tag, b, next_d);
-        transition p1.ok && p1.sp <= stack.length {
-            true -> {
-                let p2: PushRes = push_work(stack, p1.sp, budget.remaining, tag, a, next_d);
-                transition p2.ok && p2.sp <= stack.length {
-                    true -> drain(budget, props, prop_children, scalars, maths, contents, content_children, stack, p2.sp),
-                    _ -> false
-                }
-            },
-            _ -> false
-        }
-    }
-
-    machine push_one_and_drain(
-        budget: @mutable PredicateBudget,
-        props: @[PropNode],
-        prop_children: @[u32],
-        scalars: @[ScalarNode],
-        maths: @[MathNode],
-        contents: @[ContentNode],
-        content_children: @[u32],
-        stack: @mutable [BudgetWorkItem],
-        sp: u64,
-        tag: u8,
-        a: u32,
-        next_d: u64
-    ) -> bool
-        requires sp <= stack.length
-        terminates?
-    {
-        let p1: PushRes = push_work(stack, sp, budget.remaining, tag, a, next_d);
-        transition p1.ok && p1.sp <= stack.length {
-            true -> drain(budget, props, prop_children, scalars, maths, contents, content_children, stack, p1.sp),
-            _ -> false
+        let first_push: PushRes = push_work(stack, sp, budget.remaining, tag, second_id, next_depth);
+        transition first_push.ok && first_push.sp <= stack.length {
+            true -> push_work(stack, first_push.sp, budget.remaining, tag, first_id, next_depth),
+            _ -> PushRes { ok: false, sp: sp }
         }
     }
 
@@ -362,155 +345,61 @@ public machine budget_charge_proposition(
         budget: @mutable PredicateBudget,
         props: @[PropNode],
         prop_children: @[u32],
-        scalars: @[ScalarNode],
-        maths: @[MathNode],
-        contents: @[ContentNode],
-        content_children: @[u32],
         stack: @mutable [BudgetWorkItem],
         sp: u64,
-        idx: u64,
-        next_d: u64
-    ) -> bool
+        node_index: u64,
+        next_depth: u64
+    ) -> PushRes
         requires sp <= stack.length
-        terminates?
     {
-        transition idx < props.length {
+        transition node_index < props.length {
             true -> {
-                let p: PropNode = props[idx];
-                let k: u8 = p.kind;
-                transition k == PROP_SCALAR_EQ || k == PROP_SCALAR_LT || k == PROP_SCALAR_LE || k == PROP_SCALAR_IEEE_FLOAT_CMP || k == PROP_RAW_FLOAT_IDENTITY {
-                    true ->
-                        push_pair_and_drain(
-                            budget,
-                            props,
-                            prop_children,
-                            scalars,
-                            maths,
-                            contents,
-                            content_children,
-                            stack,
-                            sp,
-                            WORK_SCALAR,
-                            p.left,
-                            p.right,
-                            next_d
-                        ),
+                let prop_node: PropNode = props[node_index];
+                let kind: u8 = prop_node.kind;
+                transition kind == PROP_SCALAR_EQ || kind == PROP_SCALAR_LT || kind == PROP_SCALAR_LE || kind == PROP_SCALAR_IEEE_FLOAT_CMP || kind == PROP_RAW_FLOAT_IDENTITY {
+                    true -> push_pair(budget, stack, sp, WORK_SCALAR, prop_node.left, prop_node.right, next_depth),
                     _ -> {
-                        transition k == PROP_INT_MATH_EQ || k == PROP_INT_MATH_LT || k == PROP_INT_MATH_LE {
-                            true ->
-                                push_pair_and_drain(
-                                    budget,
-                                    props,
-                                    prop_children,
-                                    scalars,
-                                    maths,
-                                    contents,
-                                    content_children,
-                                    stack,
-                                    sp,
-                                    WORK_MATH,
-                                    p.left,
-                                    p.right,
-                                    next_d
-                                ),
-                            _ -> step_prop_other(budget, props, prop_children, scalars, maths, contents, content_children, stack, sp, p, next_d)
+                        transition kind == PROP_INT_MATH_EQ || kind == PROP_INT_MATH_LT || kind == PROP_INT_MATH_LE {
+                            true -> push_pair(budget, stack, sp, WORK_MATH, prop_node.left, prop_node.right, next_depth),
+                            _ -> step_prop_other(budget, prop_children, stack, sp, prop_node, next_depth)
                         }
                     }
                 }
             },
-            _ -> false
+            _ -> PushRes { ok: false, sp: sp }
         }
     }
 
     machine step_prop_other(
         budget: @mutable PredicateBudget,
-        props: @[PropNode],
         prop_children: @[u32],
-        scalars: @[ScalarNode],
-        maths: @[MathNode],
-        contents: @[ContentNode],
-        content_children: @[u32],
         stack: @mutable [BudgetWorkItem],
         sp: u64,
-        p: PropNode,
-        next_d: u64
-    ) -> bool
+        prop_node: PropNode,
+        next_depth: u64
+    ) -> PushRes
         requires sp <= stack.length
-        terminates?
     {
-        let k: u8 = p.kind;
-        transition k == PROP_CONJUNCTION || k == PROP_DISJUNCTION {
-            true -> {
-                let pr: PushRes = push_children_rev(stack, sp, budget.remaining, WORK_PROP, prop_children, p.left as u64, p.right as u64, next_d);
-                transition pr.ok && pr.sp <= stack.length {
-                    true -> drain(budget, props, prop_children, scalars, maths, contents, content_children, stack, pr.sp),
-                    _ -> false
-                }
-            },
+        let kind: u8 = prop_node.kind;
+        transition kind == PROP_CONJUNCTION || kind == PROP_DISJUNCTION {
+            true -> push_children_rev(stack, sp, budget.remaining, WORK_PROP, prop_children, prop_node.left as u64, prop_node.right as u64, next_depth),
             _ -> {
-                transition k == PROP_IMPLICATION {
-                    true ->
-                        push_pair_and_drain(
-                            budget,
-                            props,
-                            prop_children,
-                            scalars,
-                            maths,
-                            contents,
-                            content_children,
-                            stack,
-                            sp,
-                            WORK_PROP,
-                            p.left,
-                            p.right,
-                            next_d
-                        ),
+                transition kind == PROP_IMPLICATION {
+                    true -> push_pair(budget, stack, sp, WORK_PROP, prop_node.left, prop_node.right, next_depth),
                     _ -> {
-                        transition k == PROP_CONTENT_CONSERVATION {
-                            true ->
-                                push_pair_and_drain(
-                                    budget,
-                                    props,
-                                    prop_children,
-                                    scalars,
-                                    maths,
-                                    contents,
-                                    content_children,
-                                    stack,
-                                    sp,
-                                    WORK_CONTENT,
-                                    p.left,
-                                    p.right,
-                                    next_d
-                                ),
+                        transition kind == PROP_CONTENT_CONSERVATION {
+                            true -> push_pair(budget, stack, sp, WORK_CONTENT, prop_node.left, prop_node.right, next_depth),
                             _ -> {
-                                transition k == PROP_UNARY_WRAPPER {
-                                    true ->
-                                        push_one_and_drain(
-                                            budget,
-                                            props,
-                                            prop_children,
-                                            scalars,
-                                            maths,
-                                            contents,
-                                            content_children,
-                                            stack,
-                                            sp,
-                                            WORK_PROP,
-                                            p.left,
-                                            next_d
-                                        ),
+                                transition kind == PROP_UNARY_WRAPPER {
+                                    true -> push_work(stack, sp, budget.remaining, WORK_PROP, prop_node.left, next_depth),
                                     _ -> {
-                                        let extra: u64 = match k {
-                                            12u8 -> (p.extra_a as u64) + (p.extra_b as u64),
-                                            14u8 -> p.extra_a as u64,
-                                            16u8 -> p.right as u64,
+                                        let extra: u64 = match kind {
+                                            12u8 -> (prop_node.extra_a as u64) + (prop_node.extra_b as u64),
+                                            14u8 -> prop_node.extra_a as u64,
+                                            16u8 -> prop_node.right as u64,
                                             _ -> 0u64
                                         };
-                                        transition budget_count(budget, extra) {
-                                            true -> drain(budget, props, prop_children, scalars, maths, contents, content_children, stack, sp),
-                                            _ -> false
-                                        }
+                                        PushRes { ok: budget_count(budget, extra), sp: sp }
                                     }
                                 }
                             }
@@ -523,170 +412,99 @@ public machine budget_charge_proposition(
 
     machine step_scalar(
         budget: @mutable PredicateBudget,
-        props: @[PropNode],
-        prop_children: @[u32],
         scalars: @[ScalarNode],
-        maths: @[MathNode],
-        contents: @[ContentNode],
-        content_children: @[u32],
         stack: @mutable [BudgetWorkItem],
         sp: u64,
-        idx: u64,
-        next_d: u64
-    ) -> bool
+        node_index: u64,
+        next_depth: u64
+    ) -> PushRes
         requires sp <= stack.length
-        terminates?
     {
-        transition idx < scalars.length {
+        transition node_index < scalars.length {
             true -> {
-                let s: ScalarNode = scalars[idx];
-                let k: u8 = s.kind;
-                transition k == SCALAR_UNARY {
-                    true -> push_one_and_drain(budget, props, prop_children, scalars, maths, contents, content_children, stack, sp, WORK_SCALAR, s.left, next_d),
+                let scalar_node: ScalarNode = scalars[node_index];
+                let kind: u8 = scalar_node.kind;
+                transition kind == SCALAR_UNARY {
+                    true -> push_work(stack, sp, budget.remaining, WORK_SCALAR, scalar_node.left, next_depth),
                     _ -> {
-                        transition k == SCALAR_BINARY || k == SCALAR_WRAPPING_ADD || k == SCALAR_WRAPPING_SUB || k == SCALAR_WRAPPING_MUL {
-                            true ->
-                                push_pair_and_drain(
-                                    budget,
-                                    props,
-                                    prop_children,
-                                    scalars,
-                                    maths,
-                                    contents,
-                                    content_children,
-                                    stack,
-                                    sp,
-                                    WORK_SCALAR,
-                                    s.left,
-                                    s.right,
-                                    next_d
-                                ),
+                        transition kind == SCALAR_BINARY || kind == SCALAR_WRAPPING_ADD || kind == SCALAR_WRAPPING_SUB || kind == SCALAR_WRAPPING_MUL {
+                            true -> push_pair(budget, stack, sp, WORK_SCALAR, scalar_node.left, scalar_node.right, next_depth),
                             _ -> {
-                                let extra: u64 = match k {
-                                    3u8 -> s.wide_bits,
-                                    10u8 -> s.path_len as u64,
+                                let extra: u64 = match kind {
+                                    3u8 -> scalar_node.wide_bits,
+                                    10u8 -> scalar_node.path_len as u64,
                                     _ -> 0u64
                                 };
-                                transition budget_count(budget, extra) {
-                                    true -> drain(budget, props, prop_children, scalars, maths, contents, content_children, stack, sp),
-                                    _ -> false
-                                }
+                                PushRes { ok: budget_count(budget, extra), sp: sp }
                             }
                         }
                     }
                 }
             },
-            _ -> false
+            _ -> PushRes { ok: false, sp: sp }
         }
     }
 
     machine step_math(
-        budget: @mutable PredicateBudget,
-        props: @[PropNode],
-        prop_children: @[u32],
-        scalars: @[ScalarNode],
+        budget: @PredicateBudget,
         maths: @[MathNode],
-        contents: @[ContentNode],
-        content_children: @[u32],
         stack: @mutable [BudgetWorkItem],
         sp: u64,
-        idx: u64,
-        next_d: u64
-    ) -> bool
+        node_index: u64,
+        next_depth: u64
+    ) -> PushRes
         requires sp <= stack.length
-        terminates?
     {
-        transition idx < maths.length {
+        transition node_index < maths.length {
             true -> {
-                let m: MathNode = maths[idx];
-                transition m.kind == MATH_VALUE || m.kind == MATH_LITERAL {
-                    true -> drain(budget, props, prop_children, scalars, maths, contents, content_children, stack, sp),
+                let math_node: MathNode = maths[node_index];
+                transition math_node.kind == MATH_VALUE || math_node.kind == MATH_LITERAL {
+                    true -> PushRes { ok: true, sp: sp },
                     _ -> {
-                        transition m.kind == MATH_EMBED {
-                            true ->
-                                push_one_and_drain(
-                                    budget,
-                                    props,
-                                    prop_children,
-                                    scalars,
-                                    maths,
-                                    contents,
-                                    content_children,
-                                    stack,
-                                    sp,
-                                    WORK_SCALAR,
-                                    m.left,
-                                    next_d
-                                ),
-                            _ ->
-                                push_pair_and_drain(
-                                    budget,
-                                    props,
-                                    prop_children,
-                                    scalars,
-                                    maths,
-                                    contents,
-                                    content_children,
-                                    stack,
-                                    sp,
-                                    WORK_MATH,
-                                    m.left,
-                                    m.right,
-                                    next_d
-                                )
+                        transition math_node.kind == MATH_EMBED {
+                            true -> push_work(stack, sp, budget.remaining, WORK_SCALAR, math_node.left, next_depth),
+                            _ -> push_pair(budget, stack, sp, WORK_MATH, math_node.left, math_node.right, next_depth)
                         }
                     }
                 }
             },
-            _ -> false
+            _ -> PushRes { ok: false, sp: sp }
         }
     }
 
     machine step_content(
         budget: @mutable PredicateBudget,
-        props: @[PropNode],
-        prop_children: @[u32],
-        scalars: @[ScalarNode],
-        maths: @[MathNode],
         contents: @[ContentNode],
         content_children: @[u32],
         stack: @mutable [BudgetWorkItem],
         sp: u64,
-        idx: u64,
-        next_d: u64
-    ) -> bool
+        node_index: u64,
+        next_depth: u64
+    ) -> PushRes
         requires sp <= stack.length
-        terminates?
     {
-        transition idx < contents.length {
+        transition node_index < contents.length {
             true -> {
-                let c: ContentNode = contents[idx];
-                transition c.kind == CONTENT_PROJECTION {
-                    true -> {
-                        transition budget_count(budget, c.segment_len as u64) {
-                            true -> drain(budget, props, prop_children, scalars, maths, contents, content_children, stack, sp),
-                            _ -> false
-                        }
-                    },
-                    _ -> {
-                        let pr: PushRes = push_children_rev(
+                let content_node: ContentNode = contents[node_index];
+                transition content_node.kind == CONTENT_PROJECTION {
+                    true -> PushRes {
+                            ok: budget_count(budget, content_node.segment_len as u64),
+                            sp: sp
+                        },
+                    _ ->
+                        push_children_rev(
                             stack,
                             sp,
                             budget.remaining,
                             WORK_CONTENT,
                             content_children,
-                            c.children_start as u64,
-                            c.children_len as u64,
-                            next_d
-                        );
-                        transition pr.ok && pr.sp <= stack.length {
-                            true -> drain(budget, props, prop_children, scalars, maths, contents, content_children, stack, pr.sp),
-                            _ -> false
-                        }
-                    }
+                            content_node.children_start as u64,
+                            content_node.children_len as u64,
+                            next_depth
+                        )
                 }
             },
-            _ -> false
+            _ -> PushRes { ok: false, sp: sp }
         }
     }
 }

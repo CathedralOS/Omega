@@ -180,13 +180,22 @@ impl PredicateBudget {
         depth: usize,
     ) -> Result<(), PredicateSizeLimit> {
         self.step(depth)?;
-        if let IntegerMathTerm::Embed(term) = value {
-            return self.scalar(term, depth + 1);
+        match value {
+            IntegerMathTerm::MathValue { .. } | IntegerMathTerm::IntegerLiteral(_) => Ok(()),
+            IntegerMathTerm::Embed(term) => self.scalar(term, depth + 1),
+            IntegerMathTerm::Add(left, right)
+            | IntegerMathTerm::Subtract(left, right)
+            | IntegerMathTerm::Multiply(left, right)
+            | IntegerMathTerm::Quotient(left, right)
+            | IntegerMathTerm::Remainder(left, right)
+            | IntegerMathTerm::ShiftLeft {
+                value: left,
+                count: right,
+            } => {
+                self.mathematical(left, depth + 1)?;
+                self.mathematical(right, depth + 1)
+            }
         }
-        for operand in value.operands() {
-            self.mathematical(operand, depth + 1)?;
-        }
-        Ok(())
     }
 
     pub fn scalar(&mut self, value: &ScalarTerm, depth: usize) -> Result<(), PredicateSizeLimit> {
@@ -206,8 +215,10 @@ impl PredicateBudget {
             | ScalarTerm::IeeeFloatLiteral(_) => {}
             ScalarTerm::StructuralRead { path, .. } => {
                 self.count(path.len())?;
-                for operand in value.operands() {
-                    self.scalar(operand, depth + 1)?;
+                for segment in path {
+                    if let semantic_vocabulary::ScalarReadProjection::Index(operand) = segment {
+                        self.scalar(operand, depth + 1)?;
+                    }
                 }
             }
             scalar_term_predicate_quint_pattern!(path, ..) => self.count(path.len())?,
