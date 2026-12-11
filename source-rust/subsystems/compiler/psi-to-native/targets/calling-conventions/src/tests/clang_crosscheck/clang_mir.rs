@@ -755,30 +755,33 @@ fn is_extend_move(op: &str) -> bool {
 /// Splits `%5:gpr64 = OP a, b` into destination, opcode and operands, with
 /// implicit operands removed.
 fn instruction(line: &str) -> Option<(Option<String>, String, Vec<String>)> {
-    let (dst, rest) = match line.split_once(" = ") {
-        Some((dst, rest)) if !dst.contains(' ') => {
-            let dst = dst.split_once(':').map_or(dst, |(name, _)| name);
-            (Some(dst.to_string()), rest)
+    let (destination, instruction_text) = match line.split_once(" = ") {
+        Some((destination, instruction_text)) if !destination.contains(' ') => {
+            let destination = destination
+                .split_once(':')
+                .map_or(destination, |(name, _)| name);
+            (Some(destination.to_string()), instruction_text)
         }
         _ => (None, line),
     };
-    let mut parts = rest.trim().splitn(2, char::is_whitespace);
-    let op = parts.next()?.to_string();
-    let ops = parts
+    let mut instruction_parts = instruction_text.trim().splitn(2, char::is_whitespace);
+    let opcode = instruction_parts.next()?.to_string();
+    let operands = instruction_parts
         .next()
-        .map(|rest| {
-            rest.split(',')
+        .map(|operands_text| {
+            operands_text
+                .split(',')
                 .map(str::trim)
-                .filter(|op| {
-                    !op.is_empty()
-                        && !op.starts_with("implicit ")
-                        && !op.starts_with("implicit-def ")
+                .filter(|operand| {
+                    !operand.is_empty()
+                        && !operand.starts_with("implicit ")
+                        && !operand.starts_with("implicit-def ")
                 })
                 .map(str::to_string)
                 .collect()
         })
         .unwrap_or_default();
-    Some((dst, op, ops))
+    Some((destination, opcode, operands))
 }
 
 fn trace_caller(body: &[&str]) -> Result<CallState, HarnessFailure> {
