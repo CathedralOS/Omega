@@ -5,6 +5,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_foundation}/pipeline_ir.omg as pir;
+use {compiler_source_to_psi}/driver/driver.omg as frontend;
 use cli/standalone.omg as cli;
 use cli/command_spec.omg as cli_spec;
 use cli/project_loader.omg as loader;
@@ -583,26 +584,38 @@ machine os_exec_with_file(
             true -> sidx.count,
             _ -> prog.decl_count
         };
-        let kib_s: u64 = |pir|::pipeline_stats_throughput_kib_s(pool.total_source_bytes, total_us);
-        let opt_off: bool = plan.disable_optimization || plan.floor_only;
+        let stats: |pir|::PipelineStats = |frontend|::project_pipeline_stats(
+            pool.total_source_bytes,
+            pool.file_count,
+            decls,
+            @pool.ledger,
+            load_us,
+            total_us,
+            plan.disable_optimization || plan.floor_only
+        );
+        let kib_s: u64 = |pir|::pipeline_stats_throughput_kib_s(stats.source_bytes, stats.total_us);
         |stderr_svc|::ErrorConsole::write("stats: files=");
-        |lr_hlp|::write_err_u64(pool.file_count);
+        |lr_hlp|::write_err_u64(stats.files_count as u64);
         |stderr_svc|::ErrorConsole::write(" decls=");
-        |lr_hlp|::write_err_u64(decls);
+        |lr_hlp|::write_err_u64(stats.decls_count as u64);
         |stderr_svc|::ErrorConsole::write(" types=");
         |lr_hlp|::write_err_u64(prog.type_count);
         |stderr_svc|::ErrorConsole::write(" source_bytes=");
-        |lr_hlp|::write_err_u64(pool.total_source_bytes);
+        |lr_hlp|::write_err_u64(stats.source_bytes);
+        |stderr_svc|::ErrorConsole::write(" source_pool_granted_bytes=");
+        |lr_hlp|::write_err_u64(stats.allocated_bytes);
+        |stderr_svc|::ErrorConsole::write(" source_pool_live_bytes=");
+        |lr_hlp|::write_err_u64(stats.peak_live_bytes);
         |stderr_svc|::ErrorConsole::write(" load_us=");
-        |lr_hlp|::write_err_u64(load_us);
+        |lr_hlp|::write_err_u64(stats.ingest_us);
         |stderr_svc|::ErrorConsole::write(" cmd_us=");
         |lr_hlp|::write_err_u64(cmd_us);
         |stderr_svc|::ErrorConsole::write(" total_us=");
-        |lr_hlp|::write_err_u64(total_us);
+        |lr_hlp|::write_err_u64(stats.total_us);
         |stderr_svc|::ErrorConsole::write(" throughput_kib_s=");
         |lr_hlp|::write_err_u64(kib_s);
         |stderr_svc|::ErrorConsole::write(" opt=");
-        match opt_off {
+        match stats.opt_bypassed {
             true -> |stderr_svc|::ErrorConsole::write("off"),
             _ -> |stderr_svc|::ErrorConsole::write("on")
         };

@@ -379,15 +379,19 @@ immutable reference with the target's ABI.
 
 ### Concrete Code Gaps to Close First
 
-1. **Narrow `ProgramArena` handles (`u64` -> `u32`) and lift fixed stack caps:**
-   `program.omg` currently stores `u64` handles and `source-to-psi/driver/driver.omg`
-   loops `did < 512`. Finish migrating callers onto `arena_slab.omg` growable
-   views (`ProgramView`, `TokenStreamView`, `OutputView`, `ImageView`) with
-   `u32` handles.
-2. **Unify `check_body` and `optimize_body`:** `source-to-psi/driver/driver.omg`
-   currently splits checking (`check_body`) and optimization (`optimize_body`)
-   into two separate entry points. Unify them into one
-   `lower -> check -> [optional psi_opt + self-check] -> publish` flow.
-3. **Wire `--stats` into `driver.omg` before splitting files:** Record per-stage
-   time, MB/s, allocated/peak bytes, decl/inst/spec counts, and minor page
-   faults on every migration PR.
+1. **Finish the growable arena migration.** The body driver walks the live
+   declaration count with a `u32` ID, bounded by the current backing array.
+   The declaration hash probe and cached import handles also use `u32`.
+   Finish migrating callers onto the growable views in `arena_slab.omg`
+   (`ProgramView`, `TokenStreamView`, `OutputView`, and `ImageView`).
+2. **Share the body publication flow.** Checked and optimized bodies now use
+   the same driver sequence, from lowering through checking, optional Psi
+   optimization with self-check, and publication.
+3. **Extend driver stats coverage before splitting files.** The hosted
+   `--stats` report uses the frontend driver for source counts, load and total
+   time, and source pool accounting. The body driver records instruction and
+   specialization counts for its stats callers. Add per-stage timing and
+   process-level allocation and minor page fault measurements to the hosted
+   report. Record per-stage time, MB/s, allocated and peak bytes, declaration,
+   instruction and specialization counts, and minor page faults on every
+   migration PR.
