@@ -64,18 +64,18 @@ on a local Unix socket.
 
 ## Headless input and framebuffer test
 
-After reviewing the game's dependencies, run the registered test from the
-repository root. The example compares the Psi and native runs on Linux x86-64.
+Run the registered tests from the repository root. This staged build compares
+the Psi and native runs on Linux x86-64.
 
 ```sh
 env -u DISPLAY -u WAYLAND_DISPLAY target/release/omega build --compare-tests --target linux_x86_64 samples/programs/gui/dungeon_crawler/build.omg
 ```
 
-The test feeds eight east-input ticks and one release tick into the same control
-and simulation machines the window backends use. It checks the player's
-position and facing, then reads the rasterized framebuffer to confirm that the
-sprite moved and the floor reappeared at its old position. The test runs without
-a window, a clock, or host keyboard events.
+One test checks the initial HUD and sprite pixels in the rasterized framebuffer.
+The other feeds eight east-input ticks and one release tick into the same control
+and simulation machines the window backends use. It checks position, facing,
+the sprite at its new location, and the restored floor at the old location. Both
+tests run without a window, a clock, or host keyboard events.
 
 ## Acceptance
 
