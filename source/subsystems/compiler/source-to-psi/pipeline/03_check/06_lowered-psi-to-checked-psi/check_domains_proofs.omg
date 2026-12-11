@@ -2925,10 +2925,11 @@ public machine check_assume_inst(
     transition {
         ins.arg0 == 0 || ins.arg0 >= |fir|::MAX_VALS -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
         field && !entry_field_intact(prog, ir, cs, ins.arg1, ins.imm, idx) -> true,
-        ins.arg0 < |fir|::MAX_VALS -> do_a(ir, ins, idx, ins.arg0, cs),
+        ins.arg0 < |fir|::MAX_VALS -> do_a(prog, ir, ins, idx, ins.arg0, cs),
         _ -> false
     }
     machine do_a(
+        prog: @|pops|::ProgramArena,
         ir: @|fir|::FlatIR,
         ins: |fir|::Inst,
         idx: u64,
@@ -2939,11 +2940,12 @@ public machine check_assume_inst(
         terminates?
     {
         transition cs.val_known[cv] == 1 {
-            true -> apply_a(ir, cv, idx, cs),
+            true -> apply_a(prog, ir, cv, idx, cs),
             _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
         }
     }
     machine apply_a(
+        prog: @|pops|::ProgramArena,
         ir: @|fir|::FlatIR,
         cv: u64,
         idx: u64,
@@ -2953,7 +2955,7 @@ public machine check_assume_inst(
     {
         record_embedded_sum_bound(ir, cv, idx, cs);
         |cbr|::tighten_branch(ir, cv, true, cs);
-        propagate_stripped_assumption(ir, cv, idx, cs);
+        propagate_integer_assumption(prog, ir, cv, idx, cs);
         let nle: u64 = match cs.rel_le_count <= 16 {
             true -> cs.rel_le_count,
             _ -> 16
@@ -2980,9 +2982,9 @@ public machine check_assume_inst(
     }
 }
 
-// A qualifier strip changes the type but preserves the scalar value. Carry
-// the narrowed bounds back through the checked strips to an entry read.
-machine propagate_stripped_assumption(
+// Carry bounds through value-preserving integer conversions to entry reads.
+machine propagate_integer_assumption(
+    prog: @|pops|::ProgramArena,
     ir: @|fir|::FlatIR,
     cv: u64,
     before: u64,
@@ -2992,8 +2994,9 @@ machine propagate_stripped_assumption(
 {
     mutable pending: [u64; 16];
     pending[0] = |fir|::defining_inst(ir, cv, before);
-    walk_conjunction(ir, @mutable pending, 1, 0, cs)
+    walk_conjunction(prog, ir, @mutable pending, 1, 0, cs)
     machine walk_conjunction(
+        prog: @|pops|::ProgramArena,
         ir: @|fir|::FlatIR,
         pending: @mutable [u64; 16],
         count: u64,
@@ -3003,12 +3006,13 @@ machine propagate_stripped_assumption(
         terminates?
     {
         transition count > 0 && count <= 16 && steps < 32 && cs.blk_dead == 0 {
-            true -> visit(ir, pending, count - 1, steps, cs),
+            true -> visit(prog, ir, pending, count - 1, steps, cs),
             _ -> {
             }
         }
     }
     machine visit(
+        prog: @|pops|::ProgramArena,
         ir: @|fir|::FlatIR,
         pending: @mutable [u64; 16],
         top: u64,
@@ -3020,11 +3024,12 @@ machine propagate_stripped_assumption(
     {
         let def: u64 = pending[top];
         transition def > 0 && def < |fir|::MAX_INSTS {
-            true -> visit_inst(ir, pending, top, steps, def, ir.insts[def], cs),
-            _ -> walk_conjunction(ir, pending, top, steps + 1, cs)
+            true -> visit_inst(prog, ir, pending, top, steps, def, ir.insts[def], cs),
+            _ -> walk_conjunction(prog, ir, pending, top, steps + 1, cs)
         }
     }
     machine visit_inst(
+        prog: @|pops|::ProgramArena,
         ir: @|fir|::FlatIR,
         pending: @mutable [u64; 16],
         top: u64,
@@ -3040,15 +3045,16 @@ machine propagate_stripped_assumption(
             ins.op == |fir|::OP_LOG_AND && top < 15 -> {
                 pending[top] = |fir|::defining_inst(ir, ins.arg0, def);
                 pending[top + 1] = |fir|::defining_inst(ir, ins.arg1, def);
-                walk_conjunction(ir, pending, top + 2, steps + 1, cs)
+                walk_conjunction(prog, ir, pending, top + 2, steps + 1, cs)
             },
             _ -> {
-                propagate_comparison(ir, ins, def, cs);
-                walk_conjunction(ir, pending, top, steps + 1, cs)
+                propagate_comparison(prog, ir, ins, def, cs);
+                walk_conjunction(prog, ir, pending, top, steps + 1, cs)
             }
         }
     }
     machine propagate_comparison(
+        prog: @|pops|::ProgramArena,
         ir: @|fir|::FlatIR,
         cmp: |fir|::Inst,
         before: u64,
@@ -3056,16 +3062,62 @@ machine propagate_stripped_assumption(
     )
         terminates?
     {
-        match cmp.op == |fir|::OP_CMP_LT || cmp.op == |fir|::OP_CMP_LE || cmp.op == |fir|::OP_CMP_EQ || cmp.op == |fir|::OP_CMP_NEQ {
+        let lhs: u64 = integer_conversion_source(prog, ir, cmp.arg0, before);
+        let rhs: u64 = integer_conversion_source(prog, ir, cmp.arg1, before);
+        let order: bool = cmp.op == |fir|::OP_CMP_LT || cmp.op == |fir|::OP_CMP_LE || cmp.op == |fir|::OP_CMP_EQ;
+        match order && (lhs != 0 || rhs != 0) && cmp.arg0 > 0 && cmp.arg0 < |fir|::MAX_VALS && cmp.arg1 > 0 && cmp.arg1 < |fir|::MAX_VALS && cs.val_known[cmp.arg0] == 1
+                && cs.val_known[cmp.arg1] == 1 && is_interval_integer(|fir|::strip_domains(prog, ir.vals[cmp.arg0].type_id)) && |fir|::int_bit_width(|fir|::strip_domains(
+                prog,
+                ir.vals[cmp.arg1].type_id
+            )) > 1 {
             true -> {
-                refine_operand(ir, cmp.arg0, before, cs);
-                refine_operand(ir, cmp.arg1, before, cs);
+                narrow_comparison(cmp.op, cmp.arg0, cmp.arg1, cs);
+                refine_operand(prog, ir, cmp.arg0, before, cs);
+                refine_operand(prog, ir, cmp.arg1, before, cs);
+            },
+            _ -> {
+            }
+        };
+    }
+    machine narrow_comparison(
+        op: u8,
+        a: u64,
+        b: u64,
+        cs: @mutable |cst|::CheckState
+    )
+        requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS
+        terminates?
+    {
+        let alo: |cint|::SmInt = |cint|::sm_make(cs.val_lo_neg[a], cs.val_lo[a]);
+        let ahi: |cint|::SmInt = |cint|::sm_make(cs.val_hi_neg[a], cs.val_hi[a]);
+        let blo: |cint|::SmInt = |cint|::sm_make(cs.val_lo_neg[b], cs.val_lo[b]);
+        let bhi: |cint|::SmInt = |cint|::sm_make(cs.val_hi_neg[b], cs.val_hi[b]);
+        let step: |cint|::SmInt = |cint|::SmInt {
+            neg: 0,
+            mag: match op == |fir|::OP_CMP_LT {
+                true -> 1,
+                _ -> 0
+            }
+        };
+        let cap: |cint|::SmOpt = |cint|::sm_sub_checked(bhi, step);
+        let floor: |cint|::SmOpt = |cint|::sm_add_checked(alo, step);
+        match {
+            op == |fir|::OP_CMP_EQ -> {
+                let lo: |cint|::SmInt = |cint|::sm_max(alo, blo);
+                let hi: |cint|::SmInt = |cint|::sm_min(ahi, bhi);
+                _ = |cint|::set_val_bounds(a, lo, hi, cs);
+                _ = |cint|::set_val_bounds(b, lo, hi, cs);
+            },
+            cap.ok && floor.ok && a != b -> {
+                _ = |cint|::set_val_bounds(a, alo, |cint|::sm_min(ahi, cap.val), cs);
+                _ = |cint|::set_val_bounds(b, |cint|::sm_max(blo, floor.val), bhi, cs);
             },
             _ -> {
             }
         };
     }
     machine refine_operand(
+        prog: @|pops|::ProgramArena,
         ir: @|fir|::FlatIR,
         value: u64,
         before: u64,
@@ -3074,18 +3126,19 @@ machine propagate_stripped_assumption(
         terminates?
     {
         let def: u64 = |fir|::defining_inst(ir, value, before);
-        match value > 0 && value < |fir|::MAX_VALS && cs.val_known[value] == 1 && def > 0 && def < |fir|::MAX_INSTS && ir.insts[def].op == |fir|::OP_STRIP_DOMAIN
-                && |fir|::int_bit_width(ir.vals[value].type_id) > 1 {
+        let source: u64 = integer_conversion_source(prog, ir, value, before);
+        match source > 0 && value > 0 && value < |fir|::MAX_VALS && cs.val_known[value] == 1 && cs.blk_dead == 0 {
             true -> {
                 let lo: |cint|::SmInt = |cint|::sm_make(cs.val_lo_neg[value], cs.val_lo[value]);
                 let hi: |cint|::SmInt = |cint|::sm_make(cs.val_hi_neg[value], cs.val_hi[value]);
-                walk(ir, ir.insts[def].arg0, def, lo, hi, cs);
+                walk(prog, ir, source, def, lo, hi, cs);
             },
             _ -> {
             }
         };
     }
     machine walk(
+        prog: @|pops|::ProgramArena,
         ir: @|fir|::FlatIR,
         value: u64,
         before: u64,
@@ -3097,12 +3150,13 @@ machine propagate_stripped_assumption(
     {
         let def: u64 = |fir|::defining_inst(ir, value, before);
         transition value > 0 && value < |fir|::MAX_VALS && cs.val_known[value] == 1 && def > 0 && def < |fir|::MAX_INSTS {
-            true -> refine_source(ir, value, ir.insts[def], def, lo, hi, cs),
+            true -> refine_source(prog, ir, value, ir.insts[def], def, lo, hi, cs),
             _ -> {
             }
         }
     }
     machine refine_source(
+        prog: @|pops|::ProgramArena,
         ir: @|fir|::FlatIR,
         value: u64,
         ins: |fir|::Inst,
@@ -3111,24 +3165,64 @@ machine propagate_stripped_assumption(
         hi: |cint|::SmInt,
         cs: @mutable |cst|::CheckState
     )
-        requires value < |fir|::MAX_VALS
+        requires value < |fir|::MAX_VALS, def < |fir|::MAX_INSTS
         terminates?
     {
         let new_lo: |cint|::SmInt = |cint|::sm_max(lo, |cint|::sm_make(cs.val_lo_neg[value], cs.val_lo[value]));
         let new_hi: |cint|::SmInt = |cint|::sm_min(hi, |cint|::sm_make(cs.val_hi_neg[value], cs.val_hi[value]));
         let pid: u64 = ins.arg0;
+        let source: u64 = integer_conversion_source(prog, ir, value, def + 1);
         _ = |cint|::set_val_bounds(value, new_lo, new_hi, cs);
         transition {
             !|cint|::sm_le(new_lo, new_hi) -> {
                 cs.blk_dead = 1;
             },
-            ins.op == |fir|::OP_STRIP_DOMAIN -> walk(ir, pid, def, new_lo, new_hi, cs),
+            source > 0 -> walk(prog, ir, source, def, new_lo, new_hi, cs),
             ins.op == |fir|::OP_READ && pid > 0 && pid < |fir|::MAX_PLACES && ir.places[pid].kind == |fir|::PLACE_PARAM && ir.places[pid].mutable_flag == 0 && cs.place_ver[pid] == 0 ->
                 |cown|::bind_read_place(ir, value, cs),
             _ -> {
             }
         }
     }
+}
+
+machine integer_conversion_source(
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    value: u64,
+    before: u64
+) -> u64
+    terminates?
+{
+    let def: u64 = |fir|::defining_inst(ir, value, before);
+    transition def > 0 && def < |fir|::MAX_INSTS {
+        true -> source_of(prog, ir, ir.insts[def]),
+        _ -> 0
+    }
+    machine source_of(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        ins: |fir|::Inst
+    ) -> u64
+        terminates?
+    {
+        transition (ins.op == |fir|::OP_STRIP_DOMAIN || ins.op == |fir|::OP_CAST) && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && |fir|::int_bit_width(|fir|::strip_domains(
+                prog,
+                ins.type_id
+            )) > 1 && is_interval_integer(|fir|::strip_domains(prog, ir.vals[ins.arg0].type_id)) {
+            true -> ins.arg0,
+            _ -> 0
+        }
+    }
+}
+
+machine is_interval_integer(
+    ty: u16
+) -> bool
+    terminates?
+{
+    let width: u64 = |fir|::int_bit_width(ty);
+    width > 1 && width <= 64
 }
 
 // Transfer an assumed upper bound on a mathematical sum back to the
@@ -3207,6 +3301,83 @@ machine embedded_integer(
     transition src > 0 && src < |fir|::MAX_VALS && (|fir|::int_bit_width(ir.vals[src].type_id) > 1 || ir.vals[src].type_id == |fir|::TY_ADDRESS) {
         true -> src,
         _ -> 0
+    }
+}
+
+// A later branch can narrow the slot behind a repeat read of an
+// immutable parameter. That also narrows the earlier read.
+machine integer_endpoint(
+    ir: @|fir|::FlatIR,
+    cs: @|cst|::CheckState,
+    value: u64,
+    before: u64,
+    low: bool
+) -> |cint|::SmOpt
+    terminates?
+{
+    let def: u64 = |fir|::defining_inst(ir, value, before);
+    transition value > 0 && value < |fir|::MAX_VALS && cs.val_known[value] == 1 && is_interval_integer(ir.vals[value].type_id) {
+        true -> read_endpoint(ir, cs, value, def, low),
+        _ -> |cint|::SmOpt { .. }
+    }
+}
+machine read_endpoint(
+    ir: @|fir|::FlatIR,
+    cs: @|cst|::CheckState,
+    value: u64,
+    def: u64,
+    low: bool
+) -> |cint|::SmOpt
+    requires value < |fir|::MAX_VALS
+    terminates?
+{
+    let pid: u64 = match def > 0 && def < |fir|::MAX_INSTS && ir.insts[def].op == |fir|::OP_READ {
+        true -> ir.insts[def].arg0,
+        _ -> 0
+    };
+    let slot: u64 = match pid > 0 && pid < |fir|::MAX_PLACES && ir.places[pid].kind == |fir|::PLACE_PARAM && ir.places[pid].mutable_flag == 0
+            && cs.place_ver[pid] == 0 && ir.places[pid].type_id == ir.vals[value].type_id {
+        true -> |cint|::place_slot(ir, pid),
+        _ -> 0
+    };
+    let fallback: |cint|::SmInt = match low {
+        true -> |cint|::sm_make(cs.val_lo_neg[value], cs.val_lo[value]),
+        _ -> |cint|::sm_make(cs.val_hi_neg[value], cs.val_hi[value])
+    };
+    let endpoint: |cint|::SmInt = match {
+        slot > 0 && slot < |fir|::MAX_PLACES && cs.place_live[slot] == 1 && low ->
+            |cint|::sm_max(fallback, |cint|::sm_make(cs.place_lo_neg[slot], cs.place_lo[slot])),
+        slot > 0 && slot < |fir|::MAX_PLACES && cs.place_live[slot] == 1 && !low ->
+            |cint|::sm_min(fallback, |cint|::sm_make(cs.place_hi_neg[slot], cs.place_hi[slot])),
+        _ -> fallback
+    };
+    |cint|::SmOpt { ok: true, val: endpoint }
+}
+// Use current operand facts for an order computed before a branch refinement.
+machine proves_live_integer_order(
+    ir: @|fir|::FlatIR,
+    cs: @|cst|::CheckState,
+    value: u64,
+    before: u64
+) -> bool
+    terminates?
+{
+    let def: u64 = |fir|::defining_inst(ir, value, before);
+    transition def > 0 && def < |fir|::MAX_INSTS && (ir.insts[def].op == |fir|::OP_CMP_LE || ir.insts[def].op == |fir|::OP_CMP_LT) {
+        true -> prove_order(ir, cs, ir.insts[def], def),
+        _ -> false
+    }
+    machine prove_order(
+        ir: @|fir|::FlatIR,
+        cs: @|cst|::CheckState,
+        cmp: |fir|::Inst,
+        before: u64
+    ) -> bool
+        terminates?
+    {
+        let hi: |cint|::SmOpt = integer_endpoint(ir, cs, cmp.arg0, before, false);
+        let lo: |cint|::SmOpt = integer_endpoint(ir, cs, cmp.arg1, before, true);
+        hi.ok && lo.ok && (|cint|::sm_lt(hi.val, lo.val) || (cmp.op == |fir|::OP_CMP_LE && |cint|::sm_eq(hi.val, lo.val)))
     }
 }
 
@@ -3425,8 +3596,8 @@ public machine check_assert_inst(
         let pid: u64 = ins.arg1;
         let eq_ok: bool = is_cmp_eq_struct_ok(ir, cs, cv);
         let proved: bool = (cs.val_known[cv] == 1 && cs.val_lo_neg[cv] == 0 && cs.val_hi_neg[cv] == 0 && cs.val_lo[cv] == 1 && cs.val_hi[cv] == 1)
-            || eq_ok || matches_entry_assume(ir, cs, cv, idx) || |crel|::is_bool_tautology(ir, cs, cv) || proves_sum_of_squares(ir, cs, cv, idx)
-            || proves_entry_identity(ir, cs, cv, idx) || proves_float_bits_round_trip(ir, cs, cv, idx);
+            || eq_ok || proves_live_integer_order(ir, cs, cv, idx) || matches_entry_assume(ir, cs, cv, idx) || |crel|::is_bool_tautology(ir, cs, cv)
+            || proves_sum_of_squares(ir, cs, cv, idx) || proves_entry_identity(ir, cs, cv, idx) || proves_float_bits_round_trip(ir, cs, cv, idx);
 
         let skip_recast_uninit: bool = is_req && ins.imm == |fir|::ASSERT_DATA_INV_CONDITIONAL && pid > 0 && pid < 128 && cs.place_recast_uninit[pid] != 0;
         let is_local_if_est: bool = is_req && ins.imm == |fir|::ASSERT_IF_EST && pid > 0 && pid < 128 && ir.places[pid].kind == |fir|::PLACE_LOCAL;
@@ -3535,7 +3706,7 @@ public machine check_assert_inst(
         ) -> bool
             terminates?
         {
-            transition arm > 0 && arm < |fir|::MAX_VALS && ir.vals[arm].type_id == |fir|::TY_BOOL && cs.val_known[arm] == 1 {
+            transition arm > 0 && arm < |fir|::MAX_VALS && ir.vals[arm].type_id == |fir|::TY_BOOL {
                 true -> false_boolean(ir, cs, arm),
                 _ -> false
             }
@@ -3550,7 +3721,7 @@ public machine check_assert_inst(
         {
             let def: u64 = |fir|::defining_inst(ir, arm, |fir|::MAX_INSTS);
             transition {
-                cs.val_lo_neg[arm] == 0 && cs.val_hi_neg[arm] == 0 && cs.val_lo[arm] == 0 && cs.val_hi[arm] == 0 -> true,
+                cs.val_known[arm] == 1 && cs.val_lo_neg[arm] == 0 && cs.val_hi_neg[arm] == 0 && cs.val_lo[arm] == 0 && cs.val_hi[arm] == 0 -> true,
                 def > 0 && def < |fir|::MAX_INSTS -> false_order(ir, cs, ir.insts[def], def),
                 _ -> false
             }
@@ -3566,55 +3737,6 @@ public machine check_assert_inst(
             let lo: |cint|::SmOpt = integer_endpoint(ir, cs, cmp.arg0, before, true);
             let hi: |cint|::SmOpt = integer_endpoint(ir, cs, cmp.arg1, before, false);
             lo.ok && hi.ok && ((cmp.op == |fir|::OP_CMP_LE && |cint|::sm_lt(hi.val, lo.val)) || (cmp.op == |fir|::OP_CMP_LT && |cint|::sm_le(hi.val, lo.val)))
-        }
-        // A later branch can narrow the slot behind a repeat read of an
-        // immutable parameter. That also narrows the earlier read.
-        machine integer_endpoint(
-            ir: @|fir|::FlatIR,
-            cs: @|cst|::CheckState,
-            value: u64,
-            before: u64,
-            low: bool
-        ) -> |cint|::SmOpt
-            terminates?
-        {
-            let def: u64 = |fir|::defining_inst(ir, value, before);
-            transition value > 0 && value < |fir|::MAX_VALS && cs.val_known[value] == 1 && |fir|::int_bit_width(ir.vals[value].type_id) > 1 {
-                true -> read_endpoint(ir, cs, value, def, low),
-                _ -> |cint|::SmOpt { .. }
-            }
-        }
-        machine read_endpoint(
-            ir: @|fir|::FlatIR,
-            cs: @|cst|::CheckState,
-            value: u64,
-            def: u64,
-            low: bool
-        ) -> |cint|::SmOpt
-            requires value < |fir|::MAX_VALS
-            terminates?
-        {
-            let pid: u64 = match def > 0 && def < |fir|::MAX_INSTS && ir.insts[def].op == |fir|::OP_READ {
-                true -> ir.insts[def].arg0,
-                _ -> 0
-            };
-            let slot: u64 = match pid > 0 && pid < |fir|::MAX_PLACES && ir.places[pid].kind == |fir|::PLACE_PARAM && ir.places[pid].mutable_flag == 0
-                    && cs.place_ver[pid] == 0 && ir.places[pid].type_id == ir.vals[value].type_id {
-                true -> |cint|::place_slot(ir, pid),
-                _ -> 0
-            };
-            let fallback: |cint|::SmInt = match low {
-                true -> |cint|::sm_make(cs.val_lo_neg[value], cs.val_lo[value]),
-                _ -> |cint|::sm_make(cs.val_hi_neg[value], cs.val_hi[value])
-            };
-            let endpoint: |cint|::SmInt = match {
-                slot > 0 && slot < |fir|::MAX_PLACES && cs.place_live[slot] == 1 && low ->
-                    |cint|::sm_max(fallback, |cint|::sm_make(cs.place_lo_neg[slot], cs.place_lo[slot])),
-                slot > 0 && slot < |fir|::MAX_PLACES && cs.place_live[slot] == 1 && !low ->
-                    |cint|::sm_min(fallback, |cint|::sm_make(cs.place_hi_neg[slot], cs.place_hi[slot])),
-                _ -> fallback
-            };
-            |cint|::SmOpt { ok: true, val: endpoint }
         }
         machine assume_implies_0(
             ir: @|fir|::FlatIR,
@@ -5719,9 +5841,12 @@ machine check_prop_atom(
         let ahi: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[a], mag: cs.val_hi[a] };
         let blo: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[b], mag: cs.val_lo[b] };
         let bhi: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[b], mag: cs.val_hi[b] };
+        let ty: u16 = ir.vals[a].type_id;
+        let numeric: bool = cs.val_known[a] == 1 && cs.val_known[b] == 1 && ir.vals[b].type_id == ty && (|fir|::int_bit_width(ty) > 0 || ty == |fir|::TY_INT
+            || ty == |fir|::TY_NAT);
         transition cmp {
-            1 -> (|crel|::vals_struct_equiv(ir, cs, a, b) || (|cint|::sm_eq(alo, ahi) && |cint|::sm_eq(blo, bhi) && |cint|::sm_eq(alo, blo))), // CMP_EQ
-            2 -> (|cint|::sm_lt(ahi, blo) || |cint|::sm_lt(bhi, alo)), // CMP_NEQ
+            1 -> (|crel|::vals_struct_equiv(ir, cs, a, b) || (numeric && |cint|::sm_eq(alo, ahi) && |cint|::sm_eq(blo, bhi) && |cint|::sm_eq(alo, blo))), // CMP_EQ
+            2 -> (numeric && (|cint|::sm_lt(ahi, blo) || |cint|::sm_lt(bhi, alo))), // CMP_NEQ
             3 -> prove_val_lt(cs, ir, a, b), // CMP_LT
             4 -> prove_val_le(cs, ir, a, b), // CMP_LE
             5 -> prove_val_lt(cs, ir, b, a), // CMP_GT
@@ -6181,12 +6306,12 @@ public machine check_proof_assert_inst(
         _ -> |cst|::CHK_THEOREM_UNPROVED
     };
     let val_ok: bool = ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS && chk_bool_val(cs, ins.arg1);
-    let ok: bool = cs.blk_dead != 0 || val_ok || check_prop(cs, ir, ins.arg0) || proves_sum_of_squares(ir, cs, ins.arg1, idx) || proves_entry_identity(
+    let ok: bool = cs.blk_dead != 0 || val_ok || proves_live_integer_order(ir, cs, ins.arg1, idx) || check_prop(cs, ir, ins.arg0) || proves_sum_of_squares(
         ir,
         cs,
         ins.arg1,
         idx
-    );
+    ) || proves_entry_identity(ir, cs, ins.arg1, idx);
     transition ok {
         true -> true,
         _ -> |cint|::reject(cs, err_code, idx, ins.src_tok)
