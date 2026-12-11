@@ -360,8 +360,8 @@ fn select_claude_transcript(home: &Path, root: &Path) -> Result<PathBuf, String>
 ///   `<bash-stderr>`) and interrupt markers (`[Request interrupted ...`).
 ///
 /// Everything else in the main transcript is a person's message.
-fn claude_human_message(val: &Value) -> bool {
-    if val["type"].as_str() != Some("user")
+fn claude_human_message(transcript_entry: &Value) -> bool {
+    if transcript_entry["type"].as_str() != Some("user")
         || [
             "isSidechain",
             "isMeta",
@@ -370,15 +370,15 @@ fn claude_human_message(val: &Value) -> bool {
             "isVisibleInTranscriptOnly",
         ]
         .iter()
-        .any(|flag| val[*flag].as_bool() == Some(true))
-        || val["origin"]["kind"]
+        .any(|flag| transcript_entry[*flag].as_bool() == Some(true))
+        || transcript_entry["origin"]["kind"]
             .as_str()
             .is_some_and(|kind| kind != "human")
-        || val["promptSource"].as_str() == Some("system")
+        || transcript_entry["promptSource"].as_str() == Some("system")
     {
         return false;
     }
-    let content = &val["message"]["content"];
+    let content = &transcript_entry["message"]["content"];
     let text = match content {
         Value::String(text) => text.as_str(),
         Value::Array(blocks) => {
@@ -579,8 +579,8 @@ fn parse_antigravity_transcript(path: &Path, since_epoch: Option<i64>) -> Option
 fn claude_settings_effort(home: Option<&Path>) -> Option<String> {
     let settings_path = home?.join(".claude/settings.json");
     let content = fs::read_to_string(settings_path).ok()?;
-    let val: Value = serde_json::from_str(&content).ok()?;
-    val["effortLevel"]
+    let settings: Value = serde_json::from_str(&content).ok()?;
+    settings["effortLevel"]
         .as_str()
         .map(|s| s.trim().to_ascii_lowercase())
 }
@@ -772,24 +772,24 @@ pub fn run(args: &[String]) -> Result<(), u8> {
     let mut full_session = false;
     let mut allow_unavailable = false;
 
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
+    let mut argument_index = 0;
+    while argument_index < args.len() {
+        match args[argument_index].as_str() {
             "--agent" => {
-                i += 1;
-                agent_override = args.get(i).cloned();
+                argument_index += 1;
+                agent_override = args.get(argument_index).cloned();
             }
             "--model" => {
-                i += 1;
-                model_override = args.get(i).cloned();
+                argument_index += 1;
+                model_override = args.get(argument_index).cloned();
             }
             "--effort" => {
-                i += 1;
-                effort_override = args.get(i).cloned();
+                argument_index += 1;
+                effort_override = args.get(argument_index).cloned();
             }
             "--transcript" => {
-                i += 1;
-                transcript_override = args.get(i).map(PathBuf::from);
+                argument_index += 1;
+                transcript_override = args.get(argument_index).map(PathBuf::from);
             }
             "--allow-unavailable" => {
                 allow_unavailable = true;
@@ -808,7 +808,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
                 return Err(2);
             }
         }
-        i += 1;
+        argument_index += 1;
     }
 
     let root = repo_root()?;
