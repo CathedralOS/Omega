@@ -3294,7 +3294,6 @@ public const TFRM_APP_ARGS: u8 = 4; // Collecting generic args for target_did (u
 public const TFRM_DATA_FIELDS: u8 = 5; // Instantiating fields of DECL_DATA (u0=template_did, u1=new_did, u2=new_mid, u3=field_idx, u4=first_new_m, u5=cur_off, u6=max_al, u7=flags_pack)
 public const TFRM_QUAL: u8 = 6; // Waiting for base ResolvedType; u0=dom_s, u1=dom_end
 public const TFRM_ATOMIC: u8 = 7; // Waiting for Atomic<T [in D]> inner ResolvedType
-public const TFRM_LAYOUT: u8 = 9; // Checking the policy's applied target against the storage payload.
 public const TFRM_SUM_FIELDS: u8 = 8; // Instantiating sum variants/fields (u0=tdid, u1=new_did, u2=new_mid, u3=vk, u4=nv_first, u5=fk, u6=v_first_m, u7=all_flags, v_off, v_al, v_msz, v_mal, v_flags)
 
 public data TypeFrame [copy] {

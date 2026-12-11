@@ -1324,7 +1324,7 @@ public machine lower_qualified_atom(
             _ -> fi.type_id
         };
         |lcac|::stamp_projected_borrow(src, prog, d.file_id, fi, vid, ir);
-        transition vid > 0 && (expected_ty == |psi|::TY_NONE || exp_b == f_b) {
+        transition vid > 0 && (expected_ty == |psi|::TY_NONE || exp_b == f_b) && |lcst|::retain_field_domains(src, prog, fi.type_id, vid, f_pos, ir) {
             true -> |lcor|::ExprResult { val_id: vid, type_id: fi.type_id, next_tok: res.next_tok + 2 },
             _ -> |lcor|::err_expr_d(ir, 165, f_pos)
         }

@@ -1958,7 +1958,10 @@ public machine check_field_read_inst(
         let erased: bool = idx < |psi|::MAX_INSTS && (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
         let erased_obs: bool = erased && (ps == |cst|::PSTATE_MOVED || ps == |cst|::PSTATE_PARTIAL);
         let is_bits_rmw: bool = idx < |psi|::MAX_INSTS && (ir.inst_flags[idx] & |psi|::INST_BITS_RMW_READ) != 0;
-        let f_est_ok: bool = ir.places[pid].type_id != |psi|::TY_ARRAY && !collapsed_1 && (cs.arr_est_mask[pid] & mask) == mask;
+        // The physical container's slot cannot establish a different logical
+        // field. Require established storage before using its domain facts.
+        let container_read: bool = idx < |psi|::MAX_INSTS && (ir.inst_flags[idx] & |psi|::INST_BITS_FIELD_READ) != 0;
+        let f_est_ok: bool = !container_read && ir.places[pid].type_id != |psi|::TY_ARRAY && !collapsed_1 && (cs.arr_est_mask[pid] & mask) == mask;
         let acc_dom_mask: u64 = |psi|::type_domain_mask(prog, ir.places[pid].type_id);
         let acc_fidx: u64 = match idx < |psi|::MAX_INSTS && ir.inst_field_valid[idx] != 0 {
             true -> ir.inst_field_idx[idx] as u64,

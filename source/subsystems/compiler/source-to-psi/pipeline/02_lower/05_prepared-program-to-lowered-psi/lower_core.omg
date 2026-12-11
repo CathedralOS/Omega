@@ -4187,6 +4187,13 @@ public machine emit_ls_bits_read_val(
         };
         let cv: u64 = emit_val_inst_local(rd_op, cty, pid, 0, coff, pos, ir);
         let riid: u64 = ir.inst_count;
+        match !is_deref && cv > 0 && riid > 0 && riid < |psi|::MAX_INSTS {
+            true -> {
+                ir.inst_flags[riid] = ir.inst_flags[riid] | |psi|::INST_BITS_FIELD_READ;
+            },
+            _ -> {
+            }
+        };
         stamp_inst_field(ir, riid, fidx, |psi|::ACC_OP_READ);
         let c64: u64 = match cv > 0 && cty != |psi|::TY_U64 {
             true -> emit_val_inst_local(|psi|::OP_CAST, |psi|::TY_U64, cv, 0, 0, pos, ir),

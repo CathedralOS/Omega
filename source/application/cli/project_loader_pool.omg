@@ -45,6 +45,7 @@ public const LOAD_ERR_UNDECLARED_DEP: u8 = 12;
 public const LOAD_ERR_GIT_SOURCE: u8 = 13;
 public const LOAD_ERR_BUILD_PLAN_OWNER: u8 = 14;
 public const LOAD_ERR_BUILD_REGISTRATION: u8 = 15;
+public const LOAD_ERR_AUTHORED_REGISTRATION: u8 = 16;
 
 public data BuildSourceScope [copy] {
     entry_status: u8;
@@ -157,6 +158,7 @@ public data ProjectPool {
     err_dep_rel_s: u64;
     err_dep_rel_l: u64;
     err_dep_site: u64;
+    err_build_source_start: u64;
     ok: bool;
 }
 
@@ -273,6 +275,7 @@ public machine project_pool_init(
     pool.err_dep_rel_s = 0;
     pool.err_dep_rel_l = 0;
     pool.err_dep_site = 0;
+    pool.err_build_source_start = 0;
     pool.ok = true;
 
     machine clear_target_entries(

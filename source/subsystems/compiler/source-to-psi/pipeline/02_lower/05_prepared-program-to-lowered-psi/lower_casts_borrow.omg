@@ -62,6 +62,30 @@ machine assume_one_param_dom(
     }
 }
 
+// Read predicates belong to the decoded field value. Erased probes may
+// themselves be checking establishment, so they cannot supply this evidence.
+public machine retain_field_domains(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    field_type: u16,
+    value: u64,
+    position: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> bool
+    terminates?
+{
+    let domains: u64 = |psi|::type_domain_mask(prog, field_type);
+    transition ir.erased_mode == 0 && (domains & (~7u64)) != 0 {
+        true -> {
+            ir.erased_mode = |psi|::INST_ERASED;
+            let emitted: bool = |lcon|::emit_mask_domain_preds(src, prog, domains, |psi|::OP_ASSUME, value, position, ir);
+            ir.erased_mode = 0;
+            emitted
+        },
+        _ -> true
+    }
+}
+
 public machine emit_atomic_rmw_checks_for_res(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -4820,7 +4844,7 @@ machine lower_field_read_mode(
                 continue_borrow_chain(src, prog, ts, fp, pos, pid, rec_ty, fidx, is_deref, do_move, fw_k, owner_did, expected_ty, force_move, base, ir),
             is_bits && plan_id < 64 && (expected_ty == |psi|::TY_NONE || |psi|::strip_domains(prog, fp.type_id) == |psi|::strip_domains(prog, expected_ty)) -> {
                 let bvid: u64 = |lcor|::emit_ls_bits_read_val(prog, pid, is_deref, plan_id, fidx, fp.type_id, pos, ir);
-                match bvid > 0 {
+                match bvid > 0 && retain_field_domains(src, prog, fp.type_id, bvid, pos, ir) {
                     true -> |lcor|::ExprResult { val_id: bvid, type_id: fp.type_id, next_tok: fp.next_tok },
                     _ -> |lcor|::err_expr_d(ir, 212, pos)
                 }
@@ -5082,17 +5106,10 @@ machine lower_field_read_mode(
             };
             let siid: u64 = ir.inst_count;
             |lcor|::stamp_inst_field(ir, siid, fidx, |psi|::ACC_OP_READ);
-            let f_dm: u64 = |psi|::type_domain_mask(prog, fty);
-            match ir.erased_mode == 0 && res.val_id > 0 && (f_dm & (~7u64)) != 0 {
-                true -> {
-                    ir.erased_mode = |psi|::INST_ERASED;
-                    _ = |lcon|::emit_mask_domain_preds(src, prog, f_dm, |psi|::OP_ASSUME, res.val_id, pos, ir);
-                    ir.erased_mode = 0;
-                },
-                _ -> {
-                }
-            };
-            res
+            match res.val_id == 0 || retain_field_domains(src, prog, fty, res.val_id, pos, ir) {
+                true -> res,
+                _ -> |lcor|::err_expr_d(ir, 212, pos)
+            }
         }
         machine emit_inv_reprobe_if_needed(
             src: @[u8],
