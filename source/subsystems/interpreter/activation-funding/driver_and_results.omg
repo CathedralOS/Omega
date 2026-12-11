@@ -205,3 +205,93 @@ public machine preflight_complete_activation_output(
         && preflight_input.has_element_view);
     !preflight_input.has_destination && !preflight_input.has_rebound_claims && non_structural_metadata_clean && structural_companion_exclusive
 }
+
+// Lockstep-first claim-path multiset match (mirrors `results.rs::publish`).
+machine claim_paths_lockstep_equal_loop(
+    expected_paths: @[u64],
+    actual_paths: @[u64],
+    entry_index: u64,
+    entry_count: u64
+) -> bool
+    requires entry_count <= expected_paths.length
+    requires entry_count <= actual_paths.length
+    requires entry_index <= entry_count
+    terminates by entry_count - entry_index
+{
+    match entry_index < entry_count {
+        false -> true,
+        true ->
+            match expected_paths[entry_index] != actual_paths[entry_index] {
+                true -> false,
+                false -> claim_paths_lockstep_equal_loop(expected_paths, actual_paths, entry_index + 1u64, entry_count)
+            }
+    }
+}
+
+machine count_matching_path_keys_loop(
+    path_keys: @[u64],
+    entry_index: u64,
+    entry_count: u64,
+    target_key: u64,
+    matched_count: u64
+) -> u64
+    requires entry_count <= path_keys.length
+    requires entry_index <= entry_count
+    requires matched_count <= entry_index
+    terminates by entry_count - entry_index
+{
+    match entry_index < entry_count {
+        false -> matched_count,
+        true -> {
+            let next_matched: u64 = match path_keys[entry_index] == target_key {
+                true -> matched_count + 1u64,
+                false -> matched_count
+            };
+            count_matching_path_keys_loop(path_keys, entry_index + 1u64, entry_count, target_key, next_matched)
+        }
+    }
+}
+
+machine verify_claim_path_multiplicities_loop(
+    expected_paths: @[u64],
+    actual_paths: @[u64],
+    entry_index: u64,
+    entry_count: u64
+) -> bool
+    requires entry_count <= expected_paths.length
+    requires entry_count <= actual_paths.length
+    requires entry_index <= entry_count
+    terminates by entry_count - entry_index
+{
+    match entry_index < entry_count {
+        false -> true,
+        true -> {
+            let target_key: u64 = expected_paths[entry_index];
+            let expected_multiplicity: u64 = count_matching_path_keys_loop(expected_paths, 0u64, entry_count, target_key, 0u64);
+            let actual_multiplicity: u64 = count_matching_path_keys_loop(actual_paths, 0u64, entry_count, target_key, 0u64);
+            match expected_multiplicity != actual_multiplicity {
+                true -> false,
+                false -> verify_claim_path_multiplicities_loop(expected_paths, actual_paths, entry_index + 1u64, entry_count)
+            }
+        }
+    }
+}
+
+public machine claim_paths_match_lockstep_or_multiset(
+    expected_paths: @[u64],
+    expected_count: u64,
+    actual_paths: @[u64],
+    actual_count: u64
+) -> bool
+    requires expected_count <= expected_paths.length
+    requires actual_count <= actual_paths.length
+{
+    match expected_count != actual_count {
+        true -> false,
+        false ->
+            match claim_paths_lockstep_equal_loop(expected_paths, actual_paths, 0u64, expected_count) {
+                true -> true,
+                false -> verify_claim_path_multiplicities_loop(expected_paths, actual_paths, 0u64, expected_count)
+            }
+    }
+}

@@ -405,7 +405,9 @@ impl ActivationCase {
     ) -> Result<()> {
         let result = op.result.as_structural().ok_or(malformed())?;
         if self.value.projected_qualifications.len() > 1 {
-            self.value.projected_qualifications.sort();
+            if !self.value.projected_qualifications.is_sorted() {
+                self.value.projected_qualifications.sort_unstable();
+            }
             self.value.projected_qualifications.dedup();
         }
         self.storage.validate_projected_memberships(
@@ -423,19 +425,31 @@ impl ActivationCase {
                 active.push(binding);
             }
         }
-        let mut required: Vec<_> = active
+        if active.len() != self.claim_paths.len() {
+            return Err(TerminalInterpretError::ClaimTransferMismatch);
+        }
+        let claim_paths_match_lockstep = active
             .iter()
-            .map(|binding| binding.path.as_slice())
-            .collect();
-        required.sort_unstable();
-        self.claim_paths.sort_unstable();
-        if required.len() != self.claim_paths.len()
-            || required
+            .zip(&self.claim_paths)
+            .all(|(binding, actual_path)| binding.path == *actual_path);
+        if !claim_paths_match_lockstep {
+            let mut required: Vec<_> = active
+                .iter()
+                .map(|binding| binding.path.as_slice())
+                .collect();
+            if !required.is_sorted() {
+                required.sort_unstable();
+            }
+            if !self.claim_paths.is_sorted() {
+                self.claim_paths.sort_unstable();
+            }
+            if required
                 .iter()
                 .zip(&self.claim_paths)
                 .any(|(expected_path, actual_path)| *expected_path != actual_path.as_slice())
-        {
-            return Err(TerminalInterpretError::ClaimTransferMismatch);
+            {
+                return Err(TerminalInterpretError::ClaimTransferMismatch);
+            }
         }
         for &argument in remaining_inputs {
             if argument.access == StructuralAccess::Owned && !self.consumed.contains(argument) {

@@ -160,27 +160,37 @@ impl TerminalExecution<'_> {
         if declared.len() != supply.references.len() {
             return Err(malformed());
         }
-        if declared.len() <= 8 {
-            if !declared
-                .iter()
-                .all(|path| supply.references.iter().any(|(offered, _)| offered == path))
-            {
-                return Err(malformed());
-            }
-        } else {
-            declared.sort_unstable();
-            let mut offered_paths: Vec<&[CanonicalStructuralPathSegment]> = supply
-                .references
-                .iter()
-                .map(|(offered, _)| offered.as_slice())
-                .collect();
-            offered_paths.sort_unstable();
-            if declared
-                .iter()
-                .zip(offered_paths)
-                .any(|(expected, offered)| expected.as_slice() != offered)
-            {
-                return Err(malformed());
+        let paths_match_lockstep = declared
+            .iter()
+            .zip(&supply.references)
+            .all(|(expected, (offered, _))| expected == offered);
+        if !paths_match_lockstep {
+            if declared.len() <= 8 {
+                if !declared
+                    .iter()
+                    .all(|path| supply.references.iter().any(|(offered, _)| offered == path))
+                {
+                    return Err(malformed());
+                }
+            } else {
+                if !declared.is_sorted() {
+                    declared.sort_unstable();
+                }
+                let mut offered_paths: Vec<&[CanonicalStructuralPathSegment]> = supply
+                    .references
+                    .iter()
+                    .map(|(offered, _)| offered.as_slice())
+                    .collect();
+                if !offered_paths.is_sorted() {
+                    offered_paths.sort_unstable();
+                }
+                if declared
+                    .iter()
+                    .zip(offered_paths)
+                    .any(|(expected, offered)| expected.as_slice() != offered)
+                {
+                    return Err(malformed());
+                }
             }
         }
         let view = TerminalStructuralValue {
@@ -222,7 +232,9 @@ impl TerminalExecution<'_> {
                 // Aggregate validation follows declaration order; storage and
                 // backing rows use canonical paths even when field IDs differ.
                 let mut values = aggregate.canonical_contents();
-                values.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+                if values.len() > 1 && !values.is_sorted_by(|left, right| left.path <= right.path) {
+                    values.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+                }
                 let description = contents::describe(self, &view, access, Some(&values))?;
                 if description.requires_erased_establishment || description.requires_atomic_storage
                 {
@@ -237,7 +249,9 @@ impl TerminalExecution<'_> {
                         _ => return Err(malformed()),
                     }
                 }
-                leaves.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+                if leaves.len() > 1 && !leaves.is_sorted_by(|left, right| left.path <= right.path) {
+                    leaves.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+                }
                 if leaves.len() != scalars.len() || values.len() != scalars.len() {
                     return Err(malformed());
                 }
@@ -535,7 +549,9 @@ impl TerminalExecution<'_> {
         }
         storage.stage_case(member_root, result.structural_type, result_case)?;
         if value.projected_qualifications.len() > 1 {
-            value.projected_qualifications.sort();
+            if !value.projected_qualifications.is_sorted() {
+                value.projected_qualifications.sort_unstable();
+            }
             value.projected_qualifications.dedup();
         }
         let shape = &self

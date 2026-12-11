@@ -63,25 +63,33 @@ fn bind_constructor_claims(
         return Err(invalid());
     }
     if transported.len() > 1 {
-        transported.sort_unstable_by_key(|(id, _)| *id);
+        if !transported.is_sorted_by_key(|(id, _)| *id) {
+            transported.sort_unstable_by_key(|(id, _)| *id);
+        }
         if transported.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(invalid());
         }
     }
+    let mut consumed_transported = vec![false; transported.len()];
+    let mut remaining_transported = transported.len();
     let mut bound = Vec::with_capacity(result.claims.len());
     for binding in &result.claims {
-        let transported_position = transported.binary_search_by_key(&binding.claim, |(id, _)| *id);
+        let transported_position = transported
+            .binary_search_by_key(&binding.claim, |(id, _)| *id)
+            .ok()
+            .filter(|&position| !consumed_transported[position]);
         if !active(&binding.path)? {
-            if transported_position.is_ok() || is_live(binding.claim) {
+            if transported_position.is_some() || is_live(binding.claim) {
                 return Err(invalid());
             }
             continue;
         }
         match transported_position {
-            Ok(position) if transported[position].1 == binding.path => {
-                transported.remove(position);
+            Some(position) if transported[position].1 == binding.path => {
+                consumed_transported[position] = true;
+                remaining_transported -= 1;
             }
-            Err(_) if nominal_root == Some(binding.claim) => {}
+            None if nominal_root == Some(binding.claim) => {}
             _ => return Err(invalid()),
         }
         bound.push((
@@ -93,11 +101,13 @@ fn bind_constructor_claims(
             ),
         ));
     }
-    if !transported.is_empty() {
+    if remaining_transported != 0 {
         return Err(invalid());
     }
     if bound.len() > 1 {
-        bound.sort_unstable_by_key(|(id, _)| *id);
+        if !bound.is_sorted_by_key(|(id, _)| *id) {
+            bound.sort_unstable_by_key(|(id, _)| *id);
+        }
         if bound.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(invalid());
         }
