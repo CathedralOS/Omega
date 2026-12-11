@@ -838,3 +838,87 @@ fn radix_parsing_packs_power_of_two_limbs_and_chunks_general_bases() {
     assert_eq!(BigInt::from_str_radix("10", 1), None);
     assert_eq!(BigInt::from_str_radix("10", 37), None);
 }
+
+#[test]
+fn rational_cmp_fast_paths_and_negative_ieee_rounding_match_exact_arithmetic() {
+    // Single-limb u128 cross-multiply fast path (including near-u64::MAX operands and negatives).
+    let max_over_m1 =
+        BigRational::new(BigInt::from_u64(u64::MAX), BigInt::from_u64(u64::MAX - 1)).unwrap();
+    let m1_over_m2 = BigRational::new(
+        BigInt::from_u64(u64::MAX - 1),
+        BigInt::from_u64(u64::MAX - 2),
+    )
+    .unwrap();
+    assert_eq!(max_over_m1.cmp_value(&m1_over_m2), std::cmp::Ordering::Less);
+    assert_eq!(
+        max_over_m1.negate().cmp_value(&m1_over_m2.negate()),
+        std::cmp::Ordering::Greater
+    );
+
+    // Multi-limb O(1) bit-length fast reject (separated by >= 2 bits) and exact 1-bit boundary.
+    let big_a = BigRational::new(
+        BigInt::from_u64(3).shl_bits(120),
+        BigInt::from_u64(5).shl_bits(60).add(&BigInt::from_u64(1)),
+    )
+    .unwrap();
+    let big_b = BigRational::new(
+        BigInt::from_u64(3).shl_bits(125),
+        BigInt::from_u64(5).shl_bits(60).add(&BigInt::from_u64(3)),
+    )
+    .unwrap();
+    assert_eq!(big_a.cmp_value(&big_b), std::cmp::Ordering::Less);
+    assert_eq!(big_b.cmp_value(&big_a), std::cmp::Ordering::Greater);
+    assert_eq!(
+        big_a.negate().cmp_value(&big_b.negate()),
+        std::cmp::Ordering::Greater
+    );
+
+    // Adjacent bit-length boundary where left_bits + 1 == right_bits yet left > right:
+    // (3*2^70 / 2*2^70) vs (4*2^70 / 3*2^70) => 9/6 > 8/6 with bit lengths (72+72)=144 vs (73+72)=145.
+    let near_left = BigRational::new(
+        BigInt::from_u64(3).shl_bits(70).add(&BigInt::from_u64(1)),
+        BigInt::from_u64(2).shl_bits(70).add(&BigInt::from_u64(1)),
+    )
+    .unwrap();
+    let near_right = BigRational::new(
+        BigInt::from_u64(4).shl_bits(70).add(&BigInt::from_u64(1)),
+        BigInt::from_u64(3).shl_bits(70).add(&BigInt::from_u64(1)),
+    )
+    .unwrap();
+    assert_eq!(
+        near_left.cmp_value(&near_right),
+        std::cmp::Ordering::Greater
+    );
+    assert_eq!(
+        near_left.negate().cmp_value(&near_right.negate()),
+        std::cmp::Ordering::Less
+    );
+
+    // Negative IEEE rounding without abs-clone (shift == 0 exact integer, power-of-two, general denominator).
+    let exact_neg = BigRational::from_integer(BigInt::from_i64(-(1i64 << 52) - 3));
+    assert_eq!(
+        exact_neg
+            .to_f64_with_rounding(super::IeeeRounding::NearestTiesToEven)
+            .to_bits(),
+        (-((1i64 << 52) as f64 + 3.0)).to_bits()
+    );
+    let neg_third = BigRational::new(BigInt::from_i64(-1), BigInt::from_i64(3)).unwrap();
+    assert_eq!(
+        neg_third
+            .to_f64_with_rounding(super::IeeeRounding::NearestTiesToEven)
+            .to_bits(),
+        (-1.0_f64 / 3.0_f64).to_bits()
+    );
+    assert_eq!(
+        neg_third
+            .to_f64_with_rounding(super::IeeeRounding::TowardNegative)
+            .to_bits(),
+        f64::from_bits((-1.0_f64 / 3.0_f64).to_bits() + 1).to_bits()
+    );
+    assert_eq!(
+        neg_third
+            .to_f64_with_rounding(super::IeeeRounding::TowardPositive)
+            .to_bits(),
+        (-1.0_f64 / 3.0_f64).to_bits()
+    );
+}
