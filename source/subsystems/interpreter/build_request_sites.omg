@@ -1,0 +1,221 @@
+use {source_admission}/custody.omg;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as tables;
+use {compiler_foundation}/check_state.omg as check;
+use {compiler_psi}/psi.omg;
+use psi_wire_codec.omg as codec;
+use psi_wire.omg as publication;
+
+public const PATH_DEPENDENCY: u8 = 1;
+public const VALIDATE_DEPENDENCY: u8 = 2;
+
+// A single fresh output consumes one captured source image and its checked
+// machine bodies. A second publication cannot append to that output.
+public machine publish_checked_build(
+    source: @[u8],
+    declarations: @|pops|::ProgramArena,
+    installed_prelude: @|custody|::SourceFile,
+    bodies: @[|psi|::TerminalMachine],
+    checks: @[|check|::CheckState],
+    program: @mutable |codec|::PsiModule
+) -> bool
+    terminates?
+{
+    transition bodies.length != 0 && bodies.length == checks.length && bodies.length < |codec|::PSI_MAX_MACHINES {
+        true -> {
+            let file: u64 = begin_publication(source, declarations, installed_prelude, program);
+            transition file > 0 {
+                true -> walk(source, declarations, file, bodies, checks, program, 0),
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+    machine walk(
+        source: @[u8],
+        declarations: @|pops|::ProgramArena,
+        file: u64,
+        bodies: @[|psi|::TerminalMachine],
+        checks: @[|check|::CheckState],
+        program: @mutable |codec|::PsiModule,
+        i: u64
+    ) -> bool
+        requires bodies.length == checks.length, bodies.length < |codec|::PSI_MAX_MACHINES
+        terminates?
+    {
+        transition i < bodies.length && i < checks.length {
+            true -> {
+                let ok: bool = append_machine(source, declarations, file, @bodies[i], @checks[i], program);
+                transition ok {
+                    true -> walk(source, declarations, file, bodies, checks, program, i + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+// Publish a single checked entry directly from the compiler's reusable arenas.
+public machine publish_checked_build_machine(
+    source: @[u8],
+    declarations: @|pops|::ProgramArena,
+    installed_prelude: @|custody|::SourceFile,
+    body: @|psi|::TerminalMachine,
+    checked: @|check|::CheckState,
+    program: @mutable |codec|::PsiModule
+) -> bool
+    terminates?
+{
+    let file: u64 = begin_publication(source, declarations, installed_prelude, program);
+    transition file > 0 {
+        true -> append_machine(source, declarations, file, body, checked, program),
+        _ -> false
+    }
+}
+
+machine begin_publication(
+    source: @[u8],
+    declarations: @|pops|::ProgramArena,
+    installed_prelude: @|custody|::SourceFile,
+    program: @mutable |codec|::PsiModule
+) -> u64
+    terminates?
+{
+    let row: |custody|::TextSpan = installed_prelude.path;
+    let text: |custody|::TextSpan = installed_prelude.source;
+    let root: bool = |tables|::canon_span_eq_lit(source, row.start, row.len, @|custody|::BUILD_PRELUDE_ROOT[..]);
+    let owned: bool = installed_prelude.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN && installed_prelude.dependency_scope == |provenance|::DEP_SCOPE_BUILD
+        && !installed_prelude.has_package_identity && installed_prelude.resolution_stratum == |custody|::STRATUM_BASE;
+    let fresh: bool = !program.build_invocation && program.machine_count == 0 && program.blk_count == 0 && program.op_count == 0;
+    let prelude: u64 = match fresh && owned && root && text.len > 0 && text.start <= source.length && text.len <= source.length - text.start {
+        true -> indexed_prelude(declarations, row, text, 1, 0),
+        _ -> 0
+    };
+    match prelude != 0 {
+        true -> {
+            program.build_invocation = true;
+        },
+        _ -> {
+        }
+    };
+    prelude
+}
+
+machine append_machine(
+    source: @[u8],
+    declarations: @|pops|::ProgramArena,
+    file: u64,
+    body: @|psi|::TerminalMachine,
+    checked: @|check|::CheckState,
+    program: @mutable |codec|::PsiModule
+) -> bool
+    terminates?
+{
+    let previous: u64 = program.op_count;
+    transition previous < |codec|::PSI_MAX_OPS && |publication|::append_checked_ir_to_psi(declarations, body, checked, program) {
+        true -> bind_emitted(source, declarations, file, program, previous + 1),
+        _ -> {
+            program.ok = false;
+            false
+        }
+    }
+}
+
+// SourceId belongs to the frozen capture. The index has its own file numbering.
+// Join the exact path and text ranges in the retained source image.
+machine indexed_prelude(
+    declarations: @|pops|::ProgramArena,
+    path: |custody|::TextSpan,
+    text: |custody|::TextSpan,
+    i: u64,
+    found: u64
+) -> u64
+    terminates?
+{
+    transition i <= declarations.file_count && i < |arena|::MAX_FILES {
+        true -> {
+            let file: |tables|::SourceFile = declarations.files[i];
+            let selected: bool = file.src_start == text.start && file.src_len == text.len && file.path_start == path.start && file.path_len == path.len
+                && declarations.mods.file_pkg_id[i] == |arena|::PKG_OMEGA;
+            transition {
+                selected && found > 0 -> 0,
+                selected -> indexed_prelude(declarations, path, text, i + 1, i),
+                _ -> indexed_prelude(declarations, path, text, i + 1, found)
+            }
+        },
+        _ -> found
+    }
+}
+
+machine bind_emitted(
+    source: @[u8],
+    declarations: @|pops|::ProgramArena,
+    prelude: u64,
+    program: @mutable |codec|::PsiModule,
+    i: u64
+) -> bool
+    terminates?
+{
+    transition i <= program.op_count && i < |codec|::PSI_MAX_OPS {
+        true -> {
+            let requirement: u64 = program.op_source_boundary[i] as u64;
+            let action: u8 = match requirement > 0 && requirement < |arena|::MAX_DECLS && requirement <= declarations.decl_count && program.op_arg0[i] == requirement {
+                true -> classify(source, declarations, prelude, requirement, program.op_imm[i], program.op_res_ty[i], program.op_dst[i]),
+                _ -> 0
+            };
+            program.op_build_request[i] = action;
+            bind_emitted(source, declarations, prelude, program, i + 1)
+        },
+        _ -> true
+    }
+}
+
+machine classify(
+    source: @[u8],
+    declarations: @|pops|::ProgramArena,
+    prelude: u64,
+    requirement: u64,
+    arguments: u64,
+    result_type: u16,
+    destination: u64
+) -> u8
+    requires requirement < |arena|::MAX_DECLS
+    terminates?
+{
+    let operation: |tables|::Decl = declarations.decls[requirement];
+    let parent: u64 = operation.parent_decl;
+    transition operation.file_id == prelude && operation.kind == |arena|::DECL_MACHINE && operation.param_count == arguments && parent > 0 && parent <= declarations.decl_count
+            && parent < |arena|::MAX_DECLS {
+        true -> {
+            let owner: |tables|::Decl = declarations.decls[parent];
+            let issued: bool = owner.file_id == prelude && owner.kind == |arena|::DECL_BOUNDARY && owner.parent_decl == 0 && |tables|::canon_span_eq_lit(
+                source,
+                owner.name_start,
+                owner.name_len,
+                "BuildRequestOperations"
+            );
+            let record: u64 = |psi|::data_decl_id(result_type);
+            transition {
+                issued && arguments == 6 && destination > 0 && |tables|::canon_span_eq_lit(source, operation.name_start, operation.name_len, "register_path_dependency") && record > 0 && record <= declarations.decl_count && record < |arena|::MAX_DECLS -> {
+                    let registration: |tables|::Decl = declarations.decls[record];
+                    match registration.file_id == prelude && registration.kind == |arena|::DECL_DATA && registration.parent_decl == 0 && |tables|::canon_span_eq_lit(
+                            source,
+                            registration.name_start,
+                            registration.name_len,
+                            "DependencyRegistration"
+                        ) {
+                        true -> PATH_DEPENDENCY,
+                        _ -> 0
+                    }
+                },
+                issued && arguments == 2 && destination == 0 && result_type == |psi|::TY_UNIT && |tables|::canon_span_eq_lit(source, operation.name_start, operation.name_len, "validate_dependency") ->
+                    VALIDATE_DEPENDENCY,
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+}
