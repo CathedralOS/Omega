@@ -1,0 +1,8 @@
+use operator_named_calls_and_signatures_test.omg as onctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_operator_named_calls_and_signatures" };
+    _ = builder.tests.group::<|onctest|::OperatorNamedCallsAndSignaturesTests::run>();
+}

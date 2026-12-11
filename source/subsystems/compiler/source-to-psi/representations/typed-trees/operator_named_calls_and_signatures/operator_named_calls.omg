@@ -1,0 +1,227 @@
+/*
+    Zero-allocation named operator call resolution, static namespace receiver
+    matching, and call-family path eligibility (`operator/named_calls.rs`).
+*/
+
+public const INVALID_ID: u32 = 4294967295u32;
+
+public const SYM_OTHER: u8 = 0u8;
+public const SYM_MODULE: u8 = 1u8;
+public const SYM_BUILTIN_TYPE: u8 = 2u8;
+public const SYM_DATA: u8 = 3u8;
+public const SYM_DOMAIN: u8 = 4u8;
+public const SYM_MACHINE: u8 = 5u8;
+public const SYM_TRAIT: u8 = 6u8;
+
+public data NamedOperatorRow [copy] {
+    symbol: u32;
+    path_start: u32;
+    path_len: u32;
+    param_count: u32;
+    is_visible: bool;
+}
+
+public machine is_static_namespace_kind(
+    kind: u8
+) -> bool {
+    kind == SYM_MODULE || kind == SYM_BUILTIN_TYPE || kind == SYM_DATA || kind == SYM_DOMAIN || kind == SYM_MACHINE || kind == SYM_TRAIT
+}
+
+machine segments_equal_loop(
+    path_segments: @[u32],
+    path_start: u64,
+    receiver_segments: @[u32],
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len
+    requires path_start <= path_segments.length
+    requires len <= path_segments.length - path_start
+    requires len <= receiver_segments.length
+    terminates by len - idx
+{
+    match idx == len {
+        true -> true,
+        false ->
+            match path_segments[path_start + idx] == receiver_segments[idx] {
+                false -> false,
+                true -> segments_equal_loop(path_segments, path_start, receiver_segments, idx + 1u64, len)
+            }
+    }
+}
+
+public machine named_operator_path_matches_call(
+    path_segments: @[u32],
+    operator: NamedOperatorRow,
+    has_static_receiver: bool,
+    receiver_segments: @[u32],
+    target_id: u32
+) -> bool {
+    let start: u64 = operator.path_start as u64;
+    let len: u64 = operator.path_len as u64;
+    match len == 0u64 || start > path_segments.length || len > path_segments.length - start {
+        true -> false,
+        false -> {
+            let prefix_len: u64 = len - 1u64;
+            let last_pos: u64 = start + prefix_len;
+            match last_pos < path_segments.length {
+                false -> false,
+                true -> {
+                    let last_id: u32 = path_segments[last_pos];
+                    match last_id == target_id {
+                        false -> false,
+                        true ->
+                            match has_static_receiver {
+                                false -> true,
+                                true ->
+                                    match prefix_len == receiver_segments.length {
+                                        false -> false,
+                                        true -> segments_equal_loop(path_segments, start, receiver_segments, 0u64, prefix_len)
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine named_operator_arity_fits_call(
+    param_count: u32,
+    argument_count: u32,
+    has_value_receiver: bool
+) -> bool {
+    let pos: u64 = param_count as u64;
+    let args: u64 = argument_count as u64;
+    match has_value_receiver {
+        true -> pos == args + 1u64,
+        false -> pos == args
+    }
+}
+
+public machine is_operator_namespace_loop(
+    operators: @[NamedOperatorRow],
+    path_segments: @[u32],
+    receiver_segments: @[u32],
+    target_id: u32,
+    idx: u64
+) -> bool
+    requires idx <= operators.length
+    terminates by operators.length - idx
+{
+    match idx == operators.length {
+        true -> false,
+        false ->
+            match named_operator_path_matches_call(path_segments, operators[idx], true, receiver_segments, target_id) {
+                true -> true,
+                false -> is_operator_namespace_loop(operators, path_segments, receiver_segments, target_id, idx + 1u64)
+            }
+    }
+}
+
+machine resolve_unique_named_call_loop(
+    operators: @[NamedOperatorRow],
+    path_segments: @[u32],
+    has_static_receiver: bool,
+    receiver_segments: @[u32],
+    target_id: u32,
+    argument_count: u32,
+    has_value_receiver: bool,
+    idx: u64,
+    matched_symbol: u32
+) -> u32
+    requires idx <= operators.length
+    terminates by operators.length - idx
+{
+    match idx == operators.length {
+        true -> matched_symbol,
+        false -> {
+            let op: NamedOperatorRow = operators[idx];
+            let fits: bool = op.is_visible && named_operator_path_matches_call(path_segments, op, has_static_receiver, receiver_segments, target_id)
+                && named_operator_arity_fits_call(op.param_count, argument_count, has_value_receiver);
+            match fits {
+                false ->
+                    resolve_unique_named_call_loop(
+                        operators,
+                        path_segments,
+                        has_static_receiver,
+                        receiver_segments,
+                        target_id,
+                        argument_count,
+                        has_value_receiver,
+                        idx + 1u64,
+                        matched_symbol
+                    ),
+                true ->
+                    match matched_symbol == INVALID_ID {
+                        // Stop immediately on the second candidate without allocating.
+                        false -> INVALID_ID,
+                        true ->
+                            resolve_unique_named_call_loop(
+                                operators,
+                                path_segments,
+                                has_static_receiver,
+                                receiver_segments,
+                                target_id,
+                                argument_count,
+                                has_value_receiver,
+                                idx + 1u64,
+                                op.symbol
+                            )
+                    }
+            }
+        }
+    }
+}
+
+public machine resolve_unique_named_call(
+    operators: @[NamedOperatorRow],
+    path_segments: @[u32],
+    has_static_receiver: bool,
+    receiver_segments: @[u32],
+    target_id: u32,
+    argument_count: u32,
+    has_value_receiver: bool
+) -> u32 {
+    resolve_unique_named_call_loop(
+        operators,
+        path_segments,
+        has_static_receiver,
+        receiver_segments,
+        target_id,
+        argument_count,
+        has_value_receiver,
+        0u64,
+        INVALID_ID
+    )
+}
+
+public machine selected_call_has_no_runtime_receiver(
+    path_segments: @[u32],
+    operator: NamedOperatorRow,
+    argument_count: u32,
+    has_receiver: bool,
+    receiver_is_static_namespace: bool,
+    receiver_segments: @[u32],
+    target_id: u32
+) -> bool {
+    match argument_count == operator.param_count {
+        false -> false,
+        true ->
+            match has_receiver {
+                false -> named_operator_path_matches_call(path_segments, operator, false, receiver_segments, target_id),
+                true -> receiver_is_static_namespace && named_operator_path_matches_call(path_segments, operator, true, receiver_segments, target_id)
+            }
+    }
+}
+
+public machine named_call_family_path_allowed(
+    receiver_missing: bool,
+    receiver_valid: bool,
+    receiver_kind: u8
+) -> bool {
+    match receiver_missing {
+        true -> true,
+        false -> receiver_valid && is_static_namespace_kind(receiver_kind)
+    }
+}

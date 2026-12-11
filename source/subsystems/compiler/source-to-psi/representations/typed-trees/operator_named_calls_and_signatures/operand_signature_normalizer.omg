@@ -1,0 +1,435 @@
+/*
+    Operand signature type-parameter first-occurrence normalization, callable
+    operand bitmask scanning, and single-buffer signature rendering
+    (`operator/operand_signatures.rs`).
+*/
+
+public const INVALID_INDEX: u64 = 18446744073709551615u64;
+
+public const TYPE_TAG_UNIT: u8 = 0u8;
+public const TYPE_TAG_NAMED: u8 = 1u8;
+public const TYPE_TAG_UNARY: u8 = 2u8;
+public const TYPE_TAG_GENERIC: u8 = 3u8;
+public const TYPE_TAG_CALLABLE: u8 = 4u8;
+
+public data OperandTypeNode [copy] {
+    tag: u8;
+    symbol: u32;
+    child: u32;
+    args_start: u32;
+    args_len: u32;
+    masked_symbol: u32;
+    has_masked_symbol: bool;
+}
+
+public data CanonicalInsertResult [copy] {
+    found: bool;
+    index: u64;
+    canonical_len: u64;
+}
+
+public data OperandScanResult [copy] {
+    callable_mask: u64;
+    canonical_len: u64;
+}
+
+machine slice_contains_u32_loop(
+    items: @[u32],
+    limit: u64,
+    target: u32,
+    idx: u64
+) -> bool
+    requires limit <= items.length
+    requires idx <= limit
+    terminates by limit - idx
+{
+    match idx == limit {
+        true -> false,
+        false ->
+            match items[idx] == target {
+                true -> true,
+                false -> slice_contains_u32_loop(items, limit, target, idx + 1u64)
+            }
+    }
+}
+
+machine find_u32_index_loop(
+    items: @[u32],
+    limit: u64,
+    target: u32,
+    idx: u64
+) -> u64
+    requires limit <= items.length
+    requires idx <= limit
+    ensures result <= limit
+    terminates by limit - idx
+{
+    match idx == limit {
+        true -> limit,
+        false ->
+            match items[idx] == target {
+                true -> idx,
+                false -> find_u32_index_loop(items, limit, target, idx + 1u64)
+            }
+    }
+}
+
+public machine normalizer_record_symbol(
+    declared: @[u32],
+    masked: @[u32],
+    masked_len: u64,
+    canonical: @mutable [u32],
+    canonical_len: u64,
+    symbol: u32
+) -> CanonicalInsertResult
+    requires masked_len <= masked.length
+    requires canonical_len <= canonical.length
+    ensures result.canonical_len <= canonical.length
+{
+    match declared.length == 0u64 {
+        true -> CanonicalInsertResult {
+                found: false,
+                index: INVALID_INDEX,
+                canonical_len: canonical_len
+            },
+        false ->
+            match slice_contains_u32_loop(masked, masked_len, symbol, 0u64) || !slice_contains_u32_loop(declared, declared.length, symbol, 0u64) {
+                true -> CanonicalInsertResult {
+                        found: false,
+                        index: INVALID_INDEX,
+                        canonical_len: canonical_len
+                    },
+                false -> {
+                    let existing: u64 = find_u32_index_loop(canonical, canonical_len, symbol, 0u64);
+                    match existing < canonical_len {
+                        true -> CanonicalInsertResult { found: true, index: existing, canonical_len: canonical_len },
+                        false ->
+                            match canonical_len < canonical.length {
+                                false -> CanonicalInsertResult {
+                                        found: false,
+                                        index: INVALID_INDEX,
+                                        canonical_len: canonical_len
+                                    },
+                                true -> {
+                                    canonical[canonical_len] = symbol;
+                                    CanonicalInsertResult {
+                                        found: true,
+                                        index: canonical_len,
+                                        canonical_len: canonical_len + 1u64
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine push_args_reverse_loop(
+    arg_handles: @[u32],
+    start: u64,
+    remaining: u64,
+    work: @mutable [u32],
+    sp: u64
+) -> u64
+    requires sp <= work.length
+    requires start <= arg_handles.length
+    requires remaining <= arg_handles.length - start
+    ensures result <= work.length
+    terminates by remaining
+{
+    match remaining == 0u64 || sp == work.length {
+        true -> sp,
+        false -> {
+            // Push in reverse so earlier arguments are popped and normalized first.
+            let pos: u64 = start + (remaining - 1u64);
+            match pos < arg_handles.length {
+                false -> sp,
+                true -> {
+                    work[sp] = arg_handles[pos];
+                    push_args_reverse_loop(arg_handles, start, remaining - 1u64, work, sp + 1u64)
+                }
+            }
+        }
+    }
+}
+
+data WalkOutcome [copy] {
+    contains_callable: bool;
+    canonical_len: u64;
+}
+
+machine scan_single_operand_loop(
+    nodes: @[OperandTypeNode],
+    arg_handles: @[u32],
+    declared: @[u32],
+    masked: @mutable [u32],
+    masked_len: u64,
+    canonical: @mutable [u32],
+    canonical_len: u64,
+    work: @mutable [u32],
+    sp: u64,
+    contains_callable: bool,
+    budget: u64
+) -> WalkOutcome
+    requires masked_len <= masked.length
+    requires canonical_len <= canonical.length
+    requires sp <= work.length
+    ensures result.canonical_len <= canonical.length
+    terminates by budget
+{
+    match sp == 0u64 || budget == 0u64 || (declared.length == 0u64 && contains_callable) {
+        true -> WalkOutcome {
+                contains_callable: contains_callable,
+                canonical_len: canonical_len
+            },
+        false -> {
+            let next_sp: u64 = sp - 1u64;
+            let handle: u32 = work[next_sp];
+            let idx: u64 = handle as u64;
+            match idx >= nodes.length {
+                true ->
+                    scan_single_operand_loop(
+                        nodes,
+                        arg_handles,
+                        declared,
+                        masked,
+                        masked_len,
+                        canonical,
+                        canonical_len,
+                        work,
+                        next_sp,
+                        contains_callable,
+                        budget - 1u64
+                    ),
+                false -> {
+                    let node: OperandTypeNode = nodes[idx];
+                    match node.tag == TYPE_TAG_NAMED {
+                        true -> {
+                            let ins: CanonicalInsertResult = normalizer_record_symbol(declared, @masked[..], masked_len, canonical, canonical_len, node.symbol);
+                            scan_single_operand_loop(
+                                nodes,
+                                arg_handles,
+                                declared,
+                                masked,
+                                masked_len,
+                                canonical,
+                                ins.canonical_len,
+                                work,
+                                next_sp,
+                                contains_callable,
+                                budget - 1u64
+                            )
+                        },
+                        false ->
+                            match node.tag == TYPE_TAG_UNARY {
+                                true -> {
+                                    work[next_sp] = node.child;
+                                    scan_single_operand_loop(
+                                        nodes,
+                                        arg_handles,
+                                        declared,
+                                        masked,
+                                        masked_len,
+                                        canonical,
+                                        canonical_len,
+                                        work,
+                                        sp,
+                                        contains_callable,
+                                        budget - 1u64
+                                    )
+                                },
+                                false ->
+                                    match node.tag == TYPE_TAG_GENERIC {
+                                        true -> {
+                                            let ins: CanonicalInsertResult = normalizer_record_symbol(
+                                                declared,
+                                                @masked[..],
+                                                masked_len,
+                                                canonical,
+                                                canonical_len,
+                                                node.symbol
+                                            );
+                                            let start: u64 = node.args_start as u64;
+                                            let len: u64 = node.args_len as u64;
+                                            let pushed_sp: u64 = match start <= arg_handles.length && len <= arg_handles.length - start {
+                                                true -> push_args_reverse_loop(arg_handles, start, len, work, next_sp),
+                                                false -> next_sp
+                                            };
+                                            scan_single_operand_loop(
+                                                nodes,
+                                                arg_handles,
+                                                declared,
+                                                masked,
+                                                masked_len,
+                                                canonical,
+                                                ins.canonical_len,
+                                                work,
+                                                pushed_sp,
+                                                contains_callable,
+                                                budget - 1u64
+                                            )
+                                        },
+                                        false ->
+                                            match node.tag == TYPE_TAG_CALLABLE {
+                                                true -> {
+                                                    let next_masked_len: u64 = match node.has_masked_symbol && masked_len < masked.length {
+                                                        true -> {
+                                                            masked[masked_len] = node.masked_symbol;
+                                                            masked_len + 1u64
+                                                        },
+                                                        false -> masked_len
+                                                    };
+                                                    work[next_sp] = node.child;
+                                                    scan_single_operand_loop(
+                                                        nodes,
+                                                        arg_handles,
+                                                        declared,
+                                                        masked,
+                                                        next_masked_len,
+                                                        canonical,
+                                                        canonical_len,
+                                                        work,
+                                                        sp,
+                                                        true,
+                                                        budget - 1u64
+                                                    )
+                                                },
+                                                false ->
+                                                    scan_single_operand_loop(
+                                                        nodes,
+                                                        arg_handles,
+                                                        declared,
+                                                        masked,
+                                                        masked_len,
+                                                        canonical,
+                                                        canonical_len,
+                                                        work,
+                                                        next_sp,
+                                                        contains_callable,
+                                                        budget - 1u64
+                                                    )
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_operands_loop(
+    nodes: @[OperandTypeNode],
+    arg_handles: @[u32],
+    declared: @[u32],
+    operand_roots: @[u32],
+    idx: u64,
+    masked: @mutable [u32],
+    canonical: @mutable [u32],
+    canonical_len: u64,
+    work: @mutable [u32],
+    callable_mask: u64
+) -> OperandScanResult
+    requires idx <= operand_roots.length
+    requires canonical_len <= canonical.length
+    ensures result.canonical_len <= canonical.length
+    terminates by operand_roots.length - idx
+{
+    match idx == operand_roots.length || work.length == 0u64 {
+        true -> OperandScanResult { callable_mask: callable_mask, canonical_len: canonical_len },
+        false -> {
+            work[0u64] = operand_roots[idx];
+            let outcome: WalkOutcome = scan_single_operand_loop(nodes, arg_handles, declared, masked, 0u64, canonical, canonical_len, work, 1u64, false, 64u64);
+            let next_mask: u64 = match outcome.contains_callable && idx < 64u64 {
+                true -> callable_mask | (1u64 << idx),
+                false -> callable_mask
+            };
+            scan_operands_loop(nodes, arg_handles, declared, operand_roots, idx + 1u64, masked, canonical, outcome.canonical_len, work, next_mask)
+        }
+    }
+}
+
+public machine scan_operand_signature(
+    nodes: @[OperandTypeNode],
+    arg_handles: @[u32],
+    declared: @[u32],
+    operand_roots: @[u32],
+    masked: @mutable [u32],
+    canonical: @mutable [u32],
+    work: @mutable [u32]
+) -> OperandScanResult
+    ensures result.canonical_len <= canonical.length
+{
+    scan_operands_loop(nodes, arg_handles, declared, operand_roots, 0u64, masked, canonical, 0u64, work, 0u64)
+}
+
+machine copy_bytes_loop(
+    src: @[u8],
+    src_start: u64,
+    remaining: u64,
+    out: @mutable [u8],
+    written: u64
+) -> u64
+    requires written <= out.length
+    ensures result <= out.length
+    terminates by remaining
+{
+    match remaining == 0u64 || src_start >= src.length || written == out.length {
+        true -> written,
+        false -> {
+            out[written] = src[src_start];
+            copy_bytes_loop(src, src_start + 1u64, remaining - 1u64, out, written + 1u64)
+        }
+    }
+}
+
+public data TextSpan [copy] {
+    start: u32;
+    len: u32;
+}
+
+machine join_operand_texts_loop(
+    text_pool: @[u8],
+    spans: @[TextSpan],
+    idx: u64,
+    out: @mutable [u8],
+    written: u64
+) -> u64
+    requires idx <= spans.length
+    requires written <= out.length
+    ensures result <= out.length
+    terminates by spans.length - idx
+{
+    match idx == spans.length {
+        true -> written,
+        false -> {
+            let after_sep: u64 = match idx > 0u64 && out.length >= 2u64 && written <= out.length - 2u64 {
+                true -> {
+                    out[written] = 44u8;
+                    out[written + 1u64] = 32u8;
+                    written + 2u64
+                },
+                false -> written
+            };
+            let span: TextSpan = spans[idx];
+            let s_start: u64 = span.start as u64;
+            let s_len: u64 = span.len as u64;
+            let next_written: u64 = match s_start <= text_pool.length && s_len <= text_pool.length - s_start {
+                true -> copy_bytes_loop(text_pool, s_start, s_len, out, after_sep),
+                false -> after_sep
+            };
+            join_operand_texts_loop(text_pool, spans, idx + 1u64, out, next_written)
+        }
+    }
+}
+
+public machine write_joined_operand_signature(
+    text_pool: @[u8],
+    spans: @[TextSpan],
+    out: @mutable [u8]
+) -> u64
+    ensures result <= out.length
+{
+    join_operand_texts_loop(text_pool, spans, 0u64, out, 0u64)
+}
