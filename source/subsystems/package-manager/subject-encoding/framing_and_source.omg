@@ -36,6 +36,7 @@ public data BoundedEncoder [copy] {
     maximum: u64;
     budget_used: u64;
     budget_max: u64;
+    counting: bool;
     failed: bool;
     lineage_validations: u64;
 }
@@ -344,6 +345,25 @@ public machine encoder_new(
         maximum: clamped_max,
         budget_used: 0u64,
         budget_max: budget_max,
+        counting: false,
+        failed: false,
+        lineage_validations: 0u64
+    }
+}
+
+// Mirrors `encoding/framing.rs::Encoder::counting` for zero-allocation limit checks.
+public machine encoder_counting(
+    maximum: u64
+) -> BoundedEncoder {
+    let base: BoundedEncoder = encoder_new(maximum, 0u64);
+    BoundedEncoder {
+        buf: base.buf,
+        len: 0u64,
+        reserved: 0u64,
+        maximum: base.maximum,
+        budget_used: 0u64,
+        budget_max: 0u64,
+        counting: true,
         failed: false,
         lineage_validations: 0u64
     }
@@ -503,15 +523,31 @@ public machine encoder_fixed_fill(
             transition (cur_len <= 256u64 && count <= 256u64 - cur_len) {
                 true -> {
                     let req: u64 = cur_len + count;
-                    let ok: bool = ensure_capacity(enc, req);
-                    transition (ok) {
+                    transition (enc.counting) {
                         true -> {
-                            _ = write_fill_loop(enc, cur_len, 0u64, count, fill, 256u64);
-                            enc.len = req;
-                            0u64
+                            transition (req <= enc.maximum) {
+                                true -> {
+                                    enc.len = req;
+                                    0u64
+                                },
+                                false -> {
+                                    enc.failed = true;
+                                    0u64
+                                }
+                            }
                         },
                         false -> {
-                            0u64
+                            let ok: bool = ensure_capacity(enc, req);
+                            transition (ok) {
+                                true -> {
+                                    _ = write_fill_loop(enc, cur_len, 0u64, count, fill, 256u64);
+                                    enc.len = req;
+                                    0u64
+                                },
+                                false -> {
+                                    0u64
+                                }
+                            }
                         }
                     }
                 },

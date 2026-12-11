@@ -46,6 +46,33 @@ pub(in super::super) fn encode_subject(
     Ok(encoder.finish())
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(in super::super) fn validate_subject_encoding(
+    target_profile: TargetProfile,
+    root: &CanonicalRootSourceSelection,
+    packages: &[ResolvedSourceIdentity],
+    package_navigations: &[PackageSourceNavigation],
+    package_dependency_projections: &[DependencyProjections],
+    dependency_requests: &[CanonicalDependencySourceSelection],
+    catalog_dependencies: &[super::super::CanonicalCatalogDependency],
+    limits: CanonicalSourceClosureSubjectLimits,
+    budget: &mut Budget,
+) -> Result<(), CanonicalSourceClosureSubjectError> {
+    let mut encoder = Encoder::counting(budget, limits.maximum_record_bytes);
+    encode_subject_to(
+        &mut encoder,
+        target_profile,
+        root,
+        packages,
+        package_navigations,
+        package_dependency_projections,
+        dependency_requests,
+        catalog_dependencies,
+        limits,
+    )?;
+    encoder.check()
+}
+
 fn encode_subject_to(
     encoder: &mut Encoder,
     target_profile: TargetProfile,

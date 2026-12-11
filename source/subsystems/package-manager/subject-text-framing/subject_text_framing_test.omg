@@ -205,6 +205,14 @@ public machine test_reader_fast_copy_and_single_pass_number()
     mutable r_rem: |fr|::ReaderState = |fr|::reader_new(buf_rem, 3u64, 160u64, 512u64);
     let rem_res: |fr|::NumberResult = |fr|::reader_count(@mutable r_rem, 100u64);
     assert_true(rem_res.err == |fr|::ERR_COUNT_REMAINING);
+
+    // Zero-allocation borrowed fast path charges 0 budget bytes on unescaped strings!
+    mutable r_borrow: |fr|::ReaderState = |fr|::reader_new(w.buf, w.position, 160u64, 0u64);
+    assert_true(|fr|::reader_expect(@mutable r_borrow, label) == |fr|::ERR_OK);
+    let borrowed: |fr|::BytesResult = |fr|::reader_borrowed_or_owned_bytes(@mutable r_borrow, 32u64);
+    assert_true(borrowed.err == |fr|::ERR_OK);
+    assert_true(|fr|::bytes32_eq(borrowed.bytes, ascii6));
+    assert_true(r_borrow.budget_used == 0u64 && r_borrow.pass2_decodes == 0u64);
 }
 
 public machine test_source_resolution_and_request_roundtrip()
