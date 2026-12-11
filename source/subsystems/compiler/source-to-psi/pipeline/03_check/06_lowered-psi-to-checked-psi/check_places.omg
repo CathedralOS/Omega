@@ -4149,6 +4149,7 @@ public machine check_deref_read_inst(
         let is_sl_addr: bool = |fir|::strip_domains(prog, pty) == |fir|::TY_SLICE && ins.type_id == |fir|::TY_ADDRESS;
         let sl_ok: bool = is_sl_addr && cs.place_state[pid] != |cst|::PSTATE_MOVED && cs.place_state[pid] != |cst|::PSTATE_PARTIAL && (lid == 0
             || (lid < 32 && (cs.loan_active[lid] == |cst|::LOAN_ACTIVE || cs.loan_active[lid] == |cst|::LOAN_FROZEN)));
+        let is_write_handle_copy: bool = pty == |fir|::TY_BORROW_WRITE && |fir|::strip_domains(prog, ins.type_id) == |fir|::TY_BORROW_WRITE && cs.place_recast_uninit[pid] == 0;
         transition {
             sl_ok -> |cint|::set_val_bounds(dst, |cint|::SmInt { neg: 0, mag: 1 }, |cint|::SmInt { neg: 0, mag: |cint|::U64_MAX }, cs),
             is_sl_addr -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
@@ -4156,7 +4157,8 @@ public machine check_deref_read_inst(
                 |cint|::reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
             !erased && cs.place_unest[pid] != 0 -> |cint|::reject(cs, |cst|::CHK_UNESTABLISHED, idx, ins.src_tok),
             !erased && cs.place_inv_open[pid] != 0 -> |cint|::reject(cs, |cst|::CHK_WRITE_ONLY_READ, idx, ins.src_tok),
-            pty == |fir|::TY_BORROW_WRITE || cs.place_recast_uninit[pid] != 0 -> |cint|::reject(cs, |cst|::CHK_WRITE_ONLY_READ, idx, ins.src_tok),
+            (!is_write_handle_copy && pty == |fir|::TY_BORROW_WRITE) || cs.place_recast_uninit[pid] != 0 ->
+                |cint|::reject(cs, |cst|::CHK_WRITE_ONLY_READ, idx, ins.src_tok),
             !|fir|::is_borrow_type(pty) -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
             lid > 0 && lid < 32 -> check_l(prog, ir, ins, idx, dst, pid, lid, cs),
             _ -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok)
@@ -4203,8 +4205,9 @@ public machine check_deref_read_inst(
         let eff_f: u64 = deref_eff_field(ir, pid, rfidx, idx);
         let fmask: u64 = |cown|::field_bit(eff_f);
         let root_taken: bool = is_deref_root_taken(ir, pid, root, rfidx, fmask, cs);
+        let is_write_handle_copy: bool = bty == |fir|::TY_BORROW_WRITE;
         transition {
-            cs.loan_kind[lid] == (|fir|::ACCESS_WRITE as u8) -> |cint|::reject(cs, |cst|::CHK_WRITE_ONLY_READ, idx, ins.src_tok),
+            !is_write_handle_copy && cs.loan_kind[lid] == (|fir|::ACCESS_WRITE as u8) -> |cint|::reject(cs, |cst|::CHK_WRITE_ONLY_READ, idx, ins.src_tok),
             !erased && act != |cst|::LOAN_ACTIVE && act != |cst|::LOAN_FROZEN -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
             cs.place_rest_mask[pid] != 0 || root_taken -> |cint|::reject(cs, |cst|::CHK_RESTORE_MISSING, idx, ins.src_tok),
             true -> {
