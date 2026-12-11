@@ -11,27 +11,27 @@ fn clone_tree<T>(
     append_operands: impl for<'a> Fn(&'a T, &mut Vec<&'a T>),
     rebuild: impl Fn(&T, &mut Vec<T>) -> T,
 ) -> T {
-    let mut pending = Vec::new();
-    let mut children = Vec::new();
-    let mut copies = Vec::new();
-    let mut next = (root, false);
+    let mut pending_nodes = Vec::new();
+    let mut operand_nodes = Vec::new();
+    let mut cloned_operands = Vec::new();
+    let mut next_visit = (root, false);
     loop {
-        let (node, visited_children) = next;
-        if !visited_children {
-            append_operands(node, &mut children);
-            if let Some(last) = children.pop() {
-                pending.push((node, true));
-                pending.extend(children.drain(..).map(|child| (child, false)));
-                next = (last, false);
+        let (node, operands_visited) = next_visit;
+        if !operands_visited {
+            append_operands(node, &mut operand_nodes);
+            if let Some(last_operand) = operand_nodes.pop() {
+                pending_nodes.push((node, true));
+                pending_nodes.extend(operand_nodes.drain(..).map(|child| (child, false)));
+                next_visit = (last_operand, false);
                 continue;
             }
         }
-        let copy = rebuild(node, &mut copies);
-        let Some(item) = pending.pop() else {
-            return copy;
+        let cloned_node = rebuild(node, &mut cloned_operands);
+        let Some(pending_visit) = pending_nodes.pop() else {
+            return cloned_node;
         };
-        copies.push(copy);
-        next = item;
+        cloned_operands.push(cloned_node);
+        next_visit = pending_visit;
     }
 }
 
@@ -50,7 +50,7 @@ fn clone_integer_math_bounded(term: &IntegerMathTerm, depth: u8) -> IntegerMathT
             term,
             IntegerMathTerm::append_operands,
             |node, copies| match node {
-                IntegerLiteral(n) => IntegerLiteral(*n),
+                IntegerLiteral(literal_value) => IntegerLiteral(*literal_value),
                 MathValue { source_type, value } => MathValue {
                     source_type: *source_type,
                     value: *value,
@@ -69,7 +69,7 @@ fn clone_integer_math_bounded(term: &IntegerMathTerm, depth: u8) -> IntegerMathT
         );
     }
     match term {
-        IntegerLiteral(n) => IntegerLiteral(*n),
+        IntegerLiteral(literal_value) => IntegerLiteral(*literal_value),
         MathValue { source_type, value } => MathValue {
             source_type: *source_type,
             value: *value,
