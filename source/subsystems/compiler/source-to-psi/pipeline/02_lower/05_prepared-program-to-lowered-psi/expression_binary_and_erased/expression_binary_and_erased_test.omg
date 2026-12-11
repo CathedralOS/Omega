@@ -1,0 +1,230 @@
+use binary.omg as bin;
+use expressions.omg as expr;
+
+public trait Stage05ExpressionBinaryAndErasedTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_binary_selection_policies_and_comparisons()
+    satisfies Stage05ExpressionBinaryAndErasedTests::run
+    crashes? Trap
+    terminates?
+{
+    let u32_plain: |bin|::OperandType = |bin|::OperandType {
+        present: true,
+        is_scalar: true,
+        has_domains: false,
+        carrier: |bin|::SCALAR_U32,
+        policy: |bin|::POL_NONE
+    };
+    let u64_plain: |bin|::OperandType = |bin|::OperandType {
+        present: true,
+        is_scalar: true,
+        has_domains: false,
+        carrier: |bin|::SCALAR_U64,
+        policy: |bin|::POL_NONE
+    };
+    let u64_wrap: |bin|::OperandType = |bin|::OperandType {
+        present: true,
+        is_scalar: true,
+        has_domains: false,
+        carrier: |bin|::SCALAR_U64,
+        policy: |bin|::POL_WRAPPING
+    };
+    let bool_plain: |bin|::OperandType = |bin|::OperandType {
+        present: true,
+        is_scalar: true,
+        has_domains: false,
+        carrier: |bin|::SCALAR_BOOL,
+        policy: |bin|::POL_NONE
+    };
+    let unb_plain: |bin|::OperandType = |bin|::OperandType {
+        present: true,
+        is_scalar: true,
+        has_domains: false,
+        carrier: |bin|::SCALAR_UNBOUNDED_INT,
+        policy: |bin|::POL_NONE
+    };
+
+    // Short-circuit && on bools succeeds.
+    let and_ok: |bin|::BinarySelectionResult = |bin|::select_binary_operator(|bin|::OP_AND, bool_plain, bool_plain, false, false, |bin|::POL_NONE);
+    assert_true(and_ok.status == |bin|::BIN_OK && and_ok.is_short_circuit && and_ok.result_carrier == |bin|::SCALAR_BOOL);
+
+    // Cross-width plain integer comparison (u32 < u64) succeeds.
+    let cmp_ok: |bin|::BinarySelectionResult = |bin|::select_binary_operator(|bin|::OP_LT, u32_plain, u64_plain, false, false, |bin|::POL_NONE);
+    assert_true(cmp_ok.status == |bin|::BIN_OK && cmp_ok.result_carrier == |bin|::SCALAR_BOOL);
+
+    // Mixed policy & plain of different carriers rejects.
+    let mix_bad: |bin|::BinarySelectionResult = |bin|::select_binary_operator(|bin|::OP_ADD, u64_wrap, u32_plain, false, false, |bin|::POL_NONE);
+    assert_true(mix_bad.status == |bin|::BIN_REJECT);
+
+    // Shift takes policy from left operand only and permits independent count type.
+    let shl_ok: |bin|::BinarySelectionResult = |bin|::select_binary_operator(|bin|::OP_SHL, u64_wrap, u32_plain, false, false, |bin|::POL_NONE);
+    assert_true(shl_ok.status == |bin|::BIN_OK && shl_ok.result_policy == |bin|::POL_WRAPPING && shl_ok.result_carrier == |bin|::SCALAR_U64);
+
+    // Policy suffix on wholly anonymous operands or unbounded integers rejects.
+    let anon_bad: |bin|::BinarySelectionResult = |bin|::select_binary_operator(|bin|::OP_ADD, u64_plain, u64_plain, true, true, |bin|::POL_WRAPPING);
+    assert_true(anon_bad.status == |bin|::BIN_REJECT);
+    let unb_bit_bad: |bin|::BinarySelectionResult = |bin|::select_binary_operator(|bin|::OP_BIT_AND, unb_plain, unb_plain, false, false, |bin|::POL_NONE);
+    assert_true(unb_bit_bad.status == |bin|::BIN_REJECT);
+}
+
+public machine test_address_arithmetic_and_operand_hints()
+    satisfies Stage05ExpressionBinaryAndErasedTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|bin|::arithmetic_operand_hint(|bin|::OP_ADD, |bin|::SCALAR_ADDR, |bin|::SCALAR_NONE, true) == |bin|::SCALAR_U64);
+    assert_true(|bin|::arithmetic_operand_hint(|bin|::OP_SUB, |bin|::SCALAR_ADDR, |bin|::SCALAR_NONE, false) == |bin|::SCALAR_ADDR);
+    assert_true(|bin|::arithmetic_operand_hint(|bin|::OP_MUL, |bin|::SCALAR_U32, |bin|::SCALAR_U64, true) == |bin|::SCALAR_U32);
+
+    let addr_plain: |bin|::OperandType = |bin|::OperandType {
+        present: true,
+        is_scalar: true,
+        has_domains: false,
+        carrier: |bin|::SCALAR_ADDR,
+        policy: |bin|::POL_NONE
+    };
+    let u64_plain: |bin|::OperandType = |bin|::OperandType {
+        present: true,
+        is_scalar: true,
+        has_domains: false,
+        carrier: |bin|::SCALAR_U64,
+        policy: |bin|::POL_NONE
+    };
+
+    let add_ok: |bin|::BinarySelectionResult = |bin|::select_address_arithmetic(|bin|::OP_ADD, addr_plain, u64_plain, |bin|::POL_NONE);
+    assert_true(add_ok.status == |bin|::BIN_OK && add_ok.result_carrier == |bin|::SCALAR_ADDR);
+    let diff_ok: |bin|::BinarySelectionResult = |bin|::select_address_arithmetic(|bin|::OP_SUB, addr_plain, addr_plain, |bin|::POL_NONE);
+    assert_true(diff_ok.status == |bin|::BIN_OK && diff_ok.result_carrier == |bin|::SCALAR_U64);
+    let suffix_bad: |bin|::BinarySelectionResult = |bin|::select_address_arithmetic(|bin|::OP_ADD, addr_plain, u64_plain, |bin|::POL_WRAPPING);
+    assert_true(suffix_bad.status == |bin|::BIN_REJECT);
+}
+
+public machine test_slot_lookup_reverse_and_missing_classification()
+    satisfies Stage05ExpressionBinaryAndErasedTests::run
+    crashes? Trap
+    terminates?
+{
+    // Shadowed symbol 10 at indices 0 and 2 -> reverse lookup finds index 2.
+    let slots: [|expr|::ExprSlot; 3] = [
+        |expr|::ExprSlot {
+            symbol: 10u64,
+            erased: false,
+            borrowed: false,
+            value_type_id: 1u64
+        },
+        |expr|::ExprSlot {
+            symbol: 20u64,
+            erased: true,
+            borrowed: false,
+            value_type_id: 2u64
+        },
+        |expr|::ExprSlot {
+            symbol: 10u64,
+            erased: false,
+            borrowed: false,
+            value_type_id: 3u64
+        }
+    ];
+    let hit: |expr|::SlotLookupResult = |expr|::lookup_slot_reverse(@slots[..], false, true, false, 10u64, 1u64, |expr|::SYM_LOCAL_OR_PARAM);
+    assert_true(hit.status == |expr|::EXPR_OK && hit.slot_index == 2u64);
+
+    let res_bad: |expr|::SlotLookupResult = |expr|::lookup_slot_reverse(@slots[..], true, true, false, 10u64, 1u64, |expr|::SYM_LOCAL_OR_PARAM);
+    assert_true(res_bad.status == |expr|::EXPR_REJECT);
+
+    let miss_decl: |expr|::SlotLookupResult = |expr|::lookup_slot_reverse(@slots[..], false, true, false, 99u64, 1u64, |expr|::SYM_NON_RUNTIME_DECL);
+    assert_true(miss_decl.status == |expr|::EXPR_REJECT);
+
+    let miss_unserved: |expr|::SlotLookupResult = |expr|::lookup_slot_reverse(
+        @slots[..],
+        false,
+        true,
+        false,
+        99u64,
+        1u64,
+        |expr|::SYM_UNSERVED_CALLABLE_OR_CONST
+    );
+    assert_true(miss_unserved.status == |expr|::EXPR_UNSERVED);
+
+    assert_true(|expr|::check_erased_aggregate_slot(slots[1u64], 2u64) == |expr|::EXPR_OK);
+    assert_true(|expr|::check_erased_aggregate_slot(slots[0u64], 1u64) == |expr|::EXPR_REJECT);
+}
+
+public machine test_erased_term_formation_and_single_anonymous_dispatch()
+    satisfies Stage05ExpressionBinaryAndErasedTests::run
+    crashes? Trap
+    terminates?
+{
+    // Terms: 0=Value, 1=IntLit, 2=PartialOp, 3=DeclApp(0, 1), 4=DeclApp(3, 2).
+    let terms: [|expr|::ScalarTermNode; 5] = [
+        |expr|::ScalarTermNode { kind: |expr|::TERM_VALUE, args_start: 0u64, args_len: 0u64 },
+        |expr|::ScalarTermNode { kind: |expr|::TERM_INT_LIT, args_start: 0u64, args_len: 0u64 },
+        |expr|::ScalarTermNode {
+            kind: |expr|::TERM_PARTIAL_OP,
+            args_start: 0u64,
+            args_len: 0u64
+        },
+        |expr|::ScalarTermNode {
+            kind: |expr|::TERM_DECL_APP,
+            args_start: 0u64,
+            args_len: 2u64
+        },
+        |expr|::ScalarTermNode {
+            kind: |expr|::TERM_DECL_APP,
+            args_start: 2u64,
+            args_len: 2u64
+        }
+    ];
+    let arg_idx: [u64; 4] = [0u64, 1u64, 3u64, 2u64];
+    mutable stack: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+
+    // Leaf fast path skips stack.
+    let f_leaf: |expr|::FormationCheckResult = |expr|::erased_term_operands_formed(@terms[..], @arg_idx[..], 0u64, @mutable stack[..]);
+    assert_true(f_leaf.formed && !f_leaf.used_stack);
+
+    // DeclApp(Value, IntLit) succeeds.
+    let f_ok: |expr|::FormationCheckResult = |expr|::erased_term_operands_formed(@terms[..], @arg_idx[..], 3u64, @mutable stack[..]);
+    assert_true(f_ok.formed && f_ok.used_stack);
+
+    // DeclApp(DeclApp(...), PartialOp) rejects.
+    let f_bad: |expr|::FormationCheckResult = |expr|::erased_term_operands_formed(@terms[..], @arg_idx[..], 4u64, @mutable stack[..]);
+    assert_true(!f_bad.formed && f_bad.used_stack);
+
+    assert_true(|expr|::classify_erased_binary_landing(false, true) == |expr|::LANDING_NONE);
+    assert_true(|expr|::classify_erased_binary_landing(true, true) == |expr|::LANDING_FLOAT);
+    assert_true(|expr|::classify_erased_binary_landing(true, false) == |expr|::LANDING_INTEGER);
+}

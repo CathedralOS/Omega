@@ -1,0 +1,245 @@
+// Stage 05 expression slot resolution, erased aggregate validation,
+// erased-call operand formation checks, and single-check anonymous binary
+// landing dispatch (mirroring read/bodies/expressions/expressions.rs).
+
+public const EXPR_OK: u64 = 0u64;
+public const EXPR_REJECT: u64 = 1u64;
+public const EXPR_FOREIGN: u64 = 2u64;
+public const EXPR_UNSERVED: u64 = 3u64;
+
+public const SYM_LOCAL_OR_PARAM: u64 = 0u64;
+public const SYM_NON_RUNTIME_DECL: u64 = 1u64;
+public const SYM_TYPE_PARAM_TYPE: u64 = 2u64;
+public const SYM_UNSERVED_CALLABLE_OR_CONST: u64 = 3u64;
+
+public const TERM_VALUE: u64 = 0u64;
+public const TERM_BOOLEAN: u64 = 1u64;
+public const TERM_INT_LIT: u64 = 2u64;
+public const TERM_FLOAT_LIT: u64 = 3u64;
+public const TERM_DECL_APP: u64 = 4u64;
+public const TERM_PARTIAL_OP: u64 = 5u64;
+
+public const LANDING_NONE: u64 = 0u64;
+public const LANDING_FLOAT: u64 = 1u64;
+public const LANDING_INTEGER: u64 = 2u64;
+
+public data ExprSlot [copy] {
+    symbol: u64;
+    erased: bool;
+    borrowed: bool;
+    value_type_id: u64;
+}
+
+public data SlotLookupResult [copy] {
+    status: u64;
+    slot_index: u64;
+}
+
+public data ScalarTermNode [copy] {
+    kind: u64;
+    args_start: u64;
+    args_len: u64;
+}
+
+public data FormationCheckResult [copy] {
+    formed: bool;
+    used_stack: bool;
+}
+
+machine find_slot_rev(
+    slots: @[ExprSlot],
+    symbol: u64,
+    remaining: u64
+) -> SlotLookupResult
+    requires remaining <= slots.length
+    terminates?
+{
+    match remaining == 0u64 {
+        true -> SlotLookupResult { status: EXPR_FOREIGN, slot_index: 0u64 },
+        false -> {
+            let idx: u64 = remaining - 1u64;
+            match slots[idx].symbol == symbol {
+                true -> SlotLookupResult { status: EXPR_OK, slot_index: idx },
+                false -> find_slot_rev(slots, symbol, idx)
+            }
+        }
+    }
+}
+
+// Mirrors expressions.rs::slot_of.
+public machine lookup_slot_reverse(
+    slots: @[ExprSlot],
+    reserved_result_valid: bool,
+    has_resolved_symbol: bool,
+    static_app_valid: bool,
+    resolved_symbol: u64,
+    member_count: u64,
+    missing_sym_class: u64
+) -> SlotLookupResult
+    terminates?
+{
+    match reserved_result_valid {
+        true -> SlotLookupResult { status: EXPR_REJECT, slot_index: 0u64 },
+        false ->
+            match !has_resolved_symbol {
+                true ->
+                    match static_app_valid {
+                        true -> SlotLookupResult { status: EXPR_REJECT, slot_index: 0u64 },
+                        false -> SlotLookupResult { status: EXPR_FOREIGN, slot_index: 0u64 }
+                    },
+                false ->
+                    match member_count != 1u64 {
+                        true -> SlotLookupResult { status: EXPR_FOREIGN, slot_index: 0u64 },
+                        false -> {
+                            let hit: SlotLookupResult = find_slot_rev(slots, resolved_symbol, slots.length);
+                            match hit.status == EXPR_OK {
+                                true -> hit,
+                                false ->
+                                    match missing_sym_class {
+                                        0u64 -> SlotLookupResult { status: EXPR_FOREIGN, slot_index: 0u64 },
+                                        1u64 -> SlotLookupResult { status: EXPR_REJECT, slot_index: 0u64 },
+                                        2u64 -> SlotLookupResult { status: EXPR_REJECT, slot_index: 0u64 },
+                                        _ -> SlotLookupResult { status: EXPR_UNSERVED, slot_index: 0u64 }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors expressions.rs::erased_aggregate Name slot check.
+public machine check_erased_aggregate_slot(
+    slot: ExprSlot,
+    expected_value_type: u64
+) -> u64 {
+    match !slot.erased || slot.borrowed || slot.value_type_id != expected_value_type {
+        true -> EXPR_REJECT,
+        false -> EXPR_OK
+    }
+}
+
+machine is_leaf_formed(
+    kind: u64
+) -> bool {
+    kind == TERM_VALUE || kind == TERM_BOOLEAN || kind == TERM_INT_LIT || kind == TERM_FLOAT_LIT
+}
+
+machine push_term_args(
+    arg_indices: @[u64],
+    start: u64,
+    remaining: u64,
+    stack: @mutable [u64],
+    sp: u64
+) -> u64
+    requires start <= arg_indices.length
+    requires remaining <= arg_indices.length - start
+    requires sp <= stack.length
+    ensures result <= stack.length
+    terminates?
+{
+    match remaining == 0u64 {
+        true -> sp,
+        false ->
+            match sp < stack.length {
+                false -> sp,
+                true -> {
+                    stack[sp] = arg_indices[start + (remaining - 1u64)];
+                    push_term_args(arg_indices, start, remaining - 1u64, stack, sp + 1u64)
+                }
+            }
+    }
+}
+
+machine check_formed_loop(
+    terms: @[ScalarTermNode],
+    arg_indices: @[u64],
+    stack: @mutable [u64],
+    sp: u64
+) -> bool
+    requires stack.length <= 64u64
+    requires sp <= stack.length
+    terminates?
+{
+    match sp == 0u64 {
+        true -> true,
+        false -> {
+            let top: u64 = sp - 1u64;
+            let cur: u64 = stack[top];
+            match cur < terms.length {
+                false -> false,
+                true -> {
+                    let n: ScalarTermNode = terms[cur];
+                    match is_leaf_formed(n.kind) {
+                        true -> check_formed_loop(terms, arg_indices, stack, top),
+                        false ->
+                            match n.kind == TERM_DECL_APP {
+                                false -> false,
+                                true ->
+                                    match n.args_start <= arg_indices.length && n.args_len <= arg_indices.length - n.args_start {
+                                        false -> false,
+                                        true -> {
+                                            let next_sp: u64 = push_term_args(arg_indices, n.args_start, n.args_len, stack, top);
+                                            check_formed_loop(terms, arg_indices, stack, next_sp)
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors expressions.rs::erased_term Call operand check with a zero-stack leaf fast path.
+public machine erased_term_operands_formed(
+    terms: @[ScalarTermNode],
+    arg_indices: @[u64],
+    root: u64,
+    stack: @mutable [u64]
+) -> FormationCheckResult
+    requires stack.length <= 64u64
+    terminates?
+{
+    match root < terms.length {
+        false -> FormationCheckResult { formed: false, used_stack: false },
+        true -> {
+            let n: ScalarTermNode = terms[root];
+            match is_leaf_formed(n.kind) {
+                true -> FormationCheckResult { formed: true, used_stack: false },
+                false ->
+                    match n.kind == TERM_DECL_APP {
+                        false -> FormationCheckResult { formed: false, used_stack: false },
+                        true ->
+                            match n.args_len == 0u64 {
+                                true -> FormationCheckResult { formed: true, used_stack: false },
+                                false ->
+                                    match n.args_start <= arg_indices.length && n.args_len <= arg_indices.length - n.args_start {
+                                        false -> FormationCheckResult { formed: false, used_stack: false },
+                                        true -> {
+                                            let sp0: u64 = push_term_args(arg_indices, n.args_start, n.args_len, stack, 0u64);
+                                            let ok: bool = check_formed_loop(terms, arg_indices, stack, sp0);
+                                            FormationCheckResult { formed: ok, used_stack: true }
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Single wholly_anonymous dispatch replacing the duplicate guard in erased_term.
+public machine classify_erased_binary_landing(
+    wholly_anonymous: bool,
+    expected_is_float: bool
+) -> u64 {
+    match wholly_anonymous {
+        false -> LANDING_NONE,
+        true ->
+            match expected_is_float {
+                true -> LANDING_FLOAT,
+                false -> LANDING_INTEGER
+            }
+    }
+}
