@@ -120,10 +120,10 @@ fn probe_applied_requirement_head<'tokens, 'source>(
                 }
                 let receiver = input.slice_before(member_separator);
                 syntax.rewind_appended(receiver_checkpoint);
-                let (selection, end) =
+                let (selection, after_receiver) =
                     parse_name_selection(syntax, receiver, SelectionPosition::Expression)
                         .ok()??;
-                if !end.is_empty() {
+                if !after_receiver.is_empty() {
                     return None;
                 }
                 let reference = syntax.type_references.insert(
@@ -132,12 +132,15 @@ fn probe_applied_requirement_head<'tokens, 'source>(
                 return Some((reference, member_separator));
             }
             member_separator = if after_member.at_expression_arguments() {
-                let args = after_member
+                let static_arguments_start = after_member
                     .take_punctuation(PunctuationKind::ColonColon, "::")
                     .ok()?;
-                crate::expressions::postfix::try_parse_static_symbol_application(syntax, args)
-                    .ok()??
-                    .1
+                crate::expressions::postfix::try_parse_static_symbol_application(
+                    syntax,
+                    static_arguments_start,
+                )
+                .ok()??
+                .1
             } else {
                 after_member
             };
