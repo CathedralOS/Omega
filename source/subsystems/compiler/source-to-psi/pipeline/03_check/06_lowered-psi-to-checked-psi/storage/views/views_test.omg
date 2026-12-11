@@ -1,0 +1,340 @@
+// Tests for Stage 06 storage view-cell resolution, byte-view predicate bounds,
+// structural alignment goals, view element arrival walks, and field shapes.
+
+use view_cells.omg as vc;
+use alignment_and_arrivals.omg as aa;
+
+public trait StorageViewsAndStructureTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_indexed_view_access_and_captured_array_and_incoming_view_cells()
+    satisfies StorageViewsAndStructureTests::run
+    crashes? Trap
+    terminates?
+{
+    // Wide ByteSequenceRead (returning u64 instead of u8) flags wide_byte_access = true.
+    let wide_read: |vc|::IndexedViewAccess = |vc|::classify_indexed_view_access(|vc|::IndexedViewOpInput {
+        op_kind: |vc|::OP_BYTE_SEQ_READ,
+        source_place: 10u64,
+        index_value: 20u64,
+        bound_obligation: 30u64,
+        has_stored_value: false,
+        stored_value: 0u64,
+        result_has_scalar: true,
+        result_is_integer: true,
+        result_bits: 64u64
+    });
+    assert_true(wide_read.matched && wide_read.wide_byte_access && !wide_read.has_stored_value);
+
+    // Narrow u8 ByteSequenceRead sets wide_byte_access = false.
+    let narrow_read: |vc|::IndexedViewAccess = |vc|::classify_indexed_view_access(|vc|::IndexedViewOpInput {
+        op_kind: |vc|::OP_BYTE_SEQ_READ,
+        source_place: 10u64,
+        index_value: 20u64,
+        bound_obligation: 30u64,
+        has_stored_value: false,
+        stored_value: 0u64,
+        result_has_scalar: true,
+        result_is_integer: true,
+        result_bits: 8u64
+    });
+    assert_true(narrow_read.matched && !narrow_read.wide_byte_access);
+
+    // ElementViewWrite carries stored_value.
+    let ev_write: |vc|::IndexedViewAccess = |vc|::classify_indexed_view_access(|vc|::IndexedViewOpInput {
+        op_kind: |vc|::OP_ELEM_VIEW_WRITE,
+        source_place: 11u64,
+        index_value: 21u64,
+        bound_obligation: 31u64,
+        has_stored_value: true,
+        stored_value: 99u64,
+        result_has_scalar: false,
+        result_is_integer: false,
+        result_bits: 0u64
+    });
+    assert_true(ev_write.matched && ev_write.has_stored_value && ev_write.stored_value == 99u64);
+
+    let plain_u8: |vc|::ElementTypeSpec = |vc|::ElementTypeSpec {
+        requires_empty: true,
+        has_scalar_restriction: false,
+        is_primitive_integer: true,
+        is_address: false,
+        is_unsigned: true,
+        bits: 8u64
+    };
+    let restricted_u8: |vc|::ElementTypeSpec = |vc|::ElementTypeSpec {
+        requires_empty: true,
+        has_scalar_restriction: true,
+        is_primitive_integer: true,
+        is_address: false,
+        is_unsigned: true,
+        bits: 8u64
+    };
+    assert_true(|vc|::is_plain_byte_element(plain_u8));
+    assert_true(!|vc|::is_plain_byte_element(restricted_u8));
+
+    // Captured array cell requires plain u8 for byte views and exact element id for element views.
+    assert_true(|vc|::captured_array_cell_admitted(|vc|::CapturedArrayCellInput {
+        is_view_descriptor: true,
+        is_element_view: false,
+        viewed_element_type: 0u64,
+        origin_count: 1u64,
+        origin_kind: |vc|::SRC_ORIGIN_BACKING_ARG,
+        fixed_cell_resolved: true,
+        resolved_cell_element_type: 5u64,
+        resolved_cell_elem_spec: plain_u8
+    }));
+    assert_true(!|vc|::captured_array_cell_admitted(|vc|::CapturedArrayCellInput {
+        is_view_descriptor: true,
+        is_element_view: false,
+        viewed_element_type: 0u64,
+        origin_count: 1u64,
+        origin_kind: |vc|::SRC_ORIGIN_BACKING_ARG,
+        fixed_cell_resolved: true,
+        resolved_cell_element_type: 5u64,
+        resolved_cell_elem_spec: restricted_u8
+    }));
+
+    // Unsubsliced incoming view cell succeeds iff single incoming origin and backing place match.
+    assert_true(|vc|::incoming_view_cell_admitted(|vc|::IncomingViewCellInput {
+        is_view_shape: true,
+        origin_count: 1u64,
+        origin_kind: |vc|::SRC_ORIGIN_INCOMING_SLOT,
+        projection_empty: true,
+        query_has_exact_location: true,
+        backing_root_is_view_descriptor: false,
+        payload_backing_count: 1u64,
+        payload_is_incoming_view: true,
+        payload_incoming_place: 42u64,
+        descriptor_single_backing_valid: true,
+        descriptor_single_backing_place: 42u64
+    }));
+    assert_true(!|vc|::incoming_view_cell_admitted(|vc|::IncomingViewCellInput {
+        is_view_shape: true,
+        origin_count: 1u64,
+        origin_kind: |vc|::SRC_ORIGIN_INCOMING_CONTENTS,
+        projection_empty: false,
+        query_has_exact_location: true,
+        backing_root_is_view_descriptor: false,
+        payload_backing_count: 1u64,
+        payload_is_incoming_view: true,
+        payload_incoming_place: 42u64,
+        descriptor_single_backing_valid: true,
+        descriptor_single_backing_place: 42u64
+    }));
+}
+
+public machine test_byte_predicate_stability_and_elementwise_bounds_match_rust()
+    satisfies StorageViewsAndStructureTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|vc|::stable_byte_predicate_eligible(|vc|::BytePredicateSubject {
+        is_boolean_literal: true,
+        is_byte_seq_predicate: false,
+        path_empty: false,
+        is_formal_parameter: false,
+        formal_access: |vc|::ACCESS_OWNED
+    }));
+    assert_true(|vc|::stable_byte_predicate_eligible(|vc|::BytePredicateSubject {
+        is_boolean_literal: false,
+        is_byte_seq_predicate: true,
+        path_empty: true,
+        is_formal_parameter: true,
+        formal_access: |vc|::ACCESS_SHARED_BORROW
+    }));
+    // Mutable formal bytes can change -> not stable.
+    assert_true(!|vc|::stable_byte_predicate_eligible(|vc|::BytePredicateSubject {
+        is_boolean_literal: false,
+        is_byte_seq_predicate: true,
+        path_empty: true,
+        is_formal_parameter: true,
+        formal_access: |vc|::ACCESS_MUTABLE_BORROW
+    }));
+
+    // AsciiOnly + NoNul on u8 yields [1..=127].
+    let both: |vc|::ByteReadBounds = |vc|::derive_byte_read_predicate_bounds(
+        |vc|::OP_BYTE_SEQ_READ,
+        true,
+        true,
+        false,
+        8u64,
+        |vc|::PRED_ASCII_ONLY | |vc|::PRED_NO_NUL
+    );
+    assert_true(both.carrier_status == |vc|::BYTE_CARRIER_U8 && both.has_upper_bound && both.upper_bound == 127u64 && both.has_lower_bound && both.lower_bound == 1u64);
+
+    // UTF-8 alone implies no per-byte bound.
+    let utf8_only: |vc|::ByteReadBounds = |vc|::derive_byte_read_predicate_bounds(|vc|::OP_BYTE_SEQ_READ, true, true, false, 8u64, |vc|::PRED_UTF8);
+    assert_true(utf8_only.carrier_status == |vc|::BYTE_CARRIER_U8 && !utf8_only.has_upper_bound && !utf8_only.has_lower_bound);
+
+    // Wide u64 ByteSequenceRead is admitted as BYTE_CARRIER_WIDE_UNSIGNED with no per-byte bounds.
+    let wide_u64: |vc|::ByteReadBounds = |vc|::derive_byte_read_predicate_bounds(|vc|::OP_BYTE_SEQ_READ, true, true, false, 64u64, |vc|::PRED_ASCII_ONLY);
+    assert_true(wide_u64.carrier_status == |vc|::BYTE_CARRIER_WIDE_UNSIGNED && !wide_u64.has_upper_bound);
+
+    // Signed i32 byte read is invalid.
+    let bad_i32: |vc|::ByteReadBounds = |vc|::derive_byte_read_predicate_bounds(|vc|::OP_BYTE_SEQ_READ, true, false, false, 32u64, |vc|::PRED_ASCII_ONLY);
+    assert_true(bad_i32.carrier_status == |vc|::BYTE_CARRIER_INVALID);
+}
+
+public machine test_fx_state_alignment_goal_and_call_alignment_cap_checks()
+    satisfies StorageViewsAndStructureTests::run
+    crashes? Trap
+    terminates?
+{
+    let proven32: |aa|::FxStateAlignmentGoal = |aa|::resolve_fx_state_alignment_goal(|aa|::FxStateAlignmentInput {
+        has_single_backed_place: true,
+        has_canonical_static_path: true,
+        bound_minimum: 8u64,
+        layout_minimum: 32u64,
+        has_known_alignment_term: false,
+        has_backed_alignment_term: false,
+        has_actual_alignment_term: false
+    });
+    assert_true(proven32.goal_kind == |aa|::ALIGN_GOAL_PROVEN_CONST && proven32.proven_alignment == 32u64);
+
+    let fallback: |aa|::FxStateAlignmentGoal = |aa|::resolve_fx_state_alignment_goal(|aa|::FxStateAlignmentInput {
+        has_single_backed_place: false,
+        has_canonical_static_path: false,
+        bound_minimum: 1u64,
+        layout_minimum: 1u64,
+        has_known_alignment_term: false,
+        has_backed_alignment_term: false,
+        has_actual_alignment_term: false
+    });
+    assert_true(fallback.goal_kind == |aa|::ALIGN_GOAL_FALLBACK_ONE && fallback.proven_alignment == 1u64);
+
+    // alignment_at_call rejects Owned formals and mismatched alignment caps on projected actuals.
+    assert_true(|aa|::check_alignment_at_call(|aa|::AlignmentAtCallInput {
+        formal_access: |vc|::ACCESS_OWNED,
+        actual_shape_kind: |aa|::SHAPE_TYPED,
+        actual_type_id: 1u64,
+        formal_type_id: 1u64,
+        reads_as_lent_view: false,
+        formal_is_matching_primitive_scalar: false,
+        has_observed_path: true,
+        actual_has_segments: false,
+        has_actual_cap: false,
+        actual_cap: 0u64,
+        has_formal_cap: false,
+        formal_cap: 0u64
+    }) == |aa|::ALIGN_CALL_ERR_OWNED_FORMAL);
+
+    assert_true(|aa|::check_alignment_at_call(|aa|::AlignmentAtCallInput {
+        formal_access: |vc|::ACCESS_SHARED_BORROW,
+        actual_shape_kind: |aa|::SHAPE_TYPED,
+        actual_type_id: 1u64,
+        formal_type_id: 1u64,
+        reads_as_lent_view: false,
+        formal_is_matching_primitive_scalar: false,
+        has_observed_path: true,
+        actual_has_segments: true,
+        has_actual_cap: true,
+        actual_cap: 1u64,
+        has_formal_cap: true,
+        formal_cap: 8u64
+    }) == |aa|::ALIGN_CALL_ERR_CAP_MISMATCH);
+
+    assert_true(|aa|::check_alignment_at_call(|aa|::AlignmentAtCallInput {
+        formal_access: |vc|::ACCESS_SHARED_BORROW,
+        actual_shape_kind: |aa|::SHAPE_TYPED,
+        actual_type_id: 1u64,
+        formal_type_id: 1u64,
+        reads_as_lent_view: false,
+        formal_is_matching_primitive_scalar: false,
+        has_observed_path: true,
+        actual_has_segments: true,
+        has_actual_cap: true,
+        actual_cap: 8u64,
+        has_formal_cap: true,
+        formal_cap: 8u64
+    }) == |aa|::ALIGN_CALL_OK);
+}
+
+public machine test_view_element_arrival_dfs_and_field_shape_classification()
+    satisfies StorageViewsAndStructureTests::run
+    crashes? Trap
+    terminates?
+{
+    // Node 0: BlockParam (local element 20) with incoming edges [1 (back-edge via subslice), 2 (entry target element 10)].
+    // Node 1: OpResult(Subslice, elem 20) -> source node 0 (loop back-edge).
+    // Node 2: target element 10!
+    // Node 3: pure cycle BlockParam (elem 20) -> [3] (never enters target element 10 -> must return false!).
+    let nodes: [|aa|::ArrivalPlaceNode; 4] = [
+        |aa|::ArrivalPlaceNode {
+            has_element_view_type: true,
+            element_type_id: 20u64,
+            has_segments: false,
+            root_kind: |aa|::PLACE_BLOCK_PARAM,
+            incoming_start: 0u64,
+            incoming_count: 2u64,
+            op_kind: |aa|::VIEW_OP_OTHER,
+            op_source_node: 0u64
+        },
+        |aa|::ArrivalPlaceNode {
+            has_element_view_type: true,
+            element_type_id: 20u64,
+            has_segments: false,
+            root_kind: |aa|::PLACE_OP_RESULT,
+            incoming_start: 0u64,
+            incoming_count: 0u64,
+            op_kind: |aa|::VIEW_OP_SUBSLICE,
+            op_source_node: 0u64
+        },
+        |aa|::ArrivalPlaceNode {
+            has_element_view_type: true,
+            element_type_id: 10u64,
+            has_segments: false,
+            root_kind: |aa|::PLACE_OTHER,
+            incoming_start: 0u64,
+            incoming_count: 0u64,
+            op_kind: |aa|::VIEW_OP_OTHER,
+            op_source_node: 0u64
+        },
+        |aa|::ArrivalPlaceNode {
+            has_element_view_type: true,
+            element_type_id: 20u64,
+            has_segments: false,
+            root_kind: |aa|::PLACE_BLOCK_PARAM,
+            incoming_start: 2u64,
+            incoming_count: 1u64,
+            op_kind: |aa|::VIEW_OP_OTHER,
+            op_source_node: 0u64
+        }
+    ];
+    let incoming_edges: [u64; 3] = [1u64, 2u64, 3u64];
+    mutable seen: [bool; 8];
+    mutable worklist: [u64; 8];
+
+    assert_true(|aa|::view_arrives_with_element(true, 0u64, 10u64, @nodes[..], 4u64, @incoming_edges[..], @mutable seen[..], @mutable worklist[..]));
+    // Without nominal calls, immediately returns false.
+    assert_true(!|aa|::view_arrives_with_element(false, 0u64, 10u64, @nodes[..], 4u64, @incoming_edges[..], @mutable seen[..], @mutable worklist[..]));
+    // Pure cycle never enters element 10 -> returns false!
+    assert_true(!|aa|::view_arrives_with_element(true, 3u64, 10u64, @nodes[..], 4u64, @incoming_edges[..], @mutable seen[..], @mutable worklist[..]));
+
+    // Borrowed arrival & field shape checks.
+    assert_true(|aa|::is_borrowed_arrival_param(true, true, |vc|::ACCESS_SHARED_BORROW, false));
+    assert_true(!|aa|::is_borrowed_arrival_param(true, true, |vc|::ACCESS_SHARED_BORROW, true));
+    assert_true(!|aa|::is_borrowed_arrival_param(true, true, |vc|::ACCESS_OWNED, false));
+    assert_true(|aa|::field_shape_of(|aa|::FIELD_ATOMIC, true) == |aa|::SHAPE_ATOMIC);
+    assert_true(|aa|::field_shape_of(|aa|::FIELD_ATOMIC, false) == |aa|::SHAPE_INVALID);
+    assert_true(|aa|::field_shape_of(|aa|::FIELD_STORED_VIEW, false) == |aa|::SHAPE_VIEW);
+    assert_true(|aa|::field_shape_of(|aa|::FIELD_BYTE_SEQ, false) == |aa|::SHAPE_INVALID);
+}

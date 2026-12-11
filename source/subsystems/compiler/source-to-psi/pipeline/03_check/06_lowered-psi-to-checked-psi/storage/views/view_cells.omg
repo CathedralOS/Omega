@@ -1,0 +1,243 @@
+// Stage 06 storage view-cell resolution and byte-view predicate bounds.
+//
+// 1:1 Omega port of:
+// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/views/view_cells.rs
+// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/views/byte_views.rs
+
+public const ABSENT_U64: u64 = 18446744073709551615u64;
+
+// Operation kinds relevant to indexed view accesses
+public const OP_OTHER: u64 = 0u64;
+public const OP_BYTE_SEQ_READ: u64 = 1u64;
+public const OP_STRUCT_BYTE_FIELD_READ: u64 = 2u64;
+public const OP_ELEM_VIEW_READ: u64 = 3u64;
+public const OP_BYTE_SEQ_WRITE: u64 = 4u64;
+public const OP_ELEM_VIEW_WRITE: u64 = 5u64;
+
+// DescriptorSourceOrigin kinds
+public const SRC_ORIGIN_OTHER: u64 = 0u64;
+public const SRC_ORIGIN_INCOMING_SLOT: u64 = 1u64;
+public const SRC_ORIGIN_INCOMING_CONTENTS: u64 = 2u64;
+public const SRC_ORIGIN_BACKING_ARG: u64 = 3u64;
+
+// Byte-sequence predicate bit flags
+public const PRED_ASCII_ONLY: u64 = 1u64;
+public const PRED_NO_NUL: u64 = 2u64;
+public const PRED_UTF8: u64 = 4u64;
+
+// StructuralAccess
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED_BORROW: u64 = 1u64;
+public const ACCESS_MUTABLE_BORROW: u64 = 2u64;
+public const ACCESS_WRITE_ONLY_BORROW: u64 = 3u64;
+
+// Byte read carrier check result
+public const BYTE_CARRIER_U8: u64 = 0u64;
+public const BYTE_CARRIER_WIDE_UNSIGNED: u64 = 1u64;
+public const BYTE_CARRIER_INVALID: u64 = 2u64;
+
+public data ElementTypeSpec [copy] {
+    requires_empty: bool;
+    has_scalar_restriction: bool;
+    is_primitive_integer: bool;
+    is_address: bool;
+    is_unsigned: bool;
+    bits: u64;
+}
+
+// 1:1 port of `byte_views.rs::is_plain_byte_element`.
+public machine is_plain_byte_element(
+    elem: ElementTypeSpec
+) -> bool {
+    elem.requires_empty && !elem.has_scalar_restriction && elem.is_primitive_integer && !elem.is_address && elem.is_unsigned && elem.bits == 8u64
+}
+
+public data IndexedViewOpInput [copy] {
+    op_kind: u64;
+    source_place: u64;
+    index_value: u64;
+    bound_obligation: u64;
+    has_stored_value: bool;
+    stored_value: u64;
+    result_has_scalar: bool;
+    result_is_integer: bool;
+    result_bits: u64;
+}
+
+public data IndexedViewAccess [copy] {
+    matched: bool;
+    source_place: u64;
+    index_value: u64;
+    bound_obligation: u64;
+    has_stored_value: bool;
+    stored_value: u64;
+    wide_byte_access: bool;
+}
+
+// 1:1 port of `view_cells.rs::indexed_view_access`.
+public machine classify_indexed_view_access(
+    op: IndexedViewOpInput
+) -> IndexedViewAccess {
+    let is_read: bool = op.op_kind == OP_BYTE_SEQ_READ || op.op_kind == OP_STRUCT_BYTE_FIELD_READ || op.op_kind == OP_ELEM_VIEW_READ;
+    let is_write: bool = op.op_kind == OP_BYTE_SEQ_WRITE || op.op_kind == OP_ELEM_VIEW_WRITE;
+    match !is_read && !is_write {
+        true ->
+            IndexedViewAccess {
+                matched: false,
+                source_place: 0u64,
+                index_value: 0u64,
+                bound_obligation: 0u64,
+                has_stored_value: false,
+                stored_value: 0u64,
+                wide_byte_access: false
+            },
+        false -> {
+            let wide: bool = op.op_kind == OP_BYTE_SEQ_READ && op.result_has_scalar && !(op.result_is_integer && op.result_bits == 8u64);
+            IndexedViewAccess {
+                matched: true,
+                source_place: op.source_place,
+                index_value: op.index_value,
+                bound_obligation: op.bound_obligation,
+                has_stored_value: is_write && op.has_stored_value,
+                stored_value: match is_write && op.has_stored_value {
+                    true -> op.stored_value,
+                    false -> 0u64
+                },
+                wide_byte_access: wide
+            }
+        }
+    }
+}
+
+public data CapturedArrayCellInput [copy] {
+    is_view_descriptor: bool;
+    is_element_view: bool;
+    viewed_element_type: u64;
+    origin_count: u64;
+    origin_kind: u64;
+    fixed_cell_resolved: bool;
+    resolved_cell_element_type: u64;
+    resolved_cell_elem_spec: ElementTypeSpec;
+}
+
+// 1:1 port of `view_cells.rs::captured_array_cell`.
+public machine captured_array_cell_admitted(
+    input: CapturedArrayCellInput
+) -> bool {
+    let single_backing: bool = input.is_view_descriptor && input.origin_count == 1u64 && input.origin_kind == SRC_ORIGIN_BACKING_ARG && input.fixed_cell_resolved;
+    match single_backing {
+        false -> false,
+        true ->
+            match input.is_element_view {
+                true -> input.viewed_element_type == input.resolved_cell_element_type,
+                false -> is_plain_byte_element(input.resolved_cell_elem_spec)
+            }
+    }
+}
+
+public data IncomingViewCellInput [copy] {
+    is_view_shape: bool;
+    origin_count: u64;
+    origin_kind: u64;
+    projection_empty: bool;
+    query_has_exact_location: bool;
+    backing_root_is_view_descriptor: bool;
+    payload_backing_count: u64;
+    payload_is_incoming_view: bool;
+    payload_incoming_place: u64;
+    descriptor_single_backing_valid: bool;
+    descriptor_single_backing_place: u64;
+}
+
+// 1:1 port of `view_cells.rs::captured_incoming_view_cell`.
+public machine incoming_view_cell_admitted(
+    input: IncomingViewCellInput
+) -> bool {
+    match !input.is_view_shape || input.origin_count != 1u64 {
+        true -> false,
+        false -> {
+            let unsubsliced: bool = match input.origin_kind == SRC_ORIGIN_INCOMING_SLOT {
+                true -> true,
+                false ->
+                    match input.origin_kind == SRC_ORIGIN_INCOMING_CONTENTS {
+                        true -> input.projection_empty && input.query_has_exact_location,
+                        false -> input.origin_kind == SRC_ORIGIN_BACKING_ARG && input.projection_empty && input.backing_root_is_view_descriptor
+                    }
+            };
+            unsubsliced && input.payload_backing_count == 1u64 && input.payload_is_incoming_view && input.descriptor_single_backing_valid && input.descriptor_single_backing_place == input.payload_incoming_place
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Byte-view predicate stability and elementwise bounds (byte_views.rs)
+// ---------------------------------------------------------------------------
+
+public data BytePredicateSubject [copy] {
+    is_boolean_literal: bool;
+    is_byte_seq_predicate: bool;
+    path_empty: bool;
+    is_formal_parameter: bool;
+    formal_access: u64;
+}
+
+// 1:1 port of `byte_views.rs::stable_byte_predicate_equation` stability check.
+public machine stable_byte_predicate_eligible(
+    subject: BytePredicateSubject
+) -> bool {
+    subject.is_boolean_literal || (subject.is_byte_seq_predicate && subject.path_empty && subject.is_formal_parameter && subject.formal_access == ACCESS_SHARED_BORROW)
+}
+
+public data ByteReadBounds [copy] {
+    carrier_status: u64;
+    has_upper_bound: bool;
+    upper_bound: u64;
+    has_lower_bound: bool;
+    lower_bound: u64;
+}
+
+// 1:1 port of `byte_views.rs::byte_read_predicate_premises`.
+// Emits `read <= 127` for `AsciiOnly`, `1 <= read` for `NoNul`, and no per-byte
+// bound for `Utf8` alone or for wide unsigned (`u32`/`u64`) byte sequence reads.
+public machine derive_byte_read_predicate_bounds(
+    op_kind: u64,
+    result_is_integer: bool,
+    result_is_unsigned: bool,
+    result_is_address: bool,
+    result_bits: u64,
+    predicate_mask: u64
+) -> ByteReadBounds {
+    let is_u8: bool = result_is_integer && result_is_unsigned && !result_is_address && result_bits == 8u64;
+    match is_u8 {
+        true ->
+            ByteReadBounds {
+                carrier_status: BYTE_CARRIER_U8,
+                has_upper_bound: (predicate_mask & PRED_ASCII_ONLY) != 0u64,
+                upper_bound: 127u64,
+                has_lower_bound: (predicate_mask & PRED_NO_NUL) != 0u64,
+                lower_bound: 1u64
+            },
+        false -> {
+            let is_wide: bool = op_kind == OP_BYTE_SEQ_READ && result_is_integer && result_is_unsigned && !result_is_address && (result_bits == 32u64
+                || result_bits == 64u64);
+            match is_wide {
+                true ->
+                    ByteReadBounds {
+                        carrier_status: BYTE_CARRIER_WIDE_UNSIGNED,
+                        has_upper_bound: false,
+                        upper_bound: 0u64,
+                        has_lower_bound: false,
+                        lower_bound: 0u64
+                    },
+                false ->
+                    ByteReadBounds {
+                        carrier_status: BYTE_CARRIER_INVALID,
+                        has_upper_bound: false,
+                        upper_bound: 0u64,
+                        has_lower_bound: false,
+                        lower_bound: 0u64
+                    }
+            }
+        }
+    }
+}

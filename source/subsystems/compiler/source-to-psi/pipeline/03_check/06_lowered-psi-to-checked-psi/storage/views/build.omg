@@ -1,0 +1,11 @@
+// Build plan for Stage 06 storage view-cell resolution, byte-view predicate bounds,
+// structural alignment goals, and view element arrival verification.
+
+use views_test.omg as test_mod;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage06_storage_views" };
+    _ = builder.tests.group::<|test_mod|::StorageViewsAndStructureTests::run>();
+}
