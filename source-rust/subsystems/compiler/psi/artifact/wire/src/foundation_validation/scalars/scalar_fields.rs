@@ -26,15 +26,21 @@ fn required(
     module: &TerminalModule,
     field: StructuralFieldId,
 ) -> Result<&[ScalarDomainId], CodecError> {
-    module
-        .types
-        .scalar_qualifications
-        .fields
-        .iter()
-        .find(|row| row.field == field)
-        .map_or(Ok(&[][..]), |row| {
-            domains(module, row.value_type.qualifications)
-        })
+    let field_rows = &module.types.scalar_qualifications.fields;
+    if field_rows.is_empty() {
+        return Ok(&[]);
+    }
+    let found = if field_rows.len() > 1 && field_rows.is_sorted_by_key(|row| row.field) {
+        field_rows
+            .binary_search_by_key(&field, |row| row.field)
+            .ok()
+            .map(|index| &field_rows[index])
+    } else {
+        field_rows.iter().find(|row| row.field == field)
+    };
+    found.map_or(Ok(&[][..]), |row| {
+        domains(module, row.value_type.qualifications)
+    })
 }
 
 fn validate_write(
@@ -67,6 +73,14 @@ pub(crate) fn validate_primitive_reference_presentation(
     access: terminal_psi::StructuralAccess,
 ) -> Result<(), CodecError> {
     if access == terminal_psi::StructuralAccess::SharedBorrow {
+        return Ok(());
+    }
+    if module.types.scalar_qualifications.fields.is_empty() {
+        super::super::structural_place_type(machine, place).ok_or(
+            CodecError::MalformedStructuralFoundation(
+                "scalar storage reference lost its declaration",
+            ),
+        )?;
         return Ok(());
     }
     if let Some(field) = storage_field(module, machine, place, path)?
@@ -105,14 +119,16 @@ pub(crate) fn validate_storage_interpretation(
     else {
         return malformed("scalar field storage interpretation lost its reference type");
     };
+    if contains_membership(module, *referent)? {
+        return malformed("storage reinterpretation lacks scalar field membership correspondence");
+    }
     let read_only = access == terminal_psi::StructuralAccess::SharedBorrow
         && terminal_semantics::shared_mutation(
             module.types.structural_types.iter(),
             *referent,
             &[],
         ) == terminal_semantics::SharedMutation::None;
-    if contains_membership(module, *referent)? || !read_only && contains_membership(module, source)?
-    {
+    if !read_only && contains_membership(module, source)? {
         return malformed("storage reinterpretation lacks scalar field membership correspondence");
     }
     Ok(())
@@ -122,13 +138,14 @@ fn contains_membership(
     module: &TerminalModule,
     root: semantic_vocabulary::StructuralTypeId,
 ) -> Result<bool, CodecError> {
+    let has_field_qualifications = !module.types.scalar_qualifications.fields.is_empty();
     let mut pending = vec![root];
     let mut visited = Vec::new();
     while let Some(current) = pending.pop() {
-        if visited.contains(&current) {
-            continue;
+        match visited.binary_search(&current) {
+            Ok(_) => continue,
+            Err(slot) => visited.insert(slot, current),
         }
-        visited.push(current);
         let declaration =
             module
                 .structural_type(current)
@@ -152,7 +169,7 @@ fn contains_membership(
             .chain(cases.iter().flat_map(|case| &case.fields))
             .filter(|field| !field.relevance.is_erased())
         {
-            if !required(module, field.id)?.is_empty() {
+            if has_field_qualifications && !required(module, field.id)?.is_empty() {
                 return Ok(true);
             }
             if let terminal_psi::StructuralFieldType::Structural(child) = field.field_type {
@@ -164,6 +181,9 @@ fn contains_membership(
 }
 
 pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
+    if module.types.scalar_qualifications.fields.is_empty() {
+        return Ok(());
+    }
     // The shared scalar qualification check already compares each read
     // with its complete field or primitive array element declaration.
     for row in &module.types.scalar_qualifications.fields {
