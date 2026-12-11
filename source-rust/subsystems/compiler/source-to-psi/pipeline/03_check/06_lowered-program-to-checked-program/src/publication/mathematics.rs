@@ -26,6 +26,13 @@ pub(super) fn publish(
     }
     let mut identities = std::mem::take(&mut module.identities).into_builder();
     let mut published = Ok(());
+    let mut added = false;
+    if module.types.mathematical_carriers.is_empty() {
+        module
+            .types
+            .mathematical_carriers
+            .reserve(judgment.carriers.len());
+    }
     for carrier in &judgment.carriers {
         let type_identity = identities.intern(&carrier.type_identity);
         let rows = &mut module.types.mathematical_carriers;
@@ -35,17 +42,22 @@ pub(super) fn publish(
                 published = Err("data declaration already has a different mathematical type");
                 break;
             }
-            None => rows.push(TerminalMathematicalCarrier {
-                type_identity,
-                carrier_key: carrier.carrier_key.clone(),
-            }),
+            None => {
+                rows.push(TerminalMathematicalCarrier {
+                    type_identity,
+                    carrier_key: carrier.carrier_key.clone(),
+                });
+                added = true;
+            }
         }
     }
     module.identities = identities.build();
     // The same order stage 05 gives the carriers of theorem parameters.
-    module
-        .types
-        .mathematical_carriers
-        .sort_unstable_by_key(|row| row.type_identity);
+    if published.is_ok() && added && module.types.mathematical_carriers.len() > 1 {
+        module
+            .types
+            .mathematical_carriers
+            .sort_unstable_by_key(|row| row.type_identity);
+    }
     published
 }

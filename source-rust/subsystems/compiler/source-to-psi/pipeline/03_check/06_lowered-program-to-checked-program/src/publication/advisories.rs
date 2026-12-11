@@ -66,28 +66,31 @@ impl AcceptedAdvisories {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             // Retain the parts if a diagnostic search panics, just as each
             // accepted closure retains its own deferred warning inputs.
-            let parts: Vec<_> =
-                pending
-                    .original_advisories
-                    .is_none()
-                    .then_some(
-                        pending
-                            .root
-                            .as_ref()
-                            .map(|(program, discharge)| AcceptedProgram {
-                                elaboration: program.elaboration(),
-                                discharge,
-                            }),
-                    )
-                    .flatten()
-                    .into_iter()
-                    .chain(pending.additional.iter().map(|(elaboration, discharge)| {
-                        AcceptedProgram {
-                            elaboration,
-                            discharge,
-                        }
-                    }))
-                    .collect();
+            if pending.additional.is_empty()
+                && let Some(original) = pending.original_advisories.take()
+            {
+                let result = aggregate(std::iter::once(original));
+                *pending = AdvisoryParts::default();
+                return result;
+            }
+            let mut parts = Vec::with_capacity(
+                usize::from(pending.original_advisories.is_none() && pending.root.is_some())
+                    + pending.additional.len(),
+            );
+            if pending.original_advisories.is_none()
+                && let Some((program, discharge)) = pending.root.as_ref()
+            {
+                parts.push(AcceptedProgram {
+                    elaboration: program.elaboration(),
+                    discharge,
+                });
+            }
+            parts.extend(pending.additional.iter().map(|(elaboration, discharge)| {
+                AcceptedProgram {
+                    elaboration,
+                    discharge,
+                }
+            }));
             let part_results = part_advisories(&parts);
             let result = match pending.original_advisories.as_ref() {
                 Some(original) => aggregate(std::iter::once(original.clone()).chain(part_results)),
