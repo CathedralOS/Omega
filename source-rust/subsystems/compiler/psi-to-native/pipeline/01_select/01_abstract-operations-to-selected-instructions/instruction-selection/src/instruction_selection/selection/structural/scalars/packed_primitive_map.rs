@@ -503,7 +503,7 @@ pub(super) fn packed_reg_equivalent(
         )),
         K::PackedUsdotAddU8I8x16ToI32x4 => Some((
             K::PackedUsdotAddU8I8x16ToI32x4Reg,
-            keys.packed_dot_add_u8x16_to_u32x4_reg?,
+            keys.packed_usdot_add_u8_i8x16_to_i32x4_reg?,
         )),
         K::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { count } => Some((
             K::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { count },
@@ -565,8 +565,8 @@ pub(super) fn packed_reg_equivalent(
         K::PackedSqrtF32x4 => Some((K::PackedSqrtF32x4Reg, keys.packed_sqrt_f32x4_reg?)),
         K::PackedNegF32x4 => Some((K::PackedNegF32x4Reg, keys.packed_neg_f32x4_reg?)),
         K::PackedSqrtF64x2 => Some((K::PackedSqrtF64x2Reg, keys.packed_sqrt_f64x2_reg?)),
-        K::PackedConvertF16x4ToF32x4Reg => Some((kind, keys.packed_convert_i32x4_to_f32x4_reg?)),
-        K::PackedConvertF32x4ToF16x4Reg => Some((kind, keys.packed_convert_i32x4_to_f32x4_reg?)),
+        K::PackedConvertF16x4ToF32x4Reg => Some((kind, keys.packed_convert_f16x4_f32x4_reg?)),
+        K::PackedConvertF32x4ToF16x4Reg => Some((kind, keys.packed_convert_f16x4_f32x4_reg?)),
         K::PackedConvertI32x4ToF32x4 => Some((
             K::PackedConvertI32x4ToF32x4Reg,
             keys.packed_convert_i32x4_to_f32x4_reg?,

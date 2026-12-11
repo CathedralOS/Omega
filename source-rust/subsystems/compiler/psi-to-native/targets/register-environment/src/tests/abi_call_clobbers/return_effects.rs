@@ -20,6 +20,7 @@ use selected_instructions::{
     MachineEncodedMemoryEffect, MachineEncodedStackEffect, MachineMemoryEffect,
     MachineSemanticKind, MachineSizeKnowledge, MachineTrapBehavior,
 };
+use target::ObjectFormat;
 
 fn selected_return_rules(
     environment: &crate::ValidatedTargetRegisterEnvironment,
@@ -55,10 +56,33 @@ fn expected_result_views(
         vec![case.float_result]
     } else if key == keys.return_unit {
         Vec::new()
-    } else if let Some(ordinal) = keys.return_aggregate.iter().position(|entry| *entry == key) {
-        case.integer_results[..=ordinal].to_vec()
     } else {
-        panic!("{key:?} is not a selected return rule")
+        let vector_result = match case.target.architecture {
+            Architecture::X86_64 if case.target.object_format != ObjectFormat::Coff => Some((
+                target_x86_64::x86_64_system_v_vector128_return_key(),
+                "xmm0",
+            )),
+            Architecture::Aarch64 => Some((
+                target_aarch64::aarch64_vector128_return_key(
+                    case.target.object_format != ObjectFormat::Elf,
+                ),
+                "q0",
+            )),
+            _ => None,
+        };
+        if let Some((_, name)) = vector_result.filter(|(vector_key, _)| *vector_key == key) {
+            return vec![name];
+        }
+
+        let ordinal = keys
+            .return_aggregate
+            .iter()
+            .position(|entry| *entry == key)
+            .expect("selected aggregate return key");
+        case.integer_results
+            .get(..=ordinal)
+            .unwrap_or_else(|| panic!("{key:?} has no expected integer return views"))
+            .to_vec()
     }
 }
 

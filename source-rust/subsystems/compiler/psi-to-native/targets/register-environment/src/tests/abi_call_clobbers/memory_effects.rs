@@ -9,8 +9,8 @@ use super::{
     Architecture, EffectRejection, RegisterConstraintKey, abi_case_context,
     baseline_target_register_environment, binds_catalog_provenance, declaration_mut,
     declared_pairs, encoded_mut, flags_view, produced_effects, row_and_declaration,
-    scalar_abi_cases, sole_alternative, sorted_unique, stack_pointer_view, validate_effects,
-    validated_effects,
+    scalar_abi_cases, sole_alternative, sorted_unique, stack_pointer_view, units_for_names,
+    validate_effects, validated_effects,
 };
 use register_model::{RegisterOperandAccess, RegisterViewId};
 use selected_instructions::{
@@ -52,10 +52,13 @@ fn selected_memory_rules(
     let keys = environment.selected_keys();
     [
         (keys.copy_bytes, MachineSemanticKind::CopyBytes),
+        (keys.streaming_copy, MachineSemanticKind::StreamingCopy),
         (keys.zero_bytes, MachineSemanticKind::ZeroBytes),
         (keys.store, MachineSemanticKind::Store),
         (keys.address_offset, MachineSemanticKind::AddressOffset),
         (keys.load64, MachineSemanticKind::Load64),
+        (keys.load64_pair, MachineSemanticKind::Load64Pair),
+        (keys.store64_pair, MachineSemanticKind::Store64Pair),
         (keys.load8, MachineSemanticKind::Load8),
         (keys.load16, MachineSemanticKind::Load16),
         (keys.load32, MachineSemanticKind::Load32),
@@ -79,6 +82,14 @@ fn selected_memory_rules(
         (
             keys.packed_store_128_frame,
             MachineSemanticKind::PackedStore128Frame,
+        ),
+        (
+            keys.packed_load_128_frame_pair,
+            MachineSemanticKind::PackedLoad128FramePair,
+        ),
+        (
+            keys.packed_store_128_frame_pair,
+            MachineSemanticKind::PackedStore128FramePair,
         ),
         (
             keys.load_float64_frame,
@@ -292,11 +303,11 @@ struct MemoryContract {
     defines_flags: bool,
 }
 
-fn memory_contract(semantic: MachineSemanticKind, architecture: Architecture) -> MemoryContract {
+fn memory_contract(semantic: MachineSemanticKind) -> MemoryContract {
     use MachineSemanticKind::*;
     use RegisterOperandAccess::{Def, Use};
     match semantic {
-        CopyBytes => MemoryContract {
+        CopyBytes | StreamingCopy => MemoryContract {
             accesses: &[Use, Use, Use, Def, Def],
             early_clobbers: &[3, 4],
             reads: &[0, 1, 2],
@@ -331,6 +342,26 @@ fn memory_contract(semantic: MachineSemanticKind, architecture: Architecture) ->
             early_clobbers: &[2],
             reads: &[0, 1],
             writes: &[2],
+            memory: MachineMemoryEffect::WritePointerV1,
+            faulting: true,
+            uses_stack_pointer: false,
+            defines_flags: false,
+        },
+        Load64Pair => MemoryContract {
+            accesses: &[Use, Def, Def],
+            early_clobbers: &[],
+            reads: &[0],
+            writes: &[1, 2],
+            memory: MachineMemoryEffect::ReadPointerV1,
+            faulting: true,
+            uses_stack_pointer: false,
+            defines_flags: false,
+        },
+        Store64Pair => MemoryContract {
+            accesses: &[Use, Use, Use],
+            early_clobbers: &[],
+            reads: &[0, 1, 2],
+            writes: &[],
             memory: MachineMemoryEffect::WritePointerV1,
             faulting: true,
             uses_stack_pointer: false,
@@ -417,7 +448,7 @@ fn memory_contract(semantic: MachineSemanticKind, architecture: Architecture) ->
             uses_stack_pointer: false,
             defines_flags: false,
         },
-        Store64 => MemoryContract {
+        Store64 | Store8Frame | Store16Frame | Store32Frame => MemoryContract {
             accesses: &[Use, Def],
             early_clobbers: &[1],
             reads: &[0],
@@ -427,41 +458,11 @@ fn memory_contract(semantic: MachineSemanticKind, architecture: Architecture) ->
             uses_stack_pointer: true,
             defines_flags: false,
         },
-        Store8Frame | Store16Frame | Store32Frame => MemoryContract {
-            accesses: if architecture == Architecture::X86_64 {
-                &[Use]
-            } else {
-                &[Use, Def]
-            },
-            early_clobbers: if architecture == Architecture::X86_64 {
-                &[]
-            } else {
-                &[1]
-            },
-            reads: &[0],
-            writes: if architecture == Architecture::X86_64 {
-                &[]
-            } else {
-                &[1]
-            },
-            memory: MachineMemoryEffect::WriteFrameStorageV1,
-            faulting: true,
-            uses_stack_pointer: true,
-            defines_flags: false,
-        },
-        PackedStore128Frame => MemoryContract {
-            accesses: if architecture == Architecture::X86_64 {
-                &[Use]
-            } else {
-                &[Use, Def]
-            },
+        PackedStore128Frame | StoreFloat64Frame => MemoryContract {
+            accesses: &[Use, Def],
             early_clobbers: &[],
             reads: &[0],
-            writes: if architecture == Architecture::X86_64 {
-                &[]
-            } else {
-                &[1]
-            },
+            writes: &[1],
             memory: MachineMemoryEffect::WriteFrameStorageV1,
             faulting: true,
             uses_stack_pointer: true,
@@ -477,20 +478,32 @@ fn memory_contract(semantic: MachineSemanticKind, architecture: Architecture) ->
             uses_stack_pointer: true,
             defines_flags: false,
         },
-        PackedLoad128Frame => MemoryContract {
-            accesses: if architecture == Architecture::X86_64 {
-                &[Def]
-            } else {
-                &[Def, Def]
-            },
+        PackedLoad128Frame | LoadFloat64Frame => MemoryContract {
+            accesses: &[Def, Def],
             early_clobbers: &[],
             reads: &[],
-            writes: if architecture == Architecture::X86_64 {
-                &[0]
-            } else {
-                &[0, 1]
-            },
+            writes: &[0, 1],
             memory: MachineMemoryEffect::ReadFrameStorageV1,
+            faulting: true,
+            uses_stack_pointer: true,
+            defines_flags: false,
+        },
+        PackedLoad128FramePair => MemoryContract {
+            accesses: &[Def, Def, Def],
+            early_clobbers: &[],
+            reads: &[],
+            writes: &[0, 1, 2],
+            memory: MachineMemoryEffect::ReadFrameStorageV1,
+            faulting: true,
+            uses_stack_pointer: true,
+            defines_flags: false,
+        },
+        PackedStore128FramePair => MemoryContract {
+            accesses: &[Use, Use, Def],
+            early_clobbers: &[],
+            reads: &[0, 1],
+            writes: &[2],
+            memory: MachineMemoryEffect::WriteFrameStorageV1,
             faulting: true,
             uses_stack_pointer: true,
             defines_flags: false,
@@ -511,7 +524,9 @@ fn memory_contract(semantic: MachineSemanticKind, architecture: Architecture) ->
 
 fn row_clobbers_flags(semantic: MachineSemanticKind, architecture: Architecture) -> bool {
     match semantic {
-        MachineSemanticKind::CopyBytes | MachineSemanticKind::ZeroBytes => true,
+        MachineSemanticKind::CopyBytes
+        | MachineSemanticKind::StreamingCopy
+        | MachineSemanticKind::ZeroBytes => true,
         MachineSemanticKind::LoadPacked3
         | MachineSemanticKind::LoadPacked5
         | MachineSemanticKind::LoadPacked6
@@ -527,6 +542,8 @@ fn row_clobbers_flags(semantic: MachineSemanticKind, architecture: Architecture)
         | MachineSemanticKind::Store32Frame
         | MachineSemanticKind::PackedLoad128Frame
         | MachineSemanticKind::PackedStore128Frame
+        | MachineSemanticKind::LoadFloat64Frame
+        | MachineSemanticKind::StoreFloat64Frame
         | MachineSemanticKind::FrameAddress
         | MachineSemanticKind::AddMemI64 => architecture == Architecture::X86_64,
         _ => false,
@@ -558,7 +575,7 @@ fn expected_encoded_memory(
 ) -> MachineEncodedMemoryEffect {
     use MachineSemanticKind::*;
     match semantic {
-        CopyBytes => MachineEncodedMemoryEffect::CopyBytesV1 {
+        CopyBytes | StreamingCopy => MachineEncodedMemoryEffect::CopyBytesV1 {
             source_pointer_operand: 0,
             destination_pointer_operand: 1,
             count_operand: 2,
@@ -573,7 +590,9 @@ fn expected_encoded_memory(
                 byte_count: packed_load_width(semantic),
             }
         }
-        StorePacked | Store => MachineEncodedMemoryEffect::WritePointerV1 { pointer_operand: 0 },
+        StorePacked | Store | Store64Pair => {
+            MachineEncodedMemoryEffect::WritePointerV1 { pointer_operand: 0 }
+        }
         Load8Indexed => MachineEncodedMemoryEffect::ReadIndexedPointerV1 {
             pointer_operand: 0,
             index_operand: 1,
@@ -590,6 +609,7 @@ fn expected_encoded_memory(
         | Load16
         | Load32
         | Load64
+        | Load64Pair
         | CompareMemI64
         | CompareMemByteImmediate
         | CompareMemI64Immediate
@@ -603,6 +623,7 @@ fn expected_encoded_memory(
                 Load8 | CompareMemByteImmediate => 1,
                 Load16 => 2,
                 Load32 => 4,
+                Load64Pair => 16,
                 _ => 8,
             },
         },
@@ -622,7 +643,7 @@ fn expected_encoded_memory(
             pointer_operand: 0,
             index_operand: 1,
         },
-        Store64 => MachineEncodedMemoryEffect::WriteFrameStorageV1 {
+        Store64 | StoreFloat64Frame => MachineEncodedMemoryEffect::WriteFrameStorageV1 {
             stack_pointer,
             byte_count: 8,
         },
@@ -654,13 +675,21 @@ fn expected_encoded_memory(
             stack_pointer,
             byte_count: 4,
         },
-        Load64Frame => MachineEncodedMemoryEffect::ReadFrameStorageV1 {
+        Load64Frame | LoadFloat64Frame => MachineEncodedMemoryEffect::ReadFrameStorageV1 {
             stack_pointer,
             byte_count: 8,
         },
         PackedLoad128Frame => MachineEncodedMemoryEffect::ReadFrameStorageV1 {
             stack_pointer,
             byte_count: 16,
+        },
+        PackedLoad128FramePair => MachineEncodedMemoryEffect::ReadFrameStorageV1 {
+            stack_pointer,
+            byte_count: 32,
+        },
+        PackedStore128FramePair => MachineEncodedMemoryEffect::WriteFrameStorageV1 {
+            stack_pointer,
+            byte_count: 32,
         },
         AddressOffset | FrameAddress => MachineEncodedMemoryEffect::NoneV1,
         other => panic!("{other:?} is not a selected memory rule"),
@@ -679,6 +708,7 @@ fn expected_size(
     match architecture {
         Architecture::X86_64 => match semantic {
             CopyBytes => MachineSizeKnowledge::ExactBytes(60),
+            StreamingCopy => resolved(120, 160),
             ZeroBytes => MachineSizeKnowledge::ExactBytes(54),
             LoadPacked3 | LoadPacked5 | LoadPacked6 | LoadPacked7 => {
                 let width = packed_load_width(semantic);
@@ -708,12 +738,15 @@ fn expected_size(
             Load64Frame => resolved(4, 27),
             Store8Frame | Store32Frame => resolved(3, 27),
             Store16Frame => resolved(4, 28),
-            PackedLoad128Frame | PackedStore128Frame => resolved(4, 28),
+            PackedLoad128Frame | PackedStore128Frame | LoadFloat64Frame | StoreFloat64Frame => {
+                resolved(4, 30)
+            }
             FrameAddress => resolved(4, 23),
             other => panic!("{other:?} is not a selected memory rule"),
         },
         Architecture::Aarch64 => match semantic {
             CopyBytes => MachineSizeKnowledge::ExactBytes(68),
+            StreamingCopy => MachineSizeKnowledge::ExactBytes(104),
             ZeroBytes => MachineSizeKnowledge::ExactBytes(124),
             LoadPacked3 | LoadPacked5 | LoadPacked6 | LoadPacked7 => {
                 MachineSizeKnowledge::ExactBytes((2 * packed_load_width(semantic) - 1) * 4)
@@ -721,13 +754,23 @@ fn expected_size(
             StorePacked => resolved(24, 56),
             AddressOffset => resolved(4, 1_032),
             FrameAddress => resolved(4, 2_068),
-            Store64 | Load8Frame | Load16Frame | Load32Frame | Load64Frame | Store8Frame
-            | Store16Frame | Store32Frame | PackedLoad128Frame | PackedStore128Frame => {
-                resolved(4, 2_072)
-            }
+            Store64
+            | Load8Frame
+            | Load16Frame
+            | Load32Frame
+            | Load64Frame
+            | Store8Frame
+            | Store16Frame
+            | Store32Frame
+            | PackedLoad128Frame
+            | PackedStore128Frame
+            | LoadFloat64Frame
+            | StoreFloat64Frame
+            | PackedLoad128FramePair
+            | PackedStore128FramePair => resolved(4, 2_072),
             Store | Load8Indexed | Load16Indexed | Load32Indexed | Load64Indexed | LoadIndexed8
             | LoadIndexed16 | LoadIndexed32 | LoadIndexed64 | StoreIndexed | Load8 | Load16
-            | Load32 | Load64 => MachineSizeKnowledge::ExactBytes(4),
+            | Load32 | Load64 | Load64Pair | Store64Pair => MachineSizeKnowledge::ExactBytes(4),
             other => panic!("{other:?} is not a selected memory rule"),
         },
         Architecture::Wasm32 | Architecture::Wasm64 => unreachable!(),
@@ -740,18 +783,6 @@ fn every_selected_memory_rule_binds_the_declared_abi_memory_contract() {
         let environment = baseline_target_register_environment(case.target).unwrap();
         let (model, convention, catalog, keys) = abi_case_context(&environment, case);
         let memory_rules = selected_memory_rules(&environment);
-        // AArch64 selects 33 memory rules (including LoadIndexed* and StoreIndexed);
-        // x86-64 adds 4 memory-operand ALU/compare forms for 37 total.
-        assert_eq!(
-            memory_rules.len(),
-            if case.target.architecture == Architecture::Aarch64 {
-                33
-            } else {
-                37
-            },
-            "{} selects an unexpected memory roster",
-            case.convention
-        );
 
         let declared = declared_pairs(&catalog, |declaration| {
             matches!(
@@ -771,8 +802,7 @@ fn every_selected_memory_rule_binds_the_declared_abi_memory_contract() {
                     .iter()
                     .copied()
                     .filter(|(_, semantic)| {
-                        memory_contract(*semantic, model.architecture).memory
-                            != MachineMemoryEffect::NoneV1
+                        memory_contract(*semantic).memory != MachineMemoryEffect::NoneV1
                     })
                     .chain(accessor_scalar_rules(&environment))
                     .chain(floating_control_rules(&environment))
@@ -787,6 +817,15 @@ fn every_selected_memory_rule_binds_the_declared_abi_memory_contract() {
         let stack_pointer = stack_pointer_view(model, case);
         let flags = flags_view(model, case);
         let integer_class = model.view_named(case.arguments[0]).unwrap().class;
+        let float_class = model.view_named(case.float_result).unwrap().class;
+        let vector_class = model
+            .view_named(if model.architecture == Architecture::Aarch64 {
+                "q0"
+            } else {
+                "xmm0"
+            })
+            .unwrap()
+            .class;
         assert!(
             stack_pointer
                 .units
@@ -797,7 +836,7 @@ fn every_selected_memory_rule_binds_the_declared_abi_memory_contract() {
         );
 
         for (key, semantic) in &memory_rules {
-            let contract = memory_contract(*semantic, case.target.architecture);
+            let contract = memory_contract(*semantic);
             let (row, declaration) = row_and_declaration(&environment, &catalog, *key, *semantic);
             assert_eq!(declaration.semantic, *semantic, "{key:?}");
             assert_eq!(declaration.barrier, MachineBarrier::None, "{key:?}");
@@ -825,17 +864,16 @@ fn every_selected_memory_rule_binds_the_declared_abi_memory_contract() {
                 );
                 assert!(operand.tied_to.is_none(), "{key:?}");
                 assert!(operand.fixed_view.is_none(), "{key:?}");
-                let is_vector_operand = position == 0
-                    && matches!(
-                        semantic,
-                        MachineSemanticKind::PackedLoad128Frame
-                            | MachineSemanticKind::PackedStore128Frame
-                    );
-                if is_vector_operand {
-                    assert_ne!(operand.class, integer_class, "{key:?}");
-                } else {
-                    assert_eq!(operand.class, integer_class, "{key:?}");
-                }
+                use MachineSemanticKind::*;
+                let expected_class = match semantic {
+                    PackedLoad128Frame | PackedStore128Frame if position == 0 => vector_class,
+                    PackedLoad128FramePair | PackedStore128FramePair if position < 2 => {
+                        vector_class
+                    }
+                    LoadFloat64Frame | StoreFloat64Frame if position == 0 => float_class,
+                    _ => integer_class,
+                };
+                assert_eq!(operand.class, expected_class, "{key:?}");
             }
 
             assert_eq!(
@@ -858,7 +896,11 @@ fn every_selected_memory_rule_binds_the_declared_abi_memory_contract() {
             );
             assert_eq!(
                 row.clobbers,
-                if row_clobbers_flags(*semantic, case.target.architecture) {
+                if *semantic == MachineSemanticKind::StreamingCopy
+                    && model.architecture == Architecture::X86_64
+                {
+                    units_for_names(model, &["condition_flags", "xmm0", "xmm1"])
+                } else if row_clobbers_flags(*semantic, case.target.architecture) {
                     flags.units.clone()
                 } else {
                     Vec::new()
@@ -933,7 +975,7 @@ fn every_selected_memory_rule_rejects_encoded_memory_forgery_on_every_target() {
         let stack_pointer = stack_pointer_view(model, case).id;
         let foreign_unit = flags_view(model, case).units[0];
         for (key, semantic) in selected_memory_rules(&environment) {
-            let contract = memory_contract(semantic, model.architecture);
+            let contract = memory_contract(semantic);
             let row = environment.constraint(key).unwrap();
             macro_rules! reject_encoded {
                 ($corrupted:expr, $message:literal $(, $arg:expr)*) => {

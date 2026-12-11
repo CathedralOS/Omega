@@ -323,6 +323,7 @@ fn build_x86_64_selected_constraint_keys(
             packed_convert_i32x4_to_f32x4_reg: Some(
                 crate::X86_64_PACKED_CONVERT_I32X4_TO_F32X4_REG,
             ),
+            packed_convert_f16x4_f32x4_reg: Some(crate::X86_64_PACKED_CONVERT_I32X4_TO_F32X4_REG),
             packed_convert_f32x4_to_i32x4_saturating_reg: Some(
                 crate::X86_64_PACKED_CONVERT_F32X4_TO_I32X4_SATURATING_REG,
             ),
@@ -368,6 +369,10 @@ fn build_x86_64_selected_constraint_keys(
             packed_store_128_frame_pair: None,
             packed_dot_add_u8x16_to_u32x4: Some(crate::X86_64_PACKED_DOT_ADD_U8X16_TO_U32X4),
             packed_dot_add_u8x16_to_u32x4_reg: Some(
+                crate::X86_64_PACKED_DOT_ADD_U8X16_TO_U32X4_REG,
+            ),
+            packed_usdot_add_u8_i8x16_to_i32x4: Some(crate::X86_64_PACKED_DOT_ADD_U8X16_TO_U32X4),
+            packed_usdot_add_u8_i8x16_to_i32x4_reg: Some(
                 crate::X86_64_PACKED_DOT_ADD_U8X16_TO_U32X4_REG,
             ),
             load_float64_frame: Some(crate::X86_64_LOAD_FLOAT64_FRAME),

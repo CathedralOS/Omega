@@ -301,6 +301,7 @@ fn build_aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Select
             packed_convert_i32x4_to_f32x4_reg: Some(
                 crate::AARCH64_PACKED_CONVERT_I32X4_TO_F32X4_REG,
             ),
+            packed_convert_f16x4_f32x4_reg: Some(crate::AARCH64_PACKED_CONVERT_F16X4_F32X4_REG),
             packed_convert_f32x4_to_i32x4_saturating_reg: Some(
                 crate::AARCH64_PACKED_CONVERT_F32X4_TO_I32X4_SATURATING_REG,
             ),
@@ -365,6 +366,12 @@ fn build_aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Select
             } else {
                 crate::AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4_REG_NEON
             }),
+            packed_usdot_add_u8_i8x16_to_i32x4: Some(
+                crate::AARCH64_PACKED_USDOT_ADD_U8_I8X16_TO_I32X4,
+            ),
+            packed_usdot_add_u8_i8x16_to_i32x4_reg: Some(
+                crate::AARCH64_PACKED_USDOT_ADD_U8_I8X16_TO_I32X4_REG,
+            ),
             load_float64_frame: Some(crate::AARCH64_LOAD_FLOAT64_FRAME),
             store_float64_frame: Some(crate::AARCH64_STORE_FLOAT64_FRAME),
             packed_load32_indexed: Some(crate::AARCH64_PACKED_LOAD32_INDEXED),
@@ -403,7 +410,7 @@ fn build_aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Select
             packed_mul_i16x8_reg: Some(crate::AARCH64_PACKED_MUL_I16X8_REG),
             packed_tbl_u8x16_reg: Some(crate::AARCH64_PACKED_TBL_U8X16_REG),
             packed_sanitize_tbl_indices_u8x16_reg: None,
-            packed_tbl_u8x16_raw_reg: Some(crate::AARCH64_PACKED_TBL_U8X16_REG),
+            packed_tbl_u8x16_raw_reg: Some(crate::AARCH64_PACKED_TBL_U8X16_RAW_REG),
             packed_align_right_bytes_u8x16_reg: Some(
                 crate::AARCH64_PACKED_ALIGN_RIGHT_BYTES_U8X16_REG,
             ),

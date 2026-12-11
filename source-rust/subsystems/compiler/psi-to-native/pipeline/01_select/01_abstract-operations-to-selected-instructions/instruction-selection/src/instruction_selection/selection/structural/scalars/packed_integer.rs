@@ -1427,7 +1427,7 @@ pub(crate) fn emit(
                     builder
                         .constraints
                         .keys
-                        .packed_convert_i32x4_to_f32x4_reg
+                        .packed_convert_f16x4_f32x4_reg
                         .ok_or_else(invalid)?,
                 ),
                 semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x4ToF16x4 => (
@@ -1435,7 +1435,7 @@ pub(crate) fn emit(
                     builder
                         .constraints
                         .keys
-                        .packed_convert_i32x4_to_f32x4_reg
+                        .packed_convert_f16x4_f32x4_reg
                         .ok_or_else(invalid)?,
                 ),
                 semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x4ToI32x4Saturating => (
@@ -1590,7 +1590,7 @@ pub(crate) fn emit(
                     builder
                         .constraints
                         .keys
-                        .packed_dot_add_u8x16_to_u32x4
+                        .packed_usdot_add_u8_i8x16_to_i32x4
                         .ok_or_else(invalid)?,
                     vec![(a, 16), (b, 16), (c, 16)],
                 ),
