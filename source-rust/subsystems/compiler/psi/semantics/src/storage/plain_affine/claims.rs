@@ -7,7 +7,7 @@ use super::Error;
 use semantic_vocabulary::{
     BlockId, ClaimId, EdgeId, InvocationSite, OperationId, PlaceId, StructuralTypeId,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use terminal_psi::TerminalAccessorKind as Kind;
 use terminal_psi::{
@@ -268,15 +268,31 @@ pub struct ClaimsPlan {
     loan_completions: Vec<terminal_psi::LoanCompletion>,
     /// Sorted by operation: the claim each activation release consumes.
     released_claims: Vec<(semantic_vocabulary::OperationId, ClaimId)>,
-    frontiers: BTreeMap<InvocationSite, Vec<ClaimLocation>>,
-    unreachable: BTreeSet<InvocationSite>,
+    /// Sorted by invocation site: live claim frontier settled at each call site.
+    frontiers: Vec<(InvocationSite, Vec<ClaimLocation>)>,
+    /// Sorted unique invocation sites in unreachable blocks.
+    unreachable: Vec<InvocationSite>,
 }
 impl ClaimsPlan {
     pub fn call_frontier(&self, site: InvocationSite) -> Option<&[ClaimLocation]> {
-        self.frontiers.get(&site).map(Vec::as_slice)
+        self.frontiers
+            .binary_search_by_key(&site, |(key, _)| *key)
+            .ok()
+            .map(|position| self.frontiers[position].1.as_slice())
     }
     pub fn call_is_unreachable(&self, site: InvocationSite) -> bool {
-        self.unreachable.contains(&site)
+        self.unreachable.binary_search(&site).is_ok()
+    }
+    fn record_frontier(&mut self, site: InvocationSite, claims: Vec<ClaimLocation>) {
+        match self.frontiers.binary_search_by_key(&site, |(key, _)| *key) {
+            Ok(position) => self.frontiers[position].1 = claims,
+            Err(position) => self.frontiers.insert(position, (site, claims)),
+        }
+    }
+    fn mark_unreachable(&mut self, site: InvocationSite) {
+        if let Err(position) = self.unreachable.binary_search(&site) {
+            self.unreachable.insert(position, site);
+        }
     }
     pub fn install(&self, machine: &mut TerminalMachine) -> Result<(), Error> {
         machine.contract.entry_claims.clone_from(&self.entry_claims);
@@ -472,18 +488,19 @@ fn validate_binding_paths(
             Ok(())
         };
     }
-    let paths = supplied
+    let mut paths = supplied
         .iter()
         .map(|row| row.path.as_slice())
-        .collect::<BTreeSet<_>>();
+        .collect::<Vec<_>>();
+    paths.sort_unstable();
     if supplied
         .windows(2)
         .any(|rows| rows[0].claim >= rows[1].claim)
-        || paths.len() != supplied.len()
+        || paths.windows(2).any(|pair| pair[0] == pair[1])
         || (complete && paths.len() != expected.len())
         || expected
             .iter()
-            .filter(|path| paths.contains(path.as_slice()))
+            .filter(|path| paths.binary_search(&path.as_slice()).is_ok())
             .count()
             != paths.len()
     {
@@ -723,10 +740,19 @@ impl<'types> Flow<'types> {
         if mode == Mode::Publish {
             publish_claims(&mut contract, &mut cache)?;
         }
-        let mut assigned = BTreeSet::new();
+        fn insert_unique_claim(assigned: &mut Vec<ClaimId>, id: ClaimId) -> bool {
+            match assigned.binary_search(&id) {
+                Ok(_) => false,
+                Err(position) => {
+                    assigned.insert(position, id);
+                    true
+                }
+            }
+        }
+        let mut assigned: Vec<ClaimId> = Vec::new();
         let mut next = 1;
         let mut check_id = |id: ClaimId| -> Result<(), Error> {
-            if !assigned.insert(id) {
+            if !insert_unique_claim(&mut assigned, id) {
                 return Err(Error::malformed("claim declaration repeats an identity"));
             }
             next = next.max(
@@ -796,7 +822,7 @@ impl<'types> Flow<'types> {
                 };
                 validate_bindings(expected, &rows)?;
                 for row in rows {
-                    if !assigned.insert(row.claim) {
+                    if !insert_unique_claim(&mut assigned, row.claim) {
                         return Err(Error::malformed("block claim repeats an identity"));
                     }
                     block_claims.push(EntryClaim {
@@ -885,7 +911,7 @@ impl<'types> Flow<'types> {
         }
         let indexed_published = indexed_published.into_iter().cloned().collect::<Vec<_>>();
         for claim in indexed_published.iter().flat_map(|row| &row.claims) {
-            if !assigned.insert(claim.claim) {
+            if !insert_unique_claim(&mut assigned, claim.claim) {
                 return Err(Error::malformed(
                     "an indexed completion repeats a claim identity",
                 ));
@@ -928,10 +954,12 @@ impl<'types> Flow<'types> {
                     _ => {}
                 }
             }
+            assigned.sort_unstable();
+            assigned.dedup();
             if loan_completions
                 .iter()
                 .flat_map(|row| &row.claims)
-                .any(|binding| !assigned.insert(binding.claim))
+                .any(|binding| !insert_unique_claim(&mut assigned, binding.claim))
             {
                 return Err(Error::malformed(
                     "loan completion reuses a declared claim identity",
@@ -1093,8 +1121,7 @@ impl<'types> Flow<'types> {
     fn snapshot(&mut self, site: InvocationSite, state: &ClaimsState, settled: bool) {
         if settled {
             self.plan
-                .frontiers
-                .insert(site, state.live().cloned().collect::<Vec<_>>());
+                .record_frontier(site, state.live().cloned().collect::<Vec<_>>());
         }
     }
     /// A sealed stable accessor only transports existing local custody. A
@@ -2129,20 +2156,17 @@ impl<'types> Flow<'types> {
                     | Op::BoundaryCall { .. }
             ) {
                 self.plan
-                    .unreachable
-                    .insert(InvocationSite::Operation(operation.id));
+                    .mark_unreachable(InvocationSite::Operation(operation.id));
             }
         }
         match &block.terminator {
             Terminator::InvokeNoNormal { edge, .. } => {
                 self.plan
-                    .unreachable
-                    .insert(InvocationSite::InvokeNoNormal(*edge));
+                    .mark_unreachable(InvocationSite::InvokeNoNormal(*edge));
             }
             Terminator::ExternalCompletion { edge, .. } => {
                 self.plan
-                    .unreachable
-                    .insert(InvocationSite::ExternalCompletion(*edge));
+                    .mark_unreachable(InvocationSite::ExternalCompletion(*edge));
             }
             _ => {}
         }
@@ -2151,7 +2175,7 @@ impl<'types> Flow<'types> {
                 if matches!(action, TerminalAffineCleanupAction::InvokeOwned(_))
                     && let Ok(action_ordinal) = u32::try_from(ordinal)
                 {
-                    self.plan.unreachable.insert(InvocationSite::Cleanup {
+                    self.plan.mark_unreachable(InvocationSite::Cleanup {
                         edge,
                         action_ordinal,
                     });
