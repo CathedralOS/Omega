@@ -110,6 +110,14 @@ pub(super) fn sub_magnitudes(original_limbs: &[u64], subtracted_limbs: &[u64]) -
     if subtracted_limbs.is_empty() {
         return original_limbs.to_vec();
     }
+    if let ([left], [right]) = (original_limbs, subtracted_limbs) {
+        let difference = left - right;
+        return if difference == 0 {
+            Vec::new()
+        } else {
+            vec![difference]
+        };
+    }
     let mut difference_limbs = Vec::with_capacity(original_limbs.len());
     let mut borrow = 0u64;
     for (&original_limb, &subtracted_limb) in original_limbs[..subtracted_limbs.len()]
@@ -215,16 +223,67 @@ pub(super) fn div_rem_magnitudes(dividend: &[u64], divisor: &[u64]) -> (Vec<u64>
     if cmp_magnitudes(dividend, divisor) == Ordering::Less {
         return (Vec::new(), dividend.to_vec());
     }
-    if divisor.len() == 1 {
-        let (quotient, remainder) = divide_by_limb(dividend, divisor[0]);
-        return (
-            quotient,
-            if remainder == 0 {
-                Vec::new()
+    match (dividend, divisor) {
+        ([dividend_limb], [divisor_limb]) => {
+            let quotient = dividend_limb / divisor_limb;
+            let remainder = dividend_limb % divisor_limb;
+            return (
+                vec![quotient],
+                if remainder == 0 {
+                    Vec::new()
+                } else {
+                    vec![remainder]
+                },
+            );
+        }
+        ([dividend_low, dividend_high], [divisor_limb]) => {
+            let dividend_value = (u128::from(*dividend_high) << 64) | u128::from(*dividend_low);
+            let divisor_value = u128::from(*divisor_limb);
+            let quotient = dividend_value / divisor_value;
+            let remainder = (dividend_value % divisor_value) as u64;
+            let quotient_low = quotient as u64;
+            let quotient_high = (quotient >> 64) as u64;
+            return (
+                if quotient_high != 0 {
+                    vec![quotient_low, quotient_high]
+                } else {
+                    vec![quotient_low]
+                },
+                if remainder == 0 {
+                    Vec::new()
+                } else {
+                    vec![remainder]
+                },
+            );
+        }
+        ([dividend_low, dividend_high], [divisor_low, divisor_high]) => {
+            let dividend_value = (u128::from(*dividend_high) << 64) | u128::from(*dividend_low);
+            let divisor_value = (u128::from(*divisor_high) << 64) | u128::from(*divisor_low);
+            let quotient = (dividend_value / divisor_value) as u64;
+            let remainder = dividend_value % divisor_value;
+            let remainder_low = remainder as u64;
+            let remainder_high = (remainder >> 64) as u64;
+            let remainder_limbs = if remainder_high != 0 {
+                vec![remainder_low, remainder_high]
+            } else if remainder_low != 0 {
+                vec![remainder_low]
             } else {
-                vec![remainder]
-            },
-        );
+                Vec::new()
+            };
+            return (vec![quotient], remainder_limbs);
+        }
+        (_, [divisor_limb]) => {
+            let (quotient, remainder) = divide_by_limb(dividend, *divisor_limb);
+            return (
+                quotient,
+                if remainder == 0 {
+                    Vec::new()
+                } else {
+                    vec![remainder]
+                },
+            );
+        }
+        _ => {}
     }
     let mut quotient = vec![0u64; dividend.len() - divisor.len() + 1];
     let mut remainder: Vec<u64> = Vec::with_capacity(divisor.len() + 1);
@@ -301,6 +360,16 @@ pub(super) fn divide_by_limb(dividend_limbs: &[u64], divisor_limb: u64) -> (Vec<
 
 pub(super) fn divide_by_limb_in_place(dividend_limbs: &mut Vec<u64>, divisor_limb: u64) -> u64 {
     debug_assert!(divisor_limb != 0);
+    if let [limb] = dividend_limbs.as_mut_slice() {
+        let quotient = *limb / divisor_limb;
+        let remainder = *limb % divisor_limb;
+        if quotient == 0 {
+            dividend_limbs.clear();
+        } else {
+            *limb = quotient;
+        }
+        return remainder;
+    }
     let mut remainder = 0u128;
     let divisor_limb = u128::from(divisor_limb);
     for limb in dividend_limbs.iter_mut().rev() {

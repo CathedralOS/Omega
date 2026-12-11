@@ -51,7 +51,8 @@ machine copy_segments_loop(
     src: @[PathSegment],
     idx: u64
 )
-    terminates?
+    requires idx <= src.length
+    terminates by src.length - idx
 {
     transition idx < src.length && idx < dst.length {
         false -> {
@@ -75,7 +76,8 @@ machine validate_dims(
     dims: @[StorageRepetition],
     idx: u64
 ) -> ValidateDimsResult
-    terminates?
+    requires idx <= dims.length
+    terminates by dims.length - idx
 {
     transition idx < dims.length {
         false -> ValidateDimsResult { err: GEOM_OK, has_zero_dim: false },
@@ -127,7 +129,8 @@ machine compute_odometer_offset(
     idx: u64,
     acc: u64
 ) -> OffsetCalcResult
-    terminates?
+    requires idx <= MAX_REPETITION_DIMS
+    terminates by MAX_REPETITION_DIMS - idx
 {
     transition idx < MAX_REPETITION_DIMS {
         false -> OffsetCalcResult { err: GEOM_OK, offset: acc },
@@ -162,7 +165,7 @@ machine advance_odometer(
     indices: @mutable [u64],
     dim_plus_one: u64
 ) -> bool
-    terminates?
+    terminates by dim_plus_one
 {
     transition dim_plus_one == 0u64 {
         true -> false,
@@ -213,7 +216,8 @@ machine odometer_expand_loop(
     cell_count: u64,
     pool_len: u64
 ) -> ExpandResult
-    terminates?
+    requires cell_count <= 1048576u64
+    terminates by 1048576u64 - cell_count
 {
     let off_res: OffsetCalcResult = compute_odometer_offset(base_offset, dims, @indices[..], 0u64, base_offset);
     transition off_res.err != GEOM_OK {
@@ -262,9 +266,7 @@ public machine expand_coordinates(
     dims: @[StorageRepetition],
     out_cells: @mutable [ExpandedCell],
     out_paths: @mutable [PathSegment]
-) -> ExpandResult
-    terminates?
-{
+) -> ExpandResult {
     transition dims.length > MAX_REPETITION_DIMS {
         true -> ExpandResult {
                 err: GEOM_ERR_CAPACITY,
@@ -294,7 +296,8 @@ machine path_cmp_at(
     b: @[PathSegment],
     idx: u64
 ) -> i8
-    terminates?
+    requires idx <= a.length
+    terminates by a.length - idx
 {
     transition idx < a.length && idx < b.length {
         false -> {
@@ -339,14 +342,17 @@ machine find_discriminator_range(
     pool: @[PathSegment],
     target: @[PathSegment],
     lo: u64,
-    hi: u64
+    hi: u64,
+    remaining: u64
 ) -> u64
-    terminates?
+    requires lo <= hi
+    requires remaining == hi - lo
+    terminates by remaining
 {
     transition lo < hi && hi <= records.length {
         false -> records.length,
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
+            let mid: u64 = lo + remaining / 2u64;
             let rec: DiscriminatorRecord = records[mid];
             let rstart: u64 = rec.path_start;
             let rlen: u64 = rec.path_len;
@@ -361,8 +367,26 @@ machine find_discriminator_range(
                                 true -> mid,
                                 false -> {
                                     transition cmp < 0i8 {
-                                        true -> find_discriminator_range(records, pool, target, mid + 1u64, hi),
-                                        false -> find_discriminator_range(records, pool, target, lo, mid)
+                                        true -> {
+                                            let next_lo: u64 = mid + 1u64;
+                                            transition next_lo <= hi {
+                                                false -> records.length,
+                                                true -> {
+                                                    let next_rem: u64 = hi - next_lo;
+                                                    transition next_rem < remaining {
+                                                        true -> find_discriminator_range(records, pool, target, next_lo, hi, next_rem),
+                                                        false -> records.length
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            let next_rem: u64 = mid - lo;
+                                            transition next_rem < remaining {
+                                                true -> find_discriminator_range(records, pool, target, lo, mid, next_rem),
+                                                false -> records.length
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -380,7 +404,8 @@ machine check_active_from(
     record_pool: @[PathSegment],
     pos: u64
 ) -> ActiveCheckResult
-    terminates?
+    requires pos <= path.length
+    terminates by path.length - pos
 {
     transition pos < path.length {
         false -> ActiveCheckResult { err: GEOM_OK, active: true },
@@ -389,7 +414,7 @@ machine check_active_from(
             transition seg.kind != SEG_CASE {
                 true -> check_active_from(path, records, record_pool, pos + 1u64),
                 false -> {
-                    let found: u64 = find_discriminator_range(records, record_pool, @path[0..pos], 0u64, records.length);
+                    let found: u64 = find_discriminator_range(records, record_pool, @path[0..pos], 0u64, records.length, records.length);
                     transition found >= records.length {
                         true -> ActiveCheckResult { err: GEOM_ERR_INVALID_OPERANDS, active: false },
                         false -> {
@@ -417,8 +442,6 @@ public machine is_active(
     path: @[PathSegment],
     records: @[DiscriminatorRecord],
     record_pool: @[PathSegment]
-) -> ActiveCheckResult
-    terminates?
-{
+) -> ActiveCheckResult {
     check_active_from(path, records, record_pool, 0u64)
 }

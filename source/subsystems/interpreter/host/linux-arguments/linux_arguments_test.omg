@@ -5,8 +5,7 @@ use linux_arguments.omg as la;
 
 public trait LinuxArgumentsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -34,7 +33,8 @@ machine slice_eq(
     b: @[u8],
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= a.length
+    terminates by a.length - idx
 {
     transition a.length != b.length {
         true -> false,
@@ -55,7 +55,6 @@ machine slice_eq(
 public machine test_roundtrip_empty_and_multi_args()
     satisfies LinuxArgumentsTests::run
     crashes? Trap
-    terminates?
 {
     let rsp: u64 = 140737488355328u64; // 0x8000_0000_0000 (16-byte aligned)
     // Pool: "omega" (0..5), "--flag" (5..11)
@@ -109,7 +108,6 @@ public machine test_roundtrip_empty_and_multi_args()
 public machine test_refusals_on_malformed_stacks()
     satisfies LinuxArgumentsTests::run
     crashes? Trap
-    terminates?
 {
     let rsp: u64 = 4096u64;
     let unaligned_rsp: u64 = 4104u64;
