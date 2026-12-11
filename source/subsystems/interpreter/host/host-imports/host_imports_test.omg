@@ -1,6 +1,7 @@
 use numerics_and_io.omg as nio;
 use native_provider_codecs.omg as npc;
 use native_provider_shapes.omg as nps;
+use clock_and_wasm_host.omg as cwh;
 
 public trait InterpreterHostImportsTests {
     machine run()
@@ -353,4 +354,66 @@ public machine test_native_provider_record_shapes_leases_and_repetition_offsets(
     };
     require_true(|nps|::capture_satisfies_reference_dependency(stored_dep, |nps|::ACCESS_SHARED, 1u64, true, 2u64));
     require_true(!|nps|::capture_satisfies_reference_dependency(stored_dep, |nps|::ACCESS_SHARED, 1u64, true, 1u64));
+}
+
+public machine test_clock_environment_and_wasm_host_runtime()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Clock selector namespaces and snapshot reading/wait ceilings.
+    require_true(|cwh|::clock_selector_is_valid(|cwh|::CLOCK_NAMESPACE_DARWIN, 6u64));
+    require_true(!|cwh|::clock_selector_is_valid(|cwh|::CLOCK_NAMESPACE_DARWIN, 1u64));
+    require_true(|cwh|::clock_selector_is_valid(|cwh|::CLOCK_NAMESPACE_LINUX, 1u64));
+    require_true(|cwh|::clock_selector_is_valid(|cwh|::CLOCK_NAMESPACE_WINDOWS, 0u64));
+
+    mutable clock_state: |cwh|::ClockSnapshotState = |cwh|::ClockSnapshotState {
+        monotonic_nanoseconds: 500u64,
+        unix_nanoseconds: 1000000000u64,
+        has_wait_ceiling: true,
+        remaining_wait_nanoseconds: 250u64
+    };
+    let mono_read: |cwh|::ClockReadingResult = |cwh|::read_clock_snapshot(clock_state, |cwh|::CLOCK_NAMESPACE_LINUX, 1u64);
+    require_true(mono_read.status == |cwh|::CLOCK_STATUS_OK && mono_read.nanoseconds == 500u64);
+    let wall_read: |cwh|::ClockReadingResult = |cwh|::read_clock_snapshot(clock_state, |cwh|::CLOCK_NAMESPACE_LINUX, 0u64);
+    require_true(wall_read.status == |cwh|::CLOCK_STATUS_OK && wall_read.nanoseconds == 1000000000u64);
+    require_true(|cwh|::advance_clock_with_wait(@mutable clock_state, 200u64) == |cwh|::CLOCK_STATUS_OK);
+    require_true(clock_state.monotonic_nanoseconds == 700u64 && clock_state.remaining_wait_nanoseconds == 50u64);
+    require_true(|cwh|::advance_clock_with_wait(@mutable clock_state, 51u64) == |cwh|::CLOCK_STATUS_CEILING_EXCEEDED);
+
+    // 2. Timespec decoding, Windows FILETIME & Sleep conversions.
+    let ts_ok: |cwh|::TimespecDurationResult = |cwh|::decode_nanosleep_timespec(|cwh|::CLOCK_NAMESPACE_LINUX, 2i64, 500i64);
+    require_true(ts_ok.status == |cwh|::TIMESPEC_STATUS_OK && ts_ok.duration_nanoseconds == 2000000500u64);
+    let ts_linux_bad: |cwh|::TimespecDurationResult = |cwh|::decode_nanosleep_timespec(|cwh|::CLOCK_NAMESPACE_LINUX, 0i64, 1000000000i64);
+    require_true(ts_linux_bad.status == |cwh|::TIMESPEC_STATUS_LINUX_EINVAL && ts_linux_bad.linux_status_code == -22i64);
+    let ts_darwin_bad: |cwh|::TimespecDurationResult = |cwh|::decode_nanosleep_timespec(|cwh|::CLOCK_NAMESPACE_DARWIN, -1i64, 0i64);
+    require_true(ts_darwin_bad.status == |cwh|::TIMESPEC_STATUS_DARWIN_REJECT);
+
+    let ft: |cwh|::ClockReadingResult = |cwh|::unix_nanoseconds_to_windows_filetime(1000000000u64);
+    require_true(ft.status == |cwh|::CLOCK_STATUS_OK && ft.nanoseconds == (|cwh|::FILETIME_UNIX_EPOCH_INTERVALS + 10000000u64));
+    let sl_ok: |cwh|::SleepDurationResult = |cwh|::windows_sleep_milliseconds_to_nanoseconds(30u64);
+    require_true(sl_ok.status == |cwh|::SLEEP_STATUS_OK && sl_ok.duration_nanoseconds == 30000000u64);
+    let sl_inf: |cwh|::SleepDurationResult = |cwh|::windows_sleep_milliseconds_to_nanoseconds(|cwh|::WINDOWS_SLEEP_INFINITE);
+    require_true(sl_inf.status == |cwh|::SLEEP_STATUS_INFINITE_REJECTED);
+
+    // 3. Wasm CABI aligned bump allocation & binary-searched span lookup.
+    let alloc_a: |cwh|::CabiBumpResult = |cwh|::cabi_bump_allocate(|cwh|::CABI_HEAP_BASE, 5u64, 4u64);
+    require_true(alloc_a.status == |cwh|::CABI_ALLOC_OK && alloc_a.allocated_address == |cwh|::CABI_HEAP_BASE);
+    let alloc_b: |cwh|::CabiBumpResult = |cwh|::cabi_bump_allocate(alloc_a.next_cursor, 16u64, 8u64);
+    require_true(alloc_b.status == |cwh|::CABI_ALLOC_OK && alloc_b.allocated_address == (|cwh|::CABI_HEAP_BASE + 8u64));
+    let spans: [|cwh|::CabiAllocationSpan; 2] = [
+        |cwh|::CabiAllocationSpan { base_address: alloc_a.allocated_address, byte_length: 5u64 },
+        |cwh|::CabiAllocationSpan { base_address: alloc_b.allocated_address, byte_length: 16u64 }
+    ];
+    require_true(|cwh|::find_cabi_span_for_range(@spans[..], 2u64, alloc_a.allocated_address + 1u64, 4u64) == 0u64);
+    require_true(|cwh|::find_cabi_span_for_range(@spans[..], 2u64, alloc_b.allocated_address + 4u64, 8u64) == 1u64);
+    require_true(|cwh|::find_cabi_span_for_range(@spans[..], 2u64, alloc_a.allocated_address + 4u64, 4u64) == |cwh|::CABI_SPAN_NOT_FOUND);
+
+    // 4. Wasm atomic wait decision & Linux-to-WASI errno mapping.
+    require_true(|cwh|::decide_wasm_atomic_wait(1u64, 2u64, -1i64) == |cwh|::WASM_WAIT_NOT_EQUAL);
+    require_true(|cwh|::decide_wasm_atomic_wait(2u64, 2u64, -1i64) == |cwh|::WASM_WAIT_REJECTED_INFINITE);
+    require_true(|cwh|::decide_wasm_atomic_wait(2u64, 2u64, 100i64) == |cwh|::WASM_WAIT_TIMED_OUT);
+    require_true(|cwh|::map_linux_errno_to_wasi(-2i64) == |cwh|::WASI_ENOENT);
+    require_true(|cwh|::map_linux_errno_to_wasi(-22i64) == |cwh|::WASI_EINVAL);
+    require_true(|cwh|::map_linux_errno_to_wasi(-999i64) == |cwh|::WASI_EIO);
 }

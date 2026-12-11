@@ -92,55 +92,60 @@ pub(super) fn validate(
         || signature.result.scalar() == Some(scalar(signed))
         || (matches!(namespace, ClockNamespace::Linux)
             && signature.result.scalar() == Some(scalar(signed_wide)));
-    let (shape_valid, parameter_order) = match implementation {
-        ClockImplementation::WindowsWord(word) => (
-            signature.scalar_parameters.is_empty()
-                && windows::word_loan_valid(program, signature, word)
-                && match word {
-                    WindowsWord::FileTime => signature.result.is_unit(),
-                    WindowsWord::Counter | WindowsWord::Frequency => {
-                        signature.result.scalar() == Some(scalar(signed))
-                    }
-                },
-            vec![BoundaryParameterKind::Structural],
-        ),
-        ClockImplementation::WindowsSleep => (
-            signature.scalar_parameters == [scalar(unsigned)]
-                && signature.structural_parameters.is_empty()
-                && signature.result.is_unit(),
-            vec![BoundaryParameterKind::Scalar],
-        ),
-        ClockImplementation::Read => (
-            selector_valid
-                && signature.result.scalar() == Some(scalar(wide))
-                && signature.structural_parameters.is_empty(),
-            vec![BoundaryParameterKind::Scalar],
-        ),
-        ClockImplementation::ReadTimespec => (
-            selector_valid && status_valid,
-            vec![
-                BoundaryParameterKind::Scalar,
-                BoundaryParameterKind::Structural,
-            ],
-        ),
-        ClockImplementation::Nanosleep => (
-            signature.scalar_parameters == [scalar(wide)] && status_valid,
-            vec![
-                BoundaryParameterKind::Structural,
-                BoundaryParameterKind::Scalar,
-            ],
-        ),
-        ClockImplementation::Poll => (
-            matches!(signature.scalar_parameters.as_slice(), [pointer, count, timeout]
+    let (shape_valid, parameter_order): (bool, &'static [BoundaryParameterKind]) =
+        match implementation {
+            ClockImplementation::WindowsWord(word) => (
+                signature.scalar_parameters.is_empty()
+                    && windows::word_loan_valid(program, signature, word)
+                    && match word {
+                        WindowsWord::FileTime => signature.result.is_unit(),
+                        WindowsWord::Counter | WindowsWord::Frequency => {
+                            signature.result.scalar() == Some(scalar(signed))
+                        }
+                    },
+                &[BoundaryParameterKind::Structural],
+            ),
+            ClockImplementation::WindowsSleep => (
+                signature.scalar_parameters == [scalar(unsigned)]
+                    && signature.structural_parameters.is_empty()
+                    && signature.result.is_unit(),
+                &[BoundaryParameterKind::Scalar],
+            ),
+            ClockImplementation::Read => (
+                selector_valid
+                    && signature.result.scalar() == Some(scalar(wide))
+                    && signature.structural_parameters.is_empty(),
+                &[BoundaryParameterKind::Scalar],
+            ),
+            ClockImplementation::ReadTimespec => (
+                selector_valid && status_valid,
+                &[
+                    BoundaryParameterKind::Scalar,
+                    BoundaryParameterKind::Structural,
+                ],
+            ),
+            ClockImplementation::Nanosleep => (
+                signature.scalar_parameters == [scalar(wide)] && status_valid,
+                &[
+                    BoundaryParameterKind::Structural,
+                    BoundaryParameterKind::Scalar,
+                ],
+            ),
+            ClockImplementation::Poll => (
+                matches!(signature.scalar_parameters.as_slice(), [pointer, count, timeout]
                 if *pointer == scalar(wide)
                     && (*count == scalar(unsigned) || *count == scalar(wide))
                     && *timeout == scalar(signed))
-                && status_valid
-                && signature.structural_parameters.is_empty(),
-            vec![BoundaryParameterKind::Scalar; 3],
-        ),
-    };
-    if !shape_valid || declaration.parameter_order != parameter_order {
+                    && status_valid
+                    && signature.structural_parameters.is_empty(),
+                &[
+                    BoundaryParameterKind::Scalar,
+                    BoundaryParameterKind::Scalar,
+                    BoundaryParameterKind::Scalar,
+                ],
+            ),
+        };
+    if !shape_valid || declaration.parameter_order.as_slice() != parameter_order {
         return Err(invalid());
     }
     let operation = match implementation {
@@ -160,11 +165,11 @@ pub(super) fn validate(
     // ABI geometry comes from the same published program that owns this import.
     let closed_types = program.closed_types().map_err(|_| invalid())?;
     let mut native_signature = CallSignature {
-        parameters: Vec::new(),
+        parameters: Vec::with_capacity(parameter_order.len()),
         result: None,
     };
     let mut scalar_parameters = signature.scalar_parameters.iter();
-    for parameter in parameter_order {
+    for &parameter in parameter_order {
         let shape = match parameter {
             BoundaryParameterKind::Scalar => {
                 let Some(ScalarType::Integer(integer)) = scalar_parameters.next() else {

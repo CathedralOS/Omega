@@ -1,0 +1,427 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/clock/clock.rs
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/clock/timespec.rs
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/clock/windows.rs
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/wasm/mod.rs
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/wasm/intrinsics.rs
+//
+// Clock selector validation, snapshot/ceiling wait accounting, timespec & Windows
+// FILETIME/Sleep conversions, Wasm CABI aligned bump allocation & lookup, atomic
+// wait decisions, and Linux-to-WASI errno mapping.
+
+public const CLOCK_NAMESPACE_DARWIN: u8 = 0u8;
+public const CLOCK_NAMESPACE_LINUX: u8 = 1u8;
+public const CLOCK_NAMESPACE_WINDOWS: u8 = 2u8;
+
+public const CLOCK_STATUS_OK: u8 = 0u8;
+public const CLOCK_STATUS_INVALID_SELECTOR: u8 = 1u8;
+public const CLOCK_STATUS_OVERFLOW: u8 = 2u8;
+public const CLOCK_STATUS_CEILING_EXCEEDED: u8 = 3u8;
+
+public const TIMESPEC_STATUS_OK: u8 = 0u8;
+public const TIMESPEC_STATUS_LINUX_EINVAL: u8 = 1u8;
+public const TIMESPEC_STATUS_DARWIN_REJECT: u8 = 2u8;
+public const TIMESPEC_STATUS_OVERFLOW: u8 = 3u8;
+
+public const SLEEP_STATUS_OK: u8 = 0u8;
+public const SLEEP_STATUS_INFINITE_REJECTED: u8 = 1u8;
+public const SLEEP_STATUS_OVERFLOW: u8 = 2u8;
+
+public const CABI_HEAP_BASE: u64 = 1073741824u64;
+public const CABI_HEAP_LIMIT: u64 = 2147483647u64;
+
+public const CABI_ALLOC_OK: u8 = 0u8;
+public const CABI_ALLOC_EXHAUSTED: u8 = 1u8;
+
+public const CABI_SPAN_NOT_FOUND: u64 = 18446744073709551615u64;
+
+public const WASM_WAIT_NOT_EQUAL: i32 = 1i32;
+public const WASM_WAIT_TIMED_OUT: i32 = 2i32;
+public const WASM_WAIT_REJECTED_INFINITE: i32 = -1i32;
+
+public const WASI_EACCES: i32 = 2i32;
+public const WASI_EAGAIN: i32 = 6i32;
+public const WASI_EBADF: i32 = 8i32;
+public const WASI_EEXIST: i32 = 20i32;
+public const WASI_EINVAL: i32 = 28i32;
+public const WASI_EIO: i32 = 29i32;
+public const WASI_EISDIR: i32 = 31i32;
+public const WASI_ENOENT: i32 = 44i32;
+public const WASI_ENOTDIR: i32 = 54i32;
+public const WASI_ENOTEMPTY: i32 = 55i32;
+public const WASI_EPERM: i32 = 63i32;
+
+public const NANOSECONDS_PER_SECOND: u64 = 1000000000u64;
+public const NANOSECONDS_PER_MILLISECOND: u64 = 1000000u64;
+public const WINDOWS_SLEEP_INFINITE: u64 = 4294967295u64;
+public const FILETIME_UNIX_EPOCH_INTERVALS: u64 = 116444736000000000u64;
+
+public data ClockSnapshotState [copy] {
+    monotonic_nanoseconds: u64;
+    unix_nanoseconds: u64;
+    has_wait_ceiling: bool;
+    remaining_wait_nanoseconds: u64;
+}
+
+public data ClockReadingResult [copy] {
+    status: u8;
+    nanoseconds: u64;
+}
+
+public data TimespecDurationResult [copy] {
+    status: u8;
+    duration_nanoseconds: u64;
+    linux_status_code: i64;
+}
+
+public data SleepDurationResult [copy] {
+    status: u8;
+    duration_nanoseconds: u64;
+}
+
+public data CabiAllocationSpan [copy] {
+    base_address: u64;
+    byte_length: u64;
+}
+
+public data CabiBumpResult [copy] {
+    status: u8;
+    allocated_address: u64;
+    next_cursor: u64;
+}
+
+public machine clock_selector_is_valid(
+    namespace: u8,
+    selector_bits: u64
+) -> bool
+    terminates?
+{
+    match selector_bits == 0u64 {
+        true -> true,
+        false ->
+            match namespace == CLOCK_NAMESPACE_DARWIN {
+                true -> (selector_bits == 4u64) || (selector_bits == 5u64) || (selector_bits == 6u64) || (selector_bits == 8u64) || (selector_bits == 9u64),
+                false ->
+                    match namespace == CLOCK_NAMESPACE_LINUX {
+                        true -> (selector_bits == 1u64) || (selector_bits == 4u64) || (selector_bits == 7u64),
+                        false -> (namespace == CLOCK_NAMESPACE_WINDOWS) && (selector_bits == 1u64)
+                    }
+            }
+    }
+}
+
+public machine read_clock_snapshot(
+    state: ClockSnapshotState,
+    namespace: u8,
+    selector_bits: u64
+) -> ClockReadingResult
+    terminates?
+{
+    match clock_selector_is_valid(namespace, selector_bits) {
+        false -> ClockReadingResult { status: CLOCK_STATUS_INVALID_SELECTOR, nanoseconds: 0u64 },
+        true ->
+            match selector_bits == 0u64 {
+                true -> ClockReadingResult { status: CLOCK_STATUS_OK, nanoseconds: state.unix_nanoseconds },
+                false -> ClockReadingResult {
+                        status: CLOCK_STATUS_OK,
+                        nanoseconds: state.monotonic_nanoseconds
+                    }
+            }
+    }
+}
+
+public machine advance_clock_with_wait(
+    state: @mutable ClockSnapshotState,
+    wait_nanoseconds: u64
+) -> u8
+    terminates?
+{
+    match state.has_wait_ceiling && wait_nanoseconds > state.remaining_wait_nanoseconds {
+        true -> CLOCK_STATUS_CEILING_EXCEEDED,
+        false -> {
+            let max_u64: u64 = 18446744073709551615u64;
+            let mono_fits: bool = state.monotonic_nanoseconds <= (max_u64 - wait_nanoseconds);
+            let unix_fits: bool = state.unix_nanoseconds <= (max_u64 - wait_nanoseconds);
+            match mono_fits && unix_fits {
+                false -> CLOCK_STATUS_OVERFLOW,
+                true -> {
+                    state.monotonic_nanoseconds = state.monotonic_nanoseconds + wait_nanoseconds;
+                    state.unix_nanoseconds = state.unix_nanoseconds + wait_nanoseconds;
+                    match state.has_wait_ceiling {
+                        true -> {
+                            state.remaining_wait_nanoseconds = state.remaining_wait_nanoseconds - wait_nanoseconds;
+                            CLOCK_STATUS_OK
+                        },
+                        false -> CLOCK_STATUS_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine checked_mul_u64_loop(
+    left: u64,
+    right: u64,
+    accumulator: u64
+) -> u64
+    terminates?
+{
+    match right == 0u64 {
+        true -> accumulator,
+        false -> {
+            let is_odd: bool = (right % 2u64) == 1u64;
+            let remaining_after_acc: u64 = 18446744073709551615u64 - accumulator;
+            match is_odd && left > remaining_after_acc {
+                true -> 18446744073709551615u64,
+                false -> {
+                    let next_acc: u64 = match is_odd {
+                        true -> accumulator + left,
+                        false -> accumulator
+                    };
+                    let next_right: u64 = right / 2u64;
+                    match next_right == 0u64 {
+                        true -> next_acc,
+                        false ->
+                            match left >(18446744073709551615u64 - left) {
+                                true -> 18446744073709551615u64,
+                                false -> checked_mul_u64_loop(left + left, next_right, next_acc)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine decode_nanosleep_timespec(
+    namespace: u8,
+    seconds: i64,
+    nanoseconds: i64
+) -> TimespecDurationResult
+    terminates?
+{
+    let invalid_fields: bool = (seconds < 0i64) || (nanoseconds < 0i64) || (nanoseconds >= 1000000000i64);
+    match invalid_fields {
+        true ->
+            match namespace == CLOCK_NAMESPACE_DARWIN {
+                true -> TimespecDurationResult {
+                        status: TIMESPEC_STATUS_DARWIN_REJECT,
+                        duration_nanoseconds: 0u64,
+                        linux_status_code: 0i64
+                    },
+                false -> TimespecDurationResult {
+                        status: TIMESPEC_STATUS_LINUX_EINVAL,
+                        duration_nanoseconds: 0u64,
+                        linux_status_code: -22i64
+                    }
+            },
+        false -> {
+            let seconds_u64: u64 = seconds as u64;
+            let nanoseconds_u64: u64 = nanoseconds as u64;
+            // Max seconds that fit in u64 nanoseconds is u64::MAX / 1_000_000_000 = 18_446_744_073.
+            match seconds_u64 > 18446744073u64 {
+                true -> TimespecDurationResult {
+                        status: TIMESPEC_STATUS_OVERFLOW,
+                        duration_nanoseconds: 0u64,
+                        linux_status_code: 0i64
+                    },
+                false -> {
+                    let seconds_ns: u64 = checked_mul_u64_loop(seconds_u64, NANOSECONDS_PER_SECOND, 0u64);
+                    match nanoseconds_u64 >(18446744073709551615u64 - seconds_ns) {
+                        true -> TimespecDurationResult {
+                                status: TIMESPEC_STATUS_OVERFLOW,
+                                duration_nanoseconds: 0u64,
+                                linux_status_code: 0i64
+                            },
+                        false ->
+                            TimespecDurationResult {
+                                status: TIMESPEC_STATUS_OK,
+                                duration_nanoseconds: seconds_ns + nanoseconds_u64,
+                                linux_status_code: 0i64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine unix_nanoseconds_to_windows_filetime(
+    unix_nanoseconds: u64
+) -> ClockReadingResult
+    terminates?
+{
+    let intervals_since_unix: u64 = unix_nanoseconds / 100u64;
+    ClockReadingResult {
+        status: CLOCK_STATUS_OK,
+        nanoseconds: intervals_since_unix + FILETIME_UNIX_EPOCH_INTERVALS
+    }
+}
+
+public machine windows_sleep_milliseconds_to_nanoseconds(
+    milliseconds: u64
+) -> SleepDurationResult
+    terminates?
+{
+    match milliseconds == WINDOWS_SLEEP_INFINITE {
+        true -> SleepDurationResult {
+                status: SLEEP_STATUS_INFINITE_REJECTED,
+                duration_nanoseconds: 0u64
+            },
+        false ->
+            match milliseconds > 18446744073709u64 {
+                true -> SleepDurationResult { status: SLEEP_STATUS_OVERFLOW, duration_nanoseconds: 0u64 },
+                false ->
+                    SleepDurationResult {
+                        status: SLEEP_STATUS_OK,
+                        duration_nanoseconds: checked_mul_u64_loop(milliseconds, NANOSECONDS_PER_MILLISECOND, 0u64)
+                    }
+            }
+    }
+}
+
+public machine cabi_bump_allocate(
+    cursor: u64,
+    byte_length: u64,
+    requested_alignment: u64
+) -> CabiBumpResult
+    terminates?
+{
+    let alignment: u64 = match requested_alignment == 0u64 {
+        true -> 1u64,
+        false -> requested_alignment
+    };
+    let remainder: u64 = cursor % alignment;
+    let padding: u64 = match remainder == 0u64 {
+        true -> 0u64,
+        false -> alignment - remainder
+    };
+    match cursor > CABI_HEAP_LIMIT || padding >(CABI_HEAP_LIMIT - cursor) {
+        true -> CabiBumpResult {
+                status: CABI_ALLOC_EXHAUSTED,
+                allocated_address: 0u64,
+                next_cursor: cursor
+            },
+        false -> {
+            let base_address: u64 = cursor + padding;
+            let advance_bytes: u64 = match byte_length == 0u64 {
+                true -> 1u64,
+                false -> byte_length
+            };
+            match advance_bytes >(CABI_HEAP_LIMIT - base_address) {
+                true -> CabiBumpResult {
+                        status: CABI_ALLOC_EXHAUSTED,
+                        allocated_address: 0u64,
+                        next_cursor: cursor
+                    },
+                false -> CabiBumpResult {
+                        status: CABI_ALLOC_OK,
+                        allocated_address: base_address,
+                        next_cursor: base_address + advance_bytes
+                    }
+            }
+        }
+    }
+}
+
+machine find_cabi_span_upper_bound_loop(
+    spans: @[CabiAllocationSpan],
+    low_index: u64,
+    high_index: u64,
+    target_address: u64
+) -> u64
+    requires high_index <= spans.length
+    requires low_index <= high_index
+    terminates?
+{
+    match low_index == high_index {
+        true -> low_index,
+        false -> {
+            let span: u64 = high_index - low_index;
+            let mid_index: u64 = low_index + (span / 2u64);
+            match spans[mid_index].base_address <= target_address {
+                true -> find_cabi_span_upper_bound_loop(spans, mid_index + 1u64, high_index, target_address),
+                false -> find_cabi_span_upper_bound_loop(spans, low_index, mid_index, target_address)
+            }
+        }
+    }
+}
+
+public machine find_cabi_span_for_range(
+    spans: @[CabiAllocationSpan],
+    span_count: u64,
+    address: u64,
+    byte_length: u64
+) -> u64
+    terminates?
+{
+    match span_count > spans.length || byte_length >(18446744073709551615u64 - address) {
+        true -> CABI_SPAN_NOT_FOUND,
+        false -> {
+            let upper_index: u64 = find_cabi_span_upper_bound_loop(spans, 0u64, span_count, address);
+            match upper_index == 0u64 || upper_index > span_count {
+                true -> CABI_SPAN_NOT_FOUND,
+                false -> {
+                    let candidate_index: u64 = upper_index - 1u64;
+                    let candidate: CabiAllocationSpan = spans[candidate_index];
+                    let offset_in_span: u64 = match address >= candidate.base_address {
+                        true -> address - candidate.base_address,
+                        false -> 18446744073709551615u64
+                    };
+                    let fits: bool = (address >= candidate.base_address) && (offset_in_span <= candidate.byte_length) && (byte_length <= (candidate.byte_length - offset_in_span));
+                    match fits {
+                        true -> candidate_index,
+                        false -> CABI_SPAN_NOT_FOUND
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine decide_wasm_atomic_wait(
+    current_word: u64,
+    expected_word: u64,
+    timeout_nanoseconds: i64
+) -> i32
+    terminates?
+{
+    match current_word != expected_word {
+        true -> WASM_WAIT_NOT_EQUAL,
+        false ->
+            match timeout_nanoseconds < 0i64 {
+                true -> WASM_WAIT_REJECTED_INFINITE,
+                false -> WASM_WAIT_TIMED_OUT
+            }
+    }
+}
+
+public machine map_linux_errno_to_wasi(
+    raw_errno: i64
+) -> i32
+    terminates?
+{
+    let absolute_code: u64 = match raw_errno < 0i64 {
+        true ->
+            match raw_errno == -9223372036854775807i64 - 1i64 {
+                true -> 9223372036854775808u64,
+                false -> (0i64 - raw_errno) as u64
+            },
+        false -> raw_errno as u64
+    };
+    match absolute_code {
+        0u64 -> 0i32,
+        1u64 -> WASI_EPERM,
+        2u64 -> WASI_ENOENT,
+        9u64 -> WASI_EBADF,
+        11u64 -> WASI_EAGAIN,
+        13u64 -> WASI_EACCES,
+        17u64 -> WASI_EEXIST,
+        20u64 -> WASI_ENOTDIR,
+        21u64 -> WASI_EISDIR,
+        22u64 -> WASI_EINVAL,
+        39u64 -> WASI_ENOTEMPTY,
+        _ -> WASI_EIO
+    }
+}
