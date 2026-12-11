@@ -326,7 +326,8 @@ fn place_image_address(
         block,
         instruction: instruction.instruction,
         reference: fixup.reference,
-        operation: exact_operation(&instruction.provenance.operations)?,
+        operation: image_address_operation(fixup.reference, &instruction.provenance.operations)
+            .ok_or(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)?,
         instruction_function_offset: instruction.offset,
         instruction_section_offset: section_offset
             .checked_add(instruction.offset)
@@ -337,15 +338,6 @@ fn place_image_address(
             .shifted(section_offset)
             .ok_or(RelocationFreeTextSectionPlacementError::OffsetOverflow)?,
     })
-}
-
-fn exact_operation(
-    operations: &[OperationId],
-) -> Result<OperationId, RelocationFreeTextSectionPlacementError> {
-    operations
-        .last()
-        .copied()
-        .ok_or(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)
 }
 
 fn section_coordinate(
