@@ -120,42 +120,46 @@ fn body_service_reaches_with<Program: ServiceProgram>(
             .map_err(|_| "body service row names an absent service")
     };
     let mut parent_positions = Vec::with_capacity(module.interfaces.services.len());
+    let mut has_parents = false;
     for service in &module.interfaces.services {
         if service.parents.windows(2).any(|rows| rows[0] >= rows[1]) {
             return Err("body service inheritance repeats or reorders a parent".into());
         }
+        has_parents |= !service.parents.is_empty();
         let mut parents = Vec::with_capacity(service.parents.len());
         for parent in &service.parents {
             parents.push(service_position(*parent)?);
         }
         parent_positions.push(parents);
     }
-    let mut colors = vec![0u8; module.interfaces.services.len()];
-    let mut cycle_pending = Vec::new();
-    for root in 0..module.interfaces.services.len() {
-        if colors[root] != 0 {
-            continue;
-        }
-        cycle_pending.clear();
-        cycle_pending.push((root, false));
-        while let Some((position, leaving)) = cycle_pending.pop() {
-            if leaving {
-                colors[position] = 2;
+    if has_parents {
+        let mut colors = vec![0u8; module.interfaces.services.len()];
+        let mut cycle_pending = Vec::new();
+        for root in 0..module.interfaces.services.len() {
+            if colors[root] != 0 {
                 continue;
             }
-            match colors[position] {
-                1 => return Err("body service inheritance has a cycle".into()),
-                2 => continue,
-                _ => {}
+            cycle_pending.clear();
+            cycle_pending.push((root, false));
+            while let Some((position, leaving)) = cycle_pending.pop() {
+                if leaving {
+                    colors[position] = 2;
+                    continue;
+                }
+                match colors[position] {
+                    1 => return Err("body service inheritance has a cycle".into()),
+                    2 => continue,
+                    _ => {}
+                }
+                colors[position] = 1;
+                cycle_pending.push((position, true));
+                cycle_pending.extend(
+                    parent_positions[position]
+                        .iter()
+                        .rev()
+                        .map(|parent| (*parent, false)),
+                );
             }
-            colors[position] = 1;
-            cycle_pending.push((position, true));
-            cycle_pending.extend(
-                parent_positions[position]
-                    .iter()
-                    .rev()
-                    .map(|parent| (*parent, false)),
-            );
         }
     }
     let validate_row = |row: &[ServiceId]| -> Result<()> {
@@ -185,7 +189,7 @@ fn body_service_reaches_with<Program: ServiceProgram>(
     let mut rows = vec![Vec::new(); machines.len()];
     let mut predecessors = vec![Vec::new(); machines.len()];
     let mut service_pending = Vec::new();
-    let mut service_marks = vec![0u32; module.interfaces.services.len()];
+    let mut service_marks = Vec::new();
     let mut current_mark = 0u32;
     let mut discovered_services = Vec::new();
     for (position, machine) in module.machines.iter().enumerate() {
@@ -262,6 +266,9 @@ fn body_service_reaches_with<Program: ServiceProgram>(
         for operation in UnoptimizedMachineBehavior::capture(machine).operations {
             if let UnoptimizedBehaviorOperation::InstructionService { service, .. } = operation {
                 let start = service_position(service)?;
+                if service_marks.is_empty() {
+                    service_marks.resize(module.interfaces.services.len(), 0);
+                }
                 if current_mark == u32::MAX {
                     service_marks.fill(0);
                     current_mark = 1;
@@ -280,7 +287,9 @@ fn body_service_reaches_with<Program: ServiceProgram>(
                     service_pending.extend_from_slice(&parent_positions[service]);
                 }
                 if !discovered_services.is_empty() {
-                    discovered_services.sort_unstable();
+                    if discovered_services.len() > 1 {
+                        discovered_services.sort_unstable();
+                    }
                     union(&mut rows[position], &discovered_services);
                 }
             }
@@ -292,12 +301,15 @@ fn body_service_reaches_with<Program: ServiceProgram>(
             row.dedup();
         }
     }
-    let mut pending = rows
-        .iter()
-        .enumerate()
-        .filter_map(|(position, row)| (!row.is_empty()).then_some(position))
-        .collect::<Vec<_>>();
-    let mut queued = rows.iter().map(|row| !row.is_empty()).collect::<Vec<_>>();
+    let mut pending = Vec::new();
+    let mut queued = Vec::with_capacity(rows.len());
+    for (position, row) in rows.iter().enumerate() {
+        let non_empty = !row.is_empty();
+        queued.push(non_empty);
+        if non_empty {
+            pending.push(position);
+        }
+    }
     let mut cursor = 0;
     while cursor < pending.len() {
         let callee = pending[cursor];

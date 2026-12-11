@@ -1,0 +1,928 @@
+use package_field_access_gates.omg as pfg;
+use package_storage_versions.omg as psv;
+
+public trait SupplyServicesAndPackageFieldsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_type_row(
+) -> |pfg|::TypeRow {
+    |pfg|::TypeRow {
+        present: false,
+        shape: |pfg|::SHAPE_LEAF,
+        copyable: true,
+        referent_or_element: |pfg|::NO_ID,
+        ref_access: |pfg|::ACCESS_SHARED,
+        field_start: 0u64,
+        field_len: 0u64,
+        nominal_witness_mask: 0u64,
+        is_package_schema: false,
+        schema_witness_mask: 0u64
+    }
+}
+
+machine empty_field_decl(
+) -> |pfg|::FieldDecl {
+    |pfg|::FieldDecl {
+        field_id: 0u64,
+        identity: 0u64,
+        erased: false,
+        field_kind: |pfg|::FIELD_KIND_SCALAR_OTHER,
+        target_id: 0u64
+    }
+}
+
+machine empty_contract(
+) -> |pfg|::CallableContractRow {
+    |pfg|::CallableContractRow { present: false, structural_type_mask: 0u64 }
+}
+
+machine empty_step(
+) -> |pfg|::PathStep {
+    |pfg|::PathStep { kind: |pfg|::SEG_FIELD, id: 0u64 }
+}
+
+machine empty_use(
+) -> |pfg|::StorageUseRow {
+    |pfg|::StorageUseRow {
+        kind: |pfg|::USE_PROJECTION,
+        root_type: 0u64,
+        path_start: 0u64,
+        path_len: 0u64,
+        has_trailing_field: false,
+        trailing_field_id: 0u64,
+        matches_tested_invoke_arg: false
+    }
+}
+
+machine empty_storage_type(
+) -> |psv|::StorageTypeRow {
+    |psv|::StorageTypeRow {
+        present: false,
+        shape: |psv|::PRIM_SHAPE_OTHER,
+        element_type: 0u64,
+        scalar_kind: |psv|::SCALAR_CALLABLE
+    }
+}
+
+machine empty_param(
+) -> |psv|::MachineParamRow {
+    |psv|::MachineParamRow {
+        place: 0u64,
+        structural_type: 0u64,
+        access: |psv|::ACCESS_SHARED
+    }
+}
+
+machine empty_call_arg(
+) -> |psv|::CallArgRow {
+    |psv|::CallArgRow {
+        place: 0u64,
+        path_empty: true,
+        access: |psv|::ACCESS_SHARED,
+        formal_type: 0u64,
+        formal_access: |psv|::ACCESS_SHARED,
+        matches_stored_reference: false
+    }
+}
+
+machine empty_between(
+) -> |psv|::BetweenOpRow {
+    |psv|::BetweenOpRow {
+        kind: |psv|::OP_OTHER,
+        envelope_pure_non_blocking: false,
+        same_opening_invoke_site: false,
+        arg_start: 0u64,
+        arg_len: 0u64
+    }
+}
+
+public machine test_uses_any_witness_and_field_needs_opening()
+    satisfies SupplyServicesAndPackageFieldsTests::run
+    crashes? Trap
+    terminates?
+{
+    let t0: |pfg|::TypeRow = empty_type_row();
+    let f0: |pfg|::FieldDecl = empty_field_decl();
+    let c0: |pfg|::CallableContractRow = empty_contract();
+    // Type 0: witness W (leaf, copyable)
+    // Type 1: unrelated copyable leaf
+    // Type 2: Reference(@mut W) -> points to 0
+    // Type 3: FixedArray<[Type 2; 4]> -> points to 2
+    // Type 4: Aggregate holding callable contract 0
+    // Type 5: Nominal carrier referencing witness 0 via identity
+    // Type 6: Linear non-reference leaf (not copyable, no witness)
+    // Type 7: Package schema with witness_mask = {0}
+    let types: [|pfg|::TypeRow; 32] = [
+        |pfg|::TypeRow {
+            present: true,
+            shape: |pfg|::SHAPE_LEAF,
+            copyable: true,
+            referent_or_element: |pfg|::NO_ID,
+            ref_access: |pfg|::ACCESS_SHARED,
+            field_start: 0u64,
+            field_len: 0u64,
+            nominal_witness_mask: 0u64,
+            is_package_schema: false,
+            schema_witness_mask: 0u64
+        },
+        |pfg|::TypeRow {
+            present: true,
+            shape: |pfg|::SHAPE_LEAF,
+            copyable: true,
+            referent_or_element: |pfg|::NO_ID,
+            ref_access: |pfg|::ACCESS_SHARED,
+            field_start: 0u64,
+            field_len: 0u64,
+            nominal_witness_mask: 0u64,
+            is_package_schema: false,
+            schema_witness_mask: 0u64
+        },
+        |pfg|::TypeRow {
+            present: true,
+            shape: |pfg|::SHAPE_REFERENCE,
+            copyable: false,
+            referent_or_element: 0u64,
+            ref_access: |pfg|::ACCESS_MUTABLE,
+            field_start: 0u64,
+            field_len: 0u64,
+            nominal_witness_mask: 0u64,
+            is_package_schema: false,
+            schema_witness_mask: 0u64
+        },
+        |pfg|::TypeRow {
+            present: true,
+            shape: |pfg|::SHAPE_FIXED_ARRAY,
+            copyable: true,
+            referent_or_element: 2u64,
+            ref_access: |pfg|::ACCESS_SHARED,
+            field_start: 0u64,
+            field_len: 0u64,
+            nominal_witness_mask: 0u64,
+            is_package_schema: false,
+            schema_witness_mask: 0u64
+        },
+        |pfg|::TypeRow {
+            present: true,
+            shape: |pfg|::SHAPE_AGGREGATE,
+            copyable: true,
+            referent_or_element: |pfg|::NO_ID,
+            ref_access: |pfg|::ACCESS_SHARED,
+            field_start: 0u64,
+            field_len: 1u64,
+            nominal_witness_mask: 0u64,
+            is_package_schema: false,
+            schema_witness_mask: 0u64
+        },
+        |pfg|::TypeRow {
+            present: true,
+            shape: |pfg|::SHAPE_LEAF,
+            copyable: true,
+            referent_or_element: |pfg|::NO_ID,
+            ref_access: |pfg|::ACCESS_SHARED,
+            field_start: 0u64,
+            field_len: 0u64,
+            nominal_witness_mask: |pfg|::bit_of(0u64),
+            is_package_schema: false,
+            schema_witness_mask: 0u64
+        },
+        |pfg|::TypeRow {
+            present: true,
+            shape: |pfg|::SHAPE_LEAF,
+            copyable: false,
+            referent_or_element: |pfg|::NO_ID,
+            ref_access: |pfg|::ACCESS_SHARED,
+            field_start: 0u64,
+            field_len: 0u64,
+            nominal_witness_mask: 0u64,
+            is_package_schema: false,
+            schema_witness_mask: 0u64
+        },
+        |pfg|::TypeRow {
+            present: true,
+            shape: |pfg|::SHAPE_AGGREGATE,
+            copyable: false,
+            referent_or_element: |pfg|::NO_ID,
+            ref_access: |pfg|::ACCESS_SHARED,
+            field_start: 1u64,
+            field_len: 4u64,
+            nominal_witness_mask: 0u64,
+            is_package_schema: true,
+            schema_witness_mask: |pfg|::bit_of(0u64)
+        },
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0
+    ];
+    let fields: [|pfg|::FieldDecl; 32] = [
+        // Field 0 (on Type 4): callable contract 0
+        |pfg|::FieldDecl {
+            field_id: 10u64,
+            identity: 100u64,
+            erased: false,
+            field_kind: |pfg|::FIELD_KIND_SCALAR_CALLABLE,
+            target_id: 0u64
+        },
+        // Fields 1..4 (on package Type 7):
+        // 1: copyable leaf tag (type 1) -> does NOT need opening
+        |pfg|::FieldDecl {
+            field_id: 1u64,
+            identity: 11u64,
+            erased: false,
+            field_kind: |pfg|::FIELD_KIND_STRUCTURAL,
+            target_id: 1u64
+        },
+        // 2: linear non-ref (type 6) -> needs opening even without witness
+        |pfg|::FieldDecl {
+            field_id: 2u64,
+            identity: 12u64,
+            erased: false,
+            field_kind: |pfg|::FIELD_KIND_STRUCTURAL,
+            target_id: 6u64
+        },
+        // 3: callable with absent contract 5 -> needs opening
+        |pfg|::FieldDecl {
+            field_id: 3u64,
+            identity: 13u64,
+            erased: false,
+            field_kind: |pfg|::FIELD_KIND_SCALAR_CALLABLE,
+            target_id: 5u64
+        },
+        // 4: pure callable contract 1 (no structural params) -> does NOT need opening
+        |pfg|::FieldDecl {
+            field_id: 4u64,
+            identity: 14u64,
+            erased: false,
+            field_kind: |pfg|::FIELD_KIND_SCALAR_CALLABLE,
+            target_id: 1u64
+        },
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0
+    ];
+    let contracts: [|pfg|::CallableContractRow; 16] = [
+        // Contract 0 takes Type 3 (FixedArray<Reference<W>>) -> reaches W
+        |pfg|::CallableContractRow { present: true, structural_type_mask: |pfg|::bit_of(3u64) },
+        // Contract 1 has no structural params -> leaf fast-path false
+        |pfg|::CallableContractRow { present: true, structural_type_mask: 0u64 },
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0
+    ];
+
+    let wmask: u64 = |pfg|::bit_of(0u64);
+    // Direct witness hit (leaf fast path -> true)
+    assert_true(|pfg|::uses_any_witness(@types, @fields, @contracts, |pfg|::FIELD_KIND_STRUCTURAL, 0u64, wmask));
+    // Unrelated copyable leaf (leaf fast path -> false)
+    assert_true(!|pfg|::uses_any_witness(@types, @fields, @contracts, |pfg|::FIELD_KIND_STRUCTURAL, 1u64, wmask));
+    // Nominal carrier hit (leaf fast path -> true)
+    assert_true(|pfg|::uses_any_witness(@types, @fields, @contracts, |pfg|::FIELD_KIND_STRUCTURAL, 5u64, wmask));
+    // Deep reach: Aggregate(4) -> Callable(0) -> FixedArray(3) -> Reference(2) -> Witness(0)
+    assert_true(|pfg|::uses_any_witness(@types, @fields, @contracts, |pfg|::FIELD_KIND_STRUCTURAL, 4u64, wmask));
+    // Pure callable contract 1 -> false
+    assert_true(!|pfg|::uses_any_witness(@types, @fields, @contracts, |pfg|::FIELD_KIND_SCALAR_CALLABLE, 1u64, wmask));
+    // Non-package record 4 -> field_needs_opening is false
+    assert_true(!|pfg|::field_needs_opening(@types, @fields, @contracts, 4u64, fields[0u64]));
+    // Package record 7: copyable leaf tag (field 1) -> false
+    assert_true(!|pfg|::field_needs_opening(@types, @fields, @contracts, 7u64, fields[1u64]));
+    // Package record 7: linear non-ref (field 2) -> true
+    assert_true(|pfg|::field_needs_opening(@types, @fields, @contracts, 7u64, fields[2u64]));
+    // Package record 7: absent callable contract (field 3) -> true
+    assert_true(|pfg|::field_needs_opening(@types, @fields, @contracts, 7u64, fields[3u64]));
+    // Package record 7: pure callable contract (field 4) -> false
+    assert_true(!|pfg|::field_needs_opening(@types, @fields, @contracts, 7u64, fields[4u64]));
+}
+
+public machine test_hidden_reference_field_and_check_field_accesses()
+    satisfies SupplyServicesAndPackageFieldsTests::run
+    crashes? Trap
+    terminates?
+{
+    let t0: |pfg|::TypeRow = empty_type_row();
+    let f0: |pfg|::FieldDecl = empty_field_decl();
+    let c0: |pfg|::CallableContractRow = empty_contract();
+    let s0: |pfg|::PathStep = empty_step();
+    let u0: |pfg|::StorageUseRow = empty_use();
+    // Type 0: witness W
+    // Type 1: Reference(@mut W)
+    // Type 2: Wrapper aggregate with field id=20/ident=200 of Type 1
+    // Type 3: Package schema (witness 0) with field id=30/ident=300 of Type 2, and tag field id=31/ident=301 of scalar
+    let types: [|pfg|::TypeRow; 32] = [
+        |pfg|::TypeRow {
+            present: true,
+            shape: |pfg|::SHAPE_LEAF,
+            copyable: true,
+            referent_or_element: |pfg|::NO_ID,
+            ref_access: |pfg|::ACCESS_SHARED,
+            field_start: 0u64,
+            field_len: 0u64,
+            nominal_witness_mask: 0u64,
+            is_package_schema: false,
+            schema_witness_mask: 0u64
+        },
+        |pfg|::TypeRow {
+            present: true,
+            shape: |pfg|::SHAPE_REFERENCE,
+            copyable: false,
+            referent_or_element: 0u64,
+            ref_access: |pfg|::ACCESS_MUTABLE,
+            field_start: 0u64,
+            field_len: 0u64,
+            nominal_witness_mask: 0u64,
+            is_package_schema: false,
+            schema_witness_mask: 0u64
+        },
+        |pfg|::TypeRow {
+            present: true,
+            shape: |pfg|::SHAPE_AGGREGATE,
+            copyable: false,
+            referent_or_element: |pfg|::NO_ID,
+            ref_access: |pfg|::ACCESS_SHARED,
+            field_start: 0u64,
+            field_len: 1u64,
+            nominal_witness_mask: 0u64,
+            is_package_schema: false,
+            schema_witness_mask: 0u64
+        },
+        |pfg|::TypeRow {
+            present: true,
+            shape: |pfg|::SHAPE_AGGREGATE,
+            copyable: false,
+            referent_or_element: |pfg|::NO_ID,
+            ref_access: |pfg|::ACCESS_SHARED,
+            field_start: 1u64,
+            field_len: 2u64,
+            nominal_witness_mask: 0u64,
+            is_package_schema: true,
+            schema_witness_mask: |pfg|::bit_of(0u64)
+        },
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0
+    ];
+    let fields: [|pfg|::FieldDecl; 32] = [
+        |pfg|::FieldDecl {
+            field_id: 20u64,
+            identity: 200u64,
+            erased: false,
+            field_kind: |pfg|::FIELD_KIND_STRUCTURAL,
+            target_id: 1u64
+        },
+        |pfg|::FieldDecl {
+            field_id: 30u64,
+            identity: 300u64,
+            erased: false,
+            field_kind: |pfg|::FIELD_KIND_STRUCTURAL,
+            target_id: 2u64
+        },
+        |pfg|::FieldDecl {
+            field_id: 31u64,
+            identity: 301u64,
+            erased: false,
+            field_kind: |pfg|::FIELD_KIND_SCALAR_OTHER,
+            target_id: 0u64
+        },
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0
+    ];
+    let contracts: [|pfg|::CallableContractRow; 16] = [c0, c0, c0, c0, c0, c0, c0, c0, c0, c0, c0, c0, c0, c0, c0, c0];
+    // Runtime path [Field(300), Field(200)] at 0..2 -> Reference(@mut W)
+    // Canonical path [Field(30)] at 2..3
+    let paths: [|pfg|::PathStep; 16] = [
+        |pfg|::PathStep { kind: |pfg|::SEG_FIELD, id: 300u64 },
+        |pfg|::PathStep { kind: |pfg|::SEG_FIELD, id: 200u64 },
+        |pfg|::PathStep { kind: |pfg|::SEG_FIELD, id: 30u64 },
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0
+    ];
+
+    let hidden: |pfg|::HiddenRefMatch = |pfg|::hidden_reference_field(@types, @fields, @contracts, 3u64, @paths, 0u64, 2u64);
+    assert_true(hidden.found);
+    assert_true(hidden.record == 3u64);
+    assert_true(hidden.field_id == 30u64);
+    assert_true(hidden.tail_start == 1u64);
+    assert_true(hidden.access == |pfg|::ACCESS_MUTABLE);
+    assert_true(hidden.referent == 0u64);
+
+    // Unopened projection fails without event, succeeds on Project / checked Store / tested Invoke
+    let proj_uses: [|pfg|::StorageUseRow; 16] = [
+        |pfg|::StorageUseRow {
+            kind: |pfg|::USE_PROJECTION,
+            root_type: 3u64,
+            path_start: 0u64,
+            path_len: 2u64,
+            has_trailing_field: false,
+            trailing_field_id: 0u64,
+            matches_tested_invoke_arg: true
+        },
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0
+    ];
+    assert_true(|pfg|::check_field_accesses(@types, @fields, @contracts, @paths, @proj_uses, 1u64, false, 0u64, 0u64, 0u64, |pfg|::EVENT_NONE, false) == |pfg|::CHECK_ERR_UNOPENED_PROJECTION);
+    assert_true(|pfg|::check_field_accesses(@types, @fields, @contracts, @paths, @proj_uses, 1u64, false, 0u64, 0u64, 0u64, |pfg|::EVENT_PROJECT, false) == |pfg|::CHECK_OK);
+    assert_true(|pfg|::check_field_accesses(@types, @fields, @contracts, @paths, @proj_uses, 1u64, false, 0u64, 0u64, 0u64, |pfg|::EVENT_STORE, false) == |pfg|::CHECK_ERR_UNOPENED_PROJECTION);
+    assert_true(|pfg|::check_field_accesses(@types, @fields, @contracts, @paths, @proj_uses, 1u64, false, 0u64, 0u64, 0u64, |pfg|::EVENT_STORE, true) == |pfg|::CHECK_OK);
+    assert_true(|pfg|::check_field_accesses(@types, @fields, @contracts, @paths, @proj_uses, 1u64, false, 0u64, 0u64, 0u64, |pfg|::EVENT_INVOKE, false) == |pfg|::CHECK_OK);
+    // ReleaseReference on hidden reference field is exempt even with EVENT_NONE
+    assert_true(|pfg|::check_field_accesses(@types, @fields, @contracts, @paths, @proj_uses, 1u64, true, 3u64, 0u64, 2u64, |pfg|::EVENT_NONE, false) == |pfg|::CHECK_OK);
+
+    // Element use & Canonical use entering package field are rejected
+    let elem_uses: [|pfg|::StorageUseRow; 16] = [
+        |pfg|::StorageUseRow {
+            kind: |pfg|::USE_ELEMENT,
+            root_type: 3u64,
+            path_start: 0u64,
+            path_len: 1u64,
+            has_trailing_field: false,
+            trailing_field_id: 0u64,
+            matches_tested_invoke_arg: false
+        },
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0
+    ];
+    assert_true(|pfg|::check_field_accesses(@types, @fields, @contracts, @paths, @elem_uses, 1u64, false, 0u64, 0u64, 0u64, |pfg|::EVENT_PROJECT, false) == |pfg|::CHECK_ERR_UNOPENED_ELEMENT);
+    let canon_uses: [|pfg|::StorageUseRow; 16] = [
+        |pfg|::StorageUseRow {
+            kind: |pfg|::USE_CANONICAL,
+            root_type: 3u64,
+            path_start: 2u64,
+            path_len: 1u64,
+            has_trailing_field: false,
+            trailing_field_id: 0u64,
+            matches_tested_invoke_arg: false
+        },
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0,
+        u0
+    ];
+    assert_true(|pfg|::check_field_accesses(@types, @fields, @contracts, @paths, @canon_uses, 1u64, false, 0u64, 0u64, 0u64, |pfg|::EVENT_PROJECT, false) == |pfg|::CHECK_ERR_UNOPENED_CANONICAL);
+}
+
+public machine test_package_storage_versions_and_witness_preservation()
+    satisfies SupplyServicesAndPackageFieldsTests::run
+    crashes? Trap
+    terminates?
+{
+    let st0: |psv|::StorageTypeRow = empty_storage_type();
+    let mp0: |psv|::MachineParamRow = empty_param();
+    let ca0: |psv|::CallArgRow = empty_call_arg();
+    let bo0: |psv|::BetweenOpRow = empty_between();
+
+    // Storage types:
+    // 0: ByteSequence -> primitive output ok
+    // 1: PrimitiveScalar(INT_DATA) -> primitive output ok
+    // 2: PrimitiveScalar(INT_ADDR) -> rejected
+    // 3: FixedArray(element=1) -> unwraps to INT_DATA -> ok
+    // 4: ElementView(element=3) -> unwraps FixedArray -> INT_DATA -> ok
+    // 5: ElementView(element=2) -> unwraps to INT_ADDR -> rejected
+    let types: [|psv|::StorageTypeRow; 16] = [
+        |psv|::StorageTypeRow {
+            present: true,
+            shape: |psv|::PRIM_SHAPE_BYTE_SEQUENCE,
+            element_type: 0u64,
+            scalar_kind: |psv|::SCALAR_INT_DATA
+        },
+        |psv|::StorageTypeRow {
+            present: true,
+            shape: |psv|::PRIM_SHAPE_SCALAR,
+            element_type: 0u64,
+            scalar_kind: |psv|::SCALAR_INT_DATA
+        },
+        |psv|::StorageTypeRow {
+            present: true,
+            shape: |psv|::PRIM_SHAPE_SCALAR,
+            element_type: 0u64,
+            scalar_kind: |psv|::SCALAR_INT_ADDR
+        },
+        |psv|::StorageTypeRow {
+            present: true,
+            shape: |psv|::PRIM_SHAPE_FIXED_ARRAY,
+            element_type: 1u64,
+            scalar_kind: |psv|::SCALAR_CALLABLE
+        },
+        |psv|::StorageTypeRow {
+            present: true,
+            shape: |psv|::PRIM_SHAPE_ELEMENT_VIEW,
+            element_type: 3u64,
+            scalar_kind: |psv|::SCALAR_CALLABLE
+        },
+        |psv|::StorageTypeRow {
+            present: true,
+            shape: |psv|::PRIM_SHAPE_ELEMENT_VIEW,
+            element_type: 2u64,
+            scalar_kind: |psv|::SCALAR_CALLABLE
+        },
+        st0,
+        st0,
+        st0,
+        st0,
+        st0,
+        st0,
+        st0,
+        st0,
+        st0,
+        st0
+    ];
+    assert_true(|psv|::primitive_output_storage(@types, 0u64));
+    assert_true(|psv|::primitive_output_storage(@types, 1u64));
+    assert_true(!|psv|::primitive_output_storage(@types, 2u64));
+    assert_true(|psv|::primitive_output_storage(@types, 3u64));
+    assert_true(|psv|::primitive_output_storage(@types, 4u64));
+    assert_true(!|psv|::primitive_output_storage(@types, 5u64));
+
+    let params: [|psv|::MachineParamRow; 16] = [
+        |psv|::MachineParamRow {
+            place: 20u64,
+            structural_type: 4u64,
+            access: |psv|::ACCESS_MUTABLE
+        },
+        mp0,
+        mp0,
+        mp0,
+        mp0,
+        mp0,
+        mp0,
+        mp0,
+        mp0,
+        mp0,
+        mp0,
+        mp0,
+        mp0,
+        mp0,
+        mp0,
+        mp0
+    ];
+    // Subject steps: 0..2 static [FIELD, FIXED_INDEX]; 2..4 dynamic [FIELD, RUNTIME_INDEX]
+    let steps: [u64; 16] = [
+        |psv|::STEP_FIELD,
+        |psv|::STEP_FIXED_INDEX,
+        |psv|::STEP_FIELD,
+        |psv|::STEP_RUNTIME_INDEX,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let opened_static: |psv|::OpenedSubject = |psv|::OpenedSubject {
+        opening_id: 9u64,
+        record_type: 7u64,
+        place: 10u64,
+        path_start: 0u64,
+        path_len: 2u64,
+        witness_mask: 1u64 << 8u64
+    };
+    let opened_dynamic: |psv|::OpenedSubject = |psv|::OpenedSubject {
+        opening_id: 9u64,
+        record_type: 7u64,
+        place: 10u64,
+        path_start: 2u64,
+        path_len: 2u64,
+        witness_mask: 1u64 << 8u64
+    };
+
+    // preserves_package_witness checks:
+    let checked_store: |psv|::StoreOpCheck = |psv|::StoreOpCheck {
+        kind: |psv|::OP_STRUCTURAL_FIELD_STORE,
+        site_kind: |psv|::SITE_STORE,
+        site_opening_id: 9u64,
+        destination_place: 10u64,
+        same_location_as_subject: true,
+        is_non_erased_unopened_scalar_field: false
+    };
+    let wrong_opening_store: |psv|::StoreOpCheck = |psv|::StoreOpCheck {
+        kind: |psv|::OP_STRUCTURAL_FIELD_STORE,
+        site_kind: |psv|::SITE_STORE,
+        site_opening_id: 11u64,
+        destination_place: 10u64,
+        same_location_as_subject: true,
+        is_non_erased_unopened_scalar_field: false
+    };
+    let plain_tag_store: |psv|::StoreOpCheck = |psv|::StoreOpCheck {
+        kind: |psv|::OP_SCALAR_FIELD_STORE,
+        site_kind: |psv|::SITE_NONE,
+        site_opening_id: 0u64,
+        destination_place: 10u64,
+        same_location_as_subject: true,
+        is_non_erased_unopened_scalar_field: true
+    };
+    assert_true(|psv|::preserves_package_witness(@steps, opened_static, checked_store));
+    assert_true(!|psv|::preserves_package_witness(@steps, opened_dynamic, checked_store));
+    assert_true(!|psv|::preserves_package_witness(@steps, opened_static, wrong_opening_store));
+    assert_true(|psv|::preserves_package_witness(@steps, opened_static, plain_tag_store));
+
+    // Straight-line preservation across scalar const + pure same-opening CallMachine
+    // with stored witness arg (type 8) + separate primitive ElementView arg (place 20, type 4)
+    let args: [|psv|::CallArgRow; 16] = [
+        |psv|::CallArgRow {
+            place: 10u64,
+            path_empty: false,
+            access: |psv|::ACCESS_MUTABLE,
+            formal_type: 8u64,
+            formal_access: |psv|::ACCESS_MUTABLE,
+            matches_stored_reference: true
+        },
+        |psv|::CallArgRow {
+            place: 20u64,
+            path_empty: true,
+            access: |psv|::ACCESS_SHARED,
+            formal_type: 4u64,
+            formal_access: |psv|::ACCESS_SHARED,
+            matches_stored_reference: false
+        },
+        ca0,
+        ca0,
+        ca0,
+        ca0,
+        ca0,
+        ca0,
+        ca0,
+        ca0,
+        ca0,
+        ca0,
+        ca0,
+        ca0,
+        ca0,
+        ca0
+    ];
+    let between: [|psv|::BetweenOpRow; 16] = [
+        |psv|::BetweenOpRow {
+            kind: |psv|::OP_SCALAR_READ_OR_CONST,
+            envelope_pure_non_blocking: false,
+            same_opening_invoke_site: false,
+            arg_start: 0u64,
+            arg_len: 0u64
+        },
+        |psv|::BetweenOpRow {
+            kind: |psv|::OP_CALL_MACHINE,
+            envelope_pure_non_blocking: true,
+            same_opening_invoke_site: true,
+            arg_start: 0u64,
+            arg_len: 2u64
+        },
+        bo0,
+        bo0,
+        bo0,
+        bo0,
+        bo0,
+        bo0,
+        bo0,
+        bo0,
+        bo0,
+        bo0,
+        bo0,
+        bo0,
+        bo0,
+        bo0
+    ];
+
+    // Succeeds when static subject & materialized place (30) is disjoint from arg place (20)
+    assert_true(|psv|::same_storage_version_straight_line(
+        @types,
+        @params,
+        1u64,
+        @steps,
+        @between,
+        2u64,
+        @args,
+        opened_static,
+        true,
+        30u64,
+        1u64,
+        2u64,
+        1u64,
+        5u64
+    ));
+    // Fails when materialized place collides with separate primitive arg place (20)
+    assert_true(!|psv|::same_storage_version_straight_line(
+        @types,
+        @params,
+        1u64,
+        @steps,
+        @between,
+        2u64,
+        @args,
+        opened_static,
+        true,
+        20u64,
+        1u64,
+        2u64,
+        1u64,
+        5u64
+    ));
+    // Fails when opened subject path has RuntimeIndex (dynamic)
+    assert_true(!|psv|::same_storage_version_straight_line(
+        @types,
+        @params,
+        1u64,
+        @steps,
+        @between,
+        2u64,
+        @args,
+        opened_dynamic,
+        false,
+        0u64,
+        1u64,
+        2u64,
+        1u64,
+        5u64
+    ));
+    // Fails across different blocks
+    assert_true(!|psv|::same_storage_version_straight_line(
+        @types,
+        @params,
+        1u64,
+        @steps,
+        @between,
+        2u64,
+        @args,
+        opened_static,
+        false,
+        0u64,
+        1u64,
+        2u64,
+        2u64,
+        5u64
+    ));
+}
