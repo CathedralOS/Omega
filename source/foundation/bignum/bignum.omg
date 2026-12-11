@@ -1928,11 +1928,27 @@ public machine br_cmp(
         _ ->
             match bi_eq(a.den, b.den) {
                 true -> bi_cmp(a.num, b.num),
-                _ -> {
-                    let lhs: BigInt = bi_mul(a.num, b.den);
-                    let rhs: BigInt = bi_mul(b.num, a.den);
-                    bi_cmp(lhs, rhs)
-                }
+                _ ->
+                    match a.num.len == 0 {
+                        true -> bi_cmp(bi_zero(), b.num),
+                        _ ->
+                            match b.num.len == 0 {
+                                true -> bi_cmp(a.num, bi_zero()),
+                                _ ->
+                                    match a.num.neg != b.num.neg {
+                                        true ->
+                                            match a.num.neg != 0 {
+                                                true -> CMP_LT,
+                                                _ -> CMP_GT
+                                            },
+                                        _ -> {
+                                            let lhs: BigInt = bi_mul(a.num, b.den);
+                                            let rhs: BigInt = bi_mul(b.num, a.den);
+                                            bi_cmp(lhs, rhs)
+                                        }
+                                    }
+                            }
+                    }
             }
     }
 }
@@ -1990,11 +2006,78 @@ public machine br_add(
                                                     }
                                                 },
                                                 _ -> {
-                                                    let n1: BigInt = bi_mul(a.num, b.den);
-                                                    let n2: BigInt = bi_mul(b.num, a.den);
-                                                    let num: BigInt = bi_add(n1, n2);
-                                                    let den: BigInt = bi_mul(a.den, b.den);
-                                                    br_new(num, den)
+                                                    // Knuth TAOCP Vol. 2 §4.5.1 denominator-GCD rational addition:
+                                                    // skips post-GCD when `g == 1` and avoids forming `a.den * b.den` when `g > 1`.
+                                                    let g: BigInt = bi_gcd(a.den, b.den);
+                                                    match g.overflow != 0 || g.len == 0 {
+                                                        true -> br_invalid(),
+                                                        _ ->
+                                                            match bi_is_one(g) {
+                                                                true -> {
+                                                                    let num: BigInt = bi_add(bi_mul(a.num, b.den), bi_mul(b.num, a.den));
+                                                                    let den: BigInt = bi_mul(a.den, b.den);
+                                                                    match num.overflow != 0 || den.overflow != 0 {
+                                                                        true -> br_invalid(),
+                                                                        _ ->
+                                                                            match num.len == 0 {
+                                                                                true -> br_zero(),
+                                                                                _ -> BigRational { num: num, den: den, neg_zero: 0, valid: 1, _pad: 0 }
+                                                                            }
+                                                                    }
+                                                                },
+                                                                _ -> {
+                                                                    let a_den_r: BigInt = bi_div_rem(a.den, g).q;
+                                                                    let b_den_r: BigInt = bi_div_rem(b.den, g).q;
+                                                                    let comb: BigInt = bi_add(bi_mul(a.num, b_den_r), bi_mul(b.num, a_den_r));
+                                                                    match comb.overflow != 0 || a_den_r.overflow != 0 || b_den_r.overflow != 0 {
+                                                                        true -> br_invalid(),
+                                                                        _ ->
+                                                                            match comb.len == 0 {
+                                                                                true -> br_zero(),
+                                                                                _ -> {
+                                                                                    let g2: BigInt = bi_gcd(comb, g);
+                                                                                    match g2.overflow != 0 || g2.len == 0 {
+                                                                                        true -> br_invalid(),
+                                                                                        _ ->
+                                                                                            match bi_is_one(g2) {
+                                                                                                true -> {
+                                                                                                    let den: BigInt = bi_mul(a_den_r, b.den);
+                                                                                                    match den.overflow != 0 {
+                                                                                                        true -> br_invalid(),
+                                                                                                        _ ->
+                                                                                                            BigRational {
+                                                                                                                num: comb,
+                                                                                                                den: den,
+                                                                                                                neg_zero: 0,
+                                                                                                                valid: 1,
+                                                                                                                _pad: 0
+                                                                                                            }
+                                                                                                    }
+                                                                                                },
+                                                                                                _ -> {
+                                                                                                    let num: BigInt = bi_div_rem(comb, g2).q;
+                                                                                                    let b_den_f: BigInt = bi_div_rem(b.den, g2).q;
+                                                                                                    let den: BigInt = bi_mul(a_den_r, b_den_f);
+                                                                                                    match num.overflow != 0 || den.overflow != 0 {
+                                                                                                        true -> br_invalid(),
+                                                                                                        _ ->
+                                                                                                            BigRational {
+                                                                                                                num: num,
+                                                                                                                den: den,
+                                                                                                                neg_zero: 0,
+                                                                                                                valid: 1,
+                                                                                                                _pad: 0
+                                                                                                            }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
                                                 }
                                             }
                                     }

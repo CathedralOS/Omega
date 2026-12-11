@@ -720,3 +720,80 @@ fn rational_unit_den_cross_cancel_and_trailing_zero_decimal_fast_paths() {
     assert_eq!(q_hi.mul(&high_bit).add(&r_hi), with_rem);
     assert!(r_hi < high_bit);
 }
+
+#[test]
+fn knuth_rational_add_sub_zero_cmp_and_nonnegative_shr_fast_paths() {
+    // Coprime denominators (g == 1): 2/3 + 3/5 = 19/15, 2/3 - 3/5 = 1/15.
+    let two_thirds = BigRational::new(BigInt::from_i64(2), BigInt::from_i64(3)).unwrap();
+    let three_fifths = BigRational::new(BigInt::from_i64(3), BigInt::from_i64(5)).unwrap();
+    assert_eq!(
+        two_thirds.add(&three_fifths),
+        BigRational::new(BigInt::from_i64(19), BigInt::from_i64(15)).unwrap()
+    );
+    assert_eq!(
+        two_thirds.sub(&three_fifths),
+        BigRational::new(BigInt::from_i64(1), BigInt::from_i64(15)).unwrap()
+    );
+
+    // Shared denominator factor with g2 > 1: 1/6 + 1/10 = 4/15; 1/6 - 1/15 = 1/10.
+    let one_sixth = BigRational::new(BigInt::from_i64(1), BigInt::from_i64(6)).unwrap();
+    let one_tenth = BigRational::new(BigInt::from_i64(1), BigInt::from_i64(10)).unwrap();
+    let one_fifteenth = BigRational::new(BigInt::from_i64(1), BigInt::from_i64(15)).unwrap();
+    assert_eq!(
+        one_sixth.add(&one_tenth),
+        BigRational::new(BigInt::from_i64(4), BigInt::from_i64(15)).unwrap()
+    );
+    assert_eq!(one_sixth.sub(&one_fifteenth), one_tenth);
+
+    // Shared denominator factor with g2 == 1: 1/12 + 5/18 = 13/36.
+    let one_twelfth = BigRational::new(BigInt::from_i64(1), BigInt::from_i64(12)).unwrap();
+    let five_eighteenths = BigRational::new(BigInt::from_i64(5), BigInt::from_i64(18)).unwrap();
+    assert_eq!(
+        one_twelfth.add(&five_eighteenths),
+        BigRational::new(BigInt::from_i64(13), BigInt::from_i64(36)).unwrap()
+    );
+
+    // Exact cancellation to zero across shared factors: -1/6 + 1/6 and 2/6 via 1/10 + (-1/10).
+    let neg_one_sixth = one_sixth.negate();
+    assert_eq!(one_sixth.add(&neg_one_sixth), BigRational::zero());
+    assert_eq!(one_sixth.sub(&one_sixth), BigRational::zero());
+
+    // Large power-of-two shared denominators avoid forming d1 * d2.
+    let p60 = BigInt::from_u64(1).shl_bits(60);
+    let p80 = BigInt::from_u64(1).shl_bits(80);
+    let r60 = BigRational::new(BigInt::from_i64(1), p60).unwrap();
+    let r80 = BigRational::new(BigInt::from_i64(1), p80.clone()).unwrap();
+    let sum_p = r60.add(&r80);
+    assert_eq!(sum_p.numerator(), &BigInt::from_u64((1u64 << 20) + 1));
+    assert_eq!(sum_p.denominator(), &p80);
+
+    // Zero & opposite-sign cmp_value fast paths.
+    assert_eq!(
+        BigRational::zero().cmp_value(&one_sixth),
+        std::cmp::Ordering::Less
+    );
+    assert_eq!(
+        BigRational::zero().cmp_value(&neg_one_sixth),
+        std::cmp::Ordering::Greater
+    );
+    assert_eq!(
+        one_sixth.cmp_value(&BigRational::zero()),
+        std::cmp::Ordering::Greater
+    );
+    assert_eq!(
+        neg_one_sixth.cmp_value(&BigRational::zero()),
+        std::cmp::Ordering::Less
+    );
+
+    // Non-negative and negative shr_bits across whole-limb and intra-limb boundaries.
+    let pos_multi = BigInt::from_u128(0x0001_0000_0000_0000_0000_0000_0000_00ff).shl_bits(64);
+    assert_eq!(
+        pos_multi.shr_bits(72),
+        BigInt::from_u128(0x0001_0000_0000_0000_0000_0000_0000_00ff >> 8)
+    );
+    let neg_multi = pos_multi.negate();
+    assert_eq!(
+        neg_multi.shr_bits(72),
+        BigInt::from_u128((0x0001_0000_0000_0000_0000_0000_0000_00ff >> 8) + 1).negate()
+    );
+}

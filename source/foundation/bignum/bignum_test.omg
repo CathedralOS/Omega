@@ -332,6 +332,33 @@ machine test_canonical_words_u128_parts_and_same_den_fast_paths(
     require_true(|bn|::br_eq(|bt|::br_from_decimal(@dec_trail[..]), |bn|::br_new(|bn|::bi_from_i64(5), |bn|::bi_from_i64(4))));
     let dec_whole_z: [u8; 8] = [49u8, 50u8, 48u8, 48u8, 48u8, 101u8, 45u8, 53u8]; // "12000e-5"
     require_true(|bn|::br_eq(|bt|::br_from_decimal(@dec_whole_z[..]), |bn|::br_new(|bn|::bi_from_i64(3), |bn|::bi_from_i64(25))));
+
+    // Knuth TAOCP rational add/sub (coprime g==1, shared g>1 with g2>1 and g2==1, and large shared 2^k).
+    let two_thirds: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(2), |bn|::bi_from_i64(3));
+    let three_fifths: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(3), |bn|::bi_from_i64(5));
+    require_true(|bn|::br_eq(|bn|::br_add(two_thirds, three_fifths), |bn|::br_new(|bn|::bi_from_i64(19), |bn|::bi_from_i64(15))));
+    require_true(|bn|::br_eq(|bn|::br_sub(two_thirds, three_fifths), |bn|::br_new(|bn|::bi_from_i64(1), |bn|::bi_from_i64(15))));
+    let one_sixth: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(1), |bn|::bi_from_i64(6));
+    let one_tenth: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(1), |bn|::bi_from_i64(10));
+    let one_fifteenth: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(1), |bn|::bi_from_i64(15));
+    require_true(|bn|::br_eq(|bn|::br_add(one_sixth, one_tenth), |bn|::br_new(|bn|::bi_from_i64(4), |bn|::bi_from_i64(15))));
+    require_true(|bn|::br_eq(|bn|::br_sub(one_sixth, one_fifteenth), one_tenth));
+    let one_twelfth: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(1), |bn|::bi_from_i64(12));
+    let five_eighteenths: |bn|::BigRational = |bn|::br_new(|bn|::bi_from_i64(5), |bn|::bi_from_i64(18));
+    require_true(|bn|::br_eq(|bn|::br_add(one_twelfth, five_eighteenths), |bn|::br_new(|bn|::bi_from_i64(13), |bn|::bi_from_i64(36))));
+    // 1/2^600 + 1/2^608 succeeds cleanly without overflowing the 1024-bit fixed limb ceiling!
+    let p600: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_one(), 600);
+    let p608: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_one(), 608);
+    let sum_p: |bn|::BigRational = |bn|::br_add(|bn|::br_new(|bn|::bi_one(), p600), |bn|::br_new(|bn|::bi_one(), p608));
+    require_true(sum_p.valid != 0 && |bn|::bi_eq(sum_p.num, |bn|::bi_from_u64(257u64)) && |bn|::bi_eq(sum_p.den, p608));
+
+    // Zero & opposite-sign br_cmp fast paths + single-limb non-negative bi_bitwise fast path.
+    require_true(|bn|::br_cmp(|bn|::br_zero(), one_sixth) == |bn|::CMP_LT);
+    require_true(|bn|::br_cmp(|bn|::br_zero(), |bn|::br_negate(one_sixth)) == |bn|::CMP_GT);
+    require_true(|bn|::br_cmp(one_sixth, |bn|::br_negate(one_tenth)) == |bn|::CMP_GT);
+    require_true(|bn|::bi_eq(|bo|::bi_bitwise(|bn|::bi_from_u64(12u64), |bn|::bi_from_u64(10u64), 0u8), |bn|::bi_from_u64(8u64)));
+    require_true(|bn|::bi_eq(|bo|::bi_bitwise(|bn|::bi_from_u64(12u64), |bn|::bi_from_u64(10u64), 1u8), |bn|::bi_from_u64(14u64)));
+    require_true(|bn|::bi_eq(|bo|::bi_bitwise(|bn|::bi_from_u64(12u64), |bn|::bi_from_u64(10u64), 2u8), |bn|::bi_from_u64(6u64)));
 }
 
 machine test_shifted_magnitude_comparison(
