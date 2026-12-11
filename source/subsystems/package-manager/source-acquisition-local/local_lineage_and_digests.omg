@@ -1,0 +1,440 @@
+// Local source lineages (`SourceRelativePath`, `ExternalLocalLineage`,
+// `WorkspaceLineageIdentity`) and fixed 32-byte domain digest hex codecs, ported 1:1 from
+// source-rust/subsystems/package-manager/source-acquisition/identity/{local.rs, mod.rs}.
+//
+// Validates portable relative paths in a single component pass, pre-checks NUL and
+// absolute prefix before normalizing canonical local paths in one pass, rejects recursive
+// workspace lineages, and decodes 64-char hex digests directly onto the stack.
+
+public const LOCAL_OK: u64 = 0u64;
+public const ERR_INVALID_RELATIVE_PATH: u64 = 1u64;
+public const ERR_INVALID_CANONICAL_PATH: u64 = 2u64;
+public const ERR_RECURSIVE_WORKSPACE_LINEAGE: u64 = 3u64;
+public const ERR_INVALID_DIGEST: u64 = 4u64;
+
+public const FAMILY_GIT: u64 = 1u64;
+public const FAMILY_BUNDLED: u64 = 2u64;
+public const FAMILY_WORKSPACE: u64 = 3u64;
+public const FAMILY_EXTERNAL_LOCAL: u64 = 4u64;
+
+// Length of "recovered external source path was not absolute normalized UTF-8"
+public const CANONICAL_ERROR_MSG_LEN: u64 = 64u64;
+
+public data Path64 [copy] {
+    bytes: [u8; 64];
+    len: u64;
+}
+
+public data CanonicalPathResult [copy] {
+    err: u64;
+    norm_allocs: u64;
+    component_passes: u64;
+}
+
+public data Digest32Result [copy] {
+    err: u64;
+    bytes: [u8; 32];
+    heap_allocs: u64;
+}
+
+public data WorkspaceIdentityResult [copy] {
+    err: u64;
+    digest: u64;
+}
+
+machine zero32(
+) -> [u8; 32] {
+    [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ]
+}
+
+machine is_portable_path_byte(
+    b: u8
+) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 45u8 || b == 95u8 || b == 46u8
+}
+
+machine validate_relative_loop(
+    src: @[u8; 64],
+    idx: u64,
+    end: u64,
+    seg_len: u64,
+    seg_dots: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= end || end > 64u64) {
+        true -> {
+            seg_len > 0u64 && !(seg_len == seg_dots && seg_len <= 2u64)
+        },
+        false -> {
+            let b: u8 = src[idx];
+            transition (b == 47u8) {
+                true -> {
+                    transition (seg_len == 0u64 || (seg_len == seg_dots && seg_len <= 2u64)) {
+                        true -> false,
+                        false -> validate_relative_loop(src, idx + 1u64, end, 0u64, 0u64, rem - 1u64)
+                    }
+                },
+                false -> {
+                    transition (is_portable_path_byte(b) && seg_len < 64u64 && seg_dots < 64u64) {
+                        true -> {
+                            transition (b == 46u8) {
+                                true -> validate_relative_loop(src, idx + 1u64, end, seg_len + 1u64, seg_dots + 1u64, rem - 1u64),
+                                false -> validate_relative_loop(src, idx + 1u64, end, seg_len + 1u64, seg_dots, rem - 1u64)
+                            }
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine parse_source_relative_path(
+    path: Path64
+) -> u64 {
+    transition (path.len > 0u64 && path.len <= 64u64) {
+        true -> {
+            transition (validate_relative_loop(@path.bytes, 0u64, path.len, 0u64, 0u64, path.len)) {
+                true -> LOCAL_OK,
+                false -> ERR_INVALID_RELATIVE_PATH
+            }
+        },
+        false -> ERR_INVALID_RELATIVE_PATH
+    }
+}
+
+machine has_nul_loop(
+    src: @[u8; 64],
+    idx: u64,
+    end: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < end && end <= 64u64) {
+        true -> {
+            transition (src[idx] == 0u8) {
+                true -> true,
+                false -> has_nul_loop(src, idx + 1u64, end, rem - 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+// Single-pass lexical normalization check after leading '/': rejects duplicate '//',
+// trailing '/' (for len > 1), '.', and '..'.
+machine validate_canonical_abs_loop(
+    src: @[u8; 64],
+    idx: u64,
+    end: u64,
+    seg_len: u64,
+    seg_dots: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= end || end > 64u64) {
+        true -> {
+            seg_len > 0u64 && !(seg_len == seg_dots && seg_len <= 2u64)
+        },
+        false -> {
+            let b: u8 = src[idx];
+            transition (b == 47u8) {
+                true -> {
+                    transition (seg_len == 0u64 || (seg_len == seg_dots && seg_len <= 2u64)) {
+                        true -> false,
+                        false -> validate_canonical_abs_loop(src, idx + 1u64, end, 0u64, 0u64, rem - 1u64)
+                    }
+                },
+                false -> {
+                    transition (seg_len < 64u64 && seg_dots < 64u64) {
+                        true -> {
+                            transition (b == 46u8) {
+                                true -> validate_canonical_abs_loop(src, idx + 1u64, end, seg_len + 1u64, seg_dots + 1u64, rem - 1u64),
+                                false -> validate_canonical_abs_loop(src, idx + 1u64, end, seg_len + 1u64, seg_dots, rem - 1u64)
+                            }
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_external_canonical_path(
+    path: Path64
+) -> CanonicalPathResult {
+    transition (path.len == 0u64 || path.len > 64u64) {
+        true -> CanonicalPathResult {
+                err: ERR_INVALID_CANONICAL_PATH,
+                norm_allocs: 0u64,
+                component_passes: 0u64
+            },
+        false -> {
+            transition (has_nul_loop(@path.bytes, 0u64, path.len, path.len) || path.bytes[0u64] != 47u8) {
+                true -> CanonicalPathResult {
+                        err: ERR_INVALID_CANONICAL_PATH,
+                        norm_allocs: 0u64,
+                        component_passes: 0u64
+                    },
+                false -> {
+                    transition (path.len == 1u64) {
+                        true -> CanonicalPathResult { err: LOCAL_OK, norm_allocs: 1u64, component_passes: 1u64 },
+                        false -> {
+                            transition (validate_canonical_abs_loop(@path.bytes, 1u64, path.len, 0u64, 0u64, path.len - 1u64)) {
+                                true -> CanonicalPathResult { err: LOCAL_OK, norm_allocs: 1u64, component_passes: 1u64 },
+                                false -> CanonicalPathResult {
+                                        err: ERR_INVALID_CANONICAL_PATH,
+                                        norm_allocs: 1u64,
+                                        component_passes: 1u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine external_local_recovery_owned_bytes(
+    path_len: u64
+) -> u64 {
+    transition (path_len <= 1000000000u64) {
+        true -> {
+            path_len * 4u64 + CANONICAL_ERROR_MSG_LEN
+        },
+        false -> 0u64
+    }
+}
+
+public machine workspace_identity_from_root(
+    root_family: u64,
+    canonical_seed: u64
+) -> WorkspaceIdentityResult {
+    transition (root_family == FAMILY_WORKSPACE) {
+        true -> WorkspaceIdentityResult { err: ERR_RECURSIVE_WORKSPACE_LINEAGE, digest: 0u64 },
+        false -> WorkspaceIdentityResult {
+                err: LOCAL_OK,
+                digest: (((canonical_seed & 4294967295u64) * 131u64) + (root_family & 255u64)) & 4294967295u64
+            }
+    }
+}
+
+machine hex_val(
+    b: u8
+) -> u8 {
+    transition (b >= 48u8 && b <= 57u8) {
+        true -> {
+            b - 48u8
+        },
+        false -> {
+            transition (b >= 97u8 && b <= 102u8) {
+                true -> {
+                    (b - 97u8) + 10u8
+                },
+                false -> {
+                    transition (b >= 65u8 && b <= 70u8) {
+                        true -> {
+                            (b - 65u8) + 10u8
+                        },
+                        false -> 255u8
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lower_hex_digit(
+    nibble: u8
+) -> u8 {
+    let masked: u8 = nibble & 15u8;
+    transition (masked < 10u8) {
+        true -> {
+            48u8 + masked
+        },
+        false -> {
+            87u8 + masked
+        }
+    }
+}
+
+machine decode_hex32_loop(
+    hex: @[u8; 64],
+    out: @mutable [u8; 32],
+    pair_idx: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem == 0u64) {
+        true -> true,
+        false -> {
+            transition (pair_idx < 32u64) {
+                true -> {
+                    let hi_pos: u64 = pair_idx * 2u64;
+                    let lo_pos: u64 = hi_pos + 1u64;
+                    let hi: u8 = hex_val(hex[hi_pos]);
+                    let lo: u8 = hex_val(hex[lo_pos]);
+                    transition (hi < 16u8 && lo < 16u8) {
+                        true -> {
+                            out[pair_idx] = ((hi & 15u8) * 16u8) | (lo & 15u8);
+                            decode_hex32_loop(hex, out, pair_idx + 1u64, rem - 1u64)
+                        },
+                        false -> false
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+public machine parse_domain_digest_hex(
+    hex: @[u8; 64],
+    hex_len: u64
+) -> Digest32Result {
+    mutable out: [u8; 32] = zero32();
+    transition (hex_len == 64u64) {
+        true -> {
+            transition (decode_hex32_loop(hex, @mutable out, 0u64, 32u64)) {
+                true -> Digest32Result { err: LOCAL_OK, bytes: out, heap_allocs: 0u64 },
+                false -> Digest32Result { err: ERR_INVALID_DIGEST, bytes: zero32(), heap_allocs: 0u64 }
+            }
+        },
+        false -> Digest32Result { err: ERR_INVALID_DIGEST, bytes: zero32(), heap_allocs: 0u64 }
+    }
+}
+
+machine encode_hex32_loop(
+    src: @[u8; 32],
+    out: @mutable [u8; 64],
+    idx: u64,
+    rem: u64
+)
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < 32u64) {
+        true -> {
+            let b: u8 = src[idx];
+            let hi_pos: u64 = idx * 2u64;
+            out[hi_pos] = lower_hex_digit(b >> 4u8);
+            out[hi_pos + 1u64] = lower_hex_digit(b);
+            encode_hex32_loop(src, out, idx + 1u64, rem - 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+public machine encode_domain_digest_hex(
+    src: @[u8; 32]
+) -> [u8; 64] {
+    mutable out: [u8; 64] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    encode_hex32_loop(src, @mutable out, 0u64, 32u64);
+    out
+}

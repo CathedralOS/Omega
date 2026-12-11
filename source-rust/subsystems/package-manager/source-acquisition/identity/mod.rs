@@ -38,8 +38,7 @@ macro_rules! domain_digest {
             }
 
             pub fn parse_hex(value: &str) -> Result<Self, IdentityError> {
-                let bytes = decode_hex(value).ok_or(IdentityError::InvalidDigest)?;
-                let bytes = bytes.try_into().map_err(|_| IdentityError::InvalidDigest)?;
+                let bytes = decode_hex_fixed::<32>(value).ok_or(IdentityError::InvalidDigest)?;
                 Ok(Self(bytes))
             }
 
@@ -86,15 +85,17 @@ pub(super) fn hash_optional_field(hasher: &mut wire::crypto::blake3::Hasher, byt
     }
 }
 
-pub(super) fn decode_hex(value: &str) -> Option<Vec<u8>> {
-    if !value.len().is_multiple_of(2) || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+pub(super) fn decode_hex_fixed<const N: usize>(value: &str) -> Option<[u8; N]> {
+    let bytes = value.as_bytes();
+    if bytes.len() != N * 2 {
         return None;
     }
-    let mut decoded = Vec::with_capacity(value.len() / 2);
-    for pair in value.as_bytes().as_chunks::<2>().0 {
-        let high = hex_value(pair[0]).expect("prevalidated hexadecimal");
-        let low = hex_value(pair[1]).expect("prevalidated hexadecimal");
-        decoded.push((high << 4) | low);
+    let mut decoded = [0u8; N];
+    let (pairs, _) = bytes.as_chunks::<2>();
+    for (slot, &[hi, lo]) in decoded.iter_mut().zip(pairs) {
+        let high = hex_value(hi)?;
+        let low = hex_value(lo)?;
+        *slot = (high << 4) | low;
     }
     Some(decoded)
 }
