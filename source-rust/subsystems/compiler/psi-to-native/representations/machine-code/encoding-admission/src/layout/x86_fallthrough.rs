@@ -17,17 +17,17 @@ pub fn validate(
     let evaluations: u64 = before
         .functions
         .iter()
-        .map(|f| f.blocks.len().saturating_sub(1) as u64)
+        .map(|function| function.blocks.len().saturating_sub(1) as u64)
         .sum();
     let commits = before
         .functions
         .iter()
-        .flat_map(|f| f.blocks.windows(2))
+        .flat_map(|function| function.blocks.windows(2))
         .filter(|blocks| {
-            blocks[0].instructions.last().is_some_and(|r| {
-                !r.bytes.is_empty()
+            blocks[0].instructions.last().is_some_and(|instruction_row| {
+                !instruction_row.bytes.is_empty()
                     && matches!(
-                        r.branch.as_deref(),
+                        instruction_row.branch.as_deref(),
                         Some(ResolvedBranchEvidence::Jump(jump)) if jump.target_block == blocks[1].block
                     )
             })
