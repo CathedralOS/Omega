@@ -1,0 +1,225 @@
+// 1:1 port of `lock_order/analyzer/calls_cleanup.rs`:
+// Async-callback must-mutation admission, special boundary execution dispatch,
+// inert external boundary classification, recursive call fallback, and affine
+// cleanup failure/downgrade propagation.
+
+public const MUTATION_REJECT: u64 = 0u64;
+public const MUTATION_ADMIT_UNCONDITIONAL: u64 = 1u64;
+public const MUTATION_ADMIT_GATED: u64 = 2u64;
+
+public const BOUNDARY_EXEC_OTHER: u64 = 0u64;
+public const BOUNDARY_EXEC_STATIC_INT_CONTEXT: u64 = 1u64;
+public const BOUNDARY_EXEC_STATIC_INT_ARRIVAL: u64 = 2u64;
+public const BOUNDARY_EXEC_PROVIDER: u64 = 3u64;
+
+public const BOUNDARY_ACTION_FALLTHROUGH: u64 = 0u64;
+public const BOUNDARY_ACTION_PREPARE_WORKER: u64 = 1u64;
+public const BOUNDARY_ACTION_BIND_INT_CONTEXT: u64 = 2u64;
+public const BOUNDARY_ACTION_NOOP_ARRIVAL_FRAME: u64 = 3u64;
+
+public const RECURSION_UNKNOWN_CALL: u64 = 0u64;
+public const RECURSION_PURE_TERMINATING: u64 = 1u64;
+public const RECURSION_SHARED_FORMAL_WAIT: u64 = 2u64;
+
+public const CLEANUP_MODE_NO_BINDING: u64 = 0u64;
+public const CLEANUP_MODE_GUARD_MATCH: u64 = 1u64;
+public const CLEANUP_MODE_DESTRUCTOR_SUMMARY: u64 = 2u64;
+public const CLEANUP_MODE_UNKNOWN_DESTRUCTOR: u64 = 3u64;
+
+public data BoundaryStepPlan [copy] {
+    action: u64;
+    worker_guaranteed: bool;
+}
+
+public data UnresolvedBoundaryEffect [copy] {
+    is_inert: bool;
+    marks_opaque: bool;
+    unmasks_held: bool;
+    may_diverge: bool;
+    may_crash: bool;
+}
+
+public data CleanupStepOutcome [copy] {
+    mode: u64;
+    this_may_fail: bool;
+    downgrades_writes: bool;
+    marks_unresolved: bool;
+    unmasks_held: bool;
+}
+
+// 1:1 with the async callback must-mutation filter in `step_declared_call`.
+public machine classify_async_callback_mutation(
+    in_guaranteed_writes: bool,
+    has_blocked_on: bool,
+    blocked_on_non_empty: bool
+) -> u64 {
+    transition in_guaranteed_writes {
+        true -> MUTATION_ADMIT_UNCONDITIONAL,
+        false -> {
+            transition !has_blocked_on {
+                true -> MUTATION_ADMIT_UNCONDITIONAL,
+                false -> {
+                    transition blocked_on_non_empty {
+                        true -> MUTATION_ADMIT_GATED,
+                        false -> MUTATION_REJECT
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with special boundary dispatch in `step_declared_call`.
+public machine classify_special_boundary(
+    is_prepared_worker: bool,
+    preceded_by_crash_or_wait: bool,
+    boundary_exec: u64
+) -> BoundaryStepPlan {
+    transition is_prepared_worker {
+        true -> BoundaryStepPlan {
+                action: BOUNDARY_ACTION_PREPARE_WORKER,
+                worker_guaranteed: !preceded_by_crash_or_wait
+            },
+        false -> {
+            transition boundary_exec == BOUNDARY_EXEC_STATIC_INT_CONTEXT {
+                true -> BoundaryStepPlan {
+                        action: BOUNDARY_ACTION_BIND_INT_CONTEXT,
+                        worker_guaranteed: false
+                    },
+                false -> {
+                    transition boundary_exec == BOUNDARY_EXEC_STATIC_INT_ARRIVAL {
+                        true -> BoundaryStepPlan {
+                                action: BOUNDARY_ACTION_NOOP_ARRIVAL_FRAME,
+                                worker_guaranteed: false
+                            },
+                        false -> BoundaryStepPlan {
+                                action: BOUNDARY_ACTION_FALLTHROUGH,
+                                worker_guaranteed: false
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with recursive local call fallback when `summarize_machine` returns `None`.
+public machine classify_recursive_call_fallback(
+    is_recursive: bool,
+    held_empty: bool,
+    callee_terminates: bool,
+    may_acquire_lock: bool,
+    has_struct_args: bool,
+    shared_param_cycle: bool,
+    all_shared_formals: bool
+) -> u64 {
+    transition is_recursive && held_empty {
+        false -> RECURSION_UNKNOWN_CALL,
+        true -> {
+            transition callee_terminates && !may_acquire_lock {
+                true -> RECURSION_PURE_TERMINATING,
+                false -> {
+                    transition has_struct_args && shared_param_cycle && all_shared_formals {
+                        true -> RECURSION_SHARED_FORMAL_WAIT,
+                        false -> RECURSION_UNKNOWN_CALL
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `SelectedCall::resolve(...) == None` inertness & effect classification.
+public machine classify_unresolved_boundary(
+    is_boundary_slot: bool,
+    is_inert_compiler_boundary: bool,
+    has_boundary_row: bool,
+    args_empty: bool,
+    ceiling_empty: bool,
+    sync_entries_empty: bool,
+    crash_routes_empty: bool,
+    normal_return: bool,
+    unconditional_termination: bool,
+    has_held_locks: bool
+) -> UnresolvedBoundaryEffect {
+    let row_inert: bool = has_boundary_row && args_empty && ceiling_empty && sync_entries_empty && crash_routes_empty && normal_return;
+    let is_inert: bool = is_boundary_slot && (is_inert_compiler_boundary || row_inert);
+    let may_diverge: bool = !has_boundary_row || !unconditional_termination;
+    let may_crash: bool = !has_boundary_row || !crash_routes_empty || !normal_return;
+    UnresolvedBoundaryEffect {
+        is_inert: is_inert,
+        marks_opaque: !is_inert,
+        unmasks_held: !is_inert && has_held_locks,
+        may_diverge: may_diverge,
+        may_crash: may_crash
+    }
+}
+
+// 1:1 with `apply_cleanups` per-action dispatch and failure/downgrade propagation.
+public machine plan_cleanup_action(
+    prior_any_may_fail: bool,
+    declared_may_crash: bool,
+    has_binding: bool,
+    matches_guard: bool,
+    has_destructor_summary: bool,
+    destructor_may_fail: bool,
+    destructor_enables_interrupts: bool,
+    destructor_has_lock_or_worker: bool,
+    destructor_prepares_workers: bool,
+    has_held_locks: bool
+) -> CleanupStepOutcome {
+    transition !has_binding {
+        true -> {
+            transition has_destructor_summary {
+                true ->
+                    CleanupStepOutcome {
+                        mode: CLEANUP_MODE_NO_BINDING,
+                        this_may_fail: declared_may_crash || destructor_may_fail,
+                        downgrades_writes: false,
+                        marks_unresolved: destructor_has_lock_or_worker || destructor_prepares_workers,
+                        unmasks_held: destructor_enables_interrupts && has_held_locks
+                    },
+                false ->
+                    CleanupStepOutcome {
+                        mode: CLEANUP_MODE_UNKNOWN_DESTRUCTOR,
+                        this_may_fail: true,
+                        downgrades_writes: false,
+                        marks_unresolved: false,
+                        unmasks_held: has_held_locks
+                    }
+            }
+        },
+        false -> {
+            transition matches_guard {
+                true ->
+                    CleanupStepOutcome {
+                        mode: CLEANUP_MODE_GUARD_MATCH,
+                        this_may_fail: declared_may_crash,
+                        downgrades_writes: prior_any_may_fail,
+                        marks_unresolved: false,
+                        unmasks_held: false
+                    },
+                false -> {
+                    transition has_destructor_summary {
+                        true ->
+                            CleanupStepOutcome {
+                                mode: CLEANUP_MODE_DESTRUCTOR_SUMMARY,
+                                this_may_fail: declared_may_crash || destructor_may_fail,
+                                downgrades_writes: prior_any_may_fail,
+                                marks_unresolved: destructor_prepares_workers,
+                                unmasks_held: false
+                            },
+                        false ->
+                            CleanupStepOutcome {
+                                mode: CLEANUP_MODE_UNKNOWN_DESTRUCTOR,
+                                this_may_fail: true,
+                                downgrades_writes: prior_any_may_fail,
+                                marks_unresolved: false,
+                                unmasks_held: has_held_locks
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

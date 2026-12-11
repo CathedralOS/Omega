@@ -37,14 +37,16 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         preceded_by_crash_or_wait: bool,
     ) -> (bool, bool) {
         if let TargetMachineCallable::Boundary(slot) = call.callee {
-            for (cb_id, mutations) in crate::synchronization::async_workers::async_mutating_callback_fields(
-                self.module,
-                machine.id,
-                op.id,
-                slot,
-                call.structural_arguments,
-                self.boundary,
-            ) {
+            for (cb_id, mut mutations) in
+                crate::synchronization::async_workers::async_mutating_callback_fields(
+                    self.module,
+                    machine.id,
+                    op.id,
+                    slot,
+                    call.structural_arguments,
+                    self.boundary,
+                )
+            {
                 *spawns_async_callbacks = true;
                 let Some(cb_body) = self.summarize_machine(cb_id, MaskState::MayUnmasked) else {
                     unresolved_binding.get_or_insert(PrivateWaitFailure {
@@ -121,25 +123,21 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 // - Conditional / post-trap mutations with empty wait sets
                 //   (`blocked_on == Some([])` and not in `guaranteed_writes`)
                 //   are rejected.
-                let must_mutations: Vec<_> = mutations
-                    .into_iter()
-                    .filter_map(|mut m| {
-                        let subj = LockSubject {
-                            parameter: m.callback_param,
-                            path: m.path.clone(),
-                        };
-                        if cb_body.summary.guaranteed_writes.contains(&subj) {
-                            m.blocked_on = None;
-                            Some(m)
-                        } else if m.blocked_on.as_ref().is_none_or(|waits| !waits.is_empty()) {
-                            Some(m)
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
+                mutations.retain_mut(|m| {
+                    if cb_body
+                        .summary
+                        .guaranteed_writes
+                        .iter()
+                        .any(|s| s.parameter == m.callback_param && s.path == m.path)
+                    {
+                        m.blocked_on = None;
+                        true
+                    } else {
+                        m.blocked_on.as_ref().is_none_or(|waits| !waits.is_empty())
+                    }
+                });
                 record_async_worker_mutations(
-                    &must_mutations,
+                    &mutations,
                     call.structural_arguments,
                     places,
                     async_backed,
@@ -172,38 +170,33 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 });
                 return (false, false);
             }
-            // `view_static_interrupt_context`: binds the handler's returned `@Context`
-            // borrow to parameter 0 (the installation's shared `@Context`).
-            if self
+            if let Some(decl) = self
                 .module
                 .boundary_machine(slot)
                 .and_then(|row| row.declaration.as_ref())
-                .is_some_and(|decl| {
-                    decl.execution == CheckedBoundaryExecution::StaticInterruptContext
-                })
             {
-                if let Some(res) = op.result.structural() {
-                    places.insert(
-                        res.place,
-                        LockBinding::Reference(LockTargets::One(LockResource::formal(
-                            0,
-                            Vec::new(),
-                        ))),
-                    );
+                match decl.execution {
+                    // `view_static_interrupt_context`: binds the handler's returned `@Context`
+                    // borrow to parameter 0 (the installation's shared `@Context`).
+                    CheckedBoundaryExecution::StaticInterruptContext => {
+                        if let Some(res) = op.result.structural() {
+                            places.insert(
+                                res.place,
+                                LockBinding::Reference(LockTargets::One(LockResource::formal(
+                                    0,
+                                    Vec::new(),
+                                ))),
+                            );
+                        }
+                        return (false, false);
+                    }
+                    // `view_static_interrupt_arrival_frame`: borrows the captured
+                    // 21-word hardware arrival frame; acquires no locks and cannot crash.
+                    CheckedBoundaryExecution::StaticInterruptArrivalFrame => {
+                        return (false, false);
+                    }
+                    _ => {}
                 }
-                return (false, false);
-            }
-            // `view_static_interrupt_arrival_frame`: borrows the captured
-            // 21-word hardware arrival frame; acquires no locks and cannot crash.
-            if self
-                .module
-                .boundary_machine(slot)
-                .and_then(|row| row.declaration.as_ref())
-                .is_some_and(|decl| {
-                    decl.execution == CheckedBoundaryExecution::StaticInterruptArrivalFrame
-                })
-            {
-                return (false, false);
             }
         }
 
@@ -211,10 +204,15 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         match resolved {
             Some(SelectedCall::Local(callee_id)) => {
                 if let Some(callee) = self.summarize_machine(callee_id, *mask) {
-                    let pre_call_stores = if callee.prepared_workers.is_empty() {
-                        Vec::new()
+                    let last_guaranteed_worker = if preceded_by_crash_or_wait {
+                        None
                     } else {
+                        callee.prepared_workers.iter().rposition(|w| w.guaranteed)
+                    };
+                    let mut pre_call_stores = if last_guaranteed_worker.is_some() {
                         def_stores.clone()
+                    } else {
+                        Vec::new()
                     };
                     let held_before_call = !held.is_empty();
                     spin_state.merge_callee_observations(
@@ -346,7 +344,7 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                             .iter()
                             .map(|arg| capture_argument_binding(places, arg))
                             .collect();
-                        for worker in &callee.prepared_workers {
+                        for (worker_idx, worker) in callee.prepared_workers.iter().enumerate() {
                             if worker.arguments.iter().flatten().any(binding_has_local) {
                                 unresolved_binding.get_or_insert(PrivateWaitFailure {
                                     machine: worker.preparation.0,
@@ -364,7 +362,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                 .collect();
                             let guaranteed = worker.guaranteed && !preceded_by_crash_or_wait;
                             let mut remapped_stores = if guaranteed {
-                                pre_call_stores.clone()
+                                if last_guaranteed_worker == Some(worker_idx) {
+                                    std::mem::take(&mut pre_call_stores)
+                                } else {
+                                    pre_call_stores.clone()
+                                }
                             } else {
                                 Vec::new()
                             };
@@ -380,13 +382,13 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                             });
                                             continue;
                                         };
-                                        let mapped = mapped_lock.clone();
-                                        if let Some(existing) =
-                                            remapped_stores.iter_mut().find(|(r, _)| r == &mapped)
+                                        if let Some(existing) = remapped_stores
+                                            .iter_mut()
+                                            .find(|(r, _)| r == mapped_lock)
                                         {
                                             existing.1 = *val;
                                         } else {
-                                            remapped_stores.push((mapped, *val));
+                                            remapped_stores.push((mapped_lock.clone(), *val));
                                         }
                                     }
                                 }
@@ -408,14 +410,16 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         && held.is_empty()
                         && let Some(callee_machine) = self.module.machine(callee_id)
                     {
-                        let may_acquire_lock =
-                            callee_machine.operations().any(|op| {
-                                matches!(
-                                    op.kind,
-                                    OperationKind::AtomicAccess { event, .. }
-                                        if !matches!(event, AtomicAccessEvent::Store { .. })
-                                )
-                            }) || crate::synchronization::spin::may_spin(self.module, callee_machine);
+                        let may_acquire_lock = callee_machine.operations().any(|op| {
+                            matches!(
+                                op.kind,
+                                OperationKind::AtomicAccess { event, .. }
+                                    if !matches!(event, AtomicAccessEvent::Store { .. })
+                            )
+                        }) || crate::synchronization::spin::may_spin(
+                            self.module,
+                            callee_machine,
+                        );
                         if callee_machine.contract.termination
                             == semantic_vocabulary::Termination::Terminates
                             && !may_acquire_lock
@@ -432,7 +436,9 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                     callee_machine,
                                     self.boundary,
                                 ),
-                                crate::synchronization::spin::AtomicCycleStatus::SharedParameters(_)
+                                crate::synchronization::spin::AtomicCycleStatus::SharedParameters(
+                                    _
+                                )
                             )
                         {
                             let mut shared_formals = Vec::new();
@@ -742,10 +748,14 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             }
             None => {
                 // Ignore inert boundary calls that cannot touch any lock, crash, or mask state.
+                let boundary_row = match call.callee {
+                    TargetMachineCallable::Boundary(slot) => self.module.boundary_machine(slot),
+                    TargetMachineCallable::Machine(_) => None,
+                };
                 let is_inert = match call.callee {
                     TargetMachineCallable::Boundary(slot) => {
                         crate::synchronization::spin::is_inert_compiler_boundary(self.module, slot)
-                            || self.module.boundary_machine(slot).is_some_and(|row| {
+                            || boundary_row.is_some_and(|row| {
                                 call.structural_arguments.is_empty()
                                     && row.published_service_ceiling.is_empty()
                                     && row.published_synchronous_entries.is_empty()
@@ -791,19 +801,14 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                         }
                     }
                 }
-                let (may_diverge, may_crash) = match call.callee {
-                    TargetMachineCallable::Boundary(slot) => {
-                        match self.module.boundary_machine(slot) {
-                            Some(row) => (
-                                !row.unconditional_termination,
-                                !row.crash_routes.is_empty()
-                                    || row.completion
-                                        != semantic_vocabulary::BoundaryCompletion::NormalReturn,
-                            ),
-                            None => (true, true),
-                        }
-                    }
-                    TargetMachineCallable::Machine(_) => (true, true),
+                let (may_diverge, may_crash) = match boundary_row {
+                    Some(row) => (
+                        !row.unconditional_termination,
+                        !row.crash_routes.is_empty()
+                            || row.completion
+                                != semantic_vocabulary::BoundaryCompletion::NormalReturn,
+                    ),
+                    None => (true, true),
                 };
                 return (may_diverge, may_crash);
             }
@@ -1025,7 +1030,10 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         any_may_fail
     }
 
-    pub(super) fn returned_references(&self, machine: &TerminalMachine) -> Vec<ReturnedLockReference> {
+    pub(super) fn returned_references(
+        &self,
+        machine: &TerminalMachine,
+    ) -> Vec<ReturnedLockReference> {
         let Some(result) = machine.result.structural() else {
             return Vec::new();
         };
@@ -1053,8 +1061,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         &mut self,
         machine: &TerminalMachine,
     ) -> Option<ReturnedGuardLock> {
-        let guard =
-            crate::synchronization::private_cells::guard_locks(self.module, machine.id, self.boundary)?;
+        let guard = crate::synchronization::private_cells::guard_locks(
+            self.module,
+            machine.id,
+            self.boundary,
+        )?;
         let cleanup_stores: Vec<(LockSubject, Scalar)> = guard
             .cleanup_writes
             .iter()
