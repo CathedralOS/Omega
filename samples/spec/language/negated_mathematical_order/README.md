@@ -34,11 +34,10 @@ Linux x86-64; no foreign native host is claimed.
 - Composition: qualified values carry the bound through all nine places into
   subtraction. Both match arms execute. Result equality guards check only the
   runtime oracle; they never establish the bound consumed by subtraction.
-- Soundness: the input-6 twins reject. The local twin fails Exact subtraction;
-  all nine fail the domain cast at the assignment. Focused controls retain false
-  mathematical calls, changed operands, IEEE NaN-sensitive order and selected
-  custom comparisons. Existing kernel closure and malformed-equation controls
-  remain separate coverage; the calculus rules are unchanged.
+- Soundness: all nine input-6 twins fail the domain cast at the assignment.
+  Focused controls retain false mathematical calls, changed operands, IEEE
+  NaN-sensitive order and selected custom comparisons. Existing kernel closure
+  and malformed-equation controls remain separate coverage.
 - Psi 06–08: checking retains the complete predicate/requirement roster before
   temporary mathematical preparation expires. Lowering consumes that result,
   erases proof-only mathematics and preserves the scalar operation in Terminal.

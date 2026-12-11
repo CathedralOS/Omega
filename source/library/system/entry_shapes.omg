@@ -164,37 +164,28 @@ public machine hosted_entry_aarch64_platform_clobbers(
 ) -> |abi|::RegisterSet {
     mutable registers: |abi|::RegisterSet;
     registers.register_count = 42;
-    fill_registers(@mutable registers, 0);
+    fill_registers(@mutable registers, 42);
     registers
 
     machine fill_registers(
         registers: @mutable |abi|::RegisterSet,
-        ordinal: u64
+        remaining: u64
     )
-        requires ordinal <= 42
-        terminates by 42 - ordinal
+        requires remaining <= 42
+        terminates by remaining
     {
-        transition ordinal < 42 {
-            true -> write_register(registers, ordinal),
+        transition remaining > 0 {
+            true -> {
+                let ordinal: u64 = remaining - 1;
+                registers.registers[ordinal] = match {
+                    ordinal < 18 -> |abi|::MachineRegister::Aarch64X { index: ordinal },
+                    ordinal < 26 -> |abi|::MachineRegister::Aarch64V { index: ordinal - 18 },
+                    _ -> |abi|::MachineRegister::Aarch64V { index: ordinal - 10 }
+                };
+                fill_registers(registers, ordinal)
+            },
             _ -> {
             }
-        }
-    }
-
-    machine write_register(
-        registers: @mutable |abi|::RegisterSet,
-        ordinal: u64
-    )
-        requires ordinal < 42
-        terminates by 42 - ordinal
-    {
-        registers.registers[ordinal] = match {
-            ordinal < 18 -> |abi|::MachineRegister::Aarch64X { index: ordinal },
-            ordinal < 26 -> |abi|::MachineRegister::Aarch64V { index: ordinal - 18 },
-            _ -> |abi|::MachineRegister::Aarch64V { index: ordinal - 10 }
-        };
-        transition {
-            _ -> fill_registers(registers, ordinal + 1)
         }
     }
 }
