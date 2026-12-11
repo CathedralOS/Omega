@@ -1,0 +1,724 @@
+/*
+    1:1 Omega port of `TypePreparationIndex` in `syntax-trees/types/preparation.rs`:
+    compact open-addressed flat handle set, target-refcount map (with backward-shift
+    deletion when a target refcount reaches zero), and two-slot generic-application
+    origin map (`ClosedInstance` / `NestedData`) supporting `merge` and occurrence
+    visibility checks.
+*/
+
+public const EMPTY_BUCKET: u32 = 4294967295u32;
+public const INVALID_HANDLE: u32 = 0u32;
+public const MAX_INDEX_CAPACITY: u64 = 4294967294u64;
+
+public const ORIGIN_SLOT_CLOSED_INSTANCE: u32 = 0u32;
+public const ORIGIN_SLOT_NESTED_DATA: u32 = 1u32;
+
+public data TargetCountEntry [copy] {
+    target_handle: u32;
+    reference_count: u32;
+}
+
+public data OriginPairEntry [copy] {
+    instance_handle: u32;
+    closed_instance_origin: u32;
+    nested_data_origin: u32;
+}
+
+public data FlatLookupResult [copy] {
+    found: bool;
+    slot_index: u64;
+    entry_index: u32;
+}
+
+public data OriginPairLookup [copy] {
+    found: bool;
+    closed_instance_origin: u32;
+    nested_data_origin: u32;
+}
+
+public machine empty_target_count_entry(
+) -> TargetCountEntry {
+    TargetCountEntry { target_handle: INVALID_HANDLE, reference_count: 0u32 }
+}
+
+public machine empty_origin_pair_entry(
+) -> OriginPairEntry {
+    OriginPairEntry {
+        instance_handle: INVALID_HANDLE,
+        closed_instance_origin: INVALID_HANDLE,
+        nested_data_origin: INVALID_HANDLE
+    }
+}
+
+machine clear_bucket_slots_loop(
+    buckets: @mutable [u32],
+    bucket_index: u64
+)
+    requires bucket_index <= buckets.length
+    terminates by buckets.length - bucket_index
+{
+    match bucket_index == buckets.length {
+        true -> {
+        },
+        false -> {
+            buckets[bucket_index] = EMPTY_BUCKET;
+            clear_bucket_slots_loop(buckets, bucket_index + 1u64)
+        }
+    }
+}
+
+public machine clear_index_buckets(
+    buckets: @mutable [u32]
+) {
+    clear_bucket_slots_loop(buckets, 0u64);
+}
+
+machine hash_type_handle(
+    handle_value: u32
+) -> u64 {
+    let mixed: u64 = (handle_value as u64) * 2654435761u64;
+    mixed ^ (mixed >> 16u64)
+}
+
+machine cyclic_distance(
+    ideal_slot: u64,
+    target_slot: u64,
+    bucket_capacity: u64
+) -> u64
+    requires ideal_slot < bucket_capacity
+    requires target_slot < bucket_capacity
+{
+    match target_slot >= ideal_slot {
+        true -> target_slot - ideal_slot,
+        false -> bucket_capacity - (ideal_slot - target_slot)
+    }
+}
+
+// =========================================================================
+// FlatHandleSet (`alias_header_references`)
+// =========================================================================
+
+machine find_set_slot_loop(
+    entries: @[u32],
+    buckets: @[u32],
+    entry_count: u64,
+    target_handle: u32,
+    slot_index: u64,
+    remaining_probes: u64
+) -> FlatLookupResult
+    requires entry_count <= entries.length
+    requires buckets.length > 0u64
+    requires slot_index < buckets.length
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> FlatLookupResult {
+                found: false,
+                slot_index: slot_index,
+                entry_index: EMPTY_BUCKET
+            },
+        false -> {
+            let entry_index: u32 = buckets[slot_index];
+            match entry_index == EMPTY_BUCKET {
+                true -> FlatLookupResult {
+                        found: false,
+                        slot_index: slot_index,
+                        entry_index: EMPTY_BUCKET
+                    },
+                false -> {
+                    let entry_position: u64 = entry_index as u64;
+                    match entry_position < entry_count && entry_position < entries.length && entries[entry_position] == target_handle {
+                        true -> FlatLookupResult {
+                                found: true,
+                                slot_index: slot_index,
+                                entry_index: entry_index
+                            },
+                        false -> {
+                            let next_slot: u64 = (slot_index + 1u64) & (buckets.length - 1u64);
+                            match next_slot < buckets.length {
+                                true -> find_set_slot_loop(entries, buckets, entry_count, target_handle, next_slot, remaining_probes - 1u64),
+                                false -> FlatLookupResult {
+                                        found: false,
+                                        slot_index: slot_index,
+                                        entry_index: EMPTY_BUCKET
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine flat_set_contains(
+    entries: @[u32],
+    buckets: @[u32],
+    entry_count: u64,
+    target_handle: u32
+) -> bool
+    requires entry_count <= entries.length
+{
+    match buckets.length == 0u64 || (buckets.length & (buckets.length - 1u64)) != 0u64 {
+        true -> false,
+        false -> {
+            let start_slot: u64 = hash_type_handle(target_handle) & (buckets.length - 1u64);
+            match start_slot < buckets.length {
+                true -> find_set_slot_loop(entries, buckets, entry_count, target_handle, start_slot, buckets.length).found,
+                false -> false
+            }
+        }
+    }
+}
+
+public machine flat_set_insert(
+    entries: @mutable [u32],
+    buckets: @mutable [u32],
+    entry_count: u64,
+    target_handle: u32
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entries.length
+{
+    match buckets.length == 0u64 || (buckets.length & (buckets.length - 1u64)) != 0u64 || target_handle == INVALID_HANDLE {
+        true -> entry_count,
+        false -> {
+            let bucket_capacity: u64 = buckets.length;
+            let start_slot: u64 = hash_type_handle(target_handle) & (bucket_capacity - 1u64);
+            match start_slot < bucket_capacity {
+                false -> entry_count,
+                true -> {
+                    let lookup: FlatLookupResult = find_set_slot_loop(entries, buckets, entry_count, target_handle, start_slot, bucket_capacity);
+                    match !lookup.found && entry_count < entries.length && entry_count < MAX_INDEX_CAPACITY && lookup.slot_index < buckets.length
+                            && buckets[lookup.slot_index] == EMPTY_BUCKET {
+                        false -> entry_count,
+                        true -> {
+                            entries[entry_count] = target_handle;
+                            buckets[lookup.slot_index] = entry_count as u32;
+                            entry_count + 1u64
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// FlatTargetCountMap (`generic_application_targets` & `type_alias_application_targets`)
+// =========================================================================
+
+machine find_target_slot_loop(
+    entries: @[TargetCountEntry],
+    buckets: @[u32],
+    entry_count: u64,
+    target_handle: u32,
+    slot_index: u64,
+    remaining_probes: u64
+) -> FlatLookupResult
+    requires entry_count <= entries.length
+    requires buckets.length > 0u64
+    requires slot_index < buckets.length
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> FlatLookupResult {
+                found: false,
+                slot_index: slot_index,
+                entry_index: EMPTY_BUCKET
+            },
+        false -> {
+            let entry_index: u32 = buckets[slot_index];
+            match entry_index == EMPTY_BUCKET {
+                true -> FlatLookupResult {
+                        found: false,
+                        slot_index: slot_index,
+                        entry_index: EMPTY_BUCKET
+                    },
+                false -> {
+                    let entry_position: u64 = entry_index as u64;
+                    match entry_position < entry_count && entry_position < entries.length && entries[entry_position].target_handle == target_handle {
+                        true -> FlatLookupResult {
+                                found: true,
+                                slot_index: slot_index,
+                                entry_index: entry_index
+                            },
+                        false -> {
+                            let next_slot: u64 = (slot_index + 1u64) & (buckets.length - 1u64);
+                            match next_slot < buckets.length {
+                                true -> find_target_slot_loop(entries, buckets, entry_count, target_handle, next_slot, remaining_probes - 1u64),
+                                false -> FlatLookupResult {
+                                        found: false,
+                                        slot_index: slot_index,
+                                        entry_index: EMPTY_BUCKET
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_bucket_entry_index_loop(
+    buckets: @[u32],
+    target_entry_index: u32,
+    slot_index: u64,
+    remaining_probes: u64
+) -> u64
+    requires buckets.length > 0u64
+    requires slot_index < buckets.length
+    ensures result <= buckets.length
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> buckets.length,
+        false ->
+            match buckets[slot_index] == target_entry_index {
+                true -> slot_index,
+                false ->
+                    match buckets[slot_index] == EMPTY_BUCKET {
+                        true -> buckets.length,
+                        false -> {
+                            let next_slot: u64 = (slot_index + 1u64) & (buckets.length - 1u64);
+                            match next_slot < buckets.length {
+                                true -> find_bucket_entry_index_loop(buckets, target_entry_index, next_slot, remaining_probes - 1u64),
+                                false -> buckets.length
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine backward_shift_target_loop(
+    entries: @[TargetCountEntry],
+    buckets: @mutable [u32],
+    entry_count: u64,
+    hole_slot: u64,
+    scan_slot: u64,
+    remaining_steps: u64
+)
+    requires entry_count <= entries.length
+    requires buckets.length > 0u64
+    requires hole_slot < buckets.length
+    requires scan_slot < buckets.length
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 {
+        true -> {
+            buckets[hole_slot] = EMPTY_BUCKET;
+        },
+        false -> {
+            let candidate_entry: u32 = buckets[scan_slot];
+            match candidate_entry == EMPTY_BUCKET {
+                true -> {
+                    buckets[hole_slot] = EMPTY_BUCKET;
+                },
+                false -> {
+                    let candidate_position: u64 = candidate_entry as u64;
+                    match candidate_position < entry_count {
+                        false -> {
+                            buckets[hole_slot] = EMPTY_BUCKET;
+                        },
+                        true -> {
+                            let ideal_slot: u64 = hash_type_handle(entries[candidate_position].target_handle) & (buckets.length - 1u64);
+                            match ideal_slot < buckets.length {
+                                false -> {
+                                    buckets[hole_slot] = EMPTY_BUCKET;
+                                },
+                                true -> {
+                                    let distance_to_hole: u64 = cyclic_distance(ideal_slot, hole_slot, buckets.length);
+                                    let distance_to_scan: u64 = cyclic_distance(ideal_slot, scan_slot, buckets.length);
+                                    let next_hole: u64 = match distance_to_hole < distance_to_scan {
+                                        true -> {
+                                            buckets[hole_slot] = candidate_entry;
+                                            scan_slot
+                                        },
+                                        false -> hole_slot
+                                    };
+                                    let next_scan: u64 = (scan_slot + 1u64) & (buckets.length - 1u64);
+                                    match next_scan < buckets.length {
+                                        true -> backward_shift_target_loop(entries, buckets, entry_count, next_hole, next_scan, remaining_steps - 1u64),
+                                        false -> {
+                                            buckets[next_hole] = EMPTY_BUCKET;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine target_reference_count(
+    entries: @[TargetCountEntry],
+    buckets: @[u32],
+    entry_count: u64,
+    target_handle: u32
+) -> u32
+    requires entry_count <= entries.length
+{
+    match buckets.length == 0u64 || (buckets.length & (buckets.length - 1u64)) != 0u64 {
+        true -> 0u32,
+        false -> {
+            let start_slot: u64 = hash_type_handle(target_handle) & (buckets.length - 1u64);
+            match start_slot < buckets.length {
+                false -> 0u32,
+                true -> {
+                    let lookup: FlatLookupResult = find_target_slot_loop(entries, buckets, entry_count, target_handle, start_slot, buckets.length);
+                    let entry_position: u64 = lookup.entry_index as u64;
+                    match lookup.found && entry_position < entry_count && entry_position < entries.length {
+                        true -> entries[entry_position].reference_count,
+                        false -> 0u32
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine increment_target_count(
+    entries: @mutable [TargetCountEntry],
+    buckets: @mutable [u32],
+    entry_count: u64,
+    target_handle: u32,
+    delta: u32
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entries.length
+{
+    match buckets.length == 0u64 || (buckets.length & (buckets.length - 1u64)) != 0u64 || delta == 0u32 {
+        true -> entry_count,
+        false -> {
+            let bucket_capacity: u64 = buckets.length;
+            let start_slot: u64 = hash_type_handle(target_handle) & (bucket_capacity - 1u64);
+            match start_slot < bucket_capacity {
+                false -> entry_count,
+                true -> {
+                    let lookup: FlatLookupResult = find_target_slot_loop(entries, buckets, entry_count, target_handle, start_slot, bucket_capacity);
+                    match lookup.found {
+                        true -> {
+                            let entry_position: u64 = lookup.entry_index as u64;
+                            match entry_position < entry_count && entry_position < entries.length {
+                                true -> {
+                                    let current: u32 = entries[entry_position].reference_count;
+                                    let updated: u32 = match delta <= 4294967295u32 - current {
+                                        true -> current + delta,
+                                        false -> 4294967295u32
+                                    };
+                                    entries[entry_position] = TargetCountEntry { target_handle: target_handle, reference_count: updated };
+                                },
+                                false -> {
+                                }
+                            };
+                            entry_count
+                        },
+                        false ->
+                            match entry_count < entries.length && entry_count < MAX_INDEX_CAPACITY && lookup.slot_index < buckets.length && buckets[lookup.slot_index] == EMPTY_BUCKET {
+                                false -> entry_count,
+                                true -> {
+                                    entries[entry_count] = TargetCountEntry { target_handle: target_handle, reference_count: delta };
+                                    buckets[lookup.slot_index] = entry_count as u32;
+                                    entry_count + 1u64
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine decrement_target_count(
+    entries: @mutable [TargetCountEntry],
+    buckets: @mutable [u32],
+    entry_count: u64,
+    target_handle: u32
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entries.length
+{
+    match buckets.length == 0u64 || (buckets.length & (buckets.length - 1u64)) != 0u64 {
+        true -> entry_count,
+        false -> {
+            let bucket_capacity: u64 = buckets.length;
+            let start_slot: u64 = hash_type_handle(target_handle) & (bucket_capacity - 1u64);
+            match start_slot < bucket_capacity {
+                false -> entry_count,
+                true -> {
+                    let lookup: FlatLookupResult = find_target_slot_loop(entries, buckets, entry_count, target_handle, start_slot, bucket_capacity);
+                    let entry_position: u64 = lookup.entry_index as u64;
+                    match !lookup.found || entry_position >= entry_count || entry_position >= entries.length {
+                        true -> entry_count,
+                        false -> {
+                            let current: u32 = entries[entry_position].reference_count;
+                            match current > 1u32 {
+                                true -> {
+                                    entries[entry_position] = TargetCountEntry {
+                                        target_handle: target_handle,
+                                        reference_count: current - 1u32
+                                    };
+                                    entry_count
+                                },
+                                false ->
+                                    match lookup.slot_index < bucket_capacity {
+                                        false -> entry_count,
+                                        true -> {
+                                            let next_scan: u64 = (lookup.slot_index + 1u64) & (bucket_capacity - 1u64);
+                                            match next_scan < bucket_capacity {
+                                                true -> {
+                                                    backward_shift_target_loop(entries, buckets, entry_count, lookup.slot_index, next_scan, bucket_capacity);
+                                                },
+                                                false -> {
+                                                    buckets[lookup.slot_index] = EMPTY_BUCKET;
+                                                }
+                                            };
+                                            let last_entry_position: u64 = entry_count - 1u64;
+                                            match entry_position < last_entry_position && last_entry_position <= MAX_INDEX_CAPACITY {
+                                                true -> {
+                                                    let moved_entry: TargetCountEntry = entries[last_entry_position];
+                                                    entries[entry_position] = moved_entry;
+                                                    let moved_start: u64 = hash_type_handle(moved_entry.target_handle) & (bucket_capacity - 1u64);
+                                                    match moved_start < bucket_capacity {
+                                                        true -> {
+                                                            let moved_slot: u64 = find_bucket_entry_index_loop(
+                                                                buckets,
+                                                                last_entry_position as u32,
+                                                                moved_start,
+                                                                bucket_capacity
+                                                            );
+                                                            match moved_slot < bucket_capacity && entry_position <= MAX_INDEX_CAPACITY {
+                                                                true -> {
+                                                                    buckets[moved_slot] = entry_position as u32;
+                                                                },
+                                                                false -> {
+                                                                }
+                                                            };
+                                                        },
+                                                        false -> {
+                                                        }
+                                                    };
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            last_entry_position
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// FlatOriginPairMap (`generic_application_origins`)
+// =========================================================================
+
+machine find_origin_slot_loop(
+    entries: @[OriginPairEntry],
+    buckets: @[u32],
+    entry_count: u64,
+    instance_handle: u32,
+    slot_index: u64,
+    remaining_probes: u64
+) -> FlatLookupResult
+    requires entry_count <= entries.length
+    requires buckets.length > 0u64
+    requires slot_index < buckets.length
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
+        true -> FlatLookupResult {
+                found: false,
+                slot_index: slot_index,
+                entry_index: EMPTY_BUCKET
+            },
+        false -> {
+            let entry_index: u32 = buckets[slot_index];
+            match entry_index == EMPTY_BUCKET {
+                true -> FlatLookupResult {
+                        found: false,
+                        slot_index: slot_index,
+                        entry_index: EMPTY_BUCKET
+                    },
+                false -> {
+                    let entry_position: u64 = entry_index as u64;
+                    match entry_position < entry_count && entry_position < entries.length && entries[entry_position].instance_handle == instance_handle {
+                        true -> FlatLookupResult {
+                                found: true,
+                                slot_index: slot_index,
+                                entry_index: entry_index
+                            },
+                        false -> {
+                            let next_slot: u64 = (slot_index + 1u64) & (buckets.length - 1u64);
+                            match next_slot < buckets.length {
+                                true -> find_origin_slot_loop(entries, buckets, entry_count, instance_handle, next_slot, remaining_probes - 1u64),
+                                false -> FlatLookupResult {
+                                        found: false,
+                                        slot_index: slot_index,
+                                        entry_index: EMPTY_BUCKET
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_origin_pair(
+    entries: @[OriginPairEntry],
+    buckets: @[u32],
+    entry_count: u64,
+    instance_handle: u32
+) -> OriginPairLookup
+    requires entry_count <= entries.length
+{
+    match buckets.length == 0u64 || (buckets.length & (buckets.length - 1u64)) != 0u64 {
+        true -> OriginPairLookup {
+                found: false,
+                closed_instance_origin: INVALID_HANDLE,
+                nested_data_origin: INVALID_HANDLE
+            },
+        false -> {
+            let start_slot: u64 = hash_type_handle(instance_handle) & (buckets.length - 1u64);
+            match start_slot < buckets.length {
+                false -> OriginPairLookup {
+                        found: false,
+                        closed_instance_origin: INVALID_HANDLE,
+                        nested_data_origin: INVALID_HANDLE
+                    },
+                true -> {
+                    let lookup: FlatLookupResult = find_origin_slot_loop(entries, buckets, entry_count, instance_handle, start_slot, buckets.length);
+                    let entry_position: u64 = lookup.entry_index as u64;
+                    match lookup.found && entry_position < entry_count && entry_position < entries.length {
+                        false -> OriginPairLookup {
+                                found: false,
+                                closed_instance_origin: INVALID_HANDLE,
+                                nested_data_origin: INVALID_HANDLE
+                            },
+                        true ->
+                            OriginPairLookup {
+                                found: true,
+                                closed_instance_origin: entries[entry_position].closed_instance_origin,
+                                nested_data_origin: entries[entry_position].nested_data_origin
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine record_origin_slot(
+    entries: @mutable [OriginPairEntry],
+    buckets: @mutable [u32],
+    entry_count: u64,
+    instance_handle: u32,
+    origin_slot_kind: u32,
+    origin_handle: u32
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entries.length
+{
+    match buckets.length == 0u64 || (buckets.length & (buckets.length - 1u64)) != 0u64 || instance_handle == INVALID_HANDLE {
+        true -> entry_count,
+        false -> {
+            let bucket_capacity: u64 = buckets.length;
+            let start_slot: u64 = hash_type_handle(instance_handle) & (bucket_capacity - 1u64);
+            match start_slot < bucket_capacity {
+                false -> entry_count,
+                true -> {
+                    let lookup: FlatLookupResult = find_origin_slot_loop(entries, buckets, entry_count, instance_handle, start_slot, bucket_capacity);
+                    match lookup.found {
+                        true -> {
+                            let entry_position: u64 = lookup.entry_index as u64;
+                            match entry_position < entry_count && entry_position < entries.length {
+                                true -> {
+                                    let existing: OriginPairEntry = entries[entry_position];
+                                    entries[entry_position] = match origin_slot_kind == ORIGIN_SLOT_CLOSED_INSTANCE {
+                                        true ->
+                                            OriginPairEntry {
+                                                instance_handle: existing.instance_handle,
+                                                closed_instance_origin: origin_handle,
+                                                nested_data_origin: existing.nested_data_origin
+                                            },
+                                        false ->
+                                            OriginPairEntry {
+                                                instance_handle: existing.instance_handle,
+                                                closed_instance_origin: existing.closed_instance_origin,
+                                                nested_data_origin: origin_handle
+                                            }
+                                    };
+                                },
+                                false -> {
+                                }
+                            };
+                            entry_count
+                        },
+                        false ->
+                            match entry_count < entries.length && entry_count < MAX_INDEX_CAPACITY && lookup.slot_index < buckets.length && buckets[lookup.slot_index] == EMPTY_BUCKET {
+                                false -> entry_count,
+                                true -> {
+                                    entries[entry_count] = match origin_slot_kind == ORIGIN_SLOT_CLOSED_INSTANCE {
+                                        true ->
+                                            OriginPairEntry {
+                                                instance_handle: instance_handle,
+                                                closed_instance_origin: origin_handle,
+                                                nested_data_origin: INVALID_HANDLE
+                                            },
+                                        false ->
+                                            OriginPairEntry {
+                                                instance_handle: instance_handle,
+                                                closed_instance_origin: INVALID_HANDLE,
+                                                nested_data_origin: origin_handle
+                                            }
+                                    };
+                                    buckets[lookup.slot_index] = entry_count as u32;
+                                    entry_count + 1u64
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// Unexpanded generic visibility predicate (`generic_nodes` in preparation.rs)
+// =========================================================================
+
+public machine is_unexpanded_generic_node(
+    alias_header_entries: @[u32],
+    alias_header_buckets: @[u32],
+    alias_header_count: u64,
+    generic_target_entries: @[TargetCountEntry],
+    generic_target_buckets: @[u32],
+    generic_target_count: u64,
+    alias_target_entries: @[TargetCountEntry],
+    alias_target_buckets: @[u32],
+    alias_target_count: u64,
+    candidate_handle: u32
+) -> bool
+    requires alias_header_count <= alias_header_entries.length
+    requires generic_target_count <= generic_target_entries.length
+    requires alias_target_count <= alias_target_entries.length
+{
+    !flat_set_contains(alias_header_entries, alias_header_buckets, alias_header_count, candidate_handle) && target_reference_count(
+        generic_target_entries,
+        generic_target_buckets,
+        generic_target_count,
+        candidate_handle
+    ) == 0u32 && target_reference_count(alias_target_entries, alias_target_buckets, alias_target_count, candidate_handle) == 0u32
+}
