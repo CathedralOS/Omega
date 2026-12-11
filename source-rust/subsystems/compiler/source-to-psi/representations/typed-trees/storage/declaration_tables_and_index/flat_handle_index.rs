@@ -173,6 +173,39 @@ impl<K: Eq + Hash, T> FlatHandleIndex<K, T> {
         }
     }
 
+    pub(crate) fn insert_ordered_borrowed<Q>(
+        &mut self,
+        key: &Q,
+        to_owned: impl FnOnce(&Q) -> K,
+        handle: Handle<T>,
+    ) where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        if self.buckets.is_empty() || (self.entries.len() + 1) * 10 >= self.buckets.len() * 7 {
+            let next_capacity = (self.buckets.len() * 2).max(INITIAL_BUCKET_CAPACITY);
+            self.rehash(next_capacity);
+        }
+        let bucket_mask = self.buckets.len() - 1;
+        let mut slot_index = Self::hash_key(key) & bucket_mask;
+        loop {
+            let entry_index = self.buckets[slot_index];
+            if entry_index == EMPTY_BUCKET {
+                let next_entry_index =
+                    u32::try_from(self.entries.len()).expect("flat handle index overflow");
+                self.entries
+                    .push((to_owned(key), HandleBucket::Single(handle)));
+                self.buckets[slot_index] = next_entry_index;
+                return;
+            }
+            if self.entries[entry_index as usize].0.borrow() == key {
+                self.entries[entry_index as usize].1.insert_ordered(handle);
+                return;
+            }
+            slot_index = (slot_index + 1) & bucket_mask;
+        }
+    }
+
     pub(crate) fn remove(&mut self, key: &K, handle: Handle<T>) {
         self.remove_by_borrowed(key, handle);
     }
@@ -302,6 +335,21 @@ pub(crate) fn shared_index_get<'a, K: Eq + Hash, T>(
 }
 
 #[inline]
+pub(crate) fn shared_index_get_by_borrowed<'a, K, Q, T>(
+    index: &'a Option<Arc<FlatHandleIndex<K, T>>>,
+    key: &Q,
+) -> &'a [Handle<T>]
+where
+    K: Eq + Hash + Borrow<Q>,
+    Q: Hash + Eq + ?Sized,
+{
+    match index {
+        Some(inner) => inner.get_by_borrowed(key),
+        None => &[],
+    }
+}
+
+#[inline]
 pub(crate) fn shared_index_mut<K: Clone + Eq + Hash, T>(
     index: &mut Option<Arc<FlatHandleIndex<K, T>>>,
 ) -> &mut FlatHandleIndex<K, T> {
@@ -320,6 +368,25 @@ pub(crate) fn shared_index_remove<K: Clone + Eq + Hash, T>(
     };
     let inner = Arc::make_mut(arc);
     inner.remove(key, handle);
+    if inner.is_empty() {
+        *index = None;
+    }
+}
+
+#[inline]
+pub(crate) fn shared_index_remove_by_borrowed<K, Q, T>(
+    index: &mut Option<Arc<FlatHandleIndex<K, T>>>,
+    key: &Q,
+    handle: Handle<T>,
+) where
+    K: Clone + Eq + Hash + Borrow<Q>,
+    Q: Hash + Eq + ?Sized,
+{
+    let Some(arc) = index.as_mut() else {
+        return;
+    };
+    let inner = Arc::make_mut(arc);
+    inner.remove_by_borrowed(key, handle);
     if inner.is_empty() {
         *index = None;
     }

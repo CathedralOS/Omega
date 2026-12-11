@@ -1,5 +1,6 @@
 use flat_handle_index.omg as handle_index;
 use symbol_and_const_declarations.omg as declarations;
+use trait_domain_and_operator_tables.omg as spelled_tables;
 use type_parameters_and_signature_queries.omg as type_parameters;
 
 public trait DeclarationTablesAndIndexTests {
@@ -779,4 +780,285 @@ public machine test_lifetime_template_candidates_and_flat_symbol_value_map()
         second_instance
     );
     require_true(lookup_second.found && lookup_second.value_tag == |type_parameters|::TEMPLATE_CANDIDATE_ONE && lookup_second.value_first == 200u32);
+}
+
+public machine test_trait_domain_operator_tables_and_span_envelope()
+    satisfies DeclarationTablesAndIndexTests::run
+    crashes? Trap
+{
+    let empty_entry: |handle_index|::HandleIndexEntry = |handle_index|::empty_index_entry();
+    let empty_handle: |handle_index|::ArenaHandle = |handle_index|::invalid_handle();
+
+    // 1. TraitDeclarationTable: index symbol and owned machine signature span, then reindex.
+    mutable symbol_entries: [|handle_index|::HandleIndexEntry; 8] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    mutable symbol_buckets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable symbol_overflow: [|handle_index|::ArenaHandle; 8] = [
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle
+    ];
+    mutable signature_entries: [|handle_index|::HandleIndexEntry; 8] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    mutable signature_buckets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable signature_overflow: [|handle_index|::ArenaHandle; 8] = [
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle
+    ];
+    |handle_index|::clear_buckets(@mutable symbol_buckets[..]);
+    |handle_index|::clear_buckets(@mutable signature_buckets[..]);
+
+    let trait_symbol: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 40u32, generation: 1u32 };
+    let trait_handle: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 5u32, generation: 1u32 };
+    let initial_signatures: |handle_index|::HandleSpanWindow = |handle_index|::HandleSpanWindow {
+        start_arena_index: 10u32,
+        generation: 1u32,
+        live_length: 2u32
+    };
+    let updated_signatures: |handle_index|::HandleSpanWindow = |handle_index|::HandleSpanWindow {
+        start_arena_index: 11u32,
+        generation: 1u32,
+        live_length: 2u32
+    };
+    let recorded_trait: |spelled_tables|::TraitIndexCounts = |spelled_tables|::record_trait_declaration(
+        @mutable symbol_entries[..],
+        @mutable symbol_buckets[..],
+        @mutable symbol_overflow[..],
+        0u64,
+        0u64,
+        @mutable signature_entries[..],
+        @mutable signature_buckets[..],
+        @mutable signature_overflow[..],
+        0u64,
+        0u64,
+        trait_symbol,
+        initial_signatures,
+        trait_handle
+    );
+    require_true(recorded_trait.inserted && recorded_trait.symbol_entry_count == 1u64 && recorded_trait.signature_entry_count == 2u64);
+    require_true(|handle_index|::count_handles_for_key(@signature_entries[..], @signature_buckets[..], recorded_trait.signature_entry_count, 10u32, 1u32) == 1u64);
+    require_true(|handle_index|::count_handles_for_key(@signature_entries[..], @signature_buckets[..], recorded_trait.signature_entry_count, 11u32, 1u32) == 1u64);
+
+    let reindexed_trait: |handle_index|::IndexInsertOutcome = |spelled_tables|::reindex_trait_signatures(
+        @mutable signature_entries[..],
+        @mutable signature_buckets[..],
+        @mutable signature_overflow[..],
+        recorded_trait.signature_entry_count,
+        recorded_trait.signature_overflow_used,
+        trait_handle,
+        initial_signatures,
+        updated_signatures
+    );
+    require_true(reindexed_trait.inserted && reindexed_trait.entry_count == 2u64);
+    require_true(|handle_index|::count_handles_for_key(@signature_entries[..], @signature_buckets[..], reindexed_trait.entry_count, 10u32, 1u32) == 0u64);
+    require_true(|handle_index|::count_handles_for_key(@signature_entries[..], @signature_buckets[..], reindexed_trait.entry_count, 12u32, 1u32) == 1u64);
+
+    // 2. DomainDeclarationTable relative spellings: `a::b::c` -> 3 suffixes.
+    mutable domain_entries: [|handle_index|::HandleIndexEntry; 8] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    mutable domain_buckets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable domain_overflow: [|handle_index|::ArenaHandle; 8] = [
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle
+    ];
+    |handle_index|::clear_buckets(@mutable domain_buckets[..]);
+
+    let qualified_name: [u8; 7] = [97u8, 58u8, 58u8, 98u8, 58u8, 58u8, 99u8];
+    let members_query: [u8; 4] = [98u8, 58u8, 58u8, 99u8];
+    let leaf_query: [u8; 1] = [99u8];
+    let renamed_leaf: [u8; 1] = [100u8];
+    let domain_handle: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 1u32, generation: 1u32 };
+    let domain_roster: |handle_index|::HandleSpanWindow = |handle_index|::HandleSpanWindow { start_arena_index: 1u32, generation: 1u32, live_length: 1u32 };
+
+    let after_domain: |handle_index|::IndexInsertOutcome = |spelled_tables|::record_domain_relative_spellings(
+        @mutable domain_entries[..],
+        @mutable domain_buckets[..],
+        @mutable domain_overflow[..],
+        0u64,
+        0u64,
+        @qualified_name[..],
+        domain_handle
+    );
+    require_true(after_domain.inserted && after_domain.entry_count == 3u64);
+    let members_hash: u32 = |spelled_tables|::hash_spelling_suffix(@members_query[..], 0u64);
+    let leaf_hash: u32 = |spelled_tables|::hash_spelling_suffix(@leaf_query[..], 0u64);
+    let renamed_hash: u32 = |spelled_tables|::hash_spelling_suffix(@renamed_leaf[..], 0u64);
+    require_true(|handle_index|::first_roster_position_for_key(
+        @domain_entries[..],
+        @domain_buckets[..],
+        @domain_overflow[..],
+        after_domain.entry_count,
+        members_hash,
+        1u32,
+        domain_roster
+    ).found);
+    require_true(|handle_index|::first_roster_position_for_key(
+        @domain_entries[..],
+        @domain_buckets[..],
+        @domain_overflow[..],
+        after_domain.entry_count,
+        leaf_hash,
+        1u32,
+        domain_roster
+    ).found);
+
+    let after_domain_remove: u64 = |spelled_tables|::remove_domain_relative_spellings(
+        @mutable domain_entries[..],
+        @mutable domain_buckets[..],
+        @mutable domain_overflow[..],
+        after_domain.entry_count,
+        @qualified_name[..],
+        domain_handle
+    );
+    require_true(after_domain_remove == 0u64);
+    let after_domain_rename: |handle_index|::IndexInsertOutcome = |spelled_tables|::record_domain_relative_spellings(
+        @mutable domain_entries[..],
+        @mutable domain_buckets[..],
+        @mutable domain_overflow[..],
+        after_domain_remove,
+        after_domain.overflow_used,
+        @renamed_leaf[..],
+        domain_handle
+    );
+    require_true(after_domain_rename.inserted && after_domain_rename.entry_count == 1u64);
+    require_true(!|handle_index|::first_roster_position_for_key(
+        @domain_entries[..],
+        @domain_buckets[..],
+        @domain_overflow[..],
+        after_domain_rename.entry_count,
+        leaf_hash,
+        1u32,
+        domain_roster
+    ).found);
+    require_true(|handle_index|::first_roster_position_for_key(
+        @domain_entries[..],
+        @domain_buckets[..],
+        @domain_overflow[..],
+        after_domain_rename.entry_count,
+        renamed_hash,
+        1u32,
+        domain_roster
+    ).found);
+
+    // 3. OperatorDeclarationTable spelling & reindex.
+    let operator_handle: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 9u32, generation: 1u32 };
+    let operator_symbol: |handle_index|::ArenaHandle = |handle_index|::ArenaHandle { arena_index: 77u32, generation: 1u32 };
+    let operator_recorded: |spelled_tables|::OperatorIndexCounts = |spelled_tables|::record_operator_declaration(
+        @mutable domain_entries[..],
+        @mutable domain_buckets[..],
+        @mutable domain_overflow[..],
+        0u64,
+        0u64,
+        @mutable symbol_entries[..],
+        @mutable symbol_buckets[..],
+        @mutable symbol_overflow[..],
+        recorded_trait.symbol_entry_count,
+        recorded_trait.symbol_overflow_used,
+        true,
+        3u32,
+        operator_symbol,
+        operator_handle
+    );
+    require_true(operator_recorded.inserted && operator_recorded.spelling_entry_count == 1u64);
+    let operator_reindexed: |handle_index|::IndexInsertOutcome = |spelled_tables|::reindex_operator_spelling(
+        @mutable domain_entries[..],
+        @mutable domain_buckets[..],
+        @mutable domain_overflow[..],
+        operator_recorded.spelling_entry_count,
+        operator_recorded.spelling_overflow_used,
+        operator_handle,
+        true,
+        3u32,
+        true,
+        4u32
+    );
+    require_true(operator_reindexed.inserted && operator_reindexed.entry_count == 1u64);
+    require_true(|handle_index|::count_handles_for_key(@domain_entries[..], @domain_buckets[..], operator_reindexed.entry_count, 3u32, 1u32) == 0u64);
+    require_true(|handle_index|::count_handles_for_key(@domain_entries[..], @domain_buckets[..], operator_reindexed.entry_count, 4u32, 1u32) == 1u64);
+
+    // 4. SpanEnvelope: single-generation prefix, multi-generation invalidation, and promotion on unrecord.
+    let empty_generation_row: |spelled_tables|::GenerationCountRow = |spelled_tables|::empty_generation_count_row();
+    mutable extra_generations: [|spelled_tables|::GenerationCountRow; 4] = [
+        empty_generation_row,
+        empty_generation_row,
+        empty_generation_row,
+        empty_generation_row
+    ];
+    let envelope_zero: |spelled_tables|::SpanEnvelopeState = |spelled_tables|::empty_span_envelope();
+    let prefix_zero: |spelled_tables|::SingleGenerationPrefix = |spelled_tables|::single_generation_prefix_from_envelope(envelope_zero);
+    require_true(prefix_zero.valid && prefix_zero.generation == 0u32 && prefix_zero.max_end == 0u32);
+
+    let span_generation_one: |handle_index|::HandleSpanWindow = |handle_index|::HandleSpanWindow {
+        start_arena_index: 1u32,
+        generation: 1u32,
+        live_length: 4u32
+    };
+    let span_generation_two: |handle_index|::HandleSpanWindow = |handle_index|::HandleSpanWindow {
+        start_arena_index: 3u32,
+        generation: 2u32,
+        live_length: 5u32
+    };
+    let envelope_one: |spelled_tables|::SpanEnvelopeState = |spelled_tables|::record_span_into_envelope(
+        envelope_zero,
+        @mutable extra_generations[..],
+        span_generation_one
+    );
+    let prefix_one: |spelled_tables|::SingleGenerationPrefix = |spelled_tables|::single_generation_prefix_from_envelope(envelope_one);
+    require_true(prefix_one.valid && prefix_one.generation == 1u32 && prefix_one.max_end == 4u32);
+
+    let envelope_mixed: |spelled_tables|::SpanEnvelopeState = |spelled_tables|::record_span_into_envelope(
+        envelope_one,
+        @mutable extra_generations[..],
+        span_generation_two
+    );
+    require_true(!|spelled_tables|::single_generation_prefix_from_envelope(envelope_mixed).valid);
+
+    let envelope_promoted: |spelled_tables|::SpanEnvelopeState = |spelled_tables|::unrecord_span_from_envelope(
+        envelope_mixed,
+        @mutable extra_generations[..],
+        span_generation_one
+    );
+    let prefix_promoted: |spelled_tables|::SingleGenerationPrefix = |spelled_tables|::single_generation_prefix_from_envelope(envelope_promoted);
+    require_true(prefix_promoted.valid && prefix_promoted.generation == 2u32 && prefix_promoted.max_end == 7u32);
 }

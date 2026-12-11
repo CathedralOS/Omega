@@ -1,7 +1,11 @@
+use super::flat_handle_index::{
+    FlatHandleIndex, shared_index_get, shared_index_get_by_borrowed, shared_index_mut,
+    shared_index_remove, shared_index_remove_by_borrowed,
+};
 use crate::source_state::domain::DomainDefinition;
 use crate::source_state::name::Identifier;
 use crate::source_state::operator::OperatorDefinition;
-use arena::{Arena, Handle, HandleKeyMap, HandleSpan, RootedArena};
+use arena::{Arena, Handle, HandleSpan, RootedArena};
 use language_core::OperatorSpelling;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
@@ -10,9 +14,9 @@ use symbols::SymbolHandle;
 #[derive(Clone)]
 pub struct DomainDeclarationTable {
     arena: RootedArena<DomainDefinition>,
-    by_symbol: Arc<HandleKeyMap<SymbolHandle, Vec<Handle<DomainDefinition>>>>,
-    by_relative_spelling: Arc<HandleKeyMap<Box<str>, Vec<Handle<DomainDefinition>>>>,
-    by_operator: Arc<HandleKeyMap<Handle<OperatorDefinition>, Vec<Handle<DomainDefinition>>>>,
+    by_symbol: Option<Arc<FlatHandleIndex<SymbolHandle, DomainDefinition>>>,
+    by_relative_spelling: Option<Arc<FlatHandleIndex<Box<str>, DomainDefinition>>>,
+    by_operator: Option<Arc<FlatHandleIndex<Handle<OperatorDefinition>, DomainDefinition>>>,
 }
 
 impl Default for DomainDeclarationTable {
@@ -143,41 +147,43 @@ impl DomainDeclarationTable {
             return;
         }
         self.arena.reserve(additional);
-        Arc::make_mut(&mut self.by_symbol).reserve(additional);
+        shared_index_mut(&mut self.by_symbol).reserve(additional);
     }
 
     pub fn from_rooted_arena(arena: RootedArena<DomainDefinition>) -> Self {
-        let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<DomainDefinition>>> =
-            HandleKeyMap::default();
-        if !arena.is_empty() {
-            by_symbol.reserve(arena.len());
+        if arena.is_empty() {
+            return Self {
+                arena,
+                by_symbol: None,
+                by_relative_spelling: None,
+                by_operator: None,
+            };
         }
-        let mut by_relative_spelling: HandleKeyMap<Box<str>, Vec<Handle<DomainDefinition>>> =
-            HandleKeyMap::default();
-        let mut by_operator: HandleKeyMap<
-            Handle<OperatorDefinition>,
-            Vec<Handle<DomainDefinition>>,
-        > = HandleKeyMap::default();
+        let mut by_symbol = FlatHandleIndex::new();
+        by_symbol.reserve(arena.len());
+        let mut by_relative_spelling = FlatHandleIndex::<Box<str>, DomainDefinition>::new();
+        let mut by_operator = FlatHandleIndex::new();
         for (handle, domain) in arena.iter() {
             if domain.symbol.is_valid() {
-                by_symbol.entry(domain.symbol).or_default().push(handle);
+                by_symbol.insert_ordered(domain.symbol, handle);
             }
             for_each_relative_spelling(domain.name.as_str(), |spelling| {
-                if let Some(rows) = by_relative_spelling.get_mut(spelling) {
-                    rows.push(handle);
-                } else {
-                    by_relative_spelling.insert(spelling.into(), vec![handle]);
-                }
+                by_relative_spelling.insert_ordered_borrowed(
+                    spelling,
+                    |text| Box::<str>::from(text),
+                    handle,
+                );
             });
             for operator in domain.operators.handles() {
-                by_operator.entry(operator).or_default().push(handle);
+                by_operator.insert_ordered(operator, handle);
             }
         }
         Self {
             arena,
-            by_symbol: Arc::new(by_symbol),
-            by_relative_spelling: Arc::new(by_relative_spelling),
-            by_operator: Arc::new(by_operator),
+            by_symbol: (!by_symbol.is_empty()).then(|| Arc::new(by_symbol)),
+            by_relative_spelling: (!by_relative_spelling.is_empty())
+                .then(|| Arc::new(by_relative_spelling)),
+            by_operator: (!by_operator.is_empty()).then(|| Arc::new(by_operator)),
         }
     }
 
@@ -195,23 +201,20 @@ impl DomainDeclarationTable {
                 (row.symbol, row.name.clone(), row.operators)
             };
             if symbol.is_valid() {
-                let rows = Arc::make_mut(&mut self.by_symbol)
-                    .entry(symbol)
-                    .or_default();
-                insert_handle_ordered(rows, handle);
+                shared_index_mut(&mut self.by_symbol).insert_ordered(symbol, handle);
             }
-            let by_relative = Arc::make_mut(&mut self.by_relative_spelling);
+            let by_relative = shared_index_mut(&mut self.by_relative_spelling);
             for_each_relative_spelling(name.as_str(), |spelling| {
-                if let Some(rows) = by_relative.get_mut(spelling) {
-                    insert_handle_ordered(rows, handle);
-                } else {
-                    by_relative.insert(spelling.into(), vec![handle]);
-                }
+                by_relative.insert_ordered_borrowed(
+                    spelling,
+                    |text| Box::<str>::from(text),
+                    handle,
+                );
             });
             if !operators.is_empty() {
-                let by_operator = Arc::make_mut(&mut self.by_operator);
+                let by_operator = shared_index_mut(&mut self.by_operator);
                 for operator in operators.handles() {
-                    insert_handle_ordered(by_operator.entry(operator).or_default(), handle);
+                    by_operator.insert_ordered(operator, handle);
                 }
             }
         } else if added > 1 {
@@ -259,8 +262,7 @@ impl DomainDeclarationTable {
         if live_len == 0 {
             return None;
         }
-        self.by_symbol
-            .get(&symbol)?
+        shared_index_get(&self.by_symbol, &symbol)
             .iter()
             .find_map(|&handle| roster_offset(roster, live_len, handle))
             .map(|position| position as usize)
@@ -278,16 +280,12 @@ impl DomainDeclarationTable {
         if live_len == 0 {
             return Vec::new();
         }
-        self.by_symbol
-            .get(&symbol)
-            .map(|rows| {
-                rows.iter()
-                    .filter_map(|&handle| {
-                        roster_offset(roster, live_len, handle).map(|position| position as usize)
-                    })
-                    .collect()
+        shared_index_get(&self.by_symbol, &symbol)
+            .iter()
+            .filter_map(|&handle| {
+                roster_offset(roster, live_len, handle).map(|position| position as usize)
             })
-            .unwrap_or_default()
+            .collect()
     }
 
     pub(crate) fn positions_for_relative_spelling(
@@ -299,26 +297,19 @@ impl DomainDeclarationTable {
         if live_len == 0 {
             return Vec::new();
         }
-        self.by_relative_spelling
-            .get(spelling)
-            .map(|rows| {
-                rows.iter()
-                    .filter_map(|&handle| {
-                        roster_offset(roster, live_len, handle).map(|position| position as usize)
-                    })
-                    .collect()
+        shared_index_get_by_borrowed(&self.by_relative_spelling, spelling)
+            .iter()
+            .filter_map(|&handle| {
+                roster_offset(roster, live_len, handle).map(|position| position as usize)
             })
-            .unwrap_or_default()
+            .collect()
     }
 
     pub(crate) fn domains_owning_operator(
         &self,
         operator: Handle<OperatorDefinition>,
     ) -> &[Handle<DomainDefinition>] {
-        self.by_operator
-            .get(&operator)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        shared_index_get(&self.by_operator, &operator)
     }
 
     fn reindex_symbol_change(
@@ -327,17 +318,11 @@ impl DomainDeclarationTable {
         old_symbol: SymbolHandle,
         new_symbol: SymbolHandle,
     ) {
-        let map = Arc::make_mut(&mut self.by_symbol);
-        if old_symbol.is_valid()
-            && let Some(rows) = map.get_mut(&old_symbol)
-        {
-            rows.retain(|&existing| existing != handle);
-            if rows.is_empty() {
-                map.remove(&old_symbol);
-            }
+        if old_symbol.is_valid() {
+            shared_index_remove(&mut self.by_symbol, &old_symbol, handle);
         }
         if new_symbol.is_valid() {
-            insert_handle_ordered(map.entry(new_symbol).or_default(), handle);
+            shared_index_mut(&mut self.by_symbol).insert_ordered(new_symbol, handle);
         }
     }
 
@@ -347,24 +332,12 @@ impl DomainDeclarationTable {
         old_name: &str,
         new_name: &str,
     ) {
-        let map = Arc::make_mut(&mut self.by_relative_spelling);
         for_each_relative_spelling(old_name, |spelling| {
-            let empty = if let Some(rows) = map.get_mut(spelling) {
-                rows.retain(|&existing| existing != handle);
-                rows.is_empty()
-            } else {
-                false
-            };
-            if empty {
-                map.remove(spelling);
-            }
+            shared_index_remove_by_borrowed(&mut self.by_relative_spelling, spelling, handle);
         });
+        let by_relative = shared_index_mut(&mut self.by_relative_spelling);
         for_each_relative_spelling(new_name, |spelling| {
-            if let Some(rows) = map.get_mut(spelling) {
-                insert_handle_ordered(rows, handle);
-            } else {
-                map.insert(spelling.into(), vec![handle]);
-            }
+            by_relative.insert_ordered_borrowed(spelling, |text| Box::<str>::from(text), handle);
         });
     }
 
@@ -374,17 +347,14 @@ impl DomainDeclarationTable {
         old_operators: HandleSpan<OperatorDefinition>,
         new_operators: HandleSpan<OperatorDefinition>,
     ) {
-        let map = Arc::make_mut(&mut self.by_operator);
         for operator in old_operators.handles() {
-            if let Some(rows) = map.get_mut(&operator) {
-                rows.retain(|&existing| existing != handle);
-                if rows.is_empty() {
-                    map.remove(&operator);
-                }
-            }
+            shared_index_remove(&mut self.by_operator, &operator, handle);
         }
-        for operator in new_operators.handles() {
-            insert_handle_ordered(map.entry(operator).or_default(), handle);
+        if !new_operators.is_empty() {
+            let by_operator = shared_index_mut(&mut self.by_operator);
+            for operator in new_operators.handles() {
+                by_operator.insert_ordered(operator, handle);
+            }
         }
     }
 
@@ -392,23 +362,24 @@ impl DomainDeclarationTable {
         if span.is_empty() {
             return;
         }
-        let by_symbol = Arc::make_mut(&mut self.by_symbol);
-        let by_relative = Arc::make_mut(&mut self.by_relative_spelling);
-        let by_operator = Arc::make_mut(&mut self.by_operator);
         for (offset, domain) in self.arena.span_or_empty(span).iter().enumerate() {
             let handle = span.handle_at(offset as u32);
             if domain.symbol.is_valid() {
-                insert_handle_ordered(by_symbol.entry(domain.symbol).or_default(), handle);
+                shared_index_mut(&mut self.by_symbol).insert_ordered(domain.symbol, handle);
             }
+            let by_relative = shared_index_mut(&mut self.by_relative_spelling);
             for_each_relative_spelling(domain.name.as_str(), |spelling| {
-                if let Some(rows) = by_relative.get_mut(spelling) {
-                    insert_handle_ordered(rows, handle);
-                } else {
-                    by_relative.insert(spelling.into(), vec![handle]);
-                }
+                by_relative.insert_ordered_borrowed(
+                    spelling,
+                    |text| Box::<str>::from(text),
+                    handle,
+                );
             });
-            for operator in domain.operators.handles() {
-                insert_handle_ordered(by_operator.entry(operator).or_default(), handle);
+            if !domain.operators.is_empty() {
+                let by_operator = shared_index_mut(&mut self.by_operator);
+                for operator in domain.operators.handles() {
+                    by_operator.insert_ordered(operator, handle);
+                }
             }
         }
     }
@@ -417,8 +388,8 @@ impl DomainDeclarationTable {
 #[derive(Clone)]
 pub struct OperatorDeclarationTable {
     arena: RootedArena<OperatorDefinition>,
-    by_spelling: Arc<HandleKeyMap<OperatorSpelling, Vec<Handle<OperatorDefinition>>>>,
-    by_symbol: Arc<HandleKeyMap<SymbolHandle, Vec<Handle<OperatorDefinition>>>>,
+    by_spelling: Option<Arc<FlatHandleIndex<OperatorSpelling, OperatorDefinition>>>,
+    by_symbol: Option<Arc<FlatHandleIndex<SymbolHandle, OperatorDefinition>>>,
 }
 
 impl Default for OperatorDeclarationTable {
@@ -518,22 +489,27 @@ impl Drop for OperatorMut<'_> {
 
 impl OperatorDeclarationTable {
     pub fn from_rooted_arena(arena: RootedArena<OperatorDefinition>) -> Self {
-        let mut by_spelling: HandleKeyMap<OperatorSpelling, Vec<Handle<OperatorDefinition>>> =
-            HandleKeyMap::default();
-        let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<OperatorDefinition>>> =
-            HandleKeyMap::default();
+        if arena.is_empty() {
+            return Self {
+                arena,
+                by_spelling: None,
+                by_symbol: None,
+            };
+        }
+        let mut by_spelling = FlatHandleIndex::new();
+        let mut by_symbol = FlatHandleIndex::new();
         for (handle, operator) in arena.iter() {
             if let Some(spelling) = operator.spelling {
-                by_spelling.entry(spelling).or_default().push(handle);
+                by_spelling.insert_ordered(spelling, handle);
             }
             if operator.symbol.is_valid() {
-                by_symbol.entry(operator.symbol).or_default().push(handle);
+                by_symbol.insert_ordered(operator.symbol, handle);
             }
         }
         Self {
             arena,
-            by_spelling: Arc::new(by_spelling),
-            by_symbol: Arc::new(by_symbol),
+            by_spelling: (!by_spelling.is_empty()).then(|| Arc::new(by_spelling)),
+            by_symbol: (!by_symbol.is_empty()).then(|| Arc::new(by_symbol)),
         }
     }
 
@@ -550,16 +526,10 @@ impl OperatorDeclarationTable {
             let spelling = stored.spelling;
             let symbol = stored.symbol;
             if let Some(spelling) = spelling {
-                let rows = Arc::make_mut(&mut self.by_spelling)
-                    .entry(spelling)
-                    .or_default();
-                insert_handle_ordered(rows, handle);
+                shared_index_mut(&mut self.by_spelling).insert_ordered(spelling, handle);
             }
             if symbol.is_valid() {
-                let rows = Arc::make_mut(&mut self.by_symbol)
-                    .entry(symbol)
-                    .or_default();
-                insert_handle_ordered(rows, handle);
+                shared_index_mut(&mut self.by_symbol).insert_ordered(symbol, handle);
             }
         } else if added > 1 {
             self.record_span(*span);
@@ -596,20 +566,14 @@ impl OperatorDeclarationTable {
         &self,
         spelling: OperatorSpelling,
     ) -> &[Handle<OperatorDefinition>] {
-        self.by_spelling
-            .get(&spelling)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        shared_index_get(&self.by_spelling, &spelling)
     }
 
     pub(crate) fn handles_for_symbol(&self, symbol: SymbolHandle) -> &[Handle<OperatorDefinition>] {
         if !symbol.is_valid() {
             return &[];
         }
-        self.by_symbol
-            .get(&symbol)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        shared_index_get(&self.by_symbol, &symbol)
     }
 
     pub(crate) fn first_position_for_symbol(
@@ -650,17 +614,11 @@ impl OperatorDeclarationTable {
         old_spelling: Option<OperatorSpelling>,
         new_spelling: Option<OperatorSpelling>,
     ) {
-        let map = Arc::make_mut(&mut self.by_spelling);
-        if let Some(spelling) = old_spelling
-            && let Some(rows) = map.get_mut(&spelling)
-        {
-            rows.retain(|&existing| existing != handle);
-            if rows.is_empty() {
-                map.remove(&spelling);
-            }
+        if let Some(spelling) = old_spelling {
+            shared_index_remove(&mut self.by_spelling, &spelling, handle);
         }
         if let Some(spelling) = new_spelling {
-            insert_handle_ordered(map.entry(spelling).or_default(), handle);
+            shared_index_mut(&mut self.by_spelling).insert_ordered(spelling, handle);
         }
     }
 
@@ -670,17 +628,11 @@ impl OperatorDeclarationTable {
         old_symbol: SymbolHandle,
         new_symbol: SymbolHandle,
     ) {
-        let map = Arc::make_mut(&mut self.by_symbol);
-        if old_symbol.is_valid()
-            && let Some(rows) = map.get_mut(&old_symbol)
-        {
-            rows.retain(|&existing| existing != handle);
-            if rows.is_empty() {
-                map.remove(&old_symbol);
-            }
+        if old_symbol.is_valid() {
+            shared_index_remove(&mut self.by_symbol, &old_symbol, handle);
         }
         if new_symbol.is_valid() {
-            insert_handle_ordered(map.entry(new_symbol).or_default(), handle);
+            shared_index_mut(&mut self.by_symbol).insert_ordered(new_symbol, handle);
         }
     }
 
@@ -688,15 +640,13 @@ impl OperatorDeclarationTable {
         if span.is_empty() {
             return;
         }
-        let by_spelling = Arc::make_mut(&mut self.by_spelling);
-        let by_symbol = Arc::make_mut(&mut self.by_symbol);
         for (offset, operator) in self.arena.span_or_empty(span).iter().enumerate() {
             let handle = span.handle_at(offset as u32);
             if let Some(spelling) = operator.spelling {
-                insert_handle_ordered(by_spelling.entry(spelling).or_default(), handle);
+                shared_index_mut(&mut self.by_spelling).insert_ordered(spelling, handle);
             }
             if operator.symbol.is_valid() {
-                insert_handle_ordered(by_symbol.entry(operator.symbol).or_default(), handle);
+                shared_index_mut(&mut self.by_symbol).insert_ordered(operator.symbol, handle);
             }
         }
     }

@@ -1,7 +1,10 @@
-use super::spelled_declarations::{insert_handle_ordered, remove_handle_ordered, roster_offset};
+use super::flat_handle_index::{
+    FlatHandleIndex, shared_index_get, shared_index_mut, shared_index_remove,
+};
+use super::spelled_declarations::roster_offset;
 use crate::source_state::signature::StateSignature;
 use crate::source_state::trait_definition::TraitDefinition;
-use arena::{Arena, Handle, HandleKeyMap, HandleSpan, RootedArena};
+use arena::{Arena, Handle, HandleSpan, RootedArena};
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use symbols::SymbolHandle;
@@ -9,8 +12,8 @@ use symbols::SymbolHandle;
 #[derive(Clone)]
 pub struct TraitDeclarationTable {
     arena: RootedArena<TraitDefinition>,
-    by_symbol: Arc<HandleKeyMap<SymbolHandle, Vec<Handle<TraitDefinition>>>>,
-    by_signature: Arc<HandleKeyMap<Handle<StateSignature>, Vec<Handle<TraitDefinition>>>>,
+    by_symbol: Option<Arc<FlatHandleIndex<SymbolHandle, TraitDefinition>>>,
+    by_signature: Option<Arc<FlatHandleIndex<Handle<StateSignature>, TraitDefinition>>>,
 }
 
 impl Default for TraitDeclarationTable {
@@ -115,32 +118,32 @@ impl TraitDeclarationTable {
             return;
         }
         self.arena.reserve(additional);
-        Arc::make_mut(&mut self.by_symbol).reserve(additional);
+        shared_index_mut(&mut self.by_symbol).reserve(additional);
     }
 
     pub fn from_rooted_arena(arena: RootedArena<TraitDefinition>) -> Self {
-        let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<TraitDefinition>>> =
-            HandleKeyMap::default();
-        if !arena.is_empty() {
-            by_symbol.reserve(arena.len());
+        if arena.is_empty() {
+            return Self {
+                arena,
+                by_symbol: None,
+                by_signature: None,
+            };
         }
-        let mut by_signature: HandleKeyMap<Handle<StateSignature>, Vec<Handle<TraitDefinition>>> =
-            HandleKeyMap::default();
+        let mut by_symbol = FlatHandleIndex::new();
+        by_symbol.reserve(arena.len());
+        let mut by_signature = FlatHandleIndex::new();
         for (handle, trait_definition) in arena.iter() {
             if trait_definition.symbol.is_valid() {
-                by_symbol
-                    .entry(trait_definition.symbol)
-                    .or_default()
-                    .push(handle);
+                by_symbol.insert_ordered(trait_definition.symbol, handle);
             }
             for signature in trait_definition.machines.handles() {
-                by_signature.entry(signature).or_default().push(handle);
+                by_signature.insert_ordered(signature, handle);
             }
         }
         Self {
             arena,
-            by_symbol: Arc::new(by_symbol),
-            by_signature: Arc::new(by_signature),
+            by_symbol: (!by_symbol.is_empty()).then(|| Arc::new(by_symbol)),
+            by_signature: (!by_signature.is_empty()).then(|| Arc::new(by_signature)),
         }
     }
 
@@ -213,8 +216,7 @@ impl TraitDeclarationTable {
         if live_len == 0 {
             return None;
         }
-        self.by_symbol
-            .get(&symbol)?
+        shared_index_get(&self.by_symbol, &symbol)
             .iter()
             .find_map(|&handle| roster_offset(roster, live_len, handle))
             .map(|position| position as usize)
@@ -224,10 +226,7 @@ impl TraitDeclarationTable {
         &self,
         signature: Handle<StateSignature>,
     ) -> &[Handle<TraitDefinition>] {
-        self.by_signature
-            .get(&signature)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        shared_index_get(&self.by_signature, &signature)
     }
 
     fn record_handle(&mut self, handle: Handle<TraitDefinition>) {
@@ -236,17 +235,12 @@ impl TraitDeclarationTable {
             (row.symbol, row.machines)
         };
         if symbol.is_valid() {
-            insert_handle_ordered(
-                Arc::make_mut(&mut self.by_symbol)
-                    .entry(symbol)
-                    .or_default(),
-                handle,
-            );
+            shared_index_mut(&mut self.by_symbol).insert_ordered(symbol, handle);
         }
         if !machines.is_empty() {
-            let by_signature = Arc::make_mut(&mut self.by_signature);
+            let by_signature = shared_index_mut(&mut self.by_signature);
             for signature in machines.handles() {
-                insert_handle_ordered(by_signature.entry(signature).or_default(), handle);
+                by_signature.insert_ordered(signature, handle);
             }
         }
     }
@@ -258,17 +252,12 @@ impl TraitDeclarationTable {
         for (offset, row) in self.arena.span_or_empty(span).iter().enumerate() {
             let handle = span.handle_at(offset as u32);
             if row.symbol.is_valid() {
-                insert_handle_ordered(
-                    Arc::make_mut(&mut self.by_symbol)
-                        .entry(row.symbol)
-                        .or_default(),
-                    handle,
-                );
+                shared_index_mut(&mut self.by_symbol).insert_ordered(row.symbol, handle);
             }
             if !row.machines.is_empty() {
-                let map = Arc::make_mut(&mut self.by_signature);
+                let by_signature = shared_index_mut(&mut self.by_signature);
                 for signature in row.machines.handles() {
-                    insert_handle_ordered(map.entry(signature).or_default(), handle);
+                    by_signature.insert_ordered(signature, handle);
                 }
             }
         }
@@ -280,17 +269,11 @@ impl TraitDeclarationTable {
         old_symbol: SymbolHandle,
         new_symbol: SymbolHandle,
     ) {
-        let map = Arc::make_mut(&mut self.by_symbol);
-        if old_symbol.is_valid()
-            && let Some(rows) = map.get_mut(&old_symbol)
-        {
-            remove_handle_ordered(rows, handle);
-            if rows.is_empty() {
-                map.remove(&old_symbol);
-            }
+        if old_symbol.is_valid() {
+            shared_index_remove(&mut self.by_symbol, &old_symbol, handle);
         }
         if new_symbol.is_valid() {
-            insert_handle_ordered(map.entry(new_symbol).or_default(), handle);
+            shared_index_mut(&mut self.by_symbol).insert_ordered(new_symbol, handle);
         }
     }
 
@@ -300,17 +283,14 @@ impl TraitDeclarationTable {
         old_machines: HandleSpan<StateSignature>,
         new_machines: HandleSpan<StateSignature>,
     ) {
-        let map = Arc::make_mut(&mut self.by_signature);
         for signature in old_machines.handles() {
-            if let Some(rows) = map.get_mut(&signature) {
-                remove_handle_ordered(rows, handle);
-                if rows.is_empty() {
-                    map.remove(&signature);
-                }
-            }
+            shared_index_remove(&mut self.by_signature, &signature, handle);
         }
-        for signature in new_machines.handles() {
-            insert_handle_ordered(map.entry(signature).or_default(), handle);
+        if !new_machines.is_empty() {
+            let by_signature = shared_index_mut(&mut self.by_signature);
+            for signature in new_machines.handles() {
+                by_signature.insert_ordered(signature, handle);
+            }
         }
     }
 }
@@ -318,7 +298,7 @@ impl TraitDeclarationTable {
 #[derive(Clone)]
 pub struct TraitSignatureTable {
     arena: RootedArena<StateSignature>,
-    by_symbol: Arc<HandleKeyMap<SymbolHandle, Vec<Handle<StateSignature>>>>,
+    by_symbol: Option<Arc<FlatHandleIndex<SymbolHandle, StateSignature>>>,
 }
 
 impl Default for TraitSignatureTable {
@@ -415,24 +395,23 @@ impl TraitSignatureTable {
             return;
         }
         self.arena.reserve(additional);
-        Arc::make_mut(&mut self.by_symbol).reserve(additional);
+        shared_index_mut(&mut self.by_symbol).reserve(additional);
     }
 
     pub fn from_rooted_arena(arena: RootedArena<StateSignature>) -> Self {
-        let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<StateSignature>>> =
-            HandleKeyMap::default();
-        if !arena.is_empty() {
-            by_symbol.reserve(arena.len());
-        }
-        for (handle, signature) in arena.iter() {
-            if signature.symbol.is_valid() {
-                by_symbol.entry(signature.symbol).or_default().push(handle);
+        let by_symbol = if arena.is_empty() {
+            None
+        } else {
+            let mut index = FlatHandleIndex::new();
+            index.reserve(arena.len());
+            for (handle, signature) in arena.iter() {
+                if signature.symbol.is_valid() {
+                    index.insert_ordered(signature.symbol, handle);
+                }
             }
-        }
-        Self {
-            arena,
-            by_symbol: Arc::new(by_symbol),
-        }
+            (!index.is_empty()).then(|| Arc::new(index))
+        };
+        Self { arena, by_symbol }
     }
 
     pub fn insert(&mut self, value: StateSignature) -> Handle<StateSignature> {
@@ -492,21 +471,13 @@ impl TraitSignatureTable {
         if !symbol.is_valid() {
             return &[];
         }
-        self.by_symbol
-            .get(&symbol)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        shared_index_get(&self.by_symbol, &symbol)
     }
 
     fn record_handle(&mut self, handle: Handle<StateSignature>) {
         let symbol = self.arena.get(handle).symbol;
         if symbol.is_valid() {
-            insert_handle_ordered(
-                Arc::make_mut(&mut self.by_symbol)
-                    .entry(symbol)
-                    .or_default(),
-                handle,
-            );
+            shared_index_mut(&mut self.by_symbol).insert_ordered(symbol, handle);
         }
     }
 
@@ -516,12 +487,8 @@ impl TraitSignatureTable {
         }
         for (offset, signature) in self.arena.span_or_empty(span).iter().enumerate() {
             if signature.symbol.is_valid() {
-                insert_handle_ordered(
-                    Arc::make_mut(&mut self.by_symbol)
-                        .entry(signature.symbol)
-                        .or_default(),
-                    span.handle_at(offset as u32),
-                );
+                shared_index_mut(&mut self.by_symbol)
+                    .insert_ordered(signature.symbol, span.handle_at(offset as u32));
             }
         }
     }
@@ -532,17 +499,11 @@ impl TraitSignatureTable {
         old_symbol: SymbolHandle,
         new_symbol: SymbolHandle,
     ) {
-        let map = Arc::make_mut(&mut self.by_symbol);
-        if old_symbol.is_valid()
-            && let Some(rows) = map.get_mut(&old_symbol)
-        {
-            remove_handle_ordered(rows, handle);
-            if rows.is_empty() {
-                map.remove(&old_symbol);
-            }
+        if old_symbol.is_valid() {
+            shared_index_remove(&mut self.by_symbol, &old_symbol, handle);
         }
         if new_symbol.is_valid() {
-            insert_handle_ordered(map.entry(new_symbol).or_default(), handle);
+            shared_index_mut(&mut self.by_symbol).insert_ordered(new_symbol, handle);
         }
     }
 }
