@@ -4579,6 +4579,60 @@ fn unanimous_disjunction_arm_bounds_discharge_sum_without_splitting() {
 }
 
 #[test]
+fn disjunction_arm_bounds_compose_with_other_disjunctions() {
+    let integer = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+    let scalar_type = ScalarType::Integer(integer);
+    let value_id = |position| ValueId::new(u64::from(position) + 1).unwrap();
+    let values = IdTable::from_rows((0..3).map(|position| {
+        (
+            value_id(position),
+            ValueRow {
+                scalar_type,
+                origin: ValueOrigin::MachineParameter { position },
+                rigid: None,
+            },
+        )
+    }))
+    .unwrap();
+    let context =
+        PropositionContext::from_value_types(values.iter().map(|(id, row)| (id, row.scalar_type)))
+            .unwrap();
+    let value = |position| ScalarTerm::value(value_id(position), scalar_type);
+    let literal = |number| ScalarTerm::integer(integer, IntegerValue::Signed(number)).unwrap();
+    let alternatives = |subject, first, second| {
+        Proposition::Disjunction(vec![
+            Proposition::Equal(first, value(subject)),
+            Proposition::Equal(value(subject), second),
+        ])
+    };
+    let assumptions = [
+        alternatives(0, literal(10), literal(18)),
+        alternatives(1, literal(-8), literal(14)),
+        alternatives(2, value(0), value(1)),
+    ];
+    let mut activity = ProofSearchActivity::default();
+    let mut prover = Prover::new(&context, &assumptions, &[], &values, &mut activity);
+    for (direction, goal) in [
+        (
+            Direction::Lower,
+            Proposition::LessOrEqual(literal(-8), value(2)),
+        ),
+        (
+            Direction::Upper,
+            Proposition::LessOrEqual(value(2), literal(18)),
+        ),
+    ] {
+        let bound = prover.bound(value_id(2), direction).unwrap();
+        assert_eq!(bound.proof.conclusion, goal);
+        proof_admission::accept_proof_evidence(&context, &goal, &assumptions, &[], &bound.proof)
+            .unwrap();
+    }
+
+    let too_tight = Proposition::LessOrEqual(value(2), literal(17));
+    assert!(prover.prove(&too_tight).is_err());
+}
+
+#[test]
 fn linear_equations_preserve_weighted_decimal_budget() {
     let ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let scalar_type = ScalarType::Integer(ty);
