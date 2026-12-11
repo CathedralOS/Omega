@@ -1,0 +1,377 @@
+// Stage 01 bodyless signature clause dispatch and proof-fact membership/range classification.
+// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/contracts/{signatures.rs,facts.rs}.
+
+use {omega}/language/core/math/nat.omg;
+
+public const SIGNATURE_CLAUSE_OTHER: u32 = 0u32;
+public const SIGNATURE_CLAUSE_REQUIRES: u32 = 1u32;
+public const SIGNATURE_CLAUSE_ENSURES: u32 = 2u32;
+public const SIGNATURE_CLAUSE_REACHES: u32 = 3u32;
+public const SIGNATURE_CLAUSE_INVOKES: u32 = 4u32;
+public const SIGNATURE_CLAUSE_SUSPENDS: u32 = 5u32;
+public const SIGNATURE_CLAUSE_BLOCKS: u32 = 6u32;
+public const SIGNATURE_CLAUSE_CRASHES: u32 = 7u32;
+public const SIGNATURE_CLAUSE_TERMINATES: u32 = 8u32;
+public const SIGNATURE_CLAUSE_RETIRED_EFFECTS: u32 = 9u32;
+
+public const FACT_TOKEN_IDENTIFIER: u32 = 1u32;
+public const FACT_TOKEN_COLON_COLON: u32 = 2u32;
+public const FACT_TOKEN_LESS: u32 = 3u32;
+public const FACT_TOKEN_GREATER: u32 = 4u32;
+public const FACT_TOKEN_AMPERSAND: u32 = 5u32;
+public const FACT_TOKEN_PIPE: u32 = 6u32;
+public const FACT_TOKEN_COMMA: u32 = 7u32;
+public const FACT_TOKEN_SEMICOLON: u32 = 8u32;
+public const FACT_TOKEN_DOT_DOT: u32 = 9u32;
+public const FACT_TOKEN_DOT_DOT_EQUAL: u32 = 10u32;
+public const FACT_TOKEN_TERMINATOR: u32 = 11u32;
+public const FACT_TOKEN_OTHER: u32 = 12u32;
+
+public const MEMBERSHIP_FACT_RANGE: u32 = 0u32;
+public const MEMBERSHIP_FACT_SINGLE_DOMAIN: u32 = 1u32;
+public const MEMBERSHIP_FACT_CONJUNCTION_DOMAINS: u32 = 2u32;
+public const MEMBERSHIP_FACT_DISJUNCTION_EXPRESSION: u32 = 3u32;
+
+public const NAMED_SIGNATURE_OK: u32 = 0u32;
+public const NAMED_SIGNATURE_MULTIPLE_PROPOSITIONS: u32 = 1u32;
+public const NAMED_SIGNATURE_DUPLICATE_SUSPENDS: u32 = 2u32;
+public const NAMED_SIGNATURE_DUPLICATE_BLOCKS: u32 = 3u32;
+public const NAMED_SIGNATURE_DUPLICATE_TERMINATES_OPT_OUT: u32 = 4u32;
+
+// Single-lookup classification of bodyless signature clause keywords.
+public machine classify_signature_clause_word(
+    word_bytes: @[u8]
+) -> u32 {
+    transition word_bytes.length == 6u64 {
+        true -> {
+            let is_blocks: bool = word_bytes[0u64] == 98u8 && word_bytes[1u64] == 108u8 && word_bytes[2u64] == 111u8 && word_bytes[3u64] == 99u8
+                && word_bytes[4u64] == 107u8 && word_bytes[5u64] == 115u8;
+            match is_blocks {
+                true -> SIGNATURE_CLAUSE_BLOCKS,
+                false -> SIGNATURE_CLAUSE_OTHER
+            }
+        },
+        false -> {
+            transition word_bytes.length == 7u64 {
+                true -> {
+                    transition word_bytes[0u64] == 101u8 {
+                        true -> {
+                            transition word_bytes[1u64] == 110u8 {
+                                true -> {
+                                    let is_ensures: bool = word_bytes[2u64] == 115u8 && word_bytes[3u64] == 117u8 && word_bytes[4u64] == 114u8
+                                        && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 115u8;
+                                    match is_ensures {
+                                        true -> SIGNATURE_CLAUSE_ENSURES,
+                                        false -> SIGNATURE_CLAUSE_OTHER
+                                    }
+                                },
+                                false -> {
+                                    let is_effects: bool = word_bytes[1u64] == 102u8 && word_bytes[2u64] == 102u8 && word_bytes[3u64] == 101u8
+                                        && word_bytes[4u64] == 99u8 && word_bytes[5u64] == 116u8 && word_bytes[6u64] == 115u8;
+                                    match is_effects {
+                                        true -> SIGNATURE_CLAUSE_RETIRED_EFFECTS,
+                                        false -> SIGNATURE_CLAUSE_OTHER
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition word_bytes[0u64] == 114u8 {
+                                true -> {
+                                    let is_reaches: bool = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 97u8 && word_bytes[3u64] == 99u8 && word_bytes[4u64] == 104u8
+                                        && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 115u8;
+                                    match is_reaches {
+                                        true -> SIGNATURE_CLAUSE_REACHES,
+                                        false -> SIGNATURE_CLAUSE_OTHER
+                                    }
+                                },
+                                false -> {
+                                    transition word_bytes[0u64] == 105u8 {
+                                        true -> {
+                                            let is_invokes: bool = word_bytes[1u64] == 110u8 && word_bytes[2u64] == 118u8 && word_bytes[3u64] == 111u8
+                                                && word_bytes[4u64] == 107u8 && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 115u8;
+                                            match is_invokes {
+                                                true -> SIGNATURE_CLAUSE_INVOKES,
+                                                false -> SIGNATURE_CLAUSE_OTHER
+                                            }
+                                        },
+                                        false -> {
+                                            let is_crashes: bool = word_bytes[0u64] == 99u8 && word_bytes[1u64] == 114u8 && word_bytes[2u64] == 97u8
+                                                && word_bytes[3u64] == 115u8 && word_bytes[4u64] == 104u8 && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 115u8;
+                                            match is_crashes {
+                                                true -> SIGNATURE_CLAUSE_CRASHES,
+                                                false -> SIGNATURE_CLAUSE_OTHER
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition word_bytes.length == 8u64 {
+                        true -> {
+                            transition word_bytes[0u64] == 114u8 {
+                                true -> {
+                                    let is_requires: bool = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 113u8 && word_bytes[3u64] == 117u8
+                                        && word_bytes[4u64] == 105u8 && word_bytes[5u64] == 114u8 && word_bytes[6u64] == 101u8 && word_bytes[7u64] == 115u8;
+                                    match is_requires {
+                                        true -> SIGNATURE_CLAUSE_REQUIRES,
+                                        false -> SIGNATURE_CLAUSE_OTHER
+                                    }
+                                },
+                                false -> {
+                                    let is_suspends: bool = word_bytes[0u64] == 115u8 && word_bytes[1u64] == 117u8 && word_bytes[2u64] == 115u8
+                                        && word_bytes[3u64] == 112u8 && word_bytes[4u64] == 101u8 && word_bytes[5u64] == 110u8 && word_bytes[6u64] == 100u8
+                                        && word_bytes[7u64] == 115u8;
+                                    match is_suspends {
+                                        true -> SIGNATURE_CLAUSE_SUSPENDS,
+                                        false -> SIGNATURE_CLAUSE_OTHER
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition word_bytes.length == 10u64 {
+                                true -> {
+                                    let is_terminates: bool = word_bytes[0u64] == 116u8 && word_bytes[1u64] == 101u8 && word_bytes[2u64] == 114u8
+                                        && word_bytes[3u64] == 109u8 && word_bytes[4u64] == 105u8 && word_bytes[5u64] == 110u8 && word_bytes[6u64] == 97u8
+                                        && word_bytes[7u64] == 116u8 && word_bytes[8u64] == 101u8 && word_bytes[9u64] == 115u8;
+                                    match is_terminates {
+                                        true -> SIGNATURE_CLAUSE_TERMINATES,
+                                        false -> SIGNATURE_CLAUSE_OTHER
+                                    }
+                                },
+                                false -> SIGNATURE_CLAUSE_OTHER
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Single-lookup boundary predicate for bodyless signature proof-fact lists.
+public machine is_signature_clause_boundary_word(
+    clause_word_kind: u32,
+    clause_word_is_operand: bool
+) -> bool {
+    transition clause_word_kind == SIGNATURE_CLAUSE_REQUIRES || clause_word_kind == SIGNATURE_CLAUSE_ENSURES {
+        true -> true,
+        false -> {
+            transition clause_word_kind == SIGNATURE_CLAUSE_OTHER {
+                true -> false,
+                false -> {
+                    !clause_word_is_operand
+                }
+            }
+        }
+    }
+}
+
+// Validate bodyless signature clause multiplicity and named-contract single-proposition rule.
+public machine validate_signature_clauses(
+    has_named_binding: bool,
+    proposition_count: u32,
+    suspends_clause_count: u32,
+    blocks_clause_count: u32,
+    terminates_opt_out_count: u32
+) -> u32 {
+    transition suspends_clause_count > 1u32 {
+        true -> NAMED_SIGNATURE_DUPLICATE_SUSPENDS,
+        false -> {
+            transition blocks_clause_count > 1u32 {
+                true -> NAMED_SIGNATURE_DUPLICATE_BLOCKS,
+                false -> {
+                    transition terminates_opt_out_count > 1u32 {
+                        true -> NAMED_SIGNATURE_DUPLICATE_TERMINATES_OPT_OUT,
+                        false -> {
+                            transition has_named_binding && proposition_count != 1u32 {
+                                true -> NAMED_SIGNATURE_MULTIPLE_PROPOSITIONS,
+                                false -> NAMED_SIGNATURE_OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Classify the right-hand side of `value in <tokens>` into:
+// - range fact (`value in start..end` / `start..=end`),
+// - single-domain membership fast path (no expression node allocation),
+// - `&` conjunction of domain memberships (emitted directly as membership facts),
+// - `|` disjunction chain (lowered to an expression chain).
+public machine classify_membership_fact_rhs(
+    token_kinds: @[u32]
+) -> u32 {
+    let token_count: u64 = token_kinds.length;
+    // Parser state phases:
+    // 0 = expecting domain head identifier
+    // 1 = after domain identifier (may see `::`, `<`, `&`, `|`, or fact terminator)
+    // 2 = after `::` (expecting member identifier or `<` turbofish)
+    // 3 = inside `<...>` static arguments (depth > 0)
+    // 4 = after closing `>` (expecting `&`, `|`, or fact terminator)
+    scan_token(token_kinds, token_count, 0u64, 0u32, 0u64, 0u64, false)
+
+    machine finish_domains(
+        domain_count: u64,
+        saw_pipe: bool
+    ) -> u32 {
+        transition domain_count == 0u64 {
+            true -> MEMBERSHIP_FACT_RANGE,
+            false -> {
+                transition saw_pipe {
+                    true -> MEMBERSHIP_FACT_DISJUNCTION_EXPRESSION,
+                    false -> {
+                        transition domain_count == 1u64 {
+                            true -> MEMBERSHIP_FACT_SINGLE_DOMAIN,
+                            false -> MEMBERSHIP_FACT_CONJUNCTION_DOMAINS
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_token(
+        token_kinds: @[u32],
+        token_count: u64,
+        token_index: u64,
+        phase: u32,
+        domain_count: u64,
+        angle_depth: u64,
+        saw_pipe: bool
+    ) -> u32
+        requires token_count == token_kinds.length
+        requires token_index <= token_count
+        requires domain_count <= token_index
+        requires angle_depth <= token_index
+        terminates by (token_count - token_index) -> |nat|::Nat::Descending
+    {
+        transition token_index >= token_count {
+            true -> {
+                transition phase == 1u32 || phase == 4u32 {
+                    true -> finish_domains(domain_count, saw_pipe),
+                    false -> {
+                        // Unclosed `<...>` still routes to the domain parser to diagnose the unfinished application.
+                        transition phase == 3u32 {
+                            true -> finish_domains(domain_count, saw_pipe),
+                            false -> MEMBERSHIP_FACT_RANGE
+                        }
+                    }
+                }
+            },
+            false -> {
+                let current_kind: u32 = token_kinds[token_index];
+                let next_index: u64 = token_index + 1u64;
+                transition phase == 0u32 {
+                    true -> {
+                        transition current_kind == FACT_TOKEN_IDENTIFIER {
+                            true -> scan_token(token_kinds, token_count, next_index, 1u32, domain_count + 1u64, 0u64, saw_pipe),
+                            false -> MEMBERSHIP_FACT_RANGE
+                        }
+                    },
+                    false -> {
+                        transition phase == 1u32 {
+                            true -> {
+                                transition current_kind == FACT_TOKEN_COLON_COLON {
+                                    true -> scan_token(token_kinds, token_count, next_index, 2u32, domain_count, 0u64, saw_pipe),
+                                    false -> {
+                                        transition current_kind == FACT_TOKEN_LESS {
+                                            true -> scan_token(token_kinds, token_count, next_index, 3u32, domain_count, 1u64, saw_pipe),
+                                            false -> {
+                                                transition current_kind == FACT_TOKEN_AMPERSAND {
+                                                    true -> scan_token(token_kinds, token_count, next_index, 0u32, domain_count, 0u64, saw_pipe),
+                                                    false -> {
+                                                        transition current_kind == FACT_TOKEN_PIPE {
+                                                            true -> scan_token(token_kinds, token_count, next_index, 0u32, domain_count, 0u64, true),
+                                                            false -> {
+                                                                let ends_fact: bool = current_kind == FACT_TOKEN_TERMINATOR || current_kind == FACT_TOKEN_COMMA
+                                                                    || current_kind == FACT_TOKEN_SEMICOLON;
+                                                                transition ends_fact {
+                                                                    true -> finish_domains(domain_count, saw_pipe),
+                                                                    false -> MEMBERSHIP_FACT_RANGE
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            false -> {
+                                transition phase == 2u32 {
+                                    true -> {
+                                        transition current_kind == FACT_TOKEN_IDENTIFIER {
+                                            true -> scan_token(token_kinds, token_count, next_index, 1u32, domain_count, 0u64, saw_pipe),
+                                            false -> {
+                                                transition current_kind == FACT_TOKEN_LESS {
+                                                    true -> scan_token(token_kinds, token_count, next_index, 3u32, domain_count, 1u64, saw_pipe),
+                                                    false -> MEMBERSHIP_FACT_RANGE
+                                                }
+                                            }
+                                        }
+                                    },
+                                    false -> {
+                                        transition phase == 3u32 {
+                                            true -> {
+                                                transition current_kind == FACT_TOKEN_LESS {
+                                                    true -> scan_token(token_kinds, token_count, next_index, 3u32, domain_count, angle_depth + 1u64, saw_pipe),
+                                                    false -> {
+                                                        transition current_kind == FACT_TOKEN_GREATER {
+                                                            true -> {
+                                                                transition angle_depth <= 1u64 {
+                                                                    true -> scan_token(token_kinds, token_count, next_index, 4u32, domain_count, 0u64, saw_pipe),
+                                                                    false ->
+                                                                        scan_token(
+                                                                            token_kinds,
+                                                                            token_count,
+                                                                            next_index,
+                                                                            3u32,
+                                                                            domain_count,
+                                                                            angle_depth - 1u64,
+                                                                            saw_pipe
+                                                                        )
+                                                                }
+                                                            },
+                                                            false -> scan_token(token_kinds, token_count, next_index, 3u32, domain_count, angle_depth, saw_pipe)
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            false -> {
+                                                // phase == 4: after closing `>`
+                                                transition current_kind == FACT_TOKEN_AMPERSAND {
+                                                    true -> scan_token(token_kinds, token_count, next_index, 0u32, domain_count, 0u64, saw_pipe),
+                                                    false -> {
+                                                        transition current_kind == FACT_TOKEN_PIPE {
+                                                            true -> scan_token(token_kinds, token_count, next_index, 0u32, domain_count, 0u64, true),
+                                                            false -> {
+                                                                let ends_fact: bool = current_kind == FACT_TOKEN_TERMINATOR || current_kind == FACT_TOKEN_COMMA
+                                                                    || current_kind == FACT_TOKEN_SEMICOLON;
+                                                                transition ends_fact {
+                                                                    true -> finish_domains(domain_count, saw_pipe),
+                                                                    false -> MEMBERSHIP_FACT_RANGE
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

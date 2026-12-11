@@ -1,0 +1,211 @@
+// Stage 01 inline assembly block contract classification, loop-rank view validation,
+// and assembly statement/label boundary checks.
+// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/assembly/parse.rs.
+
+public const ASSEMBLY_CLAUSE_OTHER: u32 = 0u32;
+public const ASSEMBLY_CLAUSE_REQUIRES: u32 = 1u32;
+public const ASSEMBLY_CLAUSE_ENSURES: u32 = 2u32;
+public const ASSEMBLY_CLAUSE_TERMINATES: u32 = 3u32;
+public const ASSEMBLY_CLAUSE_REGISTERS: u32 = 4u32;
+public const ASSEMBLY_CLAUSE_CLOBBERS: u32 = 5u32;
+
+public const ASSEMBLY_CONTRACT_OK: u32 = 0u32;
+public const ASSEMBLY_CONTRACT_ROOT_RANKING_REFUSED: u32 = 1u32;
+public const ASSEMBLY_CONTRACT_DUPLICATE_RANKING: u32 = 2u32;
+public const ASSEMBLY_CONTRACT_REGISTERS_NOT_ALLOWED: u32 = 3u32;
+public const ASSEMBLY_CONTRACT_DUPLICATE_REGISTERS: u32 = 4u32;
+public const ASSEMBLY_CONTRACT_DUPLICATE_CLOBBERS: u32 = 5u32;
+public const ASSEMBLY_CONTRACT_EMPTY_CLOBBERS_NOT_NONE: u32 = 6u32;
+public const ASSEMBLY_CONTRACT_INVALID_DESCENDING_VIEW: u32 = 7u32;
+
+public const ASSEMBLY_TRANSFER_NONE: u32 = 0u32;
+public const ASSEMBLY_TRANSFER_TRANSITION_TARGET: u32 = 1u32;
+public const ASSEMBLY_TRANSFER_BARE_LABEL_OPERAND: u32 = 2u32;
+
+// Single-lookup classification of an assembly contract clause word from raw identifier bytes.
+public machine classify_assembly_clause_word(
+    word_bytes: @[u8]
+) -> u32 {
+    transition word_bytes.length == 7u64 {
+        true -> {
+            let is_ensures: bool = word_bytes[0u64] == 101u8 && word_bytes[1u64] == 110u8 && word_bytes[2u64] == 115u8 && word_bytes[3u64] == 117u8
+                && word_bytes[4u64] == 114u8 && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 115u8;
+            match is_ensures {
+                true -> ASSEMBLY_CLAUSE_ENSURES,
+                false -> ASSEMBLY_CLAUSE_OTHER
+            }
+        },
+        false -> {
+            transition word_bytes.length == 8u64 {
+                true -> {
+                    transition word_bytes[0u64] == 114u8 {
+                        true -> {
+                            let is_requires: bool = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 113u8 && word_bytes[3u64] == 117u8 && word_bytes[4u64] == 105u8
+                                && word_bytes[5u64] == 114u8 && word_bytes[6u64] == 101u8 && word_bytes[7u64] == 115u8;
+                            match is_requires {
+                                true -> ASSEMBLY_CLAUSE_REQUIRES,
+                                false -> ASSEMBLY_CLAUSE_OTHER
+                            }
+                        },
+                        false -> {
+                            let is_clobbers: bool = word_bytes[0u64] == 99u8 && word_bytes[1u64] == 108u8 && word_bytes[2u64] == 111u8 && word_bytes[3u64] == 98u8
+                                && word_bytes[4u64] == 98u8 && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 114u8 && word_bytes[7u64] == 115u8;
+                            match is_clobbers {
+                                true -> ASSEMBLY_CLAUSE_CLOBBERS,
+                                false -> ASSEMBLY_CLAUSE_OTHER
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition word_bytes.length == 9u64 {
+                        true -> {
+                            let is_registers: bool = word_bytes[0u64] == 114u8 && word_bytes[1u64] == 101u8 && word_bytes[2u64] == 103u8 && word_bytes[3u64] == 105u8
+                                && word_bytes[4u64] == 115u8 && word_bytes[5u64] == 116u8 && word_bytes[6u64] == 101u8 && word_bytes[7u64] == 114u8
+                                && word_bytes[8u64] == 115u8;
+                            match is_registers {
+                                true -> ASSEMBLY_CLAUSE_REGISTERS,
+                                false -> ASSEMBLY_CLAUSE_OTHER
+                            }
+                        },
+                        false -> {
+                            transition word_bytes.length == 10u64 {
+                                true -> {
+                                    let is_terminates: bool = word_bytes[0u64] == 116u8 && word_bytes[1u64] == 101u8 && word_bytes[2u64] == 114u8
+                                        && word_bytes[3u64] == 109u8 && word_bytes[4u64] == 105u8 && word_bytes[5u64] == 110u8 && word_bytes[6u64] == 97u8
+                                        && word_bytes[7u64] == 116u8 && word_bytes[8u64] == 101u8 && word_bytes[9u64] == 115u8;
+                                    match is_terminates {
+                                        true -> ASSEMBLY_CLAUSE_TERMINATES,
+                                        false -> ASSEMBLY_CLAUSE_OTHER
+                                    }
+                                },
+                                false -> ASSEMBLY_CLAUSE_OTHER
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Check whether the trailing two members of an assembly loop rank view path spell
+// `Nat::Descending` or `...|::Nat::Descending` without allocating any strings.
+public machine is_descending_nat_view_tail(
+    order_member_bytes: @[u8],
+    last_member_bytes: @[u8]
+) -> bool {
+    transition last_member_bytes.length == 10u64 {
+        false -> false,
+        true -> {
+            let is_descending: bool = last_member_bytes[0u64] == 68u8 && last_member_bytes[1u64] == 101u8 && last_member_bytes[2u64] == 115u8
+                && last_member_bytes[3u64] == 99u8 && last_member_bytes[4u64] == 101u8 && last_member_bytes[5u64] == 110u8 && last_member_bytes[6u64] == 100u8
+                && last_member_bytes[7u64] == 105u8 && last_member_bytes[8u64] == 110u8 && last_member_bytes[9u64] == 103u8;
+            transition is_descending {
+                false -> false,
+                true -> {
+                    transition order_member_bytes.length == 3u64 {
+                        true -> {
+                            order_member_bytes[0u64] == 78u8 && order_member_bytes[1u64] == 97u8 && order_member_bytes[2u64] == 116u8
+                        },
+                        false -> {
+                            transition order_member_bytes.length >= 6u64 {
+                                false -> false,
+                                true -> {
+                                    let suffix_start: u64 = order_member_bytes.length - 6u64;
+                                    order_member_bytes[suffix_start] == 124u8 && order_member_bytes[suffix_start + 1u64] == 58u8 && order_member_bytes[suffix_start + 2u64] == 58u8
+                                        && order_member_bytes[suffix_start + 3u64] == 78u8 && order_member_bytes[suffix_start + 4u64] == 97u8
+                                        && order_member_bytes[suffix_start + 5u64] == 116u8
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validate assembly contract header constraints (root ranking refusal, duplicate clauses,
+// `registers` placement, and explicit `clobbers none`).
+public machine validate_assembly_contract_state(
+    is_root_block: bool,
+    allow_registers: bool,
+    ranking_count: u32,
+    ranking_view_valid: bool,
+    registers_clause_count: u32,
+    clobbers_clause_count: u32,
+    clobbers_explicit_none: bool,
+    clobbers_register_count: u32
+) -> u32 {
+    transition is_root_block && ranking_count > 0u32 {
+        true -> ASSEMBLY_CONTRACT_ROOT_RANKING_REFUSED,
+        false -> {
+            transition ranking_count > 1u32 {
+                true -> ASSEMBLY_CONTRACT_DUPLICATE_RANKING,
+                false -> {
+                    transition ranking_count == 1u32 && !ranking_view_valid {
+                        true -> ASSEMBLY_CONTRACT_INVALID_DESCENDING_VIEW,
+                        false -> {
+                            transition !allow_registers && registers_clause_count > 0u32 {
+                                true -> ASSEMBLY_CONTRACT_REGISTERS_NOT_ALLOWED,
+                                false -> {
+                                    transition registers_clause_count > 1u32 {
+                                        true -> ASSEMBLY_CONTRACT_DUPLICATE_REGISTERS,
+                                        false -> {
+                                            transition clobbers_clause_count > 1u32 {
+                                                true -> ASSEMBLY_CONTRACT_DUPLICATE_CLOBBERS,
+                                                false -> {
+                                                    transition clobbers_clause_count == 1u32 && !clobbers_explicit_none && clobbers_register_count == 0u32 {
+                                                        true -> ASSEMBLY_CONTRACT_EMPTY_CLOBBERS_NOT_NONE,
+                                                        false -> ASSEMBLY_CONTRACT_OK
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Classify whether an assembly transfer mnemonic (`jmp` or `b`) parses as a transition target
+// or as an ordinary bare local label operand.
+public machine classify_assembly_transfer_operands(
+    mnemonic_bytes: @[u8],
+    is_bare_identifier_before_end: bool,
+    is_at_instruction_end: bool
+) -> u32 {
+    let is_branch_mnemonic: bool = match mnemonic_bytes.length == 1u64 {
+        true -> {
+            mnemonic_bytes[0u64] == 98u8
+        },
+        false -> {
+            match mnemonic_bytes.length == 3u64 {
+                true -> {
+                    mnemonic_bytes[0u64] == 106u8 && mnemonic_bytes[1u64] == 109u8 && mnemonic_bytes[2u64] == 112u8
+                },
+                false -> false
+            }
+        }
+    };
+    transition is_branch_mnemonic {
+        false -> ASSEMBLY_TRANSFER_NONE,
+        true -> {
+            transition is_at_instruction_end {
+                true -> ASSEMBLY_TRANSFER_NONE,
+                false -> {
+                    transition is_bare_identifier_before_end {
+                        true -> ASSEMBLY_TRANSFER_BARE_LABEL_OPERAND,
+                        false -> ASSEMBLY_TRANSFER_TRANSITION_TARGET
+                    }
+                }
+            }
+        }
+    }
+}

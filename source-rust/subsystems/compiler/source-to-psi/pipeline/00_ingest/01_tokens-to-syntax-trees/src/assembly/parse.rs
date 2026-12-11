@@ -300,8 +300,7 @@ fn instruction_end(input: Input<'_, '_>) -> bool {
 fn assembly_label_starts(input: Input<'_, '_>) -> bool {
     input.take_identifier().is_ok_and(|(_, rest)| {
         rest.at_punctuation(PunctuationKind::Colon)
-            || rest.at_contextual("requires")
-            || rest.at_contextual("ensures")
+            || matches!(rest.current_word_spelling(), Some("requires" | "ensures"))
     })
 }
 
@@ -338,170 +337,168 @@ fn parse_asm_contract<'tokens, 'source>(
     let mut contract = ParsedAsmContract::default();
 
     while !input.at_punctuation(PunctuationKind::LeftBrace) {
-        if input.at_contextual("requires") || input.at_contextual("ensures") {
-            let kind = if input.at_contextual("requires") {
-                AssemblyFactKind::Requires
-            } else {
-                AssemblyFactKind::Ensures
-            };
-            input = input.take_contextual(match kind {
-                AssemblyFactKind::Requires => "requires",
-                AssemblyFactKind::Ensures => "ensures",
-            })?;
-            let (expression, rest) =
-                parse_expression_handle_without_struct_literals(syntax_trees, input)?;
-            match kind {
-                AssemblyFactKind::Requires => contract.requires.push(expression),
-                AssemblyFactKind::Ensures => contract.ensures.push(expression),
-            }
-            input = rest;
-            if input.at_punctuation(PunctuationKind::Semicolon) {
-                input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
-            }
-            continue;
-        }
-        // assembly.md, "Contracts and clobbers": a cyclic `asm machine`
-        // block ranks its own loop with `terminates by <register> -> View`,
-        // where its registers are in scope. Assembly ranks are natural
-        // numbers that fall on every backedge, so `Nat::Descending` is the
-        // one view a register measure takes here.
-        if input.at_contextual("terminates") {
-            let after_terminates_keyword = input.take_contextual("terminates")?;
-            if !after_terminates_keyword.at_contextual("by") {
-                return Err(after_terminates_keyword.error_here_with_kind(
-                    diagnostics::ParseRefusalKind::InvalidAssembly,
-                    "an `asm machine` block ranks its loop with `terminates by <register> -> |nat|::Nat::Descending`",
-                ));
-            }
-            if contract.ranking.is_some() {
-                return Err(input.error_here_with_kind(
-                    diagnostics::ParseRefusalKind::InvalidAssembly,
-                    "an asm machine may declare `terminates by` only once",
-                ));
-            }
-            let (subject, rest) = parse_expression_handle_without_struct_literals(
-                syntax_trees,
-                after_terminates_keyword.take_contextual("by")?,
-            )?;
-            let view_site = rest;
-            let rest = rest.take_punctuation(PunctuationKind::Arrow, "->")?;
-            let (view, rest) =
-                crate::token_input::cursor::parse_path_handle_span(rest, |member| {
-                    syntax_trees.items.append_identifier_path_member(member)
-                })?;
-            let names = syntax_trees
-                .items
-                .identifier_path_members(view)
-                .iter()
-                .map(|member| member.as_str(syntax_trees).to_owned())
-                .collect::<Vec<_>>();
-            // A file-qualified head reads `|nat|::Nat` as one member.
-            let descending = matches!(
-                names.as_slice(),
-                [.., order, last] if last == "Descending"
-                    && (order == "Nat" || order.ends_with("|::Nat"))
-            );
-            if !descending {
-                return Err(view_site.error_here_with_kind(
-                    diagnostics::ParseRefusalKind::InvalidAssembly,
-                    "an assembly loop rank uses the view `|nat|::Nat::Descending`",
-                ));
-            }
-            contract.ranking = Some(subject);
-            input = rest;
-            if input.at_punctuation(PunctuationKind::Semicolon) {
-                input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
-            }
-            continue;
-        }
-        if input.at_contextual("registers") {
-            if !allow_registers {
-                return Err(input.error_here_with_kind(
-                    diagnostics::ParseRefusalKind::InvalidAssembly,
-                    "assembly `registers` initialization is only permitted on an independently entered `asm machine`",
-                ));
-            }
-            if !contract.registers.is_empty() {
-                return Err(input.error_here_with_kind(
-                    diagnostics::ParseRefusalKind::InvalidAssembly,
-                    "an asm machine may declare `registers` only once",
-                ));
-            }
-            input = input.take_contextual("registers")?;
-            loop {
-                let (register, rest) = input.take_identifier()?;
-                let rest = rest.take_punctuation(PunctuationKind::Equal, "=")?;
+        match input.current_word_spelling() {
+            Some(clause_word @ ("requires" | "ensures")) => {
+                let kind = if clause_word == "requires" {
+                    AssemblyFactKind::Requires
+                } else {
+                    AssemblyFactKind::Ensures
+                };
+                input = input.take_contextual(clause_word)?;
                 let (expression, rest) =
-                    parse_expression_handle_without_struct_literals(syntax_trees, rest)?;
-                contract.registers.push((register, expression));
-                input = rest;
-                if !input.at_punctuation(PunctuationKind::Comma) {
-                    break;
+                    parse_expression_handle_without_struct_literals(syntax_trees, input)?;
+                match kind {
+                    AssemblyFactKind::Requires => contract.requires.push(expression),
+                    AssemblyFactKind::Ensures => contract.ensures.push(expression),
                 }
-                input = input.take_punctuation(PunctuationKind::Comma, ",")?;
-            }
-            if input.at_punctuation(PunctuationKind::Semicolon) {
-                input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
-            }
-            continue;
-        }
-        if !input.at_contextual("clobbers") {
-            return Err(input.expected_one_of_here(if allow_registers {
-                &[
-                    "`registers <reg> = <expr>`",
-                    "`clobbers <registers>`",
-                    "`requires`",
-                    "`ensures`",
-                    "`terminates by`",
-                    "`{`",
-                ]
-            } else {
-                &[
-                    "`clobbers <registers>`",
-                    "`requires`",
-                    "`ensures`",
-                    "`terminates by`",
-                    "`{`",
-                ]
-            }));
-        }
-        if contract.clobbers.is_some() {
-            return Err(input.error_here_with_kind(
-                diagnostics::ParseRefusalKind::InvalidAssembly,
-                "an asm block may declare `clobbers` only once",
-            ));
-        }
-        input = input.take_contextual("clobbers")?;
-        let clobber_list_site = input;
-        let mut declared = Vec::new();
-        if input.at_contextual("none") {
-            input = input.take_contextual("none")?;
-        } else {
-            while !input.at_punctuation(PunctuationKind::LeftBrace)
-                && !input.at_punctuation(PunctuationKind::Semicolon)
-                && !input.at_contextual("requires")
-                && !input.at_contextual("ensures")
-                && !input.at_contextual("clobbers")
-                && !input.at_contextual("registers")
-                && !input.at_contextual("terminates")
-            {
-                let (register, rest) = input.take_identifier()?;
-                declared.push(register);
                 input = rest;
-                if input.at_punctuation(PunctuationKind::Comma) {
+                if input.at_punctuation(PunctuationKind::Semicolon) {
+                    input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
+                }
+                continue;
+            }
+            // assembly.md, "Contracts and clobbers": a cyclic `asm machine`
+            // block ranks its own loop with `terminates by <register> -> View`,
+            // where its registers are in scope. Assembly ranks are natural
+            // numbers that fall on every backedge, so `Nat::Descending` is the
+            // one view a register measure takes here.
+            Some("terminates") => {
+                let after_terminates_keyword = input.take_contextual("terminates")?;
+                if !after_terminates_keyword.at_contextual("by") {
+                    return Err(after_terminates_keyword.error_here_with_kind(
+                        diagnostics::ParseRefusalKind::InvalidAssembly,
+                        "an `asm machine` block ranks its loop with `terminates by <register> -> |nat|::Nat::Descending`",
+                    ));
+                }
+                if contract.ranking.is_some() {
+                    return Err(input.error_here_with_kind(
+                        diagnostics::ParseRefusalKind::InvalidAssembly,
+                        "an asm machine may declare `terminates by` only once",
+                    ));
+                }
+                let (subject, rest) = parse_expression_handle_without_struct_literals(
+                    syntax_trees,
+                    after_terminates_keyword.take_contextual("by")?,
+                )?;
+                let view_site = rest;
+                let rest = rest.take_punctuation(PunctuationKind::Arrow, "->")?;
+                let (view, rest) =
+                    crate::token_input::cursor::parse_path_handle_span(rest, |member| {
+                        syntax_trees.items.append_identifier_path_member(member)
+                    })?;
+                let members = syntax_trees.items.identifier_path_members(view);
+                // A file-qualified head reads `|nat|::Nat` as one member.
+                let descending = if let [.., order_member, last_member] = members {
+                    let order = order_member.as_str(syntax_trees);
+                    last_member.as_str(syntax_trees) == "Descending"
+                        && (order == "Nat" || order.ends_with("|::Nat"))
+                } else {
+                    false
+                };
+                if !descending {
+                    return Err(view_site.error_here_with_kind(
+                        diagnostics::ParseRefusalKind::InvalidAssembly,
+                        "an assembly loop rank uses the view `|nat|::Nat::Descending`",
+                    ));
+                }
+                contract.ranking = Some(subject);
+                input = rest;
+                if input.at_punctuation(PunctuationKind::Semicolon) {
+                    input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
+                }
+                continue;
+            }
+            Some("registers") => {
+                if !allow_registers {
+                    return Err(input.error_here_with_kind(
+                        diagnostics::ParseRefusalKind::InvalidAssembly,
+                        "assembly `registers` initialization is only permitted on an independently entered `asm machine`",
+                    ));
+                }
+                if !contract.registers.is_empty() {
+                    return Err(input.error_here_with_kind(
+                        diagnostics::ParseRefusalKind::InvalidAssembly,
+                        "an asm machine may declare `registers` only once",
+                    ));
+                }
+                input = input.take_contextual("registers")?;
+                loop {
+                    let (register, rest) = input.take_identifier()?;
+                    let rest = rest.take_punctuation(PunctuationKind::Equal, "=")?;
+                    let (expression, rest) =
+                        parse_expression_handle_without_struct_literals(syntax_trees, rest)?;
+                    contract.registers.push((register, expression));
+                    input = rest;
+                    if !input.at_punctuation(PunctuationKind::Comma) {
+                        break;
+                    }
                     input = input.take_punctuation(PunctuationKind::Comma, ",")?;
                 }
+                if input.at_punctuation(PunctuationKind::Semicolon) {
+                    input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
+                }
+                continue;
             }
-            if declared.is_empty() {
-                return Err(clobber_list_site.error_here_with_kind(
-                    diagnostics::ParseRefusalKind::InvalidAssembly,
-                    "an empty asm clobber contract must be explicit: spell `clobbers none`",
-                ));
+            Some("clobbers") => {
+                if contract.clobbers.is_some() {
+                    return Err(input.error_here_with_kind(
+                        diagnostics::ParseRefusalKind::InvalidAssembly,
+                        "an asm block may declare `clobbers` only once",
+                    ));
+                }
+                input = input.take_contextual("clobbers")?;
+                let clobber_list_site = input;
+                let mut declared = Vec::new();
+                if input.at_contextual("none") {
+                    input = input.take_contextual("none")?;
+                } else {
+                    while !input.at_punctuation(PunctuationKind::LeftBrace)
+                        && !input.at_punctuation(PunctuationKind::Semicolon)
+                        && !matches!(
+                            input.current_word_spelling(),
+                            Some("requires" | "ensures" | "clobbers" | "registers" | "terminates")
+                        )
+                    {
+                        let (register, rest) = input.take_identifier()?;
+                        declared.push(register);
+                        input = rest;
+                        if input.at_punctuation(PunctuationKind::Comma) {
+                            input = input.take_punctuation(PunctuationKind::Comma, ",")?;
+                        }
+                    }
+                    if declared.is_empty() {
+                        return Err(clobber_list_site.error_here_with_kind(
+                            diagnostics::ParseRefusalKind::InvalidAssembly,
+                            "an empty asm clobber contract must be explicit: spell `clobbers none`",
+                        ));
+                    }
+                }
+                contract.clobbers = Some(declared);
+                if input.at_punctuation(PunctuationKind::Semicolon) {
+                    input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
+                }
+                continue;
             }
-        }
-        contract.clobbers = Some(declared);
-        if input.at_punctuation(PunctuationKind::Semicolon) {
-            input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
+            _ => {
+                return Err(input.expected_one_of_here(if allow_registers {
+                    &[
+                        "`registers <reg> = <expr>`",
+                        "`clobbers <registers>`",
+                        "`requires`",
+                        "`ensures`",
+                        "`terminates by`",
+                        "`{`",
+                    ]
+                } else {
+                    &[
+                        "`clobbers <registers>`",
+                        "`requires`",
+                        "`ensures`",
+                        "`terminates by`",
+                        "`{`",
+                    ]
+                }));
+            }
         }
     }
 

@@ -7,20 +7,20 @@ use syntax_trees::item::{CapabilityContract, CapabilityContractKind};
 use tokens::{KeywordKind, PunctuationKind};
 
 fn signature_clause_boundary(input: Input<'_, '_>) -> bool {
-    input.at_punctuation(PunctuationKind::Semicolon)
+    if input.is_empty()
+        || input.at_punctuation(PunctuationKind::Semicolon)
         || input.at_punctuation(PunctuationKind::LeftBrace)
-        || input.at_same_stack_demand()
-        || input.at_contextual("requires")
-        || input.at_contextual("ensures")
-        || ((input.at_contextual("terminates")
-            || input.at_contextual("reaches")
-            || input.at_contextual("effects")
-            || input.at_contextual("invokes")
-            || input.at_contextual("suspends")
-            || input.at_contextual("blocks")
-            || input.at_contextual("crashes"))
-            && !input.clause_word_is_an_operand())
-        || input.is_empty()
+    {
+        return true;
+    }
+    match input.current_word_spelling() {
+        Some("requires" | "ensures") => true,
+        Some(
+            "terminates" | "reaches" | "effects" | "invokes" | "suspends" | "blocks" | "crashes",
+        ) => !input.clause_word_is_an_operand(),
+        Some("stack") => input.at_same_stack_demand(),
+        _ => false,
+    }
 }
 
 pub(crate) struct SignatureClauses {
@@ -65,163 +65,156 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
         && !input.at_punctuation(PunctuationKind::LeftBrace)
         && !input.is_empty()
     {
-        if input.at_same_stack_demand() {
-            (admitted_same_stack_bytes, input) =
-                crate::contracts::effects::same_stack_demand(input, admitted_same_stack_bytes)?;
-            continue;
-        }
-        if input.at_contextual("requires")
-            && input
-                .take_contextual("requires")?
-                .at_keyword(KeywordKind::Machine)
-        {
-            let ((), rest) =
-                parse_machine_parameter_contracts(syntax_trees, type_parameters, input)?;
-            input = rest;
-            continue;
-        }
-        if input.at_contextual("requires")
-            && input
-                .restarted_after_first()
-                .at_contextual("proposition")
-        {
-            break;
-        }
         if input.at_punctuation(PunctuationKind::RightBrace) {
             return Err(input.expected_one_of_here(&["`;`", "`{`"]));
         }
 
-        if input.at_contextual("effects") {
-            return Err(input.error_here(
-                "the `effects` reach clause is retired; write `reaches <Service> + ...`",
-            ));
-        }
-
-        if input.at_contextual("reaches") {
-            input = crate::contracts::effects::take_operational_reaches_clause(
-                syntax_trees,
-                input,
-                &mut service_reach_keyword_source_spans,
-                &mut service_reaches,
-                &mut service_reach_is_installation_bound,
-                signature_clause_boundary,
-            )?;
-            continue;
-        }
-
-        if input.at_contextual("invokes") {
-            input = input.take_contextual("invokes")?;
-            let (binding, after_binding) =
-                crate::contracts::effects::parse_effect_reference(syntax_trees, input)?;
-            invokes.push(binding);
-            input = after_binding;
-            continue;
-        }
-
-        if input.at_contextual("suspends") {
-            if !suspends_keyword_source_spans.is_empty() {
-                return Err(input.error_here("duplicate `suspends` operational clause"));
-            }
-            suspends_keyword_source_spans.push(input.current_source_span());
-            let after_keyword = input.take_contextual("suspends")?;
-            (suspend_modality, input) =
-                crate::contracts::effects::operational_modality(after_keyword)?;
-            suspends = suspend_modality.is_possible();
-            continue;
-        }
-
-        if input.at_contextual("blocks") {
-            if !blocks_keyword_source_spans.is_empty() {
-                return Err(input.error_here("duplicate `blocks` operational clause"));
-            }
-            blocks_keyword_source_spans.push(input.current_source_span());
-            let after_keyword = input.take_contextual("blocks")?;
-            (block_modality, input) =
-                crate::contracts::effects::operational_modality(after_keyword)?;
-            blocks = block_modality.is_possible();
-            continue;
-        }
-
-        if input.at_contextual("crashes") {
-            let keyword_source_span = Some(input.current_source_span());
-            let after_keyword = input.take_contextual("crashes")?;
-            let (modality, after_modality) =
-                crate::contracts::effects::operational_modality(after_keyword)?;
-            if after_modality.at_contextual("none") {
-                return Err(after_modality.error_here_with_kind(
-                    diagnostics::ParseRefusalKind::RetiredSyntax,
-                    "`crashes none` is retired: omitting `crashes?` uniformly promises no crash routes",
-                ));
-            }
-            let (cause, after_cause) = after_modality.take_identifier()?;
-            let cause = crate::contracts::effects::parse_crash_cause(&cause, after_cause)?;
-            let (facts, rest) =
-                parse_proof_facts_until(syntax_trees, after_cause, signature_clause_boundary)?;
-            contracts.push(CapabilityContract {
-                kind: CapabilityContractKind::Crashes { cause, modality },
-                keyword_source_span,
-                binding: None,
-                facts,
-            });
-            input = rest;
-            continue;
-        }
-
-        if input.at_contextual("requires") || input.at_contextual("ensures") {
-            let keyword_source_span = Some(input.current_source_span());
-            let kind = if input.at_contextual("requires") {
-                input = input.take_contextual("requires")?;
-                CapabilityContractKind::Requires
-            } else {
-                input = input.take_contextual("ensures")?;
-                CapabilityContractKind::Ensures
-            };
-            let (binding, fact_input) = input.take_optional_label()?;
-            let (facts, rest) = crate::contracts::facts::parse_required_proof_facts_until(
-                syntax_trees,
-                fact_input,
-                signature_clause_boundary,
-                false,
-            )?;
-            if binding.is_some() && facts.count() != 1 {
-                return Err(fact_input.error_here(
-                    "a named bodyless-signature contract must contain exactly one proposition",
-                ));
-            }
-            contracts.push(CapabilityContract {
-                kind,
-                keyword_source_span,
-                binding,
-                facts,
-            });
-            input = rest;
-            continue;
-        }
-
-        if input.at_contextual("terminates") {
-            input = input.take_contextual("terminates")?;
-            if input.at_punctuation(PunctuationKind::Question) {
-                if terminates_question_declared {
-                    return Err(input.error_here_with_kind(
-                        diagnostics::ParseRefusalKind::InvalidClause,
-                        "duplicate `terminates?` operational clause",
-                    ));
-                }
-                input = input.take_punctuation(PunctuationKind::Question, "?")?;
-                terminates_guarantee = false;
-                terminates_question_declared = true;
+        match input.current_word_spelling() {
+            Some("stack") if input.at_same_stack_demand() => {
+                (admitted_same_stack_bytes, input) =
+                    crate::contracts::effects::same_stack_demand(input, admitted_same_stack_bytes)?;
                 continue;
             }
-            if input.at_contextual("by") {
+            Some("effects") => {
                 return Err(input.error_here(
-                    "`terminates by ...` is not allowed on a bodyless requirement; termination is the default and the implementation supplies the proof",
+                    "the `effects` reach clause is retired; write `reaches <Service> + ...`",
                 ));
             }
-            return Err(input.error_here_with_kind(
-                diagnostics::ParseRefusalKind::RetiredSyntax,
-                "bare `terminates` is retired: termination is the uniform default — \
-                 omit it to promise termination or write `terminates?` to opt out",
-            ));
+            Some("reaches") => {
+                input = crate::contracts::effects::take_operational_reaches_clause(
+                    syntax_trees,
+                    input,
+                    &mut service_reach_keyword_source_spans,
+                    &mut service_reaches,
+                    &mut service_reach_is_installation_bound,
+                    signature_clause_boundary,
+                )?;
+                continue;
+            }
+            Some("invokes") => {
+                input = input.take_contextual("invokes")?;
+                let (binding, after_binding) =
+                    crate::contracts::effects::parse_effect_reference(syntax_trees, input)?;
+                invokes.push(binding);
+                input = after_binding;
+                continue;
+            }
+            Some("suspends") => {
+                if !suspends_keyword_source_spans.is_empty() {
+                    return Err(input.error_here("duplicate `suspends` operational clause"));
+                }
+                suspends_keyword_source_spans.push(input.current_source_span());
+                let after_keyword = input.take_contextual("suspends")?;
+                (suspend_modality, input) =
+                    crate::contracts::effects::operational_modality(after_keyword)?;
+                suspends = suspend_modality.is_possible();
+                continue;
+            }
+            Some("blocks") => {
+                if !blocks_keyword_source_spans.is_empty() {
+                    return Err(input.error_here("duplicate `blocks` operational clause"));
+                }
+                blocks_keyword_source_spans.push(input.current_source_span());
+                let after_keyword = input.take_contextual("blocks")?;
+                (block_modality, input) =
+                    crate::contracts::effects::operational_modality(after_keyword)?;
+                blocks = block_modality.is_possible();
+                continue;
+            }
+            Some("crashes") => {
+                let keyword_source_span = Some(input.current_source_span());
+                let after_keyword = input.take_contextual("crashes")?;
+                let (modality, after_modality) =
+                    crate::contracts::effects::operational_modality(after_keyword)?;
+                if after_modality.at_contextual("none") {
+                    return Err(after_modality.error_here_with_kind(
+                        diagnostics::ParseRefusalKind::RetiredSyntax,
+                        "`crashes none` is retired: omitting `crashes?` uniformly promises no crash routes",
+                    ));
+                }
+                let (cause, after_cause) = after_modality.take_identifier()?;
+                let cause = crate::contracts::effects::parse_crash_cause(&cause, after_cause)?;
+                let (facts, rest) =
+                    parse_proof_facts_until(syntax_trees, after_cause, signature_clause_boundary)?;
+                contracts.push(CapabilityContract {
+                    kind: CapabilityContractKind::Crashes { cause, modality },
+                    keyword_source_span,
+                    binding: None,
+                    facts,
+                });
+                input = rest;
+                continue;
+            }
+            Some(clause_word @ ("requires" | "ensures")) => {
+                let keyword_source_span = Some(input.current_source_span());
+                let after_keyword = input.take_contextual(clause_word)?;
+                if clause_word == "requires" {
+                    if after_keyword.at_keyword(KeywordKind::Machine) {
+                        let ((), rest) = parse_machine_parameter_contracts(
+                            syntax_trees,
+                            type_parameters,
+                            input,
+                        )?;
+                        input = rest;
+                        continue;
+                    }
+                    if after_keyword.at_contextual("proposition") {
+                        break;
+                    }
+                }
+                let kind = if clause_word == "requires" {
+                    CapabilityContractKind::Requires
+                } else {
+                    CapabilityContractKind::Ensures
+                };
+                input = after_keyword;
+                let (binding, fact_input) = input.take_optional_label()?;
+                let (facts, rest) = crate::contracts::facts::parse_required_proof_facts_until(
+                    syntax_trees,
+                    fact_input,
+                    signature_clause_boundary,
+                    false,
+                )?;
+                if binding.is_some() && facts.count() != 1 {
+                    return Err(fact_input.error_here(
+                        "a named bodyless-signature contract must contain exactly one proposition",
+                    ));
+                }
+                contracts.push(CapabilityContract {
+                    kind,
+                    keyword_source_span,
+                    binding,
+                    facts,
+                });
+                input = rest;
+                continue;
+            }
+            Some("terminates") => {
+                input = input.take_contextual("terminates")?;
+                if input.at_punctuation(PunctuationKind::Question) {
+                    if terminates_question_declared {
+                        return Err(input.error_here_with_kind(
+                            diagnostics::ParseRefusalKind::InvalidClause,
+                            "duplicate `terminates?` operational clause",
+                        ));
+                    }
+                    input = input.take_punctuation(PunctuationKind::Question, "?")?;
+                    terminates_guarantee = false;
+                    terminates_question_declared = true;
+                    continue;
+                }
+                if input.at_contextual("by") {
+                    return Err(input.error_here(
+                        "`terminates by ...` is not allowed on a bodyless requirement; termination is the default and the implementation supplies the proof",
+                    ));
+                }
+                return Err(input.error_here_with_kind(
+                    diagnostics::ParseRefusalKind::RetiredSyntax,
+                    "bare `terminates` is retired: termination is the uniform default — \
+                     omit it to promise termination or write `terminates?` to opt out",
+                ));
+            }
+            _ => {}
         }
 
         return Err(input.expected_one_of_here(&[
