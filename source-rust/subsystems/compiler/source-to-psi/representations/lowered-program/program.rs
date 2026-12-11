@@ -472,6 +472,9 @@ impl Elaboration {
         callee: MachineId,
         caller: MachineId,
     ) -> Option<((u32, u32), (u32, u32))> {
+        if callee == caller || self.static_schemas.is_empty() {
+            return None;
+        }
         let binder = |machine: MachineId| {
             self.static_schemas
                 .iter()
@@ -507,6 +510,12 @@ impl Elaboration {
         (u32, u32),
         (u32, u32),
     )> {
+        if self.static_reach_applications.is_empty()
+            || self.static_conformances.is_empty()
+            || self.static_schemas.is_empty()
+        {
+            return Vec::new();
+        }
         let mut rows = Vec::new();
         for application in &self.static_reach_applications {
             for argument in &application.arguments {
@@ -599,34 +608,51 @@ impl Elaboration {
         {
             return None;
         }
-        let mut reached: Vec<MachineId> = roots.into_iter().collect();
-        reached.sort_unstable();
-        reached.dedup();
-        let mut pending = reached.clone();
+        let mut roots = roots.into_iter();
+        let Some(first_root) = roots.next() else {
+            return Some(Vec::new());
+        };
+        let mut visited = self.tables.machines.map(|_, _| false);
+        let mut reached = Vec::new();
+        let mut pending = Vec::new();
+        for root in std::iter::once(first_root).chain(roots) {
+            let slot = visited.get_mut(root)?;
+            if !*slot {
+                *slot = true;
+                reached.push(root);
+                pending.push(root);
+            }
+        }
         while let Some(caller) = pending.pop() {
             let machine = module.machine(caller)?;
-            let mut callees = Vec::new();
-            for call in self.tables.machines.get(caller)?.invocations.values() {
+            let invocations = &self.tables.machines.get(caller)?.invocations;
+            for call in invocations.values() {
                 match call.callee {
                     Callee::Declared(TargetMachineCallable::Machine(callee)) => {
-                        callees.push(callee);
+                        let slot = visited.get_mut(callee)?;
+                        if !*slot {
+                            *slot = true;
+                            reached.push(callee);
+                            pending.push(callee);
+                        }
                     }
                     Callee::Declared(TargetMachineCallable::Boundary(_)) => {}
                     Callee::Selected { .. } => return None,
                 }
             }
-            callees.extend(
-                machine
-                    .call_formations
-                    .iter()
-                    .filter_map(|formation| formation.tail_callee),
-            );
-            for callee in callees {
-                if let Err(position) = reached.binary_search(&callee) {
-                    reached.insert(position, callee);
-                    pending.push(callee);
+            for formation in &machine.call_formations {
+                if let Some(callee) = formation.tail_callee {
+                    let slot = visited.get_mut(callee)?;
+                    if !*slot {
+                        *slot = true;
+                        reached.push(callee);
+                        pending.push(callee);
+                    }
                 }
             }
+        }
+        if reached.len() > 1 {
+            reached.sort_unstable();
         }
         Some(reached)
     }
@@ -706,18 +732,21 @@ impl Elaboration {
     /// finalizes the canonical candidate table, then restores the original
     /// module tables before returning.
     pub fn with_provisional_provider_candidates<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        let saved_provider_candidates =
-            std::mem::take(&mut self.module.interfaces.provider_candidates);
         let saved_closed_conformances = self.module.proofs.closed_conformance_applications.len();
-        self.module
-            .proofs
-            .closed_conformance_applications
-            .extend(self.witness_boundary_conformances.iter().cloned());
-        if saved_provider_candidates.is_empty() {
+        if !self.witness_boundary_conformances.is_empty() {
             self.module
-                .interfaces
-                .provider_candidates
-                .extend(self.provider_candidate_intents.iter().cloned());
+                .proofs
+                .closed_conformance_applications
+                .extend(self.witness_boundary_conformances.iter().cloned());
+        }
+        let populated_provisional = self.module.interfaces.provider_candidates.is_empty();
+        if populated_provisional {
+            if !self.provider_candidate_intents.is_empty() {
+                self.module
+                    .interfaces
+                    .provider_candidates
+                    .extend(self.provider_candidate_intents.iter().cloned());
+            }
             for question in &self.static_conformances {
                 let Some(source) = &question.provider else {
                     continue;
@@ -762,25 +791,48 @@ impl Elaboration {
                     },
                 );
             }
-        } else {
-            self.module.interfaces.provider_candidates = saved_provider_candidates.clone();
         }
         // Final publication excludes ambiguous native/Omega bindings from closed
         // provider proofs. Preserve the same refusal while the native candidate
         // has only a checked-source intent and its published table is still empty.
-        for native in &self.external_provider_candidates {
-            for candidate in &mut self.module.interfaces.provider_candidates {
-                if candidate.boundary == native.requirement {
-                    candidate.provider_identity = terminal_psi::TerminalIdentityIndex::ABSENT;
+        let mut masked_identities = Vec::new();
+        if !self.external_provider_candidates.is_empty() {
+            for native in &self.external_provider_candidates {
+                for (index, candidate) in self
+                    .module
+                    .interfaces
+                    .provider_candidates
+                    .iter_mut()
+                    .enumerate()
+                {
+                    if candidate.boundary == native.requirement
+                        && candidate.provider_identity
+                            != terminal_psi::TerminalIdentityIndex::ABSENT
+                    {
+                        if !populated_provisional {
+                            masked_identities.push((index, candidate.provider_identity));
+                        }
+                        candidate.provider_identity = terminal_psi::TerminalIdentityIndex::ABSENT;
+                    }
                 }
             }
         }
         let result = f(self);
-        self.module.interfaces.provider_candidates = saved_provider_candidates;
-        self.module
-            .proofs
-            .closed_conformance_applications
-            .truncate(saved_closed_conformances);
+        if populated_provisional {
+            self.module.interfaces.provider_candidates.clear();
+        } else {
+            for (index, provider_identity) in masked_identities {
+                if let Some(candidate) = self.module.interfaces.provider_candidates.get_mut(index) {
+                    candidate.provider_identity = provider_identity;
+                }
+            }
+        }
+        if self.module.proofs.closed_conformance_applications.len() > saved_closed_conformances {
+            self.module
+                .proofs
+                .closed_conformance_applications
+                .truncate(saved_closed_conformances);
+        }
         result
     }
 }
@@ -795,14 +847,16 @@ pub fn authored_machine_sources<'sources>(
     sources: &'sources IdTable<MachineId, MachineSources>,
 ) -> impl Iterator<Item = (MachineId, &'sources MachineSources)> + 'sources {
     let mut generated = sources.map(|_, _| false);
-    for declared in &module.machines {
-        if declared
-            .declaration
-            .as_ref()
-            .is_some_and(|declaration| declaration.specialization.is_some())
-            && let Some(generated) = generated.get_mut(declared.id)
-        {
-            *generated = true;
+    if !sources.is_empty() {
+        for declared in &module.machines {
+            if declared
+                .declaration
+                .as_ref()
+                .is_some_and(|declaration| declaration.specialization.is_some())
+                && let Some(generated) = generated.get_mut(declared.id)
+            {
+                *generated = true;
+            }
         }
     }
     sources

@@ -1,0 +1,375 @@
+// Pure-Omega port of lowered-program call closure, service display name
+// uniqueness, external provider candidate masking, and binder renaming.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/program.rs`
+
+public const EDGE_DECLARED_MACHINE: u8 = 0u8;
+public const EDGE_DECLARED_BOUNDARY: u8 = 1u8;
+public const EDGE_SELECTED: u8 = 2u8;
+
+public const CLOSURE_UNANALYZABLE: u8 = 0u8;
+public const CLOSURE_COMPLETE: u8 = 1u8;
+
+public data CallEdge [copy] {
+    caller: u64;
+    callee: u64;
+    kind: u8;
+}
+
+public data ModuleReachFlags [copy] {
+    has_callbacks: bool;
+    has_interrupts: bool;
+    has_task_activations: bool;
+}
+
+public data ClosureResult [copy] {
+    status: u8;
+    reached_count: u64;
+}
+
+public data ProviderCandidateRow [copy] {
+    boundary: u32;
+    provider_identity: u32;
+}
+
+public data BinderEntry [copy] {
+    machine_id: u32;
+    binder_index: u32;
+    binder_generation: u32;
+}
+
+public data BinderRenamingResult [copy] {
+    found: bool;
+    callee_index: u32;
+    callee_generation: u32;
+    caller_index: u32;
+    caller_generation: u32;
+}
+
+public machine call_closure_is_analyzable(
+    flags: ModuleReachFlags
+) -> bool
+    reaches none
+{
+    !flags.has_callbacks && !flags.has_interrupts && !flags.has_task_activations
+}
+
+// Compute the transitive call closure from `roots` over dense machine slots.
+// Fails closed with `CLOSURE_UNANALYZABLE` on module reach flags, missing
+// root/callee machines, or dynamic `EDGE_SELECTED` invocations.
+public machine compute_call_closure(
+    flags: ModuleReachFlags,
+    roots: @[u64],
+    edges: @[CallEdge],
+    visited: @mutable [bool]
+) -> ClosureResult
+    reaches none
+{
+    match call_closure_is_analyzable(flags) {
+        false -> ClosureResult { status: CLOSURE_UNANALYZABLE, reached_count: 0u64 },
+        true ->
+            match roots.length == 0u64 {
+                true -> ClosureResult { status: CLOSURE_COMPLETE, reached_count: 0u64 },
+                false ->
+                    match seed_roots(roots, visited, 0u64) {
+                        false -> ClosureResult { status: CLOSURE_UNANALYZABLE, reached_count: 0u64 },
+                        true -> {
+                            let max_passes: u64 = visited.length;
+                            match expand_closure_loop(edges, visited, max_passes) {
+                                false -> ClosureResult { status: CLOSURE_UNANALYZABLE, reached_count: 0u64 },
+                                true -> ClosureResult {
+                                        status: CLOSURE_COMPLETE,
+                                        reached_count: count_visited(visited, 0u64, 0u64)
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine seed_roots(
+        rs: @[u64],
+        vis: @mutable [bool],
+        idx: u64
+    ) -> bool
+        requires idx <= rs.length
+        reaches none
+        terminates by rs.length - idx
+    {
+        match idx < rs.length {
+            false -> true,
+            true -> {
+                let root: u64 = rs[idx];
+                match root < vis.length {
+                    false -> false,
+                    true -> {
+                        vis[root] = true;
+                        seed_roots(rs, vis, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine expand_one_pass(
+        es: @[CallEdge],
+        vis: @mutable [bool],
+        idx: u64,
+        changed: bool
+    ) -> u8
+        requires idx <= es.length
+        reaches none
+        terminates by es.length - idx
+    {
+        match idx < es.length {
+            false ->
+                match changed {
+                    true -> 1u8,
+                    false -> 0u8
+                },
+            true -> {
+                let edge: CallEdge = es[idx];
+                match edge.caller < vis.length && vis[edge.caller] {
+                    false -> expand_one_pass(es, vis, idx + 1u64, changed),
+                    true ->
+                        match edge.kind == EDGE_SELECTED {
+                            true -> 2u8,
+                            false ->
+                                match edge.kind == EDGE_DECLARED_BOUNDARY {
+                                    true -> expand_one_pass(es, vis, idx + 1u64, changed),
+                                    false ->
+                                        match edge.callee < vis.length {
+                                            false -> 2u8,
+                                            true ->
+                                                match vis[edge.callee] {
+                                                    true -> expand_one_pass(es, vis, idx + 1u64, changed),
+                                                    false -> {
+                                                        vis[edge.callee] = true;
+                                                        expand_one_pass(es, vis, idx + 1u64, true)
+                                                    }
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine expand_closure_loop(
+        es: @[CallEdge],
+        vis: @mutable [bool],
+        remaining: u64
+    ) -> bool
+        reaches none
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> true,
+            false -> {
+                let step: u8 = expand_one_pass(es, vis, 0u64, false);
+                match step == 2u8 {
+                    true -> false,
+                    false ->
+                        match step == 0u8 {
+                            true -> true,
+                            false -> expand_closure_loop(es, vis, remaining - 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine count_visited(
+        vis: @[bool],
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires idx <= vis.length
+        requires acc <= idx
+        reaches none
+        terminates by vis.length - idx
+    {
+        match idx < vis.length {
+            false -> acc,
+            true ->
+                match vis[idx] {
+                    true -> count_visited(vis, idx + 1u64, acc + 1u64),
+                    false -> count_visited(vis, idx + 1u64, acc)
+                }
+        }
+    }
+}
+
+// Mirrors `Elaboration::service_display_name`: prefer the source name when
+// non-zero (non-empty) and unique across all services; otherwise fall back to
+// the portable service identity.
+public machine service_display_name_is_unique(
+    names: @[u32],
+    position: u64
+) -> bool
+    reaches none
+{
+    match position < names.length {
+        false -> false,
+        true -> {
+            let name: u32 = names[position];
+            match name == 0u32 {
+                true -> false,
+                false -> count_matching(names, name, 0u64, 0u64) == 1u64
+            }
+        }
+    }
+
+    machine count_matching(
+        ns: @[u32],
+        target: u32,
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires idx <= ns.length
+        requires acc <= idx
+        reaches none
+        terminates by ns.length - idx
+    {
+        match idx < ns.length {
+            false -> acc,
+            true ->
+                match ns[idx] == target {
+                    true -> count_matching(ns, target, idx + 1u64, acc + 1u64),
+                    false -> count_matching(ns, target, idx + 1u64, acc)
+                }
+        }
+    }
+}
+
+// Mirrors external native provider masking in
+// `Elaboration::with_provisional_provider_candidates`. Returns how many rows
+// had their provider identity masked to `absent_identity`.
+public machine mask_external_provider_candidates(
+    candidates: @mutable [ProviderCandidateRow],
+    external_requirements: @[u32],
+    absent_identity: u32
+) -> u64
+    reaches none
+{
+    match external_requirements.length == 0u64 {
+        true -> 0u64,
+        false -> scan(candidates, external_requirements, absent_identity, 0u64, 0u64)
+    }
+
+    machine contains_u32(
+        haystack: @[u32],
+        needle: u32,
+        idx: u64
+    ) -> bool
+        requires idx <= haystack.length
+        reaches none
+        terminates by haystack.length - idx
+    {
+        match idx < haystack.length {
+            false -> false,
+            true ->
+                match haystack[idx] == needle {
+                    true -> true,
+                    false -> contains_u32(haystack, needle, idx + 1u64)
+                }
+        }
+    }
+
+    machine scan(
+        rows: @mutable [ProviderCandidateRow],
+        exts: @[u32],
+        absent: u32,
+        idx: u64,
+        masked: u64
+    ) -> u64
+        requires idx <= rows.length
+        requires masked <= idx
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx < rows.length {
+            false -> masked,
+            true -> {
+                let row: ProviderCandidateRow = rows[idx];
+                match row.provider_identity != absent && contains_u32(exts, row.boundary, 0u64) {
+                    true -> {
+                        rows[idx] = ProviderCandidateRow { boundary: row.boundary, provider_identity: absent };
+                        scan(rows, exts, absent, idx + 1u64, masked + 1u64)
+                    },
+                    false -> scan(rows, exts, absent, idx + 1u64, masked)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Elaboration::binder_renaming`: returns `found: false` when
+// `callee == caller` or when both resolve to the same `(index, generation)`.
+public machine binder_renaming_distinct(
+    entries: @[BinderEntry],
+    callee: u32,
+    caller: u32
+) -> BinderRenamingResult
+    reaches none
+{
+    let none_result: BinderRenamingResult = BinderRenamingResult {
+        found: false,
+        callee_index: 0u32,
+        callee_generation: 0u32,
+        caller_index: 0u32,
+        caller_generation: 0u32
+    };
+    match callee == caller || entries.length == 0u64 {
+        true -> none_result,
+        false -> {
+            let callee_pos: u64 = find_index(entries, callee, 0u64);
+            match callee_pos < entries.length {
+                false -> none_result,
+                true -> {
+                    let caller_pos: u64 = find_index(entries, caller, 0u64);
+                    match caller_pos < entries.length {
+                        false -> none_result,
+                        true -> {
+                            let ce: BinderEntry = entries[callee_pos];
+                            let cr: BinderEntry = entries[caller_pos];
+                            let same: bool = ce.binder_index == cr.binder_index && ce.binder_generation == cr.binder_generation;
+                            match same {
+                                true -> none_result,
+                                false ->
+                                    BinderRenamingResult {
+                                        found: true,
+                                        callee_index: ce.binder_index,
+                                        callee_generation: ce.binder_generation,
+                                        caller_index: cr.binder_index,
+                                        caller_generation: cr.binder_generation
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_index(
+        rows: @[BinderEntry],
+        target_machine: u32,
+        idx: u64
+    ) -> u64
+        requires idx <= rows.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx < rows.length {
+            false -> rows.length,
+            true ->
+                match rows[idx].machine_id == target_machine {
+                    true -> idx,
+                    false -> find_index(rows, target_machine, idx + 1u64)
+                }
+        }
+    }
+}
