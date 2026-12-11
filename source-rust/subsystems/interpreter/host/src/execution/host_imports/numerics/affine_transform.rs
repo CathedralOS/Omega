@@ -33,19 +33,15 @@ impl AffineTransformImport {
         {
             return Ok(None);
         }
-        let expected = target::normalize_foreign_locator(
+        if !matches!(
+            locator.locator(),
             ForeignLocatorCandidate::MachODylibSymbol {
-                install_name:
-                    b"/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics"
-                        .to_vec(),
-                symbol: b"_CGAffineTransformMake".to_vec(),
-            },
-            target,
-        )
-        .map_err(|_| {
-            TerminalRuntimeError::InvalidProvision("CoreGraphics host locator is invalid")
-        })?;
-        if *locator != expected {
+                install_name,
+                symbol,
+            } if install_name.as_slice()
+                == b"/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics"
+                && symbol.as_slice() == b"_CGAffineTransformMake"
+        ) {
             return Ok(None);
         }
         let scalar = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);

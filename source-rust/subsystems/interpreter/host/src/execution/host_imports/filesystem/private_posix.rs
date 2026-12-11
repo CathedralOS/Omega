@@ -101,24 +101,21 @@ pub(in super::super) struct PrivatePosixLibcImport {
 fn glibc_errno_location(
     locator: &target::NormalizedForeignLocator,
 ) -> Result<bool, TerminalRuntimeError> {
-    let target = locator.target();
-    let version: &[u8] = match target {
+    let expected_version: &[u8] = match locator.target() {
         TargetProfile::LinuxX64 => b"GLIBC_2.2.5",
         TargetProfile::LinuxArm64 => b"GLIBC_2.17",
         _ => return Ok(false),
     };
-    target::normalize_foreign_locator(
+    Ok(matches!(
+        locator.locator(),
         target::ForeignLocatorCandidate::ElfVersioned {
-            object: b"libc.so.6".to_vec(),
-            symbol: b"__errno_location".to_vec(),
-            version: version.to_vec(),
-        },
-        target,
-    )
-    .map(|offered| offered == *locator)
-    .map_err(|_| {
-        TerminalRuntimeError::InvalidProvision("glibc __errno_location is not a valid locator")
-    })
+            object,
+            symbol,
+            version,
+        } if object.as_slice() == b"libc.so.6"
+            && symbol.as_slice() == b"__errno_location"
+            && version.as_slice() == expected_version
+    ))
 }
 
 fn i32_type() -> IntegerType {

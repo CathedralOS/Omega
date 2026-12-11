@@ -8,6 +8,7 @@ use filesystem_and_stdio.omg as fsio;
 use scalar_record_and_network_address.omg as srna;
 use windows_network_and_gui.omg as wng;
 use topology_and_wasm_intrinsics.omg as twi;
+use windows_filesystem_handles.omg as wfh;
 
 public trait InterpreterHostImportsTests {
     machine run()
@@ -1001,4 +1002,58 @@ public machine test_topology_queries_and_wasm_atomic_wait()
     require_true(w_zero.outcome == |twi|::WASM_WAIT_OUTCOME_TIMED_OUT && w_zero.return_code == 2i32 && w_zero.sleep_nanoseconds == 0u64);
     let w_pos: |twi|::WasmAtomicWaitDecision = |twi|::evaluate_wasm_atomic_wait(5u64, 5u64, 2500u64 as i64);
     require_true(w_pos.outcome == |twi|::WASM_WAIT_OUTCOME_TIMED_OUT && w_pos.return_code == 2i32 && w_pos.sleep_nanoseconds == 2500u64);
+}
+
+public machine test_windows_filesystem_handles_and_nt_open_relative()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable slots: [|wfh|::WindowsHandleSlot; 4] = [
+        |wfh|::WindowsHandleSlot { state: |wfh|::HANDLE_SLOT_EMPTY, native_handle: 0i64 },
+        |wfh|::WindowsHandleSlot { state: |wfh|::HANDLE_SLOT_EMPTY, native_handle: 0i64 },
+        |wfh|::WindowsHandleSlot { state: |wfh|::HANDLE_SLOT_EMPTY, native_handle: 0i64 },
+        |wfh|::WindowsHandleSlot { state: |wfh|::HANDLE_SLOT_EMPTY, native_handle: 0i64 }
+    ];
+    let st0: |wfh|::WindowsHandleTableState = |wfh|::WindowsHandleTableState { active_length: 0u64, first_free_slot: 0u64 };
+
+    // Null/INVALID_HANDLE_VALUE (-1) pass through without consuming slots.
+    let passthrough: |wfh|::WindowsHandleAcquireResult = |wfh|::acquire_windows_guest_handle(@mutable slots[..], st0, -1i64);
+    require_true(passthrough.succeeded && passthrough.guest_handle == -1i64 && passthrough.table_state.active_length == 0u64);
+
+    let h0: |wfh|::WindowsHandleAcquireResult = |wfh|::acquire_windows_guest_handle(@mutable slots[..], passthrough.table_state, 400i64);
+    let h1: |wfh|::WindowsHandleAcquireResult = |wfh|::acquire_windows_guest_handle(@mutable slots[..], h0.table_state, 404i64);
+    require_true(h0.succeeded && h0.guest_handle == 3i64 && h1.succeeded && h1.guest_handle == 4i64);
+
+    // Uncertain tombstone on 4 blocks reuse and rejects translation; closing 3 reuses 3.
+    |wfh|::mark_windows_handle_uncertain(@mutable slots[..], h1.table_state.active_length, 4i64);
+    let st_closed: |wfh|::WindowsHandleTableState = |wfh|::close_windows_handle_succeeded(@mutable slots[..], h1.table_state, 3i64);
+    let h2: |wfh|::WindowsHandleAcquireResult = |wfh|::acquire_windows_guest_handle(@mutable slots[..], st_closed, 408i64);
+    let h3: |wfh|::WindowsHandleAcquireResult = |wfh|::acquire_windows_guest_handle(@mutable slots[..], h2.table_state, 412i64);
+    require_true(h2.succeeded && h2.guest_handle == 3i64 && h3.succeeded && h3.guest_handle == 5i64);
+
+    let t_null: |wfh|::WindowsHandleTranslateResult = |wfh|::translate_windows_guest_handle(@slots[..], h3.table_state.active_length, 0i64);
+    require_true(t_null.status == |wfh|::HANDLE_TRANSLATE_OK && t_null.native_handle == 0i64);
+    let t_open: |wfh|::WindowsHandleTranslateResult = |wfh|::translate_windows_guest_handle(@slots[..], h3.table_state.active_length, 3i64);
+    require_true(t_open.status == |wfh|::HANDLE_TRANSLATE_OK && t_open.native_handle == 408i64);
+    let t_uncertain: |wfh|::WindowsHandleTranslateResult = |wfh|::translate_windows_guest_handle(@slots[..], h3.table_state.active_length, 4i64);
+    require_true(t_uncertain.status == |wfh|::HANDLE_TRANSLATE_UNCERTAIN);
+    let t_unknown: |wfh|::WindowsHandleTranslateResult = |wfh|::translate_windows_guest_handle(@slots[..], h3.table_state.active_length, 99i64);
+    require_true(t_unknown.status == |wfh|::HANDLE_TRANSLATE_UNKNOWN);
+
+    // NtOpenFile object attributes, UNICODE_STRING, operands, and WCHAR NUL terminator checks.
+    require_true(|wfh|::validate_open_relative_attributes(48u32, 3i64, 4096u32, 0u64, 0u64));
+    require_true(!|wfh|::validate_open_relative_attributes(48u32, 0i64, 4096u32, 0u64, 0u64));
+    let uni_ok: |wfh|::UnicodeLengthResult = |wfh|::validate_open_relative_unicode(10u16, 8192u16);
+    require_true(uni_ok.is_valid && uni_ok.utf16_unit_count == 5u64);
+    require_true(!|wfh|::validate_open_relative_unicode(9u16, 8192u16).is_valid);
+    require_true(|wfh|::validate_open_relative_operands(1114240u32, 7u32, 2113568u32));
+    require_true(!|wfh|::validate_open_relative_operands(1114242u32, 7u32, 2113568u32));
+
+    let wide_ok: [u8; 4] = [97u8, 0u8, 0u8, 0u8];
+    let wide_no_nul: [u8; 4] = [97u8, 0u8, 98u8, 0u8];
+    let wide_odd: [u8; 3] = [97u8, 0u8, 0u8];
+    require_true(|wfh|::validate_wide_path_terminated(@wide_ok[..]));
+    require_true(!|wfh|::validate_wide_path_terminated(@wide_no_nul[..]));
+    require_true(!|wfh|::validate_wide_path_terminated(@wide_odd[..]));
 }

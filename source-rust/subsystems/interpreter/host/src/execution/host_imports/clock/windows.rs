@@ -45,36 +45,25 @@ impl WindowsWord {
 pub(super) fn select(
     locator: &NormalizedForeignLocator,
 ) -> Result<Option<(ClockNamespace, ClockImplementation)>, TerminalRuntimeError> {
-    for (export, implementation) in [
-        (
-            b"QueryPerformanceCounter".as_slice(),
-            ClockImplementation::WindowsWord(WindowsWord::Counter),
-        ),
-        (
-            b"QueryPerformanceFrequency".as_slice(),
-            ClockImplementation::WindowsWord(WindowsWord::Frequency),
-        ),
-        (
-            b"GetSystemTimePreciseAsFileTime".as_slice(),
-            ClockImplementation::WindowsWord(WindowsWord::FileTime),
-        ),
-        (b"Sleep".as_slice(), ClockImplementation::WindowsSleep),
-    ] {
-        let offered = target::normalize_foreign_locator(
-            target::ForeignLocatorCandidate::PeByName {
-                library: b"kernel32.dll".to_vec(),
-                export: export.to_vec(),
-            },
-            locator.target(),
-        )
-        .map_err(|_| {
-            TerminalRuntimeError::InvalidProvision("clock implementation has an invalid locator")
-        })?;
-        if offered == *locator {
-            return Ok(Some((ClockNamespace::Windows, implementation)));
-        }
+    if !locator.target().imports_through_pe() {
+        return Ok(None);
     }
-    Ok(None)
+    let target::ForeignLocatorCandidate::PeByName { library, export } = locator.locator() else {
+        return Ok(None);
+    };
+    if library.as_slice() != b"kernel32.dll" {
+        return Ok(None);
+    }
+    let implementation = match export.as_slice() {
+        b"QueryPerformanceCounter" => ClockImplementation::WindowsWord(WindowsWord::Counter),
+        b"QueryPerformanceFrequency" => ClockImplementation::WindowsWord(WindowsWord::Frequency),
+        b"GetSystemTimePreciseAsFileTime" => {
+            ClockImplementation::WindowsWord(WindowsWord::FileTime)
+        }
+        b"Sleep" => ClockImplementation::WindowsSleep,
+        _ => return Ok(None),
+    };
+    Ok(Some((ClockNamespace::Windows, implementation)))
 }
 
 pub(super) fn word_loan_valid(

@@ -42,33 +42,24 @@ pub(super) fn select(
     if !matches!(target, TargetProfile::MacosArm64 | TargetProfile::MacosX64) {
         return Ok(None);
     }
-    for (symbol, implementation) in [
-        (
-            b"_clock_gettime_nsec_np".as_slice(),
-            ClockImplementation::Read,
-        ),
-        (
-            b"_clock_gettime".as_slice(),
-            ClockImplementation::ReadTimespec,
-        ),
-        (b"_poll".as_slice(), ClockImplementation::Poll),
-        (b"_nanosleep".as_slice(), ClockImplementation::Nanosleep),
-    ] {
-        let offered = target::normalize_foreign_locator(
-            target::ForeignLocatorCandidate::MachODylibSymbol {
-                install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
-                symbol: symbol.to_vec(),
-            },
-            target,
-        )
-        .map_err(|_| {
-            TerminalRuntimeError::InvalidProvision("clock implementation has an invalid locator")
-        })?;
-        if offered == *locator {
-            return Ok(Some((ClockNamespace::Darwin, implementation)));
-        }
+    let target::ForeignLocatorCandidate::MachODylibSymbol {
+        install_name,
+        symbol,
+    } = locator.locator()
+    else {
+        return Ok(None);
+    };
+    if install_name.as_slice() != b"/usr/lib/libSystem.B.dylib" {
+        return Ok(None);
     }
-    Ok(None)
+    let implementation = match symbol.as_slice() {
+        b"_clock_gettime_nsec_np" => ClockImplementation::Read,
+        b"_clock_gettime" => ClockImplementation::ReadTimespec,
+        b"_poll" => ClockImplementation::Poll,
+        b"_nanosleep" => ClockImplementation::Nanosleep,
+        _ => return Ok(None),
+    };
+    Ok(Some((ClockNamespace::Darwin, implementation)))
 }
 
 pub(super) fn validate(

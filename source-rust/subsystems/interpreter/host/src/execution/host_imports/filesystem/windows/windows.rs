@@ -17,6 +17,7 @@ pub(super) mod mapped;
 #[derive(Default)]
 pub(super) struct Handles {
     entries: Vec<Option<State>>,
+    first_free_slot: usize,
 }
 
 enum State {
@@ -53,35 +54,49 @@ impl Handles {
         if native == 0 || native == -1 {
             return Ok(native);
         }
-        if let Some(index) = self.entries.iter().position(Option::is_none) {
-            let guest = i64::try_from(index)
+        if let Some(offset) = self
+            .entries
+            .get(self.first_free_slot..)
+            .and_then(|tail| tail.iter().position(Option::is_none))
+        {
+            let slot_index = self.first_free_slot + offset;
+            let guest = i64::try_from(slot_index)
                 .ok()
-                .and_then(|offset| offset.checked_add(3))
+                .and_then(|slot_offset| slot_offset.checked_add(3))
                 .ok_or_else(|| rejection("guest Windows handle namespace is exhausted"))?;
-            self.entries[index] = Some(State::Open(native));
+            self.entries[slot_index] = Some(State::Open(native));
+            self.first_free_slot = slot_index + 1;
             return Ok(guest);
         }
-        let index = self.entries.len();
-        let guest = i64::try_from(index)
+        let slot_index = self.entries.len();
+        let guest = i64::try_from(slot_index)
             .ok()
-            .and_then(|offset| offset.checked_add(3))
+            .and_then(|slot_offset| slot_offset.checked_add(3))
             .ok_or_else(|| rejection("guest Windows handle namespace is exhausted"))?;
         self.entries.push(Some(State::Open(native)));
+        self.first_free_slot = self.entries.len();
         Ok(guest)
     }
 
     fn close_succeeded(&mut self, guest: i64) {
-        if let Some(slot) = Self::slot_index(guest).and_then(|index| self.entries.get_mut(index)) {
+        if let Some(slot_index) = Self::slot_index(guest)
+            && let Some(slot) = self.entries.get_mut(slot_index)
+        {
             *slot = None;
+            self.first_free_slot = self.first_free_slot.min(slot_index);
         }
     }
 
     fn mark_uncertain(&mut self, guest: i64) {
-        if let Some(index) = Self::slot_index(guest) {
-            if index >= self.entries.len() {
-                self.entries.resize_with(index + 1, || None);
+        if let Some(slot_index) = Self::slot_index(guest) {
+            let previous_length = self.entries.len();
+            if slot_index >= previous_length {
+                self.entries.resize_with(slot_index + 1, || None);
+                if slot_index > previous_length {
+                    self.first_free_slot = self.first_free_slot.min(previous_length);
+                }
             }
-            self.entries[index] = Some(State::Uncertain);
+            self.entries[slot_index] = Some(State::Uncertain);
         }
     }
 }
@@ -241,7 +256,7 @@ fn validate_open_relative_unicode(
     Ok(usize::from(name_bytes / 2))
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 fn validate_open_relative_operands(
     access: u32,
     sharing: u32,
