@@ -85,6 +85,75 @@ failed_display!(
     "post-allocation invariant violated"
 );
 
+const INLINE_VIEW_LIMIT: usize = 128;
+
+/// Stack-inline per-view unit-footprint bitmasks (`units ∪ write_units`) for
+/// O(1) interference-edge overlap checks without repeated `footprints_overlap`
+/// slice scans. Falls back to `PhysicalRegisterModel::view` when a target
+/// exposes more than 128 views or unit IDs >= 128.
+struct ViewUnitFootprints {
+    active: bool,
+    view_count: usize,
+    masks: [u128; INLINE_VIEW_LIMIT],
+}
+
+impl ViewUnitFootprints {
+    fn from_model(model: &register_model::PhysicalRegisterModel) -> Self {
+        let mut table = Self {
+            active: false,
+            view_count: model.views.len(),
+            masks: [0u128; INLINE_VIEW_LIMIT],
+        };
+        if model.views.len() > INLINE_VIEW_LIMIT {
+            return table;
+        }
+        for (idx, view) in model.views.iter().enumerate() {
+            if usize::from(view.id.0) != idx {
+                return table;
+            }
+            let mut mask = 0u128;
+            for unit in view.units.iter().chain(&view.write_units) {
+                if unit.0 >= 128 {
+                    return table;
+                }
+                mask |= 1u128 << unit.0;
+            }
+            table.masks[idx] = mask;
+        }
+        table.active = true;
+        table
+    }
+
+    #[inline]
+    fn contains_view(
+        &self,
+        model: &register_model::PhysicalRegisterModel,
+        id: RegisterViewId,
+    ) -> bool {
+        if self.active {
+            usize::from(id.0) < self.view_count
+        } else {
+            model.view(id).is_some()
+        }
+    }
+
+    #[inline]
+    fn footprints_overlap(
+        &self,
+        model: &register_model::PhysicalRegisterModel,
+        first: RegisterViewId,
+        second: RegisterViewId,
+    ) -> bool {
+        if self.active {
+            (self.masks[usize::from(first.0)] & self.masks[usize::from(second.0)]) != 0
+        } else {
+            let first_model = model.view(first).expect("validated above");
+            let second_model = model.view(second).expect("validated above");
+            first_model.footprints_overlap(second_model)
+        }
+    }
+}
+
 /// Verifies all post-allocation invariants across a compiled program in O(N) time:
 /// 1. Selected-function structural invariants (every `FrameStorageSlotId` /
 ///    `LocalStorageSlotId` exists, every `VirtualRegisterOrigin` is live, and
@@ -109,6 +178,7 @@ pub fn verify_post_allocation_invariants(
         });
     }
 
+    let footprints = ViewUnitFootprints::from_model(environment.physical().model());
     let mut assigned: StampMap<RegisterViewId> = StampMap::new();
     for ((function, function_ranges), function_homes) in selected
         .functions
@@ -129,6 +199,7 @@ pub fn verify_post_allocation_invariants(
             function_ranges,
             function_homes,
             environment,
+            &footprints,
             &mut assigned,
         )?;
     }
@@ -144,8 +215,16 @@ pub fn verify_function_register_homes(
     homes: &FunctionRegisterHomes,
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> Result<(), PostAllocationInvariantError> {
+    let footprints = ViewUnitFootprints::from_model(environment.physical().model());
     let mut assigned = StampMap::new();
-    verify_function_register_homes_with_scratch(function, ranges, homes, environment, &mut assigned)
+    verify_function_register_homes_with_scratch(
+        function,
+        ranges,
+        homes,
+        environment,
+        &footprints,
+        &mut assigned,
+    )
 }
 
 fn verify_function_register_homes_with_scratch(
@@ -153,6 +232,7 @@ fn verify_function_register_homes_with_scratch(
     ranges: &FunctionLiveRanges,
     homes: &FunctionRegisterHomes,
     environment: &ValidatedTargetRegisterEnvironment,
+    footprints: &ViewUnitFootprints,
     assigned: &mut StampMap<RegisterViewId>,
 ) -> Result<(), PostAllocationInvariantError> {
     assigned.clear();
@@ -161,7 +241,7 @@ fn verify_function_register_homes_with_scratch(
     assigned.prepare_len(function.virtual_registers.len());
 
     for home in &homes.assignments {
-        if model.view(home.view).is_none() {
+        if !footprints.contains_view(model, home.view) {
             return Err(PostAllocationInvariantError::UnknownRegisterView {
                 machine,
                 register: home.virtual_register,
@@ -209,9 +289,9 @@ fn verify_function_register_homes_with_scratch(
                 shared_unit,
             });
         }
-        let first_model = model.view(first_view).expect("validated above");
-        let second_model = model.view(second_view).expect("validated above");
-        if first_model.footprints_overlap(second_model) {
+        if footprints.footprints_overlap(model, first_view, second_view) {
+            let first_model = model.view(first_view).expect("validated above");
+            let second_model = model.view(second_view).expect("validated above");
             let shared_unit = first_model
                 .units
                 .iter()
@@ -306,7 +386,7 @@ pub fn verify_spill_reload_not_clobbered(
         }
     };
 
-    let mut predecessors: Option<Vec<Vec<usize>>> = None;
+    let mut predecessors: Option<(Vec<u32>, Vec<u32>)> = None;
     let block_count = function.blocks.len();
 
     // Lazily allocate visited-block tracking only if a reload escapes its basic block,
@@ -324,10 +404,9 @@ pub fn verify_spill_reload_not_clobbered(
         let mut safe_in_block = false;
         let start_body_idx = if found_reload {
             block.instructions.len()
-        } else if let Some(pos) = block
-            .instructions
-            .iter()
-            .position(|inst| inst.id == reload_id)
+        } else if let Some(pos) = function
+            .blocks
+            .instruction_index_in_block(block_idx, reload_id)
         {
             found_reload = true;
             pos
@@ -357,21 +436,39 @@ pub fn verify_spill_reload_not_clobbered(
         }
 
         // Reached the top of `block_idx` without hitting a victim boundary;
-        // walk CFG predecessors (visiting each block at most once).
-        let preds = predecessors.get_or_insert_with(|| {
+        // walk CFG predecessors (visiting each block at most once) via flat CSR.
+        let (pred_offsets, pred_edges) = predecessors.get_or_insert_with(|| {
             visited_block.resize(block_count, false);
-            let mut p = vec![Vec::new(); block_count];
-            for (src_idx, src_block) in function.blocks.iter().enumerate() {
+            let mut offsets = vec![0u32; block_count + 1];
+            for src_block in function.blocks.iter() {
                 for succ in terminator_successors(&src_block.terminator) {
                     if let Some(dst_idx) = function.block_index(succ.block) {
-                        p[dst_idx].push(src_idx);
+                        offsets[dst_idx + 1] += 1;
                     }
                 }
             }
-            p
+            for i in 0..block_count {
+                offsets[i + 1] += offsets[i];
+            }
+            let total_edges = offsets[block_count] as usize;
+            let mut cursors = offsets[..block_count].to_vec();
+            let mut edges = vec![0u32; total_edges];
+            for (src_idx, src_block) in function.blocks.iter().enumerate() {
+                for succ in terminator_successors(&src_block.terminator) {
+                    if let Some(dst_idx) = function.block_index(succ.block) {
+                        let slot = cursors[dst_idx] as usize;
+                        edges[slot] = src_idx as u32;
+                        cursors[dst_idx] += 1;
+                    }
+                }
+            }
+            (offsets, edges)
         });
 
-        for &pred in &preds[block_idx] {
+        let start = pred_offsets[block_idx] as usize;
+        let end = pred_offsets[block_idx + 1] as usize;
+        for &pred_u32 in &pred_edges[start..end] {
+            let pred = pred_u32 as usize;
             if !visited_block[pred] {
                 visited_block[pred] = true;
                 worklist.push(pred);
@@ -397,7 +494,10 @@ pub fn verify_spill_reload_not_clobbered(
                 }
             }
             if !hit_boundary {
-                for &next_pred in &preds[pred_idx] {
+                let pstart = pred_offsets[pred_idx] as usize;
+                let pend = pred_offsets[pred_idx + 1] as usize;
+                for &next_pred_u32 in &pred_edges[pstart..pend] {
+                    let next_pred = next_pred_u32 as usize;
                     if !visited_block[next_pred] {
                         visited_block[next_pred] = true;
                         worklist.push(next_pred);
@@ -1048,5 +1148,30 @@ mod tests {
                 frame_size: 12,
             })
         );
+    }
+
+    #[test]
+    fn view_unit_footprints_matches_model_for_all_view_pairs() {
+        for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+            let env = register_environment::baseline_target_register_environment(target)
+                .expect("baseline target register environment");
+            let model = env.physical().model();
+            let footprints = ViewUnitFootprints::from_model(model);
+            for a in &model.views {
+                assert!(footprints.contains_view(model, a.id));
+                for b in &model.views {
+                    assert_eq!(
+                        footprints.footprints_overlap(model, a.id, b.id),
+                        a.footprints_overlap(b),
+                        "mismatch for views {:?} and {:?} on {:?}",
+                        a.id,
+                        b.id,
+                        target
+                    );
+                }
+            }
+            let invalid = RegisterViewId(u16::try_from(model.views.len()).unwrap_or(u16::MAX));
+            assert!(!footprints.contains_view(model, invalid));
+        }
     }
 }
