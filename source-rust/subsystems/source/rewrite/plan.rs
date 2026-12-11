@@ -339,41 +339,43 @@ fn expand_inline_prefix_deletion(source: &str, raw: Span) -> Span {
 
 /// Resolve `terminates?` inside a machine header starting at or before `machine_span`.
 fn resolve_terminates_opt_out(tokens: &[CodeTok<'_>], machine_span: Span) -> Result<Span, String> {
-    let start_idx = find_machine_header_start(tokens, machine_span)?;
-    let header_end = find_machine_header_end(tokens, start_idx);
+    let header_start_index = find_machine_header_start(tokens, machine_span)?;
+    let header_end_index = find_machine_header_end(tokens, header_start_index);
 
-    let mut paren = 0usize;
-    let mut bracket = 0usize;
-    let mut found = None;
-    for i in start_idx..header_end {
-        match tokens[i].kind {
-            TokenKind::Punctuation(PunctuationKind::LeftParen) => paren += 1,
-            TokenKind::Punctuation(PunctuationKind::RightParen) => paren = paren.saturating_sub(1),
-            TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket += 1,
+    let mut parenthesis_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    let mut terminates_span = None;
+    for token_index in header_start_index..header_end_index {
+        match tokens[token_index].kind {
+            TokenKind::Punctuation(PunctuationKind::LeftParen) => parenthesis_depth += 1,
+            TokenKind::Punctuation(PunctuationKind::RightParen) => {
+                parenthesis_depth = parenthesis_depth.saturating_sub(1)
+            }
+            TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket_depth += 1,
             TokenKind::Punctuation(PunctuationKind::RightBracket) => {
-                bracket = bracket.saturating_sub(1)
+                bracket_depth = bracket_depth.saturating_sub(1)
             }
             _ => {}
         }
-        if paren == 0
-            && bracket == 0
-            && is_ident(tokens[i], "terminates")
-            && i + 1 < header_end
-            && is_punct(tokens[i + 1], PunctuationKind::Question)
+        if parenthesis_depth == 0
+            && bracket_depth == 0
+            && is_ident(tokens[token_index], "terminates")
+            && token_index + 1 < header_end_index
+            && is_punct(tokens[token_index + 1], PunctuationKind::Question)
         {
-            if found.is_some() {
+            if terminates_span.is_some() {
                 return Err(format!(
                     "ambiguous multiple `terminates?` clauses in machine header at bytes {}..{}",
                     machine_span.start, machine_span.end
                 ));
             }
-            found = Some(Span {
-                start: tokens[i].span.start,
-                end: tokens[i + 1].span.end,
+            terminates_span = Some(Span {
+                start: tokens[token_index].span.start,
+                end: tokens[token_index + 1].span.end,
             });
         }
     }
-    found.ok_or_else(|| {
+    terminates_span.ok_or_else(|| {
         format!(
             "cannot locate `terminates?` clause in machine header at bytes {}..{}",
             machine_span.start, machine_span.end
@@ -387,101 +389,113 @@ fn resolve_keyword_question(
     keyword_span: Span,
     keyword: &str,
 ) -> Result<Span, String> {
-    let idx = tokens
+    let keyword_index = tokens
         .iter()
-        .position(|t| t.span.start == keyword_span.start && is_ident(*t, keyword))
+        .position(|token| token.span.start == keyword_span.start && is_ident(*token, keyword))
         .ok_or_else(|| {
             format!(
                 "cannot locate `{keyword}?` keyword at bytes {}..{}",
                 keyword_span.start, keyword_span.end
             )
         })?;
-    if idx + 1 >= tokens.len() || !is_punct(tokens[idx + 1], PunctuationKind::Question) {
+    if keyword_index + 1 >= tokens.len()
+        || !is_punct(tokens[keyword_index + 1], PunctuationKind::Question)
+    {
         return Err(format!(
             "refusing to strip guaranteed `{keyword}` clause (missing `?`) at bytes {}..{}",
             keyword_span.start, keyword_span.end
         ));
     }
     Ok(Span {
-        start: tokens[idx].span.start,
-        end: tokens[idx + 1].span.end,
+        start: tokens[keyword_index].span.start,
+        end: tokens[keyword_index + 1].span.end,
     })
 }
 
 /// Resolve `crashes? <Cause> [route guards...]` anchored at `keyword_span`.
 fn resolve_crashes_opt_out(tokens: &[CodeTok<'_>], keyword_span: Span) -> Result<Span, String> {
-    let idx = tokens
+    let crashes_keyword_index = tokens
         .iter()
-        .position(|t| t.span.start == keyword_span.start && is_ident(*t, "crashes"))
+        .position(|token| token.span.start == keyword_span.start && is_ident(*token, "crashes"))
         .ok_or_else(|| {
             format!(
                 "cannot locate `crashes?` keyword at bytes {}..{}",
                 keyword_span.start, keyword_span.end
             )
         })?;
-    if idx + 1 >= tokens.len() || !is_punct(tokens[idx + 1], PunctuationKind::Question) {
+    if crashes_keyword_index + 1 >= tokens.len()
+        || !is_punct(tokens[crashes_keyword_index + 1], PunctuationKind::Question)
+    {
         return Err(format!(
             "refusing to strip guaranteed `crashes` clause (missing `?`) at bytes {}..{}",
             keyword_span.start, keyword_span.end
         ));
     }
-    let clause_end = scan_header_clause_end(tokens, idx + 2);
-    if clause_end <= idx + 2 {
+    let clause_end_index = scan_header_clause_end(tokens, crashes_keyword_index + 2);
+    if clause_end_index <= crashes_keyword_index + 2 {
         return Err(format!(
             "malformed `crashes?` clause at bytes {}..{}",
             keyword_span.start, keyword_span.end
         ));
     }
     Ok(Span {
-        start: tokens[idx].span.start,
-        end: tokens[clause_end - 1].span.end,
+        start: tokens[crashes_keyword_index].span.start,
+        end: tokens[clause_end_index - 1].span.end,
     })
 }
 
 /// Resolve `invokes <handler>` anchored at `clause_span` (either on `invokes` or on `<handler>`).
 fn resolve_invokes_clause(tokens: &[CodeTok<'_>], clause_span: Span) -> Result<Span, String> {
-    let pos = tokens.partition_point(|t| t.span.start < clause_span.start);
-    let invokes_idx = if pos < tokens.len() && is_ident(tokens[pos], "invokes") {
-        pos
-    } else if pos > 0 && is_ident(tokens[pos - 1], "invokes") {
-        pos - 1
-    } else {
-        return Err(format!(
-            "cannot locate `invokes` keyword for clause at bytes {}..{}",
-            clause_span.start, clause_span.end
-        ));
-    };
-    let clause_end = scan_header_clause_end(tokens, invokes_idx + 1);
-    if clause_end <= invokes_idx + 1 {
+    let clause_anchor_index = tokens.partition_point(|token| token.span.start < clause_span.start);
+    let invokes_keyword_index =
+        if clause_anchor_index < tokens.len() && is_ident(tokens[clause_anchor_index], "invokes") {
+            clause_anchor_index
+        } else if clause_anchor_index > 0 && is_ident(tokens[clause_anchor_index - 1], "invokes") {
+            clause_anchor_index - 1
+        } else {
+            return Err(format!(
+                "cannot locate `invokes` keyword for clause at bytes {}..{}",
+                clause_span.start, clause_span.end
+            ));
+        };
+    let clause_end_index = scan_header_clause_end(tokens, invokes_keyword_index + 1);
+    if clause_end_index <= invokes_keyword_index + 1 {
         return Err(format!(
             "malformed `invokes` clause at bytes {}..{}",
             clause_span.start, clause_span.end
         ));
     }
     Ok(Span {
-        start: tokens[invokes_idx].span.start,
-        end: tokens[clause_end - 1].span.end,
+        start: tokens[invokes_keyword_index].span.start,
+        end: tokens[clause_end_index - 1].span.end,
     })
 }
 
 fn find_machine_header_start(tokens: &[CodeTok<'_>], machine_span: Span) -> Result<usize, String> {
-    let idx = tokens.partition_point(|t| t.span.start < machine_span.start);
+    let anchor_token_index = tokens.partition_point(|token| token.span.start < machine_span.start);
     // `machine_span` may point to the machine's name identifier OR to the `machine` keyword.
-    if idx < tokens.len() && tokens[idx].kind == TokenKind::Keyword(KeywordKind::Machine) {
-        return Ok(idx);
+    if anchor_token_index < tokens.len()
+        && tokens[anchor_token_index].kind == TokenKind::Keyword(KeywordKind::Machine)
+    {
+        return Ok(anchor_token_index);
     }
     // Search backward a few tokens for `machine` keyword (handles name span or modifiers).
-    let search_from = idx.saturating_sub(8);
-    for i in (search_from..idx.min(tokens.len())).rev() {
-        if tokens[i].kind == TokenKind::Keyword(KeywordKind::Machine) {
-            return Ok(i);
+    let search_from = anchor_token_index.saturating_sub(8);
+    for token_index in (search_from..anchor_token_index.min(tokens.len())).rev() {
+        if tokens[token_index].kind == TokenKind::Keyword(KeywordKind::Machine) {
+            return Ok(token_index);
         }
     }
     // Or forward a few tokens if `machine_span` started at `public`/`boundary`.
-    let search_to = (idx + 4).min(tokens.len());
-    for (i, tok) in tokens.iter().enumerate().take(search_to).skip(idx) {
-        if tok.kind == TokenKind::Keyword(KeywordKind::Machine) {
-            return Ok(i);
+    let search_to = (anchor_token_index + 4).min(tokens.len());
+    for (token_index, token) in tokens
+        .iter()
+        .enumerate()
+        .take(search_to)
+        .skip(anchor_token_index)
+    {
+        if token.kind == TokenKind::Keyword(KeywordKind::Machine) {
+            return Ok(token_index);
         }
     }
     Err(format!(
@@ -490,28 +504,32 @@ fn find_machine_header_start(tokens: &[CodeTok<'_>], machine_span: Span) -> Resu
     ))
 }
 
-fn find_machine_header_end(tokens: &[CodeTok<'_>], start_idx: usize) -> usize {
-    let mut paren = 0usize;
-    let mut bracket = 0usize;
-    let mut brace = 0usize;
-    for (i, tok) in tokens.iter().enumerate().skip(start_idx) {
-        if paren == 0
-            && bracket == 0
-            && brace == 0
-            && (is_punct(*tok, PunctuationKind::LeftBrace)
-                || is_punct(*tok, PunctuationKind::Semicolon))
+fn find_machine_header_end(tokens: &[CodeTok<'_>], header_start_index: usize) -> usize {
+    let mut parenthesis_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    let mut brace_depth = 0usize;
+    for (token_index, token) in tokens.iter().enumerate().skip(header_start_index) {
+        if parenthesis_depth == 0
+            && bracket_depth == 0
+            && brace_depth == 0
+            && (is_punct(*token, PunctuationKind::LeftBrace)
+                || is_punct(*token, PunctuationKind::Semicolon))
         {
-            return i;
+            return token_index;
         }
-        match tok.kind {
-            TokenKind::Punctuation(PunctuationKind::LeftParen) => paren += 1,
-            TokenKind::Punctuation(PunctuationKind::RightParen) => paren = paren.saturating_sub(1),
-            TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket += 1,
-            TokenKind::Punctuation(PunctuationKind::RightBracket) => {
-                bracket = bracket.saturating_sub(1)
+        match token.kind {
+            TokenKind::Punctuation(PunctuationKind::LeftParen) => parenthesis_depth += 1,
+            TokenKind::Punctuation(PunctuationKind::RightParen) => {
+                parenthesis_depth = parenthesis_depth.saturating_sub(1)
             }
-            TokenKind::Punctuation(PunctuationKind::LeftBrace) => brace += 1,
-            TokenKind::Punctuation(PunctuationKind::RightBrace) => brace = brace.saturating_sub(1),
+            TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket_depth += 1,
+            TokenKind::Punctuation(PunctuationKind::RightBracket) => {
+                bracket_depth = bracket_depth.saturating_sub(1)
+            }
+            TokenKind::Punctuation(PunctuationKind::LeftBrace) => brace_depth += 1,
+            TokenKind::Punctuation(PunctuationKind::RightBrace) => {
+                brace_depth = brace_depth.saturating_sub(1)
+            }
             _ => {}
         }
     }

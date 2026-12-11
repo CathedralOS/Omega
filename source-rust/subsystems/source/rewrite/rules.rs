@@ -62,14 +62,14 @@ impl RewriteRule {
     }
 
     pub fn roster_help() -> String {
-        let mut out = String::from("Registered rules:");
+        let mut rule_listing = String::from("Registered rules:");
         for &rule in Self::ALL {
-            out.push_str("\n  ");
-            out.push_str(rule.name());
-            out.push_str(" - ");
-            out.push_str(rule.description());
+            rule_listing.push_str("\n  ");
+            rule_listing.push_str(rule.name());
+            rule_listing.push_str(" - ");
+            rule_listing.push_str(rule.description());
         }
-        out
+        rule_listing
     }
 }
 
