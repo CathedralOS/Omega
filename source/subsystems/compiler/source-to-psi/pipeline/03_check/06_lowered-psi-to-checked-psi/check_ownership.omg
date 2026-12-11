@@ -971,10 +971,72 @@ public machine linear_fields_mask(
     requires pid < |psi|::MAX_PLACES
     terminates?
 {
-    let p: |psi|::Place = ir.places[pid];
-    transition p.copy_kind == |arena|::COPY_LINEAR {
-        true -> all_fields_mask(ir, pid),
+    let place: |psi|::Place = ir.places[pid];
+    transition place.copy_kind == |arena|::COPY_LINEAR {
+        true -> claims(prog, |psi|::strip_domains(prog, place.type_id), all_fields_mask(ir, pid)),
         _ -> 0
+    }
+
+    // A record inherits its members' claims. Only a nominal linear leaf
+    // with no linear children owes an independent claim on the whole value.
+    machine claims(
+        prog: @|pops|::ProgramArena,
+        owner: u16,
+        whole: u64
+    ) -> u64
+        terminates?
+    {
+        let declaration: u64 = |psi|::data_decl_id(owner);
+        transition |psi|::is_data_type(owner) && declaration > 0 && declaration < |arena|::MAX_DECLS {
+            true -> {
+                let record: |ptab|::Decl = prog.decls[declaration];
+                let first: u64 = record.first_member;
+                let count: u64 = record.member_count;
+                transition (record.flags & |arena|::FLAG_IS_SUM) == 0 && count > 0 && count <= 64 && first > 0 && first < |arena|::MAX_MEMBERS
+                        && first + count <= |arena|::MAX_MEMBERS {
+                    true -> fields(prog, first, first + count, 0, 0, whole),
+                    _ -> whole
+                }
+            },
+            _ -> whole
+        }
+    }
+    machine fields(
+        prog: @|pops|::ProgramArena,
+        member: u64,
+        end_member: u64,
+        offset: u64,
+        owned: u64,
+        whole: u64
+    ) -> u64
+        requires end_member <= |arena|::MAX_MEMBERS
+        terminates?
+    {
+        transition {
+            offset > 64 -> whole,
+            member >= end_member ->
+                match owned != 0 && bits_span_mask(0, offset) == whole {
+                    true -> owned,
+                    _ -> whole
+                },
+            member < |arena|::MAX_MEMBERS -> {
+                let field: |ptab|::Member = prog.members[member];
+                let identity: u64 = field.type_id as u64;
+                let field_type: u16 = member_type_to_data_ty(prog, field.type_id);
+                let width: u64 = data_leaf_count_chk(prog, field_type);
+                let linear: bool = type_is_linear(prog, field_type) || (identity > 0 && identity <= prog.type_count && identity < |arena|::MAX_TYPES
+                    && prog.types[identity].copy_kind == |arena|::COPY_LINEAR);
+                let next_owned: u64 = match linear {
+                    true -> owned | bits_span_mask(offset, width),
+                    _ -> owned
+                };
+                transition field.kind == |arena|::MEMBER_FIELD && identity > 0 && width > 0 && width <= 64 {
+                    true -> fields(prog, member + 1, end_member, offset + width, next_owned, whole),
+                    _ -> whole
+                }
+            },
+            _ -> whole
+        }
     }
 }
 

@@ -4695,8 +4695,8 @@ public machine lower_let(
             true -> find_eq_tok(ts, name_i + 2, 0),
             _ -> 0
         };
-        let is_expr_borrow: bool = eq_at > 0 && eq_at < 4094 && (|lcor|::tok_kind(ts, eq_at + 1) == |lex|::TOK_PIPE || (|llfp|::rhs_has_as_tok(ts, eq_at + 1)
-            && |lcor|::tok_kind(ts, eq_at + 1) != |lex|::TOK_AT && |lcor|::tok_kind(ts, eq_at - 1) != |lex|::TOK_RBRACKET));
+        let is_expr_borrow: bool = eq_at > 0 && eq_at < 4094 && (qualified_slice(ts, ty_i, eq_at) || |lcor|::tok_kind(ts, eq_at + 1) == |lex|::TOK_PIPE
+            || (|llfp|::rhs_has_as_tok(ts, eq_at + 1) && |lcor|::tok_kind(ts, eq_at + 1) != |lex|::TOK_AT && |lcor|::tok_kind(ts, eq_at - 1) != |lex|::TOK_RBRACKET));
         transition {
             !|lcor|::local_name_token(|lcor|::tok_kind(ts, name_i)) || |lcor|::tok_kind(ts, col_i) != |lex|::TOK_COLON || dup != 0 ->
                 |lcor|::fail_zero_d(ir, 193, n_pos),
@@ -4842,6 +4842,22 @@ public machine lower_let(
     }
 
     // Scan type tokens until `=` at angle/bracket depth 0 (handles `Pair<u64, u8>`, `Box<Pair<u64, u8>>`, `u<13>`, `u32 in Wrapping`).
+    // A domain after the closing bracket qualifies the view, not its element.
+    // Resolve the full type just as for a cast that produces a qualified view.
+    machine qualified_slice(
+        ts: @|lex|::TokenStream,
+        current: u64,
+        end_type: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            current >= end_type || current >= 4093 -> false,
+            |lcor|::tok_kind(ts, current) == |lex|::TOK_RBRACKET && |lcor|::tok_kind(ts, current + 1) == |lex|::TOK_IN -> true,
+            _ -> qualified_slice(ts, current + 1, end_type)
+        }
+    }
+
     machine find_eq_tok(
         ts: @|lex|::TokenStream,
         cur: u64,

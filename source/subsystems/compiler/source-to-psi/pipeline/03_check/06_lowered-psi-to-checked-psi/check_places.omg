@@ -2357,6 +2357,37 @@ public machine check_field_write_inst(
             _ -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok)
         }
     }
+    // All element writes of an inline array literal share the field slot.
+    // Publish its initialization and its claim together on the final element.
+    machine establish_field(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        ins: |psi|::Inst,
+        idx: u64,
+        pid: u64,
+        mask: u64,
+        cs: @mutable |cst|::CheckState
+    )
+        requires pid < |psi|::MAX_PLACES
+        terminates?
+    {
+        match idx < |psi|::MAX_INSTS && (ir.inst_flags[idx] & |psi|::INST_ARR_FIELD_INIT) != 0 {
+            true -> {
+            },
+            _ -> {
+                cs.place_init_mask[pid] = cs.place_init_mask[pid] | mask;
+                let claims: u64 = match ir.places[pid].copy_kind == |arena|::COPY_LINEAR {
+                    true -> mask & |cown|::linear_fields_mask(prog, ir, pid),
+                    _ ->
+                        match |cown|::type_is_linear(prog, ins.type_id) {
+                            true -> mask,
+                            _ -> 0
+                        }
+                };
+                cs.place_linear_mask[pid] = cs.place_linear_mask[pid] | claims;
+            }
+        };
+    }
     machine check_mut_large(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
@@ -2382,7 +2413,7 @@ public machine check_field_write_inst(
             cs.loan_count > 0 && |cown|::has_loan_conflict(cs, pid, mask, true) -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
             (cs.place_linear_mask[pid] & mask) != 0 && |cown|::type_has_linear(prog, ins.type_id) ->
                 |cint|::reject(cs, |cst|::CHK_LINEAR_UNCONSUMED, idx, ins.src_tok),
-            cs.val_known[vid] == 1 && allowed -> apply_fw_large(prog, ir, ins, pid, mask, base, vid, cs),
+            cs.val_known[vid] == 1 && allowed -> apply_fw_large(prog, ir, ins, idx, pid, mask, base, vid, cs),
             _ -> |cint|::reject(cs, |cst|::CHK_IMMUTABLE_WRITE, idx, ins.src_tok)
         }
     }
@@ -2390,6 +2421,7 @@ public machine check_field_write_inst(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         ins: |psi|::Inst,
+        idx: u64,
         pid: u64,
         mask: u64,
         base: u64,
@@ -2411,15 +2443,7 @@ public machine check_field_write_inst(
             }
         };
         copy_fw_loan_root(pid, vid, cs);
-        cs.place_init_mask[pid] = cs.place_init_mask[pid] | mask;
-        let f_lin: bool = |cown|::type_is_linear(prog, ins.type_id) || ir.places[pid].copy_kind == |arena|::COPY_LINEAR;
-        match f_lin {
-            true -> {
-                cs.place_linear_mask[pid] = cs.place_linear_mask[pid] | mask;
-            },
-            _ -> {
-            }
-        };
+        establish_field(prog, ir, ins, idx, pid, mask, cs);
         |cown|::recompute_place_state(ir, pid, cs);
         true
     }
@@ -2534,22 +2558,7 @@ public machine check_field_write_inst(
             }
         };
         cs.place_agg_key[pid] = |cown|::fresh_val_key(cs);
-        let is_arr_mid: bool = idx < |psi|::MAX_INSTS && (ir.inst_flags[idx] & |psi|::INST_ARR_FIELD_INIT) != 0;
-        match is_arr_mid {
-            true -> {
-            },
-            _ -> {
-                cs.place_init_mask[pid] = cs.place_init_mask[pid] | mask;
-            }
-        };
-        let f_lin: bool = |cown|::type_is_linear(prog, ins.type_id) || ir.places[pid].copy_kind == |arena|::COPY_LINEAR;
-        match f_lin {
-            true -> {
-                cs.place_linear_mask[pid] = cs.place_linear_mask[pid] | mask;
-            },
-            _ -> {
-            }
-        };
+        establish_field(prog, ir, ins, idx, pid, mask, cs);
         |cown|::recompute_place_state(ir, pid, cs);
         true
     }

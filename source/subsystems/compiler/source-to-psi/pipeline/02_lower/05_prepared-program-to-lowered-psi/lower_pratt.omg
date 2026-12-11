@@ -6665,8 +6665,15 @@ public machine lower_simple_atom(
         let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
         let pid: u64 = |lcor|::lookup_place(src, ir, pos, |lcor|::tok_len(ts, i));
         let sum_did: u64 = |lcor|::sum_place_decl(prog, ir, pid);
-        transition sum_did > 0 {
-            true -> lower_in_variant_expr(src, prog, ts, i, base, expected_ty, pos, pid, sum_did, ir),
+        transition {
+            sum_did > 0 -> lower_in_variant_expr(src, prog, ts, i, base, expected_ty, pos, pid, sum_did, ir),
+            // Membership observes the record in place. Its predicate still has to
+            // project the live fields, even if the owner is affine.
+            pid > 0 && pid < |psi|::MAX_PLACES && |psi|::is_data_type(|psi|::strip_domains(prog, ir.places[pid].type_id)) -> {
+                let subject: u16 = ir.places[pid].type_id;
+                let observation: u64 = |lcor|::emit_val_inst_local(|psi|::OP_READ, subject, pid, 0, 0, pos, ir);
+                |lcor|::ExprResult { val_id: observation, type_id: subject, next_tok: i + 1 }
+            },
             _ -> ident_leaf_or_const(src, prog, mono, prov, ts, i, base, expected_ty, ir)
         }
     }
