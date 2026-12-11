@@ -388,6 +388,9 @@ impl StatementTable {
     }
 
     pub fn reserve_expression_handles(&mut self, count: u32) -> HandleSpan<ExpressionHandle> {
+        if count == 0 {
+            return HandleSpan::empty();
+        }
         self.paths.expression_handles.insert_many(
             std::iter::repeat_with(crate::source_resolved::expression::ExpressionHandle::invalid)
                 .take(usize::try_from(count).expect("expression handle span count overflow")),
@@ -460,6 +463,9 @@ impl StatementTable {
             let StatementNode::Call(call) = statement else {
                 continue;
             };
+            if call.machine_arguments.is_empty() {
+                continue;
+            }
             let arguments = expressions.prepare_static_argument_remap(
                 &call.machine_arguments,
                 |occurrence| {
@@ -553,60 +559,66 @@ impl StatementTable {
         transition_target_frontier: usize,
         rebase: crate::source_selections::AuthoredDeclarationSelectionSuffixRebase,
     ) {
-        let statement_handles: Vec<_> = self
-            .nodes
-            .statements
-            .iter_from(statement_frontier)
-            .filter_map(|(handle, statement)| {
-                let StatementNode::Call(call) = statement else {
-                    return None;
+        if statement_frontier < self.nodes.statements.len() {
+            let statement_handles: Vec<_> = self
+                .nodes
+                .statements
+                .iter_from(statement_frontier)
+                .filter_map(|(handle, statement)| {
+                    let StatementNode::Call(call) = statement else {
+                        return None;
+                    };
+                    call.authored_call_selection
+                        .into_iter()
+                        .chain(call.authored_static_argument_selections.iter().copied())
+                        .any(|occurrence| rebase.rebase_appended(occurrence) != Some(occurrence))
+                        .then_some(handle)
+                })
+                .collect();
+            for handle in statement_handles {
+                let StatementNode::Call(call) = self.nodes.statements.get_mut(handle) else {
+                    continue;
                 };
-                (call.authored_call_selection.is_some()
-                    || !call.authored_static_argument_selections.is_empty())
-                .then_some(handle)
-            })
-            .collect();
-        for handle in statement_handles {
-            let StatementNode::Call(call) = self.nodes.statements.get_mut(handle) else {
-                continue;
-            };
-            call.authored_call_selection = call.authored_call_selection.map(|occurrence| {
-                rebase
-                    .rebase_appended(occurrence)
-                    .expect("statement occurrence was validated before mutation")
-            });
-            for occurrence in call.authored_static_argument_selections.iter_mut() {
-                *occurrence = rebase
-                    .rebase_appended(*occurrence)
-                    .expect("static input occurrence was validated before mutation");
+                call.authored_call_selection = call.authored_call_selection.map(|occurrence| {
+                    rebase
+                        .rebase_appended(occurrence)
+                        .expect("statement occurrence was validated before mutation")
+                });
+                for occurrence in call.authored_static_argument_selections.iter_mut() {
+                    *occurrence = rebase
+                        .rebase_appended(*occurrence)
+                        .expect("static input occurrence was validated before mutation");
+                }
             }
         }
-        let target_handles: Vec<_> = self
-            .nodes
-            .transition_targets
-            .iter_from(transition_target_frontier)
-            .filter_map(|(handle, target)| {
-                matches!(
-                    target,
-                    TransitionTargetNode::Named {
-                        authored_call_selection: Some(_),
+        if transition_target_frontier < self.nodes.transition_targets.len() {
+            let target_handles: Vec<_> = self
+                .nodes
+                .transition_targets
+                .iter_from(transition_target_frontier)
+                .filter_map(|(handle, target)| {
+                    let TransitionTargetNode::Named {
+                        authored_call_selection: Some(occurrence),
                         ..
-                    }
-                )
-                .then_some(handle)
-            })
-            .collect();
-        for handle in target_handles {
-            let TransitionTargetNode::Named {
-                authored_call_selection: Some(occurrence),
-                ..
-            } = self.nodes.transition_targets.get_mut(handle)
-            else {
-                continue;
-            };
-            *occurrence = rebase
-                .rebase_appended(*occurrence)
-                .expect("extension occurrences were validated before mutation");
+                    } = target
+                    else {
+                        return None;
+                    };
+                    (rebase.rebase_appended(*occurrence) != Some(*occurrence)).then_some(handle)
+                })
+                .collect();
+            for handle in target_handles {
+                let TransitionTargetNode::Named {
+                    authored_call_selection: Some(occurrence),
+                    ..
+                } = self.nodes.transition_targets.get_mut(handle)
+                else {
+                    continue;
+                };
+                *occurrence = rebase
+                    .rebase_appended(*occurrence)
+                    .expect("extension occurrences were validated before mutation");
+            }
         }
     }
 
@@ -777,28 +789,33 @@ impl StatementTable {
                         TransitionGuardNode::When(transplant.expression(expressions, *expression))
                     }
                 };
-                let proof_selectors = self.nodes.outcome_proof_selectors.insert_many(
-                    transition
-                        .proof_selectors
-                        .iter()
-                        .map(|selector| TableOutcomeProofSelector {
-                            output_field: selector.output_field.clone(),
-                            binding: selector.binding.clone(),
+                let proof_selectors = if transition.proof_selectors.is_empty() {
+                    HandleSpan::empty()
+                } else {
+                    self.nodes.outcome_proof_selectors.insert_many(
+                        transition.proof_selectors.iter().map(|selector| {
+                            TableOutcomeProofSelector {
+                                output_field: selector.output_field.clone(),
+                                binding: selector.binding.clone(),
+                            }
                         }),
-                );
-                let patterns = transition
-                    .patterns
-                    .iter()
-                    .map(|pattern| {
-                        if transplant.copy_expression_handles {
+                    )
+                };
+                let patterns = if transition.patterns.is_empty() {
+                    HandleSpan::empty()
+                } else if !transplant.copy_expression_handles {
+                    self.insert_transition_patterns(transition.patterns.iter().copied())
+                } else {
+                    let copied = transition
+                        .patterns
+                        .iter()
+                        .map(|pattern| {
                             expressions
                                 .copy_transition_pattern(transplant.source_expressions, *pattern)
-                        } else {
-                            *pattern
-                        }
-                    })
-                    .collect::<Vec<_>>();
-                let patterns = self.insert_transition_patterns(patterns);
+                        })
+                        .collect::<Vec<_>>();
+                    self.insert_transition_patterns(copied)
+                };
                 self.insert(StatementNode::Transition(TableTransition {
                     has_row_guard: matches!(
                         transition.source_guard,
@@ -824,11 +841,53 @@ impl StatementTable {
         arguments: HandleSpan<crate::source_resolved::expression::ExpressionHandle>,
         expressions: &mut crate::source_resolved::expression::ExpressionTable,
     ) -> HandleSpan<crate::source_resolved::expression::ExpressionHandle> {
+        if arguments.is_empty() {
+            return HandleSpan::empty();
+        }
+        if !transplant.copy_expression_handles {
+            let handles = transplant
+                .source_expressions
+                .table(expressions)
+                .expression_handles(arguments);
+            if handles.is_empty() {
+                return HandleSpan::empty();
+            }
+            return self
+                .paths
+                .expression_handles
+                .insert_many(handles.iter().copied());
+        }
+        if let ExpressionSource::Table(source_table) = transplant.source_expressions {
+            let source_handles = source_table.expression_handles(arguments);
+            if source_handles.is_empty() {
+                return HandleSpan::empty();
+            }
+            let span = self.reserve_expression_handles(
+                source_handles
+                    .len()
+                    .try_into()
+                    .expect("expression handle span count overflow"),
+            );
+            for (offset, &argument) in source_handles.iter().enumerate() {
+                let argument = transplant.expression(expressions, argument);
+                self.set_expression_handle_at_offset(
+                    span,
+                    offset
+                        .try_into()
+                        .expect("expression handle span count overflow"),
+                    argument,
+                );
+            }
+            return span;
+        }
         let count = transplant
             .source_expressions
             .table(expressions)
             .expression_handles(arguments)
             .len();
+        if count == 0 {
+            return HandleSpan::empty();
+        }
         let span = self.reserve_expression_handles(
             count
                 .try_into()
@@ -857,6 +916,9 @@ impl StatementTable {
         &mut self,
         path: &[DiagnosticName],
     ) -> HandleSpan<DiagnosticName> {
+        if path.is_empty() {
+            return HandleSpan::empty();
+        }
         self.paths
             .name_path_members
             .insert_many(path.iter().cloned())

@@ -244,7 +244,9 @@ impl SymbolResolvedTrees {
         let handles: Vec<_> = statements
             .iter_from(frontier)
             .filter_map(|(handle, statement)| {
-                tree_statement_occurrences(statement).next().map(|_| handle)
+                tree_statement_occurrences(statement)
+                    .any(|occurrence| rebase.rebase_appended(occurrence) != Some(occurrence))
+                    .then_some(handle)
             })
             .collect();
         for handle in handles {
@@ -293,7 +295,7 @@ impl SymbolResolvedTrees {
                 let rebased = rebase
                     .rebase_appended(occurrence)
                     .expect("proof membership occurrence was validated before mutation");
-                Some((handle, rebased))
+                (rebased != occurrence).then_some((handle, rebased))
             })
             .collect();
         for (handle, rebased) in updates {
