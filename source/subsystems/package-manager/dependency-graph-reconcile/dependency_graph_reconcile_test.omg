@@ -498,4 +498,121 @@ machine test_bfs_shortest_explanation_paths(
         @mutable bufs.path_steps
     );
     require_true(!p_stop6.found);
+
+    // Direct position path extraction (`extract_dependency_path_at`, 1:1 with Rust `path_at`)
+    let direct_ok: |rec|::PathExtractResult = |rec|::extract_dependency_path_at(
+        6u64,
+        @bufs.out_edges[0u64..6u64],
+        @bufs.preds,
+        0u64,
+        3u64,
+        @mutable bufs.path_steps
+    );
+    require_true(direct_ok.found && direct_ok.step_count == 2u64);
+    let direct_oob: |rec|::PathExtractResult = |rec|::extract_dependency_path_at(
+        6u64,
+        @bufs.out_edges[0u64..6u64],
+        @bufs.preds,
+        0u64,
+        9u64,
+        @mutable bufs.path_steps
+    );
+    require_true(!direct_oob.found);
+}
+
+// Test 5: Out-of-order key insertion into sorted `package_order` + O(V + E) Kahn queue on diamond & cycle.
+machine test_sorted_package_order_and_kahn_queue_reconciliation(
+    bufs: @mutable ReconcileTestBufs
+)
+    satisfies DependencyGraphReconcileTests::run
+    crashes? Trap
+{
+    // Non-monotonic key discovery order: root(50) -> [left(10), right(30)]; both -> leaf(20).
+    bufs.dep_edges[0u64] = |rec|::DependencyEdgeInput {
+        purpose: |rec|::PURPOSE_PRODUCT,
+        has_explicit_alias: false,
+        explicit_alias_id: 0u32,
+        resolved_custody_idx: 1u64
+    };
+    bufs.dep_edges[1u64] = |rec|::DependencyEdgeInput {
+        purpose: |rec|::PURPOSE_PRODUCT,
+        has_explicit_alias: false,
+        explicit_alias_id: 0u32,
+        resolved_custody_idx: 2u64
+    };
+    bufs.dep_edges[2u64] = |rec|::DependencyEdgeInput {
+        purpose: |rec|::PURPOSE_PRODUCT,
+        has_explicit_alias: false,
+        explicit_alias_id: 0u32,
+        resolved_custody_idx: 3u64
+    };
+    bufs.dep_edges[3u64] = |rec|::DependencyEdgeInput {
+        purpose: |rec|::PURPOSE_PRODUCT,
+        has_explicit_alias: false,
+        explicit_alias_id: 0u32,
+        resolved_custody_idx: 3u64
+    };
+
+    bufs.custodies[0u64] = |rec|::PackageCustodyInput {
+        key_id: 50u32,
+        package_name_id: 50u32,
+        role: |rec|::ROLE_PACKAGE,
+        custody_hash: 500u64,
+        edges_start: 0u64,
+        edges_len: 2u64
+    };
+    bufs.custodies[1u64] = |rec|::PackageCustodyInput {
+        key_id: 10u32,
+        package_name_id: 10u32,
+        role: |rec|::ROLE_PACKAGE,
+        custody_hash: 100u64,
+        edges_start: 2u64,
+        edges_len: 1u64
+    };
+    bufs.custodies[2u64] = |rec|::PackageCustodyInput {
+        key_id: 30u32,
+        package_name_id: 30u32,
+        role: |rec|::ROLE_PACKAGE,
+        custody_hash: 300u64,
+        edges_start: 3u64,
+        edges_len: 1u64
+    };
+    bufs.custodies[3u64] = |rec|::PackageCustodyInput {
+        key_id: 20u32,
+        package_name_id: 20u32,
+        role: |rec|::ROLE_PACKAGE,
+        custody_hash: 200u64,
+        edges_start: 0u64,
+        edges_len: 0u64
+    };
+
+    let diamond_result: |rec|::ReconcileResult = |rec|::reconcile_source_closure(
+        @bufs.custodies[0u64..4u64],
+        0u64,
+        @bufs.dep_edges[0u64..4u64],
+        default_limits(),
+        @mutable bufs.nodes,
+        @mutable bufs.out_edges
+    );
+    require_true(diamond_result.status == |rec|::RECONCILE_OK && diamond_result.package_count == 4u64 && diamond_result.edge_count == 4u64);
+    require_true(!|rec|::closure_has_cycle(@bufs.nodes[..], 4u64, @bufs.out_edges[0u64..4u64], 4u64));
+
+    // Add a back-edge leaf(20) -> left(10) to form a 2-node cycle below root(50).
+    bufs.dep_edges[4u64] = |rec|::DependencyEdgeInput {
+        purpose: |rec|::PURPOSE_PRODUCT,
+        has_explicit_alias: false,
+        explicit_alias_id: 0u32,
+        resolved_custody_idx: 1u64
+    };
+    bufs.custodies[3u64].edges_start = 4u64;
+    bufs.custodies[3u64].edges_len = 1u64;
+    let cycle_result: |rec|::ReconcileResult = |rec|::reconcile_source_closure(
+        @bufs.custodies[0u64..4u64],
+        0u64,
+        @bufs.dep_edges[0u64..5u64],
+        default_limits(),
+        @mutable bufs.nodes,
+        @mutable bufs.out_edges
+    );
+    require_true(cycle_result.status == |rec|::RECONCILE_ERR_CYCLE);
 }
