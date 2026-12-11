@@ -1,0 +1,205 @@
+// Flat slot-head singly-linked-chain ScopedOccurrences table:
+// O(1) first-visit dedup per (owner, handle) pair, dirty-slot-only head clearing,
+// multi-run replay, and zero-alloc 0/1-owner fast-path classification.
+
+public const OWNER_CARD_NONE: u64 = 0u64;
+public const OWNER_CARD_SINGLE: u64 = 1u64;
+public const OWNER_CARD_MULTI: u64 = 2u64;
+
+public data ScopedRow [copy] {
+    owner: u64;
+    ref_slot: u64;
+    ref_gen: u64;
+    next_link: u64;
+}
+
+public data InsertScopedResult [copy] {
+    inserted: bool;
+    new_row_count: u64;
+}
+
+public data OwnerCardinalityResult [copy] {
+    cardinality: u64;
+    first_owner: u64;
+}
+
+machine walk_chain_for_insert_loop(
+    rows: @[ScopedRow],
+    row_count: u64,
+    owner: u64,
+    ref_slot: u64,
+    ref_gen: u64,
+    link: u64,
+    last_plus_one: u64,
+    fuel: u64
+) -> u64
+    requires row_count <= rows.length
+    requires row_count < 1000000u64
+    terminates by fuel
+{
+    match fuel == 0u64 || link == 0u64 {
+        true -> last_plus_one,
+        false -> {
+            let idx: u64 = link - 1u64;
+            match idx < row_count {
+                false -> last_plus_one,
+                true -> {
+                    let row: ScopedRow = rows[idx];
+                    match row.owner == owner && row.ref_slot == ref_slot && row.ref_gen == ref_gen {
+                        // Sentinel row_count + 1 indicates duplicate found.
+                        true -> row_count + 1u64,
+                        false -> walk_chain_for_insert_loop(rows, row_count, owner, ref_slot, ref_gen, row.next_link, link, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine scoped_occurrences_insert(
+    heads: @mutable [u64],
+    rows: @mutable [ScopedRow],
+    row_count: u64,
+    owner: u64,
+    ref_slot: u64,
+    ref_gen: u64
+) -> InsertScopedResult
+    requires ref_slot < heads.length
+    requires row_count <= rows.length
+    requires row_count < 1000000u64
+{
+    let head_link: u64 = heads[ref_slot];
+    let tail_link: u64 = walk_chain_for_insert_loop(rows, row_count, owner, ref_slot, ref_gen, head_link, 0u64, row_count + 1u64);
+    match tail_link == row_count + 1u64 {
+        true -> InsertScopedResult { inserted: false, new_row_count: row_count },
+        false ->
+            match row_count < rows.length {
+                false -> InsertScopedResult { inserted: false, new_row_count: row_count },
+                true -> {
+                    rows[row_count] = ScopedRow {
+                        owner: owner,
+                        ref_slot: ref_slot,
+                        ref_gen: ref_gen,
+                        next_link: 0u64
+                    };
+                    let appended_link: u64 = row_count + 1u64;
+                    match tail_link == 0u64 {
+                        true -> {
+                            heads[ref_slot] = appended_link;
+                        },
+                        false -> {
+                            let tail_idx: u64 = tail_link - 1u64;
+                            match tail_idx < row_count {
+                                true -> {
+                                    let prev: ScopedRow = rows[tail_idx];
+                                    rows[tail_idx] = ScopedRow {
+                                        owner: prev.owner,
+                                        ref_slot: prev.ref_slot,
+                                        ref_gen: prev.ref_gen,
+                                        next_link: appended_link
+                                    };
+                                },
+                                false -> {
+                                }
+                            };
+                        }
+                    };
+                    InsertScopedResult { inserted: true, new_row_count: appended_link }
+                }
+            }
+    }
+}
+
+// Clears ONLY the heads slots touched by rows (mirrors take_rows_and_clear_heads).
+public machine clear_touched_heads_loop(
+    heads: @mutable [u64],
+    rows: @[ScopedRow],
+    row_count: u64,
+    idx: u64
+)
+    requires row_count <= rows.length
+    requires idx <= row_count
+    terminates by row_count - idx
+{
+    match idx == row_count {
+        true -> {
+        },
+        false -> {
+            let slot: u64 = rows[idx].ref_slot;
+            match slot < heads.length {
+                true -> {
+                    heads[slot] = 0u64;
+                },
+                false -> {
+                }
+            };
+            clear_touched_heads_loop(heads, rows, row_count, idx + 1u64)
+        }
+    }
+}
+
+// Classifies 0 / 1 / 2+ owners for a handle without allocating a Vec.
+machine classify_owners_loop(
+    rows: @[ScopedRow],
+    row_count: u64,
+    ref_slot: u64,
+    ref_gen: u64,
+    link: u64,
+    found_count: u64,
+    first_owner: u64,
+    fuel: u64
+) -> OwnerCardinalityResult
+    requires row_count <= rows.length
+    terminates by fuel
+{
+    match fuel == 0u64 || link == 0u64 {
+        true ->
+            OwnerCardinalityResult {
+                cardinality: match found_count == 0u64 {
+                    true -> OWNER_CARD_NONE,
+                    false -> OWNER_CARD_SINGLE
+                },
+                first_owner: first_owner
+            },
+        false -> {
+            let idx: u64 = link - 1u64;
+            match idx < row_count {
+                false ->
+                    OwnerCardinalityResult {
+                        cardinality: match found_count == 0u64 {
+                            true -> OWNER_CARD_NONE,
+                            false -> OWNER_CARD_SINGLE
+                        },
+                        first_owner: first_owner
+                    },
+                true -> {
+                    let row: ScopedRow = rows[idx];
+                    match row.ref_slot == ref_slot && row.ref_gen == ref_gen {
+                        false -> classify_owners_loop(rows, row_count, ref_slot, ref_gen, row.next_link, found_count, first_owner, fuel - 1u64),
+                        true ->
+                            match found_count == 0u64 {
+                                true -> classify_owners_loop(rows, row_count, ref_slot, ref_gen, row.next_link, 1u64, row.owner, fuel - 1u64),
+                                false -> OwnerCardinalityResult { cardinality: OWNER_CARD_MULTI, first_owner: first_owner }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine classify_handle_owners(
+    heads: @[u64],
+    rows: @[ScopedRow],
+    row_count: u64,
+    ref_slot: u64,
+    ref_gen: u64
+) -> OwnerCardinalityResult
+    requires row_count <= rows.length
+    requires row_count < 1000000u64
+{
+    match ref_slot < heads.length {
+        false -> OwnerCardinalityResult { cardinality: OWNER_CARD_NONE, first_owner: 0u64 },
+        true -> classify_owners_loop(rows, row_count, ref_slot, ref_gen, heads[ref_slot], 0u64, 0u64, row_count + 1u64)
+    }
+}

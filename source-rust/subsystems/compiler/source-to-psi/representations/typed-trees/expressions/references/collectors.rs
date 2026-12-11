@@ -248,16 +248,18 @@ impl TypedReferences for ReferenceCollector {
         };
         description.declaration_description_dependency(application.supplied_operand_owner);
         visit_type_reference(program, &mut description, application.application);
-        let description = finish_references(description);
         self.descriptor_symbols.extend(description.symbols);
         self.descriptor_symbols
             .extend(description.descriptor_symbols);
         self.authored_selection_occurrences
             .extend(description.authored_selection_occurrences);
+        self.alias_argument_types.extend(description.types);
         self.alias_argument_types
-            .extend(description.type_references);
+            .extend(description.alias_argument_types);
         self.alias_argument_expressions
             .extend(description.expressions);
+        self.alias_argument_expressions
+            .extend(description.alias_argument_expressions);
         false
     }
     fn statement_handle(&mut self, handle: StatementHandle) {
@@ -326,7 +328,9 @@ pub fn collect_type_symbol_dependencies(
     let mut references = ReferenceCollector::default();
     visit_type_reference(program, &mut references, reference);
     let mut symbols = references.symbols.into_iter().collect::<Vec<_>>();
-    symbols.sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
+    if symbols.len() > 1 {
+        symbols.sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
+    }
     symbols
 }
 
@@ -476,10 +480,11 @@ pub fn collect_program_application_occurrences(
             })
             .collect();
         let mut requirement_applications = Vec::new();
+        let mut seen_requirements = ScopedOccurrences::default();
         let mut applications = crate::storage::HandleSet::new();
         for (reqs, apps) in walked {
             for occurrence in reqs {
-                if !requirement_applications.contains(&occurrence) {
+                if seen_requirements.insert(occurrence.lexical_owner, occurrence.reference) {
                     requirement_applications.push(occurrence);
                 }
             }
@@ -487,19 +492,8 @@ pub fn collect_program_application_occurrences(
                 applications.insert(handle);
             }
         }
-        let conformance_applications = program
-            .expression_table
-            .static_machine_applications()
-            .filter_map(|(handle, source)| {
-                (source.conformance_selection.is_some() && applications.contains(&handle))
-                    .then_some(handle)
-            })
-            .collect();
-        let invocation_applications = program
-            .expression_table
-            .static_machine_applications()
-            .filter_map(|(handle, _)| applications.contains(&handle).then_some(handle))
-            .collect();
+        let (conformance_applications, invocation_applications) =
+            partition_application_handles(program, &applications);
         return ProgramApplicationOccurrences {
             requirement_applications,
             conformance_applications,
@@ -508,13 +502,38 @@ pub fn collect_program_application_occurrences(
     }
     let mut occurrences = TypeOccurrences::default();
     visit_program(program, &mut occurrences);
-    let conformance_applications = occurrences.conformance_applications(program);
-    let invocation_applications = occurrences.invocation_applications(program);
+    let (conformance_applications, invocation_applications) =
+        partition_application_handles(program, &occurrences.applications);
     ProgramApplicationOccurrences {
         requirement_applications: occurrences.requirement_applications,
         conformance_applications,
         invocation_applications,
     }
+}
+
+fn partition_application_handles(
+    program: &TypedTrees,
+    applications: &crate::storage::HandleSet<
+        crate::source_state::static_applications::StaticMachineApplication,
+    >,
+) -> (
+    Vec<StaticMachineApplicationHandle>,
+    Vec<StaticMachineApplicationHandle>,
+) {
+    if applications.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let mut conformance_applications = Vec::new();
+    let mut invocation_applications = Vec::new();
+    for (handle, source) in program.expression_table.static_machine_applications() {
+        if applications.contains(&handle) {
+            if source.conformance_selection.is_some() {
+                conformance_applications.push(handle);
+            }
+            invocation_applications.push(handle);
+        }
+    }
+    (conformance_applications, invocation_applications)
 }
 
 #[derive(Default)]
@@ -529,6 +548,7 @@ pub(super) struct TypeOccurrences {
     pub(super) outer_owners: Vec<SymbolHandle>,
     pub(super) types: Vec<TypeOccurrence>,
     pub(super) requirement_applications: Vec<TypeOccurrence>,
+    pub(super) seen_requirement_applications: ScopedOccurrences<TypeReferenceNode>,
     pub(super) applications: crate::storage::HandleSet<
         crate::source_state::static_applications::StaticMachineApplication,
     >,
@@ -549,6 +569,9 @@ impl TypeOccurrences {
         &self,
         program: &TypedTrees,
     ) -> Vec<StaticMachineApplicationHandle> {
+        if self.applications.is_empty() {
+            return Vec::new();
+        }
         program
             .expression_table
             .static_machine_applications()
@@ -556,17 +579,6 @@ impl TypeOccurrences {
                 (source.conformance_selection.is_some() && self.applications.contains(&handle))
                     .then_some(handle)
             })
-            .collect()
-    }
-
-    pub(super) fn invocation_applications(
-        &self,
-        program: &TypedTrees,
-    ) -> Vec<StaticMachineApplicationHandle> {
-        program
-            .expression_table
-            .static_machine_applications()
-            .filter_map(|(handle, _)| self.applications.contains(&handle).then_some(handle))
             .collect()
     }
 }
@@ -599,14 +611,14 @@ impl TypedReferences for TypeOccurrences {
         if program
             .static_record_schema(reference, self.owner)
             .is_some()
+            && self
+                .seen_requirement_applications
+                .insert(self.owner, reference)
         {
-            let occurrence = TypeOccurrence {
+            self.requirement_applications.push(TypeOccurrence {
                 lexical_owner: self.owner,
                 reference,
-            };
-            if !self.requirement_applications.contains(&occurrence) {
-                self.requirement_applications.push(occurrence);
-            }
+            });
         }
     }
 
@@ -627,12 +639,14 @@ impl TypedReferences for TypeOccurrences {
                 if !reference.is_valid() {
                     continue;
                 }
-                let occurrence = TypeOccurrence {
-                    lexical_owner: self.owner,
-                    reference,
-                };
-                if !self.requirement_applications.contains(&occurrence) {
-                    self.requirement_applications.push(occurrence);
+                if self
+                    .seen_requirement_applications
+                    .insert(self.owner, reference)
+                {
+                    self.requirement_applications.push(TypeOccurrence {
+                        lexical_owner: self.owner,
+                        reference,
+                    });
                 }
             }
         }
@@ -761,10 +775,14 @@ pub(super) fn finish_references(mut roots: ReferenceCollector) -> ProgramReferen
         .into_iter()
         .chain(roots.alias_argument_types)
         .collect::<Vec<_>>();
-    type_references.sort_unstable_by_key(|handle| (handle.arena_index(), handle.generation()));
-    type_references.dedup();
+    if type_references.len() > 1 {
+        type_references.sort_unstable_by_key(|handle| (handle.arena_index(), handle.generation()));
+        type_references.dedup();
+    }
     let mut proof_facts = roots.facts.into_iter().collect::<Vec<_>>();
-    proof_facts.sort_unstable_by_key(|handle| (handle.arena_index(), handle.generation()));
+    if proof_facts.len() > 1 {
+        proof_facts.sort_unstable_by_key(|handle| (handle.arena_index(), handle.generation()));
+    }
     roots.expressions.extend(roots.alias_argument_expressions);
     ProgramReferences {
         callable_uses: roots.callable_uses,

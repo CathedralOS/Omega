@@ -1,0 +1,228 @@
+// MachineSidecarIndex packed 64-bit symbol keys, double partition_point equal-range
+// lookup, single-pass application partitioning, and cheap-owner-first capture filtering.
+
+public data SidecarEntry [copy] {
+    sym_idx: u64;
+    sym_gen: u64;
+    row_handle: u64;
+}
+
+public data SidecarRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data AppCandidate [copy] {
+    handle: u64;
+    in_set: bool;
+    has_conformance: bool;
+}
+
+public data PartitionCounts [copy] {
+    conformance_count: u64;
+    invocation_count: u64;
+}
+
+public machine sidecar_symbol_key(
+    sym_idx: u64,
+    sym_gen: u64
+) -> u64
+    requires sym_idx <= 4294967295u64
+    requires sym_gen <= 4294967295u64
+{
+    sym_idx * 4294967296u64 + sym_gen
+}
+
+machine insert_sidecar_sorted(
+    rows: @mutable [SidecarEntry],
+    pos: u64
+)
+    requires pos < rows.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+        },
+        false -> {
+            let prev: SidecarEntry = rows[pos - 1u64];
+            let cur: SidecarEntry = rows[pos];
+            let lt: bool = cur.sym_idx < prev.sym_idx || (cur.sym_idx == prev.sym_idx && cur.sym_gen < prev.sym_gen);
+            match lt {
+                true -> {
+                    rows[pos - 1u64] = cur;
+                    rows[pos] = prev;
+                    insert_sidecar_sorted(rows, pos - 1u64)
+                },
+                false -> {
+                }
+            }
+        }
+    }
+}
+
+public machine sort_sidecar_rows_loop(
+    rows: @mutable [SidecarEntry],
+    count: u64,
+    idx: u64
+)
+    requires count <= rows.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> {
+        },
+        false -> {
+            insert_sidecar_sorted(rows, idx);
+            sort_sidecar_rows_loop(rows, count, idx + 1u64)
+        }
+    }
+}
+
+machine lower_bound_loop(
+    rows: @[SidecarEntry],
+    count: u64,
+    target_idx: u64,
+    target_gen: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> u64
+    requires count <= rows.length
+    requires lo <= hi
+    requires hi <= count
+    terminates by fuel
+{
+    match fuel == 0u64 || lo == hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid < count {
+                false -> lo,
+                true -> {
+                    let e: SidecarEntry = rows[mid];
+                    let lt: bool = e.sym_idx < target_idx || (e.sym_idx == target_idx && e.sym_gen < target_gen);
+                    match lt {
+                        true -> lower_bound_loop(rows, count, target_idx, target_gen, mid + 1u64, hi, fuel - 1u64),
+                        false -> lower_bound_loop(rows, count, target_idx, target_gen, lo, mid, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine upper_bound_loop(
+    rows: @[SidecarEntry],
+    count: u64,
+    target_idx: u64,
+    target_gen: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> u64
+    requires count <= rows.length
+    requires lo <= hi
+    requires hi <= count
+    terminates by fuel
+{
+    match fuel == 0u64 || lo == hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid < count {
+                false -> lo,
+                true -> {
+                    let e: SidecarEntry = rows[mid];
+                    let le: bool = e.sym_idx < target_idx || (e.sym_idx == target_idx && e.sym_gen <= target_gen);
+                    match le {
+                        true -> upper_bound_loop(rows, count, target_idx, target_gen, mid + 1u64, hi, fuel - 1u64),
+                        false -> upper_bound_loop(rows, count, target_idx, target_gen, lo, mid, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine sidecar_symbol_rows_range(
+    rows: @[SidecarEntry],
+    count: u64,
+    target_idx: u64,
+    target_gen: u64
+) -> SidecarRange
+    requires count <= rows.length
+{
+    match count == 0u64 {
+        true -> SidecarRange { start: 0u64, end: 0u64 },
+        false -> {
+            let start: u64 = lower_bound_loop(rows, count, target_idx, target_gen, 0u64, count, count);
+            match start <= count {
+                true -> {
+                    let end: u64 = upper_bound_loop(rows, count, target_idx, target_gen, start, count, count);
+                    SidecarRange { start: start, end: end }
+                },
+                false -> SidecarRange { start: count, end: count }
+            }
+        }
+    }
+}
+
+// Single-pass partitioning of invocation_applications and conformance_applications.
+machine partition_apps_loop(
+    candidates: @[AppCandidate],
+    count: u64,
+    idx: u64,
+    out_conformance: @mutable [u64],
+    out_invocation: @mutable [u64],
+    conf_count: u64,
+    inv_count: u64
+) -> PartitionCounts
+    requires count <= candidates.length
+    requires count <= out_conformance.length
+    requires count <= out_invocation.length
+    requires idx <= count
+    requires conf_count <= count
+    requires inv_count <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> PartitionCounts { conformance_count: conf_count, invocation_count: inv_count },
+        false -> {
+            let c: AppCandidate = candidates[idx];
+            match !c.in_set {
+                true -> partition_apps_loop(candidates, count, idx + 1u64, out_conformance, out_invocation, conf_count, inv_count),
+                false -> {
+                    let next_inv: u64 = match inv_count < count {
+                        true -> {
+                            out_invocation[inv_count] = c.handle;
+                            inv_count + 1u64
+                        },
+                        false -> inv_count
+                    };
+                    let next_conf: u64 = match c.has_conformance && conf_count < count {
+                        true -> {
+                            out_conformance[conf_count] = c.handle;
+                            conf_count + 1u64
+                        },
+                        false -> conf_count
+                    };
+                    partition_apps_loop(candidates, count, idx + 1u64, out_conformance, out_invocation, next_conf, next_inv)
+                }
+            }
+        }
+    }
+}
+
+public machine partition_program_applications(
+    candidates: @[AppCandidate],
+    count: u64,
+    out_conformance: @mutable [u64],
+    out_invocation: @mutable [u64]
+) -> PartitionCounts
+    requires count <= candidates.length
+    requires count <= out_conformance.length
+    requires count <= out_invocation.length
+{
+    partition_apps_loop(candidates, count, 0u64, out_conformance, out_invocation, 0u64, 0u64)
+}
