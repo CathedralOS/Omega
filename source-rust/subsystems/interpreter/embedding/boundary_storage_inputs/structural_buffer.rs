@@ -117,3 +117,50 @@ impl TerminalBoundaryStructuralBuffer {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_buffer(access: StructuralAccess) -> TerminalBoundaryStructuralBuffer {
+        TerminalBoundaryStructuralBuffer {
+            original_storage: None,
+            identity: Arc::new(()),
+            argument_index: 0,
+            access,
+            structural_type: StructuralTypeId::new(1).unwrap(),
+            values: Vec::new(),
+            references: Vec::new(),
+        }
+    }
+
+    fn sample_selection(identity: &Arc<()>) -> TerminalBoundaryReferenceSelection {
+        TerminalBoundaryReferenceSelection {
+            identity: Arc::clone(identity),
+            argument_index: 0,
+            path: Vec::new(),
+            access: StructuralAccess::SharedBorrow,
+        }
+    }
+
+    #[test]
+    fn structural_buffer_requires_mutable_borrow_and_unique_reference_slots() {
+        let mut shared = sample_buffer(StructuralAccess::SharedBorrow);
+        assert!(shared.replace(Vec::new()).is_err());
+        let selection = sample_selection(&shared.identity);
+        assert!(shared.replace_reference(&[], selection).is_err());
+
+        let mut mutable = sample_buffer(StructuralAccess::MutableBorrow);
+        let selection = sample_selection(&mutable.identity);
+        let field_a = [StructuralPathSegment::FixedIndex(0)];
+        mutable
+            .replace_reference(&field_a, selection.clone())
+            .unwrap();
+        assert!(
+            mutable
+                .replace_reference_address(&field_a, selection)
+                .is_err()
+        );
+        mutable.replace(Vec::new()).unwrap();
+    }
+}
