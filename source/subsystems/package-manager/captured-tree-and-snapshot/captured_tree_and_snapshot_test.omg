@@ -1,0 +1,255 @@
+use captured_source_tree.omg as ct;
+use snapshot_metadata_and_custody.omg as sm;
+
+public trait CapturedTreeAndSnapshotTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine p32_from(
+    a: u8,
+    b: u8,
+    c: u8,
+    d: u8,
+    e: u8,
+    f: u8,
+    g: u8,
+    h: u8,
+    len: u64
+) -> |ct|::Path32 {
+    |ct|::Path32 {
+        bytes: [
+            a,
+            b,
+            c,
+            d,
+            e,
+            f,
+            g,
+            h,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: len
+    }
+}
+
+public machine test_entry_path_validation_and_sorted_insert_fast_path()
+    satisfies CapturedTreeAndSnapshotTests::run
+    crashes? Trap
+    terminates?
+{
+    // Valid canonical paths
+    let dir_a: |ct|::Path32 = p32_from(97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u64);
+    let file_ab: |ct|::Path32 = p32_from(97u8, 47u8, 98u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64);
+    let file_m: |ct|::Path32 = p32_from(109u8, 46u8, 111u8, 109u8, 103u8, 0u8, 0u8, 0u8, 5u64);
+    assert_true(|ct|::validate_entry_path(dir_a) == |ct|::TREE_OK);
+    assert_true(|ct|::validate_entry_path(file_ab) == |ct|::TREE_OK);
+
+    // Invalid paths: "a//b", "a/./b", "a/", "../x", "/a"
+    assert_true(|ct|::validate_entry_path(p32_from(97u8, 47u8, 47u8, 98u8, 0u8, 0u8, 0u8, 0u8, 4u64)) == |ct|::ERR_INVALID_INPUT);
+    assert_true(|ct|::validate_entry_path(p32_from(97u8, 47u8, 46u8, 47u8, 98u8, 0u8, 0u8, 0u8, 5u64)) == |ct|::ERR_INVALID_INPUT);
+    assert_true(|ct|::validate_entry_path(p32_from(97u8, 47u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u64)) == |ct|::ERR_INVALID_INPUT);
+    assert_true(|ct|::validate_entry_path(p32_from(46u8, 46u8, 47u8, 120u8, 0u8, 0u8, 0u8, 0u8, 4u64)) == |ct|::ERR_INVALID_INPUT);
+    assert_true(|ct|::validate_entry_path(p32_from(47u8, 97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u64)) == |ct|::ERR_INVALID_INPUT);
+
+    // Sorted insert takes O(1) fast path: 3 fast pushes, 0 binary searches!
+    mutable t: |ct|::CapturedTree = |ct|::tree_new();
+    |ct|::tree_insert(@mutable t, |ct|::TreeEntry { path: dir_a, kind: |ct|::NODE_DIRECTORY, symlink_target: |ct|::empty_path32() });
+    |ct|::tree_insert(@mutable t, |ct|::TreeEntry { path: file_ab, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
+    |ct|::tree_insert(@mutable t, |ct|::TreeEntry { path: file_m, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
+    assert_true(t.err == |ct|::TREE_OK);
+    assert_true(t.sorted_fast_pushes == 3u64);
+    assert_true(t.binary_searches == 0u64);
+    assert_true(|ct|::tree_verify_parents(@t) == |ct|::TREE_OK);
+
+    // Duplicate entry rejected with ERR_ALREADY_EXISTS.
+    |ct|::tree_insert(@mutable t, |ct|::TreeEntry { path: file_ab, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
+    assert_true(t.err == |ct|::ERR_ALREADY_EXISTS);
+}
+
+public machine test_explicit_parent_enforcement_and_symlink_cycle_limit()
+    satisfies CapturedTreeAndSnapshotTests::run
+    crashes? Trap
+    terminates?
+{
+    // Nested file without explicit parent dir fails tree_verify_parents.
+    let nested: |ct|::Path32 = p32_from(100u8, 47u8, 102u8, 0u8, 0u8, 0u8, 0u8, 0u8, 3u64);
+    mutable missing_parent: |ct|::CapturedTree = |ct|::tree_new();
+    |ct|::tree_insert(@mutable missing_parent, |ct|::TreeEntry { path: nested, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
+    assert_true(|ct|::tree_verify_parents(@missing_parent) == |ct|::ERR_INVALID_INPUT);
+
+    // Symlink cycle ("l1" -> "l2", "l2" -> "l1") hits MAX_SYMLINK_HOPS -> ERR_INVALID_DATA.
+    let l1: |ct|::Path32 = p32_from(108u8, 49u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u64);
+    let l2: |ct|::Path32 = p32_from(108u8, 50u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u64);
+    let ok_f: |ct|::Path32 = p32_from(111u8, 107u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u64);
+    let good_link: |ct|::Path32 = p32_from(103u8, 108u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u64);
+    mutable links: |ct|::CapturedTree = |ct|::tree_new();
+    // Insert out of order to test binary-search insertion too!
+    |ct|::tree_insert(@mutable links, |ct|::TreeEntry { path: ok_f, kind: |ct|::NODE_FILE, symlink_target: |ct|::empty_path32() });
+    |ct|::tree_insert(@mutable links, |ct|::TreeEntry { path: l2, kind: |ct|::NODE_SYMLINK, symlink_target: l1 });
+    |ct|::tree_insert(@mutable links, |ct|::TreeEntry { path: l1, kind: |ct|::NODE_SYMLINK, symlink_target: l2 });
+    |ct|::tree_insert(@mutable links, |ct|::TreeEntry { path: good_link, kind: |ct|::NODE_SYMLINK, symlink_target: ok_f });
+    assert_true(links.err == |ct|::TREE_OK);
+    assert_true(links.binary_searches == 3u64);
+
+    let r_good: |ct|::ResolveResult = |ct|::tree_resolve(@links, good_link);
+    assert_true(r_good.err == |ct|::TREE_OK);
+    assert_true(r_good.kind == |ct|::NODE_FILE);
+    assert_true(r_good.link_hops == 1u64);
+
+    let r_cyc: |ct|::ResolveResult = |ct|::tree_resolve(@links, l1);
+    assert_true(r_cyc.err == |ct|::ERR_INVALID_DATA);
+    assert_true(r_cyc.link_hops == |ct|::MAX_SYMLINK_HOPS);
+}
+
+public machine test_snapshot_metadata_codec_and_retained_storage_custody()
+    satisfies CapturedTreeAndSnapshotTests::run
+    crashes? Trap
+    terminates?
+{
+    let id64: [u8; 64] = [
+        48u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8,
+        56u8,
+        57u8,
+        97u8,
+        98u8,
+        99u8,
+        100u8,
+        101u8,
+        102u8,
+        48u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8,
+        56u8,
+        57u8,
+        97u8,
+        98u8,
+        99u8,
+        100u8,
+        101u8,
+        102u8,
+        48u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8,
+        56u8,
+        57u8,
+        97u8,
+        98u8,
+        99u8,
+        100u8,
+        101u8,
+        102u8,
+        48u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8,
+        56u8,
+        57u8,
+        97u8,
+        98u8,
+        99u8,
+        100u8,
+        101u8,
+        102u8
+    ];
+    let enc: |sm|::EncodedMeta = |sm|::encode_local_snapshot_metadata(17u64, 4096u64, @id64);
+    assert_true(enc.len == |sm|::EXACT_META_BYTES);
+    assert_true(enc.exact_capacity == |sm|::EXACT_META_BYTES);
+
+    let dec: |sm|::DecodedMeta = |sm|::parse_local_snapshot_metadata(@enc.bytes, enc.len);
+    assert_true(dec.err == |sm|::META_OK);
+    assert_true(dec.file_count == 17u64);
+    assert_true(dec.byte_count == 4096u64);
+    assert_true(dec.identity_allocs == 1u64);
+    assert_true(dec.identity[0u64] == 48u8);
+    assert_true(dec.identity[10u64] == 97u8);
+
+    // Trailing byte rejected BEFORE allocating owned identity (identity_allocs == 0)!
+    let trailing: |sm|::DecodedMeta = |sm|::parse_local_snapshot_metadata(@enc.bytes, 93u64);
+    assert_true(trailing.err == |sm|::ERR_TRAILING_BYTES);
+    assert_true(trailing.identity_allocs == 0u64);
+
+    // Retained storage custody validation
+    let valid_custody: |sm|::RetainedStorageCustody = |sm|::RetainedStorageCustody {
+        root_id: 77u64,
+        entry_limit: |sm|::CACHE_CUSTODY_ENTRY_LIMIT,
+        byte_limit: 1048576u64,
+        depth_limit: |sm|::CACHE_CUSTODY_DEPTH_LIMIT,
+        entry_count: 12u64,
+        logical_bytes: 2048u64,
+        maximum_depth: 4u64
+    };
+    assert_true(|sm|::validate_git_retained_storage_custody(valid_custody, 77u64, 1048576u64));
+    assert_true(!|sm|::validate_git_retained_storage_custody(valid_custody, 78u64, 1048576u64));
+
+    let empty_custody: |sm|::RetainedStorageCustody = |sm|::RetainedStorageCustody {
+        root_id: 77u64,
+        entry_limit: |sm|::CACHE_CUSTODY_ENTRY_LIMIT,
+        byte_limit: 1048576u64,
+        depth_limit: |sm|::CACHE_CUSTODY_DEPTH_LIMIT,
+        entry_count: 0u64,
+        logical_bytes: 0u64,
+        maximum_depth: 0u64
+    };
+    assert_true(!|sm|::validate_git_retained_storage_custody(empty_custody, 77u64, 1048576u64));
+}

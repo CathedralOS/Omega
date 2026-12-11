@@ -39,9 +39,13 @@ impl record_storage::Record for CapturedSourceTree {
         for _ in 0..length {
             let path = PathBuf::read(input)?;
             let node = CapturedSourceNode::read(input)?;
-            match entries.binary_search_by(|(existing, _)| existing.cmp(&path)) {
-                Ok(_) => return Err(input.error("duplicate map key")),
-                Err(slot) => entries.insert(slot, (path, node)),
+            if entries.last().is_none_or(|(last, _)| last < &path) {
+                entries.push((path, node));
+            } else {
+                match entries.binary_search_by(|(existing, _)| existing.cmp(&path)) {
+                    Ok(_) => return Err(input.error("duplicate map key")),
+                    Err(slot) => entries.insert(slot, (path, node)),
+                }
             }
         }
         Ok(Self { entries })
@@ -59,18 +63,24 @@ impl CapturedSourceTree {
     pub fn new(
         entries: impl IntoIterator<Item = (PathBuf, CapturedSourceNode)>,
     ) -> io::Result<Self> {
-        let mut captured_entries: Vec<(PathBuf, CapturedSourceNode)> = Vec::new();
+        let entries = entries.into_iter();
+        let mut captured_entries: Vec<(PathBuf, CapturedSourceNode)> =
+            Vec::with_capacity(entries.size_hint().0);
         for (path, node) in entries {
             validate_entry_path(&path)?;
-            match captured_entries.binary_search_by(|(existing, _)| existing.cmp(&path)) {
-                Ok(_) => {
-                    return Err(path_error(
-                        io::ErrorKind::AlreadyExists,
-                        &path,
-                        "duplicate captured entry",
-                    ));
+            if captured_entries.last().is_none_or(|(last, _)| last < &path) {
+                captured_entries.push((path, node));
+            } else {
+                match captured_entries.binary_search_by(|(existing, _)| existing.cmp(&path)) {
+                    Ok(_) => {
+                        return Err(path_error(
+                            io::ErrorKind::AlreadyExists,
+                            &path,
+                            "duplicate captured entry",
+                        ));
+                    }
+                    Err(slot) => captured_entries.insert(slot, (path, node)),
                 }
-                Err(slot) => captured_entries.insert(slot, (path, node)),
             }
         }
         for (path, _) in &captured_entries {
@@ -221,33 +231,81 @@ impl CapturedSourceTree {
 }
 
 fn validate_entry_path(path: &Path) -> io::Result<()> {
-    let components = relative_components(path)?;
-    if components.is_empty() || components.iter().any(|component| component == "..") {
-        return Err(path_error(
-            io::ErrorKind::InvalidInput,
-            path,
-            "captured entry path must be nonempty and canonical",
-        ));
+    #[cfg(not(windows))]
+    {
+        let bytes = path.as_os_str().as_encoded_bytes();
+        if bytes.is_empty() {
+            return Err(path_error(
+                io::ErrorKind::InvalidInput,
+                path,
+                "captured entry path must be nonempty and canonical",
+            ));
+        }
+        if bytes.contains(&0) {
+            return Err(path_error(
+                io::ErrorKind::InvalidInput,
+                path,
+                "invalid captured path spelling",
+            ));
+        }
+        if bytes[0] == b'/' {
+            return Err(path_error(
+                io::ErrorKind::InvalidInput,
+                path,
+                "captured path must be relative",
+            ));
+        }
+        if *bytes.last().expect("nonempty path") == b'/' {
+            return Err(path_error(
+                io::ErrorKind::InvalidInput,
+                path,
+                "captured entry path is not canonical",
+            ));
+        }
+        for segment in bytes.split(|&byte| byte == b'/') {
+            if segment.is_empty() || segment == b"." {
+                return Err(path_error(
+                    io::ErrorKind::InvalidInput,
+                    path,
+                    "captured entry path is not canonical",
+                ));
+            }
+            if segment == b".." {
+                return Err(path_error(
+                    io::ErrorKind::InvalidInput,
+                    path,
+                    "captured entry path must be nonempty and canonical",
+                ));
+            }
+        }
+        Ok(())
     }
-    let canonical: PathBuf = components.into_iter().collect();
-    // Package-relative paths are authored with `/` on every host
-    // (`targets/linux_arm64`), and on Windows that names the same entry as
-    // the `\` spelling the components rebuild. Compare the given spelling
-    // with its separators made native, so a portable spelling is canonical
-    // there too while `a//b` and `a/./b` are still refused.
-    let given = if cfg!(windows) {
-        PathBuf::from(path.to_string_lossy().replace('/', "\\"))
-    } else {
-        path.to_path_buf()
-    };
-    if canonical.as_os_str() != given.as_os_str() {
-        return Err(path_error(
-            io::ErrorKind::InvalidInput,
-            path,
-            "captured entry path is not canonical",
-        ));
+    #[cfg(windows)]
+    {
+        let components = relative_components(path)?;
+        if components.is_empty() || components.iter().any(|component| component == "..") {
+            return Err(path_error(
+                io::ErrorKind::InvalidInput,
+                path,
+                "captured entry path must be nonempty and canonical",
+            ));
+        }
+        let canonical: PathBuf = components.into_iter().collect();
+        // Package-relative paths are authored with `/` on every host
+        // (`targets/linux_arm64`), and on Windows that names the same entry as
+        // the `\` spelling the components rebuild. Compare the given spelling
+        // with its separators made native, so a portable spelling is canonical
+        // there too while `a//b` and `a/./b` are still refused.
+        let given = PathBuf::from(path.to_string_lossy().replace('/', "\\"));
+        if canonical.as_os_str() != given.as_os_str() {
+            return Err(path_error(
+                io::ErrorKind::InvalidInput,
+                path,
+                "captured entry path is not canonical",
+            ));
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 fn relative_components(path: &Path) -> io::Result<VecDeque<OsString>> {
