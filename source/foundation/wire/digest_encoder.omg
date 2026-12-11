@@ -17,36 +17,28 @@ public data HexEncodeResult [copy] {
 public machine dde_init(
     enc: @mutable DomainDigestEncoder,
     domain: @[u8]
-)
-    terminates?
-{
+) {
     |blake3|::reset(@mutable enc.hasher);
     |blake3|::update_slice(@mutable enc.hasher, domain);
 }
 
 public machine dde_finish(
     enc: @DomainDigestEncoder
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     |blake3|::finalize(@enc.hasher)
 }
 
 public machine dde_byte(
     enc: @mutable DomainDigestEncoder,
     value: u8
-)
-    terminates?
-{
+) {
     |blake3|::update_byte(@mutable enc.hasher, value);
 }
 
 public machine dde_len(
     enc: @mutable DomainDigestEncoder,
     value: u64
-)
-    terminates?
-{
+) {
     let enc_bytes: [u8; 8] = |cb|::u64_to_le_bytes(value);
     |blake3|::update_slice(@mutable enc.hasher, @enc_bytes[..]);
 }
@@ -54,9 +46,7 @@ public machine dde_len(
 public machine dde_u16(
     enc: @mutable DomainDigestEncoder,
     value: u16
-)
-    terminates?
-{
+) {
     let enc_bytes: [u8; 2] = |cb|::u16_to_le_bytes(value);
     |blake3|::update_slice(@mutable enc.hasher, @enc_bytes[..]);
 }
@@ -64,9 +54,7 @@ public machine dde_u16(
 public machine dde_u32(
     enc: @mutable DomainDigestEncoder,
     value: u32
-)
-    terminates?
-{
+) {
     let enc_bytes: [u8; 4] = |cb|::u32_to_le_bytes(value);
     |blake3|::update_slice(@mutable enc.hasher, @enc_bytes[..]);
 }
@@ -74,9 +62,7 @@ public machine dde_u32(
 public machine dde_u64(
     enc: @mutable DomainDigestEncoder,
     value: u64
-)
-    terminates?
-{
+) {
     let enc_bytes: [u8; 8] = |cb|::u64_to_le_bytes(value);
     |blake3|::update_slice(@mutable enc.hasher, @enc_bytes[..]);
 }
@@ -84,9 +70,7 @@ public machine dde_u64(
 public machine dde_i64(
     enc: @mutable DomainDigestEncoder,
     value: i64
-)
-    terminates?
-{
+) {
     let enc_bytes: [u8; 8] = |cb|::i64_to_le_bytes(value);
     |blake3|::update_slice(@mutable enc.hasher, @enc_bytes[..]);
 }
@@ -94,9 +78,7 @@ public machine dde_i64(
 public machine dde_raw(
     enc: @mutable DomainDigestEncoder,
     bytes: @[u8]
-)
-    terminates?
-{
+) {
     |blake3|::update_slice(@mutable enc.hasher, bytes);
 }
 
@@ -104,9 +86,7 @@ public machine dde_raw(
 public machine dde_bytes(
     enc: @mutable DomainDigestEncoder,
     bytes: @[u8]
-)
-    terminates?
-{
+) {
     dde_len(enc, bytes.length);
     |blake3|::update_slice(@mutable enc.hasher, bytes);
 }
@@ -115,9 +95,7 @@ public machine dde_optional_bytes(
     enc: @mutable DomainDigestEncoder,
     is_some: bool,
     bytes: @[u8]
-)
-    terminates?
-{
+) {
     match is_some {
         true -> {
             dde_byte(enc, 1u8);
@@ -130,9 +108,7 @@ public machine dde_optional_bytes(
 public machine dde_bool(
     enc: @mutable DomainDigestEncoder,
     value: bool
-)
-    terminates?
-{
+) {
     let b: u8 = match value {
         true -> 1u8,
         _ -> 0u8
@@ -144,9 +120,7 @@ public machine dde_content(
     enc: @mutable DomainDigestEncoder,
     domain: @[u8],
     bytes: @[u8]
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     dde_init(enc, domain);
     dde_u64(enc, bytes.length);
     dde_raw(enc, bytes);
@@ -155,9 +129,7 @@ public machine dde_content(
 
 public machine content_identity(
     content: @[u8]
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     |blake3|::hash_slice(content)
 }
 
@@ -175,10 +147,8 @@ machine hex_nibble(
 public machine hex_encode(
     bytes: @[u8],
     out: @mutable [u8]
-) -> HexEncodeResult
-    terminates?
-{
-    encode_loop(bytes, 0, out, 0)
+) -> HexEncodeResult {
+    encode_loop(bytes, 0u64, out, 0u64)
 
     machine encode_loop(
         src: @[u8],
@@ -188,50 +158,22 @@ public machine hex_encode(
     ) -> HexEncodeResult
         requires i <= src.length
         requires pos <= out.length
-        terminates?
+        terminates by src.length - i
     {
         transition i < src.length {
-            true -> write_pair(src, i, src[i], out, pos),
-            _ -> HexEncodeResult { ok: true, out_len: pos }
-        }
-    }
-
-    machine write_pair(
-        src: @[u8],
-        i: u64,
-        b: u8,
-        out: @mutable [u8],
-        pos: u64
-    ) -> HexEncodeResult
-        requires i < src.length
-        requires pos <= out.length
-        terminates?
-    {
-        match pos < out.length {
-            true -> write_second(src, i, b, out, pos),
-            _ -> HexEncodeResult { ok: false, out_len: pos }
-        }
-    }
-
-    machine write_second(
-        src: @[u8],
-        i: u64,
-        b: u8,
-        out: @mutable [u8],
-        pos: u64
-    ) -> HexEncodeResult
-        requires i < src.length
-        requires pos < out.length
-        terminates?
-    {
-        let p1: u64 = pos + 1;
-        match p1 < out.length {
             true -> {
-                out[pos] = hex_nibble((b >> 4) & 15u8);
-                out[p1] = hex_nibble(b & 15u8);
-                encode_loop(src, i + 1, out, p1 + 1)
+                let b: u8 = src[i];
+                match out.length >= 2u64 && pos <= out.length - 2u64 {
+                    true -> {
+                        let p1: u64 = pos + 1u64;
+                        out[pos] = hex_nibble((b >> 4) & 15u8);
+                        out[p1] = hex_nibble(b & 15u8);
+                        encode_loop(src, i + 1u64, out, p1 + 1u64)
+                    },
+                    _ -> HexEncodeResult { ok: false, out_len: pos }
+                }
             },
-            _ -> HexEncodeResult { ok: false, out_len: pos }
+            _ -> HexEncodeResult { ok: true, out_len: pos }
         }
     }
 }

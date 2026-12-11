@@ -47,10 +47,8 @@ public machine fnv1a_flag(
 public machine fnv1a_bytes(
     hasher: @mutable Fnv1a,
     bytes: @[u8]
-)
-    terminates?
-{
-    loop_bytes(hasher, bytes, 0)
+) {
+    loop_bytes(hasher, bytes, 0u64)
 
     machine loop_bytes(
         hasher: @mutable Fnv1a,
@@ -58,12 +56,12 @@ public machine fnv1a_bytes(
         i: u64
     )
         requires i <= bytes.length
-        terminates?
+        terminates by bytes.length - i
     {
         transition i < bytes.length {
             true -> {
                 fnv1a_byte(hasher, bytes[i]);
-                loop_bytes(hasher, bytes, i + 1)
+                loop_bytes(hasher, bytes, i + 1u64)
             },
             _ -> {
             }
@@ -74,9 +72,7 @@ public machine fnv1a_bytes(
 public machine fnv1a_u16(
     hasher: @mutable Fnv1a,
     value: u16
-)
-    terminates?
-{
+) {
     let enc: [u8; 2] = |cb|::u16_to_le_bytes(value);
     fnv1a_bytes(hasher, @enc[..]);
 }
@@ -84,9 +80,7 @@ public machine fnv1a_u16(
 public machine fnv1a_u32(
     hasher: @mutable Fnv1a,
     value: u32
-)
-    terminates?
-{
+) {
     let enc: [u8; 4] = |cb|::u32_to_le_bytes(value);
     fnv1a_bytes(hasher, @enc[..]);
 }
@@ -94,9 +88,7 @@ public machine fnv1a_u32(
 public machine fnv1a_u64(
     hasher: @mutable Fnv1a,
     value: u64
-)
-    terminates?
-{
+) {
     let enc: [u8; 8] = |cb|::u64_to_le_bytes(value);
     fnv1a_bytes(hasher, @enc[..]);
 }
@@ -105,9 +97,7 @@ public machine fnv1a_bytes_terminated(
     hasher: @mutable Fnv1a,
     bytes: @[u8],
     terminator: u8
-)
-    terminates?
-{
+) {
     fnv1a_bytes(hasher, bytes);
     fnv1a_byte(hasher, terminator);
 }
@@ -115,9 +105,7 @@ public machine fnv1a_bytes_terminated(
 public machine fnv1a_bytes_framed(
     hasher: @mutable Fnv1a,
     bytes: @[u8]
-)
-    terminates?
-{
+) {
     fnv1a_u64(hasher, bytes.length);
     fnv1a_bytes(hasher, bytes);
 }
@@ -125,9 +113,7 @@ public machine fnv1a_bytes_framed(
 public machine fnv1a_string_terminated(
     hasher: @mutable Fnv1a,
     value: @[u8]
-)
-    terminates?
-{
+) {
     fnv1a_bytes(hasher, value);
     fnv1a_byte(hasher, 0u8);
 }
@@ -135,9 +121,7 @@ public machine fnv1a_string_terminated(
 public machine fnv1a_string_framed(
     hasher: @mutable Fnv1a,
     value: @[u8]
-)
-    terminates?
-{
+) {
     fnv1a_bytes_framed(hasher, value);
 }
 

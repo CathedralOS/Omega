@@ -195,97 +195,26 @@ machine expand_m1_from_block(
     block: @[u8],
     base: u64
 )
-    requires base <= block.length && 64 <= block.length - base
-    terminates?
+    requires base <= block.length && 64u64 <= block.length - base
 {
-    load_words(m1, block, base, 0);
-    expand_words(m1, 16);
+    let blk: @[u8] = @block[base..base + 64u64];
+    load_words(m1, blk, 0u64);
+    expand_words(m1, 16u64);
 
     machine load_words(
         m1: @mutable [u32; 80],
-        block: @[u8],
-        pos: u64,
+        blk: @[u8],
         i: u64
     )
-        requires pos <= block.length
-        requires i <= 16
-        terminates?
+        requires blk.length == 64u64
+        requires i <= 16u64
+        terminates by 16u64 - i
     {
-        transition i < 16 {
-            true -> load_one(m1, block, pos, i),
-            _ -> {
-            }
-        }
-    }
-
-    machine load_one(
-        m1: @mutable [u32; 80],
-        block: @[u8],
-        p0: u64,
-        i: u64
-    )
-        requires p0 <= block.length
-        requires i < 16
-        terminates?
-    {
-        match p0 < block.length {
-            true -> load_2(m1, block, p0, i),
-            _ -> {
-            }
-        }
-    }
-
-    machine load_2(
-        m1: @mutable [u32; 80],
-        block: @[u8],
-        p0: u64,
-        i: u64
-    )
-        requires p0 < block.length && i < 16
-        terminates?
-    {
-        let p1: u64 = p0 + 1;
-        match p1 < block.length {
-            true -> load_3(m1, block, p0, p1, i),
-            _ -> {
-            }
-        }
-    }
-
-    machine load_3(
-        m1: @mutable [u32; 80],
-        block: @[u8],
-        p0: u64,
-        p1: u64,
-        i: u64
-    )
-        requires p0 < block.length && p1 < block.length && i < 16
-        terminates?
-    {
-        let p2: u64 = p1 + 1;
-        match p2 < block.length {
-            true -> load_4(m1, block, p0, p1, p2, i),
-            _ -> {
-            }
-        }
-    }
-
-    machine load_4(
-        m1: @mutable [u32; 80],
-        block: @[u8],
-        p0: u64,
-        p1: u64,
-        p2: u64,
-        i: u64
-    )
-        requires p0 < block.length && p1 < block.length && p2 < block.length && i < 16
-        terminates?
-    {
-        let p3: u64 = p2 + 1;
-        match p3 < block.length {
+        transition i < 16u64 {
             true -> {
-                m1[i] = be_u32(block[p0], block[p1], block[p2], block[p3]);
-                load_words(m1, block, p3 + 1, i + 1)
+                let p: u64 = i * 4u64;
+                m1[i] = be_u32(blk[p], blk[p + 1u64], blk[p + 2u64], blk[p + 3u64]);
+                load_words(m1, blk, i + 1u64)
             },
             _ -> {
             }
@@ -296,13 +225,13 @@ machine expand_m1_from_block(
         m1: @mutable [u32; 80],
         t: u64
     )
-        requires t >= 16 && t <= 80
-        terminates?
+        requires t >= 16u64 && t <= 80u64
+        terminates by 80u64 - t
     {
-        transition t < 80 {
+        transition t < 80u64 {
             true -> {
-                m1[t] = rol32(m1[t - 3] ^ m1[t - 8] ^ m1[t - 14] ^ m1[t - 16], 1u8);
-                expand_words(m1, t + 1)
+                m1[t] = rol32(m1[t - 3u64] ^ m1[t - 8u64] ^ m1[t - 14u64] ^ m1[t - 16u64], 1u8);
+                expand_words(m1, t + 1u64)
             },
             _ -> {
             }
@@ -313,10 +242,8 @@ machine expand_m1_from_block(
 machine compress_w(
     h: @mutable [u32; 5],
     w: @[u32; 80]
-)
-    terminates?
-{
-    let final_s: State5 = run_steps(state5_from_arr(h), w, 0);
+) {
+    let final_s: State5 = run_steps(state5_from_arr(h), w, 0u64);
     state5_add_assign(h, final_s);
 
     machine run_steps(
@@ -324,11 +251,11 @@ machine compress_w(
         w: @[u32; 80],
         t: u64
     ) -> State5
-        requires t <= 80
-        terminates?
+        requires t <= 80u64
+        terminates by 80u64 - t
     {
-        transition t < 80 {
-            true -> run_steps(fwd_step(s, t, w[t]), w, t + 1),
+        transition t < 80u64 {
+            true -> run_steps(fwd_step(s, t, w[t]), w, t + 1u64),
             _ -> s
         }
     }
@@ -336,15 +263,13 @@ machine compress_w(
 
 machine compress_with_states(
     sha: @mutable Sha1
-)
-    terminates?
-{
+) {
     let init_s: State5 = state5_from_arr(@sha.h);
-    let s58: State5 = run_range(init_s, @sha.m1, 0, 58);
+    let s58: State5 = run_range(init_s, @sha.m1, 0u64, 58u64);
     state5_store(@mutable sha.state_58, s58);
-    let s65: State5 = run_range(s58, @sha.m1, 58, 65);
+    let s65: State5 = run_range(s58, @sha.m1, 58u64, 65u64);
     state5_store(@mutable sha.state_65, s65);
-    let s80: State5 = run_range(s65, @sha.m1, 65, 80);
+    let s80: State5 = run_range(s65, @sha.m1, 65u64, 80u64);
     state5_add_assign(@mutable sha.h, s80);
 
     machine run_range(
@@ -353,11 +278,11 @@ machine compress_with_states(
         t: u64,
         end: u64
     ) -> State5
-        requires t <= end && end <= 80
-        terminates?
+        requires t <= end && end <= 80u64
+        terminates by end - t
     {
         transition t < end {
-            true -> run_range(fwd_step(s, t, w[t]), w, t + 1, end),
+            true -> run_range(fwd_step(s, t, w[t]), w, t + 1u64, end),
             _ -> s
         }
     }
@@ -372,8 +297,7 @@ machine recompress_matches(
     target_h: @[u32; 5],
     ihv2: @mutable [u32; 5]
 ) -> bool
-    requires step_t == 58 || step_t == 65
-    terminates?
+    requires step_t == 58u64 || step_t == 65u64
 {
     let ihvin: State5 = run_bwd(saved_state, me2, step_t);
     state5_store(ihv2, ihvin);
@@ -391,12 +315,12 @@ machine recompress_matches(
         me2: @[u32; 80],
         rem: u64
     ) -> State5
-        requires rem <= 65
-        terminates?
+        requires rem <= 65u64
+        terminates by rem
     {
-        transition rem > 0 {
+        transition rem > 0u64 {
             true -> {
-                let t: u64 = rem - 1;
+                let t: u64 = rem - 1u64;
                 run_bwd(bwd_step(s, t, me2[t]), me2, t)
             },
             _ -> s
@@ -408,11 +332,11 @@ machine recompress_matches(
         me2: @[u32; 80],
         t: u64
     ) -> State5
-        requires t <= 80
-        terminates?
+        requires t <= 80u64
+        terminates by 80u64 - t
     {
-        transition t < 80 {
-            true -> run_fwd(fwd_step(s, t, me2[t]), me2, t + 1),
+        transition t < 80u64 {
+            true -> run_fwd(fwd_step(s, t, me2[t]), me2, t + 1u64),
             _ -> s
         }
     }
@@ -423,8 +347,7 @@ machine compress_one_block(
     block: @[u8],
     base: u64
 )
-    requires base <= block.length && 64 <= block.length - base
-    terminates?
+    requires base <= block.length && 64u64 <= block.length - base
 {
     sha.ihv1[0] = sha.h[0];
     sha.ihv1[1] = sha.h[1];
@@ -437,7 +360,7 @@ machine compress_one_block(
 
     let ubc_mask: u32 = |ubc|::ubc_check(@sha.m1);
     match ubc_mask != 0u32 {
-        true -> check_dvs(sha, ubc_mask, 0),
+        true -> check_dvs(sha, ubc_mask, 0u64),
         _ -> {
         }
     };
@@ -447,57 +370,40 @@ machine compress_one_block(
         mask: u32,
         dv: u64
     )
-        requires dv <= 32
-        terminates?
+        requires dv <= 32u64
+        terminates by 32u64 - dv
     {
-        transition dv < 32 && mask != 0u32 {
-            true -> check_one_dv(sha, mask, dv),
+        transition dv < 32u64 && mask != 0u32 {
+            true -> {
+                let bit: u32 = wshl(1u32, dv as u8);
+                match (mask & bit) != 0u32 {
+                    true -> {
+                        let rem_mask: u32 = mask ^ bit;
+                        xor_dm(@mutable sha.m2, @sha.m1, dv * 80u64, 0u64);
+                        let testt_u8: u8 = |ubc|::SHA1_DV_TESTT[dv];
+                        let is_t58: bool = testt_u8 == 58u8;
+                        let step_t: u64 = match is_t58 {
+                            true -> 58u64,
+                            _ -> 65u64
+                        };
+                        let saved: State5 = match is_t58 {
+                            true -> state5_from_arr(@sha.state_58),
+                            _ -> state5_from_arr(@sha.state_65)
+                        };
+                        match recompress_matches(@sha.m2, saved, step_t, @sha.h, @mutable sha.ihv2) {
+                            true -> {
+                                sha.found_collision = true;
+                                compress_w(@mutable sha.h, @sha.m1);
+                                compress_w(@mutable sha.h, @sha.m1);
+                            },
+                            _ -> check_dvs(sha, rem_mask, dv + 1u64)
+                        }
+                    },
+                    _ -> check_dvs(sha, mask, dv + 1u64)
+                }
+            },
             _ -> {
             }
-        }
-    }
-
-    machine check_one_dv(
-        sha: @mutable Sha1,
-        mask: u32,
-        dv: u64
-    )
-        requires dv < 32
-        terminates?
-    {
-        let bit: u32 = wshl(1u32, dv as u8);
-        match (mask & bit) != 0u32 {
-            true -> try_dv(sha, mask ^ bit, dv),
-            _ -> check_dvs(sha, mask, dv + 1)
-        }
-    }
-
-    machine try_dv(
-        sha: @mutable Sha1,
-        rem_mask: u32,
-        dv: u64
-    )
-        requires dv < 32
-        terminates?
-    {
-        xor_dm(@mutable sha.m2, @sha.m1, dv * 80, 0);
-        let testt_u8: u8 = |ubc|::SHA1_DV_TESTT[dv];
-        let is_t58: bool = testt_u8 == 58u8;
-        let step_t: u64 = match is_t58 {
-            true -> 58,
-            _ -> 65
-        };
-        let saved: State5 = match is_t58 {
-            true -> state5_from_arr(@sha.state_58),
-            _ -> state5_from_arr(@sha.state_65)
-        };
-        match recompress_matches(@sha.m2, saved, step_t, @sha.h, @mutable sha.ihv2) {
-            true -> {
-                sha.found_collision = true;
-                compress_w(@mutable sha.h, @sha.m1);
-                compress_w(@mutable sha.h, @sha.m1);
-            },
-            _ -> check_dvs(sha, rem_mask, dv + 1)
         }
     }
 
@@ -507,14 +413,14 @@ machine compress_one_block(
         dm_base: u64,
         i: u64
     )
-        requires dm_base <= 2480
-        requires i <= 80
-        terminates?
+        requires dm_base <= 2480u64
+        requires i <= 80u64
+        terminates by 80u64 - i
     {
-        transition i < 80 {
+        transition i < 80u64 {
             true -> {
                 m2[i] = m1[i] ^ |dv_tbl|::SHA1_DV_DM[dm_base + i];
-                xor_dm(m2, m1, dm_base, i + 1)
+                xor_dm(m2, m1, dm_base, i + 1u64)
             },
             _ -> {
             }
@@ -538,10 +444,8 @@ public machine sha1_init(
 public machine sha1_update(
     sha: @mutable Sha1,
     data: @[u8]
-)
-    terminates?
-{
-    feed_loop(sha, data, 0)
+) {
+    feed_loop(sha, data, 0u64)
 
     machine feed_loop(
         sha: @mutable Sha1,
@@ -549,71 +453,52 @@ public machine sha1_update(
         pos: u64
     )
         requires pos <= data.length
-        terminates?
+        terminates by data.length - pos
     {
         transition pos < data.length {
-            true -> feed_step(sha, data, pos),
-            _ -> {
-            }
-        }
-    }
-
-    machine feed_step(
-        sha: @mutable Sha1,
-        data: @[u8],
-        pos: u64
-    )
-        requires pos < data.length
-        terminates?
-    {
-        match sha.buffer_len == 0 && 64 <= data.length - pos {
-            true -> {
-                compress_one_block(sha, data, pos);
-                match sha.block_count < 18446744073709551615u64 {
+            true ->
+                match sha.buffer_len == 0u64 && 64u64 <= data.length - pos {
                     true -> {
-                        sha.block_count = sha.block_count + 1;
-                    },
-                    _ -> {
-                    }
-                };
-                feed_loop(sha, data, pos + 64)
-            },
-            _ -> push_buffered(sha, data, pos)
-        }
-    }
-
-    machine push_buffered(
-        sha: @mutable Sha1,
-        data: @[u8],
-        pos: u64
-    )
-        requires pos < data.length
-        terminates?
-    {
-        let blen: u64 = sha.buffer_len;
-        match blen < 64 {
-            true -> {
-                sha.buffer[blen] = data [pos];
-                let next_blen: u64 = blen + 1;
-                match next_blen == 64 {
-                    true -> {
-                        let block_copy: [u8; 64] = sha.buffer;
-                        sha.buffer_len = 0;
-                        compress_one_block(sha, @block_copy[..], 0);
+                        compress_one_block(sha, data, pos);
                         match sha.block_count < 18446744073709551615u64 {
                             true -> {
-                                sha.block_count = sha.block_count + 1;
+                                sha.block_count = sha.block_count + 1u64;
                             },
                             _ -> {
                             }
                         };
+                        feed_loop(sha, data, pos + 64u64)
                     },
                     _ -> {
-                        sha.buffer_len = next_blen;
+                        let blen: u64 = sha.buffer_len;
+                        match blen < 64u64 {
+                            true -> {
+                                sha.buffer[blen] = data [pos];
+                                let next_blen: u64 = blen + 1u64;
+                                match next_blen == 64u64 {
+                                    true -> {
+                                        let block_copy: [u8; 64] = sha.buffer;
+                                        sha.buffer_len = 0u64;
+                                        compress_one_block(sha, @block_copy[..], 0u64);
+                                        match sha.block_count < 18446744073709551615u64 {
+                                            true -> {
+                                                sha.block_count = sha.block_count + 1u64;
+                                            },
+                                            _ -> {
+                                            }
+                                        };
+                                    },
+                                    _ -> {
+                                        sha.buffer_len = next_blen;
+                                    }
+                                };
+                                feed_loop(sha, data, pos + 1u64)
+                            },
+                            _ -> {
+                            }
+                        }
                     }
-                };
-                feed_loop(sha, data, pos + 1)
-            },
+                },
             _ -> {
             }
         }
@@ -622,12 +507,10 @@ public machine sha1_update(
 
 public machine sha1_try_finalize(
     sha: @mutable Sha1
-) -> Sha1Result
-    terminates?
-{
-    let last: u64 = match sha.buffer_len < 64 {
+) -> Sha1Result {
+    let last: u64 = match sha.buffer_len < 64u64 {
         true -> sha.buffer_len,
-        _ -> 0
+        _ -> 0u64
     };
     let bc_w: u64 in |numeric_policy|::Wrapping = sha.block_count as + |numeric_policy|::Wrapping;
     let mul_w: u64 in |numeric_policy|::Wrapping = bc_w * (64u64 as + |numeric_policy|::Wrapping);
@@ -636,17 +519,17 @@ public machine sha1_try_finalize(
     let total_bits: u64 = total_bits_w as - |numeric_policy|::Wrapping;
 
     mutable pad_buf: [u8; 64];
-    copy_prefix(@mutable pad_buf, @sha.buffer, last, 0);
+    copy_prefix(@mutable pad_buf, @sha.buffer, last, 0u64);
     pad_buf[last] = 128u8;
 
-    match last >= 56 {
+    match last >= 56u64 {
         true -> {
-            zero_range(@mutable pad_buf, last + 1, 64);
-            compress_one_block(sha, @pad_buf[..], 0);
-            zero_range(@mutable pad_buf, 0, 56);
+            zero_range(@mutable pad_buf, last + 1u64, 64u64);
+            compress_one_block(sha, @pad_buf[..], 0u64);
+            zero_range(@mutable pad_buf, 0u64, 56u64);
         },
         _ -> {
-            zero_range(@mutable pad_buf, last + 1, 56);
+            zero_range(@mutable pad_buf, last + 1u64, 56u64);
         }
     };
 
@@ -659,10 +542,10 @@ public machine sha1_try_finalize(
     pad_buf[62] = ((total_bits >> 8) & 255u64) as u8;
     pad_buf[63] = (total_bits & 255u64) as u8;
 
-    compress_one_block(sha, @pad_buf[..], 0);
+    compress_one_block(sha, @pad_buf[..], 0u64);
 
     mutable out: [u8; 20];
-    write_digest_words(@mutable out, @sha.h, 0);
+    write_digest_words(@mutable out, @sha.h, 0u64);
     Sha1Result { digest: out, has_collision: sha.found_collision }
 
     machine copy_prefix(
@@ -671,13 +554,13 @@ public machine sha1_try_finalize(
         len: u64,
         i: u64
     )
-        requires len < 64 && i <= len
-        terminates?
+        requires len < 64u64 && i <= len
+        terminates by len - i
     {
         transition i < len {
             true -> {
                 dst[i] = src[i];
-                copy_prefix(dst, src, len, i + 1)
+                copy_prefix(dst, src, len, i + 1u64)
             },
             _ -> {
             }
@@ -689,13 +572,13 @@ public machine sha1_try_finalize(
         i: u64,
         end: u64
     )
-        requires i <= end && end <= 64
-        terminates?
+        requires i <= end && end <= 64u64
+        terminates by end - i
     {
         transition i < end {
             true -> {
                 dst[i] = 0u8;
-                zero_range(dst, i + 1, end)
+                zero_range(dst, i + 1u64, end)
             },
             _ -> {
             }
@@ -707,18 +590,18 @@ public machine sha1_try_finalize(
         h: @[u32; 5],
         i: u64
     )
-        requires i <= 5
-        terminates?
+        requires i <= 5u64
+        terminates by 5u64 - i
     {
-        transition i < 5 {
+        transition i < 5u64 {
             true -> {
                 let w: u32 = h[i];
-                let o: u64 = i * 4;
+                let o: u64 = i * 4u64;
                 out[o] = ((w >> 24) & 255u32) as u8;
-                out[o + 1] = ((w >> 16) & 255u32) as u8;
-                out[o + 2] = ((w >> 8) & 255u32) as u8;
-                out[o + 3] = (w & 255u32) as u8;
-                write_digest_words(out, h, i + 1)
+                out[o + 1u64] = ((w >> 16) & 255u32) as u8;
+                out[o + 2u64] = ((w >> 8) & 255u32) as u8;
+                out[o + 3u64] = (w & 255u32) as u8;
+                write_digest_words(out, h, i + 1u64)
             },
             _ -> {
             }
