@@ -102,24 +102,31 @@ impl<K: Ord, V> std::ops::Index<&K> for SortedIdMap<K, V> {
     }
 }
 
+fn compact_sorted_map_keep_last<K: PartialEq, V>(rows: &mut Vec<(K, V)>) {
+    if rows.len() <= 1 {
+        return;
+    }
+    let mut write_index = 0usize;
+    for read_index in 0..rows.len() {
+        if read_index + 1 < rows.len() && rows[read_index].0 == rows[read_index + 1].0 {
+            continue;
+        }
+        if write_index != read_index {
+            rows.swap(write_index, read_index);
+        }
+        write_index += 1;
+    }
+    rows.truncate(write_index);
+}
+
 impl<K: Ord, V> FromIterator<(K, V)> for SortedIdMap<K, V> {
     fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> Self {
         let mut rows: Vec<(K, V)> = iter.into_iter().collect();
         if rows.len() > 1 && !rows.windows(2).all(|pair| pair[0].0 < pair[1].0) {
-            // Stable sort preserves insertion order among equal keys so we can
-            // retain the last value for each key, matching repeated `insert`.
+            // Stable sort preserves insertion order among equal keys so in-place
+            // compaction retains the last value for each key, matching repeated `insert`.
             rows.sort_by(|a, b| a.0.cmp(&b.0));
-            let mut deduped: Vec<(K, V)> = Vec::with_capacity(rows.len());
-            for (key, value) in rows {
-                if let Some(last) = deduped.last_mut()
-                    && last.0 == key
-                {
-                    last.1 = value;
-                } else {
-                    deduped.push((key, value));
-                }
-            }
-            rows = deduped;
+            compact_sorted_map_keep_last(&mut rows);
         }
         Self { rows }
     }
@@ -127,8 +134,22 @@ impl<K: Ord, V> FromIterator<(K, V)> for SortedIdMap<K, V> {
 
 impl<K: Ord, V> Extend<(K, V)> for SortedIdMap<K, V> {
     fn extend<T: IntoIterator<Item = (K, V)>>(&mut self, iter: T) {
+        if self.rows.is_empty() {
+            *self = iter.into_iter().collect();
+            return;
+        }
+        let mut needs_sort = false;
+        let iter = iter.into_iter();
+        self.rows.reserve(iter.size_hint().0);
         for (key, value) in iter {
-            self.insert(key, value);
+            if !needs_sort && self.rows.last().is_some_and(|(last, _)| *last >= key) {
+                needs_sort = true;
+            }
+            self.rows.push((key, value));
+        }
+        if needs_sort {
+            self.rows.sort_by(|left, right| left.0.cmp(&right.0));
+            compact_sorted_map_keep_last(&mut self.rows);
         }
     }
 }
@@ -212,7 +233,9 @@ impl<K: Ord> FromIterator<K> for SortedIdSet<K> {
     fn from_iter<T: IntoIterator<Item = K>>(iter: T) -> Self {
         let mut rows: Vec<K> = iter.into_iter().collect();
         if rows.len() > 1 {
-            rows.sort_unstable();
+            if !rows.is_sorted() {
+                rows.sort_unstable();
+            }
             rows.dedup();
         }
         Self { rows }
@@ -249,6 +272,15 @@ mod tests {
         assert!(!map.contains_key(&2));
         map.retain(|&k, _| k != 3);
         assert_eq!(map.len(), 2);
+
+        let mut extended: SortedIdMap<u32, &str> =
+            [(3, "c1"), (1, "a"), (3, "c2")].into_iter().collect();
+        assert_eq!(extended.get(&3), Some(&"c2"));
+        extended.extend([(2, "b"), (3, "c3"), (0, "z")]);
+        assert_eq!(
+            extended.into_iter().collect::<Vec<_>>(),
+            vec![(0, "z"), (1, "a"), (2, "b"), (3, "c3")]
+        );
     }
 
     #[test]

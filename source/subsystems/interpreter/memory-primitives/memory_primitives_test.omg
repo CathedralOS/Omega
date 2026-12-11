@@ -53,6 +53,35 @@ machine test_sorted_id_tables()
     let s4: |sid|::InsertSetResult = |sid|::sorted_set_insert(@mutable set[..], s3.new_len, 1u64);
     assert_true(s1.inserted && s2.inserted && !s3.inserted && s4.inserted && s4.new_len == 3u64);
     assert_true(set[0u64] == 1u64 && set[1u64] == 2u64 && set[2u64] == 5u64);
+
+    // In-place last-wins compaction over sorted map entries.
+    mutable dup_rows: [|sid|::SortedMapEntry; 5] = [
+        |sid|::SortedMapEntry { key: 1u64, value: 10u64 },
+        |sid|::SortedMapEntry { key: 3u64, value: 30u64 },
+        |sid|::SortedMapEntry { key: 3u64, value: 31u64 },
+        |sid|::SortedMapEntry { key: 3u64, value: 32u64 },
+        |sid|::SortedMapEntry { key: 7u64, value: 70u64 }
+    ];
+    let compacted_len: u64 = |sid|::compact_sorted_map_keep_last(@mutable dup_rows[..], 5u64);
+    assert_true(compacted_len == 3u64);
+    assert_true(dup_rows[0u64].key == 1u64 && dup_rows[0u64].value == 10u64);
+    assert_true(dup_rows[1u64].key == 3u64 && dup_rows[1u64].value == 32u64);
+    assert_true(dup_rows[2u64].key == 7u64 && dup_rows[2u64].value == 70u64);
+
+    // O(N + M) sorted map merge with right-wins overwrite and exact inserted count.
+    let incoming_rows: [|sid|::SortedMapEntry; 3] = [
+        |sid|::SortedMapEntry { key: 2u64, value: 20u64 },
+        |sid|::SortedMapEntry { key: 3u64, value: 39u64 },
+        |sid|::SortedMapEntry { key: 9u64, value: 90u64 }
+    ];
+    mutable merged_rows: [|sid|::SortedMapEntry; 6];
+    let merged: |sid|::MergeMapResult = |sid|::merge_sorted_map_entries(@dup_rows[..], compacted_len, @incoming_rows[..], 3u64, @mutable merged_rows[..]);
+    assert_true(merged.merged_count == 5u64 && merged.inserted_count == 2u64);
+    assert_true(merged_rows[0u64].key == 1u64 && merged_rows[0u64].value == 10u64);
+    assert_true(merged_rows[1u64].key == 2u64 && merged_rows[1u64].value == 20u64);
+    assert_true(merged_rows[2u64].key == 3u64 && merged_rows[2u64].value == 39u64);
+    assert_true(merged_rows[3u64].key == 7u64 && merged_rows[3u64].value == 70u64);
+    assert_true(merged_rows[4u64].key == 9u64 && merged_rows[4u64].value == 90u64);
 }
 
 machine test_storage_addresses_and_guest_memory()
