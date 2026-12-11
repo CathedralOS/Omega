@@ -89,12 +89,10 @@ public machine rw_install_renumbering(
     type_tag: u64,
     owner: u64,
     numbers: @[u32]
-) -> |lim|::RecordStatus
-    terminates?
-{
+) -> |lim|::RecordStatus {
     match numbers.length <= RW_MAX_RENUMBER {
         true -> {
-            copy_nums(w, numbers, 0);
+            copy_numbers(w, numbers, 0u64);
             w.has_renumber = true;
             w.renumber_type_tag = type_tag;
             w.renumber_owner = owner;
@@ -104,18 +102,18 @@ public machine rw_install_renumbering(
         _ -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, w.pos)
     }
 
-    machine copy_nums(
-        w: @mutable RecordWriter,
-        nums: @[u32],
-        i: u64
+    machine copy_numbers(
+        writer: @mutable RecordWriter,
+        numbers: @[u32],
+        slot_index: u64
     )
-        requires nums.length <= 256 && i <= nums.length
-        terminates?
+        requires numbers.length <= 256u64 && slot_index <= numbers.length
+        terminates by numbers.length - slot_index
     {
-        transition i < nums.length {
+        transition slot_index < numbers.length {
             true -> {
-                w.renumber_numbers[i] = nums[i];
-                copy_nums(w, nums, i + 1)
+                writer.renumber_numbers[slot_index] = numbers[slot_index];
+                copy_numbers(writer, numbers, slot_index + 1u64)
             },
             _ -> {
             }
@@ -172,28 +170,24 @@ public machine rw_extend(
     w: @mutable RecordWriter,
     out: @mutable [u8],
     src: @[u8]
-) -> |lim|::RecordStatus
-    terminates?
-{
+) -> |lim|::RecordStatus {
     match w.pos <= w.limits.bytes && src.length <= w.limits.bytes - w.pos {
         true -> write_checked(w, out, src),
         _ -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, w.pos)
     }
 
     machine write_checked(
-        w: @mutable RecordWriter,
-        out: @mutable [u8],
-        src: @[u8]
-    ) -> |lim|::RecordStatus
-        terminates?
-    {
-        let r: |cb|::WriteResult = |cb|::write_bytes(out, w.pos, src);
-        match r.ok {
+        writer: @mutable RecordWriter,
+        output: @mutable [u8],
+        source: @[u8]
+    ) -> |lim|::RecordStatus {
+        let write_result: |cb|::WriteResult = |cb|::write_bytes(output, writer.pos, source);
+        match write_result.ok {
             true -> {
-                w.pos = r.next_pos;
-                |lim|::status_ok(w.pos)
+                writer.pos = write_result.next_pos;
+                |lim|::status_ok(writer.pos)
             },
-            _ -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, w.pos)
+            _ -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, writer.pos)
         }
     }
 }
@@ -203,18 +197,21 @@ public machine rw_write_var_u64(
     w: @mutable RecordWriter,
     out: @mutable [u8],
     value: u64
-) -> |lim|::RecordStatus
-    terminates?
-{
-    mutable scratch: [u8; 10];
-    let encoded: |framing|::EncodeResult = |compact|::write_unsigned(@mutable scratch[..], 0, value);
-    match encoded {
-        |framing|::EncodeResult::Encoded { next } ->
-            match next <= scratch.length {
-                true -> rw_extend(w, out, @scratch[0..next]),
+) -> |lim|::RecordStatus {
+    match value < 128u64 {
+        true -> rw_write_u8(w, out, value as u8),
+        _ -> {
+            mutable scratch: [u8; 10];
+            let encoded: |framing|::EncodeResult = |compact|::write_unsigned(@mutable scratch[..], 0, value);
+            match encoded {
+                |framing|::EncodeResult::Encoded { next } ->
+                    match next <= scratch.length {
+                        true -> rw_extend(w, out, @scratch[0..next]),
+                        _ -> |lim|::status_err(|lim|::REC_ERR_OVERFLOW, w.pos)
+                    },
                 _ -> |lim|::status_err(|lim|::REC_ERR_OVERFLOW, w.pos)
-            },
-        _ -> |lim|::status_err(|lim|::REC_ERR_OVERFLOW, w.pos)
+            }
+        }
     }
 }
 
@@ -222,9 +219,7 @@ public machine rw_sequence(
     w: @mutable RecordWriter,
     out: @mutable [u8],
     length: u64
-) -> |lim|::RecordStatus
-    terminates?
-{
+) -> |lim|::RecordStatus {
     write_sequence_length(w, out, length, false)
 }
 
@@ -233,29 +228,25 @@ public machine rw_fixed_u64_sequence(
     w: @mutable RecordWriter,
     out: @mutable [u8],
     length: u64
-) -> |lim|::RecordStatus
-    terminates?
-{
+) -> |lim|::RecordStatus {
     write_sequence_length(w, out, length, true)
 }
 
 machine write_sequence_length(
-    w: @mutable RecordWriter,
-    out: @mutable [u8],
+    writer: @mutable RecordWriter,
+    output: @mutable [u8],
     length: u64,
     fixed: bool
-) -> |lim|::RecordStatus
-    terminates?
-{
-    transition length <= w.remaining_elements {
+) -> |lim|::RecordStatus {
+    transition length <= writer.remaining_elements {
         true -> {
-            w.remaining_elements = w.remaining_elements - length;
+            writer.remaining_elements = writer.remaining_elements - length;
             match fixed {
-                true -> rw_write_u64(w, out, length),
-                _ -> rw_write_var_u64(w, out, length)
+                true -> rw_write_u64(writer, output, length),
+                _ -> rw_write_var_u64(writer, output, length)
             }
         },
-        _ -> |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, w.pos)
+        _ -> |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, writer.pos)
     }
 }
 
@@ -263,82 +254,79 @@ public machine rw_write_u8(
     w: @mutable RecordWriter,
     out: @mutable [u8],
     value: u8
-) -> |lim|::RecordStatus
-    terminates?
-{
-    let enc: [u8; 1] = [value];
-    rw_extend(w, out, @enc[..])
+) -> |lim|::RecordStatus {
+    let write_position: u64 = w.pos;
+    match write_position < w.limits.bytes {
+        true ->
+            match write_position < out.length {
+                true -> {
+                    out[write_position] = value;
+                    w.pos = write_position + 1u64;
+                    |lim|::status_ok(w.pos)
+                },
+                _ -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, write_position)
+            },
+        _ -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, write_position)
+    }
 }
 
 public machine rw_write_u16(
     w: @mutable RecordWriter,
     out: @mutable [u8],
     value: u16
-) -> |lim|::RecordStatus
-    terminates?
-{
-    let enc: [u8; 2] = |cb|::u16_to_le_bytes(value);
-    rw_extend(w, out, @enc[..])
+) -> |lim|::RecordStatus {
+    let encoded: [u8; 2] = |cb|::u16_to_le_bytes(value);
+    rw_extend(w, out, @encoded[..])
 }
 
 public machine rw_write_u32(
     w: @mutable RecordWriter,
     out: @mutable [u8],
     value: u32
-) -> |lim|::RecordStatus
-    terminates?
-{
-    let enc: [u8; 4] = |cb|::u32_to_le_bytes(value);
-    rw_extend(w, out, @enc[..])
+) -> |lim|::RecordStatus {
+    let encoded: [u8; 4] = |cb|::u32_to_le_bytes(value);
+    rw_extend(w, out, @encoded[..])
 }
 
 public machine rw_write_u64(
     w: @mutable RecordWriter,
     out: @mutable [u8],
     value: u64
-) -> |lim|::RecordStatus
-    terminates?
-{
-    let enc: [u8; 8] = |cb|::u64_to_le_bytes(value);
-    rw_extend(w, out, @enc[..])
+) -> |lim|::RecordStatus {
+    let encoded: [u8; 8] = |cb|::u64_to_le_bytes(value);
+    rw_extend(w, out, @encoded[..])
 }
 
 public machine rw_write_i64(
     w: @mutable RecordWriter,
     out: @mutable [u8],
     value: i64
-) -> |lim|::RecordStatus
-    terminates?
-{
-    let enc: [u8; 8] = |cb|::i64_to_le_bytes(value);
-    rw_extend(w, out, @enc[..])
+) -> |lim|::RecordStatus {
+    let encoded: [u8; 8] = |cb|::i64_to_le_bytes(value);
+    rw_extend(w, out, @encoded[..])
 }
 
 public machine rw_write_bool(
     w: @mutable RecordWriter,
     out: @mutable [u8],
     value: bool
-) -> |lim|::RecordStatus
-    terminates?
-{
-    let b: u8 = match value {
+) -> |lim|::RecordStatus {
+    let encoded_byte: u8 = match value {
         true -> 1u8,
         _ -> 0u8
     };
-    rw_write_u8(w, out, b)
+    rw_write_u8(w, out, encoded_byte)
 }
 
 public machine rw_write_str(
     w: @mutable RecordWriter,
     out: @mutable [u8],
     text: @[u8]
-) -> |lim|::RecordStatus
-    terminates?
-{
-    let sr: |lim|::RecordStatus = rw_sequence(w, out, text.length);
-    match sr.code == |lim|::REC_OK {
+) -> |lim|::RecordStatus {
+    let sequence_status: |lim|::RecordStatus = rw_sequence(w, out, text.length);
+    match sequence_status.code == |lim|::REC_OK {
         true -> rw_extend(w, out, text),
-        _ -> sr
+        _ -> sequence_status
     }
 }
 
@@ -346,13 +334,11 @@ public machine rw_write_fixed_u64_str(
     w: @mutable RecordWriter,
     out: @mutable [u8],
     text: @[u8]
-) -> |lim|::RecordStatus
-    terminates?
-{
-    let sr: |lim|::RecordStatus = rw_fixed_u64_sequence(w, out, text.length);
-    match sr.code == |lim|::REC_OK {
+) -> |lim|::RecordStatus {
+    let sequence_status: |lim|::RecordStatus = rw_fixed_u64_sequence(w, out, text.length);
+    match sequence_status.code == |lim|::REC_OK {
         true -> rw_extend(w, out, text),
-        _ -> sr
+        _ -> sequence_status
     }
 }
 
@@ -361,15 +347,13 @@ public machine rw_write_duration(
     out: @mutable [u8],
     secs: u64,
     nanos: u32
-) -> |lim|::RecordStatus
-    terminates?
-{
+) -> |lim|::RecordStatus {
     match nanos < 1000000000u32 {
         true -> {
-            let s1: |lim|::RecordStatus = rw_write_u64(w, out, secs);
-            match s1.code == |lim|::REC_OK {
+            let seconds_status: |lim|::RecordStatus = rw_write_u64(w, out, secs);
+            match seconds_status.code == |lim|::REC_OK {
                 true -> rw_write_u32(w, out, nanos),
-                _ -> s1
+                _ -> seconds_status
             }
         },
         _ -> |lim|::status_err(|lim|::REC_ERR_INVALID_DURATION, w.pos)
@@ -380,9 +364,7 @@ public machine rw_write_nonzero_u64(
     w: @mutable RecordWriter,
     out: @mutable [u8],
     value: u64
-) -> |lim|::RecordStatus
-    terminates?
-{
+) -> |lim|::RecordStatus {
     match value > 0 {
         true -> rw_write_u64(w, out, value),
         _ -> |lim|::status_err(|lim|::REC_ERR_ZERO_NONZERO, w.pos)
@@ -395,75 +377,82 @@ public machine rw_shared_identity(
     type_tag: u64,
     ptr_id: u64,
     len: u64
-) -> SharedIdentityResult
-    terminates?
-{
+) -> SharedIdentityResult {
     let count: u64 = match w.shared_count <= RW_MAX_SHARED {
         true -> w.shared_count,
         _ -> RW_MAX_SHARED
     };
-    find_existing(w, type_tag, ptr_id, len, count, 0)
+    find_existing(w, type_tag, ptr_id, len, count, 0u64)
 
     machine find_existing(
-        w: @mutable RecordWriter,
+        writer: @mutable RecordWriter,
         type_tag: u64,
         ptr_id: u64,
         len: u64,
         count: u64,
-        i: u64
+        entry_index: u64
     ) -> SharedIdentityResult
-        requires count <= 64 && i <= count
-        terminates?
+        requires count <= 64u64 && entry_index <= count
+        terminates by count - entry_index
     {
-        transition i < count {
+        transition entry_index < count {
             true -> {
-                let entry: SharedKeyEntry = w.shared_keys[i];
+                let entry: SharedKeyEntry = writer.shared_keys[entry_index];
                 match entry.type_tag == type_tag && entry.ptr_id == ptr_id && entry.len == len {
                     true -> SharedIdentityResult {
-                            status: |lim|::status_ok(w.pos),
+                            status: |lim|::status_ok(writer.pos),
                             identity: entry.identity,
                             first: false
                         },
-                    _ -> find_existing(w, type_tag, ptr_id, len, count, i + 1)
+                    _ -> find_existing(writer, type_tag, ptr_id, len, count, entry_index + 1u64)
                 }
             },
-            _ -> insert_new(w, type_tag, ptr_id, len, count)
+            _ -> insert_new(writer, type_tag, ptr_id, len, count)
         }
     }
 
     machine insert_new(
-        w: @mutable RecordWriter,
+        writer: @mutable RecordWriter,
         type_tag: u64,
         ptr_id: u64,
         len: u64,
         count: u64
     ) -> SharedIdentityResult
-        requires count <= 64
+        requires count <= 64u64
     {
-        match w.has_external && w.external_type_tag == type_tag {
+        match writer.has_external && writer.external_type_tag == type_tag {
             true -> SharedIdentityResult {
-                    status: |lim|::status_err(|lim|::REC_ERR_EXTERNAL_SECOND, w.pos),
+                    status: |lim|::status_err(|lim|::REC_ERR_EXTERNAL_SECOND, writer.pos),
                     identity: 0,
                     first: false
                 },
             _ ->
-                match w.remaining_elements == 0 {
+                match writer.remaining_elements == 0 {
                     true -> SharedIdentityResult {
-                            status: |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, w.pos),
+                            status: |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, writer.pos),
                             identity: 0,
                             first: false
                         },
                     _ ->
-                        match count < 64 {
+                        match count < 64u64 {
                             true -> {
-                                w.remaining_elements = w.remaining_elements - 1;
-                                let id: u64 = count + 1;
-                                w.shared_keys[count] = SharedKeyEntry { type_tag: type_tag, ptr_id: ptr_id, len: len, identity: id };
-                                w.shared_count = id;
-                                SharedIdentityResult { status: |lim|::status_ok(w.pos), identity: id, first: true }
+                                writer.remaining_elements = writer.remaining_elements - 1u64;
+                                let identity: u64 = count + 1u64;
+                                writer.shared_keys[count] = SharedKeyEntry {
+                                    type_tag: type_tag,
+                                    ptr_id: ptr_id,
+                                    len: len,
+                                    identity: identity
+                                };
+                                writer.shared_count = identity;
+                                SharedIdentityResult {
+                                    status: |lim|::status_ok(writer.pos),
+                                    identity: identity,
+                                    first: true
+                                }
                             },
                             _ -> SharedIdentityResult {
-                                    status: |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, w.pos),
+                                    status: |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, writer.pos),
                                     identity: 0,
                                     first: false
                                 }

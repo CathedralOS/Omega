@@ -19,15 +19,13 @@ public trait RecordStorageTests {
     machine run(
         bufs: @mutable RecordTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data RecordTestFn = machine(bufs: @mutable RecordTestBufs) crashes? Trap terminates?;
+public data RecordTestFn = machine(bufs: @mutable RecordTestBufs) crashes? Trap;
 
 public machine with_record_test_bufs<const Test: RecordTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: RecordTestBufs;
     Test(@mutable bufs);
@@ -56,7 +54,6 @@ machine test_primitives_utf8_and_limits_roundtrip(
 )
     satisfies RecordStorageTests::run
     crashes? Trap
-    terminates?
 {
     let limits: |lim|::RecordLimits = |lim|::record_limits_default();
     |wr|::rw_init(@mutable bufs.writer, limits);
@@ -104,7 +101,6 @@ machine test_shared_identity_external_and_cycle_rejection(
 )
     satisfies RecordStorageTests::run
     crashes? Trap
-    terminates?
 {
     let limits: |lim|::RecordLimits = |lim|::record_limits_default();
     let ext_type: u64 = 100u64;
@@ -149,7 +145,6 @@ machine test_malformed_inputs_and_budgets_rejected(
 )
     satisfies RecordStorageTests::run
     crashes? Trap
-    terminates?
 {
     let limits: |lim|::RecordLimits = |lim|::record_limits_default();
 
@@ -215,7 +210,6 @@ machine test_renumbering_generations_and_shared_budget(
 )
     satisfies RecordStorageTests::run
     crashes? Trap
-    terminates?
 {
     let limits: |lim|::RecordLimits = |lim|::record_limits_default();
     |wr|::rw_init(@mutable bufs.writer, limits);
@@ -278,7 +272,6 @@ machine test_values_codecs_and_canonical_order(
 )
     satisfies RecordStorageTests::run
     crashes? Trap
-    terminates?
 {
     let limits: |lim|::RecordLimits = |lim|::record_limits_default();
     |wr|::rw_init(@mutable bufs.writer, limits);
@@ -356,7 +349,6 @@ machine test_varint_wire_limits(
 )
     satisfies RecordStorageTests::run
     crashes? Trap
-    terminates?
 {
     let limits: |lim|::RecordLimits = |lim|::record_limits_default();
     |wr|::rw_init(@mutable bufs.writer, limits);
