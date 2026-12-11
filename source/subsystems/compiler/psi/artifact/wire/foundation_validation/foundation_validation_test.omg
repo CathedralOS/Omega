@@ -1,0 +1,110 @@
+use foundation_validation.omg as fv;
+
+public trait FoundationValidationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_identities_demands_and_registrars()
+    satisfies FoundationValidationTests::run
+    crashes? Trap
+{
+    mutable u64_scratch: [u64; 8];
+    let sorted_ids: [u64; 3] = [1u64, 5u64, 9u64];
+    let unsorted_ok: [u64; 3] = [9u64, 1u64, 5u64];
+    let unsorted_dup: [u64; 3] = [9u64, 1u64, 9u64];
+    let absent_id: [u64; 2] = [1u64, 0u64];
+    require_true(|fv|::require_unique_nonempty_identities(@sorted_ids[..], @mutable u64_scratch[..]) == |fv|::ERR_OK);
+    require_true(|fv|::require_unique_nonempty_identities(@unsorted_ok[..], @mutable u64_scratch[..]) == |fv|::ERR_OK);
+    require_true(|fv|::require_unique_nonempty_identities(@unsorted_dup[..], @mutable u64_scratch[..]) == |fv|::ERR_IDENTITY_DUPLICATE);
+    require_true(|fv|::require_unique_nonempty_identities(@absent_id[..], @mutable u64_scratch[..]) == |fv|::ERR_IDENTITY_ABSENT);
+
+    // Boundary application operations
+    mutable flags: [bool; 4];
+    let demands: [u64; 2] = [10u64, 20u64];
+    let ops_ok: [|fv|::OpEntry; 3] = [
+        |fv|::OpEntry { machine_id: 1u64, op_id: 10u64, is_boundary_call: true },
+        |fv|::OpEntry { machine_id: 1u64, op_id: 15u64, is_boundary_call: false },
+        |fv|::OpEntry { machine_id: 2u64, op_id: 20u64, is_boundary_call: true }
+    ];
+    let ops_rep: [|fv|::OpEntry; 2] = [
+        |fv|::OpEntry { machine_id: 1u64, op_id: 10u64, is_boundary_call: true },
+        |fv|::OpEntry { machine_id: 2u64, op_id: 10u64, is_boundary_call: true }
+    ];
+    let ops_miss: [|fv|::OpEntry; 1] = [|fv|::OpEntry { machine_id: 1u64, op_id: 10u64, is_boundary_call: true }];
+    require_true(|fv|::validate_boundary_application_operations(@demands[..], @ops_ok[..], @mutable flags[..]) == |fv|::ERR_OK);
+    require_true(|fv|::validate_boundary_application_operations(@demands[..], @ops_rep[..], @mutable flags[..]) == |fv|::ERR_BOUNDARY_OP_REPEATED);
+    require_true(|fv|::validate_boundary_application_operations(@demands[..], @ops_miss[..], @mutable flags[..]) == |fv|::ERR_BOUNDARY_OP_ABSENT);
+
+    // Callback registrars (early exit when remaining == 0)
+    let regs_ok: [|fv|::RegistrarPair; 2] = [
+        |fv|::RegistrarPair { machine_id: 1u64, op_id: 10u64 },
+        |fv|::RegistrarPair { machine_id: 2u64, op_id: 20u64 }
+    ];
+    let regs_non_boundary: [|fv|::RegistrarPair; 1] = [|fv|::RegistrarPair { machine_id: 1u64, op_id: 15u64 }];
+    require_true(|fv|::validate_callback_registrars(@regs_ok[..], @ops_ok[..], @mutable flags[..]) == |fv|::ERR_OK);
+    require_true(|fv|::validate_callback_registrars(@regs_non_boundary[..], @ops_ok[..], @mutable flags[..]) == |fv|::ERR_CALLBACK_NOT_BOUNDARY_CALL);
+}
+
+public machine test_service_graph_obligations_and_entry()
+    satisfies FoundationValidationTests::run
+    crashes? Trap
+{
+    mutable states: [u8; 4];
+    // Transitive DAG: 3 -> [1, 2], 2 -> [1], 1 -> []
+    let services_ok: [|fv|::ServiceNode; 3] = [
+        |fv|::ServiceNode { id: 1u64, parent_start: 0u64, parent_count: 0u64 },
+        |fv|::ServiceNode { id: 2u64, parent_start: 0u64, parent_count: 1u64 },
+        |fv|::ServiceNode { id: 3u64, parent_start: 1u64, parent_count: 2u64 }
+    ];
+    let pool_ok: [u64; 3] = [1u64, 1u64, 2u64];
+    require_true(|fv|::validate_service_parent_graph(@services_ok[..], @pool_ok[..], @mutable states[..]) == |fv|::ERR_OK);
+
+    // Missing transitive closure: 3 -> [2], 2 -> [1], 1 -> []
+    let services_unclosed: [|fv|::ServiceNode; 3] = [
+        |fv|::ServiceNode { id: 1u64, parent_start: 0u64, parent_count: 0u64 },
+        |fv|::ServiceNode { id: 2u64, parent_start: 0u64, parent_count: 1u64 },
+        |fv|::ServiceNode { id: 3u64, parent_start: 1u64, parent_count: 1u64 }
+    ];
+    let pool_unclosed: [u64; 2] = [1u64, 2u64];
+    require_true(|fv|::validate_service_parent_graph(@services_unclosed[..], @pool_unclosed[..], @mutable states[..]) == |fv|::ERR_SERVICE_CLOSURE_INCOMPLETE);
+
+    // Cycle: 1 -> [2], 2 -> [1]
+    let services_cycle: [|fv|::ServiceNode; 2] = [
+        |fv|::ServiceNode { id: 1u64, parent_start: 0u64, parent_count: 1u64 },
+        |fv|::ServiceNode { id: 2u64, parent_start: 1u64, parent_count: 1u64 }
+    ];
+    let pool_cycle: [u64; 2] = [2u64, 1u64];
+    require_true(|fv|::validate_service_parent_graph(@services_cycle[..], @pool_cycle[..], @mutable states[..]) == |fv|::ERR_SERVICE_CYCLE);
+
+    // Provider instance obligations & portable entry
+    let row_checked: |fv|::ProviderObligationRow = |fv|::ProviderObligationRow {
+        template_nonempty: true,
+        has_selecting_declaration: true,
+        selecting_owner_nonempty: true,
+        source_candidate_absent: false,
+        source_candidate_nonempty: true
+    };
+    let inst_ok: [|fv|::ProviderInstanceSpec; 1] = [|fv|::ProviderInstanceSpec { requirement_nonempty: true, candidate_absent: false, candidate_nonempty: true, receiving_app_absent: true, receiving_app_nonempty: false, decl_app_absent: true, decl_app_nonempty: false, region_count: 0u64, all_regions_nonempty: true }];
+    let inst_bad_recv: [|fv|::ProviderInstanceSpec; 1] = [|fv|::ProviderInstanceSpec { requirement_nonempty: true, candidate_absent: false, candidate_nonempty: true, receiving_app_absent: true, receiving_app_nonempty: false, decl_app_absent: false, decl_app_nonempty: true, region_count: 0u64, all_regions_nonempty: true }];
+    require_true(|fv|::validate_provider_instance_obligation(row_checked, @inst_ok[..]) == |fv|::ERR_OK);
+    require_true(|fv|::validate_provider_instance_obligation(row_checked, @inst_bad_recv[..]) == |fv|::ERR_PROVIDER_OBLIGATION_RECEIVING);
+    require_true(|fv|::validate_portable_entry(false, false, true) == |fv|::ERR_OK);
+    require_true(|fv|::validate_portable_entry(false, false, false) == |fv|::ERR_PORTABLE_ENTRY_INVALID);
+    require_true(|fv|::validate_portable_entry(true, true, false) == |fv|::ERR_OK);
+}

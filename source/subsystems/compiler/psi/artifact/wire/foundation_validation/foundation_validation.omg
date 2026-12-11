@@ -1,0 +1,877 @@
+// Pure Omega port of PSI wire top-level foundation validation helpers:
+// unique nonempty identity validation (strictly-increasing fast path),
+// storage/referent catalog disjointness, boundary application operation matching,
+// callback registrar matching with early exit, service parent-graph acyclicity &
+// transitive closure, portable entry checks, and provider instance obligations.
+// Mirrors:
+//   - `source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/foundation_validation.rs`
+
+public const ERR_OK: u32 = 0u32;
+public const ERR_IDENTITY_ABSENT: u32 = 1u32;
+public const ERR_IDENTITY_DUPLICATE: u32 = 2u32;
+public const ERR_TYPE_CATALOG_CONFLICT: u32 = 3u32;
+public const ERR_REFERENT_UNUSED: u32 = 4u32;
+public const ERR_BOUNDARY_OP_REPEATED: u32 = 5u32;
+public const ERR_BOUNDARY_OP_ABSENT: u32 = 6u32;
+public const ERR_CALLBACK_NOT_BOUNDARY_CALL: u32 = 7u32;
+public const ERR_SERVICE_CYCLE: u32 = 8u32;
+public const ERR_SERVICE_CLOSURE_INCOMPLETE: u32 = 9u32;
+public const ERR_PORTABLE_ENTRY_INVALID: u32 = 10u32;
+public const ERR_PROVIDER_ATTACHMENT_INCOMPLETE: u32 = 11u32;
+public const ERR_PROVIDER_OBLIGATION_IDENTITY: u32 = 12u32;
+public const ERR_PROVIDER_OBLIGATION_OWNER: u32 = 13u32;
+public const ERR_PROVIDER_OBLIGATION_REALIZATION: u32 = 14u32;
+public const ERR_PROVIDER_OBLIGATION_RECEIVING: u32 = 15u32;
+public const ERR_CAPACITY: u32 = 16u32;
+
+public data OpEntry [copy] {
+    machine_id: u64;
+    op_id: u64;
+    is_boundary_call: bool;
+}
+
+public data RegistrarPair [copy] {
+    machine_id: u64;
+    op_id: u64;
+}
+
+public data ServiceNode [copy] {
+    id: u64;
+    parent_start: u64;
+    parent_count: u64;
+}
+
+public data ProviderObligationRow [copy] {
+    template_nonempty: bool;
+    has_selecting_declaration: bool;
+    selecting_owner_nonempty: bool;
+    source_candidate_absent: bool;
+    source_candidate_nonempty: bool;
+}
+
+public data ProviderInstanceSpec [copy] {
+    requirement_nonempty: bool;
+    candidate_absent: bool;
+    candidate_nonempty: bool;
+    receiving_app_absent: bool;
+    receiving_app_nonempty: bool;
+    decl_app_absent: bool;
+    decl_app_nonempty: bool;
+    region_count: u64;
+    all_regions_nonempty: bool;
+}
+
+machine insert_sorted_u64(
+    buf: @mutable [u64],
+    pos: u64,
+    val: u64
+)
+    requires pos < buf.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            buf[0u64] = val;
+        },
+        false -> {
+            let prev: u64 = buf[pos - 1u64];
+            match prev <= val {
+                true -> {
+                    buf[pos] = val;
+                },
+                false -> {
+                    buf[pos] = prev;
+                    insert_sorted_u64(buf, pos - 1u64, val)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `require_unique_nonempty_identities`:
+// zero-sort fast path when strictly increasing, insertion-sort fallback otherwise.
+public machine require_unique_nonempty_identities(
+    identities: @[u64],
+    scratch: @mutable [u64]
+) -> u32 {
+    match identities.length == 0u64 {
+        true -> ERR_OK,
+        false -> {
+            let first: u64 = identities[0u64];
+            match first == 0u64 {
+                true -> ERR_IDENTITY_ABSENT,
+                false ->
+                    match identities.length == 1u64 {
+                        true -> ERR_OK,
+                        false -> scan_fast(identities, scratch, 1u64, first)
+                    }
+            }
+        }
+    }
+
+    machine scan_fast(
+        identities: @[u64],
+        scratch: @mutable [u64],
+        idx: u64,
+        prev: u64
+    ) -> u32
+        requires idx <= identities.length
+        terminates by identities.length - idx
+    {
+        match idx >= identities.length {
+            true -> ERR_OK,
+            false -> {
+                let cur: u64 = identities[idx];
+                match cur == 0u64 {
+                    true -> ERR_IDENTITY_ABSENT,
+                    false ->
+                        match cur == prev {
+                            true -> ERR_IDENTITY_DUPLICATE,
+                            false ->
+                                match cur > prev {
+                                    true -> scan_fast(identities, scratch, idx + 1u64, cur),
+                                    false ->
+                                        match identities.length > scratch.length {
+                                            true -> ERR_CAPACITY,
+                                            false -> sort_and_check(identities, scratch, 0u64)
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine sort_and_check(
+        identities: @[u64],
+        scratch: @mutable [u64],
+        idx: u64
+    ) -> u32
+        requires identities.length <= scratch.length
+        requires idx <= identities.length
+        terminates by identities.length - idx
+    {
+        match idx >= identities.length {
+            true ->
+                match identities.length < 2u64 {
+                    true -> ERR_OK,
+                    false -> check_adj(scratch, identities.length, 1u64)
+                },
+            false -> {
+                let cur: u64 = identities[idx];
+                match cur == 0u64 {
+                    true -> ERR_IDENTITY_ABSENT,
+                    false -> {
+                        insert_sorted_u64(scratch, idx, cur);
+                        sort_and_check(identities, scratch, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_adj(
+        sorted: @mutable [u64],
+        len: u64,
+        idx: u64
+    ) -> u32
+        requires len <= sorted.length
+        requires idx >= 1u64
+        requires idx <= len
+        terminates by len - idx
+    {
+        match idx >= len {
+            true -> ERR_OK,
+            false ->
+                match sorted[idx - 1u64] == sorted[idx] {
+                    true -> ERR_IDENTITY_DUPLICATE,
+                    false -> check_adj(sorted, len, idx + 1u64)
+                }
+        }
+    }
+}
+
+// 1:1 with `validate_boundary_application_operations`:
+// demands are assumed sorted strictly increasing by op_id.
+public machine validate_boundary_application_operations(
+    sorted_demand_ops: @[u64],
+    ops: @[OpEntry],
+    found_scratch: @mutable [bool]
+) -> u32 {
+    match sorted_demand_ops.length == 0u64 {
+        true -> ERR_OK,
+        false ->
+            match sorted_demand_ops.length > found_scratch.length {
+                true -> ERR_CAPACITY,
+                false -> {
+                    clear_flags(found_scratch, sorted_demand_ops.length, 0u64);
+                    let scan_res: u32 = scan_ops(sorted_demand_ops, ops, found_scratch, 0u64);
+                    match scan_res != ERR_OK {
+                        true -> scan_res,
+                        false -> all_found(found_scratch, sorted_demand_ops.length, 0u64)
+                    }
+                }
+            }
+    }
+
+    machine clear_flags(
+        flags: @mutable [bool],
+        len: u64,
+        idx: u64
+    )
+        requires len <= flags.length
+        requires idx <= len
+        terminates by len - idx
+    {
+        match idx >= len {
+            true -> {
+            },
+            false -> {
+                flags[idx] = false;
+                clear_flags(flags, len, idx + 1u64)
+            }
+        }
+    }
+
+    machine bsearch_u64(
+        sorted: @[u64],
+        needle: u64,
+        lo: u64,
+        hi: u64,
+        fuel: u64
+    ) -> u64
+        ensures result <= sorted.length
+        terminates by fuel
+    {
+        match fuel == 0u64 || lo >= hi {
+            true -> sorted.length,
+            false -> {
+                let mid: u64 = lo +% ((hi -% lo) / 2u64);
+                match mid >= sorted.length {
+                    true -> sorted.length,
+                    false -> {
+                        let cur: u64 = sorted[mid];
+                        match cur == needle {
+                            true -> mid,
+                            false ->
+                                match cur < needle {
+                                    true -> bsearch_u64(sorted, needle, mid +% 1u64, hi, fuel - 1u64),
+                                    false -> bsearch_u64(sorted, needle, lo, mid, fuel - 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_ops(
+        sorted_demand_ops: @[u64],
+        ops: @[OpEntry],
+        found_scratch: @mutable [bool],
+        idx: u64
+    ) -> u32
+        requires sorted_demand_ops.length <= found_scratch.length
+        requires idx <= ops.length
+        terminates by ops.length - idx
+    {
+        match idx >= ops.length {
+            true -> ERR_OK,
+            false -> {
+                let op: OpEntry = ops[idx];
+                let pos: u64 = bsearch_u64(sorted_demand_ops, op.op_id, 0u64, sorted_demand_ops.length, 64u64);
+                match pos >= sorted_demand_ops.length {
+                    true -> scan_ops(sorted_demand_ops, ops, found_scratch, idx + 1u64),
+                    false ->
+                        match found_scratch[pos] {
+                            true -> ERR_BOUNDARY_OP_REPEATED,
+                            false -> {
+                                found_scratch[pos] = true;
+                                scan_ops(sorted_demand_ops, ops, found_scratch, idx + 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine all_found(
+        flags: @mutable [bool],
+        len: u64,
+        idx: u64
+    ) -> u32
+        requires len <= flags.length
+        requires idx <= len
+        terminates by len - idx
+    {
+        match idx >= len {
+            true -> ERR_OK,
+            false ->
+                match flags[idx] {
+                    false -> ERR_BOUNDARY_OP_ABSENT,
+                    true -> all_found(flags, len, idx + 1u64)
+                }
+        }
+    }
+}
+
+// 1:1 with optimized `validate_callback_registrars`:
+// sorted unique `(machine_id, op_id)` pairs with early exit when `remaining == 0`.
+public machine validate_callback_registrars(
+    sorted_unique_registrars: @[RegistrarPair],
+    ops: @[OpEntry],
+    matched_scratch: @mutable [bool]
+) -> u32 {
+    match sorted_unique_registrars.length == 0u64 {
+        true -> ERR_OK,
+        false ->
+            match sorted_unique_registrars.length > matched_scratch.length {
+                true -> ERR_CAPACITY,
+                false -> {
+                    clear_flags(matched_scratch, sorted_unique_registrars.length, 0u64);
+                    scan_ops(sorted_unique_registrars, ops, matched_scratch, 0u64, sorted_unique_registrars.length)
+                }
+            }
+    }
+
+    machine clear_flags(
+        flags: @mutable [bool],
+        len: u64,
+        idx: u64
+    )
+        requires len <= flags.length
+        requires idx <= len
+        terminates by len - idx
+    {
+        match idx >= len {
+            true -> {
+            },
+            false -> {
+                flags[idx] = false;
+                clear_flags(flags, len, idx + 1u64)
+            }
+        }
+    }
+
+    machine pair_lt(
+        a: RegistrarPair,
+        b: RegistrarPair
+    ) -> bool {
+        match a.machine_id < b.machine_id {
+            true -> true,
+            false -> a.machine_id == b.machine_id && a.op_id < b.op_id
+        }
+    }
+
+    machine bsearch_pair(
+        sorted: @[RegistrarPair],
+        target: RegistrarPair,
+        lo: u64,
+        hi: u64,
+        fuel: u64
+    ) -> u64
+        ensures result <= sorted.length
+        terminates by fuel
+    {
+        match fuel == 0u64 || lo >= hi {
+            true -> sorted.length,
+            false -> {
+                let mid: u64 = lo +% ((hi -% lo) / 2u64);
+                match mid >= sorted.length {
+                    true -> sorted.length,
+                    false -> {
+                        let cur: RegistrarPair = sorted[mid];
+                        match cur.machine_id == target.machine_id && cur.op_id == target.op_id {
+                            true -> mid,
+                            false ->
+                                match pair_lt(cur, target) {
+                                    true -> bsearch_pair(sorted, target, mid +% 1u64, hi, fuel - 1u64),
+                                    false -> bsearch_pair(sorted, target, lo, mid, fuel - 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_ops(
+        registrars: @[RegistrarPair],
+        ops: @[OpEntry],
+        matched: @mutable [bool],
+        idx: u64,
+        remaining: u64
+    ) -> u32
+        requires registrars.length <= matched.length
+        requires idx <= ops.length
+        terminates by ops.length - idx
+    {
+        match remaining == 0u64 {
+            true -> ERR_OK,
+            false ->
+                match idx >= ops.length {
+                    true -> ERR_CALLBACK_NOT_BOUNDARY_CALL,
+                    false -> {
+                        let op: OpEntry = ops[idx];
+                        match !op.is_boundary_call {
+                            true -> scan_ops(registrars, ops, matched, idx + 1u64, remaining),
+                            false -> {
+                                let target: RegistrarPair = RegistrarPair { machine_id: op.machine_id, op_id: op.op_id };
+                                let pos: u64 = bsearch_pair(registrars, target, 0u64, registrars.length, 64u64);
+                                match pos >= registrars.length {
+                                    true -> scan_ops(registrars, ops, matched, idx + 1u64, remaining),
+                                    false ->
+                                        match matched[pos] {
+                                            true -> scan_ops(registrars, ops, matched, idx + 1u64, remaining),
+                                            false -> {
+                                                matched[pos] = true;
+                                                scan_ops(registrars, ops, matched, idx + 1u64, remaining - 1u64)
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// 1:1 with optimized `validate_service_parent_graph`:
+// fast-paths when no service declares parents; otherwise validates acyclicity (3-color DFS)
+// and transitive parent closure. Services are assumed sorted strictly increasing by `id`.
+public machine validate_service_parent_graph(
+    sorted_services: @[ServiceNode],
+    parents_pool: @[u64],
+    states_scratch: @mutable [u8]
+) -> u32 {
+    match !any_has_parents(sorted_services, 0u64) {
+        true -> ERR_OK,
+        false ->
+            match sorted_services.length > states_scratch.length {
+                true -> ERR_CAPACITY,
+                false -> {
+                    clear_states(states_scratch, sorted_services.length, 0u64);
+                    let dfs_res: u32 = check_all_dfs(sorted_services, parents_pool, states_scratch, 0u64);
+                    match dfs_res != ERR_OK {
+                        true -> dfs_res,
+                        false -> check_all_closure(sorted_services, parents_pool, 0u64)
+                    }
+                }
+            }
+    }
+
+    machine any_has_parents(
+        services: @[ServiceNode],
+        idx: u64
+    ) -> bool
+        requires idx <= services.length
+        terminates by services.length - idx
+    {
+        match idx >= services.length {
+            true -> false,
+            false ->
+                match services[idx].parent_count > 0u64 {
+                    true -> true,
+                    false -> any_has_parents(services, idx + 1u64)
+                }
+        }
+    }
+
+    machine clear_states(
+        states: @mutable [u8],
+        len: u64,
+        idx: u64
+    )
+        requires len <= states.length
+        requires idx <= len
+        terminates by len - idx
+    {
+        match idx >= len {
+            true -> {
+            },
+            false -> {
+                states[idx] = 0u8;
+                clear_states(states, len, idx + 1u64)
+            }
+        }
+    }
+
+    machine find_service(
+        services: @[ServiceNode],
+        id: u64,
+        lo: u64,
+        hi: u64,
+        fuel: u64
+    ) -> u64
+        ensures result <= services.length
+        terminates by fuel
+    {
+        match fuel == 0u64 || lo >= hi {
+            true -> services.length,
+            false -> {
+                let mid: u64 = lo +% ((hi -% lo) / 2u64);
+                match mid >= services.length {
+                    true -> services.length,
+                    false -> {
+                        let cur: u64 = services[mid].id;
+                        match cur == id {
+                            true -> mid,
+                            false ->
+                                match cur < id {
+                                    true -> find_service(services, id, mid +% 1u64, hi, fuel - 1u64),
+                                    false -> find_service(services, id, lo, mid, fuel - 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_dfs(
+        services: @[ServiceNode],
+        parents_pool: @[u64],
+        states: @mutable [u8],
+        start_slot: u64
+    ) -> u32
+        requires services.length <= states.length
+        requires start_slot < services.length
+    {
+        match states[start_slot] == 2u8 {
+            true -> ERR_OK,
+            false -> {
+                mutable stack_slot: [u64; 64];
+                mutable stack_edge: [u64; 64];
+                stack_slot[0u64] = start_slot;
+                stack_edge[0u64] = 0u64;
+                states[start_slot] = 1u8;
+                step(services, parents_pool, states, @mutable stack_slot[..], @mutable stack_edge[..], 1u64, 512u64)
+            }
+        }
+
+        machine step(
+            services: @[ServiceNode],
+            parents_pool: @[u64],
+            states: @mutable [u8],
+            stack_slot: @mutable [u64],
+            stack_edge: @mutable [u64],
+            sp: u64,
+            fuel: u64
+        ) -> u32
+            requires services.length <= states.length
+            requires stack_slot.length == stack_edge.length
+            requires sp <= stack_slot.length
+            terminates by fuel
+        {
+            match sp == 0u64 {
+                true -> ERR_OK,
+                false ->
+                    match fuel == 0u64 {
+                        true -> ERR_SERVICE_CYCLE,
+                        false -> {
+                            let top: u64 = sp - 1u64;
+                            let cur_slot: u64 = stack_slot[top];
+                            let edge_idx: u64 = stack_edge[top];
+                            match cur_slot >= services.length {
+                                true -> step(services, parents_pool, states, stack_slot, stack_edge, top, fuel - 1u64),
+                                false -> {
+                                    let node: ServiceNode = services[cur_slot];
+                                    let has_edge: bool = match node.parent_start > parents_pool.length {
+                                        true -> false,
+                                        false ->
+                                            match node.parent_count > parents_pool.length - node.parent_start {
+                                                true -> false,
+                                                false -> edge_idx < node.parent_count
+                                            }
+                                    };
+                                    match !has_edge {
+                                        true -> {
+                                            states[cur_slot] = 2u8;
+                                            step(services, parents_pool, states, stack_slot, stack_edge, top, fuel - 1u64)
+                                        },
+                                        false -> {
+                                            stack_edge[top] = edge_idx +% 1u64;
+                                            let p_pos: u64 = node.parent_start +% edge_idx;
+                                            match p_pos >= parents_pool.length {
+                                                true -> step(services, parents_pool, states, stack_slot, stack_edge, sp, fuel - 1u64),
+                                                false -> {
+                                                    let parent_id: u64 = parents_pool[p_pos];
+                                                    let parent_slot: u64 = find_service(services, parent_id, 0u64, services.length, 64u64);
+                                                    match parent_slot >= services.length {
+                                                        true -> step(services, parents_pool, states, stack_slot, stack_edge, sp, fuel - 1u64),
+                                                        false -> {
+                                                            let pst: u8 = states[parent_slot];
+                                                            match pst == 1u8 {
+                                                                true -> ERR_SERVICE_CYCLE,
+                                                                false ->
+                                                                    match pst == 2u8 {
+                                                                        true -> step(services, parents_pool, states, stack_slot, stack_edge, sp, fuel - 1u64),
+                                                                        false ->
+                                                                            match sp >= stack_slot.length {
+                                                                                true -> ERR_CAPACITY,
+                                                                                false -> {
+                                                                                    states[parent_slot] = 1u8;
+                                                                                    stack_slot[sp] = parent_slot;
+                                                                                    stack_edge[sp] = 0u64;
+                                                                                    step(
+                                                                                        services,
+                                                                                        parents_pool,
+                                                                                        states,
+                                                                                        stack_slot,
+                                                                                        stack_edge,
+                                                                                        sp + 1u64,
+                                                                                        fuel - 1u64
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine check_all_dfs(
+        services: @[ServiceNode],
+        parents_pool: @[u64],
+        states: @mutable [u8],
+        idx: u64
+    ) -> u32
+        requires services.length <= states.length
+        requires idx <= services.length
+        terminates by services.length - idx
+    {
+        match idx >= services.length {
+            true -> ERR_OK,
+            false -> {
+                let res: u32 = run_dfs(services, parents_pool, states, idx);
+                match res != ERR_OK {
+                    true -> res,
+                    false -> check_all_dfs(services, parents_pool, states, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine slice_contains(
+        pool: @[u64],
+        start: u64,
+        count: u64,
+        target: u64,
+        idx: u64
+    ) -> bool
+        requires start <= pool.length
+        requires count <= pool.length - start
+        requires idx <= count
+        terminates by count - idx
+    {
+        match idx >= count {
+            true -> false,
+            false ->
+                match pool[start + idx] == target {
+                    true -> true,
+                    false -> slice_contains(pool, start, count, target, idx + 1u64)
+                }
+        }
+    }
+
+    machine ancestors_included(
+        pool: @[u64],
+        decl_start: u64,
+        decl_count: u64,
+        par_start: u64,
+        par_count: u64,
+        idx: u64
+    ) -> bool
+        requires decl_start <= pool.length
+        requires decl_count <= pool.length - decl_start
+        requires par_start <= pool.length
+        requires par_count <= pool.length - par_start
+        requires idx <= par_count
+        terminates by par_count - idx
+    {
+        match idx >= par_count {
+            true -> true,
+            false ->
+                match slice_contains(pool, decl_start, decl_count, pool[par_start + idx], 0u64) {
+                    false -> false,
+                    true -> ancestors_included(pool, decl_start, decl_count, par_start, par_count, idx + 1u64)
+                }
+        }
+    }
+
+    machine check_node_closure(
+        services: @[ServiceNode],
+        pool: @[u64],
+        decl_start: u64,
+        decl_count: u64,
+        idx: u64
+    ) -> u32
+        requires decl_start <= pool.length
+        requires decl_count <= pool.length - decl_start
+        requires idx <= decl_count
+        terminates by decl_count - idx
+    {
+        match idx >= decl_count {
+            true -> ERR_OK,
+            false -> {
+                let parent_id: u64 = pool[decl_start + idx];
+                let parent_slot: u64 = find_service(services, parent_id, 0u64, services.length, 64u64);
+                match parent_slot >= services.length {
+                    true -> check_node_closure(services, pool, decl_start, decl_count, idx + 1u64),
+                    false -> {
+                        let parent_node: ServiceNode = services[parent_slot];
+                        let ok: bool = match parent_node.parent_count == 0u64 {
+                            true -> true,
+                            false ->
+                                match parent_node.parent_start > pool.length {
+                                    true -> true,
+                                    false ->
+                                        match parent_node.parent_count > pool.length - parent_node.parent_start {
+                                            true -> true,
+                                            false -> ancestors_included(pool, decl_start, decl_count, parent_node.parent_start, parent_node.parent_count, 0u64)
+                                        }
+                                }
+                        };
+                        match ok {
+                            false -> ERR_SERVICE_CLOSURE_INCOMPLETE,
+                            true -> check_node_closure(services, pool, decl_start, decl_count, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_all_closure(
+        services: @[ServiceNode],
+        pool: @[u64],
+        idx: u64
+    ) -> u32
+        requires idx <= services.length
+        terminates by services.length - idx
+    {
+        match idx >= services.length {
+            true -> ERR_OK,
+            false -> {
+                let node: ServiceNode = services[idx];
+                let res: u32 = match node.parent_count == 0u64 {
+                    true -> ERR_OK,
+                    false ->
+                        match node.parent_start > pool.length {
+                            true -> ERR_OK,
+                            false ->
+                                match node.parent_count > pool.length - node.parent_start {
+                                    true -> ERR_OK,
+                                    false -> check_node_closure(services, pool, node.parent_start, node.parent_count, 0u64)
+                                }
+                        }
+                };
+                match res != ERR_OK {
+                    true -> res,
+                    false -> check_all_closure(services, pool, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine validate_provider_instance_obligation(
+    row: ProviderObligationRow,
+    instances: @[ProviderInstanceSpec]
+) -> u32 {
+    match !row.template_nonempty {
+        true -> ERR_PROVIDER_OBLIGATION_IDENTITY,
+        false ->
+            match !all_req_nonempty(instances, 0u64) {
+                true -> ERR_PROVIDER_OBLIGATION_IDENTITY,
+                false -> {
+                    let owner_ok: bool = match row.has_selecting_declaration {
+                        true -> row.selecting_owner_nonempty && row.source_candidate_nonempty,
+                        false -> row.source_candidate_absent
+                    };
+                    match !owner_ok {
+                        true -> ERR_PROVIDER_OBLIGATION_OWNER,
+                        false -> check_instances(row.has_selecting_declaration, instances, 0u64)
+                    }
+                }
+            }
+    }
+
+    machine all_req_nonempty(
+        instances: @[ProviderInstanceSpec],
+        idx: u64
+    ) -> bool
+        requires idx <= instances.length
+        terminates by instances.length - idx
+    {
+        match idx >= instances.length {
+            true -> true,
+            false ->
+                match !instances[idx].requirement_nonempty {
+                    true -> false,
+                    false -> all_req_nonempty(instances, idx + 1u64)
+                }
+        }
+    }
+
+    machine check_instances(
+        has_selecting: bool,
+        instances: @[ProviderInstanceSpec],
+        idx: u64
+    ) -> u32
+        requires idx <= instances.length
+        terminates by instances.length - idx
+    {
+        match idx >= instances.length {
+            true -> ERR_OK,
+            false -> {
+                let inst: ProviderInstanceSpec = instances[idx];
+                let cand_ok: bool = match has_selecting {
+                    true -> inst.candidate_nonempty,
+                    false -> inst.candidate_absent
+                };
+                match !cand_ok {
+                    true -> ERR_PROVIDER_OBLIGATION_REALIZATION,
+                    false -> {
+                        let bad_present: bool = !inst.receiving_app_absent && (!inst.decl_app_nonempty || !inst.receiving_app_nonempty);
+                        let bad_absent: bool = inst.receiving_app_absent && (!inst.decl_app_absent || inst.region_count > 0u64);
+                        match bad_present || !inst.all_regions_nonempty || bad_absent {
+                            true -> ERR_PROVIDER_OBLIGATION_RECEIVING,
+                            false -> check_instances(has_selecting, instances, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_portable_entry(
+    has_entry: bool,
+    entry_is_retained_machine: bool,
+    root_service_reach_is_default: bool
+) -> u32 {
+    match has_entry {
+        false ->
+            match root_service_reach_is_default {
+                true -> ERR_OK,
+                false -> ERR_PORTABLE_ENTRY_INVALID
+            },
+        true ->
+            match entry_is_retained_machine {
+                true -> ERR_OK,
+                false -> ERR_PORTABLE_ENTRY_INVALID
+            }
+    }
+}

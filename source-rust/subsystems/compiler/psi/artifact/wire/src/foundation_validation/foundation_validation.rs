@@ -222,31 +222,64 @@ pub(crate) fn validate_storage_foundation(module: &TerminalModule) -> Result<(),
             }
         }
     }
-    let mut type_ids = module
-        .types
-        .structural_types
-        .iter()
-        .map(|declaration| declaration.id)
-        .chain(
-            module
-                .types
-                .structural_referents
+    let catalog_overlap = if module.types.structural_referents.is_empty() {
+        let types = &module.types.structural_types;
+        if types.windows(2).all(|pair| pair[0].id < pair[1].id) {
+            false
+        } else {
+            let mut type_ids = types
                 .iter()
-                .map(|referent| referent.id),
-        )
-        .collect::<Vec<_>>();
-    type_ids.sort_unstable();
-    if type_ids.windows(2).any(|pair| pair[0] == pair[1]) {
+                .map(|declaration| declaration.id)
+                .collect::<Vec<_>>();
+            type_ids.sort_unstable();
+            type_ids.windows(2).any(|pair| pair[0] == pair[1])
+        }
+    } else {
+        let mut type_ids = module
+            .types
+            .structural_types
+            .iter()
+            .map(|declaration| declaration.id)
+            .chain(
+                module
+                    .types
+                    .structural_referents
+                    .iter()
+                    .map(|referent| referent.id),
+            )
+            .collect::<Vec<_>>();
+        type_ids.sort_unstable();
+        type_ids.windows(2).any(|pair| pair[0] == pair[1])
+    };
+    if catalog_overlap {
         return malformed("structural identity and storage catalogs overlap");
     }
-    for referent in &module.types.structural_referents {
+    if module.types.structural_referents.len() == 1 {
+        let referent = &module.types.structural_referents[0];
         if !module.types.structural_types.iter().any(|declaration| {
             matches!(
-                declaration.shape, StructuralTypeShape::Reference { referent: target, .. }
-                    if target == referent.id
+                declaration.shape,
+                StructuralTypeShape::Reference { referent: target, .. } if target == referent.id
             )
         }) {
             return malformed("identity-only structural type is not a reference target");
+        }
+    } else if !module.types.structural_referents.is_empty() {
+        let mut referenced_targets = module
+            .types
+            .structural_types
+            .iter()
+            .filter_map(|declaration| match declaration.shape {
+                StructuralTypeShape::Reference { referent, .. } => Some(referent),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        referenced_targets.sort_unstable();
+        referenced_targets.dedup();
+        for referent in &module.types.structural_referents {
+            if referenced_targets.binary_search(&referent.id).is_err() {
+                return malformed("identity-only structural type is not a reference target");
+            }
         }
     }
     declaration_foundations::opaque_representations::validate(module)?;
@@ -543,6 +576,14 @@ fn validate_boundary_application_operations(module: &TerminalModule) -> Result<(
 }
 
 fn validate_callback_registrars(module: &TerminalModule) -> Result<(), CodecError> {
+    if module.interfaces.callback_applications.is_empty()
+        && module
+            .interfaces
+            .installed_interrupt_registrations
+            .is_empty()
+    {
+        return Ok(());
+    }
     let mut registrars = module
         .interfaces
         .callback_applications
@@ -559,21 +600,29 @@ fn validate_callback_registrars(module: &TerminalModule) -> Result<(), CodecErro
     if registrars.is_empty() {
         return Ok(());
     }
-    registrars.sort_unstable();
-    registrars.dedup();
+    if registrars.len() > 1 {
+        if !registrars.is_sorted() {
+            registrars.sort_unstable();
+        }
+        registrars.dedup();
+    }
     let mut matched = vec![false; registrars.len()];
-    for (machine, operation) in module.machines.iter().flat_map(|machine| {
-        machine
-            .operations()
-            .map(move |operation| (machine.id, operation))
-    }) {
-        if matches!(operation.kind, OperationKind::BoundaryCall { .. })
-            && let Ok(index) = registrars.binary_search(&(machine, operation.id))
-        {
-            matched[index] = true;
+    let mut remaining = registrars.len();
+    'machines: for machine in &module.machines {
+        for operation in machine.operations() {
+            if matches!(operation.kind, OperationKind::BoundaryCall { .. })
+                && let Ok(index) = registrars.binary_search(&(machine.id, operation.id))
+                && !matched[index]
+            {
+                matched[index] = true;
+                remaining -= 1;
+                if remaining == 0 {
+                    break 'machines;
+                }
+            }
         }
     }
-    if matched.iter().any(|&found| !found) {
+    if remaining != 0 {
         return malformed("callback registrar is not a boundary call");
     }
     Ok(())
@@ -689,27 +738,51 @@ fn validate_service_parent_graph(module: &TerminalModule) -> Result<(), CodecErr
         Ok(())
     }
 
+    if module
+        .interfaces
+        .services
+        .iter()
+        .all(|declaration| declaration.parents.is_empty())
+    {
+        return Ok(());
+    }
     let mut service_ids = module
         .interfaces
         .services
         .iter()
         .map(|declaration| declaration.id)
         .collect::<Vec<_>>();
-    service_ids.sort_unstable();
+    if !service_ids.is_sorted() {
+        service_ids.sort_unstable();
+    }
     let mut states = vec![0u8; service_ids.len()];
     for declaration in &module.interfaces.services {
         visit(module, &service_ids, declaration.id, &mut states)?;
     }
     for declaration in &module.interfaces.services {
+        if declaration.parents.is_empty() {
+            continue;
+        }
+        let sorted_parents = declaration.parents.is_sorted();
         for parent in &declaration.parents {
             let parent = module
                 .service(*parent)
                 .expect("service parent targets were validated before closure validation");
-            if parent
-                .parents
-                .iter()
-                .any(|ancestor| !declaration.parents.contains(ancestor))
-            {
+            if parent.parents.is_empty() {
+                continue;
+            }
+            let missing_ancestor = if sorted_parents {
+                parent
+                    .parents
+                    .iter()
+                    .any(|ancestor| declaration.parents.binary_search(ancestor).is_err())
+            } else {
+                parent
+                    .parents
+                    .iter()
+                    .any(|ancestor| !declaration.parents.contains(ancestor))
+            };
+            if missing_ancestor {
                 return malformed("service parent closure is incomplete");
             }
         }
@@ -718,17 +791,16 @@ fn validate_service_parent_graph(module: &TerminalModule) -> Result<(), CodecErr
 }
 
 fn has_service(module: &TerminalModule, id: ServiceId) -> bool {
-    module
-        .interfaces
-        .services
-        .iter()
-        .any(|declaration| declaration.id == id)
+    module.service(id).is_some()
 }
 
 fn require_known_services(
     module: &TerminalModule,
     services: &[ServiceId],
 ) -> Result<(), CodecError> {
+    if services.is_empty() {
+        return Ok(());
+    }
     if services
         .iter()
         .any(|service| !has_service(module, *service))
@@ -739,19 +811,53 @@ fn require_known_services(
 }
 
 fn require_unique_nonempty_identities(
-    identities: impl Iterator<Item = TerminalIdentityIndex>,
+    mut identities: impl Iterator<Item = TerminalIdentityIndex>,
     label: &'static str,
 ) -> Result<(), CodecError> {
-    let mut seen = Vec::new();
+    let Some(first) = identities.next() else {
+        return Ok(());
+    };
+    if first.is_absent() {
+        return Err(CodecError::MalformedStructuralFoundation(label));
+    }
+    let Some(second) = identities.next() else {
+        return Ok(());
+    };
+    if second.is_absent() || second == first {
+        return Err(CodecError::MalformedStructuralFoundation(label));
+    }
+    let Some(third) = identities.next() else {
+        return Ok(());
+    };
+    if third.is_absent() || third == first || third == second {
+        return Err(CodecError::MalformedStructuralFoundation(label));
+    }
+    let mut seen = Vec::with_capacity(identities.size_hint().0.saturating_add(3));
+    seen.push(first);
+    seen.push(second);
+    seen.push(third);
+    let mut strictly_increasing = first < second && second < third;
+    let mut prev = third;
     for identity in identities {
         if identity.is_absent() {
             return Err(CodecError::MalformedStructuralFoundation(label));
         }
+        if strictly_increasing {
+            if identity == prev {
+                return Err(CodecError::MalformedStructuralFoundation(label));
+            }
+            if identity < prev {
+                strictly_increasing = false;
+            }
+            prev = identity;
+        }
         seen.push(identity);
     }
-    seen.sort_unstable();
-    if seen.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err(CodecError::MalformedStructuralFoundation(label));
+    if !strictly_increasing {
+        seen.sort_unstable();
+        if seen.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(CodecError::MalformedStructuralFoundation(label));
+        }
     }
     Ok(())
 }
