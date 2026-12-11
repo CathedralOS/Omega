@@ -3,6 +3,7 @@
 
 use allocation_ledger.omg as al;
 use borrowed_geometry.omg as bg;
+use borrowed_storage_and_vm.omg as bsv;
 
 public trait StorageAllocationTests {
     machine run()
@@ -127,4 +128,82 @@ public machine test_borrowed_storage_geometry_expansion_and_cases()
     let r_inact: |bg|::ActiveCheckResult = |bg|::is_active(@inactive_path[..], @records[..], @rec_pool[..]);
     require_true(r_act.err == |bg|::GEOM_OK && r_act.active);
     require_true(r_inact.err == |bg|::GEOM_OK && !r_inact.active);
+}
+
+public machine test_borrowed_storage_coalescing_coverage_and_vm_policy()
+    satisfies StorageAllocationTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. In-place interval coalescing merges overlapping & adjacent spans while keeping gaps distinct.
+    mutable intervals: [|bsv|::ByteRangeInterval; 5] = [
+        |bsv|::ByteRangeInterval { start_offset: 0u64, end_offset: 4u64 },
+        |bsv|::ByteRangeInterval { start_offset: 4u64, end_offset: 8u64 },
+        |bsv|::ByteRangeInterval { start_offset: 6u64, end_offset: 12u64 },
+        |bsv|::ByteRangeInterval { start_offset: 16u64, end_offset: 24u64 },
+        |bsv|::ByteRangeInterval { start_offset: 24u64, end_offset: 32u64 }
+    ];
+    let coalesced_count: u64 = |bsv|::coalesce_sorted_intervals(@mutable intervals[..], 5u64);
+    require_true(coalesced_count == 2u64);
+    require_true(intervals[0u64].start_offset == 0u64 && intervals[0u64].end_offset == 12u64);
+    require_true(intervals[1u64].start_offset == 16u64 && intervals[1u64].end_offset == 32u64);
+
+    // 2. O(log K) coalesced range coverage checks.
+    require_true(|bsv|::range_is_covered_coalesced(@intervals[..], coalesced_count, 0u64, 12u64));
+    require_true(|bsv|::range_is_covered_coalesced(@intervals[..], coalesced_count, 16u64, 32u64));
+    require_true(|bsv|::range_is_covered_coalesced(@intervals[..], coalesced_count, 20u64, 20u64));
+    require_true(!|bsv|::range_is_covered_coalesced(@intervals[..], coalesced_count, 10u64, 16u64));
+    require_true(!|bsv|::range_is_covered_coalesced(@intervals[..], coalesced_count, 12u64, 16u64));
+    require_true(!|bsv|::range_is_covered_coalesced(@intervals[..], coalesced_count, 16u64, 33u64));
+
+    // 3. Terminated prefix checks against coalesced coverage.
+    let c_text: [u8; 6] = [111u8, 107u8, 0u8, 120u8, 121u8, 0u8];
+    let ok_prefix: |bsv|::TerminatedPrefixResult = |bsv|::find_terminated_prefix_end(@c_text[..], 6u64, @intervals[..], coalesced_count);
+    require_true(ok_prefix.status == |bsv|::PREFIX_STATUS_OK && ok_prefix.prefix_byte_length == 3u64);
+
+    let no_nul: [u8; 3] = [65u8, 66u8, 67u8];
+    let missing_nul: |bsv|::TerminatedPrefixResult = |bsv|::find_terminated_prefix_end(@no_nul[..], 3u64, @intervals[..], coalesced_count);
+    require_true(missing_nul.status == |bsv|::PREFIX_STATUS_MISSING_NUL);
+
+    let gapped_intervals: [|bsv|::ByteRangeInterval; 1] = [|bsv|::ByteRangeInterval { start_offset: 0u64, end_offset: 2u64 }];
+    let uncovered: |bsv|::TerminatedPrefixResult = |bsv|::find_terminated_prefix_end(@c_text[..], 6u64, @gapped_intervals[..], 1u64);
+    require_true(uncovered.status == |bsv|::PREFIX_STATUS_UNCOVERED_BYTES);
+
+    // 4. OS virtual memory request policy across Linux, Darwin, and Windows.
+    let linux_ok: |bsv|::VirtualMemoryDecision = |bsv|::evaluate_virtual_memory_request(|bsv|::VM_OP_LINUX_MMAP, 0u64, 4096u64, 3i64, 34i64, -1i64, 0i64);
+    require_true(linux_ok.decision_kind == |bsv|::VM_DECISION_ALLOCATE && linux_ok.fallback_status == -12i64);
+    let linux_bad: |bsv|::VirtualMemoryDecision = |bsv|::evaluate_virtual_memory_request(|bsv|::VM_OP_LINUX_MMAP, 4096u64, 4096u64, 3i64, 34i64, -1i64, 0i64);
+    require_true(linux_bad.decision_kind == |bsv|::VM_DECISION_REJECT_WITH_STATUS && linux_bad.fallback_status == -22i64);
+    let darwin_ok: |bsv|::VirtualMemoryDecision = |bsv|::evaluate_virtual_memory_request(|bsv|::VM_OP_DARWIN_MMAP, 0u64, 4096u64, 3i64, 4098i64, -1i64, 0i64);
+    require_true(darwin_ok.decision_kind == |bsv|::VM_DECISION_ALLOCATE);
+    let win_alloc: |bsv|::VirtualMemoryDecision = |bsv|::evaluate_virtual_memory_request(
+        |bsv|::VM_OP_WINDOWS_VIRTUAL_ALLOC,
+        0u64,
+        4096u64,
+        12288i64,
+        4i64,
+        0i64,
+        0i64
+    );
+    require_true(win_alloc.decision_kind == |bsv|::VM_DECISION_ALLOCATE);
+    let win_free_ok: |bsv|::VirtualMemoryDecision = |bsv|::evaluate_virtual_memory_request(
+        |bsv|::VM_OP_WINDOWS_VIRTUAL_FREE,
+        65536u64,
+        0u64,
+        32768i64,
+        0i64,
+        0i64,
+        0i64
+    );
+    require_true(win_free_ok.decision_kind == |bsv|::VM_DECISION_RELEASE && win_free_ok.fallback_status == 1i64);
+    let win_free_bad: |bsv|::VirtualMemoryDecision = |bsv|::evaluate_virtual_memory_request(
+        |bsv|::VM_OP_WINDOWS_VIRTUAL_FREE,
+        65536u64,
+        4096u64,
+        32768i64,
+        0i64,
+        0i64,
+        0i64
+    );
+    require_true(win_free_bad.decision_kind == |bsv|::VM_DECISION_REJECT_WITH_STATUS && win_free_bad.fallback_status == 0i64);
 }

@@ -1,0 +1,258 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/storage/borrowed_storage/borrowed_storage.rs
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/storage/virtual_memory.rs
+//
+// In-place sorted interval coalescing, O(log K) coalesced range coverage,
+// NUL-terminated prefix validation, compact scalar array extent checks, and
+// OS virtual-memory request policy (Linux mmap, Darwin mmap, Windows VirtualAlloc/Free).
+
+public const VM_OP_LINUX_MMAP: u8 = 0u8;
+public const VM_OP_DARWIN_MMAP: u8 = 1u8;
+public const VM_OP_WINDOWS_VIRTUAL_ALLOC: u8 = 2u8;
+public const VM_OP_WINDOWS_VIRTUAL_FREE: u8 = 3u8;
+
+public const VM_DECISION_ALLOCATE: u8 = 0u8;
+public const VM_DECISION_RELEASE: u8 = 1u8;
+public const VM_DECISION_REJECT_WITH_STATUS: u8 = 2u8;
+
+public const PREFIX_STATUS_OK: u8 = 0u8;
+public const PREFIX_STATUS_MISSING_NUL: u8 = 1u8;
+public const PREFIX_STATUS_UNCOVERED_BYTES: u8 = 2u8;
+
+public data ByteRangeInterval [copy] {
+    start_offset: u64;
+    end_offset: u64;
+}
+
+public data TerminatedPrefixResult [copy] {
+    status: u8;
+    prefix_byte_length: u64;
+}
+
+public data VirtualMemoryDecision [copy] {
+    decision_kind: u8;
+    fallback_status: i64;
+}
+
+machine coalesce_sorted_intervals_loop(
+    intervals: @mutable [ByteRangeInterval],
+    interval_count: u64,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires interval_count <= intervals.length
+    requires write_index < interval_count
+    requires read_index <= interval_count
+    terminates?
+{
+    match read_index == interval_count {
+        true -> write_index + 1u64,
+        false -> {
+            let current: ByteRangeInterval = intervals[read_index];
+            let merged: ByteRangeInterval = intervals[write_index];
+            match current.start_offset <= merged.end_offset {
+                true -> {
+                    let next_end: u64 = match current.end_offset > merged.end_offset {
+                        true -> current.end_offset,
+                        false -> merged.end_offset
+                    };
+                    intervals[write_index] = ByteRangeInterval { start_offset: merged.start_offset, end_offset: next_end };
+                    coalesce_sorted_intervals_loop(intervals, interval_count, read_index + 1u64, write_index)
+                },
+                false -> {
+                    let next_write_index: u64 = write_index + 1u64;
+                    match next_write_index < interval_count {
+                        true -> {
+                            intervals[next_write_index] = current;
+                            coalesce_sorted_intervals_loop(intervals, interval_count, read_index + 1u64, next_write_index)
+                        },
+                        false -> write_index + 1u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine coalesce_sorted_intervals(
+    intervals: @mutable [ByteRangeInterval],
+    interval_count: u64
+) -> u64
+    terminates?
+{
+    match interval_count > intervals.length {
+        true -> 0u64,
+        false ->
+            match interval_count <= 1u64 {
+                true -> interval_count,
+                false -> coalesce_sorted_intervals_loop(intervals, interval_count, 1u64, 0u64)
+            }
+    }
+}
+
+// Binary search for the first coalesced interval whose end_offset > target_start.
+// Because coalesced intervals are strictly separated (prev.end_offset < next.start_offset),
+// a non-empty contiguous range [start_offset, end_offset) is covered iff that single
+// interval satisfies start_offset >= interval.start_offset && end_offset <= interval.end_offset.
+machine first_interval_ending_after_loop(
+    coalesced: @[ByteRangeInterval],
+    low_index: u64,
+    high_index: u64,
+    target_start: u64
+) -> u64
+    requires high_index <= coalesced.length
+    requires low_index <= high_index
+    terminates?
+{
+    match low_index == high_index {
+        true -> low_index,
+        false -> {
+            let span: u64 = high_index - low_index;
+            let mid_index: u64 = low_index + (span / 2u64);
+            match coalesced[mid_index].end_offset <= target_start {
+                true -> first_interval_ending_after_loop(coalesced, mid_index + 1u64, high_index, target_start),
+                false -> first_interval_ending_after_loop(coalesced, low_index, mid_index, target_start)
+            }
+        }
+    }
+}
+
+public machine range_is_covered_coalesced(
+    coalesced: @[ByteRangeInterval],
+    interval_count: u64,
+    start_offset: u64,
+    end_offset: u64
+) -> bool
+    terminates?
+{
+    match start_offset >= end_offset {
+        true -> true,
+        false ->
+            match interval_count > coalesced.length {
+                true -> false,
+                false -> {
+                    let candidate_index: u64 = first_interval_ending_after_loop(coalesced, 0u64, interval_count, start_offset);
+                    match candidate_index < interval_count {
+                        false -> false,
+                        true -> {
+                            let interval: ByteRangeInterval = coalesced[candidate_index];
+                            (interval.start_offset <= start_offset) && (end_offset <= interval.end_offset)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine find_nul_byte_loop(
+    bytes: @[u8],
+    byte_index: u64,
+    byte_count: u64
+) -> u64
+    requires byte_count <= bytes.length
+    requires byte_index <= byte_count
+    terminates?
+{
+    match byte_index == byte_count {
+        true -> byte_count,
+        false ->
+            match bytes[byte_index] == 0u8 {
+                true -> byte_index,
+                false -> find_nul_byte_loop(bytes, byte_index + 1u64, byte_count)
+            }
+    }
+}
+
+public machine find_terminated_prefix_end(
+    bytes: @[u8],
+    byte_count: u64,
+    coalesced: @[ByteRangeInterval],
+    interval_count: u64
+) -> TerminatedPrefixResult
+    terminates?
+{
+    match byte_count > bytes.length || interval_count > coalesced.length {
+        true -> TerminatedPrefixResult {
+                status: PREFIX_STATUS_UNCOVERED_BYTES,
+                prefix_byte_length: 0u64
+            },
+        false -> {
+            let nul_index: u64 = find_nul_byte_loop(bytes, 0u64, byte_count);
+            match nul_index >= byte_count {
+                true -> TerminatedPrefixResult { status: PREFIX_STATUS_MISSING_NUL, prefix_byte_length: 0u64 },
+                false -> {
+                    let prefix_end: u64 = nul_index + 1u64;
+                    match range_is_covered_coalesced(coalesced, interval_count, 0u64, prefix_end) {
+                        true -> TerminatedPrefixResult { status: PREFIX_STATUS_OK, prefix_byte_length: prefix_end },
+                        false -> TerminatedPrefixResult {
+                                status: PREFIX_STATUS_UNCOVERED_BYTES,
+                                prefix_byte_length: 0u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine evaluate_virtual_memory_request(
+    operation: u8,
+    address: u64,
+    length_or_size: u64,
+    protection_or_type: i64,
+    flags_or_protect: i64,
+    file_descriptor: i64,
+    file_offset: i64
+) -> VirtualMemoryDecision
+    terminates?
+{
+    match operation == VM_OP_LINUX_MMAP {
+        true ->
+            match address != 0u64 || protection_or_type != 3i64 || flags_or_protect != 34i64 || file_descriptor != -1i64 || file_offset != 0i64
+                    || length_or_size == 0u64 {
+                true -> VirtualMemoryDecision {
+                        decision_kind: VM_DECISION_REJECT_WITH_STATUS,
+                        fallback_status: -22i64
+                    },
+                false -> VirtualMemoryDecision { decision_kind: VM_DECISION_ALLOCATE, fallback_status: -12i64 }
+            },
+        false ->
+            match operation == VM_OP_DARWIN_MMAP {
+                true ->
+                    match address != 0u64 || protection_or_type != 3i64 || flags_or_protect != 4098i64 || file_descriptor != -1i64 || file_offset != 0i64
+                            || length_or_size == 0u64 {
+                        true -> VirtualMemoryDecision {
+                                decision_kind: VM_DECISION_REJECT_WITH_STATUS,
+                                fallback_status: -1i64
+                            },
+                        false -> VirtualMemoryDecision { decision_kind: VM_DECISION_ALLOCATE, fallback_status: -1i64 }
+                    },
+                false ->
+                    match operation == VM_OP_WINDOWS_VIRTUAL_ALLOC {
+                        true ->
+                            match address != 0u64 || protection_or_type != 12288i64 || flags_or_protect != 4i64 || length_or_size == 0u64 {
+                                true -> VirtualMemoryDecision {
+                                        decision_kind: VM_DECISION_REJECT_WITH_STATUS,
+                                        fallback_status: 0i64
+                                    },
+                                false -> VirtualMemoryDecision { decision_kind: VM_DECISION_ALLOCATE, fallback_status: 0i64 }
+                            },
+                        false ->
+                            match operation == VM_OP_WINDOWS_VIRTUAL_FREE {
+                                true ->
+                                    match length_or_size != 0u64 || protection_or_type != 32768i64 {
+                                        true -> VirtualMemoryDecision {
+                                                decision_kind: VM_DECISION_REJECT_WITH_STATUS,
+                                                fallback_status: 0i64
+                                            },
+                                        false -> VirtualMemoryDecision { decision_kind: VM_DECISION_RELEASE, fallback_status: 1i64 }
+                                    },
+                                false -> VirtualMemoryDecision {
+                                        decision_kind: VM_DECISION_REJECT_WITH_STATUS,
+                                        fallback_status: -1i64
+                                    }
+                            }
+                    }
+            }
+    }
+}
