@@ -7,11 +7,10 @@ public data EntryTestBufs {
     handlers: |ai|::RetainedHandlerTable;
 }
 
-public data EntryTestFn = machine(bufs: @mutable EntryTestBufs) crashes? Trap terminates?;
+public data EntryTestFn = machine(bufs: @mutable EntryTestBufs) crashes? Trap;
 
 public machine with_entry_bufs<const Test: EntryTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: EntryTestBufs;
     Test(@mutable bufs);
@@ -21,8 +20,7 @@ public trait EntryPlanningTests {
     machine run(
         bufs: @mutable EntryTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -44,7 +42,6 @@ public machine test_bridge_values_and_returning_job_homes(
 )
     satisfies EntryPlanningTests::run
     crashes? Trap
-    terminates?
 {
     require_ok(|bv|::widest_word(15u32) == 8u32);
     require_ok(|bv|::widest_word(7u32) == 4u32);
@@ -114,7 +111,6 @@ public machine test_fixed_activation_and_may_suspend(
 )
     satisfies EntryPlanningTests::run
     crashes? Trap
-    terminates?
 {
     let _touch: u32 = bufs.alloc.cursor;
     // Borrowed reference reserves 8B/8B pointer home rather than referent size.
@@ -161,7 +157,6 @@ public machine test_imports_handlers_and_physical_stack(
 )
     satisfies EntryPlanningTests::run
     crashes? Trap
-    terminates?
 {
     require_ok(|ai|::select_import_recipe(|ai|::FMT_ELF, |tp|::ARCH_X86_64, false) == |ai|::RECIPE_EMPTY);
     require_ok(|ai|::select_import_recipe(|ai|::FMT_ELF, |tp|::ARCH_X86_64, true) == |ai|::RECIPE_X86_ELF);

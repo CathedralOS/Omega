@@ -3,8 +3,7 @@ use callable_entry.omg as entry;
 
 public trait BodyCpuTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -39,7 +38,6 @@ machine assert_true(
 public machine test_body_cpu_worklist_calls_and_alternative_families()
     satisfies BodyCpuTests::run
     crashes? Trap
-    terminates?
 {
     // Machine 1 directly calls Machine 2 (cycle back to 1) and Machine 2 executes FxStateRestore.
     let positions: [|cpu|::FunctionPosRow; 2] = [
@@ -138,7 +136,6 @@ public machine test_body_cpu_worklist_calls_and_alternative_families()
 public machine test_body_cpu_foreign_preemption_and_msr_arch_guards()
     satisfies BodyCpuTests::run
     crashes? Trap
-    terminates?
 {
     let positions: [|cpu|::FunctionPosRow; 1] = [|cpu|::FunctionPosRow { machine_id: 1u64, roster_index: 0u64 }];
     let functions: [|cpu|::FunctionCpuRow; 1] = [|cpu|::FunctionCpuRow { machine_id: 1u64, frame_floating_control: false, forbids_masked_op: false, frame_effects: |cpu|::empty_effects(), instr_start: 0u64, instr_count: 1u64 }];
@@ -205,7 +202,6 @@ public machine test_body_cpu_foreign_preemption_and_msr_arch_guards()
 public machine test_callable_entry_transport_selection_and_domain_guards()
     satisfies BodyCpuTests::run
     crashes? Trap
-    terminates?
 {
     let positions: [|cpu|::FunctionPosRow; 1] = [|cpu|::FunctionPosRow { machine_id: 1u64, roster_index: 0u64 }];
     let functions: [|cpu|::FunctionCpuRow; 1] = [|cpu|::FunctionCpuRow { machine_id: 1u64, frame_floating_control: false, forbids_masked_op: false, frame_effects: |cpu|::empty_effects(), instr_start: 0u64, instr_count: 0u64 }];
@@ -310,7 +306,6 @@ public machine test_callable_entry_transport_selection_and_domain_guards()
 public machine test_fixed_worker_ordinals_and_callable_targets()
     satisfies BodyCpuTests::run
     crashes? Trap
-    terminates?
 {
     mutable ordinals: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     let filled: |entry|::FillOrdinalsResult = |entry|::fill_fixed_worker_ordinals(3u64, @mutable ordinals[..]);

@@ -3,8 +3,7 @@ use hosted_program.omg as hp;
 
 public trait EntryDispatchTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -39,7 +38,6 @@ machine assert_true(
 public machine test_returning_job_homes_packing_and_fits()
     satisfies EntryDispatchTests::run
     crashes? Trap
-    terminates?
 {
     // 4B/4A integer arg at offset 8 -> end=12; 8B/8A float result aligned to 16 -> end=24.
     let arg: |rc|::ReturningValueSpec = |rc|::ReturningValueSpec {
@@ -84,7 +82,6 @@ public machine test_returning_job_homes_packing_and_fits()
 public machine test_hosted_storage_layout_and_private_ram_extents()
     satisfies EntryDispatchTests::run
     crashes? Trap
-    terminates?
 {
     // finite_stack=8 -> clamped to 16, + call_overhead=12 -> 28, aligned16 -> 32.
     // base_end = 16 + 32 = 48.
@@ -120,7 +117,6 @@ public machine test_hosted_storage_layout_and_private_ram_extents()
 public machine test_hosted_program_mode_selection_and_loader_headroom()
     satisfies EntryDispatchTests::run
     crashes? Trap
-    terminates?
 {
     let empty_recipes: [|hp|::PrivateRamExtent; 0] = [];
 
@@ -229,7 +225,6 @@ public machine test_hosted_program_mode_selection_and_loader_headroom()
 public machine test_hosted_program_custody_and_override_guards()
     satisfies EntryDispatchTests::run
     crashes? Trap
-    terminates?
 {
     let empty_recipes: [|hp|::PrivateRamExtent; 0] = [];
 

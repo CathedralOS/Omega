@@ -5,8 +5,7 @@ use physical_entry_plan.omg as pe;
 
 public trait Stage03PhysicalEntryTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -60,7 +59,6 @@ machine base_contract(
 machine test_stack_switch_sizing_and_transfer_decomposition()
     satisfies Stage03PhysicalEntryTests::run
     crashes? Trap
-    terminates?
 {
     let locs: [|sw|::ValueLocSpec; 4] = [
         // Register parameter -> ignored.
@@ -124,7 +122,6 @@ machine test_stack_switch_sizing_and_transfer_decomposition()
 machine test_stack_switch_rejections()
     satisfies Stage03PhysicalEntryTests::run
     crashes? Trap
-    terminates?
 {
     let locs: [|sw|::ValueLocSpec; 1] = [|sw|::ValueLocSpec { kind: |sw|::LOC_STACK, is_result: false, stack_byte_offset: 2147483632u64, byte_size: 16u64 }];
     mutable out_transfers: [|sw|::StackTransfer; 2] = [empty_transfer(), empty_transfer()];
@@ -176,7 +173,6 @@ machine test_stack_switch_rejections()
 machine test_physical_entry_scopes_reserves_and_cpu_derivation()
     satisfies Stage03PhysicalEntryTests::run
     crashes? Trap
-    terminates?
 {
     let contract: |pe|::PhysicalEntryContract = base_contract();
     let incoming: |sw|::PhysicalIncomingStackRequirement = |sw|::PhysicalIncomingStackRequirement {
@@ -274,7 +270,6 @@ machine test_physical_entry_scopes_reserves_and_cpu_derivation()
 machine test_physical_entry_rejections()
     satisfies Stage03PhysicalEntryTests::run
     crashes? Trap
-    terminates?
 {
     let incoming: |sw|::PhysicalIncomingStackRequirement = |sw|::PhysicalIncomingStackRequirement {
         bytes_below_entry_rsp: 0u64,

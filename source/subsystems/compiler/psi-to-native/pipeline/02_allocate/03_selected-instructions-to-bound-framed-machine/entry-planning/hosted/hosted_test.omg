@@ -5,8 +5,7 @@ public data Trap {}
 
 public trait EntryHostedTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -26,7 +25,6 @@ machine assert_true(
 public machine test_hosted_loader_and_linux_arguments_all_targets()
     satisfies EntryHostedTests::run
     crashes? Trap
-    terminates?
 {
     let empty_storage: [|he|::ReceiverStorageSpec; 1] = [|he|::ReceiverStorageSpec { contents_len: 0u64, observation_header_len: 0u64, runtime_position: 0u32 }];
     mutable ops: [|he|::HostedOpRow; 32];
@@ -101,7 +99,6 @@ public machine test_hosted_loader_and_linux_arguments_all_targets()
 public machine test_hosted_receiver_linux_darwin_and_windows_plans()
     satisfies EntryHostedTests::run
     crashes? Trap
-    terminates?
 {
     let two_slots: [|he|::ReceiverStorageSpec; 2] = [
         |he|::ReceiverStorageSpec {
@@ -177,7 +174,6 @@ public machine test_hosted_receiver_linux_darwin_and_windows_plans()
 public machine test_runtime_order_permutations_and_rejections()
     satisfies EntryHostedTests::run
     crashes? Trap
-    terminates?
 {
     let valid: [|he|::ReceiverStorageSpec; 3] = [
         |he|::ReceiverStorageSpec {
@@ -241,7 +237,6 @@ public machine test_runtime_order_permutations_and_rejections()
 public machine test_windows_internet_exports_and_effects()
     satisfies EntryHostedTests::run
     crashes? Trap
-    terminates?
 {
     mutable make_steps: [|wi|::AuxStepRow; 32];
     let make_res: |wi|::AuxExportResult = |wi|::plan_windows_internet_make_address(@mutable make_steps[..]);

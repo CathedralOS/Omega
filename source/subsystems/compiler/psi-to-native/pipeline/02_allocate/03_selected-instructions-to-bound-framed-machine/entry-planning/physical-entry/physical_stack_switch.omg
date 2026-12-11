@@ -92,41 +92,42 @@ machine max_u64(
 
 machine scan_extents_step(
     locs: @[ValueLocSpec],
-    idx: u64,
-    st: ExtentState
+    loc_index: u64,
+    extent_state: ExtentState
 ) -> ExtentState
-    terminates?
+    requires loc_index <= locs.length
+    terminates by locs.length - loc_index
 {
-    match st.ok && idx < locs.length {
-        false -> st,
+    match extent_state.ok && loc_index < locs.length {
+        false -> extent_state,
         true -> {
-            let loc: ValueLocSpec = locs[idx];
+            let loc: ValueLocSpec = locs[loc_index];
             match piece_active(loc) {
-                false -> scan_extents_step(locs, idx + 1u64, st),
+                false -> scan_extents_step(locs, loc_index + 1u64, extent_state),
                 true -> {
                     let size: u64 = piece_size(loc);
                     match loc.stack_byte_offset <= U32_MAX && size <= U32_MAX - loc.stack_byte_offset {
                         false -> ExtentState {
                                 ok: false,
-                                frame_end: st.frame_end,
-                                readable_bytes: st.readable_bytes
+                                frame_end: extent_state.frame_end,
+                                readable_bytes: extent_state.readable_bytes
                             },
                         true -> {
                             let arg_end: u64 = loc.stack_byte_offset + size;
                             match arg_end <= U32_MAX - 8u64 {
                                 false -> ExtentState {
                                         ok: false,
-                                        frame_end: st.frame_end,
-                                        readable_bytes: st.readable_bytes
+                                        frame_end: extent_state.frame_end,
+                                        readable_bytes: extent_state.readable_bytes
                                     },
                                 true ->
                                     scan_extents_step(
                                         locs,
-                                        idx + 1u64,
+                                        loc_index + 1u64,
                                         ExtentState {
                                             ok: true,
-                                            frame_end: max_u64(st.frame_end, arg_end),
-                                            readable_bytes: max_u64(st.readable_bytes, arg_end + 8u64)
+                                            frame_end: max_u64(extent_state.frame_end, arg_end),
+                                            readable_bytes: max_u64(extent_state.readable_bytes, arg_end + 8u64)
                                         }
                                     )
                             }
@@ -147,19 +148,19 @@ machine emit_piece_transfers_step(
 ) -> u64
     requires base_offset <= U32_MAX && byte_count <= U32_MAX - base_offset && copied <= byte_count
     requires base_offset + byte_count <= U32_MAX - 8u64
-    terminates?
+    terminates by byte_count - copied
 {
     match copied < byte_count {
         false -> emitted,
         true -> {
-            let rem: u64 = byte_count - copied;
-            let width: u64 = match rem >= 8u64 {
+            let remaining_bytes: u64 = byte_count - copied;
+            let width: u64 = match remaining_bytes >= 8u64 {
                 true -> 8u64,
                 false ->
-                    match rem >= 4u64 {
+                    match remaining_bytes >= 4u64 {
                         true -> 4u64,
                         false ->
-                            match rem >= 2u64 {
+                            match remaining_bytes >= 2u64 {
                                 true -> 2u64,
                                 false -> 1u64
                             }
@@ -180,16 +181,17 @@ machine emit_piece_transfers_step(
 
 machine emit_all_transfers_step(
     locs: @[ValueLocSpec],
-    idx: u64,
+    loc_index: u64,
     out_transfers: @mutable [StackTransfer],
     emitted: u64
 ) -> u64
-    terminates?
+    requires loc_index <= locs.length
+    terminates by locs.length - loc_index
 {
-    match idx < locs.length {
+    match loc_index < locs.length {
         false -> emitted,
         true -> {
-            let loc: ValueLocSpec = locs[idx];
+            let loc: ValueLocSpec = locs[loc_index];
             let next_emitted: u64 = match piece_active(loc) {
                 false -> emitted,
                 true -> {
@@ -200,7 +202,7 @@ machine emit_all_transfers_step(
                     }
                 }
             };
-            emit_all_transfers_step(locs, idx + 1u64, out_transfers, next_emitted)
+            emit_all_transfers_step(locs, loc_index + 1u64, out_transfers, next_emitted)
         }
     }
 }
@@ -228,9 +230,7 @@ public machine plan_stack_switch(
     shadow_bytes: u64,
     locs: @[ValueLocSpec],
     out_transfers: @mutable [StackTransfer]
-) -> StackSwitchResult
-    terminates?
-{
+) -> StackSwitchResult {
     match arch != ARCH_X86_64 || entry_control != ENTRY_CALL_RETURN || alignment < 16u64 || alignment > U32_MAX || !is_power_of_two(alignment)
             || shadow_bytes > U32_MAX {
         true -> reject_switch(ERR_BAD_CALL_SHAPE),

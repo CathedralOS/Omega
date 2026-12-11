@@ -127,17 +127,18 @@ machine find_scope_step(
     count: u64,
     machine_id: u64,
     operation: u64,
-    idx: u64
+    scope_index: u64
 ) -> ScopeLookup
-    terminates?
+    requires scope_index <= scopes.length
+    terminates by scopes.length - scope_index
 {
-    match idx < count && idx < scopes.length {
+    match scope_index < count && scope_index < scopes.length {
         false -> ScopeLookup { found: false, index: 0u64 },
         true -> {
-            let s: ScopeKey = scopes[idx];
-            match s.machine == machine_id && s.operation == operation {
-                true -> ScopeLookup { found: true, index: idx },
-                false -> find_scope_step(scopes, count, machine_id, operation, idx + 1u64)
+            let scope: ScopeKey = scopes[scope_index];
+            match scope.machine == machine_id && scope.operation == operation {
+                true -> ScopeLookup { found: true, index: scope_index },
+                false -> find_scope_step(scopes, count, machine_id, operation, scope_index + 1u64)
             }
         }
     }
@@ -146,48 +147,49 @@ machine find_scope_step(
 machine scan_reserves_and_scopes_step(
     rows: @[StackRequirementRow],
     contract: PhysicalEntryContract,
-    idx: u64,
+    row_index: u64,
     out_scopes: @mutable [ScopeKey],
-    st: ReserveScanState
+    scan_state: ReserveScanState
 ) -> ReserveScanState
-    terminates?
+    requires row_index <= rows.length
+    terminates by rows.length - row_index
 {
-    match st.ok && idx < rows.length {
-        false -> st,
+    match scan_state.ok && row_index < rows.length {
+        false -> scan_state,
         true -> {
-            let row: StackRequirementRow = rows[idx];
+            let row: StackRequirementRow = rows[row_index];
             match row.has_arrival {
-                false -> scan_reserves_and_scopes_step(rows, contract, idx + 1u64, out_scopes, st),
+                false -> scan_reserves_and_scopes_step(rows, contract, row_index + 1u64, out_scopes, scan_state),
                 true -> {
                     let valid_root: bool = row.is_root && row.arrival_semantic_entry == contract.semantic_entry && row.arrival_adapter == contract.adapter_id
                         && row.psi_id == contract.psi_id && row.target_matches;
                     match valid_root {
                         false -> ReserveScanState {
                                 ok: false,
-                                max_reserve: st.max_reserve,
-                                scope_count: st.scope_count
+                                max_reserve: scan_state.max_reserve,
+                                scope_count: scan_state.scope_count
                             },
                         true -> {
-                            let next_reserve: u64 = match row.root_reserve_bytes > st.max_reserve {
+                            let next_reserve: u64 = match row.root_reserve_bytes > scan_state.max_reserve {
                                 true -> row.root_reserve_bytes,
-                                false -> st.max_reserve
+                                false -> scan_state.max_reserve
                             };
-                            let existing: ScopeLookup = find_scope_step(out_scopes, st.scope_count, row.installation_machine, row.operation, 0u64);
+                            let existing: ScopeLookup = find_scope_step(out_scopes, scan_state.scope_count, row.installation_machine, row.operation, 0u64);
                             let next_count: u64 = match existing.found {
-                                true -> st.scope_count,
+                                true -> scan_state.scope_count,
                                 false ->
-                                    match st.scope_count < out_scopes.length && st.scope_count < 64u64 {
+                                    match scan_state.scope_count < out_scopes.length && scan_state.scope_count < 64u64 {
                                         true -> {
-                                            out_scopes[st.scope_count] = ScopeKey { machine: row.installation_machine, operation: row.operation };
-                                            st.scope_count + 1u64
+                                            out_scopes[scan_state.scope_count] = ScopeKey { machine: row.installation_machine, operation: row.operation };
+                                            scan_state.scope_count + 1u64
                                         },
-                                        false -> st.scope_count
+                                        false -> scan_state.scope_count
                                     }
                             };
                             scan_reserves_and_scopes_step(
                                 rows,
                                 contract,
-                                idx + 1u64,
+                                row_index + 1u64,
                                 out_scopes,
                                 ReserveScanState { ok: true, max_reserve: next_reserve, scope_count: next_count }
                             )
@@ -204,50 +206,59 @@ machine observe_private_entries_step(
     scopes: @[ScopeKey],
     scope_count: u64,
     expected_psi: u64,
-    idx: u64,
-    st: ObserveState
+    entry_index: u64,
+    observe_state: ObserveState
 ) -> ObserveState
-    terminates?
+    requires entry_index <= privates.length
+    terminates by privates.length - entry_index
 {
-    match st.ok && idx < privates.length {
-        false -> st,
+    match observe_state.ok && entry_index < privates.length {
+        false -> observe_state,
         true -> {
-            let p: PrivateInterruptEntry = privates[idx];
-            match !p.has_bridge || !p.has_installed_interrupt {
-                true -> observe_private_entries_step(privates, scopes, scope_count, expected_psi, idx + 1u64, st),
+            let private_entry: PrivateInterruptEntry = privates[entry_index];
+            match !private_entry.has_bridge || !private_entry.has_installed_interrupt {
+                true -> observe_private_entries_step(privates, scopes, scope_count, expected_psi, entry_index + 1u64, observe_state),
                 false ->
-                    match !p.has_handler {
-                        true -> ObserveState { ok: false, mask: st.mask, observed_count: st.observed_count },
+                    match !private_entry.has_handler {
+                        true -> ObserveState {
+                                ok: false,
+                                mask: observe_state.mask,
+                                observed_count: observe_state.observed_count
+                            },
                         false -> {
-                            let found: ScopeLookup = find_scope_step(scopes, scope_count, p.handler_machine, p.handler_operation, 0u64);
+                            let found: ScopeLookup = find_scope_step(scopes, scope_count, private_entry.handler_machine, private_entry.handler_operation, 0u64);
                             match found.found {
-                                false -> observe_private_entries_step(privates, scopes, scope_count, expected_psi, idx + 1u64, st),
+                                false -> observe_private_entries_step(privates, scopes, scope_count, expected_psi, entry_index + 1u64, observe_state),
                                 true -> {
-                                    let valid_transition: bool = p.target_matches && p.psi_id == expected_psi && p.entry_control == |sw|::ENTRY_INTERRUPT_RETURN
-                                        && p.canonical_geometry;
+                                    let valid_transition: bool = private_entry.target_matches && private_entry.psi_id == expected_psi && private_entry.entry_control == |sw|::ENTRY_INTERRUPT_RETURN
+                                        && private_entry.canonical_geometry;
                                     match valid_transition {
-                                        false -> ObserveState { ok: false, mask: st.mask, observed_count: st.observed_count },
+                                        false -> ObserveState {
+                                                ok: false,
+                                                mask: observe_state.mask,
+                                                observed_count: observe_state.observed_count
+                                            },
                                         true -> {
-                                            let proto_ok: bool = p.protocol == PROTO_ACK || p.protocol == PROTO_FATAL_CONTEXT;
-                                            let next_st: ObserveState = match proto_ok && found.index < 64u64 {
+                                            let proto_ok: bool = private_entry.protocol == PROTO_ACK || private_entry.protocol == PROTO_FATAL_CONTEXT;
+                                            let next_state: ObserveState = match proto_ok && found.index < 64u64 {
                                                 true -> {
                                                     let bit: u64 = 1u64 << found.index;
-                                                    match (st.mask & bit) == 0u64 {
+                                                    match (observe_state.mask & bit) == 0u64 {
                                                         true ->
                                                             ObserveState {
                                                                 ok: true,
-                                                                mask: st.mask | bit,
-                                                                observed_count: match st.observed_count < U64_MAX {
-                                                                    true -> st.observed_count + 1u64,
-                                                                    false -> st.observed_count
+                                                                mask: observe_state.mask | bit,
+                                                                observed_count: match observe_state.observed_count < U64_MAX {
+                                                                    true -> observe_state.observed_count + 1u64,
+                                                                    false -> observe_state.observed_count
                                                                 }
                                                             },
-                                                        false -> st
+                                                        false -> observe_state
                                                     }
                                                 },
-                                                false -> st
+                                                false -> observe_state
                                             };
-                                            observe_private_entries_step(privates, scopes, scope_count, expected_psi, idx + 1u64, next_st)
+                                            observe_private_entries_step(privates, scopes, scope_count, expected_psi, entry_index + 1u64, next_state)
                                         }
                                     }
                                 }
@@ -279,9 +290,7 @@ public machine plan_physical_entry(
     requirements: @[StackRequirementRow],
     privates: @[PrivateInterruptEntry],
     out_scopes: @mutable [ScopeKey]
-) -> PhysicalEntryPlanResult
-    terminates?
-{
+) -> PhysicalEntryPlanResult {
     match contract.object_format != FORMAT_COFF || contract.arch != |sw|::ARCH_X86_64 {
         true -> reject_plan(ERR_BAD_TARGET),
         false -> {

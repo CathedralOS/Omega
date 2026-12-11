@@ -526,20 +526,42 @@ fn require_stepped_park(
         entry: root,
     }
     .plan()?;
-    let mut calls: Vec<_> = graph.functions.iter().map(|f| (f.machine, f)).collect();
-    if !calls.is_sorted_by_key(|(machine, _)| *machine) {
+    let sorted_calls = if graph
+        .functions
+        .is_sorted_by_key(|function| function.machine)
+    {
+        None
+    } else {
+        let mut calls: Vec<_> = graph
+            .functions
+            .iter()
+            .map(|function| (function.machine, function))
+            .collect();
         calls.sort_unstable_by_key(|(machine, _)| *machine);
-    }
-    let mut visited = vec![false; calls.len()];
+        Some(calls)
+    };
+    let mut visited = vec![false; graph.functions.len()];
     let mut pending = vec![root];
     while let Some(machine) = pending.pop() {
-        let pos = calls
-            .binary_search_by_key(&machine, |(id, _)| *id)
-            .map_err(|_| "entry call lacks a solved call graph")?;
-        if visited[pos] {
+        let (position, call_node) = match &sorted_calls {
+            None => {
+                let position = graph
+                    .functions
+                    .binary_search_by_key(&machine, |function| function.machine)
+                    .map_err(|_| "entry call lacks a solved call graph")?;
+                (position, &graph.functions[position])
+            }
+            Some(calls) => {
+                let position = calls
+                    .binary_search_by_key(&machine, |(id, _)| *id)
+                    .map_err(|_| "entry call lacks a solved call graph")?;
+                (position, calls[position].1)
+            }
+        };
+        if visited[position] {
             continue;
         }
-        visited[pos] = true;
+        visited[position] = true;
         let function = body
             .instructions
             .function(machine)
@@ -547,11 +569,11 @@ fn require_stepped_park(
         if function
             .normalized_foreign_calls
             .iter()
-            .any(|r| r.call.boundary == boundary)
+            .any(|record| record.call.boundary == boundary)
         {
             return Err("native park is reachable without stepping an owned activation");
         }
-        pending.extend(calls[pos].1.calls.iter().map(|call| call.target));
+        pending.extend(call_node.calls.iter().map(|call| call.target));
     }
     Ok(())
 }

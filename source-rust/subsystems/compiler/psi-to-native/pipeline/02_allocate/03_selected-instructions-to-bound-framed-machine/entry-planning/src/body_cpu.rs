@@ -101,18 +101,25 @@ pub fn plan(
     );
     // Post-allocation validation keeps the selected and allocated function
     // rosters in one order, and frame layout derives its rows in that order.
-    // Sorting the machine ids once replaces a scan of all three rosters for
-    // every reachable machine.
-    let mut function_positions = source
+    // Binary-search the roster directly when already sorted, and only build
+    // an index table when unsorted.
+    let sorted_function_positions = if source
         .machine
         .functions
-        .iter()
-        .enumerate()
-        .map(|(index, function)| (function.machine, index))
-        .collect::<Vec<_>>();
-    if !function_positions.is_sorted_by_key(|(machine, _)| *machine) {
-        function_positions.sort_unstable_by_key(|(machine, _)| *machine);
-    }
+        .is_sorted_by_key(|function| function.machine)
+    {
+        None
+    } else {
+        let mut positions = source
+            .machine
+            .functions
+            .iter()
+            .enumerate()
+            .map(|(function_index, function)| (function.machine, function_index))
+            .collect::<Vec<_>>();
+        positions.sort_unstable_by_key(|(machine, _)| *machine);
+        Some(positions)
+    };
     let frame_layouts = &frame_program.frame.plan().functions;
     let mut visited = arena::IdSet::<MachineId>::default();
     let mut pending = vec![entry];
@@ -123,20 +130,36 @@ pub fn plan(
         if !visited.insert(machine) {
             continue;
         }
-        let first = function_positions.partition_point(|(candidate, _)| *candidate < machine);
-        let index = function_positions
-            .get(first)
-            .filter(|(candidate, _)| *candidate == machine)
-            .map(|(_, index)| *index);
-        let function = index
-            .and_then(|index| source.machine.functions.get(index))
+        let function_index = match &sorted_function_positions {
+            None => {
+                let first = source
+                    .machine
+                    .functions
+                    .partition_point(|candidate| candidate.machine < machine);
+                source
+                    .machine
+                    .functions
+                    .get(first)
+                    .filter(|candidate| candidate.machine == machine)
+                    .map(|_| first)
+            }
+            Some(positions) => {
+                let first = positions.partition_point(|(candidate, _)| *candidate < machine);
+                positions
+                    .get(first)
+                    .filter(|(candidate, _)| *candidate == machine)
+                    .map(|(_, position)| *position)
+            }
+        };
+        let function = function_index
+            .and_then(|position| source.machine.functions.get(position))
             .ok_or(Error::Mismatch("interrupt callee lacks final native body"))?;
-        let selected = index
-            .and_then(|index| source.functions.get(index))
+        let selected = function_index
+            .and_then(|position| source.functions.get(position))
             .filter(|selected| selected.machine == machine)
             .ok_or(Error::Mismatch("interrupt callee lacks selected contract"))?;
-        let frame_layout = index
-            .and_then(|index| frame_layouts.get(index))
+        let frame_layout = function_index
+            .and_then(|position| frame_layouts.get(position))
             .filter(|frame| frame.machine == machine)
             .ok_or(Error::Mismatch(
                 "entry callee lacks its actual frame layout",
