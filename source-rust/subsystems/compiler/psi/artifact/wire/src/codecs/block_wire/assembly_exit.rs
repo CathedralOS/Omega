@@ -101,6 +101,9 @@ pub(crate) fn validate(
                     "assembly register count differs from the edge arguments or successor parameters",
                 );
             }
+            if registers.is_empty() {
+                return Ok(());
+            }
             // The catalog currently models one non-overlapping 32-bit view per GPR.
             let mut seen = [false; language_core::inline_assembly::ASM_SCRATCH_SLOT_COUNT];
             for ((&view, &argument), parameter) in
@@ -210,18 +213,25 @@ fn validate_hardware_entry(
                     "IDT exact-control hardware-entry assembly cannot take scalar register parameters",
                 );
             }
+            if machine.structural_parameters.len() > 2 {
+                return malformed(
+                    "IDT exact-control hardware-entry parameter disagrees with its hardware arrival frame",
+                );
+            }
             let expected_words = entry.idt_frame_words().expect("IDT entry has frame words");
             let mut saw_frame = false;
             let mut saw_ack = false;
             for param in &machine.structural_parameters {
-                let is_frame =
-                    matches!(
+                if !saw_frame
+                    && !saw_ack
+                    && matches!(
                         param.access,
                         StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
-                    ) && is_u64_fixed_array(module, param.structural_type, expected_words);
-                if is_frame && !saw_frame && !saw_ack {
+                    )
+                    && is_u64_fixed_array(module, param.structural_type, expected_words)
+                {
                     saw_frame = true;
-                } else if is_linear_opaque(param) && !saw_ack {
+                } else if !saw_ack && is_linear_opaque(param) {
                     saw_ack = true;
                 } else {
                     return malformed(

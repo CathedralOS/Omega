@@ -1,0 +1,358 @@
+// 1:1 Omega port of
+// source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/block_wire/assembly_exit.rs
+//
+// Wire tags and structural validation for checked assembly block exits:
+// Adjacent register-carrying edges, ScalarReturn register exits, and x86-64
+// HardwareEntryExit (IDT no-error-code, IDT error-code, and SYSCALL).
+
+public const OK: u32 = 0u32;
+public const ERR_INVALID_TAG: u32 = 1u32;
+public const ERR_SCALAR_RETURN_TERM: u32 = 2u32;
+public const ERR_SCALAR_RETURN_CLEANUP: u32 = 3u32;
+public const ERR_REGISTER_TARGET: u32 = 4u32;
+public const ERR_REGISTER_VALUE_TYPE: u32 = 5u32;
+public const ERR_ADJACENT_TERM: u32 = 6u32;
+public const ERR_ADJACENT_DISTINCT_CLEANUP: u32 = 7u32;
+public const ERR_ADJACENT_UNKNOWN_SUCC: u32 = 8u32;
+public const ERR_ADJACENT_ARITY: u32 = 9u32;
+public const ERR_ADJACENT_DUPLICATE_REG: u32 = 10u32;
+public const ERR_ADJACENT_PARAM_TYPE: u32 = 11u32;
+public const ERR_HW_PRIVILEGE_EXIT: u32 = 12u32;
+public const ERR_HW_TARGET_X86_64: u32 = 13u32;
+public const ERR_HW_UNIT_RESULT: u32 = 14u32;
+public const ERR_HW_MIXED_RETURN: u32 = 15u32;
+public const ERR_HW_FRAME_DISAGREE: u32 = 16u32;
+public const ERR_HW_IDT_SCALAR_PARAMS: u32 = 17u32;
+public const ERR_HW_IDT_PARAM_SHAPE: u32 = 18u32;
+public const ERR_HW_IDT_ERROR_FRAME_REQUIRED: u32 = 19u32;
+public const ERR_HW_SYSCALL_SCALAR_PARAMS: u32 = 20u32;
+public const ERR_HW_SYSCALL_STRUCT_PARAMS: u32 = 21u32;
+
+public const TAG_ADJACENT: u8 = 1u8;
+public const TAG_SCALAR_RETURN: u8 = 2u8;
+public const TAG_HARDWARE_ENTRY_EXIT: u8 = 3u8;
+
+public const HW_IDT_NO_ERROR: u8 = 1u8;
+public const HW_IDT_ERROR_CODE: u8 = 2u8;
+public const HW_SYSCALL: u8 = 3u8;
+
+public const TARGET_ANY: u8 = 0u8;
+public const TARGET_X86_64: u8 = 1u8;
+public const TARGET_AARCH64: u8 = 2u8;
+
+public const TERM_RETURN: u8 = 0u8;
+public const TERM_JUMP: u8 = 1u8;
+public const TERM_CONDITIONAL: u8 = 2u8;
+public const TERM_PRIVILEGE_EXIT: u8 = 3u8;
+public const TERM_OTHER: u8 = 4u8;
+
+public const ACCESS_SHARED_BORROW: u8 = 0u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 1u8;
+public const ACCESS_OWNED: u8 = 2u8;
+
+public const MULT_UNRESTRICTED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+public const MULT_LINEAR: u8 = 2u8;
+
+public const MAX_SCRATCH_SLOTS: u8 = 16u8;
+
+public data RegisterEdgeBinding [copy] {
+    slot: u8;
+    reg_target: u8;
+    value_live_32bit_non_addr: bool;
+    value_scalar_type: u64;
+    successor_param_scalar_type: u64;
+}
+
+public data MachineBlockSummary [copy] {
+    is_ordinary_return: bool;
+    has_hw_exit: bool;
+    hw_entry: u8;
+}
+
+public data HwStructParam [copy] {
+    access: u8;
+    multiplicity: u8;
+    is_u64_fixed_array: bool;
+    array_len: u64;
+    is_opaque: bool;
+}
+
+// --- Wire tag validation ---
+
+public machine validate_exit_wire_tag(
+    tag: u8
+) -> u32 {
+    match tag == TAG_ADJACENT || tag == TAG_SCALAR_RETURN || tag == TAG_HARDWARE_ENTRY_EXIT {
+        true -> OK,
+        false -> ERR_INVALID_TAG
+    }
+}
+
+public machine validate_register_slot(
+    slot: u8,
+    scratch_slot_count: u8
+) -> u32 {
+    match slot < scratch_slot_count {
+        true -> OK,
+        false -> ERR_INVALID_TAG
+    }
+}
+
+public machine validate_hardware_entry_tag(
+    tag: u8
+) -> u32 {
+    match tag == HW_IDT_NO_ERROR || tag == HW_IDT_ERROR_CODE || tag == HW_SYSCALL {
+        true -> OK,
+        false -> ERR_INVALID_TAG
+    }
+}
+
+// --- Scalar return exit ---
+
+public machine validate_scalar_return(
+    term_kind: u8,
+    cleanup_count: u64,
+    machine_target: u8,
+    reg_target: u8,
+    value_live_32bit_non_addr: bool
+) -> u32 {
+    match term_kind == TERM_RETURN {
+        false -> ERR_SCALAR_RETURN_TERM,
+        true ->
+            match cleanup_count == 0u64 {
+                false -> ERR_SCALAR_RETURN_CLEANUP,
+                true ->
+                    match machine_target == reg_target {
+                        false -> ERR_REGISTER_TARGET,
+                        true ->
+                            match value_live_32bit_non_addr {
+                                false -> ERR_REGISTER_VALUE_TYPE,
+                                true -> OK
+                            }
+                    }
+            }
+    }
+}
+
+// --- Adjacent register exit ---
+
+machine check_adjacent_bindings(
+    machine_target: u8,
+    bindings: @[RegisterEdgeBinding],
+    idx: u64,
+    seen_mask: u64
+) -> u32
+    requires idx <= bindings.length
+    terminates by bindings.length - idx
+{
+    match idx >= bindings.length {
+        true -> OK,
+        false -> {
+            let b: RegisterEdgeBinding = bindings[idx];
+            match b.slot >= MAX_SCRATCH_SLOTS {
+                true -> ERR_INVALID_TAG,
+                false -> {
+                    let bit: u64 = 1u64 << (b.slot as u64);
+                    match (seen_mask & bit) != 0u64 {
+                        true -> ERR_ADJACENT_DUPLICATE_REG,
+                        false ->
+                            match machine_target == b.reg_target {
+                                false -> ERR_REGISTER_TARGET,
+                                true ->
+                                    match b.value_live_32bit_non_addr {
+                                        false -> ERR_REGISTER_VALUE_TYPE,
+                                        true ->
+                                            match b.value_scalar_type == b.successor_param_scalar_type {
+                                                false -> ERR_ADJACENT_PARAM_TYPE,
+                                                true -> check_adjacent_bindings(machine_target, bindings, idx + 1u64, seen_mask | bit)
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_adjacent(
+    term_kind: u8,
+    block_id: u64,
+    edge_target: u64,
+    constraint_target: u64,
+    cleanup_count: u64,
+    successor_found: bool,
+    arg_count: u64,
+    succ_param_count: u64,
+    machine_target: u8,
+    bindings: @[RegisterEdgeBinding]
+) -> u32 {
+    match term_kind == TERM_JUMP || term_kind == TERM_CONDITIONAL {
+        false -> ERR_ADJACENT_TERM,
+        true ->
+            match edge_target == constraint_target && edge_target != block_id && cleanup_count == 0u64 {
+                false -> ERR_ADJACENT_DISTINCT_CLEANUP,
+                true ->
+                    match successor_found {
+                        false -> ERR_ADJACENT_UNKNOWN_SUCC,
+                        true ->
+                            match bindings.length == arg_count && bindings.length == succ_param_count {
+                                false -> ERR_ADJACENT_ARITY,
+                                true ->
+                                    match bindings.length == 0u64 {
+                                        true -> OK,
+                                        false -> check_adjacent_bindings(machine_target, bindings, 0u64, 0u64)
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// --- Hardware entry exit (IDT & SYSCALL) ---
+
+machine check_blocks_hw_consistency(
+    blocks: @[MachineBlockSummary],
+    entry: u8,
+    idx: u64
+) -> u32
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    match idx >= blocks.length {
+        true -> OK,
+        false -> {
+            let b: MachineBlockSummary = blocks[idx];
+            match b.is_ordinary_return {
+                true -> ERR_HW_MIXED_RETURN,
+                false ->
+                    match b.has_hw_exit && b.hw_entry != entry {
+                        true -> ERR_HW_FRAME_DISAGREE,
+                        false -> check_blocks_hw_consistency(blocks, entry, idx + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine is_linear_opaque_param(
+    p: HwStructParam
+) -> bool {
+    p.access == ACCESS_OWNED && p.multiplicity == MULT_LINEAR && p.is_opaque
+}
+
+machine is_borrowed_u64_frame(
+    p: HwStructParam,
+    expected_words: u64
+) -> bool {
+    (p.access == ACCESS_SHARED_BORROW || p.access == ACCESS_MUTABLE_BORROW) && p.is_u64_fixed_array && p.array_len == expected_words
+}
+
+machine check_idt_params(
+    params: @[HwStructParam],
+    expected_words: u64,
+    entry: u8,
+    idx: u64,
+    saw_frame: bool,
+    saw_ack: bool
+) -> u32
+    requires idx <= params.length
+    terminates by params.length - idx
+{
+    match idx >= params.length {
+        true ->
+            match entry == HW_IDT_ERROR_CODE && !saw_frame {
+                true -> ERR_HW_IDT_ERROR_FRAME_REQUIRED,
+                false -> OK
+            },
+        false -> {
+            let p: HwStructParam = params[idx];
+            match !saw_frame && !saw_ack && is_borrowed_u64_frame(p, expected_words) {
+                true -> check_idt_params(params, expected_words, entry, idx + 1u64, true, saw_ack),
+                false ->
+                    match !saw_ack && is_linear_opaque_param(p) {
+                        true -> check_idt_params(params, expected_words, entry, idx + 1u64, saw_frame, true),
+                        false -> ERR_HW_IDT_PARAM_SHAPE
+                    }
+            }
+        }
+    }
+}
+
+machine all_linear_opaque(
+    params: @[HwStructParam],
+    idx: u64
+) -> bool
+    requires idx <= params.length
+    terminates by params.length - idx
+{
+    match idx >= params.length {
+        true -> true,
+        false ->
+            match is_linear_opaque_param(params[idx]) {
+                false -> false,
+                true -> all_linear_opaque(params, idx + 1u64)
+            }
+    }
+}
+
+public machine validate_hardware_entry(
+    term_kind: u8,
+    machine_target: u8,
+    result_is_unit: bool,
+    entry: u8,
+    blocks: @[MachineBlockSummary],
+    scalar_param_count: u64,
+    all_scalar_params_u64: bool,
+    struct_params: @[HwStructParam]
+) -> u32 {
+    match term_kind == TERM_PRIVILEGE_EXIT {
+        false -> ERR_HW_PRIVILEGE_EXIT,
+        true ->
+            match machine_target == TARGET_X86_64 {
+                false -> ERR_HW_TARGET_X86_64,
+                true ->
+                    match result_is_unit {
+                        false -> ERR_HW_UNIT_RESULT,
+                        true -> {
+                            let blk_code: u32 = check_blocks_hw_consistency(blocks, entry, 0u64);
+                            match blk_code == OK {
+                                false -> blk_code,
+                                true ->
+                                    match entry == HW_IDT_NO_ERROR || entry == HW_IDT_ERROR_CODE {
+                                        true ->
+                                            match scalar_param_count == 0u64 {
+                                                false -> ERR_HW_IDT_SCALAR_PARAMS,
+                                                true ->
+                                                    match struct_params.length > 2u64 {
+                                                        true -> ERR_HW_IDT_PARAM_SHAPE,
+                                                        false -> {
+                                                            let expected_words: u64 = match entry == HW_IDT_NO_ERROR {
+                                                                true -> 5u64,
+                                                                false -> 6u64
+                                                            };
+                                                            check_idt_params(struct_params, expected_words, entry, 0u64, false, false)
+                                                        }
+                                                    }
+                                            },
+                                        false -> {
+                                            let scalar_ok: bool = scalar_param_count == 0u64 || (scalar_param_count == 3u64 && all_scalar_params_u64);
+                                            match scalar_ok {
+                                                false -> ERR_HW_SYSCALL_SCALAR_PARAMS,
+                                                true ->
+                                                    match struct_params.length <= 1u64 && all_linear_opaque(struct_params, 0u64) {
+                                                        false -> ERR_HW_SYSCALL_STRUCT_PARAMS,
+                                                        true -> OK
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
