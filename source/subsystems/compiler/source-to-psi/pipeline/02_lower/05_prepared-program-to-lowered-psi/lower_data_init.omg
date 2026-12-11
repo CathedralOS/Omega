@@ -4,6 +4,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg as icor;
 use representations/mono.omg;
 use representations/mono_core.omg as mcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
@@ -566,6 +567,27 @@ machine literal_extent_value(
     }
 }
 
+// A zero alignment with a pending declaration requests its selected geometry.
+data SelectedFieldLayout [copy] {
+    byte_size: u64;
+    align: u64;
+    pending_decl: u64;
+}
+data SelectedRecordCursor [copy] {
+    did: u64;
+    slot: u64;
+    remaining: u64;
+    offset: u64;
+    align: u64;
+}
+data SelectedRecordWalk {
+    cursors: [SelectedRecordCursor; 9];
+    depth: u64;
+    completed_decl: u64;
+    completed: SelectedFieldLayout;
+    offsets: [u64; |arena|::MAX_MEMBERS];
+}
+
 // Recompute byte_size and align of a DECL_DATA whose field array extent depends on a selected boundary provider.
 public machine refresh_data_layout_with_prov(
     src: @[u8],
@@ -575,19 +597,55 @@ public machine refresh_data_layout_with_prov(
 ) -> bool
     terminates?
 {
-    transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS && prog.decls[did].kind == |arena|::DECL_DATA && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) == 0
-            && prog.decls[did].member_count > 0 {
+    transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
         true -> {
-            let fm: u64 = prog.decls[did].first_member;
-            let mc: u64 = prog.decls[did].member_count;
-            match has_call_extent(src, prog, fm, mc, 0) {
-                true -> walk_m(src, prog, prov, did, fm, mc, 0, 0, 1),
+            let d: |ptab|::Decl = prog.decls[did];
+            match d.kind == |arena|::DECL_DATA && (d.flags & |arena|::FLAG_IS_SUM) == 0 && d.member_count > 0 && d.first_member < |arena|::MAX_MEMBERS
+                    && d.member_count <= |arena|::MAX_MEMBERS - d.first_member && has_selected_field(src, prog, d.first_member, d.member_count, 0) {
+                true -> {
+                    mutable walk: SelectedRecordWalk;
+                    walk.depth = 1;
+                    walk.cursors[1] = SelectedRecordCursor {
+                        did: did,
+                        slot: d.first_member,
+                        remaining: d.member_count,
+                        align: 1,
+                        ..
+                    };
+                    match finish_records(src, prog, prov, @mutable walk) {
+                        true -> {
+                            publish_offsets(prog, @walk.offsets, d.first_member, d.member_count);
+                            prog.decls[did].byte_size = walk.completed.byte_size;
+                            prog.decls[did].align = walk.completed.align;
+                            true
+                        },
+                        _ -> false
+                    }
+                },
                 _ -> false
             }
         },
         _ -> false
     }
-    machine has_call_extent(
+
+    machine publish_offsets(
+        prog: @mutable |pops|::ProgramArena,
+        offsets: @[u64; |arena|::MAX_MEMBERS],
+        slot: u64,
+        left: u64
+    )
+        terminates?
+    {
+        transition left > 0 && slot < |arena|::MAX_MEMBERS {
+            true -> {
+                prog.members[slot].byte_offset = offsets[slot];
+                publish_offsets(prog, offsets, slot + 1, left - 1)
+            },
+            _ -> {
+            }
+        }
+    }
+    machine has_selected_field(
         src: @[u8],
         prog: @|pops|::ProgramArena,
         fm: u64,
@@ -599,9 +657,29 @@ public machine refresh_data_layout_with_prov(
         transition k < mc && fm < |arena|::MAX_MEMBERS && k < |arena|::MAX_MEMBERS && fm + k < |arena|::MAX_MEMBERS {
             true -> {
                 let m: |ptab|::Member = prog.members[fm + k];
-                match span_has_arr_call(src, m.type_start, m.type_len) {
+                match span_has_arr_call(src, m.type_start, m.type_len) || field_needs_record_layout(prog, m.type_id, 0) {
                     true -> true,
-                    _ -> has_call_extent(src, prog, fm, mc, k + 1)
+                    _ -> has_selected_field(src, prog, fm, mc, k + 1)
+                }
+            },
+            _ -> false
+        }
+    }
+    // Follow only by-value storage. Pointer and slice fields have their own representation.
+    machine field_needs_record_layout(
+        prog: @|pops|::ProgramArena,
+        tid: u16,
+        depth: u64
+    ) -> bool
+        terminates?
+    {
+        transition tid > 0 && (tid as u64) < |arena|::MAX_TYPES {
+            true -> {
+                let entry: |ptab|::TypeEntry = prog.types[tid as u64];
+                transition {
+                    entry.kind == |ptab|::TYK_ARRAY && depth < 8 -> field_needs_record_layout(prog, entry.elem_ty, depth + 1),
+                    entry.kind == |ptab|::TYK_RECORD && entry.decl_id > 0 && entry.decl_id < |arena|::MAX_DECLS -> !prog.fixed_data_layout[entry.decl_id],
+                    _ -> false
                 }
             },
             _ -> false
@@ -619,11 +697,15 @@ public machine refresh_data_layout_with_prov(
                 let s0: u64 = skip_ws_fwd(src, s, s + l);
                 let e0: u64 = |lcor|::trim_span_ws_end(src, s0, s + l);
                 let semi: u64 = match s0 < e0 && e0 <= src.length && src[s0] == 91 && src[e0 - 1] == 93 {
-                    true -> find_semi(src, s0 + 1, e0 - 1),
+                    true -> |icor|::find_semi_at_depth0(src, s0 + 1, e0 - 1),
                     _ -> e0
                 };
-                match semi < e0 && e0 - semi > 2 {
-                    true -> has_lparen(src, semi + 1, e0 - 1),
+                transition s0 < e0 && e0 <= src.length && semi > s0 + 1 && semi < e0 && e0 - semi > 2 {
+                    true ->
+                        match has_lparen(src, semi + 1, e0 - 1) {
+                            true -> true,
+                            _ -> span_has_arr_call(src, s0 + 1, semi - (s0 + 1))
+                        },
                     _ -> false
                 }
             },
@@ -646,150 +728,230 @@ public machine refresh_data_layout_with_prov(
             _ -> false
         }
     }
-    machine walk_m(
+    machine finish_records(
         src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
+        prog: @|pops|::ProgramArena,
         prov: @|ptab|::ProviderTable,
-        did: u64,
-        fm: u64,
-        mc: u64,
-        k: u64,
-        cur_off: u64,
-        max_al: u64
+        walk: @mutable SelectedRecordWalk
     ) -> bool
         terminates?
     {
         transition {
-            k >= mc && max_al > 0 && did < |arena|::MAX_DECLS -> {
-                prog.decls[did].byte_size = |arena|::align_up(cur_off, max_al);
-                prog.decls[did].align = max_al;
+            walk.depth == 0 -> (walk.completed.align > 0),
+            walk.depth <= 8 -> {
+                let current: SelectedRecordCursor = walk.cursors[walk.depth];
+                match advance_record(src, prog, prov, walk, current) {
+                    true -> finish_records(src, prog, prov, walk),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+    machine advance_record(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        prov: @|ptab|::ProviderTable,
+        walk: @mutable SelectedRecordWalk,
+        frame: SelectedRecordCursor
+    ) -> bool
+        requires walk.depth > 0, walk.depth <= 8
+        terminates?
+    {
+        let depth: u64 = walk.depth;
+        transition {
+            frame.remaining == 0 && frame.align > 0 && frame.align <= 4096 && frame.offset <= 16777216 -> {
+                walk.completed_decl = frame.did;
+                walk.completed = SelectedFieldLayout {
+                    byte_size: selected_aligned_offset(frame.offset, frame.align),
+                    align: frame.align,
+                    ..
+                };
+                walk.depth = depth - 1;
                 true
             },
-            did < |arena|::MAX_DECLS && k < mc && fm < |arena|::MAX_MEMBERS && k < |arena|::MAX_MEMBERS && fm + k < |arena|::MAX_MEMBERS ->
-                step_m(src, prog, prov, did, fm, mc, k, fm + k, cur_off, max_al),
-            _ -> false
-        }
-    }
-    machine step_m(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable,
-        did: u64,
-        fm: u64,
-        mc: u64,
-        k: u64,
-        slot: u64,
-        cur_off: u64,
-        max_al: u64
-    ) -> bool
-        requires k < |arena|::MAX_MEMBERS, slot < |arena|::MAX_MEMBERS, did < |arena|::MAX_DECLS
-        terminates?
-    {
-        let m: |ptab|::Member = prog.members[slot];
-        let fid: u64 = |lali|::effective_decl_fid(prog, did, prog.mods.active_fid);
-        let sz_al: u64 = eval_member_sz_al(src, prog, prov, fid, m.type_start, m.type_len);
-        let f_sz: u64 = sz_al & 4294967295;
-        let f_al: u64 = sz_al >> 32;
-        let aligned: u64 = match f_al > 0 && cur_off < 16777216 {
-            true -> |arena|::align_up(cur_off, f_al),
-            _ -> 0
-        };
-        let next_al: u64 = match f_al > max_al {
-            true -> f_al,
-            _ -> max_al
-        };
-        transition f_al > 0 && cur_off < 16777216 && aligned <= 16777216 && f_sz < 16777216 {
-            true -> {
-                prog.members[slot].byte_offset = aligned;
-                walk_m(src, prog, prov, did, fm, mc, k + 1, aligned + f_sz, next_al)
-            },
-            _ -> false
-        }
-    }
-    machine eval_member_sz_al(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable,
-        fid: u64,
-        ts_s: u64,
-        ts_l: u64
-    ) -> u64
-        terminates?
-    {
-        transition ts_l > 2 && ts_s <= src.length && ts_l <= src.length - ts_s {
-            true -> {
-                let s0: u64 = skip_ws_fwd(src, ts_s, ts_s + ts_l);
-                let e0: u64 = |lcor|::trim_span_ws_end(src, s0, ts_s + ts_l);
-                match s0 < e0 && e0 <= src.length && src[s0] == 91 && src[e0 - 1] == 93 {
-                    true -> eval_arr_sz_al(src, prog, prov, fid, s0 + 1, e0 - 1),
-                    _ -> {
-                        let fty: u16 = match e0 > s0 {
-                            true -> |llfp|::resolve_type_in_file(src, prog, fid, s0, e0 - s0),
-                            _ -> |psi|::TY_NONE
-                        };
-                        let esz: u64 = match |psi|::is_data_type(fty) {
-                            true -> {
-                                let sdid: u64 = |psi|::data_decl_id(fty);
-                                match sdid > 0 && sdid < |arena|::MAX_DECLS {
-                                    true -> prog.decls[sdid].byte_size,
-                                    _ -> 0
-                                }
-                            },
-                            _ -> |psi|::scalar_byte_size(fty)
-                        };
-                        let eal: u64 = match |psi|::is_data_type(fty) {
-                            true -> {
-                                let sdid: u64 = |psi|::data_decl_id(fty);
-                                match sdid > 0 && sdid < |arena|::MAX_DECLS {
-                                    true -> prog.decls[sdid].align,
-                                    _ -> 1
-                                }
-                            },
-                            _ -> |psi|::scalar_align(fty)
-                        };
-                        match esz > 0 && eal > 0 && eal <= 4096 {
-                            true -> (esz & 4294967295) | (eal << 32),
-                            _ -> 0
-                        }
-                    }
-                }
-            },
-            _ -> 0
-        }
-    }
-    machine eval_arr_sz_al(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        prov: @|ptab|::ProviderTable,
-        fid: u64,
-        s: u64,
-        e: u64
-    ) -> u64
-        terminates?
-    {
-        let semi: u64 = find_semi(src, s, e);
-        transition semi > s && semi < e && e - semi > 1 && e <= src.length {
-            true -> {
-                let es: u64 = skip_ws_fwd(src, s, semi);
-                let ee: u64 = |lcor|::trim_span_ws_end(src, es, semi);
-                let ety: u16 = match ee > es {
-                    true -> |llfp|::resolve_type_in_file(src, prog, fid, es, ee - es),
-                    _ -> |psi|::TY_NONE
+            frame.remaining > 0 && frame.slot < |arena|::MAX_MEMBERS && frame.did < |arena|::MAX_DECLS && frame.offset <= 16777216 -> {
+                let member: |ptab|::Member = prog.members[frame.slot];
+                let erased: bool = (prog.member_flags[frame.slot] & |arena|::MEMBER_ERASED) != 0;
+                let fid: u64 = |lali|::effective_decl_fid(prog, frame.did, prog.mods.active_fid);
+                mutable counts: [u64; 8];
+                let field: SelectedFieldLayout = match erased {
+                    true -> SelectedFieldLayout { byte_size: 0, align: 1, .. },
+                    _ -> measure_type(src, prog, prov, fid, member.type_start, member.type_len, 0, @mutable counts, walk.completed_decl, walk.completed)
                 };
-                let esz: u64 = |psi|::scalar_byte_size(ety);
-                let eal: u64 = |psi|::scalar_align(ety);
-                let count: |mcor|::ConstEvalRes = eval_prov_const_expr(src, prog, prov, fid, semi + 1, e, 0, |psi|::TY_NONE);
-                let stride: u64 = match eal > 1 {
-                    true -> |arena|::align_up(esz, eal),
-                    _ -> esz
-                };
-                match stride > 0 && stride <= 65536 && count.ok && count.val <= 65536 && eal > 0 && eal <= 4096 {
-                    true -> ((stride * count.val) & 4294967295) | (eal << 32),
+                let aligned: u64 = match field.align > 0 && field.align <= 4096 {
+                    true -> selected_aligned_offset(frame.offset, field.align),
                     _ -> 0
+                };
+                transition {
+                    field.pending_decl > 0 -> enter_dependency(src, prog, walk, field.pending_decl),
+                    field.align > 0 && field.align <= 4096 && aligned <= 16777216 && field.byte_size <= 16777216 - aligned -> {
+                        match depth == 1 {
+                            true -> {
+                                walk.offsets[frame.slot] = match erased {
+                                    true -> 0,
+                                    _ -> aligned
+                                };
+                            },
+                            _ -> {
+                            }
+                        };
+                        let next_align: u64 = match field.align > frame.align {
+                            true -> field.align,
+                            _ -> frame.align
+                        };
+                        walk.cursors[depth] = SelectedRecordCursor {
+                            did: frame.did,
+                            slot: frame.slot + 1,
+                            remaining: frame.remaining - 1,
+                            offset: aligned + field.byte_size,
+                            align: next_align
+                        };
+                        true
+                    },
+                    _ -> false
                 }
             },
-            _ -> 0
+            _ -> false
         }
+    }
+    machine enter_dependency(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        walk: @mutable SelectedRecordWalk,
+        did: u64
+    ) -> bool
+        terminates?
+    {
+        let depth: u64 = walk.depth;
+        transition depth < 8 && did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
+            true -> {
+                let d: |ptab|::Decl = prog.decls[did];
+                match d.kind == |arena|::DECL_DATA && (d.flags & |arena|::FLAG_IS_SUM) == 0 && d.gparam_count == 0 && d.mono_origin_decl == 0
+                        && d.member_count > 0 && d.first_member < |arena|::MAX_MEMBERS && d.member_count <= |arena|::MAX_MEMBERS - d.first_member
+                        && has_selected_field(src, prog, d.first_member, d.member_count, 0) {
+                    true -> {
+                        walk.cursors[depth + 1] = SelectedRecordCursor {
+                            did: did,
+                            slot: d.first_member,
+                            remaining: d.member_count,
+                            align: 1,
+                            ..
+                        };
+                        walk.depth = depth + 1;
+                        true
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+    machine measure_type(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        prov: @|ptab|::ProviderTable,
+        fid: u64,
+        start: u64,
+        len: u64,
+        n: u64,
+        counts: @mutable [u64; 8],
+        completed_decl: u64,
+        completed: SelectedFieldLayout
+    ) -> SelectedFieldLayout
+        terminates?
+    {
+        transition len > 0 && start <= src.length && len <= src.length - start {
+            true -> {
+                let first: u64 = skip_ws_fwd(src, start, start + len);
+                let end: u64 = |lcor|::trim_span_ws_end(src, first, start + len);
+                transition {
+                    first < end && end <= src.length && src[first] == 91 && src[end - 1] == 93 -> {
+                        let semi: u64 = |icor|::find_semi_at_depth0(src, first + 1, end - 1);
+                        transition n < 8 && first < semi && semi - first > 1 && semi < end - 1 {
+                            true -> {
+                                let count: |mcor|::ConstEvalRes = eval_prov_const_expr(src, prog, prov, fid, semi + 1, end - 1, 0, |psi|::TY_NONE);
+                                match count.ok && count.val <= 65536 {
+                                    true -> {
+                                        counts[n] = count.val;
+                                        measure_type(src, prog, prov, fid, first + 1, semi - first - 1, n + 1, counts, completed_decl, completed)
+                                    },
+                                    _ -> SelectedFieldLayout { .. }
+                                }
+                            },
+                            _ -> SelectedFieldLayout { .. }
+                        }
+                    },
+                    first < end && end <= src.length -> {
+                        let ty: u16 = |llfp|::resolve_type_in_file(src, prog, fid, first, end - first);
+                        let layout: SelectedFieldLayout = element_layout(prog, ty, completed_decl, completed);
+                        wrap_arrays(layout, counts, n)
+                    },
+                    _ -> SelectedFieldLayout { .. }
+                }
+            },
+            _ -> SelectedFieldLayout { .. }
+        }
+    }
+    machine element_layout(
+        prog: @|pops|::ProgramArena,
+        ty: u16,
+        completed_decl: u64,
+        completed: SelectedFieldLayout
+    ) -> SelectedFieldLayout
+        terminates?
+    {
+        let storage_ty: u16 = |psi|::strip_domains(prog, ty);
+        transition {
+            |psi|::is_data_type(storage_ty) -> {
+                let did: u64 = |psi|::data_decl_id(storage_ty);
+                transition {
+                    did == 0 || did > prog.decl_count || did >= |arena|::MAX_DECLS -> SelectedFieldLayout { .. },
+                    did == completed_decl -> completed,
+                    prog.fixed_data_layout[did] -> SelectedFieldLayout {
+                            byte_size: prog.decls[did].byte_size,
+                            align: prog.decls[did].align,
+                            ..
+                        },
+                    _ -> SelectedFieldLayout { pending_decl: did, .. }
+                }
+            },
+            storage_ty == |psi|::TY_NONE || storage_ty == |psi|::TY_ARRAY || |psi|::is_erased_type(prog, ty) -> SelectedFieldLayout { .. },
+            _ -> SelectedFieldLayout {
+                    byte_size: |mcor|::type_byte_size_mono(prog, ty, 0, 0),
+                    align: |mcor|::type_align_mono(prog, ty, 0),
+                    ..
+                }
+        }
+    }
+    machine wrap_arrays(
+        layout: SelectedFieldLayout,
+        counts: @[u64; 8],
+        n: u64
+    ) -> SelectedFieldLayout
+        terminates?
+    {
+        transition {
+            layout.align == 0 || n == 0 -> layout,
+            n <= 8 && layout.align > 0 && layout.align <= 4096 && layout.byte_size <= 65536 -> {
+                let count: u64 = counts[n - 1];
+                let stride: u64 = selected_aligned_offset(layout.byte_size, layout.align);
+                match stride <= 65536 && count <= 65536 {
+                    true -> wrap_arrays(SelectedFieldLayout { byte_size: stride * count, align: layout.align,.. }, counts, n - 1),
+                    _ -> SelectedFieldLayout { .. }
+                }
+            },
+            _ -> SelectedFieldLayout { .. }
+        }
+    }
+    machine selected_aligned_offset(
+        offset: u64,
+        alignment: u64
+    ) -> u64
+        requires offset <= 16777216, alignment > 0, alignment <= 4096
+        terminates?
+    {
+        ((offset + (alignment - 1)) / alignment) * alignment
     }
     machine skip_ws_fwd(
         src: @[u8],
@@ -801,22 +963,6 @@ public machine refresh_data_layout_with_prov(
         transition i < e && i < src.length && (src[i] == 32 || src[i] == 9 || src[i] == 10 || src[i] == 13) {
             true -> skip_ws_fwd(src, i + 1, e),
             _ -> i
-        }
-    }
-    machine find_semi(
-        src: @[u8],
-        i: u64,
-        e: u64
-    ) -> u64
-        terminates?
-    {
-        transition i < e && i < src.length {
-            true ->
-                match src[i] == 59 {
-                    true -> i,
-                    _ -> find_semi(src, i + 1, e)
-                },
-            _ -> e
         }
     }
     // Evaluate literal arithmetic, a zero-argument helper, or its selected boundary implementation.
