@@ -57,20 +57,29 @@ impl<'p> Converter<'p, '_> {
             }
             return Ok(());
         }
-        let arena = &self.signature.arena;
-        if stated.declared.as_ref().is_some_and(|known| {
-            known.premises.len() != premises.len()
+        if let Some(known) = &self.signature.laws[law as usize].declared {
+            let arena = &self.signature.arena;
+            if known.premises.len() != premises.len()
                 || !arena.structurally_equal(known.goal, goal)
                 || !known
                     .premises
                     .iter()
                     .zip(premises)
                     .all(|(&known, &premise)| arena.structurally_equal(known, premise))
-        }) {
-            return Err(reject_signature(
-                machine,
-                "theorem of a quotient operation that already owes another statement",
-            ));
+            {
+                return Err(reject_signature(
+                    machine,
+                    "theorem of a quotient operation that already owes another statement",
+                ));
+            }
+            if known.refusal != refusal {
+                self.signature.laws[law as usize]
+                    .declared
+                    .as_mut()
+                    .expect("checked Some above")
+                    .refusal = refusal;
+            }
+            return Ok(());
         }
         self.signature.laws[law as usize].declared = Some(DeclaredLaw {
             premises: premises.to_vec(),
@@ -130,10 +139,17 @@ impl<'p> Converter<'p, '_> {
     /// `premises` then `goal`, each premise stated under the ones before
     /// it. All are given under one context.
     pub(super) fn implication(&mut self, premises: &[TermHandle], goal: TermHandle) -> TermHandle {
+        if premises.is_empty() {
+            return goal;
+        }
         let arena = &mut self.signature.arena;
         let mut statement = shift(arena, goal, 0, premises.len() as u32);
         for (position, &premise) in premises.iter().enumerate().rev() {
-            let domain = shift(arena, premise, 0, position as u32);
+            let domain = if position == 0 {
+                premise
+            } else {
+                shift(arena, premise, 0, position as u32)
+            };
             statement = arena.insert(Term::Pi {
                 domain,
                 codomain: statement,
@@ -145,7 +161,16 @@ impl<'p> Converter<'p, '_> {
     /// One entry per declaration the kernel's builders added since the last
     /// entry: they push declarations themselves.
     pub(super) fn sync(&mut self, name: &str) {
-        while self.signature.entries.len() < self.signature.declarations.len() {
+        let missing = self
+            .signature
+            .declarations
+            .len()
+            .saturating_sub(self.signature.entries.len());
+        if missing == 0 {
+            return;
+        }
+        self.signature.entries.reserve(missing);
+        for _ in 0..missing {
             self.signature.entries.push(SignatureEntry {
                 kind: SignatureEntryKind::Scheme,
                 name: name.to_owned(),
