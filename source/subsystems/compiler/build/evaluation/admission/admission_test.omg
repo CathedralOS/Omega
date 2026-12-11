@@ -3,8 +3,7 @@ use program_admission.omg;
 
 public trait BuildEvaluationAdmissionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -25,7 +24,6 @@ machine require_true(
 public machine test_provider_execution_host_binding_dedup_and_settlement()
     satisfies BuildEvaluationAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     mutable sorted_bindings: [|provider_execution|::BoundaryHostBinding; 4] = [
         |provider_execution|::BoundaryHostBinding {
@@ -112,7 +110,6 @@ public machine test_provider_execution_host_binding_dedup_and_settlement()
 public machine test_program_launch_admission()
     satisfies BuildEvaluationAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     let calls: [|program_admission|::ProgramCallSummary; 3] = [
         |program_admission|::ProgramCallSummary {

@@ -3,8 +3,7 @@ use test_groups.omg;
 
 public trait BuildEvaluationHostTestGroupsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -25,7 +24,6 @@ machine require_true(
 public machine test_fixture_validation_and_sorted_upsert()
     satisfies BuildEvaluationHostTestGroupsTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|test_fixtures|::validate_fixture_request(0u64, 0u64, false, 0u64, 12u64) == |test_fixtures|::FIXTURE_STATUS_OK);
     require_true(|test_fixtures|::validate_fixture_request(1u64, 4u64, true, 4u64, 0u64) == |test_fixtures|::FIXTURE_STATUS_STREAM_CANNOT_NAME_FILE);
@@ -74,7 +72,6 @@ public machine test_fixture_validation_and_sorted_upsert()
 public machine test_engine_config_decoding_and_sorted_upsert()
     satisfies BuildEvaluationHostTestGroupsTests::run
     crashes? Trap
-    terminates?
 {
     let decoded_psi: |test_groups|::DecodedEngineConfig = |test_groups|::decode_test_engine_config(2u64, true, 0u64, 1u64);
     require_true(decoded_psi.status == |test_groups|::ENGINE_CONFIG_OK && !decoded_psi.is_native && decoded_psi.policy == |test_groups|::ENGINE_POLICY_REQUIRED);

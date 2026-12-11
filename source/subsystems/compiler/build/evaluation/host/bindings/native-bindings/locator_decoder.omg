@@ -107,15 +107,16 @@ machine span_in_bounds(
 
 machine contains_nul_loop(
     bytes: @[u8],
-    idx: u64
+    byte_index: u64
 ) -> bool
-    terminates?
+    requires byte_index <= bytes.length
+    terminates by bytes.length - byte_index
 {
-    match idx < bytes.length {
+    match byte_index < bytes.length {
         true ->
-            match bytes[idx] == 0u8 {
+            match bytes[byte_index] == 0u8 {
                 true -> true,
-                false -> contains_nul_loop(bytes, idx + 1u64)
+                false -> contains_nul_loop(bytes, byte_index + 1u64)
             },
         false -> false
     }
@@ -124,9 +125,7 @@ machine contains_nul_loop(
 machine span_contains_nul(
     pool: @[u8],
     sp: LocatorSpan
-) -> bool
-    terminates?
-{
+) -> bool {
     let off: u64 = sp.offset;
     let len: u64 = sp.len;
     match off <= pool.length {
@@ -142,9 +141,7 @@ machine span_contains_nul(
 machine span_valid_utf8(
     pool: @[u8],
     sp: LocatorSpan
-) -> bool
-    terminates?
-{
+) -> bool {
     let off: u64 = sp.offset;
     let len: u64 = sp.len;
     match off <= pool.length {
@@ -167,9 +164,7 @@ public machine decode_native_locator(
     part0: LocatorSpan,
     part1: LocatorSpan,
     part2: LocatorSpan
-) -> DecodedImportLocator
-    terminates?
-{
+) -> DecodedImportLocator {
     match binding_kind == BINDING_SYSCALL {
         true ->
             match widths.w0 != 0u64 || widths.w1 != 0u64 || widths.w2 != 0u64 {
@@ -207,9 +202,7 @@ machine decode_dll_import(
     part0: LocatorSpan,
     part1: LocatorSpan,
     part2: LocatorSpan
-) -> DecodedImportLocator
-    terminates?
-{
+) -> DecodedImportLocator {
     match import_kind == IMPORT_PE_BY_NAME {
         true ->
             match widths.w2 != 0u64 {
@@ -346,9 +339,7 @@ machine check_section(
     pool: @[u8],
     section: LocatorSpan,
     expected_width: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match section.len != expected_width {
         true -> LOC_ERR_WIDTH_MISMATCH,
         false ->
@@ -367,9 +358,7 @@ machine check_required_symbol(
     pool: @[u8],
     symbol: LocatorSpan,
     expected_width: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match symbol.len != expected_width {
         true -> LOC_ERR_WIDTH_MISMATCH,
         false ->
@@ -397,9 +386,7 @@ public machine decode_foreign_export_locator(
     symbol: LocatorSpan,
     version: LocatorSpan,
     section: LocatorSpan
-) -> DecodedExportLocator
-    terminates?
-{
+) -> DecodedExportLocator {
     match export_kind == EXPORT_PE_BY_NAME {
         true ->
             match widths.w1 != 0u64 {

@@ -124,26 +124,27 @@ machine attach_context_loop(
     rows: @mutable [DiagnosticRow],
     count: u64,
     context_id: u64,
-    idx: u64
+    row_index: u64
 )
     requires count <= rows.length
-    terminates?
+    requires row_index <= count
+    terminates by count - row_index
 {
-    match idx < count {
+    match row_index < count {
         true -> {
-            let row: DiagnosticRow = rows[idx];
+            let row: DiagnosticRow = rows[row_index];
             match row.has_build_context {
                 true -> {
                 },
                 false -> {
-                    rows[idx] = DiagnosticRow {
+                    rows[row_index] = DiagnosticRow {
                         code: row.code,
                         has_build_context: true,
                         build_context_id: context_id
                     };
                 }
             };
-            attach_context_loop(rows, count, context_id, idx + 1u64)
+            attach_context_loop(rows, count, context_id, row_index + 1u64)
         },
         false -> {
         }
@@ -155,9 +156,7 @@ public machine in_build_context(
     rows: @mutable [DiagnosticRow],
     row_count: u64,
     context_id: u64
-) -> CompileFailureSummary
-    terminates?
-{
+) -> CompileFailureSummary {
     match failure.kind == FAILURE_CONSENT_REQUIRED {
         true -> failure,
         false ->

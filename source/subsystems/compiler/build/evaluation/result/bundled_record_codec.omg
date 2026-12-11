@@ -56,9 +56,7 @@ public machine write_bounded_tag(
     out: @mutable [u8],
     tag: u8,
     max_tag: u8
-) -> |lim|::RecordStatus
-    terminates?
-{
+) -> |lim|::RecordStatus {
     match tag <= max_tag {
         true -> |rw|::rw_write_u8(w, out, tag),
         false -> |lim|::status_err(|lim|::REC_ERR_INVALID_TAG, w.pos)
@@ -88,9 +86,7 @@ public machine write_test_engine_policy(
     w: @mutable |rw|::RecordWriter,
     out: @mutable [u8],
     policy: u8
-) -> |lim|::RecordStatus
-    terminates?
-{
+) -> |lim|::RecordStatus {
     write_bounded_tag(w, out, policy, ENGINE_POLICY_DISABLED)
 }
 
@@ -105,9 +101,7 @@ public machine write_subject_validation(
     w: @mutable |rw|::RecordWriter,
     out: @mutable [u8],
     validation: u8
-) -> |lim|::RecordStatus
-    terminates?
-{
+) -> |lim|::RecordStatus {
     write_bounded_tag(w, out, validation, |cfg|::SUBJECT_CHECKED)
 }
 
@@ -123,9 +117,7 @@ machine write_byte_range(
     out: @mutable [u8],
     pool: @[u8],
     range: ByteRange
-) -> |lim|::RecordStatus
-    terminates?
-{
+) -> |lim|::RecordStatus {
     let off: u64 = range.offset;
     let len: u64 = range.len;
     match off <= pool.length {
@@ -149,9 +141,7 @@ machine write_one_file_expectation(
     out: @mutable [u8],
     pool: @[u8],
     entry: TestFileExpectationEntry
-) -> |lim|::RecordStatus
-    terminates?
-{
+) -> |lim|::RecordStatus {
     let enter: |lim|::RecordStatus = |rw|::rw_enter_record(w);
     match enter.code == |lim|::REC_OK {
         true -> {
@@ -183,16 +173,17 @@ machine write_expectations_loop(
     pool: @[u8],
     entries: @[TestFileExpectationEntry],
     count: u64,
-    idx: u64
+    entry_index: u64
 ) -> |lim|::RecordStatus
     requires count <= entries.length
-    terminates?
+    requires entry_index <= count
+    terminates by count - entry_index
 {
-    match idx < count {
+    match entry_index < count {
         true -> {
-            let st: |lim|::RecordStatus = write_one_file_expectation(w, out, pool, entries[idx]);
+            let st: |lim|::RecordStatus = write_one_file_expectation(w, out, pool, entries[entry_index]);
             match st.code == |lim|::REC_OK {
-                true -> write_expectations_loop(w, out, pool, entries, count, idx + 1u64),
+                true -> write_expectations_loop(w, out, pool, entries, count, entry_index + 1u64),
                 false -> st
             }
         },
@@ -208,9 +199,7 @@ public machine write_test_file_expectations(
     pool: @[u8],
     entries: @[TestFileExpectationEntry],
     count: u64
-) -> |lim|::RecordStatus
-    terminates?
-{
+) -> |lim|::RecordStatus {
     match count <= entries.length {
         true -> {
             let enter: |lim|::RecordStatus = |rw|::rw_enter_record(w);
@@ -312,19 +301,20 @@ machine read_expectations_loop(
     bytes: @[u8],
     out_entries: @mutable [TestFileExpectationEntry],
     count: u64,
-    idx: u64
+    entry_index: u64
 ) -> |lim|::RecordStatus
     requires count <= out_entries.length
-    terminates?
+    requires entry_index <= count
+    terminates by count - entry_index
 {
-    match idx < count {
+    match entry_index < count {
         true -> {
             mutable item: TestFileExpectationEntry;
             let st: |lim|::RecordStatus = read_one_file_expectation(r, bytes, @mutable item);
             match st.code == |lim|::REC_OK {
                 true -> {
-                    out_entries[idx] = item;
-                    read_expectations_loop(r, bytes, out_entries, count, idx + 1u64)
+                    out_entries[entry_index] = item;
+                    read_expectations_loop(r, bytes, out_entries, count, entry_index + 1u64)
                 },
                 false -> st
             }
@@ -337,9 +327,7 @@ public machine read_test_file_expectations(
     r: @mutable |rr|::RecordReader,
     bytes: @[u8],
     out_entries: @mutable [TestFileExpectationEntry]
-) -> ReadExpectationsResult
-    terminates?
-{
+) -> ReadExpectationsResult {
     let enter: |lim|::RecordStatus = |rr|::rr_enter_record(r);
     match enter.code == |lim|::REC_OK {
         true -> {

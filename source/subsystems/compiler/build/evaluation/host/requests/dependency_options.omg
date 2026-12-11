@@ -69,15 +69,16 @@ public data ResolvedOptionsSummary [copy] {
 machine slices_eq_loop(
     a: @[u8],
     b: @[u8],
-    idx: u64
+    byte_index: u64
 ) -> bool
     requires a.length == b.length
-    terminates?
+    requires byte_index <= a.length
+    terminates by a.length - byte_index
 {
-    match idx < a.length {
+    match byte_index < a.length {
         true ->
-            match a[idx] == b[idx] {
-                true -> slices_eq_loop(a, b, idx + 1u64),
+            match a[byte_index] == b[byte_index] {
+                true -> slices_eq_loop(a, b, byte_index + 1u64),
                 false -> false
             },
         false -> true
@@ -88,9 +89,7 @@ machine span_eq(
     pool: @[u8],
     a: |wc|::PathSpan,
     b: |wc|::PathSpan
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.len == b.len {
         true -> {
             let a_off: u64 = a.offset;
@@ -120,23 +119,34 @@ machine span_eq(
 
 machine find_service_slot_bsearch(
     services: @[ServiceNode],
-    lo: u64,
-    hi: u64,
+    low_index: u64,
+    high_index: u64,
     identity_index: u32
 ) -> u64
-    requires hi <= services.length
-    terminates?
+    requires low_index <= high_index
+    requires high_index <= services.length
+    terminates by high_index - low_index
 {
-    match lo < hi {
+    match low_index < high_index {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let row: ServiceNode = services[mid];
+            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+            let row: ServiceNode = services[middle_index];
             match row.identity_index == identity_index {
-                true -> mid,
+                true -> middle_index,
                 false ->
                     match row.identity_index < identity_index {
-                        true -> find_service_slot_bsearch(services, mid + 1u64, hi, identity_index),
-                        false -> find_service_slot_bsearch(services, lo, mid, identity_index)
+                        true -> {
+                            let next_low_index: u64 = middle_index + 1u64;
+                            match high_index - next_low_index < high_index - low_index {
+                                true -> find_service_slot_bsearch(services, next_low_index, high_index, identity_index),
+                                false -> NO_PRIOR_SET
+                            }
+                        },
+                        false ->
+                            match middle_index - low_index < high_index - low_index {
+                                true -> find_service_slot_bsearch(services, low_index, middle_index, identity_index),
+                                false -> NO_PRIOR_SET
+                            }
                     }
             }
         },
@@ -148,9 +158,7 @@ public machine lookup_service_slot(
     services: @[ServiceNode],
     service_count: u64,
     identity_index: u32
-) -> u64
-    terminates?
-{
+) -> u64 {
     match service_count <= services.length {
         true -> find_service_slot_bsearch(services, 0u64, service_count, identity_index),
         false -> NO_PRIOR_SET
@@ -159,42 +167,53 @@ public machine lookup_service_slot(
 
 machine find_issued_service_bsearch(
     issued: @[IssuedServiceRow],
-    lo: u64,
-    hi: u64,
+    low_index: u64,
+    high_index: u64,
     identity_index: u32
 ) -> u64
-    requires hi <= issued.length
-    terminates?
+    requires low_index <= high_index
+    requires high_index <= issued.length
+    terminates by high_index - low_index
 {
-    match lo < hi {
+    match low_index < high_index {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let row: IssuedServiceRow = issued[mid];
+            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+            let row: IssuedServiceRow = issued[middle_index];
             match row.identity_index == identity_index {
-                true -> mid,
+                true -> middle_index,
                 false ->
                     match row.identity_index < identity_index {
-                        true -> find_issued_service_bsearch(issued, mid + 1u64, hi, identity_index),
-                        false -> find_issued_service_bsearch(issued, lo, mid, identity_index)
+                        true -> {
+                            let next_low_index: u64 = middle_index + 1u64;
+                            match high_index - next_low_index < high_index - low_index {
+                                true -> find_issued_service_bsearch(issued, next_low_index, high_index, identity_index),
+                                false -> high_index
+                            }
+                        },
+                        false ->
+                            match middle_index - low_index < high_index - low_index {
+                                true -> find_issued_service_bsearch(issued, low_index, middle_index, identity_index),
+                                false -> low_index
+                            }
                     }
             }
         },
-        false -> lo
+        false -> low_index
     }
 }
 
 machine shift_issued_right(
     issued: @mutable [IssuedServiceRow],
     insert_at: u64,
-    cur: u64
+    current_index: u64
 )
-    requires cur < issued.length
-    terminates?
+    requires current_index < issued.length
+    terminates by current_index
 {
-    match cur > insert_at {
+    match current_index > insert_at {
         true -> {
-            issued[cur] = issued[cur - 1u64];
-            shift_issued_right(issued, insert_at, cur - 1u64)
+            issued[current_index] = issued[current_index - 1u64];
+            shift_issued_right(issued, insert_at, current_index - 1u64)
         },
         false -> {
         }
@@ -206,9 +225,7 @@ public machine issue_reflected_service(
     issued_count: @mutable u64,
     identity_index: u32,
     structural_type: u64
-) -> OptionIssueResult
-    terminates?
-{
+) -> OptionIssueResult {
     let count: u64 = $issued_count;
     let marker_id: u64 = SERVICE_BASE + identity_index as u64;
     match count > issued.length {
@@ -271,16 +288,17 @@ machine find_deferred_by_path_loop(
     deferred: @[DeferredServiceRow],
     count: u64,
     path: |wc|::PathSpan,
-    idx: u64
+    deferred_index: u64
 ) -> u64
     requires count <= deferred.length
-    terminates?
+    requires deferred_index <= count
+    terminates by count - deferred_index
 {
-    match idx < count {
+    match deferred_index < count {
         true ->
-            match span_eq(pool, deferred[idx].path, path) {
-                true -> idx,
-                false -> find_deferred_by_path_loop(pool, deferred, count, path, idx + 1u64)
+            match span_eq(pool, deferred[deferred_index].path, path) {
+                true -> deferred_index,
+                false -> find_deferred_by_path_loop(pool, deferred, count, path, deferred_index + 1u64)
             },
         false -> NO_PRIOR_SET
     }
@@ -292,9 +310,7 @@ public machine issue_deferred_service(
     deferred_count: @mutable u64,
     path: |wc|::PathSpan,
     structural_type: u64
-) -> OptionIssueResult
-    terminates?
-{
+) -> OptionIssueResult {
     let count: u64 = $deferred_count;
     match count > deferred.length {
         true -> OptionIssueResult {
@@ -519,9 +535,7 @@ public machine extend_service_option(
     marker_identity: u64,
     marker_type: u64,
     structural_type: u64
-) -> OptionIssueResult
-    terminates?
-{
+) -> OptionIssueResult {
     let prior: u64 = lookup_set_index(@sets[..], $set_count, prior_identity, prior_type);
     let empty: |wc|::PathSpan = |wc|::PathSpan { offset: 0u64, len: 0u64 };
     let def_idx: u64 = lookup_deferred_index(deferred, deferred_count, marker_identity, marker_type);
@@ -604,16 +618,17 @@ machine program_in_list_loop(
     programs: @[|wc|::PathSpan],
     count: u64,
     needle: |wc|::PathSpan,
-    idx: u64
+    program_index: u64
 ) -> bool
     requires count <= programs.length
-    terminates?
+    requires program_index <= count
+    terminates by count - program_index
 {
-    match idx < count {
+    match program_index < count {
         true ->
-            match span_eq(pool, programs[idx], needle) {
+            match span_eq(pool, programs[program_index], needle) {
                 true -> true,
-                false -> program_in_list_loop(pool, programs, count, needle, idx + 1u64)
+                false -> program_in_list_loop(pool, programs, count, needle, program_index + 1u64)
             },
         false -> false
     }
@@ -624,16 +639,17 @@ machine remap_from_in_list_loop(
     remaps: @[DirectoryRemapSpan],
     count: u64,
     needle: |wc|::PathSpan,
-    idx: u64
+    remap_index: u64
 ) -> bool
     requires count <= remaps.length
-    terminates?
+    requires remap_index <= count
+    terminates by count - remap_index
 {
-    match idx < count {
+    match remap_index < count {
         true ->
-            match span_eq(pool, remaps[idx].from_span, needle) {
+            match span_eq(pool, remaps[remap_index].from_span, needle) {
                 true -> true,
-                false -> remap_from_in_list_loop(pool, remaps, count, needle, idx + 1u64)
+                false -> remap_from_in_list_loop(pool, remaps, count, needle, remap_index + 1u64)
             },
         false -> false
     }
@@ -645,7 +661,7 @@ machine reverse_programs_loop(
     right: u64
 )
     requires right < programs.length
-    terminates?
+    terminates by right
 {
     match left < right {
         true -> {
@@ -665,7 +681,7 @@ machine reverse_remaps_loop(
     right: u64
 )
     requires right < remaps.length
-    terminates?
+    terminates by right
 {
     match left < right {
         true -> {
@@ -682,15 +698,16 @@ machine reverse_remaps_loop(
 machine clear_visited_loop(
     visited: @mutable [u8],
     count: u64,
-    idx: u64
+    slot_index: u64
 )
     requires count <= visited.length
-    terminates?
+    requires slot_index <= count
+    terminates by count - slot_index
 {
-    match idx < count {
+    match slot_index < count {
         true -> {
-            visited[idx] = 0u8;
-            clear_visited_loop(visited, count, idx + 1u64)
+            visited[slot_index] = 0u8;
+            clear_visited_loop(visited, count, slot_index + 1u64)
         },
         false -> {
         }
@@ -706,7 +723,7 @@ machine push_parents_loop(
     start: u64,
     remaining: u64
 )
-    terminates?
+    terminates by remaining
 {
     match remaining > 0u64 {
         true ->
@@ -758,7 +775,7 @@ machine service_closure_dfs_loop(
     out_count: u64,
     fuel: u64
 ) -> u64
-    terminates?
+    terminates by fuel
 {
     let wlen: u64 = $work_len;
     match wlen == 0u64 {
@@ -829,7 +846,7 @@ machine walk_options_chain_loop(
 ) -> ResolvedOptionsSummary
     requires prog_count <= out_programs.length
     requires remap_count <= out_remaps.length
-    terminates?
+    terminates by fuel
 {
     match cur_idx == NO_PRIOR_SET {
         true ->
@@ -1100,9 +1117,7 @@ public machine resolve_registration_options(
     out_deferred: @mutable [|wc|::PathSpan],
     out_programs: @mutable [|wc|::PathSpan],
     out_remaps: @mutable [DirectoryRemapSpan]
-) -> ResolvedOptionsSummary
-    terminates?
-{
+) -> ResolvedOptionsSummary {
     let head: u64 = lookup_set_index(sets, set_count, marker_identity, marker_type);
     match head == NO_PRIOR_SET {
         true ->

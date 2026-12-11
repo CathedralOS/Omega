@@ -57,17 +57,13 @@ public data BindingStorageRequirement [copy] {
 
 public machine is_installed_filesystem_operation(
     action: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     action <= FS_ACTION_CREATE_DIRECTORY
 }
 
 public machine is_memory_or_directory_view_operation(
     action: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     action >= FS_ACTION_MEMORY_CREATE && action <= FS_ACTION_DIRECTORY_VIEW
 }
 
@@ -80,7 +76,7 @@ machine classify_filesystem_calls_loop(
 ) -> FilesystemCallClassification
     requires action_count <= actions.length
     requires action_index <= action_count
-    terminates?
+    terminates by action_count - action_index
 {
     match action_index == action_count || (needs_facets && has_memory_operations) {
         true -> FilesystemCallClassification {
@@ -106,7 +102,6 @@ public machine classify_filesystem_calls(
     action_count: u64
 ) -> FilesystemCallClassification
     requires action_count <= actions.length
-    terminates?
 {
     classify_filesystem_calls_loop(actions, action_count, 0u64, false, false)
 }
@@ -120,7 +115,7 @@ machine lookup_descending_marker_loop(
 ) -> MarkerLookupResult
     requires low_index <= high_index
     requires high_index <= markers.length
-    terminates?
+    terminates by high_index - low_index
 {
     match low_index == high_index {
         true -> MarkerLookupResult { found: false, slot_index: 0u64, marker_kind: 0u8 },
@@ -139,8 +134,18 @@ machine lookup_descending_marker_loop(
                     },
                 false ->
                     match target_identity < entry.opaque_identity {
-                        true -> lookup_descending_marker_loop(markers, middle_index + 1u64, high_index, target_identity, expected_type_id),
-                        false -> lookup_descending_marker_loop(markers, low_index, middle_index, target_identity, expected_type_id)
+                        true -> {
+                            let next_low_index: u64 = middle_index + 1u64;
+                            match high_index - next_low_index < high_index - low_index {
+                                true -> lookup_descending_marker_loop(markers, next_low_index, high_index, target_identity, expected_type_id),
+                                false -> MarkerLookupResult { found: false, slot_index: 0u64, marker_kind: 0u8 }
+                            }
+                        },
+                        false ->
+                            match middle_index - low_index < high_index - low_index {
+                                true -> lookup_descending_marker_loop(markers, low_index, middle_index, target_identity, expected_type_id),
+                                false -> MarkerLookupResult { found: false, slot_index: 0u64, marker_kind: 0u8 }
+                            }
                     }
             }
         }
@@ -154,16 +159,13 @@ public machine lookup_descending_marker(
     expected_type_id: u64
 ) -> MarkerLookupResult
     requires marker_count <= markers.length
-    terminates?
 {
     lookup_descending_marker_loop(markers, 0u64, marker_count, target_identity, expected_type_id)
 }
 
 public machine is_guest_default_filesystem_identity(
     opaque_identity: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     opaque_identity < HOST_MARKER_BAND_START
 }
 
@@ -171,9 +173,7 @@ public machine validate_filesystem_dispatch_operands(
     action: u8,
     has_mutable_byte_buffers: bool,
     has_storage_buffers: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     let byte_buffers_allowed: bool = !has_mutable_byte_buffers || action == FS_ACTION_READ_ALL || action == FS_ACTION_READ_FILE || action == FS_ACTION_MEMORY_READ;
     let storage_buffers_allowed: bool = !has_storage_buffers || action == FS_ACTION_READ_FILE || action == FS_ACTION_CLOSE_FILE;
     byte_buffers_allowed && storage_buffers_allowed
@@ -183,9 +183,7 @@ public machine classify_binding_storage_requirements(
     has_operand: bool,
     is_test_group_operand: bool,
     is_group_request: bool
-) -> BindingStorageRequirement
-    terminates?
-{
+) -> BindingStorageRequirement {
     BindingStorageRequirement {
         needs_original_storage: is_group_request || (has_operand && is_test_group_operand),
         needs_argument_zero_storage: has_operand || is_group_request
@@ -197,9 +195,7 @@ public machine poll_provider_readiness_state(
     has_awaiting_ticket: bool,
     awaiting_ticket: u64,
     current_ticket: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match provider_is_installed {
         true -> READINESS_POLL_READY,
         false ->
@@ -218,9 +214,7 @@ public machine validate_owned_binding_operand(
     buffer_type_id: u64,
     presentation_type_id: u64,
     expected_type_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     structural_argument_count == 1u64 && storage_buffer_count == 1u64 && buffer_argument_index == 0u64 && buffer_is_owned && buffer_type_id == expected_type_id
         && presentation_type_id == expected_type_id
 }
@@ -232,9 +226,7 @@ public machine resolve_targeted_provider_composition_mode(
     has_explicit_mode: bool,
     explicit_mode: u8,
     has_test_group: bool
-) -> u8
-    terminates?
-{
+) -> u8 {
     match tail_length == 0u64 {
         true ->
             match has_explicit_mode && !has_test_group {

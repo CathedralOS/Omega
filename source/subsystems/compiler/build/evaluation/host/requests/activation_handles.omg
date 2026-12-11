@@ -130,17 +130,18 @@ machine find_issued_ordinal_loop(
     issued: @[IssuedInputBinding],
     count: u64,
     ordinal: u64,
-    idx: u64
+    binding_index: u64
 ) -> DecodedSlot
     requires count <= issued.length
-    terminates?
+    requires binding_index <= count
+    terminates by count - binding_index
 {
-    match idx < count {
+    match binding_index < count {
         true -> {
-            let row: IssuedInputBinding = issued[idx];
+            let row: IssuedInputBinding = issued[binding_index];
             match row.ordinal == ordinal {
-                true -> DecodedSlot { found: true, slot: idx },
-                false -> find_issued_ordinal_loop(issued, count, ordinal, idx + 1u64)
+                true -> DecodedSlot { found: true, slot: binding_index },
+                false -> find_issued_ordinal_loop(issued, count, ordinal, binding_index + 1u64)
             }
         },
         false -> DecodedSlot { found: false, slot: 0u64 }
@@ -154,9 +155,7 @@ public machine select_input_binding(
     structural_type: u64,
     issued: @mutable [IssuedInputBinding],
     issued_len: @mutable u64
-) -> MintedMarker
-    terminates?
-{
+) -> MintedMarker {
     let cur_len: u64 = $issued_len;
     match ordinal >= library_count {
         true -> MintedMarker {
@@ -254,15 +253,16 @@ public machine require_input_binding(
 machine copy_chunk_loop(
     dst: @mutable [u8],
     src: @[u8],
-    idx: u64
+    byte_index: u64
 )
     requires dst.length == src.length
-    terminates?
+    requires byte_index <= src.length
+    terminates by src.length - byte_index
 {
-    match idx < src.length {
+    match byte_index < src.length {
         true -> {
-            dst[idx] = src[idx];
-            copy_chunk_loop(dst, src, idx + 1u64)
+            dst[byte_index] = src[byte_index];
+            copy_chunk_loop(dst, src, byte_index + 1u64)
         },
         false -> {
         }
@@ -274,9 +274,7 @@ public machine append_build_log(
     buf: @mutable [u8],
     chunk: @[u8],
     newline: bool
-) -> u8
-    terminates?
-{
+) -> u8 {
     let cur_len: u64 = state.byte_len;
     let c_len: u64 = chunk.length;
     let buf_len: u64 = buf.length;
@@ -325,9 +323,7 @@ public machine write_build_stream(
     buf: @mutable [u8],
     chunk: @[u8],
     limit: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     let c_len: u64 = chunk.length;
     let cur_stream: u64 = state.stream_bytes;
     match c_len > MAX_LOG_CHUNK {

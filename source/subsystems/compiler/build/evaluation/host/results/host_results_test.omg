@@ -5,8 +5,7 @@ use program_result.omg;
 
 public trait BuildEvaluationHostResultsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -27,7 +26,6 @@ machine require_true(
 public machine test_file_result_admission_and_error_dispatch()
     satisfies BuildEvaluationHostResultsTests::run
     crashes? Trap
-    terminates?
 {
     let full_error_cases: [|file_result|::ErrorKindCaseCandidate; 11] = [
         |file_result|::ErrorKindCaseCandidate {
@@ -118,7 +116,6 @@ public machine test_file_result_admission_and_error_dispatch()
 public machine test_program_result_shape_and_byte_views()
     satisfies BuildEvaluationHostResultsTests::run
     crashes? Trap
-    terminates?
 {
     let candidates: [|program_result|::LauncherCaseCandidate; 4] = [
         |program_result|::LauncherCaseCandidate {
@@ -168,7 +165,6 @@ public machine test_program_result_shape_and_byte_views()
 public machine test_host_network_datagrams_and_program_input_budget()
     satisfies BuildEvaluationHostResultsTests::run
     crashes? Trap
-    terminates?
 {
     let valid_cases: [|network_and_files|::DatagramCaseCandidate; 3] = [
         |network_and_files|::DatagramCaseCandidate {
@@ -217,7 +213,6 @@ public machine test_host_network_datagrams_and_program_input_budget()
 public machine test_host_filesystem_and_bindings_dispatch()
     satisfies BuildEvaluationHostResultsTests::run
     crashes? Trap
-    terminates?
 {
     let fs_actions: [u8; 3] = [
         |filesystem_and_bindings_dispatch|::FS_ACTION_READ_FILE,

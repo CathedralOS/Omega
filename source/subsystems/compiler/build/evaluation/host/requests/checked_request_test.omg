@@ -48,9 +48,7 @@ machine test_build_source(
 machine build_source_rows(
     prog: @mutable |pops|::ProgramArena,
     capture: @mutable |source_custody|::SourceFile
-)
-    terminates?
-{
+) {
     let source: @[u8] = test_build_source();
     let text_length: u64 = match source.length >= 15 {
         true -> source.length - 15,
