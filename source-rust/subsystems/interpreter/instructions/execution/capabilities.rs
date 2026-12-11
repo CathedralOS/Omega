@@ -2,12 +2,11 @@ use crate::boundary::effects::{AdmittedBoundarySupply, TerminalRuntimeSupplies};
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::embedding::program::AdmittedTerminalProgram;
 use semantic_vocabulary::{BoundaryMachineId, ExternalCompletionKind, MachineId};
-use std::collections::BTreeSet;
 use terminal_psi::{BoundaryCompletion, OperationKind, Terminator};
 use terminal_semantics::callable_values::{
     BoundCallableValues, CallableValuePreparationError, CallableValueView,
 };
-use terminal_semantics::descriptor_results::terminal_access_origin_graph;
+use terminal_semantics::descriptor_results::{FlatIdMap, terminal_access_origin_graph};
 use terminal_semantics::{AccessRamOriginAnalysis, ModuleAnalyses};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -471,9 +470,9 @@ fn check_reach(
             .structural_types()
             .values()
             .map(|declaration| (declaration.id, declaration))
-            .collect::<std::collections::BTreeMap<_, _>>()
+            .collect::<FlatIdMap<_, _>>()
     };
-    let mut storage_roots = BTreeSet::new();
+    let mut storage_roots: Vec<semantic_vocabulary::StructuralTypeId> = Vec::new();
     // Refuse in the order a fresh projection fails: the module
     // projection, this installation's providers, then their application
     // to the projection.
@@ -491,14 +490,15 @@ fn check_reach(
     // Filled only while collecting witnesses. Each pending callee receives
     // the ordinal of the machine that scheduled it.
     let mut pending_parents = Vec::new();
-    let mut visited = BTreeSet::new();
+    let mut visited: Vec<MachineId> = Vec::new();
     let mut block_positions: Vec<(semantic_vocabulary::BlockId, usize)> = Vec::new();
     let mut blocks: Vec<semantic_vocabulary::BlockId> = Vec::new();
     let mut visited_blocks: Vec<bool> = Vec::new();
     while let Some(machine_id) = pending.pop() {
         let parent = pending_parents.pop();
-        if !visited.insert(machine_id) {
-            continue;
+        match visited.binary_search(&machine_id) {
+            Ok(_) => continue,
+            Err(slot) => visited.insert(slot, machine_id),
         }
         let ordinal = paths.as_deref_mut().map(|paths| {
             let index = paths.machines.len();
@@ -1015,6 +1015,7 @@ fn check_reach(
         ));
     }
     if !storage_roots.is_empty() {
+        sort_and_dedup_unstable(&mut storage_roots);
         let declarations = declarations.get_or_insert_with(build_declarations);
         scalar_applications.extend(
             terminal_semantics::inline_storage_extent_dependencies(storage_roots, declarations)
@@ -1033,7 +1034,7 @@ fn check_reach(
             let terminal_psi::TargetMachineCallable::Machine(machine) = entry else {
                 continue;
             };
-            if !visited.contains(machine) {
+            if visited.binary_search(machine).is_err() {
                 continue;
             }
             let application = u64::try_from(position)
