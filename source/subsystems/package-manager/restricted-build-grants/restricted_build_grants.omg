@@ -146,126 +146,115 @@ machine merge_sorted_requests_loop(
     incoming_count: u64,
     incoming_index: u64,
     merged: @mutable [RequestRow; 16],
-    merged_count: u64,
-    remaining_steps: u64
+    merged_count: u64
 ) -> UpsertResult
-    requires existing_count <= existing.length
-    requires incoming_count <= incoming.length
+    requires existing_count <= existing.length, existing_count <= MAX_REQUEST_ROWS
+    requires incoming_count <= incoming.length, incoming_count <= MAX_REQUEST_ROWS
     requires existing_index <= existing_count
     requires incoming_index <= incoming_count
     requires merged_count <= MAX_REQUEST_ROWS
-    terminates by remaining_steps
+    terminates by existing_count - existing_index + (incoming_count - incoming_index)
 {
-    transition remaining_steps == 0u64 {
-        true -> UpsertResult { err: GRANT_OK, new_len: merged_count },
-        false -> {
-            transition existing_index < existing_count && incoming_index < incoming_count {
+    transition existing_index < existing_count && incoming_index < incoming_count {
+        true -> {
+            transition merged_count < MAX_REQUEST_ROWS {
+                false -> UpsertResult { err: ERR_CAPACITY, new_len: merged_count },
                 true -> {
-                    transition merged_count < MAX_REQUEST_ROWS {
-                        false -> UpsertResult { err: ERR_CAPACITY, new_len: merged_count },
+                    let left_row: RequestRow = existing[existing_index];
+                    let right_row: RequestRow = incoming[incoming_index];
+                    let left_key: [u8; 32] = left_row.key;
+                    let right_key: [u8; 32] = right_row.key;
+                    let order: i8 = cmp_key32(@left_key, @right_key);
+                    transition order < 0i8 {
                         true -> {
-                            let left_row: RequestRow = existing[existing_index];
-                            let right_row: RequestRow = incoming[incoming_index];
-                            let left_key: [u8; 32] = left_row.key;
-                            let right_key: [u8; 32] = right_row.key;
-                            let order: i8 = cmp_key32(@left_key, @right_key);
-                            transition order < 0i8 {
+                            merged[merged_count] = left_row;
+                            merge_sorted_requests_loop(
+                                existing,
+                                existing_count,
+                                existing_index + 1u64,
+                                incoming,
+                                incoming_count,
+                                incoming_index,
+                                merged,
+                                merged_count + 1u64
+                            )
+                        },
+                        false -> {
+                            transition order > 0i8 {
                                 true -> {
-                                    merged[merged_count] = left_row;
+                                    merged[merged_count] = right_row;
+                                    merge_sorted_requests_loop(
+                                        existing,
+                                        existing_count,
+                                        existing_index,
+                                        incoming,
+                                        incoming_count,
+                                        incoming_index + 1u64,
+                                        merged,
+                                        merged_count + 1u64
+                                    )
+                                },
+                                false -> {
+                                    // Equal key: incoming entry overwrites existing entry.
+                                    merged[merged_count] = right_row;
                                     merge_sorted_requests_loop(
                                         existing,
                                         existing_count,
                                         existing_index + 1u64,
                                         incoming,
                                         incoming_count,
-                                        incoming_index,
+                                        incoming_index + 1u64,
                                         merged,
-                                        merged_count + 1u64,
-                                        remaining_steps - 1u64
+                                        merged_count + 1u64
                                     )
-                                },
-                                false -> {
-                                    transition order > 0i8 {
-                                        true -> {
-                                            merged[merged_count] = right_row;
-                                            merge_sorted_requests_loop(
-                                                existing,
-                                                existing_count,
-                                                existing_index,
-                                                incoming,
-                                                incoming_count,
-                                                incoming_index + 1u64,
-                                                merged,
-                                                merged_count + 1u64,
-                                                remaining_steps - 1u64
-                                            )
-                                        },
-                                        false -> {
-                                            // Equal key: incoming entry overwrites existing entry.
-                                            merged[merged_count] = right_row;
-                                            merge_sorted_requests_loop(
-                                                existing,
-                                                existing_count,
-                                                existing_index + 1u64,
-                                                incoming,
-                                                incoming_count,
-                                                incoming_index + 1u64,
-                                                merged,
-                                                merged_count + 1u64,
-                                                remaining_steps - 1u64
-                                            )
-                                        }
-                                    }
                                 }
                             }
                         }
                     }
+                }
+            }
+        },
+        false -> {
+            transition existing_index < existing_count {
+                true -> {
+                    transition merged_count < MAX_REQUEST_ROWS {
+                        false -> UpsertResult { err: ERR_CAPACITY, new_len: merged_count },
+                        true -> {
+                            merged[merged_count] = existing[existing_index];
+                            merge_sorted_requests_loop(
+                                existing,
+                                existing_count,
+                                existing_index + 1u64,
+                                incoming,
+                                incoming_count,
+                                incoming_index,
+                                merged,
+                                merged_count + 1u64
+                            )
+                        }
+                    }
                 },
                 false -> {
-                    transition existing_index < existing_count {
+                    transition incoming_index < incoming_count {
                         true -> {
                             transition merged_count < MAX_REQUEST_ROWS {
                                 false -> UpsertResult { err: ERR_CAPACITY, new_len: merged_count },
                                 true -> {
-                                    merged[merged_count] = existing[existing_index];
+                                    merged[merged_count] = incoming[incoming_index];
                                     merge_sorted_requests_loop(
                                         existing,
                                         existing_count,
-                                        existing_index + 1u64,
+                                        existing_index,
                                         incoming,
                                         incoming_count,
-                                        incoming_index,
+                                        incoming_index + 1u64,
                                         merged,
-                                        merged_count + 1u64,
-                                        remaining_steps - 1u64
+                                        merged_count + 1u64
                                     )
                                 }
                             }
                         },
-                        false -> {
-                            transition incoming_index < incoming_count {
-                                true -> {
-                                    transition merged_count < MAX_REQUEST_ROWS {
-                                        false -> UpsertResult { err: ERR_CAPACITY, new_len: merged_count },
-                                        true -> {
-                                            merged[merged_count] = incoming[incoming_index];
-                                            merge_sorted_requests_loop(
-                                                existing,
-                                                existing_count,
-                                                existing_index,
-                                                incoming,
-                                                incoming_count,
-                                                incoming_index + 1u64,
-                                                merged,
-                                                merged_count + 1u64,
-                                                remaining_steps - 1u64
-                                            )
-                                        }
-                                    }
-                                },
-                                false -> UpsertResult { err: GRANT_OK, new_len: merged_count }
-                            }
-                        }
+                        false -> UpsertResult { err: GRANT_OK, new_len: merged_count }
                     }
                 }
             }
@@ -287,7 +276,7 @@ public machine merge_sorted_requests(
     requires existing_count <= MAX_REQUEST_ROWS
     requires incoming_count <= MAX_REQUEST_ROWS
 {
-    merge_sorted_requests_loop(existing, existing_count, 0u64, incoming, incoming_count, 0u64, merged, 0u64, existing_count + incoming_count)
+    merge_sorted_requests_loop(existing, existing_count, 0u64, incoming, incoming_count, 0u64, merged, 0u64)
 }
 
 machine upsert_general(
