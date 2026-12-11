@@ -35,9 +35,7 @@ public machine representation_type(
 public machine checked_parameter_abi(
     checked_program: @|program|::ProgramArena,
     type_id: u16
-) -> NativeValueAbi
-    terminates?
-{
+) -> NativeValueAbi {
     let base: u16 = representation_type(checked_program, type_id);
     let index: u64 = base as u64;
     transition index > 0 && index < |arena|::MAX_TYPES && checked_program.types[index].kind == |tables|::TYK_BORROW {
@@ -63,9 +61,7 @@ public machine checked_parameter_abi(
 public machine checked_native_value_abi(
     checked_program: @|program|::ProgramArena,
     type_id: u16
-) -> NativeValueAbi
-    terminates?
-{
+) -> NativeValueAbi {
     let shape: NativeValueAbi = value_geometry(checked_program, type_id);
     transition shape.kind == ABI_INTEGER_RECORD {
         true -> {
@@ -88,9 +84,7 @@ machine unsupported_value(
 machine value_geometry(
     checked_program: @|program|::ProgramArena,
     type_id: u16
-) -> NativeValueAbi
-    terminates?
-{
+) -> NativeValueAbi {
     let type_index: u64 = type_id as u64;
     transition {
         type_id == |psi|::TY_UNIT -> NativeValueAbi { kind: ABI_UNIT, byte_count: 0, alignment: 1 },
@@ -112,9 +106,7 @@ machine value_geometry(
 
 machine integer_scalar(
     type_id: u16
-) -> NativeValueAbi
-    terminates?
-{
+) -> NativeValueAbi {
     let bits: u64 = |psi|::int_bit_width(type_id);
     let byte_count: u64 = |psi|::scalar_byte_size(type_id);
     let kind: u8 = match {
@@ -150,7 +142,7 @@ machine validate_types(
     remaining_steps: u64
 ) -> bool
     requires pending_count <= 128
-    terminates?
+    terminates by remaining_steps
 {
     transition {
         pending_count == 0 -> true,
@@ -184,13 +176,7 @@ machine validate_types(
                                     0,
                                     1
                                 ) {
-                                true -> {
-                                    let next_count: u64 = slot + member_count;
-                                    transition next_count <= 128 {
-                                        true -> validate_types(checked_program, pending_types, next_count, remaining_steps - 1),
-                                        _ -> false
-                                    }
-                                },
+                                true -> validate_types(checked_program, pending_types, slot + member_count, remaining_steps - 1),
                                 _ -> false
                             }
                         },
@@ -207,9 +193,7 @@ machine validate_types(
 machine valid_array(
     checked_program: @|program|::ProgramArena,
     entry: |tables|::TypeEntry
-) -> bool
-    terminates?
-{
+) -> bool {
     let element: NativeValueAbi = value_geometry(checked_program, entry.elem_ty);
     element.byte_count > 0 && element.byte_count <= MAX_TRANSPORT_BYTES && entry.array_len > 0 && entry.array_len <= MAX_TRANSPORT_BYTES && entry.array_len <= MAX_TRANSPORT_BYTES / element.byte_count
         && entry.align == element.alignment && entry.byte_size == entry.array_len * element.byte_count
@@ -225,7 +209,7 @@ machine validate_record_fields(
     alignment: u64
 ) -> bool
     requires pending_start <= 128, declaration.member_count <= 128 - pending_start, field_index <= declaration.member_count
-    terminates?
+    terminates by declaration.member_count - field_index
 {
     transition {
         field_index == declaration.member_count && alignment > 0 && alignment <= 8 && field_end <= MAX_TRANSPORT_BYTES -> {

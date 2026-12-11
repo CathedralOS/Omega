@@ -255,9 +255,7 @@ public data NativeProviderSignature [copy] {
 public machine checked_native_provider_signature(
     program: @|pops|::ProgramArena,
     requirement: u64
-) -> NativeProviderSignature
-    terminates?
-{
+) -> NativeProviderSignature {
     mutable signature: NativeProviderSignature;
     transition requirement > 0 && requirement < |arena|::MAX_DECLS {
         true -> {
@@ -289,7 +287,7 @@ public machine checked_native_provider_signature(
         parameter_index: u64
     )
         requires parameter_index <= 16
-        terminates?
+        terminates by 16 - parameter_index
     {
         transition parameter_index < signature.parameter_count && parameter_index < 16 {
             true -> {
@@ -989,17 +987,13 @@ public machine r_u64(
 
 public machine is_agg_ir_type_id(
     ty: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     ty == |psi|::TY_ARRAY || |psi|::is_data_type(ty) || |psi|::is_layout_storage_type(ty) || |psi|::is_witness_type(ty)
 }
 
 public machine is_ext_wire_type(
     ty: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     is_agg_ir_type_id(ty) || ty == |psi|::TY_SLICE || |psi|::is_borrow_type(ty) || |psi|::is_callable_type(ty) || |psi|::is_ptr_type(ty) || (ty >= |psi|::TY_FIELD_INFO
         && ty <= |psi|::TY_CODE_LAYOUT) || |psi|::is_opaque_type(ty) || ty == |psi|::TY_NEVER
 }
@@ -1007,9 +1001,7 @@ public machine is_ext_wire_type(
 public machine w_scalar_type(
     buf: @mutable PsiBuffer,
     ty: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     transition {
         ty == |psi|::TY_BOOL -> w_u8(buf, 1),
         ty == |psi|::TY_F32 -> (w_u8(buf, 3) && w_u8(buf, 1)),
@@ -1023,9 +1015,7 @@ public machine w_scalar_type(
     machine w_int_type(
         buf: @mutable PsiBuffer,
         ty: u16
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let kind: u8 = match |psi|::is_signed_type(ty) {
             true -> 1,
             _ -> 2
@@ -1179,9 +1169,7 @@ public machine is_erased_fir_op(
 public machine strip_ir_domains(
     prog: @|pops|::ProgramArena,
     ty: u16
-) -> u16
-    terminates?
-{
+) -> u16 {
     let s: u16 = |psi|::strip_domains(prog, ty);
     transition s > 0 {
         true -> s,
@@ -1194,9 +1182,7 @@ public machine ir_val_is_f64(
     ir: @|psi|::TerminalMachine,
     vid: u64,
     depth: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition depth <= 8 {
         true -> walk_f(prog, ir, vid, depth),
         _ -> false
@@ -1208,7 +1194,7 @@ public machine ir_val_is_f64(
         depth: u64
     ) -> bool
         requires depth <= 8
-        terminates?
+        terminates by 2 * (8 - depth) + 1
     {
         transition depth < 8 && vid > 0 && vid < 1024 {
             true -> step_f(prog, ir, vid, depth),
@@ -1222,7 +1208,7 @@ public machine ir_val_is_f64(
         depth: u64
     ) -> bool
         requires vid < 1024, depth < 8
-        terminates?
+        terminates by 2 * (8 - depth)
     {
         let ty: u16 = strip_ir_domains(prog, ir.vals[vid].type_id);
         let di: u64 = ir.vals[vid].def_inst;
@@ -1251,9 +1237,7 @@ public machine ir_unqual_scalar_ty(
     vid: u64,
     fallback_ty: u16,
     depth: u64
-) -> u16
-    terminates?
-{
+) -> u16 {
     let fb: u16 = strip_ir_domains(prog, fallback_ty);
     transition depth <= 8 {
         true -> walk_u(prog, ir, vid, fb, depth),
@@ -1267,7 +1251,7 @@ public machine ir_unqual_scalar_ty(
         depth: u64
     ) -> u16
         requires depth <= 8
-        terminates?
+        terminates by 2 * (8 - depth) + 1
     {
         transition fb >= |psi|::TY_QUAL_BASE && fb < |psi|::TY_LAYOUT_BASE && vid > 0 && vid < 1024 && depth < 8 {
             true -> step_u(prog, ir, vid, fb, depth),
@@ -1282,7 +1266,7 @@ public machine ir_unqual_scalar_ty(
         depth: u64
     ) -> u16
         requires vid < 1024, depth < 8
-        terminates?
+        terminates by 2 * (8 - depth)
     {
         let ty: u16 = strip_ir_domains(prog, ir.vals[vid].type_id);
         let di: u64 = ir.vals[vid].def_inst;
@@ -1363,9 +1347,7 @@ public machine store_operand(
     prog: @|pops|::ProgramArena,
     ty: u16,
     field: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let did: u64 = |psi|::data_decl_id(|psi|::strip_domains(prog, ty));
     transition did > 0 && did < |arena|::MAX_DECLS {
         true -> {
@@ -1410,9 +1392,7 @@ public machine resolve_field_size_at(
     prog: @|pops|::ProgramArena,
     owner_did: u64,
     target_off: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     mutable stk: FieldSearchStack;
     transition owner_did > 0 && owner_did < |arena|::MAX_DECLS {
         true -> {
@@ -1433,7 +1413,7 @@ public machine resolve_field_size_at(
         fuel: u64
     ) -> u64
         requires fuel <= 1048576
-        terminates?
+        terminates by 3 * fuel + 2
     {
         transition depth > 0 && depth <= 8 && fuel > 0 {
             true -> step_fs(prog, stk, depth - 1, fuel),
@@ -1447,7 +1427,7 @@ public machine resolve_field_size_at(
         fuel: u64
     ) -> u64
         requires top < 8, fuel > 0, fuel <= 1048576
-        terminates?
+        terminates by 3 * fuel + 1
     {
         let fm: u64 = stk.fm[top];
         let mc: u64 = stk.mc[top];
@@ -1473,7 +1453,7 @@ public machine resolve_field_size_at(
         fuel: u64
     ) -> u64
         requires top < 8, fr_fm < |arena|::MAX_MEMBERS, fr_k < |arena|::MAX_MEMBERS, fr_fm + fr_k < |arena|::MAX_MEMBERS, fuel > 0, fuel <= 1048576
-        terminates?
+        terminates by 3 * fuel
     {
         let slot_m: u64 = fr_fm + fr_k;
         let mem: |ptab|::Member = prog.members[slot_m];
@@ -1619,9 +1599,7 @@ public machine find_block_slot(
 public machine mask_carrier(
     ty: u16,
     v: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let w: u64 = |psi|::int_bit_width(ty);
     match w {
         1 -> v & 1,
@@ -1735,9 +1713,7 @@ public machine measure_frame(
 public machine is_boundary_stub_m(
     m: @PsiModule,
     ty: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     let did: u64 = |psi|::data_decl_id(ty);
     did > 0 && did < |arena|::MAX_DECLS && m.decl_is_boundary_stub[did]
 }
@@ -1745,9 +1721,7 @@ public machine is_boundary_stub_m(
 public machine type_byte_size_m(
     m: @PsiModule,
     rty: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition {
         |psi|::is_data_type(rty) -> {
             let did: u64 = |psi|::data_decl_id(rty);
@@ -1922,9 +1896,7 @@ public machine value_width(
 }
 public machine atomic_width(
     ty: u16
-) -> u8
-    terminates?
-{
+) -> u8 {
     let size: u64 = |psi|::scalar_byte_size(ty);
     match (ty == |psi|::TY_BOOL || |psi|::int_bit_width(ty) > 0) && size <= 8 {
         true -> size as u8,
@@ -2584,9 +2556,7 @@ public machine ieee_f64_to_int(
     a: u64,
     dst_ty: u16,
     pol: u64
-) -> F2IRes
-    terminates?
-{
+) -> F2IRes {
     let is_sig: bool = |psi|::is_signed_type(dst_ty);
     let w: u64 = |psi|::int_bit_width(dst_ty);
     let sign: u64 = (a >> 63) & 1;
@@ -3095,9 +3065,7 @@ public machine link_psi_packages_into_output(
     fixup_count: u64,
     out_view: @mutable |slab|::OutputView,
     out_bytes: @mutable [u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     let base_b: u64 = pkg_a_code.length;
     transition copy_blob(pkg_a_code, 0, out_view, out_bytes) && copy_blob(pkg_b_code, 0, out_view, out_bytes) {
         true -> patch_loop(base_b, export_hashes, export_offsets, export_count, fixup_local_pos, fixup_target_hashes, fixup_count, 0, out_view, out_bytes),
@@ -3110,7 +3078,7 @@ public machine link_psi_packages_into_output(
         out_bytes: @mutable [u8]
     ) -> bool
         requires i <= src.length
-        terminates?
+        terminates by src.length - i
     {
         transition i < src.length {
             true ->
