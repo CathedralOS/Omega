@@ -1,0 +1,207 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/instructions/activation/driver.rs
+//   - source-rust/subsystems/interpreter/instructions/activation/results.rs
+//
+// Activation driver step/lease-get/resume admission, single-pass reference
+// carrier lookup for lease parking, retained backing capture validation,
+// activation token access checks, and completion output contract checks.
+
+public const DRIVER_ACCESS_OWNED: u8 = 0u8;
+public const DRIVER_ACCESS_SHARED_BORROW: u8 = 1u8;
+public const DRIVER_ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public const DRIVER_LEASE_SHARED: u8 = 1u8;
+public const DRIVER_LEASE_MUTABLE: u8 = 2u8;
+
+public const DRIVER_STEP_RUNNING: u8 = 0u8;
+public const DRIVER_STEP_WAITING: u8 = 1u8;
+public const DRIVER_STEP_LEASED: u8 = 2u8;
+public const DRIVER_STEP_ANSWERED: u8 = 3u8;
+
+public const STEP_ROUTE_ENTER_WORKER: u8 = 0u8;
+public const STEP_ROUTE_REJECT_EXECUTION_FUNDING: u8 = 1u8;
+public const STEP_ROUTE_MALFORMED: u8 = 2u8;
+
+public const COMPLETED_VALUE_UNIT: u8 = 0u8;
+public const COMPLETED_VALUE_SCALAR: u8 = 1u8;
+public const COMPLETED_VALUE_SCALAR_ARRAY: u8 = 2u8;
+public const COMPLETED_VALUE_SCALAR_CASE: u8 = 3u8;
+public const COMPLETED_VALUE_STRUCTURAL: u8 = 4u8;
+
+public data ReferenceTypeEntry [copy] {
+    type_identity: u64;
+    is_reference: bool;
+    referent_type: u64;
+    access: u8;
+}
+
+public data ReferenceTypeLookup [copy] {
+    found: bool;
+    type_identity: u64;
+}
+
+public data StepActivationInput [copy] {
+    argument_count: u64;
+    parked_control_state: u8;
+    shape_has_rejected_case: bool;
+    shape_has_execution_carrier: bool;
+    execution_backing_supported: bool;
+    resumed_operation_position: u64;
+    answered_operation_matches: bool;
+}
+
+public data LeaseGetInput [copy] {
+    argument_access: u8;
+    parked_control_state: u8;
+    parked_lease_mode: u8;
+    shape_lease_mode: u8;
+    shape_requires_mutable: bool;
+    dest_type_matches: bool;
+    dest_place_in_use: bool;
+    has_referent: bool;
+}
+
+public data CompletionOutputPreflight [copy] {
+    has_destination: bool;
+    has_rebound_claims: bool;
+    completed_value_kind: u8;
+    returned_claims_empty: bool;
+    has_byte_sequence: bool;
+    has_element_view: bool;
+}
+
+public machine owned_activation_token_access_admitted(
+    argument_access: u8,
+    has_activation_atom: bool
+) -> bool {
+    argument_access == DRIVER_ACCESS_OWNED && has_activation_atom
+}
+
+public machine borrowed_activation_token_access_admitted(
+    argument_access: u8,
+    has_activation_atom: bool
+) -> bool {
+    (argument_access == DRIVER_ACCESS_SHARED_BORROW || argument_access == DRIVER_ACCESS_MUTABLE_BORROW) && has_activation_atom
+}
+
+// Single-pass reference carrier lookup matching `park_activation_lease`:
+// prefers exact `expected_access`, falling back to `SharedBorrow` when
+// `expected_access == MutableBorrow`.
+machine find_lease_reference_type_loop(
+    entries: @[ReferenceTypeEntry],
+    payload_type: u64,
+    expected_access: u8,
+    entry_index: u64,
+    has_fallback: bool,
+    fallback_type_identity: u64
+) -> ReferenceTypeLookup
+    requires entry_index <= entries.length
+    terminates by entries.length - entry_index
+{
+    match entry_index < entries.length {
+        false -> ReferenceTypeLookup { found: has_fallback, type_identity: fallback_type_identity },
+        true -> {
+            let entry: ReferenceTypeEntry = entries[entry_index];
+            match entry.is_reference && entry.referent_type == payload_type {
+                false -> find_lease_reference_type_loop(entries, payload_type, expected_access, entry_index + 1u64, has_fallback, fallback_type_identity),
+                true ->
+                    match entry.access == expected_access {
+                        true -> ReferenceTypeLookup { found: true, type_identity: entry.type_identity },
+                        false -> {
+                            let take_fallback: bool = expected_access == DRIVER_ACCESS_MUTABLE_BORROW && entry.access == DRIVER_ACCESS_SHARED_BORROW
+                                && !has_fallback;
+                            match take_fallback {
+                                true -> find_lease_reference_type_loop(entries, payload_type, expected_access, entry_index + 1u64, true, entry.type_identity),
+                                false ->
+                                    find_lease_reference_type_loop(
+                                        entries,
+                                        payload_type,
+                                        expected_access,
+                                        entry_index + 1u64,
+                                        has_fallback,
+                                        fallback_type_identity
+                                    )
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine find_lease_reference_type(
+    entries: @[ReferenceTypeEntry],
+    payload_type: u64,
+    expected_access: u8
+) -> ReferenceTypeLookup {
+    find_lease_reference_type_loop(entries, payload_type, expected_access, 0u64, false, 0u64)
+}
+
+public machine classify_step_activation(
+    step_input: StepActivationInput
+) -> u8 {
+    let valid_arity: bool = step_input.argument_count == 1u64 || step_input.argument_count == 2u64;
+    let control_can_step: bool = step_input.parked_control_state == DRIVER_STEP_RUNNING || step_input.parked_control_state == DRIVER_STEP_ANSWERED;
+    match valid_arity && control_can_step {
+        false -> STEP_ROUTE_MALFORMED,
+        true ->
+            match step_input.argument_count == 2u64 {
+                true ->
+                    match step_input.shape_has_rejected_case && step_input.shape_has_execution_carrier {
+                        false -> STEP_ROUTE_MALFORMED,
+                        true ->
+                            match step_input.execution_backing_supported {
+                                false -> STEP_ROUTE_REJECT_EXECUTION_FUNDING,
+                                true ->
+                                    match step_input.parked_control_state == DRIVER_STEP_RUNNING {
+                                        true ->
+                                            match step_input.resumed_operation_position == 0u64 {
+                                                true -> STEP_ROUTE_ENTER_WORKER,
+                                                false -> STEP_ROUTE_MALFORMED
+                                            },
+                                        false ->
+                                            match step_input.answered_operation_matches {
+                                                true -> STEP_ROUTE_ENTER_WORKER,
+                                                false -> STEP_ROUTE_MALFORMED
+                                            }
+                                    }
+                            }
+                    },
+                false ->
+                    match step_input.shape_has_rejected_case {
+                        true -> STEP_ROUTE_MALFORMED,
+                        false ->
+                            match step_input.parked_control_state == DRIVER_STEP_RUNNING {
+                                true ->
+                                    match step_input.resumed_operation_position == 0u64 {
+                                        true -> STEP_ROUTE_ENTER_WORKER,
+                                        false -> STEP_ROUTE_MALFORMED
+                                    },
+                                false ->
+                                    match step_input.answered_operation_matches {
+                                        true -> STEP_ROUTE_ENTER_WORKER,
+                                        false -> STEP_ROUTE_MALFORMED
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine admit_lease_get_activation(
+    lease_input: LeaseGetInput
+) -> bool {
+    let mode_ok: bool = lease_input.parked_lease_mode == lease_input.shape_lease_mode && (!lease_input.shape_requires_mutable || lease_input.parked_lease_mode == DRIVER_LEASE_MUTABLE);
+    borrowed_activation_token_access_admitted(lease_input.argument_access, true) && lease_input.parked_control_state == DRIVER_STEP_LEASED && mode_ok
+        && lease_input.dest_type_matches && !lease_input.dest_place_in_use && lease_input.has_referent
+}
+
+public machine preflight_complete_activation_output(
+    preflight_input: CompletionOutputPreflight
+) -> bool {
+    let non_structural_metadata_clean: bool = preflight_input.completed_value_kind == COMPLETED_VALUE_STRUCTURAL || (preflight_input.returned_claims_empty
+        && !preflight_input.has_byte_sequence && !preflight_input.has_element_view);
+    let structural_companion_exclusive: bool = preflight_input.completed_value_kind != COMPLETED_VALUE_STRUCTURAL || !(preflight_input.has_byte_sequence
+        && preflight_input.has_element_view);
+    !preflight_input.has_destination && !preflight_input.has_rebound_claims && non_structural_metadata_clean && structural_companion_exclusive
+}
