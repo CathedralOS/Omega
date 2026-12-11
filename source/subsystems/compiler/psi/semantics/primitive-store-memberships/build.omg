@@ -1,0 +1,8 @@
+use primitive_store_memberships_test.omg as psmtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "primitive_store_memberships" };
+    _ = builder.tests.group::<|psmtest|::PrimitiveStoreMembershipsTests::run>();
+}

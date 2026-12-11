@@ -47,28 +47,38 @@ impl IntrinsicMemberships {
         types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
         domains: impl Iterator<Item = &'domain StructuralDomainDeclaration>,
     ) -> Self {
-        let mut restrictions = Vec::new();
+        let mut restrictions: Vec<(semantic_vocabulary::ScalarType, &StructuralFieldType)> =
+            Vec::new();
         for declaration in types.clone() {
-            restrictions.extend(declaration.scalar_restriction.as_ref());
+            if let Some(field) = declaration.scalar_restriction.as_ref()
+                && crate::scalar_field_requires_evidence(field)
+                && let Some(carrier) = field.scalar_type()
+            {
+                restrictions.push((carrier, field));
+            }
             let fields: &[terminal_psi::StructuralFieldDeclaration] = match &declaration.shape {
                 StructuralTypeShape::Record { fields, .. }
                 | StructuralTypeShape::Mixed { fields, .. } => fields,
                 _ => &[],
             };
-            restrictions.extend(
-                fields
-                    .iter()
-                    .chain(
-                        declaration
-                            .shape
-                            .cases()
-                            .iter()
-                            .flat_map(|case| case.fields.iter()),
-                    )
-                    .map(|field| &field.field_type),
-            );
+            for field in fields
+                .iter()
+                .chain(
+                    declaration
+                        .shape
+                        .cases()
+                        .iter()
+                        .flat_map(|case| case.fields.iter()),
+                )
+                .map(|field| &field.field_type)
+            {
+                if crate::scalar_field_requires_evidence(field)
+                    && let Some(carrier) = field.scalar_type()
+                {
+                    restrictions.push((carrier, field));
+                }
+            }
         }
-        restrictions.retain(|field| crate::scalar_field_requires_evidence(field));
         restrictions.sort();
         restrictions.dedup();
         let mut identities = Vec::new();
@@ -88,11 +98,12 @@ impl IntrinsicMemberships {
             };
             let carrier = required.carrier();
             let required = StructuralFieldType::RefinedScalar(required);
-            let entailed_by = restrictions
+            let start = restrictions.partition_point(|&(c, _)| c < carrier);
+            let entailed_by = restrictions[start..]
                 .iter()
-                .filter(|restriction| restriction.scalar_type() == Some(carrier))
-                .filter(|restriction| crate::scalar_field_entails(restriction, &required))
-                .map(|restriction| (*restriction).clone())
+                .take_while(|&&(c, _)| c == carrier)
+                .filter(|&&(_, restriction)| crate::scalar_field_entails(restriction, &required))
+                .map(|&(_, restriction)| restriction.clone())
                 .collect();
             prepared.push(IntrinsicDomain {
                 id: domain.id,
@@ -101,14 +112,16 @@ impl IntrinsicMemberships {
             });
         }
         // The judgment accepts only an identity declared exactly once.
-        identities.sort();
-        let duplicated = identities
-            .windows(2)
-            .filter(|pair| pair[0] == pair[1])
-            .map(|pair| pair[0])
-            .collect::<Vec<_>>();
-        prepared.retain(|domain| duplicated.binary_search(&domain.id).is_err());
-        prepared.sort_by_key(|domain| domain.id);
+        identities.sort_unstable();
+        if identities.windows(2).any(|pair| pair[0] == pair[1]) {
+            let duplicated = identities
+                .windows(2)
+                .filter(|pair| pair[0] == pair[1])
+                .map(|pair| pair[0])
+                .collect::<Vec<_>>();
+            prepared.retain(|domain| duplicated.binary_search(&domain.id).is_err());
+        }
+        prepared.sort_unstable_by_key(|domain| domain.id);
         Self { domains: prepared }
     }
 
@@ -151,6 +164,9 @@ pub fn primitive_store_restriction<'types, 'domain>(
     written: &[StructuralPathSegment],
 ) -> Option<Option<StructuralFieldType>> {
     let mut scalar = crate::primitive_projection_restriction(types.clone(), root, written).cloned();
+    if whole.is_empty() && projected.is_empty() {
+        return Some(scalar);
+    }
     for domain in whole_scalar_domains(
         types.clone(),
         domains.clone(),
@@ -204,6 +220,9 @@ fn enclosing_byte_predicates<'types, 'domain>(
     additional_input: &[StructuralPathQualification],
     written: &[StructuralPathSegment],
 ) -> Option<ByteSequencePredicateSet> {
+    if whole.is_empty() && projected.is_empty() {
+        return Some(ByteSequencePredicateSet::EMPTY);
+    }
     let mut predicates = ByteSequencePredicateSet::EMPTY;
     let memberships = whole.iter().map(|domain| (&[][..], *domain)).chain(
         projected
@@ -211,6 +230,9 @@ fn enclosing_byte_predicates<'types, 'domain>(
             .map(|row| (row.path.as_slice(), row.domain)),
     );
     for (path, domain) in memberships {
+        if !crate::structural_paths_may_overlap(path, written) {
+            continue;
+        }
         if expiring_input_predicate(
             types.clone(),
             domains.clone(),
@@ -221,16 +243,13 @@ fn enclosing_byte_predicates<'types, 'domain>(
         ) {
             continue;
         }
-        if !crate::structural_paths_may_overlap(path, written) {
-            continue;
-        }
         let prefix = written.get(..path.len())?;
         StructuralPathQualification::selected_suffix(path, prefix)?;
         let suffix = &written[path.len()..];
         let carrier_id = crate::qualification_path_carrier(types.clone(), root, path)?;
+        let declared = exact_domain(domains.clone(), carrier_id, domain)?;
         if suffix.is_empty() && scalar::primitive_carrier(types.clone(), carrier_id).is_some() {
-            let domain = exact_domain(domains.clone(), carrier_id, domain)?;
-            scalar::refinement(types.clone(), domain)?;
+            scalar::refinement(types.clone(), declared)?;
             continue;
         }
         // A domain stated only by clauses, `[u8; 3]::Low requires
@@ -238,7 +257,6 @@ fn enclosing_byte_predicates<'types, 'domain>(
         // the owning data type's invariant window, and the checker proves
         // the clauses again before the value is used (dependent_values.md,
         // "Invariant windows").
-        let declared = exact_domain(domains.clone(), carrier_id, domain)?;
         if declared.byte_predicate.is_none()
             && declared.content_projection.is_none()
             && declared.establishment_routes.is_none()
@@ -310,12 +328,18 @@ fn whole_scalar_domains<'types, 'domain>(
     additional_input: &[StructuralPathQualification],
     written: &[StructuralPathSegment],
 ) -> Option<Vec<&'domain StructuralDomainDeclaration>> {
+    if whole.is_empty() && projected.is_empty() {
+        return Some(Vec::new());
+    }
     let mut result = Vec::new();
     for (path, identity) in whole.iter().map(|identity| (&[][..], *identity)).chain(
         projected
             .iter()
             .map(|row| (row.path.as_slice(), row.domain)),
     ) {
+        if path.len() != written.len() || !crate::structural_paths_may_overlap(path, written) {
+            continue;
+        }
         if expiring_input_predicate(
             types.clone(),
             domains.clone(),
@@ -324,9 +348,6 @@ fn whole_scalar_domains<'types, 'domain>(
             identity,
             additional_input,
         ) {
-            continue;
-        }
-        if path.len() != written.len() || !crate::structural_paths_may_overlap(path, written) {
             continue;
         }
         StructuralPathQualification::selected_suffix(path, written)?;
@@ -450,8 +471,10 @@ pub fn primitive_scalar_memberships<'types, 'domain>(
         }
         memberships.push(domain.id);
     }
-    memberships.sort();
-    memberships.dedup();
+    if memberships.len() > 1 {
+        memberships.sort_unstable();
+        memberships.dedup();
+    }
     Some(memberships)
 }
 
@@ -463,9 +486,10 @@ fn expiring_input_predicate<'types, 'domain>(
     membership: StructuralDomainId,
     additional: &[StructuralPathQualification],
 ) -> bool {
-    if !additional
-        .iter()
-        .any(|row| row.domain == membership && row.path == path)
+    if additional.is_empty()
+        || !additional
+            .iter()
+            .any(|row| row.domain == membership && row.path == path)
     {
         return false;
     }
