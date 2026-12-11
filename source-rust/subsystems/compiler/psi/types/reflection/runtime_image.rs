@@ -227,24 +227,26 @@ fn image_handles(bytes: &[u8], slot: usize) -> Result<Vec<super::SchemaNodeHandl
         .collect()
 }
 
+fn read_framed_str<'a>(remaining: &mut &'a [u8]) -> Result<&'a str, String> {
+    let length = usize::try_from(image_word(remaining, 0)?)
+        .map_err(|_| "schema image text length exceeds this host")?;
+    let end = 8usize
+        .checked_add(length)
+        .ok_or("schema image text extent overflows")?;
+    let text = remaining
+        .get(8..end)
+        .ok_or("schema image lost its complete text")?;
+    let parsed = std::str::from_utf8(text)
+        .map_err(|error| format!("schema image text is invalid: {error}"))?;
+    *remaining = &remaining[end..];
+    Ok(parsed)
+}
+
 fn image_strings(bytes: &[u8], slot: usize) -> Result<Vec<String>, String> {
     let mut remaining = image_span(bytes, slot)?;
     let mut values = Vec::new();
     while !remaining.is_empty() {
-        let length = usize::try_from(image_word(remaining, 0)?)
-            .map_err(|_| "schema image text length exceeds this host")?;
-        let end = 8usize
-            .checked_add(length)
-            .ok_or("schema image text extent overflows")?;
-        let text = remaining
-            .get(8..end)
-            .ok_or("schema image lost its complete text")?;
-        values.push(
-            std::str::from_utf8(text)
-                .map(str::to_owned)
-                .map_err(|error| format!("schema image text is invalid: {error}"))?,
-        );
-        remaining = &remaining[end..];
+        values.push(read_framed_str(&mut remaining)?.to_owned());
     }
     Ok(values)
 }
@@ -283,17 +285,23 @@ fn image_node(bytes: &[u8]) -> Result<SchemaNode, String> {
             if !image_span(bytes, 22)?.is_empty() {
                 return Err("a reflected declaration cannot have a carry policy".into());
             }
-            let raw_parameters = image_strings(bytes, 30)?;
-            if !raw_parameters.len().is_multiple_of(4) {
-                return Err("schema image lost a complete type parameter".into());
-            }
-            let mut parameters = Vec::with_capacity(raw_parameters.len() / 4);
-            let mut parts = raw_parameters.into_iter();
-            while let Some(name) = parts.next() {
-                let kind_text = parts.next().expect("chunked by 4");
-                let type_identity = parts.next().expect("chunked by 4");
-                let bounds = parts.next().expect("chunked by 4");
-                let kind = match kind_text.as_str() {
+            let mut remaining = image_span(bytes, 30)?;
+            let mut parameters = Vec::new();
+            while !remaining.is_empty() {
+                let name = read_framed_str(&mut remaining)?;
+                if remaining.is_empty() {
+                    return Err("schema image lost a complete type parameter".into());
+                }
+                let kind_text = read_framed_str(&mut remaining)?;
+                if remaining.is_empty() {
+                    return Err("schema image lost a complete type parameter".into());
+                }
+                let type_identity = read_framed_str(&mut remaining)?;
+                if remaining.is_empty() {
+                    return Err("schema image lost a complete type parameter".into());
+                }
+                let bounds = read_framed_str(&mut remaining)?;
+                let kind = match kind_text {
                     "type" => "type",
                     "const" => "const",
                     "value" => "value",
@@ -305,10 +313,10 @@ fn image_node(bytes: &[u8]) -> Result<SchemaNode, String> {
                     }
                 };
                 parameters.push(TypeParameterDescription {
-                    name,
+                    name: name.to_owned(),
                     kind,
-                    type_identity: optional(type_identity),
-                    bounds,
+                    type_identity: (!type_identity.is_empty()).then(|| type_identity.to_owned()),
+                    bounds: bounds.to_owned(),
                 });
             }
             SchemaNode::Declaration(DeclarationDescription {

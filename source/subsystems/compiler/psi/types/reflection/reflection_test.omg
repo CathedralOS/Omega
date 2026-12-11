@@ -16,15 +16,13 @@ public trait ReflectionTests {
     machine run(
         bufs: @mutable ReflectionTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ReflectionTestFn = machine(bufs: @mutable ReflectionTestBufs) crashes? Trap terminates?;
+public data ReflectionTestFn = machine(bufs: @mutable ReflectionTestBufs) crashes? Trap;
 
 public machine with_reflection_bufs<const Test: ReflectionTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ReflectionTestBufs;
     Test(@mutable bufs);
@@ -53,7 +51,6 @@ public machine test_primitive_schema_revision_and_image(
 )
     satisfies ReflectionTests::run
     crashes? Trap
-    terminates?
 {
     |n|::schema_init(@mutable bufs.graph, |n|::AUTH_FOREIGN_SCOPE);
     let req: [u8; 11] = "schema-test";
@@ -136,7 +133,6 @@ public machine test_governed_fields_and_parameter_binders(
 )
     satisfies ReflectionTests::run
     crashes? Trap
-    terminates?
 {
     |n|::schema_init(@mutable bufs.graph, |n|::AUTH_OWNING_SCOPE);
     let req: [u8; 6] = "helper";

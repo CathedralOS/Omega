@@ -8,13 +8,11 @@ machine hash_span_framed(
     h: @mutable |f|::Fnv1a,
     g: @|n|::SchemaGraph,
     sp: |n|::TextSpan
-)
-    terminates?
-{
-    let st: u64 = sp.start as u64;
-    let ln: u64 = sp.len as u64;
-    match st <= |n|::SCHEMA_MAX_BYTES && ln <= |n|::SCHEMA_MAX_BYTES - st {
-        true -> |f|::fnv1a_bytes_framed(h, @g.bytes[st..(st + ln)]),
+) {
+    let start: u64 = sp.start as u64;
+    let length: u64 = sp.len as u64;
+    match start <= |n|::SCHEMA_MAX_BYTES && length <= |n|::SCHEMA_MAX_BYTES - start {
+        true -> |f|::fnv1a_bytes_framed(h, @g.bytes[start..(start + length)]),
         _ -> |f|::fnv1a_u64(h, 0u64)
     }
 }
@@ -23,9 +21,7 @@ machine hash_opt_text(
     h: @mutable |f|::Fnv1a,
     g: @|n|::SchemaGraph,
     sp: |n|::TextSpan
-)
-    terminates?
-{
+) {
     |f|::fnv1a_flag(h, sp.some);
     match sp.some {
         true -> hash_span_framed(h, g, sp),
@@ -38,9 +34,7 @@ machine hash_opt_u64(
     h: @mutable |f|::Fnv1a,
     present: bool,
     value: u64
-)
-    terminates?
-{
+) {
     |f|::fnv1a_flag(h, present);
     match present {
         true -> |f|::fnv1a_u64(h, value),
@@ -52,15 +46,13 @@ machine hash_opt_u64(
 machine hash_handles(
     h: @mutable |f|::Fnv1a,
     g: @|n|::SchemaGraph,
-    r: |n|::RangeSpan
-)
-    terminates?
-{
-    let st: u64 = r.start as u64;
-    let ln: u64 = r.len as u64;
-    |f|::fnv1a_u64(h, ln);
-    match st <= |n|::SCHEMA_MAX_HANDLES && ln <= |n|::SCHEMA_MAX_HANDLES - st {
-        true -> walk(h, g, st, ln, 0u64),
+    range: |n|::RangeSpan
+) {
+    let start: u64 = range.start as u64;
+    let length: u64 = range.len as u64;
+    |f|::fnv1a_u64(h, length);
+    match start <= |n|::SCHEMA_MAX_HANDLES && length <= |n|::SCHEMA_MAX_HANDLES - start {
+        true -> walk(h, g, start, length, 0u64),
         _ -> {
         }
     }
@@ -68,17 +60,17 @@ machine hash_handles(
     machine walk(
         h: @mutable |f|::Fnv1a,
         g: @|n|::SchemaGraph,
-        st: u64,
-        ln: u64,
-        i: u64
+        start: u64,
+        length: u64,
+        handle_index: u64
     )
-        requires i <= ln && st <= |n|::SCHEMA_MAX_HANDLES && ln <= |n|::SCHEMA_MAX_HANDLES - st
-        terminates?
+        requires handle_index <= length && start <= |n|::SCHEMA_MAX_HANDLES && length <= |n|::SCHEMA_MAX_HANDLES - start
+        terminates by length - handle_index
     {
-        transition i < ln {
+        transition handle_index < length {
             true -> {
-                |f|::fnv1a_u64(h, g.handles[st + i] as u64);
-                walk(h, g, st, ln, i + 1u64)
+                |f|::fnv1a_u64(h, g.handles[start + handle_index] as u64);
+                walk(h, g, start, length, handle_index + 1u64)
             },
             _ -> {
             }
@@ -89,15 +81,13 @@ machine hash_handles(
 machine hash_u64s(
     h: @mutable |f|::Fnv1a,
     g: @|n|::SchemaGraph,
-    r: |n|::RangeSpan
-)
-    terminates?
-{
-    let st: u64 = r.start as u64;
-    let ln: u64 = r.len as u64;
-    |f|::fnv1a_u64(h, ln);
-    match st <= |n|::SCHEMA_MAX_U64S && ln <= |n|::SCHEMA_MAX_U64S - st {
-        true -> walk(h, g, st, ln, 0u64),
+    range: |n|::RangeSpan
+) {
+    let start: u64 = range.start as u64;
+    let length: u64 = range.len as u64;
+    |f|::fnv1a_u64(h, length);
+    match start <= |n|::SCHEMA_MAX_U64S && length <= |n|::SCHEMA_MAX_U64S - start {
+        true -> walk(h, g, start, length, 0u64),
         _ -> {
         }
     }
@@ -105,17 +95,17 @@ machine hash_u64s(
     machine walk(
         h: @mutable |f|::Fnv1a,
         g: @|n|::SchemaGraph,
-        st: u64,
-        ln: u64,
-        i: u64
+        start: u64,
+        length: u64,
+        value_index: u64
     )
-        requires i <= ln && st <= |n|::SCHEMA_MAX_U64S && ln <= |n|::SCHEMA_MAX_U64S - st
-        terminates?
+        requires value_index <= length && start <= |n|::SCHEMA_MAX_U64S && length <= |n|::SCHEMA_MAX_U64S - start
+        terminates by length - value_index
     {
-        transition i < ln {
+        transition value_index < length {
             true -> {
-                |f|::fnv1a_u64(h, g.u64s[st + i]);
-                walk(h, g, st, ln, i + 1u64)
+                |f|::fnv1a_u64(h, g.u64s[start + value_index]);
+                walk(h, g, start, length, value_index + 1u64)
             },
             _ -> {
             }
@@ -126,15 +116,13 @@ machine hash_u64s(
 machine hash_tparams(
     h: @mutable |f|::Fnv1a,
     g: @|n|::SchemaGraph,
-    r: |n|::RangeSpan
-)
-    terminates?
-{
-    let st: u64 = r.start as u64;
-    let ln: u64 = r.len as u64;
-    |f|::fnv1a_u64(h, ln);
-    match st <= |n|::SCHEMA_MAX_TPARAMS && ln <= |n|::SCHEMA_MAX_TPARAMS - st {
-        true -> walk(h, g, st, ln, 0u64),
+    range: |n|::RangeSpan
+) {
+    let start: u64 = range.start as u64;
+    let length: u64 = range.len as u64;
+    |f|::fnv1a_u64(h, length);
+    match start <= |n|::SCHEMA_MAX_TPARAMS && length <= |n|::SCHEMA_MAX_TPARAMS - start {
+        true -> walk(h, g, start, length, 0u64),
         _ -> {
         }
     }
@@ -142,21 +130,21 @@ machine hash_tparams(
     machine walk(
         h: @mutable |f|::Fnv1a,
         g: @|n|::SchemaGraph,
-        st: u64,
-        ln: u64,
-        i: u64
+        start: u64,
+        length: u64,
+        parameter_index: u64
     )
-        requires i <= ln && st <= |n|::SCHEMA_MAX_TPARAMS && ln <= |n|::SCHEMA_MAX_TPARAMS - st
-        terminates?
+        requires parameter_index <= length && start <= |n|::SCHEMA_MAX_TPARAMS && length <= |n|::SCHEMA_MAX_TPARAMS - start
+        terminates by length - parameter_index
     {
-        transition i < ln {
+        transition parameter_index < length {
             true -> {
-                let tp: |n|::TypeParamRow = g.tparams[st + i];
-                hash_span_framed(h, g, tp.name);
-                hash_span_framed(h, g, tp.kind);
-                hash_opt_text(h, g, tp.type_identity);
-                hash_span_framed(h, g, tp.bounds);
-                walk(h, g, st, ln, i + 1u64)
+                let param: |n|::TypeParamRow = g.tparams[start + parameter_index];
+                hash_span_framed(h, g, param.name);
+                hash_span_framed(h, g, param.kind);
+                hash_opt_text(h, g, param.type_identity);
+                hash_span_framed(h, g, param.bounds);
+                walk(h, g, start, length, parameter_index + 1u64)
             },
             _ -> {
             }
@@ -167,15 +155,13 @@ machine hash_tparams(
 machine hash_lifetimes(
     h: @mutable |f|::Fnv1a,
     g: @|n|::SchemaGraph,
-    r: |n|::RangeSpan
-)
-    terminates?
-{
-    let st: u64 = r.start as u64;
-    let ln: u64 = r.len as u64;
-    |f|::fnv1a_u64(h, ln);
-    match st <= |n|::SCHEMA_MAX_LIFETIMES && ln <= |n|::SCHEMA_MAX_LIFETIMES - st {
-        true -> walk(h, g, st, ln, 0u64),
+    range: |n|::RangeSpan
+) {
+    let start: u64 = range.start as u64;
+    let length: u64 = range.len as u64;
+    |f|::fnv1a_u64(h, length);
+    match start <= |n|::SCHEMA_MAX_LIFETIMES && length <= |n|::SCHEMA_MAX_LIFETIMES - start {
+        true -> walk(h, g, start, length, 0u64),
         _ -> {
         }
     }
@@ -183,17 +169,17 @@ machine hash_lifetimes(
     machine walk(
         h: @mutable |f|::Fnv1a,
         g: @|n|::SchemaGraph,
-        st: u64,
-        ln: u64,
-        i: u64
+        start: u64,
+        length: u64,
+        lifetime_index: u64
     )
-        requires i <= ln && st <= |n|::SCHEMA_MAX_LIFETIMES && ln <= |n|::SCHEMA_MAX_LIFETIMES - st
-        terminates?
+        requires lifetime_index <= length && start <= |n|::SCHEMA_MAX_LIFETIMES && length <= |n|::SCHEMA_MAX_LIFETIMES - start
+        terminates by length - lifetime_index
     {
-        transition i < ln {
+        transition lifetime_index < length {
             true -> {
-                hash_span_framed(h, g, g.lifetimes[st + i]);
-                walk(h, g, st, ln, i + 1u64)
+                hash_span_framed(h, g, g.lifetimes[start + lifetime_index]);
+                walk(h, g, start, length, lifetime_index + 1u64)
             },
             _ -> {
             }
@@ -203,20 +189,18 @@ machine hash_lifetimes(
 
 public machine schema_graph_revision(
     g: @|n|::SchemaGraph
-) -> u64
-    terminates?
-{
+) -> u64 {
     mutable h: |f|::Fnv1a = |f|::fnv1a_new();
     let domain: [u8; 23] = "omega.reflect.schema.v2";
     |f|::fnv1a_bytes(@mutable h, @domain[..]);
     |f|::fnv1a_byte(@mutable h, g.authority_kind);
     hash_span_framed(@mutable h, g, g.requester);
-    let nc: u64 = match g.node_count <= |n|::SCHEMA_MAX_NODES {
+    let node_count: u64 = match g.node_count <= |n|::SCHEMA_MAX_NODES {
         true -> g.node_count,
         _ -> |n|::SCHEMA_MAX_NODES
     };
-    |f|::fnv1a_u64(@mutable h, nc);
-    walk_nodes(@mutable h, g, 0u64, nc);
+    |f|::fnv1a_u64(@mutable h, node_count);
+    walk_nodes(@mutable h, g, 0u64, node_count);
     match g.source_revision.len > 0u32 {
         true -> hash_span_framed(@mutable h, g, g.source_revision),
         _ -> {
@@ -227,16 +211,16 @@ public machine schema_graph_revision(
     machine walk_nodes(
         h: @mutable |f|::Fnv1a,
         g: @|n|::SchemaGraph,
-        i: u64,
-        nc: u64
+        node_index: u64,
+        node_count: u64
     )
-        requires i <= nc && nc <= |n|::SCHEMA_MAX_NODES
-        terminates?
+        requires node_index <= node_count && node_count <= |n|::SCHEMA_MAX_NODES
+        terminates by node_count - node_index
     {
-        transition i < nc {
+        transition node_index < node_count {
             true -> {
-                hash_node(h, g, g.nodes[i]);
-                walk_nodes(h, g, i + 1u64, nc)
+                hash_node(h, g, g.nodes[node_index]);
+                walk_nodes(h, g, node_index + 1u64, node_count)
             },
             _ -> {
             }
@@ -247,9 +231,7 @@ public machine schema_graph_revision(
         h: @mutable |f|::Fnv1a,
         g: @|n|::SchemaGraph,
         nd: |n|::SchemaNode
-    )
-        terminates?
-    {
+    ) {
         match nd.kind {
             0u8 -> |f|::fnv1a_byte(h, 0u8),
             1u8 -> {
