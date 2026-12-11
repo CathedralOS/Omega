@@ -1,0 +1,216 @@
+/*
+    Pure-Omega port of typed-trees `definitions/declarations/layout_storage.rs`:
+    - `field_layout_source` iterative fixed-array peeling with empty plan-laid fast path
+    - single-lookup `layout_storage_arguments` validation
+    - empty-table fast paths for `plan_laid_layout_for_type` and `argument_owner`.
+*/
+
+public const SRC_DEFAULT: u8 = 0u8;
+public const SRC_SCALAR: u8 = 1u8;
+public const SRC_EXPLICIT: u8 = 2u8;
+
+public const TYPE_OTHER: u8 = 0u8;
+public const TYPE_PRIMITIVE: u8 = 1u8;
+public const TYPE_CONSTRAINED: u8 = 2u8;
+public const TYPE_FIXED_ARRAY: u8 = 3u8;
+public const TYPE_LAYOUT_STORAGE: u8 = 4u8;
+
+public data FieldTypeNode [copy] {
+    kind: u8;
+    inner_ref: u64;
+    has_closed_length: bool;
+    identity: u64;
+}
+
+public data PlanLaidRow [copy] {
+    is_valid: bool;
+    identity: u64;
+    has_target_inputs: bool;
+}
+
+public data FieldLayoutProbe [copy] {
+    source_kind: u8;
+    layout_checks: u64;
+}
+
+machine find_explicit_plan_loop(
+    plans: @[PlanLaidRow],
+    identity: u64,
+    idx: u64
+) -> bool
+    requires idx <= plans.length
+    terminates by plans.length - idx
+{
+    match idx < plans.length {
+        false -> false,
+        true -> {
+            let plan: PlanLaidRow = plans[idx];
+            match plan.is_valid && plan.identity == identity && plan.has_target_inputs {
+                true -> true,
+                false -> find_explicit_plan_loop(plans, identity, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine peel_constrained_loop(
+    nodes: @[FieldTypeNode],
+    cur_idx: u64,
+    budget: u64
+) -> u64
+    terminates by budget
+{
+    match budget == 0u64 || cur_idx >= nodes.length {
+        true -> cur_idx,
+        false -> {
+            let node: FieldTypeNode = nodes[cur_idx];
+            match node.kind == TYPE_CONSTRAINED && node.inner_ref != cur_idx && node.inner_ref < nodes.length {
+                true -> peel_constrained_loop(nodes, node.inner_ref, budget - 1u64),
+                false -> cur_idx
+            }
+        }
+    }
+}
+
+machine field_layout_source_loop(
+    nodes: @[FieldTypeNode],
+    plans: @[PlanLaidRow],
+    cur_idx: u64,
+    checks: u64,
+    budget: u64
+) -> FieldLayoutProbe
+    terminates by budget
+{
+    match budget == 0u64 || cur_idx >= nodes.length {
+        true -> FieldLayoutProbe { source_kind: SRC_DEFAULT, layout_checks: checks },
+        false -> {
+            let raw: FieldTypeNode = nodes[cur_idx];
+            match raw.kind == TYPE_PRIMITIVE {
+                true -> FieldLayoutProbe { source_kind: SRC_SCALAR, layout_checks: checks },
+                false -> {
+                    let unwrapped: u64 = peel_constrained_loop(nodes, cur_idx, nodes.length);
+                    match unwrapped < nodes.length {
+                        false -> FieldLayoutProbe { source_kind: SRC_DEFAULT, layout_checks: checks },
+                        true -> {
+                            let node: FieldTypeNode = nodes[unwrapped];
+                            match plans.length > 0u64 && node.kind == TYPE_LAYOUT_STORAGE {
+                                true -> {
+                                    let next_checks: u64 = match checks < 18446744073709551615u64 {
+                                        true -> checks + 1u64,
+                                        false -> checks
+                                    };
+                                    match find_explicit_plan_loop(plans, node.identity, 0u64) {
+                                        true -> FieldLayoutProbe { source_kind: SRC_EXPLICIT, layout_checks: next_checks },
+                                        false -> FieldLayoutProbe { source_kind: SRC_DEFAULT, layout_checks: next_checks }
+                                    }
+                                },
+                                false ->
+                                    match node.kind == TYPE_FIXED_ARRAY && node.has_closed_length && node.inner_ref != unwrapped && node.inner_ref < nodes.length {
+                                        true -> field_layout_source_loop(nodes, plans, node.inner_ref, checks, budget - 1u64),
+                                        false -> FieldLayoutProbe { source_kind: SRC_DEFAULT, layout_checks: checks }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/*
+    Mirrors optimized `TypedTrees::field_layout_source`:
+    when `plans` is empty, skips `layout_storage_arguments` and `plan_laid_layout_for_type`
+    completely while still classifying scalars and peeling closed fixed arrays.
+*/
+public machine classify_field_layout_source(
+    nodes: @[FieldTypeNode],
+    plans: @[PlanLaidRow],
+    root_idx: u64
+) -> FieldLayoutProbe {
+    field_layout_source_loop(nodes, plans, root_idx, 0u64, nodes.length)
+}
+
+public data LayoutStorageCandidate [copy] {
+    is_layout_storage_intrinsic: bool;
+    lifetime_arg_count: u64;
+    arg_count: u64;
+    is_boundary_opaque: bool;
+    declared_param_count: u64;
+    first_param_is_type: bool;
+    policy_contract_is_fixed_layout: bool;
+    contract_is_toolchain: bool;
+    contract_source_id: u64;
+    constructor_source_id: u64;
+    semantic_arg_matches_param: bool;
+    semantic_type_ref: u64;
+    policy_ref: u64;
+}
+
+public data LayoutStorageValidation [copy] {
+    valid: bool;
+    semantic_type_ref: u64;
+    policy_ref: u64;
+}
+
+/*
+    Mirrors single-lookup `TypedTrees::layout_storage_arguments`:
+    validates sealed intrinsic, empty lifetimes, 2 arguments, BoundaryOpaque
+    supply mode, FixedLayout toolchain contract in the same source file, and
+    semantic type parameter binding.
+*/
+public machine validate_layout_storage_arguments(
+    cand: LayoutStorageCandidate
+) -> LayoutStorageValidation {
+    let ok: bool = cand.is_layout_storage_intrinsic && cand.lifetime_arg_count == 0u64 && cand.arg_count == 2u64 && cand.is_boundary_opaque && cand.declared_param_count == 2u64
+        && cand.first_param_is_type && cand.policy_contract_is_fixed_layout && cand.contract_is_toolchain && cand.contract_source_id == cand.constructor_source_id
+        && cand.semantic_arg_matches_param;
+    match ok {
+        false -> LayoutStorageValidation { valid: false, semantic_type_ref: 0u64, policy_ref: 0u64 },
+        true -> LayoutStorageValidation {
+                valid: true,
+                semantic_type_ref: cand.semantic_type_ref,
+                policy_ref: cand.policy_ref
+            }
+    }
+}
+
+public data ImplDemandRow [copy] {
+    source_app_identity: u64;
+    lexical_owner: u64;
+}
+
+machine find_demand_owner_loop(
+    demands: @[ImplDemandRow],
+    app_identity: u64,
+    idx: u64
+) -> u64
+    requires idx <= demands.length
+    terminates by demands.length - idx
+{
+    match idx < demands.length {
+        false -> 0u64,
+        true ->
+            match demands[idx].source_app_identity == app_identity {
+                true -> demands[idx].lexical_owner,
+                false -> find_demand_owner_loop(demands, app_identity, idx + 1u64)
+            }
+    }
+}
+
+public machine resolve_layout_argument_owner(
+    demands: @[ImplDemandRow],
+    app_identity: u64,
+    fallback_owner: u64
+) -> u64 {
+    match demands.length == 0u64 {
+        true -> fallback_owner,
+        false -> {
+            let found: u64 = find_demand_owner_loop(demands, app_identity, 0u64);
+            match found == 0u64 {
+                true -> fallback_owner,
+                false -> found
+            }
+        }
+    }
+}

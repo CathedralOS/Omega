@@ -1,0 +1,222 @@
+/*
+    Pure-Omega port of typed-trees `proofs/evidence_and_inspection/evidence/proposition/constructor_values.rs`:
+    - O(1) indexed unique data-owner resolution
+    - unique variant & common/payload field resolution
+    - canonical field ordering with duplicate-identity refusal.
+*/
+
+public const SCOPE_COMMON: u8 = 0u8;
+public const SCOPE_PAYLOAD: u8 = 1u8;
+
+public const CONS_OK: u8 = 0u8;
+public const CONS_ERR_UNKNOWN_OWNER: u8 = 1u8;
+public const CONS_ERR_AMBIGUOUS_OR_MISSING_CASE: u8 = 2u8;
+public const CONS_ERR_AMBIGUOUS_OR_MISSING_FIELD: u8 = 3u8;
+public const CONS_ERR_DUPLICATE_FIELD_IDENTITY: u8 = 4u8;
+
+public data DeclaredFieldRow [copy] {
+    scope: u8;
+    symbol_id: u64;
+    has_schema_id: bool;
+    schema_or_name_id: u64;
+}
+
+public data ResolvedConstructorField [copy] {
+    scope: u8;
+    has_schema_id: bool;
+    schema_or_name_id: u64;
+    value_id: u64;
+}
+
+public data LiteralFieldArg [copy] {
+    field_symbol: u64;
+    value_id: u64;
+}
+
+public data ConstructorRenderResult [copy] {
+    status: u8;
+    field_count: u64;
+}
+
+machine field_key_less(
+    a: ResolvedConstructorField,
+    b: ResolvedConstructorField
+) -> bool {
+    a.scope < b.scope || (a.scope == b.scope && (!a.has_schema_id && b.has_schema_id)) || (a.scope == b.scope && a.has_schema_id == b.has_schema_id
+        && a.schema_or_name_id < b.schema_or_name_id)
+}
+
+machine field_key_equal(
+    a: ResolvedConstructorField,
+    b: ResolvedConstructorField
+) -> bool {
+    a.scope == b.scope && a.has_schema_id == b.has_schema_id && a.schema_or_name_id == b.schema_or_name_id
+}
+
+machine find_unique_field_loop(
+    declared: @[DeclaredFieldRow],
+    field_symbol: u64,
+    idx: u64,
+    found_idx: u64,
+    found_count: u64
+) -> u64
+    requires idx <= declared.length && found_count <= idx
+    terminates by declared.length - idx
+{
+    match idx < declared.length {
+        false ->
+            match found_count == 1u64 {
+                true -> found_idx,
+                false -> declared.length
+            },
+        true ->
+            match declared[idx].symbol_id == field_symbol {
+                false -> find_unique_field_loop(declared, field_symbol, idx + 1u64, found_idx, found_count),
+                true -> find_unique_field_loop(declared, field_symbol, idx + 1u64, idx, found_count + 1u64)
+            }
+    }
+}
+
+machine shift_field_loop(
+    out: @mutable [ResolvedConstructorField],
+    item: ResolvedConstructorField,
+    pos: u64
+)
+    requires pos < out.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            out[0u64] = item;
+        },
+        false -> {
+            let prev: ResolvedConstructorField = out[pos - 1u64];
+            match field_key_less(item, prev) {
+                true -> {
+                    out[pos] = prev;
+                    shift_field_loop(out, item, pos - 1u64)
+                },
+                false -> {
+                    out[pos] = item;
+                }
+            }
+        }
+    }
+}
+
+machine sort_fields_loop(
+    out: @mutable [ResolvedConstructorField],
+    len: u64,
+    idx: u64
+)
+    requires idx <= len && len <= out.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> {
+        },
+        true -> {
+            let item: ResolvedConstructorField = out[idx];
+            shift_field_loop(out, item, idx);
+            sort_fields_loop(out, len, idx + 1u64)
+        }
+    }
+}
+
+machine has_adjacent_duplicate_loop(
+    out: @[ResolvedConstructorField],
+    len: u64,
+    idx: u64
+) -> bool
+    requires idx <= len && len <= out.length
+    terminates by len - idx
+{
+    match len > 1u64 && idx < len - 1u64 {
+        false -> false,
+        true ->
+            match field_key_equal(out[idx], out[idx + 1u64]) {
+                true -> true,
+                false -> has_adjacent_duplicate_loop(out, len, idx + 1u64)
+            }
+    }
+}
+
+machine resolve_fields_loop(
+    declared: @[DeclaredFieldRow],
+    args: @[LiteralFieldArg],
+    out: @mutable [ResolvedConstructorField],
+    idx: u64
+) -> u8
+    requires idx <= args.length && args.length <= out.length
+    terminates by args.length - idx
+{
+    match idx < args.length {
+        false -> CONS_OK,
+        true -> {
+            let arg: LiteralFieldArg = args[idx];
+            let match_idx: u64 = find_unique_field_loop(declared, arg.field_symbol, 0u64, 0u64, 0u64);
+            match match_idx < declared.length {
+                false -> CONS_ERR_AMBIGUOUS_OR_MISSING_FIELD,
+                true -> {
+                    let row: DeclaredFieldRow = declared[match_idx];
+                    out[idx] = ResolvedConstructorField {
+                        scope: row.scope,
+                        has_schema_id: row.has_schema_id,
+                        schema_or_name_id: row.schema_or_name_id,
+                        value_id: arg.value_id
+                    };
+                    resolve_fields_loop(declared, args, out, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+/*
+    Mirrors `constructor_values::render`:
+    - validates unique data owner & case
+    - resolves each literal field against common + payload fields (failing closed if missing or ambiguous)
+    - sorts only when `args.length > 1` and refuses duplicate field identities.
+*/
+public machine prepare_constructor_value_fields(
+    has_unique_owner: bool,
+    case_valid: bool,
+    declared: @[DeclaredFieldRow],
+    args: @[LiteralFieldArg],
+    out: @mutable [ResolvedConstructorField]
+) -> ConstructorRenderResult {
+    match has_unique_owner {
+        false -> ConstructorRenderResult { status: CONS_ERR_UNKNOWN_OWNER, field_count: 0u64 },
+        true ->
+            match case_valid {
+                false -> ConstructorRenderResult {
+                        status: CONS_ERR_AMBIGUOUS_OR_MISSING_CASE,
+                        field_count: 0u64
+                    },
+                true ->
+                    match args.length <= out.length {
+                        false -> ConstructorRenderResult {
+                                status: CONS_ERR_AMBIGUOUS_OR_MISSING_FIELD,
+                                field_count: 0u64
+                            },
+                        true -> {
+                            let st: u8 = resolve_fields_loop(declared, args, out, 0u64);
+                            match st != CONS_OK {
+                                true -> ConstructorRenderResult { status: st, field_count: 0u64 },
+                                false ->
+                                    match args.length > 1u64 {
+                                        false -> ConstructorRenderResult { status: CONS_OK, field_count: args.length },
+                                        true -> {
+                                            sort_fields_loop(out, args.length, 1u64);
+                                            match has_adjacent_duplicate_loop(@out[..], args.length, 0u64) {
+                                                true -> ConstructorRenderResult { status: CONS_ERR_DUPLICATE_FIELD_IDENTITY, field_count: 0u64 },
+                                                false -> ConstructorRenderResult { status: CONS_OK, field_count: args.length }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
