@@ -1,0 +1,367 @@
+// Stage 05 array argument storage matching and forwarded array-length
+// substitution across rigid refinement calls
+// (ported 1:1 from `read/storage/arrays/argument_types.rs`).
+
+public const SHAPE_OTHER: u64 = 0u64;
+public const SHAPE_FIXED_ARRAY: u64 = 1u64;
+public const SHAPE_RECORD: u64 = 2u64;
+
+public const EXTENT_LITERAL: u64 = 0u64;
+public const EXTENT_PARAMETER: u64 = 1u64;
+public const EXTENT_APPLICATION: u64 = 2u64;
+
+public data ArrayExtentDesc [copy] {
+    kind: u64;
+    owner: u64;
+    value_or_len: u64;
+}
+
+public data StorageRecordDesc [copy] {
+    shape: u64;
+    declaration_valid: bool;
+    declaration_sym: u64;
+    multiplicity: u64;
+    has_requires_or_cleanup: bool;
+    authored_layout: u64;
+    has_erased_lifetimes: bool;
+    erased_hash: u64;
+    element_id: u64;
+    element_qual: u64;
+    extent: ArrayExtentDesc;
+    fields_start: u64;
+    fields_len: u64;
+}
+
+public data RecordFieldDesc [copy] {
+    identity_hash: u64;
+    byte_predicates_hash: u64;
+    is_record: bool;
+    type_id: u64;
+    qual_id: u64;
+    regions_id: u64;
+}
+
+public data FormalValueSlot [copy] {
+    has_value: bool;
+    value_id: u64;
+}
+
+public data ParamTypeSlot [copy] {
+    is_record: bool;
+    record_id: u64;
+}
+
+public data ForwardResult [copy] {
+    updated_count: u64;
+    computed_formal_values: bool;
+}
+
+public machine extent_equal(
+    a: ArrayExtentDesc,
+    b: ArrayExtentDesc
+) -> bool {
+    a.kind == b.kind && a.owner == b.owner && a.value_or_len == b.value_or_len
+}
+
+machine forwarded_pair_loop(
+    req_vals: @[FormalValueSlot],
+    sup_vals: @[FormalValueSlot],
+    input_id: u64,
+    formal_id: u64,
+    idx: u64
+) -> bool
+    requires idx <= req_vals.length
+    requires idx <= sup_vals.length
+    terminates?
+{
+    match idx < req_vals.length && idx < sup_vals.length {
+        false -> false,
+        true -> {
+            let rv: FormalValueSlot = req_vals[idx];
+            let sv: FormalValueSlot = sup_vals[idx];
+            match rv.has_value && sv.has_value && rv.value_id == input_id && sv.value_id == formal_id {
+                true -> true,
+                false -> forwarded_pair_loop(req_vals, sup_vals, input_id, formal_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine forwarded_extent_matches(
+    caller: u64,
+    callee: u64,
+    actual: ArrayExtentDesc,
+    expected: ArrayExtentDesc,
+    req_vals: @[FormalValueSlot],
+    sup_vals: @[FormalValueSlot]
+) -> bool
+    terminates?
+{
+    match actual.kind == EXTENT_PARAMETER && expected.kind == EXTENT_PARAMETER && actual.owner == caller && expected.owner == callee {
+        false -> false,
+        true -> forwarded_pair_loop(req_vals, sup_vals, actual.value_or_len, expected.value_or_len, 0u64)
+    }
+}
+
+// Iterative fixed-array dimension peeling and single-level record container
+// comparison matching `array_storage_matches_depth`.
+machine match_record_fields_loop(
+    records: @[StorageRecordDesc],
+    fields: @[RecordFieldDesc],
+    a_start: u64,
+    e_start: u64,
+    count: u64,
+    idx: u64,
+    matched_descendant: bool,
+    caller: u64,
+    callee: u64,
+    req_vals: @[FormalValueSlot],
+    sup_vals: @[FormalValueSlot],
+    depth: u64
+) -> bool
+    requires a_start <= fields.length
+    requires e_start <= fields.length
+    requires count <= fields.length - a_start
+    requires count <= fields.length - e_start
+    requires idx <= count
+    requires depth <= 16u64
+    terminates?
+{
+    match idx < count {
+        false -> matched_descendant,
+        true -> {
+            let af: RecordFieldDesc = fields[a_start + idx];
+            let ef: RecordFieldDesc = fields[e_start + idx];
+            match af.identity_hash != ef.identity_hash || af.byte_predicates_hash != ef.byte_predicates_hash {
+                true -> false,
+                false -> {
+                    let identical: bool = af.is_record == ef.is_record && af.type_id == ef.type_id && af.qual_id == ef.qual_id && af.regions_id == ef.regions_id;
+                    match identical {
+                        true ->
+                            match_record_fields_loop(
+                                records,
+                                fields,
+                                a_start,
+                                e_start,
+                                count,
+                                idx + 1u64,
+                                matched_descendant,
+                                caller,
+                                callee,
+                                req_vals,
+                                sup_vals,
+                                depth
+                            ),
+                        false ->
+                            match af.is_record && ef.is_record && af.qual_id == ef.qual_id && af.regions_id == ef.regions_id && depth < 16u64 {
+                                false -> false,
+                                true ->
+                                    match match_array_dimensions_loop(records, af.type_id, ef.type_id, caller, callee, req_vals, sup_vals, 0u64) {
+                                        false -> false,
+                                        true ->
+                                            match_record_fields_loop(
+                                                records,
+                                                fields,
+                                                a_start,
+                                                e_start,
+                                                count,
+                                                idx + 1u64,
+                                                true,
+                                                caller,
+                                                callee,
+                                                req_vals,
+                                                sup_vals,
+                                                depth
+                                            )
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine match_array_dimensions_loop(
+    records: @[StorageRecordDesc],
+    actual: u64,
+    expected: u64,
+    caller: u64,
+    callee: u64,
+    req_vals: @[FormalValueSlot],
+    sup_vals: @[FormalValueSlot],
+    step: u64
+) -> bool
+    requires step <= 32u64
+    terminates?
+{
+    match actual == expected {
+        true -> true,
+        false ->
+            match step == 32u64 || actual >= records.length || expected >= records.length {
+                true -> false,
+                false -> {
+                    let left: StorageRecordDesc = records[actual];
+                    let right: StorageRecordDesc = records[expected];
+                    match left.shape == SHAPE_FIXED_ARRAY && right.shape == SHAPE_FIXED_ARRAY {
+                        false -> false,
+                        true -> {
+                            let ok: bool = left.element_qual == right.element_qual && left.multiplicity == right.multiplicity && !left.has_requires_or_cleanup
+                                && !right.has_requires_or_cleanup && (extent_equal(left.extent, right.extent) || forwarded_extent_matches(
+                                caller,
+                                callee,
+                                left.extent,
+                                right.extent,
+                                req_vals,
+                                sup_vals
+                            ));
+                            match ok {
+                                false -> false,
+                                true -> match_array_dimensions_loop(records, left.element_id, right.element_id, caller, callee, req_vals, sup_vals, step + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine array_argument_storage_matches(
+    records: @[StorageRecordDesc],
+    fields: @[RecordFieldDesc],
+    actual: u64,
+    expected: u64,
+    caller: u64,
+    callee: u64,
+    req_vals: @[FormalValueSlot],
+    sup_vals: @[FormalValueSlot]
+) -> bool
+    terminates?
+{
+    match actual == expected {
+        true -> true,
+        false ->
+            match actual >= records.length || expected >= records.length {
+                true -> false,
+                false -> {
+                    let left: StorageRecordDesc = records[actual];
+                    let right: StorageRecordDesc = records[expected];
+                    match left.shape == SHAPE_FIXED_ARRAY && right.shape == SHAPE_FIXED_ARRAY {
+                        true -> match_array_dimensions_loop(records, actual, expected, caller, callee, req_vals, sup_vals, 0u64),
+                        false ->
+                            match left.shape == SHAPE_RECORD && right.shape == SHAPE_RECORD {
+                                false -> false,
+                                true -> {
+                                    let hdr_ok: bool = left.declaration_valid && left.declaration_sym == right.declaration_sym && left.multiplicity == right.multiplicity
+                                        && !left.has_requires_or_cleanup && !right.has_requires_or_cleanup && left.authored_layout == right.authored_layout
+                                        && left.has_erased_lifetimes == right.has_erased_lifetimes && left.erased_hash == right.erased_hash && left.fields_len == right.fields_len
+                                        && left.fields_start <= fields.length && right.fields_start <= fields.length && left.fields_len <= fields.length - left.fields_start
+                                        && right.fields_len <= fields.length - right.fields_start;
+                                    match hdr_ok {
+                                        false -> false,
+                                        true ->
+                                            match_record_fields_loop(
+                                                records,
+                                                fields,
+                                                left.fields_start,
+                                                right.fields_start,
+                                                left.fields_len,
+                                                0u64,
+                                                false,
+                                                caller,
+                                                callee,
+                                                req_vals,
+                                                sup_vals,
+                                                0u64
+                                            )
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Fast-path pre-check: only compute formal values if at least one parameter
+// pair has differing record IDs.
+machine has_differing_record_pair_loop(
+    required: @[ParamTypeSlot],
+    supplied: @[ParamTypeSlot],
+    idx: u64
+) -> bool
+    requires idx <= required.length
+    requires idx <= supplied.length
+    terminates?
+{
+    match idx < required.length && idx < supplied.length {
+        false -> false,
+        true -> {
+            let a: ParamTypeSlot = required[idx];
+            let e: ParamTypeSlot = supplied[idx];
+            match a.is_record && e.is_record && a.record_id != e.record_id {
+                true -> true,
+                false -> has_differing_record_pair_loop(required, supplied, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine apply_forwarded_loop(
+    records: @[StorageRecordDesc],
+    fields: @[RecordFieldDesc],
+    caller: u64,
+    callee: u64,
+    req_vals: @[FormalValueSlot],
+    sup_vals: @[FormalValueSlot],
+    required: @[ParamTypeSlot],
+    supplied: @mutable [ParamTypeSlot],
+    idx: u64,
+    updated: u64
+) -> u64
+    requires idx <= required.length
+    requires idx <= supplied.length
+    requires updated <= idx
+    terminates?
+{
+    match idx < required.length && idx < supplied.length {
+        false -> updated,
+        true -> {
+            let a: ParamTypeSlot = required[idx];
+            let e: ParamTypeSlot = supplied[idx];
+            match a.is_record && e.is_record && a.record_id != e.record_id {
+                false -> apply_forwarded_loop(records, fields, caller, callee, req_vals, sup_vals, required, supplied, idx + 1u64, updated),
+                true ->
+                    match array_argument_storage_matches(records, fields, a.record_id, e.record_id, caller, callee, req_vals, sup_vals) {
+                        true -> {
+                            supplied[idx] = a;
+                            apply_forwarded_loop(records, fields, caller, callee, req_vals, sup_vals, required, supplied, idx + 1u64, updated + 1u64)
+                        },
+                        false -> apply_forwarded_loop(records, fields, caller, callee, req_vals, sup_vals, required, supplied, idx + 1u64, updated)
+                    }
+            }
+        }
+    }
+}
+
+public machine apply_forwarded_array_lengths(
+    rigid: bool,
+    records: @[StorageRecordDesc],
+    fields: @[RecordFieldDesc],
+    caller: u64,
+    callee: u64,
+    req_vals: @[FormalValueSlot],
+    sup_vals: @[FormalValueSlot],
+    required: @[ParamTypeSlot],
+    supplied: @mutable [ParamTypeSlot]
+) -> ForwardResult
+    terminates?
+{
+    match !rigid || !has_differing_record_pair_loop(required, @supplied[..], 0u64) {
+        true -> ForwardResult { updated_count: 0u64, computed_formal_values: false },
+        false -> {
+            let n: u64 = apply_forwarded_loop(records, fields, caller, callee, req_vals, sup_vals, required, supplied, 0u64, 0u64);
+            ForwardResult { updated_count: n, computed_formal_values: true }
+        }
+    }
+}

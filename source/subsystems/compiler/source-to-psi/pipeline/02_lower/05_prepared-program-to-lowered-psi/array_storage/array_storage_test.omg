@@ -1,0 +1,409 @@
+use argument_types.omg as at;
+use extents.omg as ex;
+
+public trait Stage05ArrayStorageTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_array_storage_matching_and_phantom_records()
+    satisfies Stage05ArrayStorageTests::run
+    crashes? Trap
+    terminates?
+{
+    // Records:
+    // 0: scalar u8 leaf
+    // 1: [u8; caller.val1]
+    // 2: [u8; callee.val1]
+    // 3: Wrapper { arr: rec1 } (decl 50)
+    // 4: Wrapper { arr: rec2 } (decl 50)
+    // 5: Phantom { x: scalar } (decl 60)
+    // 6: Phantom { x: scalar } (decl 60) -> identical fields, must NOT match as array extent
+    let zero_ext: |at|::ArrayExtentDesc = |at|::ArrayExtentDesc { kind: |at|::EXTENT_LITERAL, owner: 0u64, value_or_len: 0u64 };
+    let caller_ext: |at|::ArrayExtentDesc = |at|::ArrayExtentDesc {
+        kind: |at|::EXTENT_PARAMETER,
+        owner: 1u64,
+        value_or_len: 1u64
+    };
+    let callee_ext: |at|::ArrayExtentDesc = |at|::ArrayExtentDesc {
+        kind: |at|::EXTENT_PARAMETER,
+        owner: 2u64,
+        value_or_len: 1u64
+    };
+
+    let records: [|at|::StorageRecordDesc; 7] = [
+        |at|::StorageRecordDesc {
+            shape: |at|::SHAPE_OTHER,
+            declaration_valid: false,
+            declaration_sym: 0u64,
+            multiplicity: 0u64,
+            has_requires_or_cleanup: false,
+            authored_layout: 0u64,
+            has_erased_lifetimes: false,
+            erased_hash: 0u64,
+            element_id: 0u64,
+            element_qual: 0u64,
+            extent: zero_ext,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |at|::StorageRecordDesc {
+            shape: |at|::SHAPE_FIXED_ARRAY,
+            declaration_valid: false,
+            declaration_sym: 0u64,
+            multiplicity: 0u64,
+            has_requires_or_cleanup: false,
+            authored_layout: 0u64,
+            has_erased_lifetimes: false,
+            erased_hash: 0u64,
+            element_id: 0u64,
+            element_qual: 0u64,
+            extent: caller_ext,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |at|::StorageRecordDesc {
+            shape: |at|::SHAPE_FIXED_ARRAY,
+            declaration_valid: false,
+            declaration_sym: 0u64,
+            multiplicity: 0u64,
+            has_requires_or_cleanup: false,
+            authored_layout: 0u64,
+            has_erased_lifetimes: false,
+            erased_hash: 0u64,
+            element_id: 0u64,
+            element_qual: 0u64,
+            extent: callee_ext,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |at|::StorageRecordDesc {
+            shape: |at|::SHAPE_RECORD,
+            declaration_valid: true,
+            declaration_sym: 50u64,
+            multiplicity: 0u64,
+            has_requires_or_cleanup: false,
+            authored_layout: 0u64,
+            has_erased_lifetimes: false,
+            erased_hash: 0u64,
+            element_id: 0u64,
+            element_qual: 0u64,
+            extent: zero_ext,
+            fields_start: 0u64,
+            fields_len: 1u64
+        },
+        |at|::StorageRecordDesc {
+            shape: |at|::SHAPE_RECORD,
+            declaration_valid: true,
+            declaration_sym: 50u64,
+            multiplicity: 0u64,
+            has_requires_or_cleanup: false,
+            authored_layout: 0u64,
+            has_erased_lifetimes: false,
+            erased_hash: 0u64,
+            element_id: 0u64,
+            element_qual: 0u64,
+            extent: zero_ext,
+            fields_start: 1u64,
+            fields_len: 1u64
+        },
+        |at|::StorageRecordDesc {
+            shape: |at|::SHAPE_RECORD,
+            declaration_valid: true,
+            declaration_sym: 60u64,
+            multiplicity: 0u64,
+            has_requires_or_cleanup: false,
+            authored_layout: 0u64,
+            has_erased_lifetimes: false,
+            erased_hash: 0u64,
+            element_id: 0u64,
+            element_qual: 0u64,
+            extent: zero_ext,
+            fields_start: 2u64,
+            fields_len: 1u64
+        },
+        |at|::StorageRecordDesc {
+            shape: |at|::SHAPE_RECORD,
+            declaration_valid: true,
+            declaration_sym: 60u64,
+            multiplicity: 0u64,
+            has_requires_or_cleanup: false,
+            authored_layout: 0u64,
+            has_erased_lifetimes: false,
+            erased_hash: 0u64,
+            element_id: 0u64,
+            element_qual: 0u64,
+            extent: zero_ext,
+            fields_start: 3u64,
+            fields_len: 1u64
+        }
+    ];
+    let fields: [|at|::RecordFieldDesc; 4] = [
+        |at|::RecordFieldDesc {
+            identity_hash: 1u64,
+            byte_predicates_hash: 0u64,
+            is_record: true,
+            type_id: 1u64,
+            qual_id: 0u64,
+            regions_id: 0u64
+        },
+        |at|::RecordFieldDesc {
+            identity_hash: 1u64,
+            byte_predicates_hash: 0u64,
+            is_record: true,
+            type_id: 2u64,
+            qual_id: 0u64,
+            regions_id: 0u64
+        },
+        |at|::RecordFieldDesc {
+            identity_hash: 2u64,
+            byte_predicates_hash: 0u64,
+            is_record: false,
+            type_id: 32u64,
+            qual_id: 0u64,
+            regions_id: 0u64
+        },
+        |at|::RecordFieldDesc {
+            identity_hash: 2u64,
+            byte_predicates_hash: 0u64,
+            is_record: false,
+            type_id: 32u64,
+            qual_id: 0u64,
+            regions_id: 0u64
+        }
+    ];
+    let req_vals: [|at|::FormalValueSlot; 1] = [|at|::FormalValueSlot { has_value: true, value_id: 1u64 }];
+    let sup_vals: [|at|::FormalValueSlot; 1] = [|at|::FormalValueSlot { has_value: true, value_id: 1u64 }];
+
+    // Direct array match and container record match succeed; phantom-indexed record fails.
+    assert_true(|at|::array_argument_storage_matches(@records[..], @fields[..], 1u64, 2u64, 1u64, 2u64, @req_vals[..], @sup_vals[..]));
+    assert_true(|at|::array_argument_storage_matches(@records[..], @fields[..], 3u64, 4u64, 1u64, 2u64, @req_vals[..], @sup_vals[..]));
+    assert_true(!|at|::array_argument_storage_matches(@records[..], @fields[..], 5u64, 6u64, 1u64, 2u64, @req_vals[..], @sup_vals[..]));
+
+    // Forwarded lengths fast-path skips formal_values when all records already match, and updates differing ones.
+    let req_same: [|at|::ParamTypeSlot; 1] = [|at|::ParamTypeSlot { is_record: true, record_id: 1u64 }];
+    mutable sup_same: [|at|::ParamTypeSlot; 1] = [|at|::ParamTypeSlot { is_record: true, record_id: 1u64 }];
+    let r_skip: |at|::ForwardResult = |at|::apply_forwarded_array_lengths(
+        true,
+        @records[..],
+        @fields[..],
+        1u64,
+        2u64,
+        @req_vals[..],
+        @sup_vals[..],
+        @req_same[..],
+        @mutable sup_same[..]
+    );
+    assert_true(!r_skip.computed_formal_values && r_skip.updated_count == 0u64);
+
+    let req_diff: [|at|::ParamTypeSlot; 1] = [|at|::ParamTypeSlot { is_record: true, record_id: 3u64 }];
+    mutable sup_diff: [|at|::ParamTypeSlot; 1] = [|at|::ParamTypeSlot { is_record: true, record_id: 4u64 }];
+    let r_upd: |at|::ForwardResult = |at|::apply_forwarded_array_lengths(
+        true,
+        @records[..],
+        @fields[..],
+        1u64,
+        2u64,
+        @req_vals[..],
+        @sup_vals[..],
+        @req_diff[..],
+        @mutable sup_diff[..]
+    );
+    assert_true(r_upd.computed_formal_values && r_upd.updated_count == 1u64 && sup_diff[0u64].record_id == 3u64);
+}
+
+public machine test_extent_carrier_and_template_validation()
+    satisfies Stage05ArrayStorageTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|ex|::extent_carrier_valid(false, true, true, 64u64));
+    assert_true(|ex|::extent_carrier_valid(false, true, true, 32u64));
+    assert_true(!|ex|::extent_carrier_valid(true, true, true, 64u64));
+    assert_true(!|ex|::extent_carrier_valid(false, false, true, 64u64));
+    assert_true(!|ex|::extent_carrier_valid(false, true, true, 128u64));
+    assert_true(!|ex|::extent_carrier_valid(false, true, false, 0u64));
+
+    assert_true(|ex|::validate_template_extent(true, true, false, false, true, true, 64u64) == |ex|::EXT_OK);
+    assert_true(|ex|::validate_template_extent(false, true, false, false, true, true, 64u64) == |ex|::EXT_FOREIGN);
+    assert_true(|ex|::validate_template_extent(true, true, true, false, true, true, 64u64) == |ex|::EXT_REJECT);
+    assert_true(|ex|::validate_template_extent(true, false, false, false, true, true, 64u64) == |ex|::EXT_REJECT);
+}
+
+public machine test_open_extent_and_width_identity_collection()
+    satisfies Stage05ArrayStorageTests::run
+    crashes? Trap
+    terminates?
+{
+    // Type graph:
+    // 0: plain leaf
+    // 1: open width u<N> (id 101)
+    // 2: open array [node 1; Count + 1] (id 202)
+    // 3: &Constrained(node 2) (unary wrap)
+    // 4: DataApp { fields: [3, 2] } -> should deduplicate 202 and collect 101
+    let nodes: [|ex|::ExtentTypeNode; 5] = [
+        |ex|::ExtentTypeNode {
+            kind: |ex|::TNODE_OTHER,
+            child: 0u64,
+            identity_hash: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |ex|::ExtentTypeNode {
+            kind: |ex|::TNODE_OPEN_WIDTH,
+            child: 0u64,
+            identity_hash: 101u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |ex|::ExtentTypeNode {
+            kind: |ex|::TNODE_OPEN_ARRAY,
+            child: 1u64,
+            identity_hash: 202u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |ex|::ExtentTypeNode {
+            kind: |ex|::TNODE_UNARY_WRAP,
+            child: 2u64,
+            identity_hash: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64
+        },
+        |ex|::ExtentTypeNode {
+            kind: |ex|::TNODE_DATA_APP,
+            child: 0u64,
+            identity_hash: 0u64,
+            fields_start: 0u64,
+            fields_len: 2u64
+        }
+    ];
+    let field_refs: [u64; 2] = [3u64, 2u64];
+    let roots: [u64; 1] = [4u64];
+    mutable work: [u64; 16];
+    mutable apps: [u64; 8];
+    mutable out_ids: [u64; 8];
+
+    let ext_cnt: u64 = |ex|::collect_open_identities(
+        @nodes[..],
+        @field_refs[..],
+        @roots[..],
+        |ex|::TNODE_OPEN_ARRAY,
+        @mutable work[..],
+        @mutable apps[..],
+        @mutable out_ids[..]
+    );
+    assert_true(ext_cnt == 1u64 && out_ids[0u64] == 202u64);
+
+    let wid_cnt: u64 = |ex|::collect_open_identities(
+        @nodes[..],
+        @field_refs[..],
+        @roots[..],
+        |ex|::TNODE_OPEN_WIDTH,
+        @mutable work[..],
+        @mutable apps[..],
+        @mutable out_ids[..]
+    );
+    assert_true(wid_cnt == 1u64 && out_ids[0u64] == 101u64);
+}
+
+public machine test_resolve_array_extent_cases()
+    satisfies Stage05ArrayStorageTests::run
+    crashes? Trap
+    terminates?
+{
+    let open_table: [|ex|::OpenExtentEntry; 1] = [|ex|::OpenExtentEntry { identity_hash: 777u64, owner: 3u64, value_id: 5u64 }];
+
+    // Declared literal -> Literal(16).
+    let lit_in: |ex|::ExtentResolveInput = |ex|::ExtentResolveInput {
+        is_const_param_not_const: false,
+        is_named_const: false,
+        has_declared_literal: true,
+        declared_literal: 16u64,
+        has_declared_recipe: false,
+        recipe_context_count: 0u64,
+        recipe_app_id: 0u64,
+        const_pending_target_obs: false,
+        const_carrier_valid: false,
+        const_app_id: 0u64,
+        has_closed_expr_val: false,
+        closed_expr_fits_u64: false,
+        closed_expr_val: 0u64,
+        ref_identity_hash: 0u64
+    };
+    let r_lit: |ex|::ExtentResolveResult = |ex|::resolve_array_extent(lit_in, @open_table[..]);
+    assert_true(r_lit.status == |ex|::EXT_OK && r_lit.kind == |ex|::RESOLVED_LITERAL && r_lit.value_or_len == 16u64);
+
+    // Recipe with non-unique context -> ForeignIdentity.
+    let bad_recipe: |ex|::ExtentResolveInput = |ex|::ExtentResolveInput {
+        is_const_param_not_const: false,
+        is_named_const: false,
+        has_declared_literal: false,
+        declared_literal: 0u64,
+        has_declared_recipe: true,
+        recipe_context_count: 2u64,
+        recipe_app_id: 1u64,
+        const_pending_target_obs: false,
+        const_carrier_valid: false,
+        const_app_id: 0u64,
+        has_closed_expr_val: false,
+        closed_expr_fits_u64: false,
+        closed_expr_val: 0u64,
+        ref_identity_hash: 0u64
+    };
+    assert_true(|ex|::resolve_array_extent(bad_recipe, @open_table[..]).status == |ex|::EXT_FOREIGN);
+
+    // Open extent fallback resolves owner=3, value=5; unknown identity refuses as ForeignIdentity.
+    let open_in: |ex|::ExtentResolveInput = |ex|::ExtentResolveInput {
+        is_const_param_not_const: false,
+        is_named_const: false,
+        has_declared_literal: false,
+        declared_literal: 0u64,
+        has_declared_recipe: false,
+        recipe_context_count: 0u64,
+        recipe_app_id: 0u64,
+        const_pending_target_obs: false,
+        const_carrier_valid: false,
+        const_app_id: 0u64,
+        has_closed_expr_val: false,
+        closed_expr_fits_u64: false,
+        closed_expr_val: 0u64,
+        ref_identity_hash: 777u64
+    };
+    let r_open: |ex|::ExtentResolveResult = |ex|::resolve_array_extent(open_in, @open_table[..]);
+    assert_true(r_open.status == |ex|::EXT_OK && r_open.kind == |ex|::RESOLVED_PARAMETER && r_open.owner == 3u64 && r_open.value_or_len == 5u64);
+
+    let miss_in: |ex|::ExtentResolveInput = |ex|::ExtentResolveInput {
+        is_const_param_not_const: false,
+        is_named_const: false,
+        has_declared_literal: false,
+        declared_literal: 0u64,
+        has_declared_recipe: false,
+        recipe_context_count: 0u64,
+        recipe_app_id: 0u64,
+        const_pending_target_obs: false,
+        const_carrier_valid: false,
+        const_app_id: 0u64,
+        has_closed_expr_val: false,
+        closed_expr_fits_u64: false,
+        closed_expr_val: 0u64,
+        ref_identity_hash: 999u64
+    };
+    assert_true(|ex|::resolve_array_extent(miss_in, @open_table[..]).status == |ex|::EXT_FOREIGN);
+}
