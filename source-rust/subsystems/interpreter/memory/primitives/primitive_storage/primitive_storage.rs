@@ -49,8 +49,9 @@ pub(crate) fn primitive_store_plan(
                     )
                 })
         })?;
+    let types = program.structural_types();
     let restriction = terminal_semantics::primitive_store_restriction(
-        program.structural_types().values(),
+        types,
         program.catalogs.types.structural_domains.iter(),
         root,
         whole,
@@ -59,7 +60,7 @@ pub(crate) fn primitive_store_plan(
         path,
     )?;
     let predicates = terminal_semantics::primitive_store_byte_predicates(
-        program.structural_types().values(),
+        types,
         program.catalogs.types.structural_domains.iter(),
         root,
         whole,

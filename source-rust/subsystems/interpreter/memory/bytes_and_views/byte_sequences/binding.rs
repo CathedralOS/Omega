@@ -327,7 +327,7 @@ impl ByteSequenceBinding {
             return if value == descriptor_home.as_ref().unwrap_or(referent)
                 && descriptor_home.as_ref().is_none_or(|home| {
                     terminal_semantics::descriptor_reborrow_matches(
-                        structural_types.values(),
+                        structural_types,
                         referent.structural_type,
                         StructuralAccess::MutableBorrow,
                         Some(StructuralAccess::MutableBorrow),
@@ -991,10 +991,9 @@ impl TerminalExecution<'_> {
         argument: &StructuralArgument,
     ) -> Result<Option<(TerminalStructuralValue, ByteSequenceBinding)>, TerminalInterpretError>
     {
-        if borrowed_storage_parameter(parameter, self.structural_types().values())
-            && borrowed_storage_reference_ceiling(parameter, self.structural_types().values())
-                .is_none()
-        {
+        let types = self.structural_types();
+        let storage_ceiling = borrowed_storage_reference_ceiling(parameter, types);
+        if borrowed_storage_parameter(parameter, types) && storage_ceiling.is_none() {
             return Ok(None);
         }
         if parameter.access == StructuralAccess::Owned {
@@ -1008,24 +1007,19 @@ impl TerminalExecution<'_> {
         else {
             return Ok(None);
         };
-        if !self
-            .structural_types()
+        if !types
             .get(&value.structural_type)
             .is_some_and(|row| row.shape.is_borrowed_byte_carrier())
         {
             return Ok(None);
         }
-        let storage_ceiling =
-            borrowed_storage_reference_ceiling(parameter, self.structural_types().values());
         let claimed_elsewhere =
             crate::engine::custody::place_is_claimed(&self.live_claims, argument.place)
                 && !self
                     .byte_descriptor_binding(argument, &value)
                     .is_ok_and(|binding| self.is_live_activation_descriptor(&binding, &value));
-        if !(terminal_semantics::view_descriptor_parameter(
-            parameter,
-            self.structural_types().values(),
-        ) || storage_ceiling.is_some())
+        if !(terminal_semantics::view_descriptor_parameter(parameter, types)
+            || storage_ceiling.is_some())
             || argument.access != parameter.access
             || !parameter.projected_qualifications.is_empty()
             || claimed_elsewhere
@@ -1039,7 +1033,7 @@ impl TerminalExecution<'_> {
             .map_err(|error| error.in_argument_preparation("byte descriptor backing relation"))?;
         let requested_access = storage_ceiling.unwrap_or(parameter.access);
         if !terminal_semantics::descriptor_reborrow_matches(
-            self.structural_types().values(),
+            types,
             value.structural_type,
             parameter.access,
             Some(binding.access()),

@@ -647,7 +647,7 @@ pub(crate) fn scalar_storage(
             ));
         }
         let path = terminal_semantics::canonical_structural_storage_path(
-            execution.structural_types().values(),
+            execution.structural_types(),
             referent.structural_type,
             &leaf.path,
         )
@@ -785,7 +785,7 @@ pub(crate) fn capture(
             } => {
                 let initialized = if let Some(loan) = array_loan {
                     let selected = terminal_semantics::canonical_structural_storage_path(
-                        execution.structural_types().values(),
+                        execution.structural_types(),
                         referent.structural_type,
                         &leaf.path,
                     )

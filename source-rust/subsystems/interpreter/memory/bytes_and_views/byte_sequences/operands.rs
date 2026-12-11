@@ -18,7 +18,7 @@ impl TerminalExecution<'_> {
         let selected = terminal_semantics::runtime_structural_path_tip(types, root, &source.path)
             .ok_or(malformed())?;
         if !matches!(selected.shape, StructuralTypeShape::FixedArray { .. })
-            || terminal_semantics::fixed_byte_extent(types.values(), selected.id).is_none()
+            || terminal_semantics::fixed_byte_extent(types, selected.id).is_none()
         {
             return Ok(None);
         }

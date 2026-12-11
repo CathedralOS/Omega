@@ -19,16 +19,21 @@ fn validate_replacement_receipts(
     projected: &[(ClaimId, LiveClaim)],
     receipts: &[CompletionReceipt],
 ) -> Result<(), TerminalInterpretError> {
+    if receipts.len() != projected.len() {
+        return Err(TerminalInterpretError::CompletionReceiptMismatch);
+    }
+    if receipts.is_empty() {
+        return Ok(());
+    }
     // The live claim projection follows the calling frame's claim identity order.
     let mut supplied: Vec<_> = receipts.iter().collect();
     supplied.sort_unstable_by_key(|receipt| receipt.claim);
-    if supplied.len() != projected.len()
-        || supplied
-            .into_iter()
-            .zip(projected)
-            .any(|(receipt, (id, claim))| {
-                receipt.argument_index != 1 || receipt.claim != *id || receipt.path != claim.path
-            })
+    if supplied
+        .into_iter()
+        .zip(projected)
+        .any(|(receipt, (id, claim))| {
+            receipt.argument_index != 1 || receipt.claim != *id || receipt.path != claim.path
+        })
     {
         return Err(TerminalInterpretError::CompletionReceiptMismatch);
     }
@@ -98,7 +103,7 @@ impl TerminalExecution<'_> {
             || (kind == TerminalAccessorKind::Write
                 && !custody.vacant_fields.iter().any(|p| p == field_path)
                 && !terminal_semantics::discardable_store_value(
-                    types.values(),
+                    types,
                     value_type,
                     multiplicity,
                     !expected.is_empty(),

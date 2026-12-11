@@ -48,7 +48,7 @@ impl TerminalExecution<'_> {
             if let Some((producer, structural_type)) = result {
                 let operation = machine.operation(producer).ok_or(malformed())?;
                 let result = operation.result.structural().ok_or(malformed())?;
-                if result_access(types.values(), result) != Some(StructuralAccess::MutableBorrow)
+                if result_access(types, result) != Some(StructuralAccess::MutableBorrow)
                     || result.place != place
                     || result.structural_type != structural_type
                     || result.multiplicity != StructuralMultiplicity::Affine
@@ -69,7 +69,7 @@ impl TerminalExecution<'_> {
                 let parameter = machine.structural_parameter(place).ok_or(malformed())?;
                 if parameter.access != StructuralAccess::MutableBorrow
                     || (parameter.multiplicity != StructuralMultiplicity::Unrestricted
-                        && !view_descriptor_parameter(parameter, types.values()))
+                        && !view_descriptor_parameter(parameter, types))
                 {
                     return Err(malformed());
                 }

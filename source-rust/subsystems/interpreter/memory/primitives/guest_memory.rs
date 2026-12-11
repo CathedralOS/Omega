@@ -462,7 +462,7 @@ impl TerminalExecution<'_> {
                     .ok()
                     .and_then(|root_ty| {
                         terminal_semantics::primitive_read_projection_type(
-                            self.structural_types().values(),
+                            self.structural_types(),
                             root_ty,
                             &source.path,
                         )

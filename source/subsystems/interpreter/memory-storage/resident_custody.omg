@@ -1,0 +1,156 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/memory/providers/resident/structural_custody.rs
+//
+// Resident custody transfer preflight: accessor argument shape, copyable read
+// and discardable write checks, completion receipt verification (with empty
+// fast-path), and structural return slot admission.
+
+public const ACCESSOR_KIND_READ: u8 = 0u8;
+public const ACCESSOR_KIND_TAKE: u8 = 1u8;
+public const ACCESSOR_KIND_WRITE: u8 = 2u8;
+public const ACCESSOR_KIND_SWAP: u8 = 3u8;
+
+public const CUSTODY_ACCESS_OWNED: u8 = 0u8;
+public const CUSTODY_ACCESS_SHARED_BORROW: u8 = 1u8;
+public const CUSTODY_ACCESS_MUTABLE_BORROW: u8 = 2u8;
+
+public const RESIDENT_RESULT_UNIT: u8 = 0u8;
+public const RESIDENT_RESULT_STRUCTURAL: u8 = 1u8;
+
+public const RESIDENT_CUSTODY_OK: u8 = 0u8;
+public const RESIDENT_CUSTODY_MALFORMED: u8 = 1u8;
+public const RESIDENT_CUSTODY_CLAIM_TRANSFER_MISMATCH: u8 = 2u8;
+public const RESIDENT_CUSTODY_COMPLETION_RECEIPT_MISMATCH: u8 = 3u8;
+
+public data ProjectedClaimEntry [copy] {
+    claim_identity: u64;
+    path_tag: u64;
+}
+
+public data CompletionReceiptEntry [copy] {
+    argument_index: u64;
+    claim_identity: u64;
+    path_tag: u64;
+}
+
+public data ResidentTransferInput [copy] {
+    accessor_kind: u8;
+    argument_count: u64;
+    second_argument_access: u8;
+    projection_is_active: bool;
+    selected_type_matches_value_type: bool;
+    declaration_is_copyable: bool;
+    expected_claim_count: u64;
+    field_is_vacant: bool;
+    store_value_discardable: bool;
+    operation_result_kind: u8;
+    has_decoded_value: bool;
+    result_place_in_use: bool;
+    result_type_matches: bool;
+    decoded_type_matches: bool;
+    result_multiplicity_matches: bool;
+    result_establishments_empty: bool;
+    result_qualifications_covered: bool;
+}
+
+public machine accessor_arguments_admitted(
+    accessor_kind: u8,
+    argument_count: u64,
+    second_argument_access: u8
+) -> bool {
+    match accessor_kind == ACCESSOR_KIND_WRITE || accessor_kind == ACCESSOR_KIND_SWAP {
+        true -> argument_count == 2u64 && second_argument_access == CUSTODY_ACCESS_OWNED,
+        false ->
+            match accessor_kind == ACCESSOR_KIND_READ || accessor_kind == ACCESSOR_KIND_TAKE {
+                true -> argument_count == 1u64,
+                false -> false
+            }
+    }
+}
+
+machine receipts_match_projected_loop(
+    projected_claims: @[ProjectedClaimEntry],
+    sorted_receipts: @[CompletionReceiptEntry],
+    entry_index: u64
+) -> bool
+    requires entry_index <= projected_claims.length
+    requires projected_claims.length == sorted_receipts.length
+    terminates by projected_claims.length - entry_index
+{
+    match entry_index < projected_claims.length {
+        false -> true,
+        true -> {
+            let projected: ProjectedClaimEntry = projected_claims[entry_index];
+            let receipt: CompletionReceiptEntry = sorted_receipts[entry_index];
+            match receipt.argument_index == 1u64 && receipt.claim_identity == projected.claim_identity && receipt.path_tag == projected.path_tag {
+                false -> false,
+                true -> receipts_match_projected_loop(projected_claims, sorted_receipts, entry_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `validate_replacement_receipts` with fast length check and empty-slice short-circuit.
+public machine validate_replacement_receipts_sorted(
+    projected_claims: @[ProjectedClaimEntry],
+    sorted_receipts: @[CompletionReceiptEntry]
+) -> bool {
+    match projected_claims.length == sorted_receipts.length {
+        false -> false,
+        true ->
+            match sorted_receipts.length == 0u64 {
+                true -> true,
+                false -> receipts_match_projected_loop(projected_claims, sorted_receipts, 0u64)
+            }
+    }
+}
+
+public machine validate_resident_custody_transfer(
+    transfer_input: ResidentTransferInput,
+    projected_claims: @[ProjectedClaimEntry],
+    sorted_receipts: @[CompletionReceiptEntry]
+) -> u8 {
+    match accessor_arguments_admitted(transfer_input.accessor_kind, transfer_input.argument_count, transfer_input.second_argument_access) {
+        false -> RESIDENT_CUSTODY_MALFORMED,
+        true ->
+            match transfer_input.projection_is_active {
+                false -> RESIDENT_CUSTODY_CLAIM_TRANSFER_MISMATCH,
+                true -> {
+                    let copyable_read_ok: bool = transfer_input.accessor_kind != ACCESSOR_KIND_READ || transfer_input.declaration_is_copyable;
+                    match transfer_input.selected_type_matches_value_type && copyable_read_ok {
+                        false -> RESIDENT_CUSTODY_MALFORMED,
+                        true -> {
+                            let read_claim_conflict: bool = transfer_input.accessor_kind == ACCESSOR_KIND_READ && transfer_input.expected_claim_count != 0u64;
+                            let write_claim_conflict: bool = transfer_input.accessor_kind == ACCESSOR_KIND_WRITE && !transfer_input.field_is_vacant
+                                && !transfer_input.store_value_discardable;
+                            match read_claim_conflict || write_claim_conflict {
+                                true -> RESIDENT_CUSTODY_CLAIM_TRANSFER_MISMATCH,
+                                false ->
+                                    match validate_replacement_receipts_sorted(projected_claims, sorted_receipts) {
+                                        false -> RESIDENT_CUSTODY_COMPLETION_RECEIPT_MISMATCH,
+                                        true ->
+                                            match transfer_input.accessor_kind == ACCESSOR_KIND_WRITE {
+                                                true ->
+                                                    match transfer_input.operation_result_kind == RESIDENT_RESULT_UNIT && !transfer_input.has_decoded_value {
+                                                        true -> RESIDENT_CUSTODY_OK,
+                                                        false -> RESIDENT_CUSTODY_MALFORMED
+                                                    },
+                                                false -> {
+                                                    let structural_result_ok: bool = transfer_input.operation_result_kind == RESIDENT_RESULT_STRUCTURAL
+                                                        && transfer_input.has_decoded_value && !transfer_input.result_place_in_use && transfer_input.result_type_matches
+                                                        && transfer_input.decoded_type_matches && transfer_input.result_multiplicity_matches && transfer_input.result_establishments_empty
+                                                        && transfer_input.result_qualifications_covered;
+                                                    match structural_result_ok {
+                                                        true -> RESIDENT_CUSTODY_OK,
+                                                        false -> RESIDENT_CUSTODY_MALFORMED
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}

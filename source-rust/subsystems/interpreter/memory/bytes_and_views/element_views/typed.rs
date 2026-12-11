@@ -86,7 +86,7 @@ impl TerminalExecution<'_> {
         target_element: StructuralTypeId,
     ) -> Result<TypedElementView, TerminalInterpretError> {
         let relation = terminal_semantics::element_representation_relation(
-            self.structural_types().values(),
+            self.structural_types(),
             source_element,
             target_element,
             source.access,

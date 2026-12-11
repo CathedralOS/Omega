@@ -223,7 +223,7 @@ impl TerminalExecution<'_> {
             if let Some(crate::storage::reference::AggregateViewTip::Aggregate { view, backing }) =
                 selected.view
                 && (view.byte_offset != 0
-                    || reference_storage_size(self.structural_types().values(), backing)
+                    || reference_storage_size(self.structural_types(), backing)
                         != Some(view.byte_length))
             {
                 return Err(TerminalInterpretError::StructuralArgumentPreparation {
@@ -633,7 +633,7 @@ impl TerminalExecution<'_> {
         observed_path: &[StructuralPathSegment],
     ) -> Result<u64, TerminalInterpretError> {
         let scalar = terminal_semantics::primitive_read_projection_type(
-            self.structural_types().values(),
+            self.structural_types(),
             self.live_structural_type(source.place)?,
             &source.path,
         );
@@ -701,7 +701,7 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         let scalar_type = terminal_semantics::primitive_read_projection_type(
-            self.structural_types().values(),
+            self.structural_types(),
             self.live_structural_type(source.place)?,
             &source.path,
         );
