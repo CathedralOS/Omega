@@ -1,5 +1,7 @@
 use memory_ordering_and_layouts.omg as mol;
 use result_custody_and_entry_results.omg as rcer;
+use adapters_and_observations.omg as aao;
+use aggregate_plans.omg as ap;
 
 public trait InterpreterEmbeddingBoundaryValuesTests {
     machine run()
@@ -291,4 +293,146 @@ public machine test_entry_result_request_merge_and_lifecycle()
         @mutable matched_2[..]
     );
     require_true(disagreed.status == |rcer|::ENTRY_RESULT_CARRIER_DISAGREEMENT);
+}
+
+public machine test_adapters_suspension_and_call_observations()
+    satisfies InterpreterEmbeddingBoundaryValuesTests::run
+    crashes? Trap
+    terminates?
+{
+    let scalar_import: |aao|::ImportAdapterDescriptor = |aao|::ImportAdapterDescriptor {
+        completion_kind: |aao|::COMPLETION_NORMAL_RETURN,
+        structural_parameter_count: 0u64,
+        result_kind: |aao|::IMPORT_RESULT_SCALAR,
+        result_scalar_carrier: 2u32,
+        serves_contained: false
+    };
+    require_true(|aao|::validate_scalar_import_contract(scalar_import) == |aao|::ADAPTER_CONTRACT_OK);
+    require_true(|aao|::validate_unit_import_contract(scalar_import) == |aao|::ADAPTER_CONTRACT_RESULT_KIND_UNSUPPORTED);
+    require_true(!|aao|::adapter_serves_contained_execution(scalar_import));
+    let contained_scalar: |aao|::ImportAdapterDescriptor = |aao|::enable_contained_execution(scalar_import);
+    require_true(|aao|::adapter_serves_contained_execution(contained_scalar));
+
+    let external_import: |aao|::ImportAdapterDescriptor = |aao|::ImportAdapterDescriptor {
+        completion_kind: |aao|::COMPLETION_EXTERNAL,
+        structural_parameter_count: 0u64,
+        result_kind: |aao|::IMPORT_RESULT_UNIT,
+        result_scalar_carrier: 0u32,
+        serves_contained: false
+    };
+    require_true(|aao|::validate_unit_import_contract(external_import) == |aao|::ADAPTER_CONTRACT_EXTERNAL_UNSUPPORTED);
+
+    let expected_args: [u32; 2] = [1u32, 3u32];
+    let matching_args: [u32; 2] = [1u32, 3u32];
+    let mismatched_args: [u32; 2] = [1u32, 4u32];
+    require_true(|aao|::check_scalar_arguments_match_signature(@expected_args[..], 2u64, @matching_args[..], 2u64));
+    require_true(!|aao|::check_scalar_arguments_match_signature(@expected_args[..], 2u64, @mismatched_args[..], 2u64));
+
+    let park_ok: |aao|::ParkOccurrenceResult = |aao|::mint_fresh_park_occurrence(true, 42u64, 9u64);
+    require_true(park_ok.is_valid && park_ok.namespace_id == 42u64 && park_ok.visit_number == 10u64);
+    let park_overflow: |aao|::ParkOccurrenceResult = |aao|::mint_fresh_park_occurrence(true, 42u64, 18446744073709551615u64);
+    require_true(!park_overflow.is_valid);
+    let park_missing_ns: |aao|::ParkOccurrenceResult = |aao|::mint_fresh_park_occurrence(false, 0u64, 0u64);
+    require_true(!park_missing_ns.is_valid);
+
+    let param_order: [u8; 4] = [
+        |aao|::PARAM_KIND_SCALAR,
+        |aao|::PARAM_KIND_STRUCTURAL,
+        |aao|::PARAM_KIND_SCALAR,
+        |aao|::PARAM_KIND_STRUCTURAL
+    ];
+    require_true(|aao|::compute_call_observation_carrier_index(@param_order[..], 2u64) == 1u64);
+    require_true(|aao|::compute_call_observation_carrier_index(@param_order[..], 3u64) == 1u64);
+
+    let selectors: [|aao|::CallObservationSelector; 3] = [
+        |aao|::CallObservationSelector {
+            caller_machine_id: 1u64,
+            operation_id: 5u64,
+            callee_machine_id: 2u64,
+            argument_position: 0u32,
+            parameter_kind: |aao|::PARAM_KIND_SCALAR,
+            carrier_index: 0u64
+        },
+        |aao|::CallObservationSelector {
+            caller_machine_id: 1u64,
+            operation_id: 5u64,
+            callee_machine_id: 2u64,
+            argument_position: 2u32,
+            parameter_kind: |aao|::PARAM_KIND_SCALAR,
+            carrier_index: 1u64
+        },
+        |aao|::CallObservationSelector {
+            caller_machine_id: 1u64,
+            operation_id: 9u64,
+            callee_machine_id: 3u64,
+            argument_position: 0u32,
+            parameter_kind: |aao|::PARAM_KIND_STRUCTURAL,
+            carrier_index: 0u64
+        }
+    ];
+    require_true(|aao|::verify_call_observation_selectors_unique_sorted(@selectors[..], 3u64));
+    let range: |aao|::CallObservationRange = |aao|::find_call_observation_range(@selectors[..], 3u64, 1u64, 5u64, 2u64);
+    require_true(range.start_index == 0u64 && range.end_index == 2u64);
+    let miss_range: |aao|::CallObservationRange = |aao|::find_call_observation_range(@selectors[..], 3u64, 1u64, 6u64, 2u64);
+    require_true(miss_range.start_index == miss_range.end_index);
+}
+
+public machine test_aggregate_plan_summaries_and_indexed_lookup()
+    satisfies InterpreterEmbeddingBoundaryValuesTests::run
+    crashes? Trap
+    terminates?
+{
+    let nodes: [|ap|::IndexedNodeSummary; 2] = [
+        |ap|::IndexedNodeSummary {
+            structural_type_id: 10u64,
+            has_count: true,
+            leaf_count: 3u64,
+            requires_erased_establishment: false,
+            is_scalar_only: true
+        },
+        |ap|::IndexedNodeSummary {
+            structural_type_id: 25u64,
+            has_count: false,
+            leaf_count: 0u64,
+            requires_erased_establishment: true,
+            is_scalar_only: false
+        }
+    ];
+    let fields: [|ap|::RecordFieldDescriptor; 3] = [
+        |ap|::RecordFieldDescriptor {
+            field_kind: |ap|::AGGREGATE_FIELD_SCALAR,
+            child_structural_type_id: 0u64,
+            is_erased: false
+        },
+        |ap|::RecordFieldDescriptor {
+            field_kind: |ap|::AGGREGATE_FIELD_STRUCTURAL,
+            child_structural_type_id: 10u64,
+            is_erased: false
+        },
+        |ap|::RecordFieldDescriptor {
+            field_kind: |ap|::AGGREGATE_FIELD_SCALAR,
+            child_structural_type_id: 0u64,
+            is_erased: true
+        }
+    ];
+
+    let record_summary: |ap|::AggregateSummaryResult = |ap|::summarize_record_aggregate_single_pass(@fields[..], 3u64, @nodes[..], 2u64);
+    require_true(record_summary.is_valid && record_summary.has_count && record_summary.leaf_count == 4u64);
+    require_true(record_summary.requires_erased_establishment && record_summary.is_scalar_only);
+
+    // Zero-length outer array suppresses inner count overflow and erased establishment.
+    let zero_array: |ap|::AggregateSummaryResult = |ap|::summarize_fixed_array_aggregate(nodes[1u64], 0u64);
+    require_true(zero_array.is_valid && zero_array.has_count && zero_array.leaf_count == 0u64);
+    require_true(!zero_array.requires_erased_establishment);
+
+    let non_zero_array: |ap|::AggregateSummaryResult = |ap|::summarize_fixed_array_aggregate(nodes[0u64], 5u64);
+    require_true(non_zero_array.is_valid && non_zero_array.has_count && non_zero_array.leaf_count == 15u64);
+
+    let sum_cases: [|ap|::SumCaseRange; 2] = [
+        |ap|::SumCaseRange { field_start_index: 0u64, field_count: 1u64 },
+        |ap|::SumCaseRange { field_start_index: 0u64, field_count: 2u64 }
+    ];
+    let sum_summary: |ap|::AggregateSummaryResult = |ap|::summarize_sum_aggregate(@sum_cases[..], 2u64, @fields[..], @nodes[..], 2u64);
+    require_true(sum_summary.is_valid && sum_summary.has_count && sum_summary.leaf_count == 5u64);
+    require_true(!sum_summary.is_scalar_only);
 }

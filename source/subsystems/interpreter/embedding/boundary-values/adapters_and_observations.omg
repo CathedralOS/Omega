@@ -1,0 +1,350 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/embedding/adapters.rs
+//   - source-rust/subsystems/interpreter/embedding/suspension.rs
+//   - source-rust/subsystems/interpreter/embedding/call_observations.rs
+//
+// Fail-fast import adapter contract checks (including contained execution parity
+// for both scalar and unit imports), park occurrence minting, and binary-searched
+// direct-call observation selector indexing.
+
+public const COMPLETION_NORMAL_RETURN: u8 = 0u8;
+public const COMPLETION_EXTERNAL: u8 = 1u8;
+
+public const IMPORT_RESULT_UNIT: u8 = 0u8;
+public const IMPORT_RESULT_SCALAR: u8 = 1u8;
+public const IMPORT_RESULT_OTHER: u8 = 2u8;
+
+public const ADAPTER_CONTRACT_OK: u8 = 0u8;
+public const ADAPTER_CONTRACT_EXTERNAL_UNSUPPORTED: u8 = 1u8;
+public const ADAPTER_CONTRACT_STRUCTURAL_PARAMS_UNSUPPORTED: u8 = 2u8;
+public const ADAPTER_CONTRACT_RESULT_KIND_UNSUPPORTED: u8 = 3u8;
+
+public const PARAM_KIND_SCALAR: u8 = 0u8;
+public const PARAM_KIND_STRUCTURAL: u8 = 1u8;
+
+public data ImportAdapterDescriptor [copy] {
+    completion_kind: u8;
+    structural_parameter_count: u64;
+    result_kind: u8;
+    result_scalar_carrier: u32;
+    serves_contained: bool;
+}
+
+public machine validate_scalar_import_contract(
+    descriptor: ImportAdapterDescriptor
+) -> u8 {
+    match descriptor.completion_kind == COMPLETION_NORMAL_RETURN {
+        false -> ADAPTER_CONTRACT_EXTERNAL_UNSUPPORTED,
+        true ->
+            match descriptor.structural_parameter_count == 0u64 {
+                false -> ADAPTER_CONTRACT_STRUCTURAL_PARAMS_UNSUPPORTED,
+                true ->
+                    match descriptor.result_kind == IMPORT_RESULT_SCALAR {
+                        true -> ADAPTER_CONTRACT_OK,
+                        false -> ADAPTER_CONTRACT_RESULT_KIND_UNSUPPORTED
+                    }
+            }
+    }
+}
+
+public machine validate_unit_import_contract(
+    descriptor: ImportAdapterDescriptor
+) -> u8 {
+    match descriptor.completion_kind == COMPLETION_NORMAL_RETURN {
+        false -> ADAPTER_CONTRACT_EXTERNAL_UNSUPPORTED,
+        true ->
+            match descriptor.structural_parameter_count == 0u64 {
+                false -> ADAPTER_CONTRACT_STRUCTURAL_PARAMS_UNSUPPORTED,
+                true ->
+                    match descriptor.result_kind == IMPORT_RESULT_UNIT {
+                        true -> ADAPTER_CONTRACT_OK,
+                        false -> ADAPTER_CONTRACT_RESULT_KIND_UNSUPPORTED
+                    }
+            }
+    }
+}
+
+public machine enable_contained_execution(
+    descriptor: ImportAdapterDescriptor
+) -> ImportAdapterDescriptor {
+    ImportAdapterDescriptor {
+        completion_kind: descriptor.completion_kind,
+        structural_parameter_count: descriptor.structural_parameter_count,
+        result_kind: descriptor.result_kind,
+        result_scalar_carrier: descriptor.result_scalar_carrier,
+        serves_contained: true
+    }
+}
+
+public machine adapter_serves_contained_execution(
+    descriptor: ImportAdapterDescriptor
+) -> bool {
+    descriptor.serves_contained
+}
+
+machine check_scalar_argument_carriers_loop(
+    expected_carriers: @[u32],
+    actual_carriers: @[u32],
+    carrier_count: u64,
+    carrier_index: u64
+) -> bool
+    requires carrier_count <= expected_carriers.length
+    requires carrier_count <= actual_carriers.length
+    requires carrier_index <= carrier_count
+    terminates?
+{
+    match carrier_index < carrier_count {
+        false -> true,
+        true ->
+            match expected_carriers[carrier_index] == actual_carriers[carrier_index] {
+                false -> false,
+                true -> check_scalar_argument_carriers_loop(expected_carriers, actual_carriers, carrier_count, carrier_index + 1u64)
+            }
+    }
+}
+
+public machine check_scalar_arguments_match_signature(
+    expected_carriers: @[u32],
+    expected_count: u64,
+    actual_carriers: @[u32],
+    actual_count: u64
+) -> bool
+    requires expected_count <= expected_carriers.length
+    requires actual_count <= actual_carriers.length
+    terminates?
+{
+    match expected_count == actual_count {
+        false -> false,
+        true -> check_scalar_argument_carriers_loop(expected_carriers, actual_carriers, expected_count, 0u64)
+    }
+}
+
+// Park occurrence minting (mirrors `suspension.rs`).
+
+public data ParkOccurrenceResult [copy] {
+    is_valid: bool;
+    namespace_id: u64;
+    visit_number: u64;
+}
+
+public machine mint_fresh_park_occurrence(
+    has_namespace: bool,
+    namespace_id: u64,
+    last_visit: u64
+) -> ParkOccurrenceResult {
+    match has_namespace {
+        false -> ParkOccurrenceResult { is_valid: false, namespace_id: 0u64, visit_number: 0u64 },
+        true ->
+            match last_visit == 18446744073709551615u64 {
+                true -> ParkOccurrenceResult { is_valid: false, namespace_id: 0u64, visit_number: 0u64 },
+                false -> ParkOccurrenceResult {
+                        is_valid: true,
+                        namespace_id: namespace_id,
+                        visit_number: last_visit + 1u64
+                    }
+            }
+    }
+}
+
+// Direct-call observation selector indexing (mirrors `call_observations.rs`).
+
+public data CallObservationSelector [copy] {
+    caller_machine_id: u64;
+    operation_id: u64;
+    callee_machine_id: u64;
+    argument_position: u32;
+    parameter_kind: u8;
+    carrier_index: u64;
+}
+
+public data CallObservationRange [copy] {
+    start_index: u64;
+    end_index: u64;
+}
+
+machine count_prior_parameters_of_kind_loop(
+    parameter_order: @[u8],
+    stop_position: u64,
+    parameter_index: u64,
+    target_kind: u8,
+    matched_count: u64
+) -> u64
+    requires stop_position <= parameter_order.length
+    requires parameter_index <= stop_position
+    requires matched_count <= parameter_index
+    terminates?
+{
+    match parameter_index < stop_position {
+        false -> matched_count,
+        true -> {
+            let next_count: u64 = match parameter_order[parameter_index] == target_kind {
+                true -> matched_count + 1u64,
+                false -> matched_count
+            };
+            count_prior_parameters_of_kind_loop(parameter_order, stop_position, parameter_index + 1u64, target_kind, next_count)
+        }
+    }
+}
+
+public machine compute_call_observation_carrier_index(
+    parameter_order: @[u8],
+    argument_position: u64
+) -> u64
+    requires argument_position < parameter_order.length
+    terminates?
+{
+    let target_kind: u8 = parameter_order[argument_position];
+    count_prior_parameters_of_kind_loop(parameter_order, argument_position, 0u64, target_kind, 0u64)
+}
+
+machine selector_call_key_less_than(
+    selector: CallObservationSelector,
+    caller_machine_id: u64,
+    operation_id: u64,
+    callee_machine_id: u64
+) -> bool {
+    match selector.caller_machine_id != caller_machine_id {
+        true -> selector.caller_machine_id < caller_machine_id,
+        false ->
+            match selector.operation_id != operation_id {
+                true -> selector.operation_id < operation_id,
+                false -> selector.callee_machine_id < callee_machine_id
+            }
+    }
+}
+
+machine selector_call_key_equals(
+    selector: CallObservationSelector,
+    caller_machine_id: u64,
+    operation_id: u64,
+    callee_machine_id: u64
+) -> bool {
+    selector.caller_machine_id == caller_machine_id && selector.operation_id == operation_id && selector.callee_machine_id == callee_machine_id
+}
+
+machine selector_strictly_less_than(
+    left_selector: CallObservationSelector,
+    right_selector: CallObservationSelector
+) -> bool {
+    match left_selector.caller_machine_id != right_selector.caller_machine_id {
+        true -> left_selector.caller_machine_id < right_selector.caller_machine_id,
+        false ->
+            match left_selector.operation_id != right_selector.operation_id {
+                true -> left_selector.operation_id < right_selector.operation_id,
+                false ->
+                    match left_selector.callee_machine_id != right_selector.callee_machine_id {
+                        true -> left_selector.callee_machine_id < right_selector.callee_machine_id,
+                        false -> left_selector.argument_position < right_selector.argument_position
+                    }
+            }
+    }
+}
+
+machine verify_selectors_strictly_sorted_loop(
+    selectors: @[CallObservationSelector],
+    last_pair_index: u64,
+    selector_index: u64
+) -> bool
+    requires last_pair_index <
+    selectors.length
+    requires selector_index <= last_pair_index
+    terminates?
+{
+    match selector_index < last_pair_index {
+        false -> true,
+        true -> {
+            let next_index: u64 = selector_index + 1u64;
+            match selector_strictly_less_than(selectors[selector_index], selectors[next_index]) {
+                false -> false,
+                true -> verify_selectors_strictly_sorted_loop(selectors, last_pair_index, next_index)
+            }
+        }
+    }
+}
+
+public machine verify_call_observation_selectors_unique_sorted(
+    selectors: @[CallObservationSelector],
+    selector_count: u64
+) -> bool
+    requires selector_count <=
+    selectors.length
+    terminates?
+{
+    match selector_count <= 1u64 {
+        true -> true,
+        false -> verify_selectors_strictly_sorted_loop(selectors, selector_count - 1u64, 0u64)
+    }
+}
+
+machine lower_bound_call_selector_loop(
+    sorted_selectors: @[CallObservationSelector],
+    caller_machine_id: u64,
+    operation_id: u64,
+    callee_machine_id: u64,
+    low_index: u64,
+    high_index: u64
+) -> u64
+    requires high_index <= sorted_selectors.length
+    requires low_index <= high_index
+    ensures result <= high_index
+    terminates?
+{
+    match low_index < high_index {
+        false -> low_index,
+        true -> {
+            let half_span: u64 = (high_index - low_index) / 2u64;
+            let middle_index: u64 = low_index + half_span;
+            match selector_call_key_less_than(sorted_selectors[middle_index], caller_machine_id, operation_id, callee_machine_id) {
+                true -> lower_bound_call_selector_loop(sorted_selectors, caller_machine_id, operation_id, callee_machine_id, middle_index + 1u64, high_index),
+                false -> lower_bound_call_selector_loop(sorted_selectors, caller_machine_id, operation_id, callee_machine_id, low_index, middle_index)
+            }
+        }
+    }
+}
+
+machine scan_matching_call_selector_end_loop(
+    sorted_selectors: @[CallObservationSelector],
+    selector_count: u64,
+    caller_machine_id: u64,
+    operation_id: u64,
+    callee_machine_id: u64,
+    selector_index: u64
+) -> u64
+    requires selector_count <= sorted_selectors.length
+    requires selector_index <= selector_count
+    ensures result <= selector_count
+    ensures result >= selector_index
+    terminates?
+{
+    match selector_index < selector_count {
+        false -> selector_index,
+        true ->
+            match selector_call_key_equals(sorted_selectors[selector_index], caller_machine_id, operation_id, callee_machine_id) {
+                false -> selector_index,
+                true ->
+                    scan_matching_call_selector_end_loop(
+                        sorted_selectors,
+                        selector_count,
+                        caller_machine_id,
+                        operation_id,
+                        callee_machine_id,
+                        selector_index + 1u64
+                    )
+            }
+    }
+}
+
+public machine find_call_observation_range(
+    sorted_selectors: @[CallObservationSelector],
+    selector_count: u64,
+    caller_machine_id: u64,
+    operation_id: u64,
+    callee_machine_id: u64
+) -> CallObservationRange
+    requires selector_count <= sorted_selectors.length
+    terminates?
+{
+    let start_index: u64 = lower_bound_call_selector_loop(sorted_selectors, caller_machine_id, operation_id, callee_machine_id, 0u64, selector_count);
+    let end_index: u64 = scan_matching_call_selector_end_loop(sorted_selectors, selector_count, caller_machine_id, operation_id, callee_machine_id, start_index);
+    CallObservationRange { start_index: start_index, end_index: end_index }
+}

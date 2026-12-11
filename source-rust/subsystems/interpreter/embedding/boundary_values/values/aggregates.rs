@@ -30,7 +30,6 @@ enum Shape<'declaration> {
 }
 
 struct Node<'declaration> {
-    identity: StructuralTypeId,
     shape: Shape<'declaration>,
     count: Option<u64>,
     requires_erased_establishment: bool,
@@ -85,10 +84,14 @@ impl<'declaration> AggregatePlan<'declaration> {
         allow_cases: bool,
     ) -> Result<Self, TerminalInterpretError> {
         let mut nodes: Vec<Node<'declaration>> = Vec::new();
+        let mut node_index_by_identity: Vec<(StructuralTypeId, usize)> = Vec::new();
         let mut active = Vec::new();
         let mut pending = vec![(declaration, false)];
         while let Some((declaration, finish)) = pending.pop() {
-            if nodes.iter().any(|node| node.identity == declaration.id) {
+            if node_index_by_identity
+                .binary_search_by_key(&declaration.id, |(identity, _)| *identity)
+                .is_ok()
+            {
                 continue;
             }
             if !finish {
@@ -154,10 +157,10 @@ impl<'declaration> AggregatePlan<'declaration> {
                 return Err(malformed());
             }
             let child = |identity| {
-                nodes
-                    .iter()
-                    .position(|node| node.identity == identity)
-                    .ok_or(malformed())
+                node_index_by_identity
+                    .binary_search_by_key(&identity, |(node_id, _)| *node_id)
+                    .map(|entry_index| node_index_by_identity[entry_index].1)
+                    .map_err(|_| malformed())
             };
             let (shape, count, requires_erased_establishment) = match &declaration.shape {
                 StructuralTypeShape::PrimitiveScalar(scalar) => {
@@ -186,13 +189,19 @@ impl<'declaration> AggregatePlan<'declaration> {
                     false,
                 ),
                 StructuralTypeShape::Record { fields, .. } => {
-                    let mut members = Vec::new();
+                    let mut members = Vec::with_capacity(fields.len());
                     let mut count = Some(0_u64);
-                    for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
+                    let mut requires_erased = false;
+                    for field in fields {
+                        if field.relevance.is_erased() {
+                            requires_erased = true;
+                            continue;
+                        }
                         let (element, leaves) = match field.field_type {
                             StructuralFieldType::Structural(identity) => {
-                                let index = child(identity)?;
-                                (Element::Structural(index), nodes[index].count)
+                                let node_index = child(identity)?;
+                                requires_erased |= nodes[node_index].requires_erased_establishment;
+                                (Element::Structural(node_index), nodes[node_index].count)
                             }
                             _ => (Element::Scalar, Some(1)),
                         };
@@ -201,8 +210,6 @@ impl<'declaration> AggregatePlan<'declaration> {
                             .and_then(|(count, leaves)| count.checked_add(leaves));
                         members.push((field, element));
                     }
-                    let requires_erased = fields.iter().any(|field| field.relevance.is_erased())
-                        || members.iter().any(|(_, element)| matches!(element, Element::Structural(index) if nodes[*index].requires_erased_establishment));
                     (Shape::Record(members), count, requires_erased)
                 }
                 StructuralTypeShape::FixedArray {
@@ -251,12 +258,16 @@ impl<'declaration> AggregatePlan<'declaration> {
                 }
                 _ => return Err(malformed()),
             };
+            let node_index = nodes.len();
             nodes.push(Node {
-                identity: declaration.id,
                 shape,
                 count,
                 requires_erased_establishment,
             });
+            let insert_index = node_index_by_identity
+                .binary_search_by_key(&declaration.id, |(identity, _)| *identity)
+                .unwrap_err();
+            node_index_by_identity.insert(insert_index, (declaration.id, node_index));
         }
         let root = nodes.len().checked_sub(1).ok_or(malformed())?;
         if nodes[root].count.is_none() {
@@ -472,13 +483,12 @@ impl TerminalAggregateValue {
                 else {
                     return Err(malformed());
                 };
-                let value = value.clone();
                 let stored_scalar = *stored_scalar;
                 if field.path != path
                     || stored_scalar != stored
                     || field_type.scalar_type() != Some(value.scalar_type())
                     || !value.satisfies_field(field_type)
-                    || !crate::storage::primitive_storage::scalar_fits_storage(stored, &value)
+                    || !crate::storage::primitive_storage::scalar_fits_storage(stored, value)
                 {
                     return Err(malformed());
                 }

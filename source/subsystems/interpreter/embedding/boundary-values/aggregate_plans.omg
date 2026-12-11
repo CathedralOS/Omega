@@ -1,0 +1,410 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/embedding/boundary_values/values/aggregates.rs
+//
+// Aggregate plan leaf-count and erased-establishment summaries using indexed
+// O(log N) node lookup and single-pass record field aggregation.
+
+public const AGGREGATE_FIELD_SCALAR: u8 = 0u8;
+public const AGGREGATE_FIELD_READABLE_BYTES: u8 = 1u8;
+public const AGGREGATE_FIELD_STRUCTURAL: u8 = 2u8;
+
+public data IndexedNodeSummary [copy] {
+    structural_type_id: u64;
+    has_count: bool;
+    leaf_count: u64;
+    requires_erased_establishment: bool;
+    is_scalar_only: bool;
+}
+
+public data RecordFieldDescriptor [copy] {
+    field_kind: u8;
+    child_structural_type_id: u64;
+    is_erased: bool;
+}
+
+public data AggregateSummaryResult [copy] {
+    is_valid: bool;
+    has_count: bool;
+    leaf_count: u64;
+    requires_erased_establishment: bool;
+    is_scalar_only: bool;
+}
+
+data NodeLookup [copy] {
+    found: bool;
+    node_index: u64;
+}
+
+machine binary_search_node_summary_loop(
+    sorted_nodes: @[IndexedNodeSummary],
+    target_type_id: u64,
+    low_index: u64,
+    high_index: u64
+) -> NodeLookup
+    requires high_index <= sorted_nodes.length
+    requires low_index <= high_index
+    ensures !result.found || result.node_index < high_index
+    terminates?
+{
+    match low_index < high_index {
+        false -> NodeLookup { found: false, node_index: 0u64 },
+        true -> {
+            let half_span: u64 = (high_index - low_index) / 2u64;
+            let middle_index: u64 = low_index + half_span;
+            let middle_id: u64 = sorted_nodes[middle_index].structural_type_id;
+            match middle_id == target_type_id {
+                true -> NodeLookup { found: true, node_index: middle_index },
+                false ->
+                    match middle_id < target_type_id {
+                        true -> binary_search_node_summary_loop(sorted_nodes, target_type_id, middle_index + 1u64, high_index),
+                        false -> binary_search_node_summary_loop(sorted_nodes, target_type_id, low_index, middle_index)
+                    }
+            }
+        }
+    }
+}
+
+machine checked_add_leaf_count(
+    left_has_count: bool,
+    left_count: u64,
+    right_has_count: bool,
+    right_count: u64
+) -> AggregateSummaryResult {
+    match left_has_count && right_has_count {
+        false -> AggregateSummaryResult {
+                is_valid: true,
+                has_count: false,
+                leaf_count: 0u64,
+                requires_erased_establishment: false,
+                is_scalar_only: true
+            },
+        true -> {
+            let remaining: u64 = 18446744073709551615u64 - left_count;
+            match right_count > remaining {
+                true ->
+                    AggregateSummaryResult {
+                        is_valid: true,
+                        has_count: false,
+                        leaf_count: 0u64,
+                        requires_erased_establishment: false,
+                        is_scalar_only: true
+                    },
+                false ->
+                    AggregateSummaryResult {
+                        is_valid: true,
+                        has_count: true,
+                        leaf_count: left_count + right_count,
+                        requires_erased_establishment: false,
+                        is_scalar_only: true
+                    }
+            }
+        }
+    }
+}
+
+machine summarize_record_fields_single_pass_loop(
+    fields: @[RecordFieldDescriptor],
+    field_count: u64,
+    field_index: u64,
+    sorted_nodes: @[IndexedNodeSummary],
+    node_count: u64,
+    has_count: bool,
+    leaf_count: u64,
+    requires_erased: bool,
+    is_scalar_only: bool
+) -> AggregateSummaryResult
+    requires field_count <= fields.length
+    requires field_index <= field_count
+    requires node_count <= sorted_nodes.length
+    terminates?
+{
+    match field_index < field_count {
+        false ->
+            AggregateSummaryResult {
+                is_valid: true,
+                has_count: has_count,
+                leaf_count: leaf_count,
+                requires_erased_establishment: requires_erased,
+                is_scalar_only: is_scalar_only
+            },
+        true -> {
+            let field: RecordFieldDescriptor = fields[field_index];
+            match field.is_erased {
+                true ->
+                    summarize_record_fields_single_pass_loop(
+                        fields,
+                        field_count,
+                        field_index + 1u64,
+                        sorted_nodes,
+                        node_count,
+                        has_count,
+                        leaf_count,
+                        true,
+                        is_scalar_only
+                    ),
+                false ->
+                    match field.field_kind == AGGREGATE_FIELD_STRUCTURAL {
+                        true -> {
+                            let lookup: NodeLookup = binary_search_node_summary_loop(sorted_nodes, field.child_structural_type_id, 0u64, node_count);
+                            match lookup.found {
+                                false ->
+                                    AggregateSummaryResult {
+                                        is_valid: false,
+                                        has_count: false,
+                                        leaf_count: 0u64,
+                                        requires_erased_establishment: false,
+                                        is_scalar_only: false
+                                    },
+                                true -> {
+                                    let child: IndexedNodeSummary = sorted_nodes[lookup.node_index];
+                                    let summed: AggregateSummaryResult = checked_add_leaf_count(has_count, leaf_count, child.has_count, child.leaf_count);
+                                    summarize_record_fields_single_pass_loop(
+                                        fields,
+                                        field_count,
+                                        field_index + 1u64,
+                                        sorted_nodes,
+                                        node_count,
+                                        summed.has_count,
+                                        summed.leaf_count,
+                                        requires_erased || child.requires_erased_establishment,
+                                        is_scalar_only && child.is_scalar_only
+                                    )
+                                }
+                            }
+                        },
+                        false -> {
+                            let summed: AggregateSummaryResult = checked_add_leaf_count(has_count, leaf_count, true, 1u64);
+                            let field_is_scalar: bool = field.field_kind == AGGREGATE_FIELD_SCALAR;
+                            summarize_record_fields_single_pass_loop(
+                                fields,
+                                field_count,
+                                field_index + 1u64,
+                                sorted_nodes,
+                                node_count,
+                                summed.has_count,
+                                summed.leaf_count,
+                                requires_erased,
+                                is_scalar_only && field_is_scalar
+                            )
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine summarize_record_aggregate_single_pass(
+    fields: @[RecordFieldDescriptor],
+    field_count: u64,
+    sorted_nodes: @[IndexedNodeSummary],
+    node_count: u64
+) -> AggregateSummaryResult
+    requires field_count <= fields.length
+    requires node_count <= sorted_nodes.length
+    terminates?
+{
+    summarize_record_fields_single_pass_loop(fields, field_count, 0u64, sorted_nodes, node_count, true, 0u64, false, true)
+}
+
+data CheckedMulResult [copy] {
+    overflowed: bool;
+    product: u64;
+}
+
+machine checked_mul_u64_loop(
+    base_value: u64,
+    remaining_factor: u64,
+    accumulated: u64
+) -> CheckedMulResult
+    terminates?
+{
+    match remaining_factor == 0u64 {
+        true -> CheckedMulResult { overflowed: false, product: accumulated },
+        false -> {
+            let is_odd: bool = (remaining_factor % 2u64) == 1u64;
+            let next_factor: u64 = remaining_factor / 2u64;
+            let remaining_after_acc: u64 = 18446744073709551615u64 - accumulated;
+            match is_odd && base_value > remaining_after_acc {
+                true -> CheckedMulResult { overflowed: true, product: 0u64 },
+                false -> {
+                    let next_accumulated: u64 = match is_odd {
+                        true -> accumulated + base_value,
+                        false -> accumulated
+                    };
+                    match next_factor == 0u64 {
+                        true -> CheckedMulResult { overflowed: false, product: next_accumulated },
+                        false -> {
+                            let remaining_after_base: u64 = 18446744073709551615u64 - base_value;
+                            match base_value > remaining_after_base {
+                                true -> CheckedMulResult { overflowed: true, product: 0u64 },
+                                false -> checked_mul_u64_loop(base_value + base_value, next_factor, next_accumulated)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine summarize_fixed_array_aggregate(
+    element_summary: IndexedNodeSummary,
+    array_length: u64
+) -> AggregateSummaryResult
+    terminates?
+{
+    match array_length == 0u64 {
+        true ->
+            AggregateSummaryResult {
+                is_valid: true,
+                has_count: true,
+                leaf_count: 0u64,
+                requires_erased_establishment: false,
+                is_scalar_only: element_summary.is_scalar_only
+            },
+        false ->
+            match element_summary.has_count {
+                false ->
+                    AggregateSummaryResult {
+                        is_valid: true,
+                        has_count: false,
+                        leaf_count: 0u64,
+                        requires_erased_establishment: element_summary.requires_erased_establishment,
+                        is_scalar_only: element_summary.is_scalar_only
+                    },
+                true -> {
+                    let multiplied: CheckedMulResult = checked_mul_u64_loop(element_summary.leaf_count, array_length, 0u64);
+                    match multiplied.overflowed {
+                        true ->
+                            AggregateSummaryResult {
+                                is_valid: true,
+                                has_count: false,
+                                leaf_count: 0u64,
+                                requires_erased_establishment: element_summary.requires_erased_establishment,
+                                is_scalar_only: element_summary.is_scalar_only
+                            },
+                        false ->
+                            AggregateSummaryResult {
+                                is_valid: true,
+                                has_count: true,
+                                leaf_count: multiplied.product,
+                                requires_erased_establishment: element_summary.requires_erased_establishment,
+                                is_scalar_only: element_summary.is_scalar_only
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public data SumCaseRange [copy] {
+    field_start_index: u64;
+    field_count: u64;
+}
+
+machine summarize_sum_cases_loop(
+    cases: @[SumCaseRange],
+    case_count: u64,
+    case_index: u64,
+    case_fields: @[RecordFieldDescriptor],
+    sorted_nodes: @[IndexedNodeSummary],
+    node_count: u64,
+    max_case_leaves: u64,
+    requires_erased: bool
+) -> AggregateSummaryResult
+    requires case_count <= cases.length
+    requires case_index <= case_count
+    requires node_count <= sorted_nodes.length
+    terminates?
+{
+    match case_index < case_count {
+        false ->
+            AggregateSummaryResult {
+                is_valid: true,
+                has_count: true,
+                leaf_count: max_case_leaves,
+                requires_erased_establishment: requires_erased,
+                is_scalar_only: false
+            },
+        true -> {
+            let case_range: SumCaseRange = cases[case_index];
+            match case_range.field_start_index > case_fields.length {
+                true ->
+                    AggregateSummaryResult {
+                        is_valid: false,
+                        has_count: false,
+                        leaf_count: 0u64,
+                        requires_erased_establishment: false,
+                        is_scalar_only: false
+                    },
+                false -> {
+                    let available_fields: u64 = case_fields.length - case_range.field_start_index;
+                    match case_range.field_count > available_fields {
+                        true ->
+                            AggregateSummaryResult {
+                                is_valid: false,
+                                has_count: false,
+                                leaf_count: 0u64,
+                                requires_erased_establishment: false,
+                                is_scalar_only: false
+                            },
+                        false -> {
+                            let case_end_index: u64 = case_range.field_start_index + case_range.field_count;
+                            let case_summary: AggregateSummaryResult = summarize_record_fields_single_pass_loop(
+                                case_fields,
+                                case_end_index,
+                                case_range.field_start_index,
+                                sorted_nodes,
+                                node_count,
+                                true,
+                                1u64,
+                                false,
+                                true
+                            );
+                            match case_summary.is_valid && case_summary.has_count {
+                                false ->
+                                    AggregateSummaryResult {
+                                        is_valid: false,
+                                        has_count: false,
+                                        leaf_count: 0u64,
+                                        requires_erased_establishment: false,
+                                        is_scalar_only: false
+                                    },
+                                true -> {
+                                    let next_max: u64 = match case_summary.leaf_count > max_case_leaves {
+                                        true -> case_summary.leaf_count,
+                                        false -> max_case_leaves
+                                    };
+                                    summarize_sum_cases_loop(
+                                        cases,
+                                        case_count,
+                                        case_index + 1u64,
+                                        case_fields,
+                                        sorted_nodes,
+                                        node_count,
+                                        next_max,
+                                        requires_erased || case_summary.requires_erased_establishment
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine summarize_sum_aggregate(
+    cases: @[SumCaseRange],
+    case_count: u64,
+    case_fields: @[RecordFieldDescriptor],
+    sorted_nodes: @[IndexedNodeSummary],
+    node_count: u64
+) -> AggregateSummaryResult
+    requires case_count <= cases.length
+    requires node_count <= sorted_nodes.length
+    terminates?
+{
+    summarize_sum_cases_loop(cases, case_count, 0u64, case_fields, sorted_nodes, node_count, 1u64, false)
+}
