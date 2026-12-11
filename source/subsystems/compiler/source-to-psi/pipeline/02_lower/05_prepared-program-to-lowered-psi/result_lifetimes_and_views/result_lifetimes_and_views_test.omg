@@ -1,0 +1,279 @@
+use result_lifetimes.omg as rl;
+use source_views.omg as sv;
+
+public trait Stage05ResultLifetimesAndViewsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_region_resolution_and_storage_paths()
+    satisfies Stage05ResultLifetimesAndViewsTests::run
+    crashes? Trap
+    terminates?
+{
+    let r_p0: |rl|::RegionKey = |rl|::make_region_param(1u32, 1u32, 0u64);
+    let r_p1: |rl|::RegionKey = |rl|::make_region_param(1u32, 1u32, 1u64);
+    let r_fix: |rl|::RegionKey = |rl|::make_region_fixed(7u32);
+    let r_var: |rl|::RegionKey = |rl|::make_region_var(2u32);
+
+    mutable subs: [|rl|::RegionSubEntry; 8];
+    subs[0u64] = |rl|::RegionSubEntry {
+        param_arena: 1u32,
+        param_gen: 1u32,
+        param_ordinal: 0u64,
+        target: r_p1
+    };
+    subs[1u64] = |rl|::RegionSubEntry {
+        param_arena: 1u32,
+        param_gen: 1u32,
+        param_ordinal: 1u64,
+        target: r_fix
+    };
+
+    // Transitive substitution resolves p0 -> p1 -> fixed(7).
+    let res: |rl|::RegionResolveResult = |rl|::resolve_region(r_p0, @subs, 2u64);
+    assert_true(res.status == |rl|::rl_ok());
+    assert_true(res.known);
+    assert_true(|rl|::region_key_eq(res.region, r_fix));
+
+    // Unresolved inference variable returns known=false.
+    let res_var: |rl|::RegionResolveResult = |rl|::resolve_region(r_var, @subs, 2u64);
+    assert_true(res_var.status == |rl|::rl_ok());
+    assert_true(!res_var.known);
+
+    // Cycle p0 -> p1 -> p0 returns err_sub_cycle.
+    mutable cyc: [|rl|::RegionSubEntry; 8];
+    cyc[0u64] = |rl|::RegionSubEntry {
+        param_arena: 1u32,
+        param_gen: 1u32,
+        param_ordinal: 0u64,
+        target: r_p1
+    };
+    cyc[1u64] = |rl|::RegionSubEntry {
+        param_arena: 1u32,
+        param_gen: 1u32,
+        param_ordinal: 1u64,
+        target: r_p0
+    };
+    assert_true(|rl|::resolve_region(r_p0, @cyc, 2u64).status == |rl|::err_sub_cycle());
+
+    // declared_storage_path preserves paths without FixedIndex and maps FixedIndex -> AllElements.
+    let p_plain: |rl|::StructuralPath = |rl|::path_push(|rl|::empty_path(), |rl|::seg_field(), 3u64);
+    let p_plain_out: |rl|::StructuralPath = |rl|::declared_storage_path(p_plain);
+    assert_true(|rl|::path_eq(@p_plain, @p_plain_out));
+
+    let p_idx: |rl|::StructuralPath = |rl|::path_push(p_plain, |rl|::seg_fixed_index(), 2u64);
+    let p_fam: |rl|::StructuralPath = |rl|::declared_storage_path(p_idx);
+    assert_true(p_fam.len == 2u64);
+    assert_true(p_fam.seg_kind[0u64] == |rl|::seg_field());
+    assert_true(p_fam.seg_kind[1u64] == |rl|::seg_all_elements());
+}
+
+public machine test_frontier_records_borrowing_opaque_and_erased_lifetimes()
+    satisfies Stage05ResultLifetimesAndViewsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable types: [|rl|::TypeShapeEntry; 16];
+    // 0: Scalar
+    types[0u64].id = 0u64;
+    types[0u64].shape_kind = |rl|::shape_scalar();
+    // 1: Reference(&'a Scalar)
+    types[1u64].id = 1u64;
+    types[1u64].shape_kind = |rl|::shape_reference();
+    types[1u64].access = |rl|::access_shared();
+    types[1u64].child_type = 0u64;
+    // 2: BorrowingOpaque<'b>
+    types[2u64].id = 2u64;
+    types[2u64].shape_kind = |rl|::shape_borrowing_opaque();
+    types[2u64].lifetime_count = 1u64;
+    types[2u64].own_region_count = 1u64;
+    // 3: Sum { Case(10): Reference(&'a), Case(20): BorrowingOpaque<'b> }
+    types[3u64].id = 3u64;
+    types[3u64].shape_kind = |rl|::shape_sum();
+    types[3u64].canonical_matches_shape = true;
+    types[3u64].field_count = 2u64;
+    types[3u64].field_ids[0u64] = 10u64;
+    types[3u64].field_types[0u64] = 1u64;
+    types[3u64].field_region_start[0u64] = 0u64;
+    types[3u64].field_region_count[0u64] = 1u64;
+    types[3u64].field_ids[1u64] = 20u64;
+    types[3u64].field_types[1u64] = 2u64;
+    types[3u64].field_region_start[1u64] = 1u64;
+    types[3u64].field_region_count[1u64] = 1u64;
+    // 4: Record with erased lifetime carrying 1 own region not referenced by fields
+    types[4u64].id = 4u64;
+    types[4u64].shape_kind = |rl|::shape_record();
+    types[4u64].canonical_matches_shape = true;
+    types[4u64].has_erased_lifetimes = true;
+    types[4u64].own_region_count = 1u64;
+    types[4u64].field_count = 1u64;
+    types[4u64].field_ids[0u64] = 1u64;
+    types[4u64].field_types[0u64] = 0u64;
+
+    let r0: |rl|::RegionKey = |rl|::make_region_param(1u32, 1u32, 0u64);
+    let r1: |rl|::RegionKey = |rl|::make_region_param(1u32, 1u32, 1u64);
+    mutable regs: [|rl|::RegionKey; 4];
+    regs[0u64] = r0;
+    regs[1u64] = r1;
+
+    // Requirement mode allows BorrowingOpaque sibling while retaining Reference leaf.
+    let req_sum: |rl|::FrontierWalkResult = |rl|::walk_frontier(@types, 3u64, regs, 2u64, true, true);
+    assert_true(req_sum.status == |rl|::rl_ok());
+    assert_true(req_sum.known);
+    assert_true(req_sum.saw_borrowing_opaque);
+    assert_true(req_sum.member_count == 1u64);
+    assert_true(|rl|::region_key_eq(req_sum.members[0u64].region, r0));
+    assert_true(req_sum.members[0u64].path.seg_kind[0u64] == |rl|::seg_case());
+    assert_true(req_sum.members[0u64].path.seg_id[0u64] == 10u64);
+
+    // Ordinary mode refuses BorrowingOpaque (known=false).
+    let ord_sum: |rl|::FrontierWalkResult = |rl|::walk_frontier(@types, 3u64, regs, 2u64, false, false);
+    assert_true(ord_sum.status == |rl|::rl_ok());
+    assert_true(!ord_sum.known);
+    assert_true(ord_sum.saw_borrowing_opaque);
+
+    // Input mode (allow_rigid=true, allow_borrowing_opaque=false) records BorrowingOpaque as MutableBorrow.
+    let inp_sum: |rl|::FrontierWalkResult = |rl|::walk_frontier(@types, 3u64, regs, 2u64, false, true);
+    assert_true(inp_sum.status == |rl|::rl_ok());
+    assert_true(inp_sum.known);
+    assert_true(inp_sum.member_count == 2u64);
+    assert_true(inp_sum.members[1u64].access == |rl|::access_mutable());
+
+    // Record with erased lifetime retains uncarried own region as SharedBorrow.
+    let erased_rec: |rl|::FrontierWalkResult = |rl|::walk_frontier(@types, 4u64, regs, 1u64, false, false);
+    assert_true(erased_rec.status == |rl|::rl_ok());
+    assert_true(erased_rec.known);
+    assert_true(erased_rec.member_count == 1u64);
+    assert_true(|rl|::region_key_eq(erased_rec.members[0u64].region, r0));
+    assert_true(erased_rec.members[0u64].access == |rl|::access_shared());
+}
+
+public machine test_declared_reference_outputs_and_anchors()
+    satisfies Stage05ResultLifetimesAndViewsTests::run
+    crashes? Trap
+    terminates?
+{
+    let r_a: |rl|::RegionKey = |rl|::make_region_param(2u32, 1u32, 0u64);
+    let slot_path: |rl|::StructuralPath = |rl|::path_push(|rl|::path_push(|rl|::empty_path(), |rl|::seg_field(), 1u64), |rl|::seg_fixed_index(), 0u64);
+    let fam_path: |rl|::StructuralPath = |rl|::declared_storage_path(slot_path);
+
+    mutable slots: [|rl|::OutputSlotInput; 8];
+    slots[0u64] = |rl|::OutputSlotInput {
+        position: 0u64,
+        path: slot_path,
+        formal_access: |rl|::access_mutable(),
+        descriptor_access: |rl|::access_shared()
+    };
+
+    // Parameter 0 stored slot (write-only ignored as anchor) + parameter 1 readable referent anchor.
+    mutable inputs: [|rl|::InputDependency; 8];
+    inputs[0u64] = |rl|::InputDependency {
+        region: r_a,
+        is_stored: true,
+        arg_index: 0u64,
+        access: |rl|::access_write_only(),
+        path: fam_path
+    };
+    inputs[1u64] = |rl|::InputDependency {
+        region: r_a,
+        is_stored: false,
+        arg_index: 1u64,
+        access: |rl|::access_shared(),
+        path: |rl|::empty_path()
+    };
+
+    let ok: |rl|::RefOutputsResult = |rl|::declared_reference_outputs(@slots, 1u64, @inputs, 2u64);
+    assert_true(ok.status == |rl|::rl_ok());
+    assert_true(ok.count == 1u64);
+    assert_true(ok.outputs[0u64].dep_count == 1u64);
+
+    // Without readable anchor (only WriteOnlyBorrow stored slot), fails closed.
+    let no_anchor: |rl|::RefOutputsResult = |rl|::declared_reference_outputs(@slots, 1u64, @inputs, 1u64);
+    assert_true(no_anchor.status == |rl|::err_no_readable_anchor());
+
+    // Duplicate stored lifetime for same family path fails with err_no_unique_lifetime.
+    mutable dup_inputs: [|rl|::InputDependency; 8] = inputs;
+    dup_inputs[1u64] = inputs[0u64];
+    let dup: |rl|::RefOutputsResult = |rl|::declared_reference_outputs(@slots, 1u64, @dup_inputs, 2u64);
+    assert_true(dup.status == |rl|::err_no_unique_lifetime());
+}
+
+public machine test_source_view_resolution()
+    satisfies Stage05ResultLifetimesAndViewsTests::run
+    crashes? Trap
+    terminates?
+{
+    let missing_ref: |sv|::SourceViewInput = |sv|::SourceViewInput {
+        reference_valid: false,
+        is_slice_application: false,
+        slice_element_ref: 0u64,
+        is_byte_view: false,
+        byte_view_error: false,
+        byte_view_carrier_kind: 0u64,
+        is_sequence_view: false,
+        sequence_view_error: false,
+        sequence_element_id: 0u64
+    };
+    assert_true(|sv|::resolve_source_view(@missing_ref).status == |sv|::sv_err_foreign_identity());
+
+    let bytes_in: |sv|::SourceViewInput = |sv|::SourceViewInput {
+        reference_valid: true,
+        is_slice_application: true,
+        slice_element_ref: 1u64,
+        is_byte_view: true,
+        byte_view_error: false,
+        byte_view_carrier_kind: 3u64,
+        is_sequence_view: true,
+        sequence_view_error: false,
+        sequence_element_id: 9u64
+    };
+    let bytes_res: |sv|::SourceViewResult = |sv|::resolve_source_view(@bytes_in);
+    assert_true(bytes_res.status == |sv|::sv_ok());
+    assert_true(bytes_res.found && bytes_res.kind == |sv|::view_bytes() && bytes_res.payload_id == 3u64);
+
+    let elem_in: |sv|::SourceViewInput = |sv|::SourceViewInput {
+        reference_valid: true,
+        is_slice_application: true,
+        slice_element_ref: 2u64,
+        is_byte_view: false,
+        byte_view_error: false,
+        byte_view_carrier_kind: 0u64,
+        is_sequence_view: true,
+        sequence_view_error: false,
+        sequence_element_id: 44u64
+    };
+    let elem_res: |sv|::SourceViewResult = |sv|::resolve_source_view(@elem_in);
+    assert_true(elem_res.status == |sv|::sv_ok());
+    assert_true(elem_res.found && elem_res.kind == |sv|::view_elements() && elem_res.payload_id == 44u64);
+
+    let non_slice: |sv|::SourceViewInput = |sv|::SourceViewInput {
+        reference_valid: true,
+        is_slice_application: false,
+        slice_element_ref: 0u64,
+        is_byte_view: false,
+        byte_view_error: false,
+        byte_view_carrier_kind: 0u64,
+        is_sequence_view: false,
+        sequence_view_error: false,
+        sequence_element_id: 0u64
+    };
+    let none_res: |sv|::SourceViewResult = |sv|::resolve_source_view(@non_slice);
+    assert_true(none_res.status == |sv|::sv_ok() && !none_res.found);
+}
