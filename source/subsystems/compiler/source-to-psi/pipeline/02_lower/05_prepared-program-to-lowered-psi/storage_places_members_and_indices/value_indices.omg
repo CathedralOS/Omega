@@ -1,0 +1,453 @@
+// Stage 05 record value indices, nullary erased field determination, and zero-value expansion.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/storage/places/value_indices.rs.
+
+public machine vi_ok(
+) -> u64 {
+    0u64
+}
+public machine vi_err_non_scalar_index(
+) -> u64 {
+    1u64
+}
+public machine vi_err_erased_zero(
+) -> u64 {
+    2u64
+}
+public machine vi_err_dynamic_array_unserved(
+) -> u64 {
+    3u64
+}
+public machine vi_err_rigid_zero(
+) -> u64 {
+    4u64
+}
+
+public machine shape_record(
+) -> u64 {
+    1u64
+}
+public machine shape_sum(
+) -> u64 {
+    2u64
+}
+public machine shape_fixed_array(
+) -> u64 {
+    3u64
+}
+public machine shape_dynamic_array(
+) -> u64 {
+    4u64
+}
+public machine shape_byte_seq_shared(
+) -> u64 {
+    5u64
+}
+public machine shape_opaque(
+) -> u64 {
+    6u64
+}
+
+public machine zero_kind_direct(
+) -> u64 {
+    1u64
+}
+public machine zero_kind_mutable_default(
+) -> u64 {
+    2u64
+}
+public machine zero_kind_byte_literal(
+) -> u64 {
+    3u64
+}
+public machine zero_kind_record_fields(
+) -> u64 {
+    4u64
+}
+public machine zero_kind_sum_case0_fields(
+) -> u64 {
+    5u64
+}
+public machine zero_kind_fixed_array_elems(
+) -> u64 {
+    6u64
+}
+
+public data ErasedFieldRow [copy] {
+    field_id: u64;
+    symbol_id: u64;
+    value_index: bool;
+    is_scalar: bool;
+    evidence: bool;
+    is_record: bool;
+    record_id: u64;
+    has_case: bool;
+    case_id: u64;
+}
+
+public data RecordShapeInfo [copy] {
+    shape_kind: u64;
+    field_count: u64;
+    case_count: u64;
+    case_field_counts: [u64; 4];
+    array_literal_len: u64;
+    has_requires: bool;
+    erased_count: u64;
+    erased: [ErasedFieldRow; 4];
+    declaration_valid: bool;
+    is_public: bool;
+    same_package: bool;
+}
+
+public data ValueIndexCollectResult [copy] {
+    status: u64;
+    index_count: u64;
+    field_ids: [u64; 4];
+    skipped_source_lookup: bool;
+}
+
+public data ZeroPlanInput [copy] {
+    is_rigid: bool;
+    is_record: bool;
+    is_scalar: bool;
+    has_domains: bool;
+    is_omitted: bool;
+    mutable_default: bool;
+    has_zero_representation: bool;
+    needs_field_construction: bool;
+    substitution_count: u64;
+    shape: RecordShapeInfo;
+}
+
+public data ZeroPlanResult [copy] {
+    status: u64;
+    expansion_kind: u64;
+    expanded_count: u64;
+    establishes_domains: bool;
+    skipped_substitution: bool;
+}
+
+machine any_value_index_loop(
+    erased: @[ErasedFieldRow; 4],
+    count: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < count && idx < 4u64 {
+        true ->
+            match erased[idx].value_index {
+                true -> true,
+                false -> any_value_index_loop(erased, count, idx + 1u64)
+            },
+        false -> false
+    }
+}
+
+// Zero-allocation fast check used by `require_value_indices` before resolving arguments.
+public machine has_any_value_index(
+    info: @RecordShapeInfo
+) -> bool
+    terminates?
+{
+    match info.erased_count == 0u64 {
+        true -> false,
+        false -> any_value_index_loop(@info.erased, info.erased_count, 0u64)
+    }
+}
+
+machine collect_indices_loop(
+    erased: @[ErasedFieldRow; 4],
+    count: u64,
+    out_ids: @mutable [u64; 4],
+    out_count: @mutable u64,
+    status: @mutable u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < count && idx < 4u64 {
+        true -> {
+            let row: ErasedFieldRow = erased[idx];
+            match row.value_index {
+                false -> collect_indices_loop(erased, count, out_ids, out_count, status, idx + 1u64),
+                true ->
+                    match row.is_scalar {
+                        false -> {
+                            $status = vi_err_non_scalar_index();
+                            false
+                        },
+                        true -> {
+                            let cur: u64 = $out_count;
+                            match cur < 4u64 {
+                                true -> {
+                                    out_ids[cur] = row.field_id;
+                                    $out_count = cur + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                            collect_indices_loop(erased, count, out_ids, out_count, status, idx + 1u64)
+                        }
+                    }
+            }
+        },
+        false -> true
+    }
+}
+
+// Mirrors `record_value_indices` with empty-erased fast path skipping source lookup.
+public machine collect_record_value_indices(
+    info: @RecordShapeInfo
+) -> ValueIndexCollectResult
+    terminates?
+{
+    mutable ids: [u64; 4];
+    match info.erased_count == 0u64 {
+        true -> ValueIndexCollectResult {
+                status: vi_ok(),
+                index_count: 0u64,
+                field_ids: ids,
+                skipped_source_lookup: true
+            },
+        false -> {
+            mutable out_count: u64 = 0u64;
+            mutable status: u64 = vi_ok();
+            _ = collect_indices_loop(@info.erased, info.erased_count, @mutable ids, @mutable out_count, @mutable status, 0u64);
+            ValueIndexCollectResult {
+                status: status,
+                index_count: out_count,
+                field_ids: ids,
+                skipped_source_lookup: false
+            }
+        }
+    }
+}
+
+machine erased_hits_case_loop(
+    erased: @[ErasedFieldRow; 4],
+    count: u64,
+    want_case: bool,
+    case_id: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < count && idx < 4u64 {
+        true -> {
+            let row: ErasedFieldRow = erased[idx];
+            let matches_case: bool = match want_case {
+                true -> row.has_case && row.case_id == case_id,
+                false -> !row.has_case
+            };
+            match matches_case {
+                true -> true,
+                false -> erased_hits_case_loop(erased, count, want_case, case_id, idx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+public machine is_nullary_constructor(
+    info: @RecordShapeInfo,
+    want_case: bool,
+    case_id: u64
+) -> bool
+    terminates?
+{
+    match info.has_requires {
+        true -> false,
+        false ->
+            match want_case {
+                false ->
+                    info.shape_kind == shape_record() && info.field_count == 0u64 && !erased_hits_case_loop(@info.erased, info.erased_count, false, 0u64, 0u64),
+                true ->
+                    info.shape_kind == shape_sum() && case_id < info.case_count && case_id < 4u64 && info.case_field_counts[case_id] == 0u64 && !erased_hits_case_loop(
+                        @info.erased,
+                        info.erased_count,
+                        true,
+                        case_id,
+                        0u64
+                    )
+            }
+    }
+}
+
+machine all_cases_nullary_loop(
+    info: @RecordShapeInfo,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < info.case_count && idx < 4u64 {
+        true ->
+            match is_nullary_constructor(info, true, idx) {
+                true -> all_cases_nullary_loop(info, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+// Returns 0 when not all constructors are nullary, otherwise the number of nullary constructors.
+public machine count_nullary_constructors(
+    info: @RecordShapeInfo
+) -> u64
+    terminates?
+{
+    match info.shape_kind == shape_record() {
+        true ->
+            match is_nullary_constructor(info, false, 0u64) {
+                true -> 1u64,
+                false -> 0u64
+            },
+        false ->
+            match info.shape_kind == shape_sum() && info.case_count > 0u64 {
+                true ->
+                    match all_cases_nullary_loop(info, 0u64) {
+                        true -> info.case_count,
+                        false -> 0u64
+                    },
+                false -> 0u64
+            }
+    }
+}
+
+// Mirrors `erased_field_determined`: visible accessible unique nullary constructor.
+public machine is_erased_field_determined(
+    field: @ErasedFieldRow,
+    target_data: @RecordShapeInfo
+) -> bool
+    terminates?
+{
+    match field.is_record && !field.evidence {
+        false -> false,
+        true ->
+            match count_nullary_constructors(target_data) == 1u64 {
+                false -> false,
+                true -> target_data.declaration_valid && (target_data.is_public || target_data.same_package)
+            }
+    }
+}
+
+// Mirrors `field_zero` expansion decisions (mutable default shortcut, omitted shared
+// byte view -> ByteLiteral, field-by-field record/sum/fixed-array expansion, and domain checks).
+public machine plan_field_zero(
+    input: @ZeroPlanInput
+) -> ZeroPlanResult
+    terminates?
+{
+    let skipped_sub: bool = input.substitution_count == 0u64;
+    let establishes: bool = input.has_domains && !(input.mutable_default && input.is_scalar);
+    match input.is_rigid {
+        true ->
+            ZeroPlanResult {
+                status: vi_err_rigid_zero(),
+                expansion_kind: 0u64,
+                expanded_count: 0u64,
+                establishes_domains: false,
+                skipped_substitution: skipped_sub
+            },
+        false -> {
+            let mut_default_shortcut: bool = input.mutable_default && input.is_record && input.has_zero_representation && ((input.shape.shape_kind == shape_fixed_array())
+                || ((input.shape.shape_kind == shape_record() || input.shape.shape_kind == shape_sum()) && input.has_domains));
+            match mut_default_shortcut {
+                true ->
+                    ZeroPlanResult {
+                        status: vi_ok(),
+                        expansion_kind: zero_kind_mutable_default(),
+                        expanded_count: 0u64,
+                        establishes_domains: false,
+                        skipped_substitution: true
+                    },
+                false ->
+                    match input.is_record && input.is_omitted && input.shape.shape_kind == shape_byte_seq_shared() {
+                        true ->
+                            ZeroPlanResult {
+                                status: vi_ok(),
+                                expansion_kind: zero_kind_byte_literal(),
+                                expanded_count: 0u64,
+                                establishes_domains: establishes,
+                                skipped_substitution: true
+                            },
+                        false ->
+                            match input.is_record && input.needs_field_construction {
+                                false ->
+                                    ZeroPlanResult {
+                                        status: vi_ok(),
+                                        expansion_kind: zero_kind_direct(),
+                                        expanded_count: 0u64,
+                                        establishes_domains: establishes,
+                                        skipped_substitution: true
+                                    },
+                                true -> {
+                                    let is_sum: bool = input.shape.shape_kind == shape_sum() && input.shape.case_count > 0u64;
+                                    match erased_hits_case_loop(@input.shape.erased, input.shape.erased_count, is_sum, 0u64, 0u64) {
+                                        true ->
+                                            ZeroPlanResult {
+                                                status: vi_err_erased_zero(),
+                                                expansion_kind: 0u64,
+                                                expanded_count: 0u64,
+                                                establishes_domains: false,
+                                                skipped_substitution: skipped_sub
+                                            },
+                                        false ->
+                                            match input.shape.shape_kind == shape_record() {
+                                                true ->
+                                                    ZeroPlanResult {
+                                                        status: vi_ok(),
+                                                        expansion_kind: zero_kind_record_fields(),
+                                                        expanded_count: input.shape.field_count,
+                                                        establishes_domains: establishes,
+                                                        skipped_substitution: skipped_sub
+                                                    },
+                                                false ->
+                                                    match is_sum {
+                                                        true ->
+                                                            ZeroPlanResult {
+                                                                status: vi_ok(),
+                                                                expansion_kind: zero_kind_sum_case0_fields(),
+                                                                expanded_count: input.shape.case_field_counts[0],
+                                                                establishes_domains: establishes,
+                                                                skipped_substitution: skipped_sub
+                                                            },
+                                                        false ->
+                                                            match input.shape.shape_kind == shape_fixed_array() {
+                                                                true ->
+                                                                    ZeroPlanResult {
+                                                                        status: vi_ok(),
+                                                                        expansion_kind: zero_kind_fixed_array_elems(),
+                                                                        expanded_count: input.shape.array_literal_len,
+                                                                        establishes_domains: establishes,
+                                                                        skipped_substitution: skipped_sub
+                                                                    },
+                                                                false ->
+                                                                    match input.shape.shape_kind == shape_dynamic_array() {
+                                                                        true ->
+                                                                            ZeroPlanResult {
+                                                                                status: vi_err_dynamic_array_unserved(),
+                                                                                expansion_kind: 0u64,
+                                                                                expanded_count: 0u64,
+                                                                                establishes_domains: false,
+                                                                                skipped_substitution: skipped_sub
+                                                                            },
+                                                                        false ->
+                                                                            ZeroPlanResult {
+                                                                                status: vi_ok(),
+                                                                                expansion_kind: zero_kind_direct(),
+                                                                                expanded_count: 0u64,
+                                                                                establishes_domains: establishes,
+                                                                                skipped_substitution: true
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}

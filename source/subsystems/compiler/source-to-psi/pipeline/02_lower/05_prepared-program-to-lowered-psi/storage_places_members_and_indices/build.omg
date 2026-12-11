@@ -1,0 +1,8 @@
+use storage_places_members_and_indices_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_storage_places_members_and_indices" };
+    _ = builder.tests.group::<|tests|::Stage05StoragePlacesMembersAndIndicesTests::run>();
+}

@@ -1,0 +1,257 @@
+use members.omg as mem;
+use value_indices.omg as vi;
+
+public trait Stage05StoragePlacesMembersAndIndicesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_declared_erased_and_member_resolution()
+    satisfies Stage05StoragePlacesMembersAndIndicesTests::run
+    crashes? Trap
+    terminates?
+{
+    let good_erased: |mem|::ErasedDeclInput = |mem|::ErasedDeclInput {
+        symbol_valid: true,
+        in_case: false,
+        mathematical_evidence: true,
+        indexed_evidence: false,
+        has_qualification_or_regions: false,
+        has_declaration_identity: true,
+        has_type_identity: false
+    };
+    assert_true(|mem|::validate_declared_erased(@good_erased) == |mem|::mem_ok());
+
+    mutable bad_payload_ev: |mem|::ErasedDeclInput = good_erased;
+    bad_payload_ev.in_case = true;
+    assert_true(|mem|::validate_declared_erased(@bad_payload_ev) == |mem|::mem_err_erased_payload_evidence());
+
+    mutable fields: [u64; 4];
+    fields[0] = 10u64;
+    fields[1] = 11u64;
+    mutable cases: [|mem|::CaseSourceSpec; 4];
+    mutable p0: [u64; 4];
+    p0[0] = 20u64;
+    cases[0] = |mem|::CaseSourceSpec {
+        case_symbol: 100u64,
+        payload_count: 1u64,
+        payload_symbols: p0
+    };
+    mutable erased: [u64; 4];
+    erased[0] = 30u64;
+    let source: |mem|::RecordSourceSpec = |mem|::RecordSourceSpec {
+        field_count: 2u64,
+        field_symbols: fields,
+        case_count: 1u64,
+        cases: cases,
+        erased_count: 1u64,
+        erased_symbols: erased
+    };
+
+    // Single source lookup resolves field, payload, erased refusal, and unknown refusal.
+    let f1: |mem|::MemberLookupResult = |mem|::resolve_member_of(@source, true, 11u64);
+    assert_true(f1.status == |mem|::mem_ok() && f1.kind == |mem|::member_kind_field() && f1.field_index == 1u64 && f1.source_lookups == 1u64);
+
+    let p_res: |mem|::MemberLookupResult = |mem|::resolve_member_of(@source, true, 20u64);
+    assert_true(p_res.status == |mem|::mem_ok() && p_res.kind == |mem|::member_kind_payload() && p_res.case_index == 0u64 && p_res.field_index == 0u64);
+
+    let e_res: |mem|::MemberLookupResult = |mem|::resolve_member_of(@source, true, 30u64);
+    assert_true(e_res.status == |mem|::mem_err_read_erased() && e_res.source_lookups == 1u64);
+
+    // Invalid symbol short-circuits erased lookup.
+    assert_true(|mem|::lookup_erased_member(@source, false, 30u64) == 4u64);
+
+    // Substitution skipped when empty, applied when non-empty.
+    mutable ft: [u64; 4];
+    ft[0] = 500u64;
+    let no_sub: |mem|::FieldTypeResult = |mem|::resolve_substituted_field_type(@ft, 1u64, 0u64, 0u64, 7u64);
+    assert_true(no_sub.status == |mem|::mem_ok() && no_sub.value_type_id == 500u64 && no_sub.skipped_substitution);
+    let with_sub: |mem|::FieldTypeResult = |mem|::resolve_substituted_field_type(@ft, 1u64, 0u64, 1u64, 7u64);
+    assert_true(with_sub.status == |mem|::mem_ok() && with_sub.value_type_id == 507u64 && !with_sub.skipped_substitution);
+}
+
+public machine test_intrinsic_tag_equality_and_case_position()
+    satisfies Stage05StoragePlacesMembersAndIndicesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable empty_fields: [u64; 4];
+    mutable empty_payload: [u64; 4];
+    mutable cases: [|mem|::CaseSourceSpec; 4];
+    cases[0] = |mem|::CaseSourceSpec {
+        case_symbol: 201u64,
+        payload_count: 0u64,
+        payload_symbols: empty_payload
+    };
+    cases[1] = |mem|::CaseSourceSpec {
+        case_symbol: 202u64,
+        payload_count: 0u64,
+        payload_symbols: empty_payload
+    };
+    let pure_sum: |mem|::RecordSourceSpec = |mem|::RecordSourceSpec {
+        field_count: 0u64,
+        field_symbols: empty_fields,
+        case_count: 2u64,
+        cases: cases,
+        erased_count: 0u64,
+        erased_symbols: empty_fields
+    };
+    assert_true(|mem|::check_intrinsic_tag_equality(@pure_sum) == |mem|::mem_ok());
+    assert_true(|mem|::resolve_case_position(@pure_sum, 202u64) == 1u64);
+    assert_true(|mem|::resolve_case_position(@pure_sum, 999u64) == 4u64);
+
+    // Payload-bearing sum cannot use intrinsic tag equality.
+    mutable payload_sum: |mem|::RecordSourceSpec = pure_sum;
+    payload_sum.cases[1].payload_count = 1u64;
+    assert_true(|mem|::check_intrinsic_tag_equality(@payload_sum) == |mem|::mem_err_no_intrinsic_eq());
+}
+
+public machine test_value_indices_and_nullary_erased_determination()
+    satisfies Stage05StoragePlacesMembersAndIndicesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable zero_counts: [u64; 4];
+    mutable empty_erased: [|vi|::ErasedFieldRow; 4];
+    let plain_rec: |vi|::RecordShapeInfo = |vi|::RecordShapeInfo {
+        shape_kind: |vi|::shape_record(),
+        field_count: 0u64,
+        case_count: 0u64,
+        case_field_counts: zero_counts,
+        array_literal_len: 0u64,
+        has_requires: false,
+        erased_count: 0u64,
+        erased: empty_erased,
+        declaration_valid: true,
+        is_public: true,
+        same_package: false
+    };
+    assert_true(!|vi|::has_any_value_index(@plain_rec));
+    let empty_vi: |vi|::ValueIndexCollectResult = |vi|::collect_record_value_indices(@plain_rec);
+    assert_true(empty_vi.status == |vi|::vi_ok() && empty_vi.index_count == 0u64 && empty_vi.skipped_source_lookup);
+
+    // Record with 1 value index and 1 non-index erased field.
+    mutable indexed_rec: |vi|::RecordShapeInfo = plain_rec;
+    indexed_rec.erased_count = 2u64;
+    indexed_rec.erased[0] = |vi|::ErasedFieldRow {
+        field_id: 77u64,
+        symbol_id: 1u64,
+        value_index: true,
+        is_scalar: true,
+        evidence: false,
+        is_record: false,
+        record_id: 0u64,
+        has_case: false,
+        case_id: 0u64
+    };
+    indexed_rec.erased[1] = |vi|::ErasedFieldRow {
+        field_id: 88u64,
+        symbol_id: 2u64,
+        value_index: false,
+        is_scalar: false,
+        evidence: false,
+        is_record: true,
+        record_id: 9u64,
+        has_case: false,
+        case_id: 0u64
+    };
+    assert_true(|vi|::has_any_value_index(@indexed_rec));
+    let got_vi: |vi|::ValueIndexCollectResult = |vi|::collect_record_value_indices(@indexed_rec);
+    assert_true(got_vi.status == |vi|::vi_ok() && got_vi.index_count == 1u64 && got_vi.field_ids[0] == 77u64 && !got_vi.skipped_source_lookup);
+
+    // Unique public nullary record determines an erased record field.
+    let field_ref: |vi|::ErasedFieldRow = indexed_rec.erased[1];
+    assert_true(|vi|::count_nullary_constructors(@plain_rec) == 1u64);
+    assert_true(|vi|::is_erased_field_determined(@field_ref, @plain_rec));
+
+    // Adding a `requires` clause or hiding visibility revokes determination.
+    mutable hidden_rec: |vi|::RecordShapeInfo = plain_rec;
+    hidden_rec.is_public = false;
+    hidden_rec.same_package = false;
+    assert_true(!|vi|::is_erased_field_determined(@field_ref, @hidden_rec));
+    mutable constrained_rec: |vi|::RecordShapeInfo = plain_rec;
+    constrained_rec.has_requires = true;
+    assert_true(|vi|::count_nullary_constructors(@constrained_rec) == 0u64);
+}
+
+public machine test_field_zero_expansion_plans()
+    satisfies Stage05StoragePlacesMembersAndIndicesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable c_counts: [u64; 4];
+    c_counts[0] = 2u64;
+    mutable erased: [|vi|::ErasedFieldRow; 4];
+    let rec_shape: |vi|::RecordShapeInfo = |vi|::RecordShapeInfo {
+        shape_kind: |vi|::shape_record(),
+        field_count: 3u64,
+        case_count: 0u64,
+        case_field_counts: c_counts,
+        array_literal_len: 0u64,
+        has_requires: false,
+        erased_count: 0u64,
+        erased: erased,
+        declaration_valid: true,
+        is_public: true,
+        same_package: true
+    };
+    let rec_in: |vi|::ZeroPlanInput = |vi|::ZeroPlanInput {
+        is_rigid: false,
+        is_record: true,
+        is_scalar: false,
+        has_domains: true,
+        is_omitted: false,
+        mutable_default: false,
+        has_zero_representation: true,
+        needs_field_construction: true,
+        substitution_count: 0u64,
+        shape: rec_shape
+    };
+    let rec_res: |vi|::ZeroPlanResult = |vi|::plan_field_zero(@rec_in);
+    assert_true(rec_res.status == |vi|::vi_ok());
+    assert_true(rec_res.expansion_kind == |vi|::zero_kind_record_fields());
+    assert_true(rec_res.expanded_count == 3u64);
+    assert_true(rec_res.establishes_domains);
+    assert_true(rec_res.skipped_substitution);
+
+    // Mutable default with domains and zero representation takes shortcut.
+    mutable mut_in: |vi|::ZeroPlanInput = rec_in;
+    mut_in.mutable_default = true;
+    let mut_res: |vi|::ZeroPlanResult = |vi|::plan_field_zero(@mut_in);
+    assert_true(mut_res.status == |vi|::vi_ok() && mut_res.expansion_kind == |vi|::zero_kind_mutable_default());
+
+    // Omitted shared byte sequence uses empty ByteLiteral.
+    mutable bs_in: |vi|::ZeroPlanInput = rec_in;
+    bs_in.is_omitted = true;
+    bs_in.shape.shape_kind = |vi|::shape_byte_seq_shared();
+    let bs_res: |vi|::ZeroPlanResult = |vi|::plan_field_zero(@bs_in);
+    assert_true(bs_res.status == |vi|::vi_ok() && bs_res.expansion_kind == |vi|::zero_kind_byte_literal());
+
+    // Record with erased field refuses field-constructed zero.
+    mutable er_in: |vi|::ZeroPlanInput = rec_in;
+    er_in.shape.erased_count = 1u64;
+    let er_res: |vi|::ZeroPlanResult = |vi|::plan_field_zero(@er_in);
+    assert_true(er_res.status == |vi|::vi_err_erased_zero());
+
+    // Dynamic-extent array needing domain establishment is unserved.
+    mutable dyn_in: |vi|::ZeroPlanInput = rec_in;
+    dyn_in.shape.shape_kind = |vi|::shape_dynamic_array();
+    let dyn_res: |vi|::ZeroPlanResult = |vi|::plan_field_zero(@dyn_in);
+    assert_true(dyn_res.status == |vi|::vi_err_dynamic_array_unserved());
+}

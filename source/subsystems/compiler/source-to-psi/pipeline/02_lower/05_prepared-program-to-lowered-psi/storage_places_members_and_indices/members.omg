@@ -1,0 +1,328 @@
+// Stage 05 record/sum member lookup, erased field validation, intrinsic tag equality,
+// and region-substituted field/payload type lookup.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/storage/places/members.rs.
+
+public machine mem_ok(
+) -> u64 {
+    0u64
+}
+public machine mem_err_missing_symbol(
+) -> u64 {
+    1u64
+}
+public machine mem_err_erased_payload_evidence(
+) -> u64 {
+    2u64
+}
+public machine mem_err_erased_qualified_or_borrowed(
+) -> u64 {
+    3u64
+}
+public machine mem_err_missing_identity(
+) -> u64 {
+    4u64
+}
+public machine mem_err_read_erased(
+) -> u64 {
+    5u64
+}
+public machine mem_err_unknown_member(
+) -> u64 {
+    6u64
+}
+public machine mem_err_no_intrinsic_eq(
+) -> u64 {
+    7u64
+}
+public machine mem_err_unknown_case(
+) -> u64 {
+    8u64
+}
+public machine mem_err_out_of_bounds(
+) -> u64 {
+    9u64
+}
+
+public machine member_kind_none(
+) -> u64 {
+    0u64
+}
+public machine member_kind_field(
+) -> u64 {
+    1u64
+}
+public machine member_kind_payload(
+) -> u64 {
+    2u64
+}
+
+public data ErasedDeclInput [copy] {
+    symbol_valid: bool;
+    in_case: bool;
+    mathematical_evidence: bool;
+    indexed_evidence: bool;
+    has_qualification_or_regions: bool;
+    has_declaration_identity: bool;
+    has_type_identity: bool;
+}
+
+public data CaseSourceSpec [copy] {
+    case_symbol: u64;
+    payload_count: u64;
+    payload_symbols: [u64; 4];
+}
+
+public data RecordSourceSpec [copy] {
+    field_count: u64;
+    field_symbols: [u64; 4];
+    case_count: u64;
+    cases: [CaseSourceSpec; 4];
+    erased_count: u64;
+    erased_symbols: [u64; 4];
+}
+
+public data MemberLookupResult [copy] {
+    status: u64;
+    kind: u64;
+    case_index: u64;
+    field_index: u64;
+    source_lookups: u64;
+}
+
+public data FieldTypeResult [copy] {
+    status: u64;
+    value_type_id: u64;
+    skipped_substitution: bool;
+}
+
+public machine validate_declared_erased(
+    input: @ErasedDeclInput
+) -> u64 {
+    match input.symbol_valid {
+        false -> mem_err_missing_symbol(),
+        true ->
+            match (input.mathematical_evidence || input.indexed_evidence) && input.in_case {
+                true -> mem_err_erased_payload_evidence(),
+                false ->
+                    match input.has_qualification_or_regions && !input.mathematical_evidence && !input.indexed_evidence {
+                        true -> mem_err_erased_qualified_or_borrowed(),
+                        false ->
+                            match input.has_declaration_identity {
+                                false -> mem_err_missing_identity(),
+                                true ->
+                                    match input.mathematical_evidence || input.has_type_identity {
+                                        true -> mem_ok(),
+                                        false -> mem_err_missing_identity()
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine find_u64_in4_loop(
+    items: @[u64; 4],
+    count: u64,
+    target: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < count && idx < 4u64 {
+        true ->
+            match items[idx] == target {
+                true -> idx,
+                false -> find_u64_in4_loop(items, count, target, idx + 1u64)
+            },
+        false -> 4u64
+    }
+}
+
+// Fast-path erased member lookup: short-circuits on invalid symbol without scanning.
+public machine lookup_erased_member(
+    source: @RecordSourceSpec,
+    symbol_valid: bool,
+    symbol: u64
+) -> u64
+    terminates?
+{
+    match symbol_valid {
+        false -> 4u64,
+        true -> find_u64_in4_loop(@source.erased_symbols, source.erased_count, symbol, 0u64)
+    }
+}
+
+machine search_case_payloads_loop(
+    cases: @[CaseSourceSpec; 4],
+    case_count: u64,
+    symbol: u64,
+    out_case: @mutable u64,
+    out_field: @mutable u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < case_count && idx < 4u64 {
+        true -> {
+            let c: CaseSourceSpec = cases[idx];
+            let pos: u64 = find_u64_in4_loop(@c.payload_symbols, c.payload_count, symbol, 0u64);
+            match pos < 4u64 {
+                true -> {
+                    $out_case = idx;
+                    $out_field = pos;
+                    true
+                },
+                false -> search_case_payloads_loop(cases, case_count, symbol, out_case, out_field, idx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+// Single-source-lookup member resolution: checks erased fields, record fields,
+// and case payload fields against the same fetched `RecordSourceSpec`.
+public machine resolve_member_of(
+    source: @RecordSourceSpec,
+    symbol_valid: bool,
+    symbol: u64
+) -> MemberLookupResult
+    terminates?
+{
+    let erased_pos: u64 = lookup_erased_member(source, symbol_valid, symbol);
+    match erased_pos < 4u64 {
+        true -> MemberLookupResult {
+                status: mem_err_read_erased(),
+                kind: member_kind_none(),
+                case_index: 0u64,
+                field_index: 0u64,
+                source_lookups: 1u64
+            },
+        false -> {
+            let field_pos: u64 = find_u64_in4_loop(@source.field_symbols, source.field_count, symbol, 0u64);
+            match field_pos < 4u64 {
+                true -> MemberLookupResult {
+                        status: mem_ok(),
+                        kind: member_kind_field(),
+                        case_index: 0u64,
+                        field_index: field_pos,
+                        source_lookups: 1u64
+                    },
+                false -> {
+                    mutable found_case: u64 = 0u64;
+                    mutable found_field: u64 = 0u64;
+                    match search_case_payloads_loop(@source.cases, source.case_count, symbol, @mutable found_case, @mutable found_field, 0u64) {
+                        true ->
+                            MemberLookupResult {
+                                status: mem_ok(),
+                                kind: member_kind_payload(),
+                                case_index: found_case,
+                                field_index: found_field,
+                                source_lookups: 1u64
+                            },
+                        false ->
+                            MemberLookupResult {
+                                status: mem_err_unknown_member(),
+                                kind: member_kind_none(),
+                                case_index: 0u64,
+                                field_index: 0u64,
+                                source_lookups: 1u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine all_cases_payload_free_loop(
+    cases: @[CaseSourceSpec; 4],
+    case_count: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < case_count && idx < 4u64 {
+        true ->
+            match cases[idx].payload_count == 0u64 {
+                true -> all_cases_payload_free_loop(cases, case_count, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+public machine check_intrinsic_tag_equality(
+    source: @RecordSourceSpec
+) -> u64
+    terminates?
+{
+    match source.field_count == 0u64 && source.case_count > 0u64 && all_cases_payload_free_loop(@source.cases, source.case_count, 0u64) {
+        true -> mem_ok(),
+        false -> mem_err_no_intrinsic_eq()
+    }
+}
+
+machine find_case_symbol_loop(
+    cases: @[CaseSourceSpec; 4],
+    case_count: u64,
+    symbol: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < case_count && idx < 4u64 {
+        true ->
+            match cases[idx].case_symbol == symbol {
+                true -> idx,
+                false -> find_case_symbol_loop(cases, case_count, symbol, idx + 1u64)
+            },
+        false -> 4u64
+    }
+}
+
+public machine resolve_case_position(
+    source: @RecordSourceSpec,
+    symbol: u64
+) -> u64
+    terminates?
+{
+    find_case_symbol_loop(@source.cases, source.case_count, symbol, 0u64)
+}
+
+// Skips region substitution when the substitution table is empty.
+public machine resolve_substituted_field_type(
+    field_types: @[u64; 4],
+    field_count: u64,
+    field_idx: u64,
+    substitution_count: u64,
+    region_offset: u64
+) -> FieldTypeResult {
+    match field_idx < field_count && field_idx < 4u64 {
+        false -> FieldTypeResult {
+                status: mem_err_out_of_bounds(),
+                value_type_id: 0u64,
+                skipped_substitution: true
+            },
+        true -> {
+            let declared: u64 = field_types[field_idx];
+            match substitution_count == 0u64 {
+                true -> FieldTypeResult {
+                        status: mem_ok(),
+                        value_type_id: declared,
+                        skipped_substitution: true
+                    },
+                false -> {
+                    let subbed: u64 = match declared < 1000000u64 && region_offset < 1000000u64 {
+                        true -> declared + region_offset,
+                        false -> declared
+                    };
+                    FieldTypeResult {
+                        status: mem_ok(),
+                        value_type_id: subbed,
+                        skipped_substitution: false
+                    }
+                }
+            }
+        }
+    }
+}
