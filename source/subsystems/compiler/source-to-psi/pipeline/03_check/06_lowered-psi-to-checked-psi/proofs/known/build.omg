@@ -1,0 +1,10 @@
+// Build plan for Stage 06 sparse ValueRows and child-branch normalization inheritance.
+
+use known_test.omg as test_mod;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage06_proof_known" };
+    _ = builder.tests.group::<|test_mod|::KnownTests::run>();
+}

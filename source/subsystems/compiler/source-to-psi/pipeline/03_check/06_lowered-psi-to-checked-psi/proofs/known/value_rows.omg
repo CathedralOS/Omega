@@ -1,0 +1,415 @@
+// Stage 06 sparse per-context `ValueFamily` and `ValueRows` tables.
+//
+// 1:1 port of `proofs/known/value_rows.rs`, upgraded with an O(1) contiguous
+// family direct-index fast path and an empty-overflow fast path.
+//
+// A machine's value namespace can hold tens of thousands of values while one
+// proof context's facts name only a handful. `ValueRowsU64` stores a dense row
+// per named family member and a sorted overflow table for any other namespace
+// value written by a query; untouched namespace values read as `default_value`
+// and out-of-namespace values read as absent.
+
+public const INVALID_POS: u64 = 18446744073709551615u64;
+
+public data ValueFamilyMeta [copy] {
+    ns_start: u64;
+    ns_end: u64;
+    member_count: u64;
+    is_contiguous: bool;
+    first_member: u64;
+}
+
+public data LookupU64 [copy] {
+    present: bool;
+    value: u64;
+}
+
+public data ValueRowsMeta [copy] {
+    family: ValueFamilyMeta;
+    overflow_count: u64;
+    default_value: u64;
+}
+
+public data SetRowResult [copy] {
+    ok: bool;
+    meta: ValueRowsMeta;
+}
+
+public machine in_namespace(
+    fam: ValueFamilyMeta,
+    value_id: u64
+) -> bool {
+    value_id >= fam.ns_start && value_id < fam.ns_end
+}
+
+machine insert_u64_sorted(
+    buf: @mutable [u64],
+    pos: u64,
+    val: u64
+)
+    requires pos < buf.length
+    terminates?
+{
+    match pos == 0u64 {
+        true -> {
+            buf[0u64] = val;
+        },
+        false -> {
+            let prev: u64 = buf[pos - 1u64];
+            match val < prev {
+                true -> {
+                    buf[pos] = prev;
+                    insert_u64_sorted(buf, pos - 1u64, val)
+                },
+                false -> {
+                    buf[pos] = val;
+                }
+            }
+        }
+    }
+}
+
+machine sort_u64_slice(
+    buf: @mutable [u64],
+    pos: u64,
+    len: u64
+)
+    requires len <= buf.length
+    requires pos <= len
+    terminates?
+{
+    match pos < len {
+        false -> {
+        },
+        true -> {
+            let v: u64 = buf[pos];
+            insert_u64_sorted(buf, pos, v);
+            sort_u64_slice(buf, pos + 1u64, len)
+        }
+    }
+}
+
+machine dedup_sorted_u64(
+    buf: @mutable [u64],
+    read_pos: u64,
+    len: u64,
+    write_pos: u64
+) -> u64
+    requires len <= buf.length
+    requires read_pos <= len
+    requires write_pos <= read_pos
+    ensures result <= len
+    terminates?
+{
+    match read_pos < len {
+        false -> write_pos,
+        true -> {
+            let v: u64 = buf[read_pos];
+            let next_w: u64 = match write_pos == 0u64 {
+                true -> {
+                    buf[0u64] = v;
+                    1u64
+                },
+                false ->
+                    match buf[write_pos - 1u64] == v {
+                        true -> write_pos,
+                        false -> {
+                            buf[write_pos] = v;
+                            write_pos + 1u64
+                        }
+                    }
+            };
+            dedup_sorted_u64(buf, read_pos + 1u64, len, next_w)
+        }
+    }
+}
+
+machine filter_in_namespace(
+    raw: @[u64],
+    raw_len: u64,
+    pos: u64,
+    ns_start: u64,
+    ns_end: u64,
+    members: @mutable [u64],
+    written: u64
+) -> u64
+    requires raw_len <= raw.length
+    requires pos <= raw_len
+    requires written <= members.length
+    ensures result <= members.length
+    terminates?
+{
+    match pos < raw_len {
+        false -> written,
+        true -> {
+            let id: u64 = raw[pos];
+            let next_w: u64 = match id >= ns_start && id < ns_end && written < members.length {
+                true -> {
+                    members[written] = id;
+                    written + 1u64
+                },
+                false -> written
+            };
+            filter_in_namespace(raw, raw_len, pos + 1u64, ns_start, ns_end, members, next_w)
+        }
+    }
+}
+
+// Build a sorted, deduplicated `ValueFamily` inside `[ns_start, ns_end)`.
+public machine build_value_family(
+    ns_start: u64,
+    ns_end: u64,
+    raw_values: @[u64],
+    raw_len: u64,
+    members: @mutable [u64]
+) -> ValueFamilyMeta
+    requires raw_len <= raw_values.length
+    ensures result.member_count <= members.length
+    terminates?
+{
+    let n: u64 = filter_in_namespace(raw_values, raw_len, 0u64, ns_start, ns_end, members, 0u64);
+    sort_u64_slice(members, 0u64, n);
+    let unique: u64 = dedup_sorted_u64(members, 0u64, n, 0u64);
+    match unique == 0u64 {
+        true -> ValueFamilyMeta {
+                ns_start: ns_start,
+                ns_end: ns_end,
+                member_count: 0u64,
+                is_contiguous: false,
+                first_member: 0u64
+            },
+        false -> {
+            let first: u64 = members[0u64];
+            let last: u64 = members[unique - 1u64];
+            let contig: bool = last >= first && (last - first) == (unique - 1u64);
+            ValueFamilyMeta {
+                ns_start: ns_start,
+                ns_end: ns_end,
+                member_count: unique,
+                is_contiguous: contig,
+                first_member: first
+            }
+        }
+    }
+}
+
+// Binary search returning lower bound index in `0..=limit`.
+machine bsearch_lower_u64(
+    buf: @[u64],
+    lo: u64,
+    hi: u64,
+    limit: u64,
+    target: u64
+) -> u64
+    requires limit <= buf.length
+    requires hi <= limit
+    requires lo <= hi
+    ensures result <= limit
+    terminates?
+{
+    match lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match buf[mid] < target {
+                true -> bsearch_lower_u64(buf, mid + 1u64, hi, limit, target),
+                false -> bsearch_lower_u64(buf, lo, mid, limit, target)
+            }
+        }
+    }
+}
+
+// Locate `value_id` in `members[0..fam.member_count]` (`INVALID_POS` if absent).
+public machine value_family_index(
+    fam: ValueFamilyMeta,
+    members: @[u64],
+    value_id: u64
+) -> u64
+    requires fam.member_count <= members.length
+    terminates?
+{
+    match fam.member_count == 0u64 {
+        true -> INVALID_POS,
+        false ->
+            match fam.is_contiguous {
+                true ->
+                    match value_id >= fam.first_member {
+                        false -> INVALID_POS,
+                        true -> {
+                            let off: u64 = value_id - fam.first_member;
+                            match off < fam.member_count {
+                                true -> off,
+                                false -> INVALID_POS
+                            }
+                        }
+                    },
+                false -> {
+                    let idx: u64 = bsearch_lower_u64(members, 0u64, fam.member_count, fam.member_count, value_id);
+                    match idx < fam.member_count {
+                        true ->
+                            match members[idx] == value_id {
+                                true -> idx,
+                                false -> INVALID_POS
+                            },
+                        false -> INVALID_POS
+                    }
+                }
+            }
+    }
+}
+
+machine fill_u64_range(
+    buf: @mutable [u64],
+    pos: u64,
+    len: u64,
+    val: u64
+)
+    requires len <= buf.length
+    requires pos <= len
+    terminates?
+{
+    match pos < len {
+        false -> {
+        },
+        true -> {
+            buf[pos] = val;
+            fill_u64_range(buf, pos + 1u64, len, val)
+        }
+    }
+}
+
+public machine value_rows_init(
+    fam: ValueFamilyMeta,
+    default_value: u64,
+    rows: @mutable [u64]
+) -> ValueRowsMeta
+    requires fam.member_count <= rows.length
+    ensures result.overflow_count == 0u64
+    ensures result.family.member_count == fam.member_count
+    terminates?
+{
+    fill_u64_range(rows, 0u64, fam.member_count, default_value);
+    ValueRowsMeta {
+        family: fam,
+        overflow_count: 0u64,
+        default_value: default_value
+    }
+}
+
+public machine value_rows_get(
+    meta: ValueRowsMeta,
+    members: @[u64],
+    rows: @[u64],
+    overflow_keys: @[u64],
+    overflow_vals: @[u64],
+    value_id: u64
+) -> LookupU64
+    requires meta.family.member_count <= members.length
+    requires meta.family.member_count <= rows.length
+    requires meta.overflow_count <= overflow_keys.length
+    requires meta.overflow_count <= overflow_vals.length
+    terminates?
+{
+    match in_namespace(meta.family, value_id) {
+        false -> LookupU64 { present: false, value: 0u64 },
+        true -> {
+            let fidx: u64 = value_family_index(meta.family, members, value_id);
+            match fidx < meta.family.member_count {
+                true -> LookupU64 { present: true, value: rows[fidx] },
+                false ->
+                    match meta.overflow_count == 0u64 {
+                        true -> LookupU64 { present: true, value: meta.default_value },
+                        false -> {
+                            let oidx: u64 = bsearch_lower_u64(overflow_keys, 0u64, meta.overflow_count, meta.overflow_count, value_id);
+                            match oidx < meta.overflow_count {
+                                true ->
+                                    match overflow_keys[oidx] == value_id {
+                                        true -> LookupU64 { present: true, value: overflow_vals[oidx] },
+                                        false -> LookupU64 { present: true, value: meta.default_value }
+                                    },
+                                false -> LookupU64 { present: true, value: meta.default_value }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine shift_u64_right(
+    buf: @mutable [u64],
+    idx: u64,
+    stop: u64
+)
+    requires idx < buf.length
+    requires stop <= idx
+    terminates?
+{
+    match idx > stop {
+        false -> {
+        },
+        true -> {
+            buf[idx] = buf[idx - 1u64];
+            shift_u64_right(buf, idx - 1u64, stop)
+        }
+    }
+}
+
+public machine value_rows_set(
+    meta: ValueRowsMeta,
+    members: @[u64],
+    rows: @mutable [u64],
+    overflow_keys: @mutable [u64],
+    overflow_vals: @mutable [u64],
+    value_id: u64,
+    new_val: u64
+) -> SetRowResult
+    requires meta.family.member_count <= members.length
+    requires meta.family.member_count <= rows.length
+    requires meta.overflow_count <= overflow_keys.length
+    requires meta.overflow_count <= overflow_vals.length
+    ensures result.meta.family.member_count == meta.family.member_count
+    ensures result.meta.overflow_count <= overflow_keys.length
+    ensures result.meta.overflow_count <= overflow_vals.length
+    terminates?
+{
+    match in_namespace(meta.family, value_id) {
+        false -> SetRowResult { ok: false, meta: meta },
+        true -> {
+            let fidx: u64 = value_family_index(meta.family, members, value_id);
+            match fidx < meta.family.member_count {
+                true -> {
+                    rows[fidx] = new_val;
+                    SetRowResult { ok: true, meta: meta }
+                },
+                false -> {
+                    let oidx: u64 = bsearch_lower_u64(overflow_keys, 0u64, meta.overflow_count, meta.overflow_count, value_id);
+                    match oidx < meta.overflow_count && overflow_keys[oidx] == value_id {
+                        true -> {
+                            overflow_vals[oidx] = new_val;
+                            SetRowResult { ok: true, meta: meta }
+                        },
+                        false ->
+                            match meta.overflow_count < overflow_keys.length && meta.overflow_count < overflow_vals.length {
+                                false -> SetRowResult { ok: false, meta: meta },
+                                true -> {
+                                    shift_u64_right(overflow_keys, meta.overflow_count, oidx);
+                                    shift_u64_right(overflow_vals, meta.overflow_count, oidx);
+                                    overflow_keys[oidx] = value_id;
+                                    overflow_vals[oidx] = new_val;
+                                    SetRowResult {
+                                        ok: true,
+                                        meta: ValueRowsMeta {
+                                            family: meta.family,
+                                            overflow_count: meta.overflow_count + 1u64,
+                                            default_value: meta.default_value
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
