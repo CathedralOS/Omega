@@ -53,7 +53,7 @@ machine find_zero_type_step(
 ) -> u64
     requires idx <= len
     requires len <= types.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> types.length,
@@ -74,7 +74,7 @@ machine zero_active_contains_step(
 ) -> bool
     requires idx <= sp
     requires sp <= frames.length
-    terminates?
+    terminates by sp - idx
 {
     transition idx == sp {
         true -> false,
@@ -90,9 +90,7 @@ machine zero_active_contains_step(
 // Returns ZERO_OK / error for leaves, or 255 when composite frame must be pushed.
 machine classify_zero_leaf(
     row: ZeroInitTypeRow
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition !row.is_plain_unrestricted {
         true -> ZERO_ERR_RESTRICTED,
         false -> {
@@ -126,7 +124,6 @@ machine push_zero_frame(
     sp: u64
 ) -> bool
     requires sp < frames.length
-    terminates?
 {
     transition row.shape == RC_SHAPE_FIXED_ARRAY {
         true -> {
@@ -172,7 +169,7 @@ machine zero_dfs_step(
 ) -> u8
     requires types_len <= types.length
     requires sp <= frames.length
-    terminates?
+    terminates by fuel
 {
     transition fuel == 0u64 {
         true -> ZERO_ERR_CYCLE,
@@ -321,7 +318,6 @@ public machine validate_zero_initializable_type(
     root_type_id: u32
 ) -> u8
     requires types_len <= types.length
-    terminates?
 {
     let pos: u64 = find_zero_type_step(types, 0u64, types_len, root_type_id);
     transition pos < types.length {

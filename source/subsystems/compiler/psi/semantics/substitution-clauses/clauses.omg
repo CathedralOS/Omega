@@ -42,9 +42,7 @@ public data OrderedPair [copy] {
 // Mirrors `CaseAnswer::proposition`.
 public machine case_answer_prop_kind(
     answer: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition answer {
         1u8 -> PROP_TRUTH,
         0u8 -> PROP_FALSEHOOD,
@@ -59,7 +57,7 @@ machine bind_fixed_read_step(
 ) -> FixedReadResult
     requires idx <= path.length
     requires path.length <= out.length
-    terminates?
+    terminates by path.length - idx
 {
     transition idx == path.length {
         true -> FixedReadResult { ok: true, len: path.length },
@@ -88,9 +86,7 @@ machine bind_fixed_read_step(
 public machine bind_fixed_read_path(
     path: @[ReadProjStep],
     out: @mutable [FixedSeg]
-) -> FixedReadResult
-    terminates?
-{
+) -> FixedReadResult {
     transition path.length == 0u64 {
         true -> FixedReadResult { ok: true, len: 0u64 },
         false -> {
@@ -108,9 +104,7 @@ public machine fold_boolean_equality(
     left_val: bool,
     right_is_bool_lit: bool,
     right_val: bool
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition left_is_bool_lit && right_is_bool_lit {
         false -> PROP_EQUAL,
         true -> {
@@ -127,9 +121,7 @@ public machine canonicalize_symmetric_pair(
     is_symmetric: bool,
     left: u64,
     right: u64
-) -> OrderedPair
-    terminates?
-{
+) -> OrderedPair {
     transition is_symmetric && left > right {
         true -> OrderedPair { left: right, right: left },
         false -> OrderedPair { left: left, right: right }
@@ -144,7 +136,7 @@ machine copy_u32_slice(
 )
     requires src_idx <= src.length
     requires dst_idx <= dst.length
-    terminates?
+    terminates by src.length - src_idx
 {
     transition src_idx == src.length {
         true -> {
@@ -167,9 +159,7 @@ public machine concat_callback_path(
     prefix: @[u32],
     suffix: @[u32],
     out: @mutable [u32]
-) -> FixedReadResult
-    terminates?
-{
+) -> FixedReadResult {
     transition prefix.length <= out.length {
         false -> FixedReadResult { ok: false, len: 0u64 },
         true -> {

@@ -60,9 +60,7 @@ public data PropNode [copy] {
 }
 
 public machine empty_work_item(
-) -> EntryWorkItem
-    terminates?
-{
+) -> EntryWorkItem {
     EntryWorkItem { carrier: 0u64, storage_depth: 0u64, depth: 0u64 }
 }
 
@@ -71,7 +69,7 @@ machine has_eligible_domain_loop(
     idx: u64
 ) -> bool
     requires idx <= domains.length
-    terminates?
+    terminates by domains.length - idx
 {
     transition idx < domains.length {
         true -> {
@@ -87,9 +85,7 @@ machine has_eligible_domain_loop(
 
 public machine has_eligible_open_domain(
     domains: @[EntryDomainRow]
-) -> bool
-    terminates?
-{
+) -> bool {
     has_eligible_domain_loop(domains, 0u64)
 }
 
@@ -99,7 +95,7 @@ machine insert_u64_loop(
     key: u64
 )
     requires pos < values.length
-    terminates?
+    terminates by pos
 {
     transition pos > 0u64 {
         true -> {
@@ -128,7 +124,7 @@ machine sort_u64_loop(
 )
     requires count <= values.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition idx < count {
         true -> {
@@ -151,7 +147,7 @@ machine dedup_sorted_u64_loop(
     requires read_idx <= count
     requires write_idx <= read_idx
     ensures result <= count
-    terminates?
+    terminates by count - read_idx
 {
     transition read_idx < count {
         true -> {
@@ -182,7 +178,6 @@ machine sort_dedup_if_many(
 ) -> u64
     requires count <= values.length
     ensures result <= count
-    terminates?
 {
     transition count > 1u64 {
         true -> {
@@ -213,7 +208,7 @@ machine record_matching_domains_loop(
     requires proj_len <= proj_quals.length
     ensures result.root_len <= root_quals.length
     ensures result.proj_len <= proj_quals.length
-    terminates?
+    terminates by domains.length - idx
 {
     transition idx < domains.length {
         true -> {
@@ -263,7 +258,7 @@ machine push_record_children_loop(
     requires end <= fields.length
     requires pending_len <= pending.length
     ensures result <= pending.length
-    terminates?
+    terminates by end - cursor
 {
     transition cursor < end {
         true -> {
@@ -322,7 +317,7 @@ machine push_array_children_loop(
     requires idx <= array_len
     requires pending_len <= pending.length
     ensures result <= pending.length
-    terminates?
+    terminates by array_len - idx
 {
     transition idx < array_len {
         true -> {
@@ -357,7 +352,6 @@ machine push_children_for_item(
 ) -> u64
     requires pending_len <= pending.length
     ensures result <= pending.length
-    terminates?
 {
     transition item.depth >= 64u64 {
         true -> pending_len,
@@ -435,7 +429,7 @@ machine entry_close_dfs_loop(
     requires proj_len <= proj_quals.length
     ensures result.root_len <= root_quals.length
     ensures result.proj_len <= proj_quals.length
-    terminates?
+    terminates by remaining
 {
     transition pending_len == 0u64 {
         true -> QualPair { root_len: root_len, proj_len: proj_len },
@@ -472,7 +466,6 @@ public machine close_entry_contract(
 ) -> EntryClosureResult
     requires init_root_len <= root_quals.length
     requires init_proj_len <= proj_quals.length
-    terminates?
 {
     transition !has_entry_predicates {
         true -> EntryClosureResult {
@@ -530,9 +523,7 @@ public machine close_entry_contract(
 machine prop_eq_shallow(
     a: PropNode,
     b: PropNode
-) -> bool
-    terminates?
-{
+) -> bool {
     a.kind == b.kind && a.atom_id == b.atom_id && a.left_idx == b.left_idx && a.right_idx == b.right_idx
 }
 
@@ -544,7 +535,6 @@ machine premise_proves_goal(
 ) -> u8
     requires premise_idx < nodes.length
     requires goal_idx < nodes.length
-    terminates?
 {
     let p: PropNode = nodes[premise_idx];
     let g: PropNode = nodes[goal_idx];
@@ -580,7 +570,7 @@ machine search_assumptions_loop(
 ) -> u8
     requires idx <= req_indices.length
     requires goal_idx < nodes.length
-    terminates?
+    terminates by req_indices.length - idx
 {
     transition idx < req_indices.length {
         true -> {
@@ -606,7 +596,6 @@ machine prove_leaf_or_assumption(
     goal_idx: u64
 ) -> u8
     requires goal_idx < nodes.length
-    terminates?
 {
     let g: PropNode = nodes[goal_idx];
     transition g.kind == PROP_TRUTH || g.kind == PROP_REFL_EQ {
@@ -623,7 +612,6 @@ public machine prove_propositional_goal(
     goal_idx: u64
 ) -> u8
     requires goal_idx < nodes.length
-    terminates?
 {
     let direct: u8 = prove_leaf_or_assumption(nodes, req_indices, goal_idx);
     transition direct != RULE_UNPROVED {

@@ -50,7 +50,7 @@ machine closed_conformance_authorizes_step(
 ) -> bool
     requires idx <= len
     requires len <= confs.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> false,
@@ -77,7 +77,7 @@ machine provider_candidate_authorizes_step(
 ) -> bool
     requires idx <= len
     requires len <= cands.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> false,
@@ -107,7 +107,6 @@ public machine issuer_route_authorizes(
 ) -> bool
     requires confs_len <= confs.length
     requires cands_len <= cands.length
-    terminates?
 {
     transition route.kind == ROUTE_EXACT_MACHINE {
         true -> {
@@ -152,7 +151,7 @@ machine any_route_authorizes_step(
     requires routes_len <= routes.length
     requires confs_len <= confs.length
     requires cands_len <= cands.length
-    terminates?
+    terminates by routes_len - idx
 {
     transition idx == routes_len {
         true -> false,
@@ -178,7 +177,6 @@ public machine excludes_machine(
     requires routes_len <= routes.length
     requires confs_len <= confs.length
     requires cands_len <= cands.length
-    terminates?
 {
     transition !machine.has_declaration {
         true -> false,

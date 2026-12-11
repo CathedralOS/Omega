@@ -57,9 +57,7 @@ public data TipResult [copy] {
 machine same_location_seg(
     left: PathSegment,
     right: PathSegment
-) -> bool
-    terminates?
-{
+) -> bool {
     transition left.kind != right.kind {
         true -> false,
         false -> {
@@ -88,7 +86,7 @@ machine same_location_step(
     requires len <= segs.length - l_start
     requires r_start <= segs.length
     requires len <= segs.length - r_start
-    terminates?
+    terminates by len - offset
 {
     transition offset == len {
         true -> true,
@@ -106,9 +104,7 @@ public machine structural_paths_select_same_location(
     segs: @[PathSegment],
     left: PathSpan,
     right: PathSpan
-) -> bool
-    terminates?
-{
+) -> bool {
     transition left.len != right.len {
         true -> false,
         false -> {
@@ -137,18 +133,14 @@ public machine structural_paths_select_same_location(
 
 machine is_element_selector(
     kind: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     kind == SP_SEG_FIXED_INDEX || kind == SP_SEG_RUNTIME_INDEX || kind == SP_SEG_FIXED_RANGE
 }
 
 machine seg_pair_overlaps(
     left: PathSegment,
     right: PathSegment
-) -> bool
-    terminates?
-{
+) -> bool {
     transition left.kind == SP_SEG_REP_VIEW || right.kind == SP_SEG_REP_VIEW {
         true -> true,
         false -> {
@@ -206,7 +198,7 @@ machine may_overlap_step(
     requires min_len <= segs.length - l_start
     requires r_start <= segs.length
     requires min_len <= segs.length - r_start
-    terminates?
+    terminates by min_len - offset
 {
     transition offset == min_len {
         true -> true,
@@ -234,9 +226,7 @@ machine may_overlap_step(
 machine min_u64(
     x: u64,
     y: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition x < y {
         true -> x,
         false -> y
@@ -248,9 +238,7 @@ public machine structural_paths_may_overlap(
     segs: @[PathSegment],
     left: PathSpan,
     right: PathSpan
-) -> bool
-    terminates?
-{
+) -> bool {
     let common: u64 = min_u64(left.len, right.len);
     transition left.start <= segs.length {
         false -> true,
@@ -282,7 +270,7 @@ machine all_projected_disjoint_step(
 ) -> bool
     requires idx <= proj_len
     requires proj_len <= projected.length
-    terminates?
+    terminates by proj_len - idx
 {
     transition idx == proj_len {
         true -> true,
@@ -304,7 +292,6 @@ public machine structural_memberships_disjoint_from_write(
     written: PathSpan
 ) -> bool
     requires proj_len <= projected.length
-    terminates?
 {
     transition has_whole_memberships {
         true -> false,
@@ -318,7 +305,7 @@ machine find_sp_type_step(
     type_id: u32
 ) -> u64
     requires idx <= types.length
-    terminates?
+    terminates by types.length - idx
 {
     transition idx == types.length {
         true -> types.length,
@@ -341,7 +328,7 @@ machine find_unique_sp_field_step(
 ) -> u64
     requires idx <= end
     requires end <= fields.length
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> {
@@ -374,7 +361,7 @@ machine find_unique_sp_case_step(
 ) -> u64
     requires idx <= end
     requires end <= cases.length
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> {
@@ -412,7 +399,7 @@ machine proj_tip_step(
 ) -> TipResult
     requires pos <= len
     requires len <= path.length
-    terminates?
+    terminates by len - pos
 {
     transition pos == len {
         true -> {
@@ -622,7 +609,6 @@ public machine canonical_projection_tip(
     len: u64
 ) -> TipResult
     requires len <= path.length
-    terminates?
 {
     proj_tip_step(types, fields, cases, root, false, 0u64, 0u64, path, 0u64, len)
 }

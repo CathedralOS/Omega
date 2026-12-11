@@ -6,15 +6,13 @@ use sufficient_goal.omg as sgoal;
 
 public trait PsiSemanticsSubstitutionClausesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -28,7 +26,6 @@ machine assert_true(
 machine clauses_and_fixed_read_test()
     satisfies PsiSemanticsSubstitutionClausesTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|clauses|::case_answer_prop_kind(|clauses|::CASE_HOLDS_TRUE) == |clauses|::PROP_TRUTH);
     assert_true(|clauses|::case_answer_prop_kind(|clauses|::CASE_HOLDS_FALSE) == |clauses|::PROP_FALSEHOOD);
@@ -72,7 +69,6 @@ machine clauses_and_fixed_read_test()
 machine terms_connective_and_equal_obs_test()
     satisfies PsiSemanticsSubstitutionClausesTests::run
     crashes? Trap
-    terminates?
 {
     let names: [|terms|::CompNameRow; 3] = [
         |terms|::CompNameRow { source_key: 10u64, target_key: 100u64 },
@@ -111,7 +107,6 @@ machine terms_connective_and_equal_obs_test()
 machine sufficient_goal_alternatives_test()
     satisfies PsiSemanticsSubstitutionClausesTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|sgoal|::opposite_approximation(|sgoal|::APPROX_SUFFICIENT) == |sgoal|::APPROX_NECESSARY);
     assert_true(|sgoal|::opposite_approximation(|sgoal|::APPROX_NECESSARY) == |sgoal|::APPROX_SUFFICIENT);

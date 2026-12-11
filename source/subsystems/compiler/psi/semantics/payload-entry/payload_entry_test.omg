@@ -5,15 +5,13 @@ use order.omg as ord;
 
 public trait PsiSemanticsPayloadEntryTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -27,7 +25,6 @@ machine assert_true(
 machine order_derivation_and_endpoint_test()
     satisfies PsiSemanticsPayloadEntryTests::run
     crashes? Trap
-    terminates?
 {
     // Discreteness: x <= 5 ==> x < 6; x < 5 ==> x <= 4.
     let p_le5: |ord|::LinearOrderProp = |ord|::LinearOrderProp {
@@ -100,7 +97,6 @@ machine order_derivation_and_endpoint_test()
 machine entry_closure_walk_and_fast_path_test()
     satisfies PsiSemanticsPayloadEntryTests::run
     crashes? Trap
-    terminates?
 {
     // Type 0: Scalar; Type 1: Record with 1 structural field (Type 0) + 1 erased field.
     let types: [|ent|::EntryTypeRow; 2] = [
@@ -206,7 +202,6 @@ machine entry_closure_walk_and_fast_path_test()
 machine entry_propositional_prover_test()
     satisfies PsiSemanticsPayloadEntryTests::run
     crashes? Trap
-    terminates?
 {
     // Nodes:
     // 0: Truth

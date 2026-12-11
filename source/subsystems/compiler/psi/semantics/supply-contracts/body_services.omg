@@ -29,7 +29,7 @@ machine check_strict_services_step(
 ) -> bool
     requires idx <= len
     requires len <= services.length
-    terminates?
+    terminates by len - idx
 {
     transition len <= 1u64 {
         true -> true,
@@ -62,7 +62,7 @@ machine push_mask_children_step(
     requires bit <= services_len
     requires services_len <= 64u64
     requires sp <= stack.length
-    terminates?
+    terminates by services_len - bit
 {
     transition bit == services_len {
         true -> PushResult { ok: true, sp: sp },
@@ -96,7 +96,7 @@ machine cycle_dfs_step(
     requires services_len <= colors.length
     requires services_len <= 64u64
     requires sp <= stack.length
-    terminates?
+    terminates by fuel
 {
     transition fuel == 0u64 {
         true -> BS_ERR_CAPACITY,
@@ -161,7 +161,7 @@ machine check_all_roots_acyclic_step(
     requires services_len <= colors.length
     requires services_len <= 64u64
     requires stack.length >= 1u64
-    terminates?
+    terminates by services_len - root
 {
     transition root == services_len {
         true -> BS_OK,
@@ -187,7 +187,6 @@ public machine validate_service_hierarchy(
     services_len: u64
 ) -> u8
     requires services_len <= services.length
-    terminates?
 {
     transition services_len > 64u64 {
         true -> BS_ERR_CAPACITY,
@@ -213,7 +212,7 @@ machine validate_row_parents_step(
     requires idx <= services_len
     requires services_len <= services.length
     requires services_len <= 64u64
-    terminates?
+    terminates by services_len - idx
 {
     transition idx == services_len {
         true -> true,
@@ -241,7 +240,6 @@ public machine validate_service_contract_mask(
     row_mask: u64
 ) -> u8
     requires services_len <= services.length
-    terminates?
 {
     transition services_len > 64u64 {
         true -> BS_ERR_CAPACITY,
@@ -266,7 +264,7 @@ machine propagate_edges_once_step(
     requires edges_len <= edges.length
     requires machines_len <=
     reaches.length
-    terminates?
+    terminates by edges_len - idx
 {
     transition idx == edges_len {
         true -> changed,
@@ -295,7 +293,7 @@ machine propagate_fixed_point_step(
     requires edges_len <= edges.length
     requires machines_len <=
     reaches.length
-    terminates?
+    terminates by fuel
 {
     transition fuel == 0u64 {
         true -> BS_ERR_CAPACITY,
@@ -319,7 +317,6 @@ public machine propagate_body_service_reaches(
     requires edges_len <= edges.length
     requires machines_len <=
     reaches.length
-    terminates?
 {
     propagate_fixed_point_step(edges, edges_len, reaches, machines_len, 128u64)
 }
