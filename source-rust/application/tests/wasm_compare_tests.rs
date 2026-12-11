@@ -501,6 +501,58 @@ public machine entry() reaches |process_authority|::StandardError crashes? Trap 
 }
 
 #[test]
+fn wasi_preview1_reads_indexed_arguments() {
+    let wasmtime = require_wasmtime();
+    let scratch = project::stage(
+        "wasi-indexed-arguments",
+        &[
+            (
+                "build.omg",
+                include_str!("fixtures/arguments/run/wasi_indexed/build.omg"),
+            ),
+            (
+                "main.omg",
+                include_str!("fixtures/arguments/run/wasi_indexed/main.omg"),
+            ),
+        ],
+    );
+    for target in ["wasm32_wasi", "wasm64_wasi"] {
+        let build = project::omega(
+            scratch.path(),
+            &[
+                "build",
+                "--target",
+                target,
+                "--build-dir",
+                target,
+                "build.omg",
+            ],
+        );
+        assert!(
+            build.status.success(),
+            "{target}: {}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+
+        let image = scratch.path().join(target).join("wasi_argv.wasm");
+        for (first, expected_success) in [("Ab", true), ("Ax", false)] {
+            let run = Command::new(&wasmtime)
+                .arg("run")
+                .arg(&image)
+                .args([first, "", "hello"])
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&run.stderr);
+            assert_eq!(run.status.success(), expected_success, "{target}: {stderr}");
+            if !expected_success {
+                assert!(stderr.contains("unreachable"), "{target}: {stderr}");
+            }
+        }
+    }
+}
+
+#[test]
 fn wasm32_wasi_console_args_clock_and_private_filesystem_agree() {
     let _wt = require_wasmtime();
     let build = r#"use main.omg as app;

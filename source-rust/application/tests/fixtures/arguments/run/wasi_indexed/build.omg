@@ -1,0 +1,13 @@
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/process_authority.omg as auth;
+machine build(
+    plan: @mutable BuildPlan
+) {
+    plan.product = BuildProduct::Application { name: "wasi_argv" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let reach: [BoundaryServiceReference; 1] = [Build::service::<|auth|::ProcessArguments>(plan)];
+    _ = |dependency|::add(plan, system, @reach[..]);
+    Build::bind(plan, wasm32_wasi::ProgramEntry, |app|::entry);
+    Build::bind(plan, wasm64_wasi::ProgramEntry, |app|::entry);
+}
