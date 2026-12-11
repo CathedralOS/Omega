@@ -40,7 +40,11 @@ impl PackagePolicyTerminalPermissions {
         ordered_by(&self.services, |a, b| a.service.cmp(&b.service))?;
         for service in &self.services {
             service.service.validate_resolved()?;
-            validate_service_methods(&service.methods, &service.service.declaration, self.target)?;
+            let methods_strictly_ascending = validate_service_methods(
+                &service.methods,
+                &service.service.declaration,
+                self.target,
+            )?;
             generics::validate(service)?;
             if service.permissions.is_empty() {
                 return Err("terminal permission service has no permissions");
@@ -48,38 +52,78 @@ impl PackagePolicyTerminalPermissions {
             ordered_by(&service.permissions, |a, b| {
                 a.requirement.cmp(&b.requirement)
             })?;
-            let sorted_methods = if service.methods.len() > 16
-                && !service
-                    .methods
-                    .is_sorted_by(|left, right| left.requirement <= right.requirement)
-            {
-                let mut requirements: Vec<&PackageReviewNominalIdentity> = service
+            if methods_strictly_ascending {
+                let mut method_cursor = 0usize;
+                let linear_merge =
+                    service.methods.len() <= service.permissions.len().saturating_mul(4);
+                for permission in &service.permissions {
+                    if permission.requirement.validate_resolved().is_err() {
+                        return Err(
+                            "terminal permission is detached from its complete service schema",
+                        );
+                    }
+                    if linear_merge {
+                        while method_cursor < service.methods.len()
+                            && service.methods[method_cursor].requirement < permission.requirement
+                        {
+                            method_cursor += 1;
+                        }
+                        if method_cursor >= service.methods.len()
+                            || service.methods[method_cursor].requirement != permission.requirement
+                        {
+                            return Err(
+                                "terminal permission is detached from its complete service schema",
+                            );
+                        }
+                        method_cursor += 1;
+                    } else {
+                        let Ok(offset) =
+                            service.methods[method_cursor..].binary_search_by(|method| {
+                                method.requirement.cmp(&permission.requirement)
+                            })
+                        else {
+                            return Err(
+                                "terminal permission is detached from its complete service schema",
+                            );
+                        };
+                        method_cursor += offset + 1;
+                    }
+                }
+            } else if service.methods.len() > 16 {
+                let mut sorted_requirements: Vec<&PackageReviewNominalIdentity> = service
                     .methods
                     .iter()
                     .map(|method| &method.requirement)
                     .collect();
-                requirements.sort_unstable();
-                Some(requirements)
+                sorted_requirements.sort_unstable();
+                let mut requirement_cursor = 0usize;
+                for permission in &service.permissions {
+                    if permission.requirement.validate_resolved().is_err() {
+                        return Err(
+                            "terminal permission is detached from its complete service schema",
+                        );
+                    }
+                    let Ok(offset) = sorted_requirements[requirement_cursor..]
+                        .binary_search(&&permission.requirement)
+                    else {
+                        return Err(
+                            "terminal permission is detached from its complete service schema",
+                        );
+                    };
+                    requirement_cursor += offset + 1;
+                }
             } else {
-                None
-            };
-            let methods_already_sorted = service.methods.len() > 16 && sorted_methods.is_none();
-            for permission in &service.permissions {
-                let matches_schema = if let Some(requirements) = &sorted_methods {
-                    requirements.binary_search(&&permission.requirement).is_ok()
-                } else if methods_already_sorted {
-                    service
-                        .methods
-                        .binary_search_by(|method| method.requirement.cmp(&permission.requirement))
-                        .is_ok()
-                } else {
-                    service
-                        .methods
-                        .iter()
-                        .any(|method| method.requirement == permission.requirement)
-                };
-                if permission.requirement.validate_resolved().is_err() || !matches_schema {
-                    return Err("terminal permission is detached from its complete service schema");
+                for permission in &service.permissions {
+                    if permission.requirement.validate_resolved().is_err()
+                        || !service
+                            .methods
+                            .iter()
+                            .any(|method| method.requirement == permission.requirement)
+                    {
+                        return Err(
+                            "terminal permission is detached from its complete service schema",
+                        );
+                    }
                 }
             }
         }

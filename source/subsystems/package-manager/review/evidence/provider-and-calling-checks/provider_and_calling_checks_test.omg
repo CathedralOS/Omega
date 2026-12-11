@@ -127,3 +127,82 @@ machine test_calling_parameter_dispatch_sizing()
     // Second entry adds "," (1) + "parameter(mutable(no),const(yes),bool)" (38) = 39 -> 76 bytes.
     assert_true(|provider_and_calling_checks|::compute_parameter_dispatch_byte_count(@parameters[..], 2u64) == 76u64);
 }
+
+machine test_lockstep_method_rows_and_sorted_permission_subset()
+    satisfies ProviderAndCallingChecksTests::run
+    crashes? Trap
+{
+    let ascending_keys: [u64; 3] = [10u64, 20u64, 30u64];
+    let ascending_result: |provider_and_calling_checks|::MonotonicKeyCheckResult = |provider_and_calling_checks|::check_unique_keys_monotonic(
+        @ascending_keys[..],
+        3u64
+    );
+    assert_true(ascending_result.is_unique && ascending_result.strictly_ascending);
+
+    let unsorted_keys: [u64; 3] = [10u64, 30u64, 20u64];
+    let unsorted_result: |provider_and_calling_checks|::MonotonicKeyCheckResult = |provider_and_calling_checks|::check_unique_keys_monotonic(
+        @unsorted_keys[..],
+        3u64
+    );
+    assert_true(unsorted_result.is_unique && !unsorted_result.strictly_ascending);
+
+    let methods: [|provider_and_calling_checks|::ProviderMethodSummary; 3] = [
+        |provider_and_calling_checks|::ProviderMethodSummary { requirement_identifier: 10u64, name_identifier: 100u64 },
+        |provider_and_calling_checks|::ProviderMethodSummary { requirement_identifier: 20u64, name_identifier: 200u64 },
+        |provider_and_calling_checks|::ProviderMethodSummary { requirement_identifier: 30u64, name_identifier: 300u64 }
+    ];
+    let matching_rows: [|provider_and_calling_checks|::ProviderRowSummary; 3] = [
+        |provider_and_calling_checks|::ProviderRowSummary {
+            requirement_identifier: 10u64,
+            method_name_identifier: 100u64
+        },
+        |provider_and_calling_checks|::ProviderRowSummary {
+            requirement_identifier: 20u64,
+            method_name_identifier: 200u64
+        },
+        |provider_and_calling_checks|::ProviderRowSummary {
+            requirement_identifier: 30u64,
+            method_name_identifier: 300u64
+        }
+    ];
+    let wrong_req_rows: [|provider_and_calling_checks|::ProviderRowSummary; 3] = [
+        |provider_and_calling_checks|::ProviderRowSummary {
+            requirement_identifier: 10u64,
+            method_name_identifier: 100u64
+        },
+        |provider_and_calling_checks|::ProviderRowSummary {
+            requirement_identifier: 25u64,
+            method_name_identifier: 200u64
+        },
+        |provider_and_calling_checks|::ProviderRowSummary {
+            requirement_identifier: 30u64,
+            method_name_identifier: 300u64
+        }
+    ];
+    let wrong_name_rows: [|provider_and_calling_checks|::ProviderRowSummary; 3] = [
+        |provider_and_calling_checks|::ProviderRowSummary {
+            requirement_identifier: 10u64,
+            method_name_identifier: 100u64
+        },
+        |provider_and_calling_checks|::ProviderRowSummary {
+            requirement_identifier: 20u64,
+            method_name_identifier: 999u64
+        },
+        |provider_and_calling_checks|::ProviderRowSummary {
+            requirement_identifier: 30u64,
+            method_name_identifier: 300u64
+        }
+    ];
+    assert_true(|provider_and_calling_checks|::verify_methods_match_rows_sorted_lockstep(@methods[..], @matching_rows[..], 3u64) == |provider_and_calling_checks|::METHOD_ROW_MATCH_OK);
+    assert_true(|provider_and_calling_checks|::verify_methods_match_rows_sorted_lockstep(@methods[..], @wrong_req_rows[..], 3u64) == |provider_and_calling_checks|::METHOD_ROW_ERR_REQUIREMENT_MISMATCH);
+    assert_true(|provider_and_calling_checks|::verify_methods_match_rows_sorted_lockstep(@methods[..], @wrong_name_rows[..], 3u64) == |provider_and_calling_checks|::METHOD_ROW_ERR_SPELLING_MISMATCH);
+
+    let sorted_methods: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let valid_permissions: [u64; 2] = [10u64, 40u64];
+    let missing_permission: [u64; 2] = [10u64, 35u64];
+    let trailing_missing: [u64; 2] = [20u64, 50u64];
+    assert_true(|provider_and_calling_checks|::permissions_subset_of_sorted_methods(@sorted_methods[..], 4u64, @valid_permissions[..], 0u64));
+    assert_true(|provider_and_calling_checks|::permissions_subset_of_sorted_methods(@sorted_methods[..], 4u64, @valid_permissions[..], 2u64));
+    assert_true(!|provider_and_calling_checks|::permissions_subset_of_sorted_methods(@sorted_methods[..], 4u64, @missing_permission[..], 2u64));
+    assert_true(!|provider_and_calling_checks|::permissions_subset_of_sorted_methods(@sorted_methods[..], 4u64, @trailing_missing[..], 2u64));
+}

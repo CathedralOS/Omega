@@ -85,17 +85,32 @@ impl PackagePolicySelectedProviders {
                     );
                 }
             }
-            super::validate_service_methods(&plan.methods, &plan.schema_declaration, self.target)?;
+            let methods_strictly_ascending = super::validate_service_methods(
+                &plan.methods,
+                &plan.schema_declaration,
+                self.target,
+            )?;
             ordered_by(&plan.rows, |a, b| a.requirement.cmp(&b.requirement))?;
-            for method in &plan.methods {
-                let Ok(index) = plan
-                    .rows
-                    .binary_search_by(|row| row.requirement.cmp(&method.requirement))
-                else {
-                    return Err("provider method does not have one exact realization row");
-                };
-                if plan.rows[index].method != method.name {
-                    return Err("provider row changes its method spelling");
+            if methods_strictly_ascending {
+                for (method, row) in plan.methods.iter().zip(&plan.rows) {
+                    if row.requirement != method.requirement {
+                        return Err("provider method does not have one exact realization row");
+                    }
+                    if row.method != method.name {
+                        return Err("provider row changes its method spelling");
+                    }
+                }
+            } else {
+                for method in &plan.methods {
+                    let Ok(row_index) = plan
+                        .rows
+                        .binary_search_by(|row| row.requirement.cmp(&method.requirement))
+                    else {
+                        return Err("provider method does not have one exact realization row");
+                    };
+                    if plan.rows[row_index].method != method.name {
+                        return Err("provider row changes its method spelling");
+                    }
                 }
             }
             for row in &plan.rows {
@@ -218,6 +233,7 @@ impl PackagePolicySelectedProviders {
                     return Err("provider family references a missing plan");
                 };
                 if coordinate.requirement_identity.is_empty()
+                    || coordinate.operator_declaration != family.family_identity
                     || plan.provider_type_declaration.as_ref()
                         != Some(&family.provider_type_declaration)
                     || plan.schema_declaration != coordinate.operator_declaration
@@ -235,7 +251,6 @@ impl PackagePolicySelectedProviders {
                                 })
                         })
                         .is_err()
-                    || coordinate.operator_declaration != family.family_identity
                 {
                     return Err(
                         "internal compiler error: provider family ID is not linked to its selected plan",
@@ -243,21 +258,57 @@ impl PackagePolicySelectedProviders {
                 }
             }
             let check_plan = |plan_index: usize, plan: &PackagePolicyProviderPlan| {
-                for row in &plan.rows {
-                    if !family
-                        .coordinates
-                        .binary_search_by(|coordinate| {
-                            (
-                                &coordinate.requirement_identity,
-                                &coordinate.operator_declaration,
-                            )
-                                .cmp(&(&row.requirement.path, &plan.schema_declaration))
-                        })
-                        .is_ok_and(|pos| family.coordinates[pos].plan_index as usize == plan_index)
-                    {
-                        return Err(
-                            "internal compiler error: provider family is missing a selected declaration ID",
-                        );
+                // Every coordinate in `family.coordinates` already matched `family.family_identity == plan.schema_declaration`
+                // and is strictly sorted by `requirement_identity`.
+                let row_paths_strictly_ascending = plan
+                    .rows
+                    .windows(2)
+                    .all(|pair| pair[0].requirement.path < pair[1].requirement.path);
+                if row_paths_strictly_ascending && family.coordinates.len() == plan.rows.len() {
+                    for (row, coordinate) in plan.rows.iter().zip(&family.coordinates) {
+                        if coordinate.requirement_identity != row.requirement.path
+                            || coordinate.plan_index as usize != plan_index
+                        {
+                            return Err(
+                                "internal compiler error: provider family is missing a selected declaration ID",
+                            );
+                        }
+                    }
+                } else if row_paths_strictly_ascending {
+                    let mut coordinate_cursor = 0usize;
+                    for row in &plan.rows {
+                        let remaining = &family.coordinates[coordinate_cursor..];
+                        let Ok(offset) = remaining.binary_search_by(|coordinate| {
+                            coordinate.requirement_identity.cmp(&row.requirement.path)
+                        }) else {
+                            return Err(
+                                "internal compiler error: provider family is missing a selected declaration ID",
+                            );
+                        };
+                        let matched_index = coordinate_cursor + offset;
+                        if family.coordinates[matched_index].plan_index as usize != plan_index {
+                            return Err(
+                                "internal compiler error: provider family is missing a selected declaration ID",
+                            );
+                        }
+                        coordinate_cursor = matched_index + 1;
+                    }
+                } else {
+                    for row in &plan.rows {
+                        if !family
+                            .coordinates
+                            .binary_search_by(|coordinate| {
+                                coordinate.requirement_identity.cmp(&row.requirement.path)
+                            })
+                            .is_ok_and(|coordinate_index| {
+                                family.coordinates[coordinate_index].plan_index as usize
+                                    == plan_index
+                            })
+                        {
+                            return Err(
+                                "internal compiler error: provider family is missing a selected declaration ID",
+                            );
+                        }
                     }
                 }
                 Ok(())
