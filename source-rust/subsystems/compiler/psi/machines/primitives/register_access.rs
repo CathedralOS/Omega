@@ -61,6 +61,7 @@ pub enum RegisterAccessEvent<Operand = ValueId> {
         index: Operand,
         target: MachineId,
     },
+    CpuFeatureProbe(language_core::cpu_features::X86TargetFeature),
     TimeStampCounterRead,
 }
 
@@ -87,6 +88,7 @@ impl<Operand> RegisterAccessEvent<Operand> {
             Self::ModelSpecificRead { .. } => AsmRegisterOperation::ModelSpecificRead,
             Self::ModelSpecificWrite { .. } => AsmRegisterOperation::ModelSpecificWrite,
             Self::ModelSpecificEntryWrite { .. } => AsmRegisterOperation::ModelSpecificEntryWrite,
+            Self::CpuFeatureProbe(feature) => AsmRegisterOperation::CpuFeatureProbe(*feature),
             Self::TimeStampCounterRead => AsmRegisterOperation::TimeStampCounterRead,
         }
     }
@@ -94,6 +96,7 @@ impl<Operand> RegisterAccessEvent<Operand> {
     pub fn inputs(&self) -> impl Iterator<Item = &Operand> {
         match self {
             Self::Read { .. }
+            | Self::CpuFeatureProbe(_)
             | Self::TimeStampCounterRead
             | Self::ProcessorHalt
             | Self::CpuPause
@@ -171,6 +174,7 @@ impl<Operand> RegisterAccessEvent<Operand> {
                     target: *target,
                 }
             }
+            Self::CpuFeatureProbe(feature) => RegisterAccessEvent::CpuFeatureProbe(*feature),
             Self::TimeStampCounterRead => RegisterAccessEvent::TimeStampCounterRead,
         })
     }
@@ -187,6 +191,7 @@ impl<Operand: Copy> RegisterAccessEvent<Operand> {
             | Self::MemoryFence { .. }
             | Self::InterruptControl { .. }
             | Self::Read { .. }
+            | Self::CpuFeatureProbe(_)
             | Self::TimeStampCounterRead => {}
             Self::Write { value, .. } => *value = map(*value),
             Self::PortRead { port } | Self::PortRead16 { port } | Self::PortRead32 { port } => {

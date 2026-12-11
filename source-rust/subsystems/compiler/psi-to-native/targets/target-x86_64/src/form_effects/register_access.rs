@@ -61,6 +61,7 @@ pub fn semantic(operation: Operation) -> Option<Semantic> {
         }
         Operation::ModelSpecificRead => Semantic::ModelSpecificRead,
         Operation::ModelSpecificWrite => Semantic::ModelSpecificWrite,
+        Operation::CpuFeatureProbe(_) => Semantic::CpuFeatureProbe,
         Operation::TimeStampCounterRead => Semantic::TimeStampCounterRead,
         Operation::MemoryFence(kind) if kind.target() == RegisterTargetApplicability::X86_64 => {
             Semantic::MemoryFence
@@ -114,6 +115,7 @@ pub fn operation(semantic: Semantic) -> Option<Operation> {
         Semantic::PortRegisterWrite => Operation::PortWrite,
         Semantic::ModelSpecificRead => Operation::ModelSpecificRead,
         Semantic::ModelSpecificWrite => Operation::ModelSpecificWrite,
+        Semantic::CpuFeatureProbe => Operation::CpuFeatureProbe(target::X86TargetFeature::Sse2),
         Semantic::TimeStampCounterRead => Operation::TimeStampCounterRead,
         Semantic::MemoryFence => Operation::MemoryFence(MemoryFenceKind::Full),
         Semantic::CpuPause => Operation::CpuPause,
@@ -167,6 +169,7 @@ pub fn scratch(operation: Operation) -> &'static [&'static str] {
         Operation::ModelSpecificRead | Operation::ModelSpecificWrite => {
             &["rax", "rcx", "rdx", "r10", "r11"]
         }
+        Operation::CpuFeatureProbe(_) => &["rax", "rcx", "rdx", "r11", "condition_flags"],
         Operation::TimeStampCounterRead => &["rax", "rdx"],
         _ => &[],
     }
@@ -372,6 +375,8 @@ pub fn declaration(
             MachineSizeKnowledge::ExactBytes(2)
         } else if operation == Operation::SwapGsBase {
             MachineSizeKnowledge::ExactBytes(3)
+        } else if matches!(operation, Operation::CpuFeatureProbe(_)) {
+            crate::encoder_resolved(1, Some(128))
         } else {
             crate::encoder_resolved(
                 1,

@@ -412,6 +412,7 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             | selected_instructions::RegisterOperation::ModelSpecificEntryWrite => {
                 MachineSemanticKind::ModelSpecificWrite
             }
+            selected_instructions::RegisterOperation::CpuFeatureProbe(_) => MachineSemanticKind::CpuFeatureProbe,
             selected_instructions::RegisterOperation::TimeStampCounterRead => {
                 MachineSemanticKind::TimeStampCounterRead
             }

@@ -154,6 +154,7 @@ pub(crate) fn emit(
         | RegisterOperation::PortWrite32 => keys.port_register_write,
         RegisterOperation::ModelSpecificRead => keys.model_specific_read,
         RegisterOperation::ModelSpecificWrite => keys.model_specific_write,
+        RegisterOperation::CpuFeatureProbe(_) => keys.cpu_feature_probe,
         RegisterOperation::TimeStampCounterRead => keys.time_stamp_counter_read,
         RegisterOperation::PrefetchRead { .. } => unreachable!(),
         RegisterOperation::CpuPause => keys.cpu_pause,
@@ -176,7 +177,11 @@ pub(crate) fn emit(
     }
     let output = match (operation.result_carrier(), row.result) {
         (None, None) => None,
-        (Some(carrier), Some(result)) if matches_carrier(result.scalar_type, carrier.bits()) => {
+        (Some(carrier), Some(result))
+            if matches!(operation, RegisterOperation::CpuFeatureProbe(_))
+                && result.scalar_type == semantic_vocabulary::ClosedScalarType::Boolean
+                || matches_carrier(result.scalar_type, carrier.bits()) =>
+        {
             let register =
                 builder.register(result.value, result.definition_site, result.scalar_type)?;
             registers.push(register);

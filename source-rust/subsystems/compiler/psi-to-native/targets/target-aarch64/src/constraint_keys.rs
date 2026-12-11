@@ -104,6 +104,7 @@ fn build_aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Select
             model_specific_write: None,
             processor_halt: None,
             swap_gs_base: None,
+            cpu_feature_probe: None,
             time_stamp_counter_read: None,
             software_interrupt: None,
             interrupt_control: None,

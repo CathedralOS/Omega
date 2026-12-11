@@ -217,6 +217,12 @@ pub fn x86_64_register_constraint_catalog(
             .into_iter()
             .flat_map(|name| view(name).units.iter().copied()),
     );
+    let mut cpu_feature_probe = instruction_row(
+        RegisterConstraintId(0),
+        crate::X86_64_CPU_FEATURE_PROBE,
+        vec![allocatable(0, Access::Def, GPR64)],
+    );
+    cpu_feature_probe.clobbers = units(&["rax", "rcx", "rdx", "r11", "condition_flags"]);
     let mut time_stamp_counter_read = instruction_row(
         RegisterConstraintId(0),
         crate::X86_64_TIME_STAMP_COUNTER_READ,
@@ -525,6 +531,7 @@ pub fn x86_64_register_constraint_catalog(
             crate::X86_64_SWAP_GS_BASE,
             Vec::new(),
         ),
+        cpu_feature_probe,
         time_stamp_counter_read,
         instruction_row(
             RegisterConstraintId(0),

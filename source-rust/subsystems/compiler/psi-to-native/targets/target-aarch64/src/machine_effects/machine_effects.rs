@@ -1986,6 +1986,7 @@ fn encoded_effects(
         | S::ModelSpecificWrite
         | S::ProcessorHalt
         | S::SwapGsBase
+        | S::CpuFeatureProbe
         | S::TimeStampCounterRead
         | S::SoftwareInterrupt
         | S::InterruptControl

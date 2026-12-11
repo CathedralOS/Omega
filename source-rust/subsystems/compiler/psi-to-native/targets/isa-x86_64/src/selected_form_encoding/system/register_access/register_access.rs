@@ -17,6 +17,7 @@ pub(crate) fn family(operation: Operation) -> Result<Family, Error> {
         .ok_or(Error::AlternativeMismatch)
 }
 
+mod cpu_features;
 mod descriptor;
 
 pub(crate) mod installed_table;
@@ -357,6 +358,12 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
             mov_reg(&mut bytes, 10, 15, true);
             bytes.extend([0x41, 0x57, 0x9d]);
             Ok(bytes)
+        }
+        Operation::CpuFeatureProbe(feature) => {
+            let &[destination] = regs else {
+                return Err(Error::OperandCountMismatch);
+            };
+            cpu_features::encode(feature, destination)
         }
         Operation::TimeStampCounterRead => {
             let &[dst] = regs else {

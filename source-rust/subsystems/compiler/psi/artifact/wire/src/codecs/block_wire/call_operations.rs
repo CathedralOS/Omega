@@ -112,6 +112,9 @@ pub(crate) fn decode_register_access(
                 target: reader.id("MachineId")?,
             }
         }
+        RegisterOperation::CpuFeatureProbe(_) => {
+            return crate::codec_error::malformed("native probe in portable register access");
+        }
         RegisterOperation::TimeStampCounterRead => RegisterAccessEvent::TimeStampCounterRead,
     };
     Ok(OperationKind::RegisterAccess { service, event })

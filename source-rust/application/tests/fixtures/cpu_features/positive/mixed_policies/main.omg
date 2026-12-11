@@ -14,7 +14,8 @@ machine guaranteed_feature()
         false -> unexpected()
     }
 
-    machine done() {}
+    machine done() {
+    }
 
     machine unexpected()
         crashes Trap
@@ -32,7 +33,8 @@ machine disabled_feature()
         false -> done()
     }
 
-    machine done() {}
+    machine done() {
+    }
 
     machine unexpected()
         crashes Trap
@@ -41,4 +43,5 @@ machine disabled_feature()
     }
 }
 
-machine main() {}
+machine main() {
+}

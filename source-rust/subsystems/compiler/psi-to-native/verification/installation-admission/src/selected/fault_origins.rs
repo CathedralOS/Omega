@@ -132,6 +132,7 @@ pub fn classify(kind: &Kind) -> machine_code::fault_origins::FaultOperation {
                 | terminal_psi::RegisterOperation::PortWrite16
                 | terminal_psi::RegisterOperation::PortRead32
                 | terminal_psi::RegisterOperation::PortWrite32
+                | terminal_psi::RegisterOperation::CpuFeatureProbe(_)
                 | terminal_psi::RegisterOperation::TimeStampCounterRead
                 | terminal_psi::RegisterOperation::SystemRead(_)
                 | terminal_psi::RegisterOperation::SystemWrite(

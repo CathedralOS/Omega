@@ -227,23 +227,8 @@ impl ProductStage<'_> {
             });
         }
 
-        let checked_64 = checked
-            .iter()
-            .copied()
-            .filter(|profile| profile.native_target().pointer_size == 8)
-            .collect::<Vec<_>>();
-        let checked_32 = checked
-            .iter()
-            .copied()
-            .filter(|profile| profile.native_target().pointer_size == 4)
-            .collect::<Vec<_>>();
-        let partitions: Vec<Vec<target::TargetProfile>> =
-            match (checked_64.is_empty(), checked_32.is_empty()) {
-                (false, false) => vec![checked_64, checked_32],
-                (false, true) => vec![checked_64],
-                (true, false) => vec![checked_32],
-                (true, true) => vec![checked],
-            };
+        let partitions =
+            self.source_partitions(checked.iter().map(|profile| profile.target_name()))?;
         let multi_partition = partitions.len() > 1;
         let mut source_advisories = Vec::new();
         let mut published_psi = None;
@@ -253,7 +238,12 @@ impl ProductStage<'_> {
         let mut unrequested_rows = Ok(Vec::new());
         let enabled = timings.is_enabled();
 
-        for (partition_index, partition) in partitions.into_iter().enumerate() {
+        for (partition_index, calling_targets) in partitions.into_iter().enumerate() {
+            let partition = checked
+                .iter()
+                .copied()
+                .filter(|profile| calling_targets.contains(&profile.target_name()))
+                .collect::<Vec<_>>();
             let part_realization_targets = if multi_partition {
                 requested
                     .iter()
@@ -264,10 +254,6 @@ impl ProductStage<'_> {
             } else {
                 realization_targets.clone()
             };
-            let calling_targets = partition
-                .iter()
-                .map(|profile| profile.target_name())
-                .collect::<Vec<_>>();
             let mut part_source = self.source();
             part_source.product.realization_targets = &part_realization_targets;
             part_source.product.calling_targets = &calling_targets;

@@ -88,3 +88,44 @@ fn folded_cpu_queries_agree_between_psi_and_native() {
         );
     }
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn runtime_cpu_queries_agree_with_the_host_on_psi_and_native() {
+    let build = BUILD.replace("CpuFeaturePolicy::Guaranteed", "CpuFeaturePolicy::Runtime");
+    let source = MAIN.replace("Feature::Avx)", "Feature::Avx2)");
+    let scratch = project::stage(
+        "runtime-cpu-queries",
+        &[("build.omg", &build), ("main.omg", &source)],
+    );
+    let output = project::omega(
+        scratch.path(),
+        &[
+            "build",
+            "--compare-tests",
+            "--target",
+            "linux_x86_64",
+            "build.omg",
+        ],
+    );
+    let report = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let available = std::arch::is_x86_feature_detected!("avx2");
+    assert_eq!(output.status.success(), available, "{report}");
+    let result = report
+        .lines()
+        .find(|line| line.contains("test `guaranteed_feature`"))
+        .unwrap_or_else(|| panic!("{report}"));
+    assert!(result.contains("native/Psi comparison agrees"), "{report}");
+    assert!(
+        result.contains(if available {
+            "passed on Psi interpreter, native"
+        } else {
+            "crashed with Trap"
+        }),
+        "{report}"
+    );
+}

@@ -48,7 +48,29 @@ pub struct ProductStage<'a> {
 /// Shared source publication and the Build that supplied its target rows.
 pub struct PublishedProduct<'a> {
     stage: ProductStage<'a>,
-    publication: source_compiler::PublishedProductSource,
+    publications: Vec<PolicyPublication>,
+}
+
+struct PolicyPublication {
+    targets: Vec<&'static str>,
+    source: source_compiler::PublishedProductSource,
+}
+
+fn published_target(
+    publications: &[PolicyPublication],
+    profile: TargetProfile,
+) -> Result<source_compiler::PublishedTargetProgram, Vec<Diagnostic>> {
+    let name = profile.target_name();
+    let publication = publications
+        .iter()
+        .find(|row| row.targets.contains(&name))
+        .ok_or_else(|| {
+            vec![
+                Diagnostic::error(format!("no source publication for deployment `{name}`"))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+            ]
+        })?;
+    publication.source.for_target(name)
 }
 
 /// The source-issued provider demand for one target, kept with its originating Build.
@@ -84,7 +106,7 @@ impl<'a> PublishedProduct<'a> {
             .map(|&profile| PublishedDeployment {
                 stage: Arc::clone(&stage),
                 profile,
-                publication: self.publication.for_target(profile.target_name()),
+                publication: published_target(&self.publications, profile),
             })
             .collect()
     }
@@ -100,7 +122,7 @@ impl<'a> PublishedProduct<'a> {
     ) -> Result<Program<'_>, Vec<Diagnostic>> {
         self.stage.published_program(
             profile,
-            self.publication.for_target(profile.target_name())?,
+            published_target(&self.publications, profile)?,
             assumptions,
         )
     }
@@ -263,17 +285,69 @@ impl<'a> ProductStage<'a> {
         declaration_usage: &mut source_compiler::DeclarationUsageAdvisories,
         timings: &mut source_compiler::CompileTimings,
     ) -> Result<PublishedProduct<'a>, Vec<Diagnostic>> {
-        let publication = source_compiler::publish_product_source_with_retained_typing(
-            self.source(),
-            retained_typing,
-            Some(advisories),
-            Some(declaration_usage),
-            timings,
-        )?;
+        let mut publications = Vec::new();
+        for targets in self.source_partitions(self.deployments.iter().copied())? {
+            let mut source = self.source();
+            source.product.calling_targets = &targets;
+            source.product.realization_targets = &targets;
+            let publication = source_compiler::publish_product_source_with_retained_typing(
+                source,
+                retained_typing.clone(),
+                Some(advisories),
+                Some(declaration_usage),
+                timings,
+            )?;
+            publications.push(PolicyPublication {
+                targets,
+                source: publication,
+            });
+        }
         Ok(PublishedProduct {
             stage: self,
-            publication,
+            publications,
         })
+    }
+
+    // Address representation and folded CPU queries are fixed before checking.
+    // Share the judgment only among deployments with identical lowering inputs.
+    fn source_partitions(
+        &self,
+        names: impl Iterator<Item = &'static str>,
+    ) -> Result<Vec<Vec<&'static str>>, Vec<Diagnostic>> {
+        let mut partitions = Vec::new();
+        let mut keys = Vec::new();
+        for name in names {
+            let target = self
+                .targets
+                .iter()
+                .find(|target| target.name == name)
+                .ok_or_else(|| {
+                    vec![
+                        Diagnostic::error(format!("missing source target `{name}`"))
+                            .with_refusal_kind(
+                                diagnostics::BuildRefusalKind::ProductPlanningInvalid,
+                            ),
+                    ]
+                })?;
+            let key = (
+                target
+                    .address_model
+                    .as_ref()
+                    .map(|model| model.carrier.bits()),
+                target.cpu_feature_policies,
+            );
+            if let Some(index) = keys.iter().position(|existing| *existing == key) {
+                let partition: &mut Vec<_> = &mut partitions[index];
+                partition.push(name);
+            } else {
+                keys.push(key);
+                partitions.push(vec![name]);
+            }
+        }
+        if partitions.is_empty() {
+            partitions.push(Vec::new());
+        }
+        Ok(partitions)
     }
 
     fn published_program(

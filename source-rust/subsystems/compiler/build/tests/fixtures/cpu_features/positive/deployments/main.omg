@@ -1,0 +1,10 @@
+use {omega}/language/core/hardware/x86_64.omg as x86;
+
+machine available(
+) -> bool {
+    |x86|::cpu_supports(|x86|::Feature::Avx)
+}
+
+machine main() {
+    _ = available();
+}

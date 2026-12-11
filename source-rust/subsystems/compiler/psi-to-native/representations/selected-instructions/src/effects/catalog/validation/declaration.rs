@@ -429,6 +429,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::ModelSpecificWrite
         | MachineSemanticKind::ProcessorHalt
         | MachineSemanticKind::SwapGsBase
+        | MachineSemanticKind::CpuFeatureProbe
         | MachineSemanticKind::TimeStampCounterRead
         | MachineSemanticKind::SoftwareInterrupt
         | MachineSemanticKind::InterruptControl
