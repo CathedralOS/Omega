@@ -396,16 +396,18 @@ impl<'t> Program<'t> {
             call.authored_call_selection,
             call.authored_call_binding,
         )?;
-        let namespace = typed
-            .expression_table
-            .name_path_node(call.receiver)
-            .map_or_else(SymbolHandle::invalid, |path| path.symbol);
-        if call.receiver.is_valid() && !self.names_requirement(call.target_symbol, namespace) {
-            return Err(crate::reject(
-                id,
-                source,
-                "sealed borrow does not take a runtime receiver",
-            ));
+        if call.receiver.is_valid() {
+            let namespace = typed
+                .expression_table
+                .name_path_node(call.receiver)
+                .map_or_else(SymbolHandle::invalid, |path| path.symbol);
+            if !self.names_requirement(call.target_symbol, namespace) {
+                return Err(crate::reject(
+                    id,
+                    source,
+                    "sealed borrow does not take a runtime receiver",
+                ));
+            }
         }
         if !call.evidence_arguments.is_empty() {
             return Err(crate::reject(
@@ -596,9 +598,14 @@ impl<'t> Program<'t> {
             let placement = self.resident_index(id, source, placement, source_type)?;
             let view_value = self.local_type(id, view_type)?;
             let mut view = self.effective_qualification(view_value);
-            if let ValueType::Record(view_carrier, _, _) = view_value
-                && let Some(access_view) = self.access_view_for_carrier(view_carrier)
-                && let Some(domains) = view.domains.with(access_view.domain)
+            let access_view_info = match view_value {
+                ValueType::Record(view_carrier, _, _) => self
+                    .access_view_for_carrier(view_carrier)
+                    .map(|access_view| (access_view.domain, access_view.schema)),
+                ValueType::Scalar(..) | ValueType::Rigid(_) => None,
+            };
+            if let Some((access_domain, _)) = access_view_info
+                && let Some(domains) = view.domains.with(access_domain)
             {
                 view.domains = domains;
             }
@@ -613,13 +620,7 @@ impl<'t> Program<'t> {
                     ),
                 ));
             }
-            let access_view = match view_value {
-                ValueType::Record(view_carrier, _, _) => {
-                    self.access_view_for_carrier(view_carrier).cloned()
-                }
-                ValueType::Scalar(..) | ValueType::Rigid(_) => None,
-            }
-            .ok_or_else(|| {
+            let (_, access_view_schema) = access_view_info.ok_or_else(|| {
                 refuse_at(
                     id,
                     Unserved::Call(
@@ -631,7 +632,7 @@ impl<'t> Program<'t> {
             let ValueType::Record(source_record, _, _) = source_value else {
                 return Err(foreign("resident source schema is not a record"));
             };
-            if access_view.schema != source_record {
+            if access_view_schema != source_record {
                 return Err(crate::reject(
                     id,
                     source,
@@ -681,11 +682,12 @@ impl<'t> Program<'t> {
         let source_value = self.local_type(id, source_type)?;
         let view_value = self.local_type(id, view_type)?;
         if let ValueType::Record(view_carrier, view_qual, _) = view_value
-            && let Some(access_view) = self.access_view_for_carrier(view_carrier).cloned()
             && let ValueType::Record(source_record, source_qual, _) = source_value
-            && access_view.schema == source_record
             && view_qual == Qualification::NONE
             && source_qual == Qualification::NONE
+            && self
+                .access_view_for_carrier(view_carrier)
+                .is_some_and(|access_view| access_view.schema == source_record)
         {
             let (expected, false, Some(loan)) = self.formal(id, parameter)? else {
                 return Err(foreign(
