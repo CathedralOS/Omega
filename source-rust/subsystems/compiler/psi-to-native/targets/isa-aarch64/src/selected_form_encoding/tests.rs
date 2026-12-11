@@ -5130,3 +5130,123 @@ fn streaming_copy_encodes_non_temporal_pairs() {
         encoded
     );
 }
+
+#[test]
+fn packed_neon_scratch_regs_never_clobber_live_v31_inputs() {
+    let p = phys();
+
+    // Pair-narrowing ops when `dst == right` and `left` or `right` occupies `q31`/`q30`.
+    let pair_cases = [
+        (
+            Kind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { count: 12 },
+            key(Fam::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg),
+            0x0f14_9c00_u32,
+            0x4f14_9c00_u32,
+        ),
+        (
+            Kind::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg { count: 4 },
+            key(Fam::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg),
+            0x2f0c_8400_u32,
+            0x6f0c_8400_u32,
+        ),
+        (
+            Kind::PackedPackI32x4PairToI16x8SaturatingReg,
+            key(Fam::PackedPackI32x4PairToI16x8SaturatingReg),
+            0x0e61_4800_u32,
+            0x4e61_4800_u32,
+        ),
+        (
+            Kind::PackedNarrowPairI16x8ToU8x16SaturatingReg,
+            key(Fam::PackedNarrowPairI16x8ToU8x16SaturatingReg),
+            0x2e21_2800_u32,
+            0x6e21_2800_u32,
+        ),
+    ];
+    for (kind, alt, lo_base, hi_base) in pair_cases {
+        // l=q31, r=q14, d=q14 -> assemble in v31 (read l first, then r), then mov v14, v31.
+        let ops = vs(p, &["q31", "q14", "q14"]);
+        let enc = encode_aarch64_selected_form(p, kind, alt, &ops).unwrap();
+        let words: Vec<u32> = enc
+            .bytes()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| u32::from_le_bytes(*c))
+            .collect();
+        assert_eq!(
+            words,
+            vec![
+                lo_base | (31 << 5) | 31,
+                hi_base | (14 << 5) | 31,
+                0x4ea0_1c00 | (31 << 16) | (31 << 5) | 14,
+            ]
+        );
+
+        // l=q30, r=q31, d=q31 -> assemble in v30, then mov v31, v30.
+        let ops = vs(p, &["q30", "q31", "q31"]);
+        let enc = encode_aarch64_selected_form(p, kind, alt, &ops).unwrap();
+        let words: Vec<u32> = enc
+            .bytes()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| u32::from_le_bytes(*c))
+            .collect();
+        assert_eq!(
+            words,
+            vec![
+                lo_base | (30 << 5) | 30,
+                hi_base | (31 << 5) | 30,
+                0x4ea0_1c00 | (30 << 16) | (30 << 5) | 31,
+            ]
+        );
+
+        // l=q31, r=q31, d=q31 -> narrow once + dup.2d v31, v31[0].
+        let ops = vs(p, &["q31", "q31", "q31"]);
+        let enc = encode_aarch64_selected_form(p, kind, alt, &ops).unwrap();
+        let words: Vec<u32> = enc
+            .bytes()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| u32::from_le_bytes(*c))
+            .collect();
+        assert_eq!(
+            words,
+            vec![lo_base | (31 << 5) | 31, 0x4e08_0400 | (31 << 5) | 31]
+        );
+    }
+
+    // Byte shift with source in q31 must zero q30 instead of clobbering q31.
+    let enc = encode_aarch64_selected_form(
+        p,
+        Kind::PackedShiftLeftBytesU8x16Reg { count: 4 },
+        key(Fam::PackedShiftLeftBytesU8x16Reg),
+        &vs(p, &["q31", "q0"]),
+    )
+    .unwrap();
+    let w0 = u32::from_le_bytes(enc.bytes()[0..4].try_into().unwrap());
+    assert_eq!(w0, 0x6f00_e400 | 30);
+
+    // Table lookup with inputs in q31/q30 must use q29 as scratch.
+    let enc = encode_aarch64_selected_form(
+        p,
+        Kind::PackedTblU8x16RawReg,
+        key(Fam::PackedTblU8x16RawReg),
+        &vs(p, &["q31", "q30", "q0"]),
+    )
+    .unwrap();
+    let w0 = u32::from_le_bytes(enc.bytes()[0..4].try_into().unwrap());
+    assert_eq!(w0, 0x4f04_e5e0 | 29);
+
+    // FMA with a=q31, b=q30, c=q29, d=q31 must use q28 as scratch.
+    let enc = encode_aarch64_selected_form(
+        p,
+        Kind::PackedFmaF32x4Reg,
+        key(Fam::PackedFmaF32x4Reg),
+        &vs(p, &["q31", "q30", "q29", "q31"]),
+    )
+    .unwrap();
+    let w0 = u32::from_le_bytes(enc.bytes()[0..4].try_into().unwrap());
+    assert_eq!(w0, 0x4ea0_1c00 | (29 << 16) | (29 << 5) | 28);
+}

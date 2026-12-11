@@ -5,6 +5,47 @@ use super::{
     resolve_exact_gprs, resolve_float64, resolve_gpr, resolve_vec,
 };
 
+/// Encode a 2-input pair-narrowing op (`narrow_lo vd, vl; narrow_hi vd, vr`)
+/// safely for every `(l, r, d)` in `0..32`, clobbering at most `q30` and `q31`.
+fn encode_pair_narrow_reg(
+    l: u8,
+    r: u8,
+    d: u8,
+    make_lo: impl Fn(u8, u8) -> u32,
+    make_hi: impl Fn(u8, u8) -> u32,
+) -> enc::WordBuf<3> {
+    let mut words = enc::WordBuf::<3>::new();
+    if d != r {
+        words.push(make_lo(d, l));
+        words.push(make_hi(d, r));
+    } else if l == r {
+        // Both halves narrow the same input register: narrow once into low 64 bits
+        // and duplicate lane 0 into lane 1 (`dup vd.2d, vd.d[0]`).
+        words.push(make_lo(d, l));
+        words.push(0x4e08_0400 | (u32::from(d) << 5) | u32::from(d));
+    } else if l != 31 && r != 31 {
+        words.push(neon_rrr(0x4ea0_1c00, 31, r, r)); // mov.16b v31, vr
+        words.push(make_lo(d, l));
+        words.push(make_hi(d, 31));
+    } else if l == 31 {
+        // `l` occupies `v31` while `r == d != 31`: assemble result in `v31` without clobbering `r`.
+        words.push(make_lo(31, 31));
+        words.push(make_hi(31, r));
+        words.push(neon_rrr(0x4ea0_1c00, d, 31, 31)); // mov.16b vd, v31
+    } else if l != 30 {
+        // `r == d == 31` and `l != 30`: save `r` into `v30`.
+        words.push(neon_rrr(0x4ea0_1c00, 30, r, r)); // mov.16b v30, v31
+        words.push(make_lo(d, l));
+        words.push(make_hi(d, 30));
+    } else {
+        // `l == 30` and `r == d == 31`: assemble result in `v30` then move to `v31`.
+        words.push(make_lo(30, 30));
+        words.push(make_hi(30, r));
+        words.push(neon_rrr(0x4ea0_1c00, d, 30, 30)); // mov.16b v31, v30
+    }
+    words
+}
+
 pub(super) fn encode(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
@@ -545,17 +586,21 @@ pub(super) fn encode(
             let table = resolve_vec(physical, table)?;
             let indices = resolve_vec(physical, indices)?;
             let dst = resolve_vec(physical, dst)?;
+            let scratch = [31_u8, 30, 29]
+                .into_iter()
+                .find(|&q| q != table && q != indices)
+                .expect("3 scratches minus at most 2 inputs");
             let words = [
-                0x4f04_e5ff, // movi v31.16b, #0x8f
-                neon_rrr(0x4e20_1c00, 31, indices, 31),
-                neon_rrr(0x4e00_0000, dst, table, 31),
+                0x4f04_e5e0 | u32::from(scratch), // movi v(scratch).16b, #0x8f
+                neon_rrr(0x4e20_1c00, scratch, indices, scratch),
+                neon_rrr(0x4e00_0000, dst, table, scratch),
             ];
             Ok(make_encoded(
                 &words,
                 operands,
                 vec![0, 1],
                 vec![2],
-                &["q31"],
+                &["q29", "q30", "q31"],
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -946,16 +991,20 @@ pub(super) fn encode(
                 words.push(neon_rrr(0x4ea0_1c00, d, c, c)); // orr vd.16b, vc.16b, vc.16b
                 words.push(neon_rrr(acc_op, d, a, b));
             } else {
-                words.push(neon_rrr(0x4ea0_1c00, 31, c, c)); // mov.16b v31, vc
-                words.push(neon_rrr(acc_op, 31, a, b));
-                words.push(neon_rrr(0x4ea0_1c00, d, 31, 31)); // mov.16b vd, v31
+                let scratch = [31_u8, 30, 29, 28]
+                    .into_iter()
+                    .find(|&q| q != a && q != b && q != c)
+                    .expect("4 scratches minus at most 3 inputs");
+                words.push(neon_rrr(0x4ea0_1c00, scratch, c, c)); // mov.16b v(scratch), vc
+                words.push(neon_rrr(acc_op, scratch, a, b));
+                words.push(neon_rrr(0x4ea0_1c00, d, scratch, scratch)); // mov.16b vd, v(scratch)
             }
             Ok(make_encoded_bytes(
                 words.into_bytes(),
                 operands,
                 vec![0, 1, 2],
                 vec![3],
-                &["q31"],
+                &["q28", "q29", "q30", "q31"],
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -1046,16 +1095,20 @@ pub(super) fn encode(
                     words.push(neon_rrr(0x4ea0_1c00, d, c, c)); // mov.16b vd, vc
                     words.push(neon_rrr(acc_op, d, a, b));
                 } else {
-                    words.push(neon_rrr(0x4ea0_1c00, 31, c, c)); // mov.16b v31, vc
-                    words.push(neon_rrr(acc_op, 31, a, b));
-                    words.push(neon_rrr(0x4ea0_1c00, d, 31, 31)); // mov.16b vd, v31
+                    let scratch = [31_u8, 30, 29, 28]
+                        .into_iter()
+                        .find(|&q| q != a && q != b && q != c)
+                        .expect("4 scratches minus at most 3 inputs");
+                    words.push(neon_rrr(0x4ea0_1c00, scratch, c, c)); // mov.16b v(scratch), vc
+                    words.push(neon_rrr(acc_op, scratch, a, b));
+                    words.push(neon_rrr(0x4ea0_1c00, d, scratch, scratch)); // mov.16b vd, v(scratch)
                 }
                 Ok(make_encoded_bytes(
                     words.into_bytes(),
                     operands,
                     vec![0, 1, 2],
                     vec![3],
-                    &["q31"],
+                    &["q28", "q29", "q30", "q31"],
                     MemEff::NoneV1,
                     Trap::NeverV1,
                 ))
@@ -1142,24 +1195,19 @@ pub(super) fn encode(
             let r = resolve_vec(physical, right_id)?;
             let d = resolve_vec(physical, dst_id)?;
             let imm = u32::from(32 - count) << 16;
-            let lo = 0x0f00_9c00 | imm | (u32::from(l) << 5) | u32::from(d);
-            let mut words = enc::WordBuf::<3>::new();
-            if d != r {
-                let hi = 0x4f00_9c00 | imm | (u32::from(r) << 5) | u32::from(d);
-                words.push(lo);
-                words.push(hi);
-            } else {
-                let hi = 0x4f00_9c00 | imm | (31u32 << 5) | u32::from(d);
-                words.push(neon_rrr(0x4ea0_1c00, 31, r, r)); // mov.16b v31, vr
-                words.push(lo); // sqrshrn.4h vd, vl, #count
-                words.push(hi); // sqrshrn2.8h vd, v31, #count
-            }
+            let words = encode_pair_narrow_reg(
+                l,
+                r,
+                d,
+                |dst, src| 0x0f00_9c00 | imm | (u32::from(src) << 5) | u32::from(dst),
+                |dst, src| 0x4f00_9c00 | imm | (u32::from(src) << 5) | u32::from(dst),
+            );
             Ok(make_encoded_bytes(
                 words.into_bytes(),
                 operands,
                 vec![0, 1],
                 vec![2],
-                &["q31"],
+                &["q30", "q31"],
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -1180,24 +1228,19 @@ pub(super) fn encode(
             let r = resolve_vec(physical, right_id)?;
             let d = resolve_vec(physical, dst_id)?;
             let imm = u32::from(16 - count) << 16;
-            let lo = 0x2f00_8400 | imm | (u32::from(l) << 5) | u32::from(d);
-            let mut words = enc::WordBuf::<3>::new();
-            if d != r {
-                let hi = 0x6f00_8400 | imm | (u32::from(r) << 5) | u32::from(d);
-                words.push(lo);
-                words.push(hi);
-            } else {
-                let hi = 0x6f00_8400 | imm | (31u32 << 5) | u32::from(d);
-                words.push(neon_rrr(0x4ea0_1c00, 31, r, r)); // mov.16b v31, vr
-                words.push(lo); // sqshrun.8b vd, vl, #count
-                words.push(hi); // sqshrun2.16b vd, v31, #count
-            }
+            let words = encode_pair_narrow_reg(
+                l,
+                r,
+                d,
+                |dst, src| 0x2f00_8400 | imm | (u32::from(src) << 5) | u32::from(dst),
+                |dst, src| 0x6f00_8400 | imm | (u32::from(src) << 5) | u32::from(dst),
+            );
             Ok(make_encoded_bytes(
                 words.into_bytes(),
                 operands,
                 vec![0, 1],
                 vec![2],
-                &["q31"],
+                &["q30", "q31"],
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -1392,21 +1435,19 @@ pub(super) fn encode(
             let l = resolve_vec(physical, left_id)?;
             let r = resolve_vec(physical, right_id)?;
             let d = resolve_vec(physical, dst_id)?;
-            let mut words = enc::WordBuf::<3>::new();
-            if d != r {
-                words.push(neon_rr(0x0e61_4800, d, l));
-                words.push(neon_rr(0x4e61_4800, d, r));
-            } else {
-                words.push(neon_rrr(0x4ea0_1c00, 31, r, r)); // mov.16b v31, vr
-                words.push(neon_rr(0x0e61_4800, d, l)); // sqxtn.4h vd, vl
-                words.push(neon_rr(0x4e61_4800, d, 31)); // sqxtn2.8h vd, v31
-            }
+            let words = encode_pair_narrow_reg(
+                l,
+                r,
+                d,
+                |dst, src| neon_rr(0x0e61_4800, dst, src),
+                |dst, src| neon_rr(0x4e61_4800, dst, src),
+            );
             Ok(make_encoded_bytes(
                 words.into_bytes(),
                 operands,
                 vec![0, 1],
                 vec![2],
-                &["q31"],
+                &["q30", "q31"],
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -1550,21 +1591,19 @@ pub(super) fn encode(
             let l = resolve_vec(physical, lhs_id)?;
             let r = resolve_vec(physical, rhs_id)?;
             let d = resolve_vec(physical, dst_id)?;
-            let mut words = enc::WordBuf::<3>::new();
-            if d != r {
-                words.push(neon_rr(0x2e21_2800, d, l));
-                words.push(neon_rr(0x6e21_2800, d, r));
-            } else {
-                words.push(neon_rrr(0x4ea0_1c00, 31, r, r)); // mov.16b v31, vr
-                words.push(neon_rr(0x2e21_2800, d, l)); // sqxtun.8b vd, vl
-                words.push(neon_rr(0x6e21_2800, d, 31)); // sqxtun2.16b vd, v31
-            }
+            let words = encode_pair_narrow_reg(
+                l,
+                r,
+                d,
+                |dst, src| neon_rr(0x2e21_2800, dst, src),
+                |dst, src| neon_rr(0x6e21_2800, dst, src),
+            );
             Ok(make_encoded_bytes(
                 words.into_bytes(),
                 operands,
                 vec![0, 1],
                 vec![2],
-                &["q31"],
+                &["q30", "q31"],
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))
@@ -1586,13 +1625,14 @@ pub(super) fn encode(
             };
             let s = resolve_vec(physical, src_id)?;
             let d = resolve_vec(physical, dst_id)?;
+            let zero = if s == 31 { 30_u32 } else { 31_u32 };
             let (vn, vm, imm4) = if is_left && count > 0 {
-                (31u32, u32::from(s), u32::from(16 - count))
+                (zero, u32::from(s), u32::from(16 - count))
             } else {
-                (u32::from(s), 31u32, u32::from(count))
+                (u32::from(s), zero, u32::from(count))
             };
             let words = [
-                0x6f00_e41f, // movi v31.2d, #0
+                0x6f00_e400 | zero, // movi v(zero).2d, #0
                 0x6e00_0000 | (vm << 16) | (imm4 << 11) | (vn << 5) | u32::from(d),
             ];
             Ok(make_encoded(
@@ -1600,7 +1640,7 @@ pub(super) fn encode(
                 operands,
                 vec![0],
                 vec![1],
-                &["q31"],
+                &["q30", "q31"],
                 MemEff::NoneV1,
                 Trap::NeverV1,
             ))

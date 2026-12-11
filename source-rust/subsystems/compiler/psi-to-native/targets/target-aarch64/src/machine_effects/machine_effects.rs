@@ -1659,7 +1659,13 @@ fn encoded_effects(
         | S::PackedMulSubI16x8Reg
         | S::PackedWidenMulAddU8x8ToU16x8Reg => {
             let mut effects = plain(vec![0, 1, 2], vec![3]);
-            effects.implicit_unit_clobbers = units("q31")?;
+            let mut clobbers = Vec::new();
+            for name in ["q28", "q29", "q30", "q31"] {
+                clobbers.extend(units(name)?);
+            }
+            clobbers.sort_unstable();
+            clobbers.dedup();
+            effects.implicit_unit_clobbers = clobbers;
             effects
         }
         S::PackedConvertF16x4ToF32x4Reg | S::PackedConvertF32x4ToF16x4Reg => {
@@ -1680,17 +1686,18 @@ fn encoded_effects(
         }
         S::PackedUdotAddU8x16ToU32x4Reg | S::PackedSdotAddI8x16ToI32x4Reg => {
             let mut effects = plain(vec![0, 1, 2], vec![3]);
-            if has_dotprod {
-                effects.implicit_unit_clobbers = units("q31")?;
+            let mut clobbers = Vec::new();
+            let names: &[&str] = if has_dotprod {
+                &["q28", "q29", "q30", "q31"]
             } else {
-                let mut clobbers = Vec::new();
-                for name in ["q27", "q28", "q29", "q30", "q31"] {
-                    clobbers.extend(units(name)?);
-                }
-                clobbers.sort_unstable();
-                clobbers.dedup();
-                effects.implicit_unit_clobbers = clobbers;
+                &["q27", "q28", "q29", "q30", "q31"]
+            };
+            for name in names {
+                clobbers.extend(units(name)?);
             }
+            clobbers.sort_unstable();
+            clobbers.dedup();
+            effects.implicit_unit_clobbers = clobbers;
             effects
         }
         S::PackedReduceIntReg => {
@@ -1710,7 +1717,13 @@ fn encoded_effects(
         S::PackedBitSelectF32x4Reg => plain(vec![0, 1, 2], vec![3]),
         S::PackedTblU8x16RawReg => {
             let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_clobbers = units("q31")?;
+            let mut clobbers = Vec::new();
+            for name in ["q29", "q30", "q31"] {
+                clobbers.extend(units(name)?);
+            }
+            clobbers.sort_unstable();
+            clobbers.dedup();
+            effects.implicit_unit_clobbers = clobbers;
             effects
         }
         S::PackedAbsDiffI16x8Reg
@@ -1794,12 +1807,20 @@ fn encoded_effects(
         | S::PackedShiftRightNarrowPairI16x8ToU8x16UnsignedSaturatingReg
         | S::PackedNarrowPairI16x8ToU8x16SaturatingReg => {
             let mut effects = plain(vec![0, 1], vec![2]);
-            effects.implicit_unit_clobbers = units("q31")?;
+            let mut clobbers = units("q30")?;
+            clobbers.extend(units("q31")?);
+            clobbers.sort_unstable();
+            clobbers.dedup();
+            effects.implicit_unit_clobbers = clobbers;
             effects
         }
         S::PackedShiftLeftBytesU8x16Reg | S::PackedShiftRightBytesU8x16Reg => {
             let mut effects = plain(vec![0], vec![1]);
-            effects.implicit_unit_clobbers = units("q31")?;
+            let mut clobbers = units("q30")?;
+            clobbers.extend(units("q31")?);
+            clobbers.sort_unstable();
+            clobbers.dedup();
+            effects.implicit_unit_clobbers = clobbers;
             effects
         }
         S::PackedShiftLeftBytesU8x16 | S::PackedShiftRightBytesU8x16 | S::PackedShuffleU32x4 => {
