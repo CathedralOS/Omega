@@ -1,0 +1,217 @@
+// Bounded local tree capture policy, opening/closing root drift verification,
+// canonical in-place entry accounting, and local resolution observation
+// framing, ported 1:1 from
+// `source-rust/subsystems/package-manager/source-acquisition/{tree/capture/{capture.rs,traversal_observations.rs},local/observation.rs}`.
+
+public const STATUS_OK: u64 = 0u64;
+public const ERR_SOURCE_CHANGED: u64 = 1u64;
+public const ERR_NOT_DIRECTORY: u64 = 2u64;
+
+public const POLICY_LOCAL_PACKAGE: u64 = 0u64;
+public const POLICY_EXACT_MATERIALIZED: u64 = 1u64;
+
+public const ENTRY_DIR: u64 = 1u64;
+public const ENTRY_FILE: u64 = 2u64;
+public const ENTRY_SYMLINK: u64 = 3u64;
+
+public const PLATFORM_UNIX: u64 = 1u64;
+public const PLATFORM_WINDOWS: u64 = 2u64;
+public const PLATFORM_OTHER: u64 = 3u64;
+
+public const LOCAL_OBSERVATION_SCHEMA_VERSION: u64 = 1u64;
+
+public data MetadataSnapshot [copy] {
+    is_dir: bool;
+    dev_id: u64;
+    ino_id: u64;
+    size: u64;
+    mtime_secs: u64;
+    mode: u64;
+}
+
+public data CapturedEntry [copy] {
+    sort_key: u64;
+    kind: u64;
+    byte_len: u64;
+    executable: bool;
+}
+
+public data CaptureSummary [copy] {
+    already_sorted: bool;
+    entry_count: u64;
+    file_count: u64;
+    byte_count: u64;
+}
+
+public data ObservationEnvelope [copy] {
+    schema_version: u64;
+    platform_tag: u64;
+    framed_path_units: u64;
+    file_count: u64;
+    byte_count: u64;
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a <= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine select_u64(
+    cond: bool,
+    when_true: u64,
+    when_false: u64
+) -> u64 {
+    transition (cond) {
+        true -> when_true,
+        false -> when_false
+    }
+}
+
+// Mirrors `traversal_observations.rs::SourceTreePolicy::verify_entry`:
+// `LocalPackage` directories tolerate timestamp/size drift when excluded
+// entries appear (requiring dev/inode identity only); `ExactMaterialized` and
+// non-directories require full metadata stability.
+public machine verify_policy_entry_stability(
+    policy: u64,
+    opening: MetadataSnapshot,
+    closing: MetadataSnapshot
+) -> u64 {
+    let same_identity: bool = opening.is_dir == closing.is_dir && opening.dev_id == closing.dev_id && opening.ino_id == closing.ino_id;
+    transition (!same_identity) {
+        true -> ERR_SOURCE_CHANGED,
+        false -> {
+            transition (policy == POLICY_LOCAL_PACKAGE && opening.is_dir) {
+                true -> STATUS_OK,
+                false -> {
+                    let unchanged: bool = opening.size == closing.size && opening.mtime_secs == closing.mtime_secs && opening.mode == closing.mode;
+                    transition (unchanged) {
+                        true -> STATUS_OK,
+                        false -> ERR_SOURCE_CHANGED
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `capture.rs::capture_selected_source_from_open_root` opening/named
+// and opening/closing root handle drift checks.
+public machine verify_capture_root_bookends(
+    policy: u64,
+    opening_root: MetadataSnapshot,
+    named_root: MetadataSnapshot,
+    closing_root: MetadataSnapshot
+) -> u64 {
+    transition (!opening_root.is_dir) {
+        true -> ERR_NOT_DIRECTORY,
+        false -> {
+            let open_check: u64 = verify_policy_entry_stability(policy, opening_root, named_root);
+            transition (open_check != STATUS_OK) {
+                true -> open_check,
+                false -> verify_policy_entry_stability(policy, opening_root, closing_root)
+            }
+        }
+    }
+}
+
+machine summarize_entries_loop(
+    entries: @[CapturedEntry; 8],
+    count: u64,
+    idx: u64,
+    prev_key: u64,
+    sorted: bool,
+    files: u64,
+    bytes: u64,
+    rem: u64
+) -> CaptureSummary
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> CaptureSummary {
+                already_sorted: sorted,
+                entry_count: count,
+                file_count: files,
+                byte_count: bytes
+            },
+        false -> {
+            let e: CapturedEntry = entries[idx];
+            let step_sorted: bool = idx == 0u64 || prev_key <= e.sort_key;
+            let is_file: bool = e.kind == ENTRY_FILE;
+            let is_symlink: bool = e.kind == ENTRY_SYMLINK;
+            let file_inc: u64 = select_u64(is_file || is_symlink, 1u64, 0u64) & 1u64;
+            let byte_inc: u64 = select_u64(is_file, e.byte_len & 1048575u64, 0u64) & 1048575u64;
+            summarize_entries_loop(
+                entries,
+                count,
+                idx + 1u64,
+                e.sort_key,
+                sorted && step_sorted,
+                (files & 15u64) + file_inc,
+                (bytes & 1073741823u64) + byte_inc,
+                rem - 1u64
+            )
+        }
+    }
+}
+
+// Mirrors `capture.rs` single-pass in-place entry accounting and sorted-order
+// detection (skipping `sort_unstable_by` when already in canonical order).
+public machine summarize_captured_entries(
+    entries: @[CapturedEntry; 8],
+    count: u64
+) -> CaptureSummary {
+    let capped: u64 = min_u64(count, 8u64);
+    summarize_entries_loop(entries, capped, 0u64, 0u64, true, 0u64, 0u64, capped)
+}
+
+machine normalize_platform_tag(
+    platform: u64
+) -> u64 {
+    transition (platform == PLATFORM_UNIX) {
+        true -> PLATFORM_UNIX,
+        false -> {
+            transition (platform == PLATFORM_WINDOWS) {
+                true -> PLATFORM_WINDOWS,
+                false -> PLATFORM_OTHER
+            }
+        }
+    }
+}
+
+machine framed_path_units_for_platform(
+    tag: u64,
+    path_raw_units: u64
+) -> u64 {
+    transition (tag == PLATFORM_WINDOWS) {
+        true -> {
+            (path_raw_units & 1048575u64) + 1u64
+        },
+        false -> {
+            path_raw_units & 1048575u64
+        }
+    }
+}
+
+// Mirrors `local/observation.rs::issue_local_source_resolution_observation`
+// platform path framing (`unix-path` bytes vs `windows-path` UTF-16 wide units).
+public machine build_observation_envelope(
+    platform: u64,
+    path_raw_units: u64,
+    file_count: u64,
+    byte_count: u64
+) -> ObservationEnvelope {
+    let tag: u64 = normalize_platform_tag(platform);
+    let framed_units: u64 = framed_path_units_for_platform(tag, path_raw_units);
+    ObservationEnvelope {
+        schema_version: LOCAL_OBSERVATION_SCHEMA_VERSION,
+        platform_tag: tag,
+        framed_path_units: framed_units,
+        file_count: file_count,
+        byte_count: byte_count
+    }
+}

@@ -1,0 +1,169 @@
+use local_tree_capture_and_observation.omg as ltco;
+
+public trait LocalTreeCaptureAndObservationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_policy_entry_stability_and_root_bookends()
+    satisfies LocalTreeCaptureAndObservationTests::run
+    crashes? Trap
+    terminates?
+{
+    let opening_dir: |ltco|::MetadataSnapshot = |ltco|::MetadataSnapshot {
+        is_dir: true,
+        dev_id: 1u64,
+        ino_id: 42u64,
+        size: 128u64,
+        mtime_secs: 1000u64,
+        mode: 493u64
+    };
+    let mtime_drifted_dir: |ltco|::MetadataSnapshot = |ltco|::MetadataSnapshot {
+        is_dir: true,
+        dev_id: 1u64,
+        ino_id: 42u64,
+        size: 160u64,
+        mtime_secs: 1005u64,
+        mode: 493u64
+    };
+    let replaced_dir: |ltco|::MetadataSnapshot = |ltco|::MetadataSnapshot {
+        is_dir: true,
+        dev_id: 1u64,
+        ino_id: 99u64,
+        size: 128u64,
+        mtime_secs: 1000u64,
+        mode: 493u64
+    };
+
+    // LocalPackage tolerates mtime/size drift on same directory inode
+    assert_eq_u64(|ltco|::verify_capture_root_bookends(|ltco|::POLICY_LOCAL_PACKAGE, opening_dir, opening_dir, mtime_drifted_dir), |ltco|::STATUS_OK);
+    // ExactMaterialized rejects mtime/size drift on directory
+    assert_eq_u64(
+        |ltco|::verify_capture_root_bookends(|ltco|::POLICY_EXACT_MATERIALIZED, opening_dir, opening_dir, mtime_drifted_dir),
+        |ltco|::ERR_SOURCE_CHANGED
+    );
+    // Both policies reject replaced directory inode
+    assert_eq_u64(|ltco|::verify_capture_root_bookends(|ltco|::POLICY_LOCAL_PACKAGE, opening_dir, replaced_dir, opening_dir), |ltco|::ERR_SOURCE_CHANGED);
+}
+
+public machine test_captured_entries_accounting_and_sort_detection()
+    satisfies LocalTreeCaptureAndObservationTests::run
+    crashes? Trap
+    terminates?
+{
+    let pad: |ltco|::CapturedEntry = |ltco|::CapturedEntry {
+        sort_key: 0u64,
+        kind: |ltco|::ENTRY_DIR,
+        byte_len: 0u64,
+        executable: false
+    };
+    let sorted_entries: [|ltco|::CapturedEntry; 8] = [
+        |ltco|::CapturedEntry {
+            sort_key: 10u64,
+            kind: |ltco|::ENTRY_DIR,
+            byte_len: 0u64,
+            executable: false
+        },
+        |ltco|::CapturedEntry {
+            sort_key: 20u64,
+            kind: |ltco|::ENTRY_FILE,
+            byte_len: 120u64,
+            executable: false
+        },
+        |ltco|::CapturedEntry {
+            sort_key: 30u64,
+            kind: |ltco|::ENTRY_SYMLINK,
+            byte_len: 16u64,
+            executable: false
+        },
+        |ltco|::CapturedEntry {
+            sort_key: 40u64,
+            kind: |ltco|::ENTRY_FILE,
+            byte_len: 80u64,
+            executable: true
+        },
+        pad,
+        pad,
+        pad,
+        pad
+    ];
+    let s1: |ltco|::CaptureSummary = |ltco|::summarize_captured_entries(@sorted_entries, 4u64);
+    assert_eq_bool(s1.already_sorted, true);
+    assert_eq_u64(s1.entry_count, 4u64);
+    assert_eq_u64(s1.file_count, 3u64);
+    assert_eq_u64(s1.byte_count, 200u64);
+
+    let unsorted_entries: [|ltco|::CapturedEntry; 8] = [
+        |ltco|::CapturedEntry {
+            sort_key: 30u64,
+            kind: |ltco|::ENTRY_FILE,
+            byte_len: 50u64,
+            executable: false
+        },
+        |ltco|::CapturedEntry {
+            sort_key: 10u64,
+            kind: |ltco|::ENTRY_FILE,
+            byte_len: 25u64,
+            executable: false
+        },
+        pad,
+        pad,
+        pad,
+        pad,
+        pad,
+        pad
+    ];
+    let s2: |ltco|::CaptureSummary = |ltco|::summarize_captured_entries(@unsorted_entries, 2u64);
+    assert_eq_bool(s2.already_sorted, false);
+    assert_eq_u64(s2.file_count, 2u64);
+    assert_eq_u64(s2.byte_count, 75u64);
+}
+
+public machine test_local_observation_envelope_framing()
+    satisfies LocalTreeCaptureAndObservationTests::run
+    crashes? Trap
+    terminates?
+{
+    let unix_env: |ltco|::ObservationEnvelope = |ltco|::build_observation_envelope(|ltco|::PLATFORM_UNIX, 24u64, 3u64, 200u64);
+    assert_eq_u64(unix_env.schema_version, |ltco|::LOCAL_OBSERVATION_SCHEMA_VERSION);
+    assert_eq_u64(unix_env.platform_tag, |ltco|::PLATFORM_UNIX);
+    assert_eq_u64(unix_env.framed_path_units, 24u64);
+
+    // Windows wide-unit framing adds the length-prefix unit header
+    let win_env: |ltco|::ObservationEnvelope = |ltco|::build_observation_envelope(|ltco|::PLATFORM_WINDOWS, 24u64, 3u64, 200u64);
+    assert_eq_u64(win_env.platform_tag, |ltco|::PLATFORM_WINDOWS);
+    assert_eq_u64(win_env.framed_path_units, 25u64);
+}
