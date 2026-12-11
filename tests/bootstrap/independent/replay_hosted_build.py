@@ -10,12 +10,10 @@ import construct
 import deployment_origins
 
 
-def reference_tree(snapshot, revision, destination):
-    # Preserve the complete source checkout as the control, including the
-    # compiler installation's Build vocabulary outside the Product packages.
+def reference_tree(snapshot, revision, destination, paths=('source',)):
     archive = destination.parent / 'source.tar'
     subprocess.run(['git', '--no-replace-objects', '-C', str(snapshot), 'archive',
-                    '--output', str(archive), revision, 'source'], check=True)
+                    '--output', str(archive), revision, *paths], check=True)
     with tarfile.open(archive) as source:
         source.extractall(destination, filter='data')
     archive.unlink()
@@ -140,6 +138,19 @@ def selected_product_packet(plan, packet, manifest):
     return result, len(bodies), sum(len(body) for _, body in bodies)
 
 
+def prepare_selected_constructor(work, selected, manifest, compiler_revision):
+    from whole_request import deployment_constructor, pack
+    deployment_origins.check_revision(construct.ROOT, compiler_revision)
+    source_root = work / 'constructor-sources'
+    reference_tree(construct.ROOT, compiler_revision, source_root, ('bootstrap/omega', 'bootstrap/delta/compiler/support'))
+    source = deployment_constructor(work, selected, manifest, source_root)
+    (work / 'selected-constructor.epsilon').write_bytes(source)
+    support = pack(source_root / 'bootstrap/delta/compiler/support/support.gamma.sources', work / 'support.bin')
+    return {'constructor_revision': compiler_revision,
+            'selected_constructor_bytes': len(source), 'selected_constructor_sha256': construct.digest(source),
+            'delta_support_sha256': construct.digest(support)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('revision', help='immutable Git commit')
@@ -151,6 +162,8 @@ def main():
                         help='compare executed Build test-group declaration requests before Product typing')
     parser.add_argument('--dependency-reach', action='store_true',
                         help='compare requester-local Product service ceilings, including deferred service paths')
+    parser.add_argument('--prepare-selected-constructor', metavar='COMPILER_COMMIT',
+                        help='prepare the observed Product constructor and Delta support from this exact Git commit')
     args = parser.parse_args()
     work = args.output.resolve()
     work.mkdir(parents=True)
@@ -160,6 +173,7 @@ def main():
     roots = [row['root'] for row in manifest['packages']]
     deployment_origins.verify(construct.ROOT, args.revision, roots, packet,
                               reader=args.reader, omega=args.omega)
+    # Keep the complete installed vocabulary, including Build sources outside the Product packages.
     reference_tree(construct.ROOT, args.revision, reference)
     frozen_tree(packet, manifest, frozen)
     library = reference / 'source/library'
@@ -204,6 +218,8 @@ def main():
                 row for row in frozen_plan if row[0] == 'edge'):
             raise ValueError('requester-local service ceilings or their Product edges changed')
         report['dependency_reach_sha256'] = construct.digest((work / 'frozen-dependency-reach.tsv').read_bytes())
+    if args.prepare_selected_constructor:
+        report.update(prepare_selected_constructor(work, selected, manifest, args.prepare_selected_constructor))
     (work / 'result.json').write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps(report))
 

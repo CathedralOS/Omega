@@ -15,8 +15,13 @@ from service_reach import (ROOT, add_invocation_budget, epsilon_request, execute
 
 
 def epsilon_literal(data):
-    return b'"' + b''.join(bytes([byte]) if 32 <= byte < 127 and byte not in (34, 92)
-                           else f'\\x{byte:02x}'.encode() for byte in data) + b'"'
+    spelling = [bytes([byte]) if 32 <= byte < 127 and byte not in (34, 92)
+                else f'\\x{byte:02x}'.encode() for byte in range(256)]
+    literal = bytearray(b'"')
+    for byte in data:
+        literal.extend(spelling[byte])
+    literal.append(34)
+    return bytes(literal)
 
 
 def embedding(library, deployment, roots=b'', *, source_root=ROOT):
