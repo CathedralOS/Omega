@@ -578,6 +578,22 @@ blocks? crashes? Trap terminates?
     let arg_len: u64 = |args|::CommandLine::read_command_line(@mutable arg_buf);
     expect(arg_len > 0u64 && arg_len <= 4096u64);
     |con|::Console::write(@arg_buf[0..arg_len]);
+
+    let required: u64 = match |args|::ProcessArgumentReader::read_argument(0, @mutable arg_buf[0..0]) {
+        |args|::ArgumentRead::InsufficientStorage { required as count } -> count,
+        _ -> 0u64
+    };
+    expect(required == arg_len);
+    let copied: u64 = match |args|::ProcessArgumentReader::read_argument(0, @mutable arg_buf[0..arg_len]) {
+        |args|::ArgumentRead::Ok { length } -> length,
+        _ -> 0u64
+    };
+    expect(copied == arg_len && arg_buf[0] == 111u8);
+    let ended: bool = match |args|::ProcessArgumentReader::read_argument(1, @mutable arg_buf[..]) {
+        |args|::ArgumentRead::End -> true,
+        _ -> false
+    };
+    expect(ended);
     |errcon|::ErrorConsole::write("err-ok");
 
     transition blocks? |fs|::Filesystem::open("seed.txt" as + |paths|::Path) {

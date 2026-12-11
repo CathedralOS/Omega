@@ -186,6 +186,7 @@ public Wasm32WasiArgumentReader satisfies |arguments|::ProcessArgumentReader {
             argc: u64,
             buf_size: u64
         ) -> |arguments|::ArgumentRead
+            requires index < argc
             reaches |process|::ProcessArguments
         {
             transition argc > 256u64 || buf_size > 4096u64 {
@@ -227,7 +228,7 @@ public Wasm32WasiArgumentReader satisfies |arguments|::ProcessArgumentReader {
             cur_idx: u64,
             pos: u64
         ) -> |arguments|::ArgumentRead
-            requires pos <= buf_size, buf_size <= 4096u64
+            requires cur_idx <= pos, pos <= buf_size, buf_size <= 4096u64
             terminates by buf_size - pos
         {
             transition cur_idx == target_idx {
@@ -255,10 +256,10 @@ public Wasm32WasiArgumentReader satisfies |arguments|::ProcessArgumentReader {
             requires start <= buf_size, buf_size <= 4096u64
         {
             let end: u64 = argument_end(raw_buf, buf_size, start);
-            let len: u64 = end - start;
-            transition len > output.length {
-                true -> (|arguments|::ArgumentRead::InsufficientStorage { required: len }),
-                false -> copy_out(raw_buf, start, len, output, 0u64)
+            let token: @[u8] = @raw_buf[start..end];
+            transition token.length > output.length {
+                true -> (|arguments|::ArgumentRead::InsufficientStorage { required: token.length }),
+                false -> copy_out(token, output, 0u64)
             }
         }
 
@@ -283,19 +284,17 @@ public Wasm32WasiArgumentReader satisfies |arguments|::ProcessArgumentReader {
         }
 
         machine copy_out(
-            raw_buf: @[u8; 4096],
-            start: u64,
-            len: u64,
+            token: @[u8],
             output: @mutable [u8],
             idx: u64
         ) -> |arguments|::ArgumentRead
-            requires idx <= len, len <= output.length, start + len <= 4096u64
-            terminates by len - idx
+            requires idx <= token.length, token.length <= output.length
+            terminates by token.length - idx
         {
-            transition idx < len {
+            transition idx < token.length {
                 true -> {
-                    output[idx] = raw_buf[start + idx];
-                    copy_out(raw_buf, start, len, output, idx + 1u64)
+                    output[idx] = token[idx];
+                    copy_out(token, output, idx + 1u64)
                 },
                 false -> (|arguments|::ArgumentRead::Ok { length: idx })
             }
