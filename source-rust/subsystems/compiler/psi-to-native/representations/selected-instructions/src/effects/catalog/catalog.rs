@@ -748,10 +748,24 @@ impl MachineSemanticKind {
             all[Self::FIXED.len() + form] = Self::TrappingInteger(TrappingForm::ALL[form]);
             form += 1;
         }
+        // AtomicForm::ALL preserves the wire ordinals. The semantic catalog
+        // places wide compare-exchange before the compare-exchange-once forms.
+        let mut atomic_forms = AtomicForm::ALL;
+        let mut wide_index = AtomicForm::COUNT - 1;
+        while wide_index > 0
+            && matches!(
+                atomic_forms[wide_index - 1].operation,
+                crate::AtomicOperation::CompareExchangeOnce
+            )
+        {
+            atomic_forms[wide_index] = atomic_forms[wide_index - 1];
+            wide_index -= 1;
+        }
+        atomic_forms[wide_index] = AtomicForm::WIDE_COMPARE_EXCHANGE;
         let mut atomic = 0;
         while atomic < AtomicForm::COUNT {
             all[Self::FIXED.len() + TrappingForm::COUNT + atomic] =
-                Self::AtomicAccess(AtomicForm::ALL[atomic]);
+                Self::AtomicAccess(atomic_forms[atomic]);
             atomic += 1;
         }
         let mut float = 0;
