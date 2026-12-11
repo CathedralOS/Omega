@@ -104,17 +104,19 @@ impl Program<'_> {
         }
         // Every call the statement makes, at any depth, and every literal
         // of indexed data written anywhere but in an erased local above.
-        let mut calls = Vec::new();
+        let mut calls: Vec<(
+            SymbolHandle,
+            &[crate::source_state::expression::StaticMachineArgument],
+            &[ExpressionHandle],
+            Option<source_text::SourceSpan>,
+        )> = Vec::new();
         let mut literals = Vec::new();
         let mut stray = None;
         match statement {
             StatementNode::Call(call) => calls.push((
                 call.target_symbol,
-                call.machine_arguments.to_vec(),
-                typed
-                    .statement_table
-                    .expression_handles(call.arguments)
-                    .to_vec(),
+                &call.machine_arguments,
+                typed.statement_table.expression_handles(call.arguments),
                 Some(call.source_span),
             )),
             StatementNode::Transition(transition) => {
@@ -126,11 +128,8 @@ impl Program<'_> {
                     {
                         calls.push((
                             path.symbol,
-                            Vec::new(),
-                            typed
-                                .statement_table
-                                .expression_handles(*arguments)
-                                .to_vec(),
+                            &[],
+                            typed.statement_table.expression_handles(*arguments),
                             Some(transition.source_span),
                         ));
                     }
@@ -143,24 +142,29 @@ impl Program<'_> {
                 root,
                 crate::source_state::SubtreeEdges::VALUES,
                 |handle, node| match node {
-                    ExpressionNode::Call(call) => calls.push((
-                        call.target_symbol,
-                        call.machine_arguments.to_vec(),
-                        typed
-                            .expression_table
-                            .expression_handles(call.arguments)
-                            .to_vec(),
-                        Some(typed.expression_table.source_span(handle)),
-                    )),
-                    ExpressionNode::StructLiteral(literal) => {
-                        let data = typed.unique_data_definition_by_symbol(literal.type_symbol);
-                        if data.is_some_and(|data| self.is_family(data)) && stray.is_none() {
-                            stray = Some(typed.expression_table.source_span(handle));
+                    ExpressionNode::Call(_) => {
+                        if let ExpressionNode::Call(call) =
+                            typed.expression_table.expression(handle)
+                        {
+                            calls.push((
+                                call.target_symbol,
+                                &call.machine_arguments,
+                                typed.expression_table.expression_handles(call.arguments),
+                                Some(typed.expression_table.source_span(handle)),
+                            ));
                         }
-                        if data.is_some_and(|data| {
-                            !self.is_family(data) && self.evidence_fields(data).next().is_some()
-                        }) {
-                            literals.push(handle);
+                    }
+                    ExpressionNode::StructLiteral(literal) => {
+                        if let Some(data) =
+                            typed.unique_data_definition_by_symbol(literal.type_symbol)
+                        {
+                            if self.is_family(data) {
+                                if stray.is_none() {
+                                    stray = Some(typed.expression_table.source_span(handle));
+                                }
+                            } else if self.evidence_fields(data).next().is_some() {
+                                literals.push(handle);
+                            }
                         }
                     }
                     _ => {}
@@ -179,15 +183,15 @@ impl Program<'_> {
             self.evidence_in_literal(id, own, literal, held, holders, index_equalities)?;
         }
         for (target, written, arguments, source) in calls {
-            for argument in &written {
+            for argument in written {
                 self.complete_index_operators(id, owner, argument.type_reference)?;
             }
             found |= self.evidence_call(
                 id,
                 own,
                 target,
-                &written,
-                &arguments,
+                written,
+                arguments,
                 held,
                 holders,
                 source,
@@ -357,14 +361,18 @@ impl Program<'_> {
             )
         };
         // Which arguments name evidence the machine holds, in any form.
-        let mut naming = Vec::with_capacity(arguments.len());
-        for argument in arguments {
-            naming.push(
-                self.held_evidence(id, own, held, holders, *argument)?
-                    .is_some(),
-            );
+        let mut naming = Vec::new();
+        let mut names_any = false;
+        if !held.is_empty() || !holders.is_empty() {
+            naming.reserve(arguments.len());
+            for argument in arguments {
+                let is_held = self
+                    .held_evidence(id, own, held, holders, *argument)?
+                    .is_some();
+                names_any |= is_held;
+                naming.push(is_held);
+            }
         }
-        let names_any = naming.contains(&true);
         let Some(callee) = self
             .entered_machine(target)
             .and_then(|machine| typed.machine_by_symbol(machine))
@@ -423,7 +431,8 @@ impl Program<'_> {
         } else {
             self.evidence_values(id, own, &kinds, written)?
         };
-        for ((formal, &argument), &names) in formals.iter().zip(arguments).zip(&naming) {
+        for (index, (formal, &argument)) in formals.iter().zip(arguments).enumerate() {
+            let names = naming.get(index).copied().unwrap_or(false);
             if !self.names_indexed_data(formal.type_reference) {
                 if names {
                     return Err(reject_call("evidence passed to a formal that takes none"));
