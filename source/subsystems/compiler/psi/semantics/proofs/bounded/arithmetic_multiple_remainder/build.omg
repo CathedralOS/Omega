@@ -1,0 +1,8 @@
+use arithmetic_multiple_remainder_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "bounded_arithmetic_multiple_remainder" };
+    _ = builder.tests.group::<|tests|::BoundedArithmeticMultipleRemainderTests::run>();
+}

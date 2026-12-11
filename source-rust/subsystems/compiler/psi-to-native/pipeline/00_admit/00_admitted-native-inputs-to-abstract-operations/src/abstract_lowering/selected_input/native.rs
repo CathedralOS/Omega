@@ -14,6 +14,7 @@ pub struct VerifiedNativeArtifactInput {
 }
 
 pub struct NativeExecutionSelection<'request> {
+    pub x86_features: target::X86FeatureSet,
     pub scope: Option<&'request crate::abstract_lowering::NativeExecutionScope>,
     pub scalar_applications: Option<super::NativeScalarApplications<'request>>,
     pub providers: &'request [crate::abstract_lowering::SelectedProviderAdapter],
@@ -27,9 +28,11 @@ impl<'request> NativeExecutionSelection<'request> {
     pub(crate) fn checked(
         scope: &'request crate::abstract_lowering::NativeExecutionScope,
         plans: &'request build_providers::selections::SelectedProviderPlanFacts,
+        x86_features: target::X86FeatureSet,
         scalar_applications: Option<super::NativeScalarApplications<'request>>,
     ) -> Self {
         Self {
+            x86_features,
             scope: Some(scope),
             scalar_applications,
             providers: scope.local_adapters(),
@@ -200,6 +203,7 @@ impl<'request> NativeScopePreparation<'request> {
             authorization.clone(),
             Some(verified_optimization_input::NativeLoweringSelection {
                 target: selections,
+                x86_features: selection.x86_features,
                 entry_call: selection.entry_call.cloned(),
                 scalar_applications: scalar_applications.cloned(),
                 scope: scope.cloned().map(std::sync::Arc::new),

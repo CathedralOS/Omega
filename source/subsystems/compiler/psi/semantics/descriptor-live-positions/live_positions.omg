@@ -1,0 +1,586 @@
+/*
+psi/semantics/descriptor-live-positions/live_positions.omg:
+1:1 Omega port of backward liveness and escape demand computation from
+`source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_lifetimes/live_positions.rs`:
+- Packed `(location_index << 32) | position_index` occurrence keys and Knuth multiplicative hashing,
+- Open-addressing occurrence interning with linear probing,
+- Generational stamp-based live-position marking without full array clears,
+- Exact per-place `DeadTailCutoff::stops_after` check,
+- Backward observation propagation over intrusive predecessor linked lists,
+- Forward escape propagation across flow successors.
+*/
+
+public const OCCURRENCE_EMPTY_KEY: u64 = 18446744073709551615u64;
+public const EMPTY_PREDECESSOR_EDGE: u32 = 4294967295u32;
+public const INVALID_TARGET_POSITION: u32 = 4294967295u32;
+
+public data OccurrenceInternOutcome [copy] {
+    found_or_inserted: bool;
+    inserted: bool;
+    occurrence_id: u32;
+    next_occurrence_count: u64;
+}
+
+public data StampOutcome [copy] {
+    newly_marked: bool;
+    next_touched_count: u64;
+}
+
+public data EscapePropagationOutcome [copy] {
+    has_escape: bool;
+    next_touched_live_count: u64;
+}
+
+public machine pack_occurrence_key(
+    position_index: u32,
+    location_index: u32
+) -> u64
+    reaches none
+{
+    ((location_index as u64) << 32u64) | (position_index as u64)
+}
+
+public machine hash_occurrence_key(
+    packed_key: u64,
+    bucket_mask: u64
+) -> u64
+    reaches none
+{
+    let mixed: u64 = packed_key *% 11400714819323198485u64;
+    (mixed ^ (mixed >> 32u64)) & bucket_mask
+}
+
+// Open-addressing occurrence interning over a power-of-two table (1:1 port of
+// `LivePositionsScratch::intern_occ`).
+public machine intern_occurrence(
+    occurrence_keys: @mutable [u64],
+    occurrence_values: @mutable [u32],
+    occurrence_count: u64,
+    position_index: u32,
+    location_index: u32
+) -> OccurrenceInternOutcome
+    reaches none
+    requires occurrence_keys.length == occurrence_values.length
+    requires occurrence_keys.length > 0u64
+    requires occurrence_count <= occurrence_keys.length
+    ensures result.next_occurrence_count <= occurrence_keys.length
+{
+    let table_capacity: u64 = occurrence_keys.length;
+    let packed_key: u64 = pack_occurrence_key(position_index, location_index);
+    let bucket_mask: u64 = table_capacity - 1u64;
+    let raw_start_slot: u64 = hash_occurrence_key(packed_key, bucket_mask);
+    let start_slot: u64 = match raw_start_slot < table_capacity {
+        true -> raw_start_slot,
+        _ -> 0u64
+    };
+    probe(occurrence_keys, occurrence_values, occurrence_count, packed_key, start_slot, table_capacity)
+
+    machine probe(
+        occurrence_keys: @mutable [u64],
+        occurrence_values: @mutable [u32],
+        occurrence_count: u64,
+        packed_key: u64,
+        slot_index: u64,
+        remaining_probes: u64
+    ) -> OccurrenceInternOutcome
+        reaches none
+        requires occurrence_keys.length == occurrence_values.length
+        requires occurrence_keys.length > 0u64
+        requires slot_index < occurrence_keys.length
+        requires occurrence_count <= occurrence_keys.length
+        requires remaining_probes <= occurrence_keys.length
+        ensures result.next_occurrence_count <= occurrence_keys.length
+        terminates by remaining_probes
+    {
+        transition remaining_probes > 0u64 {
+            false -> OccurrenceInternOutcome {
+                    found_or_inserted: false,
+                    inserted: false,
+                    occurrence_id: 0u32,
+                    next_occurrence_count: occurrence_count
+                },
+            true -> {
+                let existing_key: u64 = occurrence_keys[slot_index];
+                match existing_key == packed_key {
+                    true ->
+                        OccurrenceInternOutcome {
+                            found_or_inserted: true,
+                            inserted: false,
+                            occurrence_id: occurrence_values[slot_index],
+                            next_occurrence_count: occurrence_count
+                        },
+                    _ ->
+                        match existing_key == OCCURRENCE_EMPTY_KEY {
+                            true ->
+                                match occurrence_count < occurrence_keys.length && occurrence_count < 4294967294u64 {
+                                    true -> {
+                                        let assigned_id: u32 = occurrence_count as u32;
+                                        occurrence_keys[slot_index] = packed_key;
+                                        occurrence_values[slot_index] = assigned_id;
+                                        OccurrenceInternOutcome {
+                                            found_or_inserted: true,
+                                            inserted: true,
+                                            occurrence_id: assigned_id,
+                                            next_occurrence_count: occurrence_count + 1u64
+                                        }
+                                    },
+                                    _ ->
+                                        OccurrenceInternOutcome {
+                                            found_or_inserted: false,
+                                            inserted: false,
+                                            occurrence_id: 0u32,
+                                            next_occurrence_count: occurrence_count
+                                        }
+                                },
+                            _ -> {
+                                let next_slot: u64 = match slot_index < occurrence_keys.length - 1u64 {
+                                    true -> slot_index + 1u64,
+                                    _ -> 0u64
+                                };
+                                probe(occurrence_keys, occurrence_values, occurrence_count, packed_key, next_slot, remaining_probes - 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Generational stamp live-position marking (1:1 port of `LivePositionsScratch::mark_live`).
+public machine mark_live_stamped(
+    live_position_stamp: @mutable [u32],
+    touched_live_positions: @mutable [u32],
+    touched_count: u64,
+    stamp: u32,
+    position_index: u32
+) -> StampOutcome
+    reaches none
+    requires touched_count <= touched_live_positions.length
+    ensures result.next_touched_count <= touched_live_positions.length
+{
+    let position_slot: u64 = position_index as u64;
+    match position_slot < live_position_stamp.length {
+        false -> StampOutcome { newly_marked: false, next_touched_count: touched_count },
+        _ ->
+            match live_position_stamp[position_slot] == stamp {
+                true -> StampOutcome { newly_marked: false, next_touched_count: touched_count },
+                _ -> {
+                    live_position_stamp[position_slot] = stamp;
+                    match touched_count < touched_live_positions.length {
+                        true -> {
+                            touched_live_positions[touched_count] = position_index;
+                            StampOutcome { newly_marked: true, next_touched_count: touched_count + 1u64 }
+                        },
+                        _ -> StampOutcome { newly_marked: true, next_touched_count: touched_count }
+                    }
+                }
+            }
+    }
+}
+
+// Exact per-place dead-tail cutoff predicate (1:1 port of `DeadTailCutoff::stops_after`).
+public machine dead_tail_stops_after(
+    stop_present: @[bool],
+    stop_blocks: @[u32],
+    stop_ordinals: @[u32],
+    place_id: u32,
+    position_block: u32,
+    position_ordinal: u32
+) -> bool
+    reaches none
+    requires stop_present.length == stop_blocks.length
+    requires stop_present.length == stop_ordinals.length
+{
+    match place_id == 0u32 {
+        true -> false,
+        _ -> {
+            let place_slot: u64 = (place_id - 1u32) as u64;
+            match place_slot < stop_present.length {
+                false -> false,
+                _ -> stop_present[place_slot] && stop_blocks[place_slot] == position_block && position_ordinal >= stop_ordinals[place_slot]
+            }
+        }
+    }
+}
+
+// Backward observation propagation over intrusive predecessor linked lists
+// (1:1 port of lines 639-654 in `live_positions.rs`).
+public machine propagate_observations_backward(
+    occurrence_positions: @[u32],
+    predecessor_head: @[u32],
+    predecessor_source: @[u32],
+    predecessor_next: @[u32],
+    observed: @mutable [bool],
+    observation_worklist: @mutable [u32],
+    initial_worklist_count: u64,
+    live_position_stamp: @mutable [u32],
+    touched_live_positions: @mutable [u32],
+    initial_touched_count: u64,
+    stamp: u32
+) -> u64
+    reaches none
+    requires occurrence_positions.length == predecessor_head.length
+    requires occurrence_positions.length == observed.length
+    requires predecessor_source.length == predecessor_next.length
+    requires initial_worklist_count <= observation_worklist.length
+    requires initial_touched_count <= touched_live_positions.length
+    ensures result <= touched_live_positions.length
+{
+    let max_additional_steps: u64 = 18446744073709551615u64 - observation_worklist.length;
+    let step_budget: u64 = match predecessor_source.length <= max_additional_steps {
+        true -> observation_worklist.length + predecessor_source.length,
+        _ -> 18446744073709551615u64
+    };
+    drain(
+        occurrence_positions,
+        predecessor_head,
+        predecessor_source,
+        predecessor_next,
+        observed,
+        observation_worklist,
+        initial_worklist_count,
+        live_position_stamp,
+        touched_live_positions,
+        initial_touched_count,
+        stamp,
+        step_budget
+    )
+
+    machine push_predecessors(
+        predecessor_source: @[u32],
+        predecessor_next: @[u32],
+        observed: @[bool],
+        observation_worklist: @mutable [u32],
+        worklist_count: u64,
+        edge_cursor: u32,
+        remaining_edges: u64
+    ) -> u64
+        reaches none
+        requires predecessor_source.length == predecessor_next.length
+        requires worklist_count <= observation_worklist.length
+        requires remaining_edges <= predecessor_source.length
+        ensures result <= observation_worklist.length
+        terminates by remaining_edges
+    {
+        transition remaining_edges > 0u64 && edge_cursor != EMPTY_PREDECESSOR_EDGE {
+            false -> worklist_count,
+            true -> {
+                let edge_slot: u64 = edge_cursor as u64;
+                match edge_slot < predecessor_source.length {
+                    false -> worklist_count,
+                    _ -> {
+                        let source_occurrence: u32 = predecessor_source[edge_slot];
+                        let next_edge: u32 = predecessor_next[edge_slot];
+                        let source_slot: u64 = source_occurrence as u64;
+                        let should_push: bool = match source_slot < observed.length {
+                            true -> !observed[source_slot],
+                            _ -> false
+                        };
+                        let next_worklist_count: u64 = match should_push && worklist_count < observation_worklist.length {
+                            true -> {
+                                observation_worklist[worklist_count] = source_occurrence;
+                                worklist_count + 1u64
+                            },
+                            _ -> worklist_count
+                        };
+                        push_predecessors(
+                            predecessor_source,
+                            predecessor_next,
+                            observed,
+                            observation_worklist,
+                            next_worklist_count,
+                            next_edge,
+                            remaining_edges - 1u64
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine drain(
+        occurrence_positions: @[u32],
+        predecessor_head: @[u32],
+        predecessor_source: @[u32],
+        predecessor_next: @[u32],
+        observed: @mutable [bool],
+        observation_worklist: @mutable [u32],
+        worklist_count: u64,
+        live_position_stamp: @mutable [u32],
+        touched_live_positions: @mutable [u32],
+        touched_count: u64,
+        stamp: u32,
+        remaining_pops: u64
+    ) -> u64
+        reaches none
+        requires occurrence_positions.length == predecessor_head.length
+        requires occurrence_positions.length == observed.length
+        requires predecessor_source.length == predecessor_next.length
+        requires worklist_count <= observation_worklist.length
+        requires touched_count <= touched_live_positions.length
+        ensures result <= touched_live_positions.length
+        terminates by remaining_pops
+    {
+        transition remaining_pops > 0u64 && worklist_count > 0u64 {
+            false -> touched_count,
+            true -> {
+                let popped_count: u64 = worklist_count - 1u64;
+                let occurrence_id: u32 = observation_worklist[popped_count];
+                let occurrence_slot: u64 = occurrence_id as u64;
+                match occurrence_slot < observed.length {
+                    false ->
+                        drain(
+                            occurrence_positions,
+                            predecessor_head,
+                            predecessor_source,
+                            predecessor_next,
+                            observed,
+                            observation_worklist,
+                            popped_count,
+                            live_position_stamp,
+                            touched_live_positions,
+                            touched_count,
+                            stamp,
+                            remaining_pops - 1u64
+                        ),
+                    _ ->
+                        match observed[occurrence_slot] {
+                            true ->
+                                drain(
+                                    occurrence_positions,
+                                    predecessor_head,
+                                    predecessor_source,
+                                    predecessor_next,
+                                    observed,
+                                    observation_worklist,
+                                    popped_count,
+                                    live_position_stamp,
+                                    touched_live_positions,
+                                    touched_count,
+                                    stamp,
+                                    remaining_pops - 1u64
+                                ),
+                            _ -> {
+                                observed[occurrence_slot] = true;
+                                let position_index: u32 = occurrence_positions[occurrence_slot];
+                                let stamped: StampOutcome = mark_live_stamped(live_position_stamp, touched_live_positions, touched_count, stamp, position_index);
+                                let next_touched: u64 = stamped.next_touched_count;
+                                let head_edge: u32 = predecessor_head[occurrence_slot];
+                                let next_worklist_count: u64 = push_predecessors(
+                                    predecessor_source,
+                                    predecessor_next,
+                                    @observed[..],
+                                    observation_worklist,
+                                    popped_count,
+                                    head_edge,
+                                    predecessor_source.length
+                                );
+                                drain(
+                                    occurrence_positions,
+                                    predecessor_head,
+                                    predecessor_source,
+                                    predecessor_next,
+                                    observed,
+                                    observation_worklist,
+                                    next_worklist_count,
+                                    live_position_stamp,
+                                    touched_live_positions,
+                                    next_touched,
+                                    stamp,
+                                    remaining_pops - 1u64
+                                )
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Forward escape propagation across flow-graph successor ranges
+// (1:1 port of lines 655-667 in `live_positions.rs`).
+public machine propagate_escapes_forward(
+    successor_starts: @[u64],
+    successor_counts: @[u64],
+    successor_targets: @[u32],
+    escaped_position_stamp: @mutable [u32],
+    escaped_worklist: @mutable [u32],
+    initial_escaped_count: u64,
+    live_position_stamp: @mutable [u32],
+    touched_live_positions: @mutable [u32],
+    initial_touched_count: u64,
+    stamp: u32
+) -> EscapePropagationOutcome
+    reaches none
+    requires successor_starts.length == successor_counts.length
+    requires successor_starts.length == escaped_position_stamp.length
+    requires initial_escaped_count <= escaped_worklist.length
+    requires initial_touched_count <= touched_live_positions.length
+{
+    let has_escape: bool = initial_escaped_count > 0u64;
+    let max_additional_steps: u64 = 18446744073709551615u64 - escaped_worklist.length;
+    let step_budget: u64 = match successor_targets.length <= max_additional_steps {
+        true -> escaped_worklist.length + successor_targets.length,
+        _ -> 18446744073709551615u64
+    };
+    let final_touched: u64 = drain(
+        successor_starts,
+        successor_counts,
+        successor_targets,
+        escaped_position_stamp,
+        escaped_worklist,
+        initial_escaped_count,
+        live_position_stamp,
+        touched_live_positions,
+        initial_touched_count,
+        stamp,
+        step_budget
+    );
+    EscapePropagationOutcome {
+        has_escape: has_escape,
+        next_touched_live_count: final_touched
+    }
+
+    machine push_successors(
+        successor_targets: @[u32],
+        escaped_position_stamp: @[u32],
+        escaped_worklist: @mutable [u32],
+        worklist_count: u64,
+        range_start: u64,
+        range_count: u64,
+        offset_index: u64,
+        stamp: u32
+    ) -> u64
+        reaches none
+        requires range_start <= successor_targets.length
+        requires range_count <= successor_targets.length - range_start
+        requires offset_index <= range_count
+        requires worklist_count <= escaped_worklist.length
+        ensures result <= escaped_worklist.length
+        terminates by range_count - offset_index
+    {
+        transition offset_index < range_count {
+            false -> worklist_count,
+            true -> {
+                let target_position: u32 = successor_targets[range_start + offset_index];
+                let target_slot: u64 = target_position as u64;
+                let should_push: bool = target_position != INVALID_TARGET_POSITION && target_slot < escaped_position_stamp.length && escaped_position_stamp[target_slot] != stamp;
+                let next_worklist_count: u64 = match should_push && worklist_count < escaped_worklist.length {
+                    true -> {
+                        escaped_worklist[worklist_count] = target_position;
+                        worklist_count + 1u64
+                    },
+                    _ -> worklist_count
+                };
+                push_successors(
+                    successor_targets,
+                    escaped_position_stamp,
+                    escaped_worklist,
+                    next_worklist_count,
+                    range_start,
+                    range_count,
+                    offset_index + 1u64,
+                    stamp
+                )
+            }
+        }
+    }
+
+    machine drain(
+        successor_starts: @[u64],
+        successor_counts: @[u64],
+        successor_targets: @[u32],
+        escaped_position_stamp: @mutable [u32],
+        escaped_worklist: @mutable [u32],
+        worklist_count: u64,
+        live_position_stamp: @mutable [u32],
+        touched_live_positions: @mutable [u32],
+        touched_count: u64,
+        stamp: u32,
+        remaining_pops: u64
+    ) -> u64
+        reaches none
+        requires successor_starts.length == successor_counts.length
+        requires successor_starts.length == escaped_position_stamp.length
+        requires worklist_count <= escaped_worklist.length
+        requires touched_count <= touched_live_positions.length
+        ensures result <= touched_live_positions.length
+        terminates by remaining_pops
+    {
+        transition remaining_pops > 0u64 && worklist_count > 0u64 {
+            false -> touched_count,
+            true -> {
+                let popped_count: u64 = worklist_count - 1u64;
+                let position_index: u32 = escaped_worklist[popped_count];
+                let position_slot: u64 = position_index as u64;
+                match position_slot < escaped_position_stamp.length {
+                    false ->
+                        drain(
+                            successor_starts,
+                            successor_counts,
+                            successor_targets,
+                            escaped_position_stamp,
+                            escaped_worklist,
+                            popped_count,
+                            live_position_stamp,
+                            touched_live_positions,
+                            touched_count,
+                            stamp,
+                            remaining_pops - 1u64
+                        ),
+                    _ ->
+                        match escaped_position_stamp[position_slot] == stamp {
+                            true ->
+                                drain(
+                                    successor_starts,
+                                    successor_counts,
+                                    successor_targets,
+                                    escaped_position_stamp,
+                                    escaped_worklist,
+                                    popped_count,
+                                    live_position_stamp,
+                                    touched_live_positions,
+                                    touched_count,
+                                    stamp,
+                                    remaining_pops - 1u64
+                                ),
+                            _ -> {
+                                escaped_position_stamp[position_slot] = stamp;
+                                let stamped: StampOutcome = mark_live_stamped(live_position_stamp, touched_live_positions, touched_count, stamp, position_index);
+                                let next_touched: u64 = stamped.next_touched_count;
+                                let range_start: u64 = successor_starts[position_slot];
+                                let range_count: u64 = successor_counts[position_slot];
+                                let next_worklist_count: u64 = match range_start <= successor_targets.length && range_count <= successor_targets.length - range_start {
+                                    true ->
+                                        push_successors(
+                                            successor_targets,
+                                            @escaped_position_stamp[..],
+                                            escaped_worklist,
+                                            popped_count,
+                                            range_start,
+                                            range_count,
+                                            0u64,
+                                            stamp
+                                        ),
+                                    _ -> popped_count
+                                };
+                                drain(
+                                    successor_starts,
+                                    successor_counts,
+                                    successor_targets,
+                                    escaped_position_stamp,
+                                    escaped_worklist,
+                                    next_worklist_count,
+                                    live_position_stamp,
+                                    touched_live_positions,
+                                    next_touched,
+                                    stamp,
+                                    remaining_pops - 1u64
+                                )
+                            }
+                        }
+                }
+            }
+        }
+    }
+}

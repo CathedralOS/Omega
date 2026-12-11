@@ -29,6 +29,7 @@ fn with_published_target<T>(
         application: Default::default(),
         optimizations: &settings,
         behavior_exclusions: &[],
+        x86_features: target::X86FeatureSet::EMPTY,
         x86_scalar_fma_provider: None,
     };
     compile(program, target)
@@ -330,6 +331,7 @@ fn contained_saved_psi_is_admitted_for_the_interpreter_and_refused_native_code()
         application: Default::default(),
         optimizations: &settings,
         behavior_exclusions: &[],
+        x86_features: target::X86FeatureSet::EMPTY,
         x86_scalar_fma_provider: None,
     };
 

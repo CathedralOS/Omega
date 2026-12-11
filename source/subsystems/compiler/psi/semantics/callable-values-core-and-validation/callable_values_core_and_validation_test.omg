@@ -1,0 +1,206 @@
+use callable_values_core_and_validation.omg as cv;
+
+public trait CallableValuesCoreAndValidationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_body_tables_primary_invocation_and_bindings()
+    satisfies CallableValuesCoreAndValidationTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Sorted SSA value table lookup & entry_parameter idempotency.
+    let values: [|cv|::ValueRow; 3] = [
+        |cv|::ValueRow {
+            value_id: 10u64,
+            scalar_type_id: 1u64,
+            def_kind: |cv|::DEF_FORMAL
+        },
+        |cv|::ValueRow {
+            value_id: 20u64,
+            scalar_type_id: 2u64,
+            def_kind: |cv|::DEF_CONSTRUCTED
+        },
+        |cv|::ValueRow {
+            value_id: 30u64,
+            scalar_type_id: 1u64,
+            def_kind: |cv|::DEF_STORED
+        }
+    ];
+    let hit: |cv|::LookupResult = |cv|::lookup_value_row(@values[..], 3u64, 20u64);
+    assert_true(hit.found && hit.index == 1u64);
+    assert_true(|cv|::check_insert_value(@values[..], 3u64, 10u64, 1u64, true) == |cv|::ERR_OK);
+    assert_true(|cv|::check_insert_value(@values[..], 3u64, 10u64, 1u64, false) == |cv|::ERR_AMBIGUOUS_SSA);
+    assert_true(|cv|::check_insert_value(@values[..], 3u64, 20u64, 2u64, true) == |cv|::ERR_AMBIGUOUS_SSA);
+
+    // 2. Single-pass primary_invocation: exact match, ambiguous, and error priority.
+    let inv_ok: [|cv|::InvocationRow; 2] = [
+        |cv|::InvocationRow {
+            site_kind: |cv|::SITE_CLEANUP,
+            position: 5u64,
+            is_err: false,
+            err_code: 0u32,
+            has_boundary: false,
+            boundary_id: 0u64,
+            target_kind: |cv|::TARGET_MACHINE,
+            target_machine: 1u64
+        },
+        |cv|::InvocationRow {
+            site_kind: |cv|::SITE_PRIMARY,
+            position: 5u64,
+            is_err: false,
+            err_code: 0u32,
+            has_boundary: true,
+            boundary_id: 9u64,
+            target_kind: |cv|::TARGET_OPAQUE,
+            target_machine: 0u64
+        }
+    ];
+    let p_ok: |cv|::PrimaryInvocationResult = |cv|::find_primary_invocation(@inv_ok[..], 5u64);
+    assert_true(p_ok.status == |cv|::ERR_OK && p_ok.row_index == 1u64);
+
+    let inv_err: [|cv|::InvocationRow; 2] = [
+        |cv|::InvocationRow {
+            site_kind: |cv|::SITE_PRIMARY,
+            position: 5u64,
+            is_err: false,
+            err_code: 0u32,
+            has_boundary: false,
+            boundary_id: 0u64,
+            target_kind: |cv|::TARGET_MACHINE,
+            target_machine: 1u64
+        },
+        |cv|::InvocationRow {
+            site_kind: |cv|::SITE_PRIMARY,
+            position: 5u64,
+            is_err: true,
+            err_code: |cv|::ERR_INVOCATION_ERROR,
+            has_boundary: false,
+            boundary_id: 0u64,
+            target_kind: |cv|::TARGET_OPAQUE,
+            target_machine: 0u64
+        }
+    ];
+    let p_err: |cv|::PrimaryInvocationResult = |cv|::find_primary_invocation(@inv_err[..], 5u64);
+    assert_true(p_err.status == |cv|::ERR_INVOCATION_ERROR);
+
+    // 3. Sorted boundary bindings validation & bound_machine resolution.
+    let bodies: [u64; 2] = [100u64, 200u64];
+    let bindings_ok: [|cv|::BoundaryBinding; 2] = [
+        |cv|::BoundaryBinding { boundary_id: 5u64, machine_id: 100u64 },
+        |cv|::BoundaryBinding { boundary_id: 9u64, machine_id: 200u64 }
+    ];
+    assert_true(|cv|::validate_sorted_bindings(@bindings_ok[..], @bodies[..]) == |cv|::ERR_OK);
+
+    let b_hit: |cv|::BoundMachineResult = |cv|::resolve_bound_machine(@bindings_ok[..], true, 9u64, |cv|::TARGET_OPAQUE);
+    assert_true(b_hit.status == |cv|::ERR_OK && b_hit.is_bound && b_hit.machine_id == 200u64);
+    let b_bad: |cv|::BoundMachineResult = |cv|::resolve_bound_machine(@bindings_ok[..], true, 9u64, |cv|::TARGET_MACHINE);
+    assert_true(b_bad.status == |cv|::ERR_NON_BOUNDARY_TARGET);
+
+    let bindings_dup: [|cv|::BoundaryBinding; 2] = [
+        |cv|::BoundaryBinding { boundary_id: 5u64, machine_id: 100u64 },
+        |cv|::BoundaryBinding { boundary_id: 5u64, machine_id: 200u64 }
+    ];
+    assert_true(|cv|::validate_sorted_bindings(@bindings_dup[..], @bodies[..]) == |cv|::ERR_COMPETING_BODIES);
+}
+
+public machine test_actuals_cleanup_overlap_and_storage_contract()
+    satisfies CallableValuesCoreAndValidationTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|cv|::validate_occurrence_header(4u64, 4u64, 2u64, 2u64) == |cv|::ERR_OK);
+    assert_true(|cv|::validate_occurrence_header(4u64, 5u64, 2u64, 2u64) == |cv|::ERR_OCCURRENCE_MISMATCH);
+
+    let a_sc: [u64; 1] = [10u64];
+    let f_sc: [u64; 1] = [10u64];
+    let a_st: [|cv|::StructuralParam; 1] = [|cv|::StructuralParam { type_id: 50u64, access: 1u8 }];
+    let f_st: [|cv|::StructuralParam; 1] = [|cv|::StructuralParam { type_id: 60u64, access: 1u8 }];
+    let stored_match: [u64; 1] = [50u64];
+    let stored_none: [u64; 1] = [0u64];
+    assert_true(|cv|::validate_actual_telescope(@a_sc[..], @f_sc[..], @a_st[..], @f_st[..], @stored_match[..]) == |cv|::ERR_OK);
+    assert_true(|cv|::validate_actual_telescope(@a_sc[..], @f_sc[..], @a_st[..], @f_st[..], @stored_none[..]) == |cv|::ERR_ACTUALS_DISAGREE);
+
+    // Cleanup overlap: ordinal 0 fast path, InvokeOwned -> Ceiling, Discard -> Err.
+    let actions: [|cv|::CleanupActionSpec; 3] = [
+        |cv|::CleanupActionSpec { kind: |cv|::CLEANUP_INVOKE_OWNED, overlaps_input: true },
+        |cv|::CleanupActionSpec { kind: |cv|::CLEANUP_DISCARD, overlaps_input: true },
+        |cv|::CleanupActionSpec { kind: |cv|::CLEANUP_DISCARD, overlaps_input: false }
+    ];
+    let c0: |cv|::CleanupInputResult = |cv|::check_cleanup_input_overlap(@actions[..], 0u64);
+    assert_true(c0.status == |cv|::ERR_OK && c0.actual_kind == |cv|::ACTUAL_VALUE);
+    let c1: |cv|::CleanupInputResult = |cv|::check_cleanup_input_overlap(@actions[..], 1u64);
+    assert_true(c1.status == |cv|::ERR_OK && c1.actual_kind == |cv|::ACTUAL_CEILING);
+
+    let actions_retire: [|cv|::CleanupActionSpec; 2] = [
+        |cv|::CleanupActionSpec { kind: |cv|::CLEANUP_DISCARD, overlaps_input: true },
+        |cv|::CleanupActionSpec { kind: |cv|::CLEANUP_DISCARD, overlaps_input: false }
+    ];
+    let c_err: |cv|::CleanupInputResult = |cv|::check_cleanup_input_overlap(@actions_retire[..], 1u64);
+    assert_true(c_err.status == |cv|::ERR_RETIRED_BY_CLEANUP);
+
+    // Storage contract walk: Reference -> FixedArray[2] -> Record.field(7) -> Callable(42).
+    let types: [|cv|::TypeDeclSpec; 3] = [
+        |cv|::TypeDeclSpec {
+            type_id: 1u64,
+            shape: |cv|::SHAPE_REFERENCE,
+            child_type_id: 2u64,
+            array_len: 0u64,
+            contract_id: 0u64,
+            field_id: 0u64,
+            field_is_scalar: false,
+            field_erased: false
+        },
+        |cv|::TypeDeclSpec {
+            type_id: 2u64,
+            shape: |cv|::SHAPE_FIXED_ARRAY,
+            child_type_id: 3u64,
+            array_len: 4u64,
+            contract_id: 0u64,
+            field_id: 0u64,
+            field_is_scalar: false,
+            field_erased: false
+        },
+        |cv|::TypeDeclSpec {
+            type_id: 3u64,
+            shape: |cv|::SHAPE_RECORD,
+            child_type_id: 0u64,
+            array_len: 0u64,
+            contract_id: 42u64,
+            field_id: 7u64,
+            field_is_scalar: true,
+            field_erased: false
+        }
+    ];
+    let segs_ok: [|cv|::StorageSegment; 3] = [
+        |cv|::StorageSegment { kind: |cv|::SEG_REFERENT, id_or_index: 0u64 },
+        |cv|::StorageSegment { kind: |cv|::SEG_FIXED_INDEX, id_or_index: 2u64 },
+        |cv|::StorageSegment { kind: |cv|::SEG_FIELD, id_or_index: 7u64 }
+    ];
+    let res_ok: |cv|::ContractLookup = |cv|::callable_storage_contract(@types[..], 1u64, @segs_ok[..]);
+    assert_true(res_ok.found && res_ok.contract_id == 42u64);
+
+    let segs_oob: [|cv|::StorageSegment; 2] = [
+        |cv|::StorageSegment { kind: |cv|::SEG_REFERENT, id_or_index: 0u64 },
+        |cv|::StorageSegment { kind: |cv|::SEG_FIXED_INDEX, id_or_index: 4u64 }
+    ];
+    let res_oob: |cv|::ContractLookup = |cv|::callable_storage_contract(@types[..], 1u64, @segs_oob[..]);
+    assert_true(!res_oob.found);
+}

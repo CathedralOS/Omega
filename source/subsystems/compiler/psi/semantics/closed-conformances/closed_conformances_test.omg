@@ -1,0 +1,192 @@
+use closed_conformances.omg as cc;
+
+public trait ClosedConformancesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_schema_classification_args_and_coverage()
+    satisfies ClosedConformancesTests::run
+    crashes? Trap
+    terminates?
+{
+    let no_kinds: [u8; 0] = [];
+    let finite_kinds: [u8; 2] = [2u8, 3u8];
+    let mixed_kinds: [u8; 2] = [1u8, 2u8];
+    let lens_ok: [u64; 2] = [2u64, 2u64];
+    let lens_empty: [u64; 0] = [];
+
+    assert_true(|cc|::validate_schema_classification(|cc|::SCHEMA_NONGENERIC, 0u32, @no_kinds[..], false, @lens_empty[..]) == |cc|::ERR_OK);
+    assert_true(|cc|::validate_schema_classification(|cc|::SCHEMA_OPEN, 0u32, @mixed_kinds[..], false, @lens_empty[..]) == |cc|::ERR_OK);
+    assert_true(|cc|::validate_schema_classification(|cc|::SCHEMA_FINITE, 0u32, @finite_kinds[..], true, @lens_ok[..]) == |cc|::ERR_OK);
+    assert_true(|cc|::validate_schema_classification(|cc|::SCHEMA_FINITE, 1u32, @finite_kinds[..], true, @lens_ok[..]) == |cc|::ERR_SCHEMA_CLASS);
+    assert_true(|cc|::validate_schema_classification(|cc|::SCHEMA_FINITE, 0u32, @mixed_kinds[..], true, @lens_ok[..]) == |cc|::ERR_SCHEMA_CLASS);
+
+    assert_true(|cc|::binder_category_matches(2u8, 3u8));
+    assert_true(!|cc|::binder_category_matches(1u8, 3u8));
+
+    assert_true(|cc|::argument_matches_param(
+        |cc|::ReachArgSpec {
+            kind: |cc|::ARG_CONST,
+            identity: 77u64,
+            value_identity: 0u64,
+            commitment: 0u64
+        },
+        |cc|::ReachParamSpec {
+            kind: |cc|::PARAM_TYPE,
+            identity: 77u64,
+            is_runtime_value_carrier: true,
+            commitment: 0u64
+        }
+    ));
+    assert_true(!|cc|::argument_matches_param(
+        |cc|::ReachArgSpec {
+            kind: |cc|::ARG_CONST,
+            identity: 77u64,
+            value_identity: 0u64,
+            commitment: 0u64
+        },
+        |cc|::ReachParamSpec {
+            kind: |cc|::PARAM_TYPE,
+            identity: 77u64,
+            is_runtime_value_carrier: false,
+            commitment: 0u64
+        }
+    ));
+
+    let rows: [|cc|::SchemaRowSummary; 3] = [
+        |cc|::SchemaRowSummary {
+            schema_id: 1u32,
+            tuple_key: 0u64,
+            tuple_empty: true,
+            realization_id: 99u64
+        },
+        |cc|::SchemaRowSummary {
+            schema_id: 2u32,
+            tuple_key: 10u64,
+            tuple_empty: false,
+            realization_id: 100u64
+        },
+        |cc|::SchemaRowSummary {
+            schema_id: 2u32,
+            tuple_key: 20u64,
+            tuple_empty: false,
+            realization_id: 101u64
+        }
+    ];
+    let finite_keys_ok: [u64; 2] = [10u64, 20u64];
+    let finite_keys_bad_ord: [u64; 2] = [20u64, 10u64];
+    assert_true(|cc|::validate_schema_row_coverage(|cc|::SCHEMA_NONGENERIC, 1u32, 99u64, @lens_empty[..], @rows[..]) == |cc|::ERR_OK);
+    assert_true(|cc|::validate_schema_row_coverage(|cc|::SCHEMA_OPEN, 3u32, 0u64, @lens_empty[..], @rows[..]) == |cc|::ERR_OK);
+    assert_true(|cc|::validate_schema_row_coverage(|cc|::SCHEMA_OPEN, 1u32, 0u64, @lens_empty[..], @rows[..]) == |cc|::ERR_OPEN_HAS_ROWS);
+    assert_true(|cc|::validate_schema_row_coverage(|cc|::SCHEMA_FINITE, 2u32, 0u64, @finite_keys_ok[..], @rows[..]) == |cc|::ERR_OK);
+    assert_true(|cc|::validate_schema_row_coverage(|cc|::SCHEMA_FINITE, 2u32, 0u64, @finite_keys_bad_ord[..], @rows[..]) == |cc|::ERR_FINITE_ORDER);
+}
+
+public machine test_dispatch_clause_ops_and_effects()
+    satisfies ClosedConformancesTests::run
+    crashes? Trap
+    terminates?
+{
+    let apps: [|cc|::DispatchAppEntry; 3] = [
+        |cc|::DispatchAppEntry {
+            owner: 1u64,
+            commitment: 10u64,
+            fingerprint: 100u64,
+            matching_schema_count: 1u32,
+            matching_method_count: 1u32,
+            app_index: 0u64
+        },
+        |cc|::DispatchAppEntry {
+            owner: 2u64,
+            commitment: 20u64,
+            fingerprint: 200u64,
+            matching_schema_count: 1u32,
+            matching_method_count: 1u32,
+            app_index: 1u64
+        },
+        |cc|::DispatchAppEntry {
+            owner: 2u64,
+            commitment: 20u64,
+            fingerprint: 200u64,
+            matching_schema_count: 1u32,
+            matching_method_count: 1u32,
+            app_index: 2u64
+        }
+    ];
+    let d_ok: |cc|::LookupResult = |cc|::dispatch_application_lookup(@apps[..], 1u64, 5u64, 5u64, 10u64, 100u64);
+    let d_dup: |cc|::LookupResult = |cc|::dispatch_application_lookup(@apps[..], 2u64, 5u64, 5u64, 20u64, 200u64);
+    let d_bad_callee: |cc|::LookupResult = |cc|::dispatch_application_lookup(@apps[..], 1u64, 6u64, 5u64, 10u64, 100u64);
+    assert_true(d_ok.status == |cc|::ERR_OK && d_ok.value == 0u64);
+    assert_true(d_dup.status == |cc|::ERR_DISPATCH_APP_NOT_UNIQUE);
+    assert_true(d_bad_callee.status == |cc|::ERR_DISPATCH_CALLEE);
+
+    let ops: [|cc|::ClauseOpEntry; 3] = [
+        |cc|::ClauseOpEntry {
+            owner: 1u64,
+            decl_id: 50u64,
+            has_body: true,
+            body_machine: 8u64
+        },
+        |cc|::ClauseOpEntry {
+            owner: 2u64,
+            decl_id: 60u64,
+            has_body: true,
+            body_machine: 9u64
+        },
+        |cc|::ClauseOpEntry {
+            owner: 2u64,
+            decl_id: 60u64,
+            has_body: true,
+            body_machine: 10u64
+        }
+    ];
+    let c_ok: |cc|::LookupResult = |cc|::resolve_clause_operation(@ops[..], 1u64, 50u64);
+    let c_conflict: |cc|::LookupResult = |cc|::resolve_clause_operation(@ops[..], 2u64, 60u64);
+    let c_miss: |cc|::LookupResult = |cc|::resolve_clause_operation(@ops[..], 3u64, 50u64);
+    assert_true(c_ok.status == |cc|::ERR_OK && c_ok.value == 8u64);
+    assert_true(c_conflict.status == |cc|::ERR_CLAUSE_CONFLICT);
+    assert_true(c_miss.status == |cc|::ERR_CLAUSE_MISSING);
+
+    assert_true(|cc|::validate_clause_contract_purity(|cc|::ClausePurityFlags {
+        terminates: true,
+        declared_reach_empty: true,
+        declared_crash_empty: true,
+        sync_entries_empty: true,
+        may_suspend: false,
+        may_block: false,
+        requires_empty: true,
+        source_requires_empty: true,
+        membership_requires_empty: true,
+        entry_claims_empty: true,
+        content_claims_empty: true,
+        erased_proof_empty: true,
+        erased_scalar_empty: true,
+        published_writes_empty: true
+    }) == |cc|::ERR_OK);
+    assert_true(|cc|::validate_selected_effects_match(|cc|::SelectedEffectsFlags {
+        has_declared_reach: false,
+        reach_matches_body: true,
+        has_declared_sync: false,
+        sync_matches_body: true,
+        has_declared_crash: false,
+        crash_matches_body: true,
+        deferred_invocations_match: false
+    }) == |cc|::ERR_EFFECTS_MISMATCH);
+}

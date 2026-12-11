@@ -1,0 +1,399 @@
+use elaboration_driver.omg as ed;
+
+public trait ElaborationDriverTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_disjunction_intro_and_conjunction_elim_shapes()
+    satisfies ElaborationDriverTests::run
+    crashes? Trap
+    terminates?
+{
+    // Verify closed-form tag plan for arities 2, 3, 4 (all indices).
+    let p2_0: |ed|::DisjunctionTagPlan = |ed|::plan_disjunction_intro_tags(2u32, 0u32);
+    require_true(p2_0.valid && p2_0.leading_ones == 0u32 && p2_0.trailing_zero);
+    let p2_1: |ed|::DisjunctionTagPlan = |ed|::plan_disjunction_intro_tags(2u32, 1u32);
+    require_true(p2_1.valid && p2_1.leading_ones == 1u32 && !p2_1.trailing_zero);
+
+    let p4_2: |ed|::DisjunctionTagPlan = |ed|::plan_disjunction_intro_tags(4u32, 2u32);
+    require_true(p4_2.valid && p4_2.leading_ones == 2u32 && p4_2.trailing_zero);
+    let p4_3: |ed|::DisjunctionTagPlan = |ed|::plan_disjunction_intro_tags(4u32, 3u32);
+    require_true(p4_3.valid && p4_3.leading_ones == 3u32 && !p4_3.trailing_zero);
+    let p_bad: |ed|::DisjunctionTagPlan = |ed|::plan_disjunction_intro_tags(3u32, 3u32);
+    require_true(!p_bad.valid);
+
+    // Build actual terms: 3-way disjunction intro at idx=1 -> Pair(TwoOne, Pair(TwoZero, inner)).
+    mutable terms: [|ed|::TermNode; 16];
+    mutable count: [u32; 1] = [2u32];
+    terms[0u64] = |ed|::TermNode { kind: |ed|::TERM_TWO_ZERO, a: 0u32, b: 0u32, c: 0u32 };
+    terms[1u64] = |ed|::TermNode { kind: |ed|::TERM_TWO_ONE, a: 0u32, b: 0u32, c: 0u32 };
+    let d_term: u32 = |ed|::build_disjunction_intro_term(@mutable terms[..], @mutable count[..], 0u32, 1u32, 3u32, 1u32, 99u32);
+    require_true(d_term == 3u32);
+    require_true(terms[2u64].kind == |ed|::TERM_PAIR && terms[2u64].a == 0u32 && terms[2u64].b == 99u32);
+    require_true(terms[3u64].kind == |ed|::TERM_PAIR && terms[3u64].a == 1u32 && terms[3u64].b == 2u32);
+
+    // ConjunctionElimination on 3-conjunct pair:
+    // conjunct 1 -> Fst(Snd(pair)); conjunct 2 -> Snd(Snd(pair)).
+    let c1: u32 = |ed|::build_conjunction_elim_term(@mutable terms[..], @mutable count[..], 77u32, 3u32, 1u32);
+    require_true(c1 == 5u32);
+    require_true(terms[4u64].kind == |ed|::TERM_SND && terms[4u64].a == 77u32);
+    require_true(terms[5u64].kind == |ed|::TERM_FST && terms[5u64].a == 4u32);
+
+    let c2: u32 = |ed|::build_conjunction_elim_term(@mutable terms[..], @mutable count[..], 77u32, 3u32, 2u32);
+    require_true(c2 == 7u32);
+    require_true(terms[6u64].kind == |ed|::TERM_SND && terms[6u64].a == 77u32);
+    require_true(terms[7u64].kind == |ed|::TERM_SND && terms[7u64].a == 6u32);
+}
+
+public machine test_implication_intro_and_ambient_shift_reuse()
+    satisfies ElaborationDriverTests::run
+    crashes? Trap
+    terminates?
+{
+    // Props:
+    // 0: Atom(10)  (ambient assumption 0)
+    // 1: Atom(20)  (semantic axiom 0)
+    // 2: Atom(30)  (hypothesis H)
+    // 3: Conj(0, 1)
+    // 4: Conj(2, 0)
+    // 5: Imp(2 -> 4)
+    // 6: Conj(3, 5)
+    let props: [|ed|::PropDesc; 7] = [
+        |ed|::PropDesc {
+            kind: |ed|::PROP_ATOM,
+            lhs: 10u32,
+            rhs: 0u32,
+            slice_start: 0u32,
+            slice_len: 0u32
+        },
+        |ed|::PropDesc {
+            kind: |ed|::PROP_ATOM,
+            lhs: 20u32,
+            rhs: 0u32,
+            slice_start: 0u32,
+            slice_len: 0u32
+        },
+        |ed|::PropDesc {
+            kind: |ed|::PROP_ATOM,
+            lhs: 30u32,
+            rhs: 0u32,
+            slice_start: 0u32,
+            slice_len: 0u32
+        },
+        |ed|::PropDesc {
+            kind: |ed|::PROP_CONJUNCTION,
+            lhs: 0u32,
+            rhs: 0u32,
+            slice_start: 0u32,
+            slice_len: 2u32
+        },
+        |ed|::PropDesc {
+            kind: |ed|::PROP_CONJUNCTION,
+            lhs: 0u32,
+            rhs: 0u32,
+            slice_start: 2u32,
+            slice_len: 2u32
+        },
+        |ed|::PropDesc {
+            kind: |ed|::PROP_IMPLICATION,
+            lhs: 2u32,
+            rhs: 4u32,
+            slice_start: 0u32,
+            slice_len: 0u32
+        },
+        |ed|::PropDesc {
+            kind: |ed|::PROP_CONJUNCTION,
+            lhs: 0u32,
+            rhs: 0u32,
+            slice_start: 4u32,
+            slice_len: 2u32
+        }
+    ];
+    let prop_lists: [u32; 6] = [0u32, 1u32, 2u32, 0u32, 3u32, 5u32];
+
+    // Nodes:
+    // 0: Assumption(0) -> prop 0 (ambient! elaborated at depth 2, reused at depth 3 via shift +1!)
+    // 1: SemanticAxiom(0) -> prop 1 (pos = 1, depth = 2 -> var 0)
+    // 2: ConjIntro([0, 1]) -> prop 3
+    // 3: Assumption(1) -> prop 2 (local hypothesis at index 1 == ambient_len, pos = 2, depth = 3 -> var 0)
+    // 4: ConjIntro([3, 0]) -> prop 4 (reuses ambient node 0 with shift_amount = 1!)
+    // 5: ImpIntro(body = 4) -> prop 5
+    // 6: ConjIntro([2, 5]) -> prop 6
+    let nodes: [|ed|::ProofNodeDesc; 7] = [
+        |ed|::ProofNodeDesc {
+            rule: |ed|::RULE_ASSUMPTION,
+            conclusion: 0u32,
+            index_param: 0u32,
+            child0: 0u32,
+            child1: 0u32,
+            child2: 0u32,
+            child_slice_start: 0u32,
+            child_slice_len: 0u32
+        },
+        |ed|::ProofNodeDesc {
+            rule: |ed|::RULE_SEMANTIC_AXIOM,
+            conclusion: 1u32,
+            index_param: 0u32,
+            child0: 0u32,
+            child1: 0u32,
+            child2: 0u32,
+            child_slice_start: 0u32,
+            child_slice_len: 0u32
+        },
+        |ed|::ProofNodeDesc {
+            rule: |ed|::RULE_CONJUNCTION_INTRO,
+            conclusion: 3u32,
+            index_param: 0u32,
+            child0: 0u32,
+            child1: 0u32,
+            child2: 0u32,
+            child_slice_start: 0u32,
+            child_slice_len: 2u32
+        },
+        |ed|::ProofNodeDesc {
+            rule: |ed|::RULE_ASSUMPTION,
+            conclusion: 2u32,
+            index_param: 1u32,
+            child0: 0u32,
+            child1: 0u32,
+            child2: 0u32,
+            child_slice_start: 0u32,
+            child_slice_len: 0u32
+        },
+        |ed|::ProofNodeDesc {
+            rule: |ed|::RULE_CONJUNCTION_INTRO,
+            conclusion: 4u32,
+            index_param: 0u32,
+            child0: 0u32,
+            child1: 0u32,
+            child2: 0u32,
+            child_slice_start: 2u32,
+            child_slice_len: 2u32
+        },
+        |ed|::ProofNodeDesc {
+            rule: |ed|::RULE_IMPLICATION_INTRO,
+            conclusion: 5u32,
+            index_param: 0u32,
+            child0: 4u32,
+            child1: 0u32,
+            child2: 0u32,
+            child_slice_start: 0u32,
+            child_slice_len: 0u32
+        },
+        |ed|::ProofNodeDesc {
+            rule: |ed|::RULE_CONJUNCTION_INTRO,
+            conclusion: 6u32,
+            index_param: 0u32,
+            child0: 0u32,
+            child1: 0u32,
+            child2: 0u32,
+            child_slice_start: 4u32,
+            child_slice_len: 2u32
+        }
+    ];
+    let child_lists: [u32; 6] = [0u32, 1u32, 3u32, 0u32, 2u32, 5u32];
+    let ambient_assumptions: [u32; 1] = [0u32];
+    let axioms: [u32; 1] = [1u32];
+
+    mutable terms: [|ed|::TermNode; 32];
+    mutable pending: [|ed|::PendingFrame; 16];
+    mutable local_roster: [u32; 8];
+    mutable local_positions: [u32; 8];
+    mutable scoped_cache: [|ed|::ScopedCacheRow; 32];
+    mutable ambient_cache: [|ed|::AmbientCacheRow; 16];
+
+    let out: |ed|::ElaborationOutcome = |ed|::elaborate_proof_dag(
+        @props[..],
+        @prop_lists[..],
+        @nodes[..],
+        @child_lists[..],
+        @ambient_assumptions[..],
+        @axioms[..],
+        6u32,
+        @mutable terms[..],
+        @mutable pending[..],
+        @mutable local_roster[..],
+        @mutable local_positions[..],
+        @mutable scoped_cache[..],
+        @mutable ambient_cache[..]
+    );
+
+    require_true(out.status == |ed|::ELAB_OK);
+    require_true(out.ambient_hits == 1u32);
+    require_true(out.final_depth == 2u32);
+    require_true(out.final_roster_len == 0u32);
+    // Node 0 at depth 2 -> Var(1); Node 1 (axiom 0, pos 1) at depth 2 -> Var(0).
+    require_true(terms[2u64].kind == |ed|::TERM_VAR && terms[2u64].a == 1u32);
+    require_true(terms[3u64].kind == |ed|::TERM_VAR && terms[3u64].a == 0u32);
+    // Ambient reuse of node 0 at depth 3 -> Shift(term 2, shift=1).
+    require_true(terms[6u64].kind == |ed|::TERM_SHIFT && terms[6u64].a == 2u32 && terms[6u64].b == 1u32);
+}
+
+public machine test_disjunction_elimination_three_way_and_equality_symmetry()
+    satisfies ElaborationDriverTests::run
+    crashes? Trap
+    terminates?
+{
+    // Props:
+    // 0: Equal(10, 20)
+    // 1: Equal(20, 10)  (symmetric goal)
+    // 2: Atom(1)
+    // 3: Atom(2)
+    // 4: Atom(3)
+    // 5: Disj(2, 3, 4)
+    let props: [|ed|::PropDesc; 6] = [
+        |ed|::PropDesc {
+            kind: |ed|::PROP_EQUAL,
+            lhs: 10u32,
+            rhs: 20u32,
+            slice_start: 0u32,
+            slice_len: 0u32
+        },
+        |ed|::PropDesc {
+            kind: |ed|::PROP_EQUAL,
+            lhs: 20u32,
+            rhs: 10u32,
+            slice_start: 0u32,
+            slice_len: 0u32
+        },
+        |ed|::PropDesc {
+            kind: |ed|::PROP_ATOM,
+            lhs: 1u32,
+            rhs: 0u32,
+            slice_start: 0u32,
+            slice_len: 0u32
+        },
+        |ed|::PropDesc {
+            kind: |ed|::PROP_ATOM,
+            lhs: 2u32,
+            rhs: 0u32,
+            slice_start: 0u32,
+            slice_len: 0u32
+        },
+        |ed|::PropDesc {
+            kind: |ed|::PROP_ATOM,
+            lhs: 3u32,
+            rhs: 0u32,
+            slice_start: 0u32,
+            slice_len: 0u32
+        },
+        |ed|::PropDesc {
+            kind: |ed|::PROP_DISJUNCTION,
+            lhs: 0u32,
+            rhs: 0u32,
+            slice_start: 0u32,
+            slice_len: 3u32
+        }
+    ];
+    let prop_lists: [u32; 3] = [2u32, 3u32, 4u32];
+
+    // Check zero-clone EqualitySymmetry check directly (accept + reject).
+    require_true(|ed|::check_equality_symmetry_conclusion(@props[..], 0u32, 1u32) == |ed|::ELAB_OK);
+    require_true(|ed|::check_equality_symmetry_conclusion(@props[..], 0u32, 0u32) == |ed|::ELAB_ERR_EQUALITY_MISMATCH);
+    require_true(|ed|::check_equality_symmetry_conclusion(@props[..], 2u32, 1u32) == |ed|::ELAB_ERR_RULE_PREMISE_MISMATCH);
+
+    // 3-way DisjunctionElimination where all 3 branches reuse ambient EqualitySymmetry!
+    // Nodes:
+    // 0: Assumption(0) -> prop 5 (Disj(2, 3, 4))
+    // 1: Assumption(1) -> prop 0 (Equal(10, 20))
+    // 2: EqualitySymmetry(1) -> prop 1 (Equal(20, 10)) — ambient! Reused in branches 1 & 2!
+    // 3: DisjElim(disj=0, branches=[2, 2, 2]) -> prop 1
+    let nodes: [|ed|::ProofNodeDesc; 4] = [
+        |ed|::ProofNodeDesc {
+            rule: |ed|::RULE_ASSUMPTION,
+            conclusion: 5u32,
+            index_param: 0u32,
+            child0: 0u32,
+            child1: 0u32,
+            child2: 0u32,
+            child_slice_start: 0u32,
+            child_slice_len: 0u32
+        },
+        |ed|::ProofNodeDesc {
+            rule: |ed|::RULE_ASSUMPTION,
+            conclusion: 0u32,
+            index_param: 1u32,
+            child0: 0u32,
+            child1: 0u32,
+            child2: 0u32,
+            child_slice_start: 0u32,
+            child_slice_len: 0u32
+        },
+        |ed|::ProofNodeDesc {
+            rule: |ed|::RULE_EQUALITY_SYMMETRY,
+            conclusion: 1u32,
+            index_param: 0u32,
+            child0: 1u32,
+            child1: 0u32,
+            child2: 0u32,
+            child_slice_start: 0u32,
+            child_slice_len: 0u32
+        },
+        |ed|::ProofNodeDesc {
+            rule: |ed|::RULE_DISJUNCTION_ELIM,
+            conclusion: 1u32,
+            index_param: 0u32,
+            child0: 0u32,
+            child1: 0u32,
+            child2: 0u32,
+            child_slice_start: 0u32,
+            child_slice_len: 3u32
+        }
+    ];
+    let child_lists: [u32; 3] = [2u32, 2u32, 2u32];
+    let ambient_assumptions: [u32; 2] = [5u32, 0u32];
+    let axioms: [u32; 1] = [0u32];
+
+    mutable terms: [|ed|::TermNode; 64];
+    mutable pending: [|ed|::PendingFrame; 16];
+    mutable local_roster: [u32; 8];
+    mutable local_positions: [u32; 8];
+    mutable scoped_cache: [|ed|::ScopedCacheRow; 32];
+    mutable ambient_cache: [|ed|::AmbientCacheRow; 16];
+
+    let out: |ed|::ElaborationOutcome = |ed|::elaborate_proof_dag(
+        @props[..],
+        @prop_lists[..],
+        @nodes[..],
+        @child_lists[..],
+        @ambient_assumptions[..],
+        @axioms[0u64..0u64],
+        3u32,
+        @mutable terms[..],
+        @mutable pending[..],
+        @mutable local_roster[..],
+        @mutable local_positions[..],
+        @mutable scoped_cache[..],
+        @mutable ambient_cache[..]
+    );
+
+    require_true(out.status == |ed|::ELAB_OK);
+    // Branch 0 elaborates node 2 at depth 3; branches 1 & 2 hit ambient cache at depth 4 (shift +1)!
+    require_true(out.ambient_hits == 2u32);
+    require_true(out.final_depth == 2u32);
+    require_true(out.final_roster_len == 0u32);
+    let root_idx: u64 = out.root_term as u64;
+    match root_idx < 64u64 {
+        true -> require_true(terms[root_idx].kind == |ed|::TERM_TAGGED_SUM_ELIM),
+        _ -> {
+            crash Trap;
+        }
+    }
+}

@@ -1,0 +1,168 @@
+use calling_signatures.omg as cs;
+
+public trait CallingSignaturesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_boundary_roster_and_callback_backing()
+    satisfies CallingSignaturesTests::run
+    crashes? Trap
+{
+    // Boundary roster matching (1 scalar + 1 borrowed structural, scalar result).
+    let bp: [|cs|::BoundaryParamSpec; 2] = [
+        |cs|::BoundaryParamSpec {
+            kind: |cs|::PARAM_SCALAR,
+            scalar_type_id: 11u32,
+            structural_type_id: 0u64,
+            access: |cs|::ACCESS_OWNED
+        },
+        |cs|::BoundaryParamSpec {
+            kind: |cs|::PARAM_STRUCTURAL,
+            scalar_type_id: 0u32,
+            structural_type_id: 7u64,
+            access: |cs|::ACCESS_SHARED_BORROW
+        }
+    ];
+    let ap_ok: [|cs|::AbiParamSpec; 2] = [
+        |cs|::AbiParamSpec {
+            structural_type_id: 1u64,
+            has_callback_backing: true,
+            callback_backing_id: 1u64,
+            access: |cs|::ACCESS_OWNED,
+            has_complete_type: true,
+            primitive_scalar_type_id: 11u32,
+            has_foreign_descriptor: false,
+            is_abstract_opaque_referent: false
+        },
+        |cs|::AbiParamSpec {
+            structural_type_id: 7u64,
+            has_callback_backing: true,
+            callback_backing_id: 7u64,
+            access: |cs|::ACCESS_SHARED_BORROW,
+            has_complete_type: true,
+            primitive_scalar_type_id: 0u32,
+            has_foreign_descriptor: false,
+            is_abstract_opaque_referent: false
+        }
+    ];
+    require_true(|cs|::validate_boundary_calling_signature(true, @bp[..], @ap_ok[..], |cs|::RESULT_SCALAR, 11u32, 0u64, true, 1u64, 11u32) == |cs|::ERR_OK);
+    require_true(|cs|::validate_boundary_calling_signature(false, @bp[..], @ap_ok[..], |cs|::RESULT_SCALAR, 11u32, 0u64, true, 1u64, 11u32) == |cs|::ERR_MISSING_DECLARATION);
+    require_true(|cs|::validate_boundary_calling_signature(true, @bp[..], @ap_ok[..], |cs|::RESULT_SCALAR, 11u32, 0u64, true, 1u64, 99u32) == |cs|::ERR_RESULT_CARRIER_MISMATCH);
+
+    // Abstract opaque borrowed referent may omit callback backing; owned or concrete referent cannot.
+    let abstract_ref: [|cs|::AbiParamSpec; 1] = [|cs|::AbiParamSpec { structural_type_id: 3u64, has_callback_backing: false, callback_backing_id: 0u64, access: |cs|::ACCESS_SHARED_BORROW, has_complete_type: false, primitive_scalar_type_id: 0u32, has_foreign_descriptor: true, is_abstract_opaque_referent: true }];
+    let concrete_ref_missing_cb: [|cs|::AbiParamSpec; 1] = [|cs|::AbiParamSpec { structural_type_id: 3u64, has_callback_backing: false, callback_backing_id: 0u64, access: |cs|::ACCESS_SHARED_BORROW, has_complete_type: false, primitive_scalar_type_id: 0u32, has_foreign_descriptor: true, is_abstract_opaque_referent: false }];
+    let formals: [|cs|::GenericFormalSpec; 2] = [
+        |cs|::GenericFormalSpec {
+            ordinal: 0u32,
+            kind: |cs|::OPERAND_TYPE,
+            has_callback: false,
+            callback_binder: 0u64
+        },
+        |cs|::GenericFormalSpec {
+            ordinal: 1u32,
+            kind: |cs|::OPERAND_MACHINE,
+            has_callback: true,
+            callback_binder: 42u64
+        }
+    ];
+    let ops_ok: [|cs|::StaticOperandSpec; 1] = [|cs|::StaticOperandSpec { ordinal: 0u32, kind: |cs|::OPERAND_TYPE }];
+    let ops_bad: [|cs|::StaticOperandSpec; 1] = [|cs|::StaticOperandSpec { ordinal: 0u32, kind: |cs|::OPERAND_CONST }];
+    require_true(|cs|::validate_abi_storage_and_operands(true, 1u64, @abstract_ref[..], false, false, @formals[..], @ops_ok[..]) == |cs|::ERR_OK);
+    require_true(|cs|::validate_abi_storage_and_operands(true, 1u64, @concrete_ref_missing_cb[..], false, false, @formals[..], @ops_ok[..]) == |cs|::ERR_CALLBACK_BACKING);
+    require_true(|cs|::validate_abi_storage_and_operands(true, 1u64, @abstract_ref[..], false, false, @formals[..], @ops_bad[..]) == |cs|::ERR_OPERAND_ROSTER);
+}
+
+public machine test_bijection_telescope_and_policy_instance()
+    satisfies CallingSignaturesTests::run
+    crashes? Trap
+{
+    let formals: [|cs|::GenericFormalSpec; 3] = [
+        |cs|::GenericFormalSpec {
+            ordinal: 0u32,
+            kind: |cs|::OPERAND_MACHINE,
+            has_callback: false,
+            callback_binder: 0u64
+        },
+        |cs|::GenericFormalSpec {
+            ordinal: 1u32,
+            kind: |cs|::OPERAND_TYPE,
+            has_callback: false,
+            callback_binder: 0u64
+        },
+        |cs|::GenericFormalSpec {
+            ordinal: 2u32,
+            kind: |cs|::OPERAND_MACHINE,
+            has_callback: true,
+            callback_binder: 10u64
+        }
+    ];
+    // Machine ordinal 1 matches the second OPERAND_MACHINE formal!
+    let binders_ok: [|cs|::CallbackBinderSpec; 1] = [|cs|::CallbackBinderSpec { binder: 10u64, static_machine_ordinal: 1u32, requirement: 500u64, expected_requirement: 500u64, has_requirement_text: true }];
+    let binders_bad_ord: [|cs|::CallbackBinderSpec; 1] = [|cs|::CallbackBinderSpec { binder: 10u64, static_machine_ordinal: 0u32, requirement: 500u64, expected_requirement: 500u64, has_requirement_text: true }];
+    require_true(|cs|::validate_callback_binder_bijection(@formals[..], @binders_ok[..]) == |cs|::ERR_OK);
+    require_true(|cs|::validate_callback_binder_bijection(@formals[..], @binders_bad_ord[..]) == |cs|::ERR_BINDER_ORDINAL);
+
+    // Telescope fast path (no direct callbacks): contiguous ordinals 0, 1 with unique identities.
+    let params_fast: [|cs|::RuntimeFormalSpec; 2] = [
+        |cs|::RuntimeFormalSpec { identity: 1u64, native_ordinal: 0u32 },
+        |cs|::RuntimeFormalSpec { identity: 2u64, native_ordinal: 1u32 }
+    ];
+    let no_cbs: [|cs|::DirectCallbackSpec; 0] = [];
+    mutable scratch: [|cs|::NativePosEntry; 4];
+    require_true(|cs|::validate_telescope(@params_fast[..], @binders_ok[..], @no_cbs[..], @mutable scratch[..]) == |cs|::ERR_OK);
+
+    // Telescope with interleaved direct callback at native_ordinal 1 (params at 0 and 2).
+    let params_interleaved: [|cs|::RuntimeFormalSpec; 2] = [
+        |cs|::RuntimeFormalSpec { identity: 1u64, native_ordinal: 0u32 },
+        |cs|::RuntimeFormalSpec { identity: 3u64, native_ordinal: 2u32 }
+    ];
+    let cb_ok: [|cs|::DirectCallbackSpec; 1] = [|cs|::DirectCallbackSpec { binder: 10u64, requirement: 500u64, identity: 2u64, native_ordinal: 1u32 }];
+    let cb_dup_id: [|cs|::DirectCallbackSpec; 1] = [|cs|::DirectCallbackSpec { binder: 10u64, requirement: 500u64, identity: 1u64, native_ordinal: 1u32 }];
+    require_true(|cs|::validate_telescope(@params_interleaved[..], @binders_ok[..], @cb_ok[..], @mutable scratch[..]) == |cs|::ERR_OK);
+    require_true(|cs|::validate_telescope(@params_interleaved[..], @binders_ok[..], @cb_dup_id[..], @mutable scratch[..]) == |cs|::ERR_TELESCOPE_POSITIONS);
+
+    // Policy instance validation.
+    let inst_ok: |cs|::PolicyInstanceSpec = |cs|::PolicyInstanceSpec {
+        has_policy_decl: true,
+        policy_decl_known: true,
+        policy_decl_id: 9u64,
+        policy_decl_refusal_nonempty: false,
+        has_policy_callable: true,
+        policy_callable_known: true,
+        policy_callable_decl_id: 9u64,
+        policy_callable_refusal_nonempty: false,
+        has_declaring_application: true,
+        signatures_ok: true
+    };
+    let inst_mismatch: |cs|::PolicyInstanceSpec = |cs|::PolicyInstanceSpec {
+        has_policy_decl: true,
+        policy_decl_known: true,
+        policy_decl_id: 9u64,
+        policy_decl_refusal_nonempty: false,
+        has_policy_callable: true,
+        policy_callable_known: true,
+        policy_callable_decl_id: 10u64,
+        policy_callable_refusal_nonempty: false,
+        has_declaring_application: true,
+        signatures_ok: true
+    };
+    require_true(|cs|::validate_calling_policy_instance(inst_ok) == |cs|::ERR_OK);
+    require_true(|cs|::validate_calling_policy_instance(inst_mismatch) == |cs|::ERR_POLICY_INSTANCE);
+}

@@ -1,0 +1,8 @@
+use replay_prepared_worker_test.omg as prepared_worker_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_replay_prepared_worker" };
+    _ = builder.tests.group::<|prepared_worker_tests|::PsiSemanticsReplayPreparedWorkerTests::run>();
+}

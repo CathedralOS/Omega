@@ -33,6 +33,8 @@ public data ProgramArena {
     gparam_count: u64; // Always <= 1023.
     types: [|ptab|::TypeEntry; 512]; // :ProgramSentinelZero â€” 1..=31 builtin, 32..=type_count interned.
     type_count: u64; // Always <= 511.
+    applied_data_layouts: [|ptab|::AppliedDataLayout; 512];
+    applied_data_layout_count: u64;
     trait_ops: [|ptab|::TraitOp; 1024]; // :ProgramSentinelZero â€” live entries 1..=trait_op_count.
     trait_op_count: u64; // Always <= 1023.
     trait_parents: [|ptab|::TraitParent; 512]; // :ProgramSentinelZero â€” live entries 1..=trait_parent_count.
@@ -4257,7 +4259,8 @@ public machine stream_decl_refresh_data(
         terminates?
     {
         let d: |ptab|::Decl = prog.decls[did];
-        match d.kind == |ptab|::DECL_DATA && (d.flags & |ptab|::FLAG_IS_SUM) == 0 && d.name_len > 0 && d.byte_size > 0 && d.member_count > 0 {
+        match d.kind == |ptab|::DECL_DATA && d.mono_origin_decl == 0 && (d.flags & |ptab|::FLAG_IS_SUM) == 0 && d.name_len > 0 && d.byte_size > 0
+                && d.member_count > 0 {
             true -> find_entry(src, prog, d, |ptab|::fnv1a_span(src, d.name_start, d.name_len), pkg_id, fhash, sidx),
             _ -> {
             }

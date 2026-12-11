@@ -1,0 +1,8 @@
+use callable_values_core_and_validation_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "callable_values_core_and_validation" };
+    _ = builder.tests.group::<|test|::CallableValuesCoreAndValidationTests::run>();
+}

@@ -1,0 +1,523 @@
+/*
+    Stage 08 generation-checked flat symbol rows, declaration identity retention,
+    and opened-package callable scope bindings.
+
+    Mirrors `selection_publication.rs::SymbolRows`, `declarations.rs::retain_identity`,
+    and `package_callables.rs::retain_bindings` over flat zero-allocation tables.
+*/
+
+public const NO_ROW: u32 = 0u32;
+public const INVALID_SLOT: u32 = 4294967295u32;
+
+// SymbolRows mutation verdicts.
+public const SYMBOL_ROW_OK: u8 = 0u8;
+public const SYMBOL_ROW_ERR_OUT_OF_BOUNDS: u8 = 1u8;
+public const SYMBOL_ROW_ERR_GENERATION_MISMATCH: u8 = 2u8;
+public const SYMBOL_ROW_ERR_CAPACITY_EXCEEDED: u8 = 3u8;
+public const SYMBOL_ROW_ERR_COMPETING_IDENTITY: u8 = 4u8;
+
+public data SymbolHandleKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data DeclarationIdentityRow [copy] {
+    symbol: SymbolHandleKey;
+    identity_id: u32;
+    emitted: bool;
+}
+
+public data DeclarationIdentityInsertResult [copy] {
+    status: u8;
+    row_count: u64;
+    row_index: u32;
+}
+
+public data PackageOpeningWitnessRow [copy] {
+    state_symbol: SymbolHandleKey;
+    witness_symbol: SymbolHandleKey;
+}
+
+public data PackageProjectionRow [copy] {
+    opening_state_symbol: SymbolHandleKey;
+    witness_symbol: SymbolHandleKey;
+    result_is_callable: bool;
+    result_callable_symbol: SymbolHandleKey;
+    mentions_witness: bool;
+}
+
+public data PackageLiteralHeaderRow [copy] {
+    witness_input_start: u32;
+    witness_input_count: u32;
+    field_start: u32;
+    field_count: u32;
+}
+
+public data PackageLiteralFieldRow [copy] {
+    is_callable: bool;
+    callable_symbol: SymbolHandleKey;
+    mentioned_witness_symbol: SymbolHandleKey;
+}
+
+public data PackageCallableBinding [copy] {
+    callable_symbol: SymbolHandleKey;
+    state_symbol: SymbolHandleKey;
+    witness_symbol: SymbolHandleKey;
+}
+
+public data RetainPackageBindingsResult [copy] {
+    status: u8;
+    binding_count: u64;
+    skipped_non_callable_literals: u32;
+}
+
+machine saturate_u64_to_u32(
+    value: u64
+) -> u32 {
+    match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    }
+}
+
+public machine symbol_handle_is_valid(
+    symbol: SymbolHandleKey
+) -> bool {
+    symbol.arena_index != 0u32 && symbol.generation != 0u32
+}
+
+public machine symbol_handle_equals(
+    left: SymbolHandleKey,
+    right: SymbolHandleKey
+) -> bool {
+    left.arena_index == right.arena_index && left.generation == right.generation
+}
+
+public machine clear_symbol_row_positions(
+    positions: @mutable [u32]
+)
+    terminates?
+{
+    clear_loop(positions, 0u64)
+    machine clear_loop(
+        slots: @mutable [u32],
+        slot_index: u64
+    )
+        terminates?
+    {
+        transition slot_index >= slots.length {
+            true -> {
+            },
+            false -> {
+                slots[slot_index] = NO_ROW;
+                clear_loop(slots, slot_index +% 1u64)
+            }
+        }
+    }
+}
+
+// Looks up a generation-checked declaration identity row in O(1).
+// Returns INVALID_SLOT when absent or when the stored generation differs.
+public machine lookup_declaration_identity_row(
+    positions: @[u32],
+    rows: @[DeclarationIdentityRow],
+    row_count: u64,
+    symbol: SymbolHandleKey
+) -> u32 {
+    let arena_slot: u64 = symbol.arena_index as u64;
+    match arena_slot < positions.length {
+        false -> INVALID_SLOT,
+        true -> {
+            let encoded_position: u32 = positions[arena_slot];
+            match encoded_position == NO_ROW {
+                true -> INVALID_SLOT,
+                false -> {
+                    let row_index: u64 = (encoded_position - 1u32) as u64;
+                    match row_index < row_count && row_index < rows.length {
+                        false -> INVALID_SLOT,
+                        true ->
+                            match symbol_handle_equals(rows[row_index].symbol, symbol) {
+                                true -> saturate_u64_to_u32(row_index),
+                                false -> INVALID_SLOT
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine declaration_is_emitted(
+    positions: @[u32],
+    rows: @[DeclarationIdentityRow],
+    row_count: u64,
+    symbol: SymbolHandleKey
+) -> bool {
+    let row_index: u32 = lookup_declaration_identity_row(positions, rows, row_count, symbol);
+    match row_index != INVALID_SLOT && (row_index as u64) < rows.length {
+        true -> rows[row_index as u64].emitted,
+        false -> false
+    }
+}
+
+// Single-lookup get-or-insert matching `SymbolRows<DeclarationIdentity>::retain_identity`.
+// Verifies arena bounds, exact generation match, and non-competing checked identity.
+public machine retain_declaration_identity(
+    positions: @mutable [u32],
+    rows: @mutable [DeclarationIdentityRow],
+    row_count: u64,
+    symbol: SymbolHandleKey,
+    identity_id: u32,
+    emitted: bool
+) -> DeclarationIdentityInsertResult {
+    let arena_slot: u64 = symbol.arena_index as u64;
+    match !symbol_handle_is_valid(symbol) || arena_slot >= positions.length {
+        true -> DeclarationIdentityInsertResult {
+                status: SYMBOL_ROW_ERR_OUT_OF_BOUNDS,
+                row_count: row_count,
+                row_index: INVALID_SLOT
+            },
+        false -> {
+            let encoded_position: u32 = positions[arena_slot];
+            match encoded_position == NO_ROW {
+                true ->
+                    match row_count < rows.length {
+                        false -> DeclarationIdentityInsertResult {
+                                status: SYMBOL_ROW_ERR_CAPACITY_EXCEEDED,
+                                row_count: row_count,
+                                row_index: INVALID_SLOT
+                            },
+                        true -> {
+                            rows[row_count] = DeclarationIdentityRow { symbol: symbol, identity_id: identity_id, emitted: emitted };
+                            let next_count: u64 = row_count +% 1u64;
+                            positions[arena_slot] = saturate_u64_to_u32(next_count);
+                            DeclarationIdentityInsertResult {
+                                status: SYMBOL_ROW_OK,
+                                row_count: next_count,
+                                row_index: saturate_u64_to_u32(row_count)
+                            }
+                        }
+                    },
+                false -> {
+                    let existing_index: u64 = (encoded_position - 1u32) as u64;
+                    match existing_index < row_count && existing_index < rows.length {
+                        false -> DeclarationIdentityInsertResult {
+                                status: SYMBOL_ROW_ERR_OUT_OF_BOUNDS,
+                                row_count: row_count,
+                                row_index: INVALID_SLOT
+                            },
+                        true -> {
+                            let existing_row: DeclarationIdentityRow = rows[existing_index];
+                            match !symbol_handle_equals(existing_row.symbol, symbol) {
+                                true ->
+                                    DeclarationIdentityInsertResult {
+                                        status: SYMBOL_ROW_ERR_GENERATION_MISMATCH,
+                                        row_count: row_count,
+                                        row_index: INVALID_SLOT
+                                    },
+                                false ->
+                                    match existing_row.identity_id != identity_id {
+                                        true ->
+                                            DeclarationIdentityInsertResult {
+                                                status: SYMBOL_ROW_ERR_COMPETING_IDENTITY,
+                                                row_count: row_count,
+                                                row_index: INVALID_SLOT
+                                            },
+                                        false -> {
+                                            rows[existing_index] = DeclarationIdentityRow {
+                                                symbol: existing_row.symbol,
+                                                identity_id: existing_row.identity_id,
+                                                emitted: existing_row.emitted || emitted
+                                            };
+                                            DeclarationIdentityInsertResult {
+                                                status: SYMBOL_ROW_OK,
+                                                row_count: row_count,
+                                                row_index: saturate_u64_to_u32(existing_index)
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `package_callables.rs::retain_bindings`: collects deduplicated
+// `(callable, opening_state, witness)` bindings from package projections and
+// repacked package literals, skipping literals that have zero callable fields.
+public machine retain_package_callable_bindings(
+    opening_witnesses: @[PackageOpeningWitnessRow],
+    projections: @[PackageProjectionRow],
+    literals: @[PackageLiteralHeaderRow],
+    literal_witness_inputs: @[SymbolHandleKey],
+    literal_fields: @[PackageLiteralFieldRow],
+    out_bindings: @mutable [PackageCallableBinding]
+) -> RetainPackageBindingsResult
+    terminates?
+{
+    transition opening_witnesses.length == 0u64 {
+        true -> RetainPackageBindingsResult {
+                status: SYMBOL_ROW_OK,
+                binding_count: 0u64,
+                skipped_non_callable_literals: 0u32
+            },
+        false -> {
+            let count_after_projections: u64 = scan_projections(projections, 0u64, out_bindings, 0u64);
+            scan_literals(opening_witnesses, literals, literal_witness_inputs, literal_fields, 0u64, out_bindings, count_after_projections, 0u32)
+        }
+    }
+    machine binding_exists(
+        bindings: @[PackageCallableBinding],
+        binding_count: u64,
+        candidate: PackageCallableBinding,
+        cursor_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition cursor_index >= binding_count || cursor_index >= bindings.length {
+            true -> false,
+            false -> {
+                let row: PackageCallableBinding = bindings[cursor_index];
+                let same: bool = symbol_handle_equals(row.callable_symbol, candidate.callable_symbol) && symbol_handle_equals(
+                    row.state_symbol,
+                    candidate.state_symbol
+                ) && symbol_handle_equals(row.witness_symbol, candidate.witness_symbol);
+                transition same {
+                    true -> true,
+                    false -> binding_exists(bindings, binding_count, candidate, cursor_index +% 1u64)
+                }
+            }
+        }
+    }
+    machine append_unique_binding(
+        bindings: @mutable [PackageCallableBinding],
+        binding_count: u64,
+        candidate: PackageCallableBinding
+    ) -> u64
+        terminates?
+    {
+        transition binding_exists(bindings, binding_count, candidate, 0u64) {
+            true -> binding_count,
+            false ->
+                match binding_count < bindings.length {
+                    true -> {
+                        bindings[binding_count] = candidate;
+                        binding_count +% 1u64
+                    },
+                    false -> binding_count
+                }
+        }
+    }
+    machine scan_projections(
+        projection_rows: @[PackageProjectionRow],
+        projection_index: u64,
+        bindings: @mutable [PackageCallableBinding],
+        written_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition projection_index >= projection_rows.length {
+            true -> written_count,
+            false -> {
+                let row: PackageProjectionRow = projection_rows[projection_index];
+                let next_written: u64 = match row.result_is_callable && row.mentions_witness {
+                    true ->
+                        append_unique_binding(
+                            bindings,
+                            written_count,
+                            PackageCallableBinding {
+                                callable_symbol: row.result_callable_symbol,
+                                state_symbol: row.opening_state_symbol,
+                                witness_symbol: row.witness_symbol
+                            }
+                        ),
+                    false -> written_count
+                };
+                scan_projections(projection_rows, projection_index +% 1u64, bindings, next_written)
+            }
+        }
+    }
+    machine literal_has_any_callable_field(
+        fields: @[PackageLiteralFieldRow],
+        field_start: u64,
+        field_count: u64,
+        offset: u64
+    ) -> bool
+        terminates?
+    {
+        transition offset >= field_count {
+            true -> false,
+            false -> {
+                let field_index: u64 = field_start +% offset;
+                transition field_index < fields.length {
+                    false -> false,
+                    true -> {
+                        transition fields[field_index].is_callable {
+                            true -> true,
+                            false -> literal_has_any_callable_field(fields, field_start, field_count, offset +% 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    machine scan_literal_fields_for_owner(
+        fields: @[PackageLiteralFieldRow],
+        field_start: u64,
+        field_count: u64,
+        offset: u64,
+        state_symbol: SymbolHandleKey,
+        witness_symbol: SymbolHandleKey,
+        bindings: @mutable [PackageCallableBinding],
+        written_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition offset >= field_count {
+            true -> written_count,
+            false -> {
+                let field_index: u64 = field_start +% offset;
+                transition field_index < fields.length {
+                    false -> written_count,
+                    true -> {
+                        let field_row: PackageLiteralFieldRow = fields[field_index];
+                        let matches: bool = field_row.is_callable && symbol_handle_equals(field_row.mentioned_witness_symbol, witness_symbol);
+                        let next_written: u64 = match matches {
+                            true ->
+                                append_unique_binding(
+                                    bindings,
+                                    written_count,
+                                    PackageCallableBinding {
+                                        callable_symbol: field_row.callable_symbol,
+                                        state_symbol: state_symbol,
+                                        witness_symbol: witness_symbol
+                                    }
+                                ),
+                            false -> written_count
+                        };
+                        scan_literal_fields_for_owner(fields, field_start, field_count, offset +% 1u64, state_symbol, witness_symbol, bindings, next_written)
+                    }
+                }
+            }
+        }
+    }
+    machine scan_owners_for_witness(
+        witness_rows: @[PackageOpeningWitnessRow],
+        witness_index: u64,
+        target_witness: SymbolHandleKey,
+        fields: @[PackageLiteralFieldRow],
+        field_start: u64,
+        field_count: u64,
+        bindings: @mutable [PackageCallableBinding],
+        written_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition witness_index >= witness_rows.length {
+            true -> written_count,
+            false -> {
+                let opening: PackageOpeningWitnessRow = witness_rows[witness_index];
+                let next_written: u64 = match symbol_handle_equals(opening.witness_symbol, target_witness) {
+                    true -> scan_literal_fields_for_owner(fields, field_start, field_count, 0u64, opening.state_symbol, target_witness, bindings, written_count),
+                    false -> written_count
+                };
+                scan_owners_for_witness(witness_rows, witness_index +% 1u64, target_witness, fields, field_start, field_count, bindings, next_written)
+            }
+        }
+    }
+    machine scan_literal_inputs(
+        witness_rows: @[PackageOpeningWitnessRow],
+        inputs: @[SymbolHandleKey],
+        input_start: u64,
+        input_count: u64,
+        offset: u64,
+        fields: @[PackageLiteralFieldRow],
+        field_start: u64,
+        field_count: u64,
+        bindings: @mutable [PackageCallableBinding],
+        written_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition offset >= input_count {
+            true -> written_count,
+            false -> {
+                let input_index: u64 = input_start +% offset;
+                transition input_index < inputs.length {
+                    false -> written_count,
+                    true -> {
+                        let next_written: u64 = scan_owners_for_witness(
+                            witness_rows,
+                            0u64,
+                            inputs[input_index],
+                            fields,
+                            field_start,
+                            field_count,
+                            bindings,
+                            written_count
+                        );
+                        scan_literal_inputs(
+                            witness_rows,
+                            inputs,
+                            input_start,
+                            input_count,
+                            offset +% 1u64,
+                            fields,
+                            field_start,
+                            field_count,
+                            bindings,
+                            next_written
+                        )
+                    }
+                }
+            }
+        }
+    }
+    machine scan_literals(
+        witness_rows: @[PackageOpeningWitnessRow],
+        literal_rows: @[PackageLiteralHeaderRow],
+        inputs: @[SymbolHandleKey],
+        fields: @[PackageLiteralFieldRow],
+        literal_index: u64,
+        bindings: @mutable [PackageCallableBinding],
+        written_count: u64,
+        skipped_count: u32
+    ) -> RetainPackageBindingsResult
+        terminates?
+    {
+        transition literal_index >= literal_rows.length {
+            true -> RetainPackageBindingsResult {
+                    status: SYMBOL_ROW_OK,
+                    binding_count: written_count,
+                    skipped_non_callable_literals: skipped_count
+                },
+            false -> {
+                let literal: PackageLiteralHeaderRow = literal_rows[literal_index];
+                let field_start: u64 = literal.field_start as u64;
+                let field_count: u64 = literal.field_count as u64;
+                let has_callable: bool = literal_has_any_callable_field(fields, field_start, field_count, 0u64);
+                transition !has_callable {
+                    true -> scan_literals(witness_rows, literal_rows, inputs, fields, literal_index +% 1u64, bindings, written_count, skipped_count +% 1u32),
+                    false -> {
+                        let next_written: u64 = scan_literal_inputs(
+                            witness_rows,
+                            inputs,
+                            literal.witness_input_start as u64,
+                            literal.witness_input_count as u64,
+                            0u64,
+                            fields,
+                            field_start,
+                            field_count,
+                            bindings,
+                            written_count
+                        );
+                        scan_literals(witness_rows, literal_rows, inputs, fields, literal_index +% 1u64, bindings, next_written, skipped_count)
+                    }
+                }
+            }
+        }
+    }
+}

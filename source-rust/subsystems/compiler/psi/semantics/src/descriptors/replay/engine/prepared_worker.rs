@@ -16,14 +16,18 @@ pub(super) fn prepared_worker_summary(
     if !body.result.unknown().is_empty() {
         return None;
     }
-    let packet_ref = contents
-        .iter()
-        .flat_map(|slot| &slot.origins)
-        .find_map(|origin| {
-            let DescriptorStoredOrigin::ProducedContents(owner) = origin else {
-                return None;
-            };
-            owner.activation_backing.as_ref()
+    let (packet_slot_index, packet_origin_index, packet_ref) =
+        contents.iter().enumerate().find_map(|(slot_index, slot)| {
+            slot.origins
+                .iter()
+                .enumerate()
+                .find_map(|(origin_index, origin)| {
+                    let DescriptorStoredOrigin::ProducedContents(owner) = origin else {
+                        return None;
+                    };
+                    let backing = owner.activation_backing.as_ref()?;
+                    Some((slot_index, origin_index, backing))
+                })
         })?;
     let body_slots = || {
         body.result
@@ -32,6 +36,7 @@ pub(super) fn prepared_worker_summary(
             .flatten()
             .chain(body.result.contents())
     };
+    let mut has_any_origin = false;
     for slot in body_slots() {
         if !packet_ref.worker_result.contains_key(&slot.path) {
             return None;
@@ -47,18 +52,19 @@ pub(super) fn prepared_worker_summary(
             ) {
                 return None;
             }
+            has_any_origin = true;
         }
     }
+    if !has_any_origin && packet_ref.worker_result.values().any(Vec::is_empty) {
+        return None;
+    }
     let mut contents = contents.clone();
-    let packet = contents
-        .iter_mut()
-        .flat_map(|slot| &mut slot.origins)
-        .find_map(|origin| {
-            let DescriptorStoredOrigin::ProducedContents(owner) = origin else {
-                return None;
-            };
-            owner.activation_backing.as_mut()
-        })?;
+    let DescriptorStoredOrigin::ProducedContents(owner) =
+        &mut contents[packet_slot_index].origins[packet_origin_index]
+    else {
+        return None;
+    };
+    let packet = owner.activation_backing.as_mut()?;
     for slot in body_slots() {
         let binding = packet.worker_result.get_mut(&slot.path)?;
         binding.extend(slot.origins.iter().cloned());
@@ -145,5 +151,19 @@ mod tests {
         assert!(summary.effects.observed().unwrap().is_empty());
         assert!(!summary.invalidates_contents);
         assert!(prepared_worker_summary(&target, &body(1)).is_none());
+
+        // Empty body results leave `worker_result` unfilled and fail closed.
+        let empty_body = Summary {
+            result: ResultObservations::Observed {
+                slots: Some(Vec::new()),
+                contents: Vec::new(),
+                unknown: Vec::new(),
+            },
+            result_cases: Default::default(),
+            effects: EffectObservations::Observed(Vec::new()),
+            invalidates_contents: false,
+            storage_frame: StorageFrame::unknown(),
+        };
+        assert!(prepared_worker_summary(&target, &empty_body).is_none());
     }
 }

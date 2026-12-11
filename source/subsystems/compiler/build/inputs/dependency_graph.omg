@@ -157,7 +157,7 @@ machine is_ascii_digit(
 public machine is_snake_case(
     bytes: @[u8]
 ) -> bool
-    terminates?
+    reaches none
 {
     transition bytes.length == 0u64 {
         true -> false,
@@ -174,26 +174,28 @@ public machine is_snake_case(
 
 machine scan_snake_case(
     bytes: @[u8],
-    idx: u64,
-    prev_underscore: bool
+    byte_index: u64,
+    previous_underscore: bool
 ) -> bool
-    terminates?
+    requires byte_index <= bytes.length
+    reaches none
+    terminates by bytes.length - byte_index
 {
-    transition idx < bytes.length {
+    transition byte_index < bytes.length {
         false -> true,
         true -> {
-            let b: u8 = bytes[idx];
-            transition b == 95u8 {
+            let byte_value: u8 = bytes[byte_index];
+            transition byte_value == 95u8 {
                 true -> {
-                    transition prev_underscore {
+                    transition previous_underscore {
                         true -> false,
-                        false -> scan_snake_case(bytes, idx + 1u64, true)
+                        false -> scan_snake_case(bytes, byte_index + 1u64, true)
                     }
                 },
                 false -> {
-                    transition is_ascii_lower(b) || is_ascii_digit(b) {
+                    transition is_ascii_lower(byte_value) || is_ascii_digit(byte_value) {
                         false -> false,
-                        true -> scan_snake_case(bytes, idx + 1u64, false)
+                        true -> scan_snake_case(bytes, byte_index + 1u64, false)
                     }
                 }
             }

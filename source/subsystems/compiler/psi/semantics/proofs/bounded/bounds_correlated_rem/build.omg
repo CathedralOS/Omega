@@ -1,0 +1,8 @@
+use bounds_correlated_rem_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "bounded_bounds_correlated_rem" };
+    _ = builder.tests.group::<|tests|::BoundedBoundsCorrelatedRemTests::run>();
+}

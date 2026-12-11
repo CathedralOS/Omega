@@ -7,9 +7,9 @@ use super::{
     ProofNode, Proposition, PropositionContext, ScalarTerm, ScalarType, Term, ValueId,
 };
 use mathematical_kernel::{
-    ProofEvidenceAbstractionError, Declaration, DeclarationKind, MathematicalJudgmentType,
-    StrictAndAbstractError, StrictProofEvidenceError, TermArena, TermHandle, abstract_judgment_type,
-    strict_and_abstract_proof_evidence,
+    Declaration, DeclarationKind, MathematicalJudgmentType, ProofEvidenceAbstractionError,
+    StrictAndAbstractError, StrictProofEvidenceError, TermArena, TermHandle,
+    abstract_judgment_type, strict_and_abstract_proof_evidence,
 };
 
 pub struct BoundedImplicationType {
@@ -51,10 +51,20 @@ fn subject_context(
     subjects: &[(ValueId, ScalarType)],
     data_subjects: &[DataSubject],
 ) -> Result<PropositionContext, BoundedTheoremError> {
-    let mut ordered = subjects.to_vec();
-    ordered.sort_unstable_by_key(|(value, _)| *value);
-    if let Some(pair) = ordered.windows(2).find(|pair| pair[0].0 == pair[1].0) {
-        return Err(BoundedTheoremError::DuplicateSubject(pair[0].0));
+    match subjects {
+        [] | [_] => {}
+        [(first, _), (second, _)] => {
+            if first == second {
+                return Err(BoundedTheoremError::DuplicateSubject(*first));
+            }
+        }
+        _ => {
+            let mut ordered = subjects.to_vec();
+            ordered.sort_unstable_by_key(|(value, _)| *value);
+            if let Some(pair) = ordered.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+                return Err(BoundedTheoremError::DuplicateSubject(pair[0].0));
+            }
+        }
     }
     let places = data_subjects.iter().zip(0..).map(|(subject, position)| {
         (
@@ -135,10 +145,14 @@ fn prepare_data_subjects(
     denotation: &mut Denotation,
     data_subjects: &[DataSubject],
     data_inputs: &[u32],
-) -> Result<(Vec<u32>, Vec<u32>), BoundedTheoremError> {
+    selected: &mut Vec<u32>,
+    carrier_bounds: &mut Vec<u32>,
+) -> Result<(), BoundedTheoremError> {
     use semantic_vocabulary::{CanonicalStructuralPathSegment, ScalarReadProjection};
-    let mut selected = Vec::with_capacity(data_inputs.len());
-    let mut carrier_bounds = Vec::new();
+    if data_subjects.is_empty() {
+        return Ok(());
+    }
+    selected.reserve(data_inputs.len());
     for (subject, &input) in data_subjects.iter().zip(data_inputs) {
         selected.push(input);
         for (case, fields) in &subject.shape.cases {
@@ -157,17 +171,11 @@ fn prepare_data_subjects(
                     ],
                     scalar_type: ScalarType::Integer(integer),
                 };
-                bind_carrier_bounds(
-                    denotation,
-                    &read,
-                    integer,
-                    &mut selected,
-                    &mut carrier_bounds,
-                )?;
+                bind_carrier_bounds(denotation, &read, integer, selected, carrier_bounds)?;
             }
         }
     }
-    Ok((selected, carrier_bounds))
+    Ok(())
 }
 
 /// Append each closed hypothesis type, with the declarations it names, to the
@@ -180,10 +188,21 @@ fn append_hypotheses(
     declarations: &mut Vec<Declaration>,
     hypotheses: &[BoundedImplicationType],
 ) -> Result<Vec<TermHandle>, BoundedTheoremError> {
+    if hypotheses.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut types = Vec::with_capacity(hypotheses.len());
+    let mut pending = Vec::new();
+    let mut children_buf = Vec::new();
     for hypothesis in hypotheses {
         let offset =
             u32::try_from(declarations.len()).map_err(|_| BoundedTheoremError::OpenHypothesis)?;
+        let sig_len = u32::try_from(hypothesis.signature.len())
+            .map_err(|_| BoundedTheoremError::OpenHypothesis)?;
+        offset
+            .checked_add(sig_len)
+            .ok_or(BoundedTheoremError::OpenHypothesis)?;
+        declarations.reserve(hypothesis.signature.len());
         // Each source slot's copy, indexed by the slot.
         let mut copied = vec![None; hypothesis.arena.len() + 1];
         for declaration in &hypothesis.signature {
@@ -192,11 +211,25 @@ fn append_hypotheses(
                 declaration.ty,
                 arena,
                 offset,
+                sig_len,
                 &mut copied,
+                &mut pending,
+                &mut children_buf,
             )?;
             let body = declaration
                 .body
-                .map(|body| copy_term(&hypothesis.arena, body, arena, offset, &mut copied))
+                .map(|body| {
+                    copy_term(
+                        &hypothesis.arena,
+                        body,
+                        arena,
+                        offset,
+                        sig_len,
+                        &mut copied,
+                        &mut pending,
+                        &mut children_buf,
+                    )
+                })
                 .transpose()?;
             let kind = match declaration.kind {
                 DeclarationKind::Ordinary => DeclarationKind::Ordinary,
@@ -238,31 +271,32 @@ fn append_hypotheses(
             hypothesis.ty,
             arena,
             offset,
+            sig_len,
             &mut copied,
+            &mut pending,
+            &mut children_buf,
         )?);
-        let end =
-            u32::try_from(declarations.len()).map_err(|_| BoundedTheoremError::OpenHypothesis)?;
-        // The copies may name only the block they arrived with.
-        if copied.iter().flatten().any(|&handle| {
-            matches!(arena.get(handle), Term::Constant { declaration, .. }
-                if declaration < offset || declaration >= end)
-        }) {
-            return Err(BoundedTheoremError::OpenHypothesis);
-        }
     }
     Ok(types)
 }
 
 /// The same term in another arena, each constant moved `offset` places later.
+/// Every copied constant must belong to `[0, sig_len)` so the hypothesis stays
+/// closed over its own declaration block.
+#[allow(clippy::too_many_arguments)]
 fn copy_term(
     source: &TermArena,
     root: TermHandle,
     target: &mut TermArena,
     offset: u32,
+    sig_len: u32,
     copied: &mut [Option<TermHandle>],
+    pending: &mut Vec<(TermHandle, bool)>,
+    children_buf: &mut Vec<TermHandle>,
 ) -> Result<TermHandle, BoundedTheoremError> {
     let slot = |handle: TermHandle| handle.arena_index() as usize;
-    let mut pending = vec![(root, false)];
+    pending.clear();
+    pending.push((root, false));
     while let Some((handle, finished)) = pending.pop() {
         if copied
             .get(slot(handle))
@@ -281,19 +315,25 @@ fn copy_term(
             Term::Constant {
                 declaration,
                 levels,
-            } => Term::Constant {
-                declaration: declaration
-                    .checked_add(offset)
-                    .ok_or(BoundedTheoremError::OpenHypothesis)?,
-                levels,
-            },
+            } => {
+                if declaration >= sig_len {
+                    return Err(BoundedTheoremError::OpenHypothesis);
+                }
+                Term::Constant {
+                    declaration: declaration
+                        .checked_add(offset)
+                        .ok_or(BoundedTheoremError::OpenHypothesis)?,
+                    levels,
+                }
+            }
             Term::Dummy => return Err(BoundedTheoremError::OpenHypothesis),
             other => {
-                let children = other
-                    .children()
-                    .map(|child| copied[slot(child)].ok_or(BoundedTheoremError::OpenHypothesis))
-                    .collect::<Result<Vec<_>, _>>()?;
-                other.rebuilt(&children)
+                children_buf.clear();
+                for child in other.children() {
+                    children_buf
+                        .push(copied[slot(child)].ok_or(BoundedTheoremError::OpenHypothesis)?);
+                }
+                other.rebuilt(children_buf)
             }
         };
         copied[slot(handle)] = Some(target.insert(node));
@@ -340,15 +380,25 @@ pub fn denote_bounded_implication_type(
     }
     let ty = denotation.denote(conclusion)?;
     let ty = denotation.arena.insert(Term::Squash { ty });
-    let (mut selected, _) = prepare_subjects(&mut denotation, subjects)?;
-    let (data_selected, _) = prepare_data_subjects(&mut denotation, data_subjects, &data_inputs)?;
-    selected.extend(data_selected);
-    let mut context = append_hypotheses(
-        &mut denotation.arena,
-        &mut denotation.declarations,
-        hypotheses,
+    let (mut selected, mut carrier_bounds) = prepare_subjects(&mut denotation, subjects)?;
+    prepare_data_subjects(
+        &mut denotation,
+        data_subjects,
+        &data_inputs,
+        &mut selected,
+        &mut carrier_bounds,
     )?;
-    context.extend(bindings);
+    let context = if hypotheses.is_empty() {
+        bindings
+    } else {
+        let mut context = append_hypotheses(
+            &mut denotation.arena,
+            &mut denotation.declarations,
+            hypotheses,
+        )?;
+        context.extend(bindings);
+        context
+    };
     let abstracted = abstract_judgment_type(
         &mut denotation.arena,
         MathematicalJudgmentType {
@@ -404,10 +454,13 @@ pub fn verify_bounded_theorem(
     )?;
     let (mut selected, mut carrier_bounds) =
         prepare_subjects(&mut elaboration.denotation, subjects)?;
-    let (data_selected, payload_bounds) =
-        prepare_data_subjects(&mut elaboration.denotation, data_subjects, &data_inputs)?;
-    selected.extend(data_selected);
-    carrier_bounds.extend(payload_bounds);
+    prepare_data_subjects(
+        &mut elaboration.denotation,
+        data_subjects,
+        &data_inputs,
+        &mut selected,
+        &mut carrier_bounds,
+    )?;
     let hypotheses = append_hypotheses(
         &mut elaboration.denotation.arena,
         &mut elaboration.denotation.declarations,

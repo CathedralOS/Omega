@@ -1,0 +1,8 @@
+use call_composition_and_layout_target_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "call_composition_and_layout_target" };
+    _ = builder.tests.group::<|tests|::CallCompositionAndLayoutTargetTests::run>();
+}

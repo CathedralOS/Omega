@@ -183,8 +183,12 @@ handle. Every helper body is checked. Only executed calls contribute a
 selection, and each target retains its own provider. The file's own imports resolve each designated Product operand.
 During Build lookup, Product machine headers retain their parameters, return
 types and source spans. Free machine bodies occupy one brace-delimited span.
-Provider implementations retain the bodies used to check their forwarding
-contracts. Product compilation checks the deferred bodies before publication.
+Provider implementations retain their checked signatures and forwarding bodies.
+During Build replay, a ProcessExit implementation whose body needs another
+backend keeps its source location. Selecting it for Alpha reports Incomplete
+at that body. A separate target can select it while Alpha uses the checked
+native forwarder. Product compilation checks its demanded bodies before
+publication.
 [Build designators](../../../wiki/spec/build/declarations.md)
 
 An incomplete activation stops before code publication. A completed pure

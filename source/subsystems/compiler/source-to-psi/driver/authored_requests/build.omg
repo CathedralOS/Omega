@@ -1,0 +1,8 @@
+use authored_requests_test.omg as authored_request_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_authored_requests" };
+    _ = builder.tests.group::<|authored_request_tests|::CompilerDriverAuthoredRequestsTests::run>();
+}

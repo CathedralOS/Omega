@@ -1,0 +1,87 @@
+use propositions_booleans.omg as pb;
+
+public trait BoundedPropositionsBooleansTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_boolean_eval_literals_and_blocked_atoms()
+    satisfies BoundedPropositionsBooleansTests::run
+    crashes? Trap
+    terminates?
+{
+    // Node 0: false, Node 1: true, Node 2: Not(0) => true, Node 3: Eq(1, 2) => true,
+    // Node 4: Atom, Node 5: Eq(4, 1) => Blocked(4).
+    let kinds: [u64; 8] = [
+        |pb|::NODE_FALSE,
+        |pb|::NODE_TRUE,
+        |pb|::NODE_NOT,
+        |pb|::NODE_EQ,
+        |pb|::NODE_ATOM,
+        |pb|::NODE_EQ,
+        |pb|::NODE_UNSUPPORTED,
+        |pb|::NODE_UNSUPPORTED
+    ];
+    let lefts: [u64; 8] = [0u64, 0u64, 0u64, 1u64, 0u64, 4u64, 0u64, 0u64];
+    let rights: [u64; 8] = [0u64, 0u64, 0u64, 2u64, 0u64, 1u64, 0u64, 0u64];
+
+    assert_true(|pb|::eval_boolean_expr(kinds, lefts, rights, 2u64).kind == |pb|::EVAL_LITERAL_TRUE);
+    assert_true(|pb|::eval_boolean_expr(kinds, lefts, rights, 3u64).kind == |pb|::EVAL_LITERAL_TRUE);
+
+    let blk: |pb|::BoolEvalResult = |pb|::eval_boolean_expr(kinds, lefts, rights, 5u64);
+    assert_true(blk.kind == |pb|::EVAL_BLOCKED);
+    assert_true(blk.blocked_node == 4u64);
+
+    assert_true(|pb|::eval_boolean_expr(kinds, lefts, rights, 6u64).kind == |pb|::EVAL_UNSUPPORTED);
+}
+
+public machine test_negation_complement_and_compare_branches()
+    satisfies BoundedPropositionsBooleansTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|pb|::classify_negation_to_complement(true, false, true, true, true, false) == |pb|::NEG_COMP_TRUE_TO_FALSE);
+    assert_true(|pb|::classify_negation_to_complement(true, false, true, true, false, true) == |pb|::NEG_COMP_FALSE_TO_TRUE);
+    assert_true(|pb|::classify_negation_to_complement(true, true, true, true, true, false) == |pb|::NEG_COMP_NONE);
+    assert_true(|pb|::classify_negation_to_complement(true, false, true, true, true, true) == |pb|::NEG_COMP_NONE);
+
+    assert_true(|pb|::compare_branch_relation_kind(|pb|::CMP_EQ_BOOL, true) == |pb|::REL_EQ);
+    assert_true(|pb|::compare_branch_relation_kind(|pb|::CMP_EQ_BOOL, false) == |pb|::REL_NE_DISJ);
+    assert_true(|pb|::compare_branch_relation_kind(|pb|::CMP_LT_BOOL, true) == |pb|::REL_LT);
+    assert_true(|pb|::compare_branch_relation_kind(|pb|::CMP_LT_BOOL, false) == |pb|::REL_LE_REVERSED);
+    assert_true(|pb|::compare_branch_relation_kind(|pb|::CMP_LE_BOOL, true) == |pb|::REL_LE);
+    assert_true(|pb|::compare_branch_relation_kind(|pb|::CMP_LE_BOOL, false) == |pb|::REL_LT_REVERSED);
+}
+
+public machine test_rewrite_variable_lift_and_discriminant()
+    satisfies BoundedPropositionsBooleansTests::run
+    crashes? Trap
+    terminates?
+{
+    // Binder mode lifts variables at or above depth.
+    assert_true(|pb|::rewrite_variable_index(0u64, 1u64, true) == 0u64);
+    assert_true(|pb|::rewrite_variable_index(1u64, 1u64, true) == 2u64);
+    assert_true(|pb|::rewrite_variable_index(3u64, 1u64, true) == 4u64);
+    // Literal mode never lifts variables.
+    assert_true(|pb|::rewrite_variable_index(3u64, 1u64, false) == 3u64);
+
+    let dt: |pb|::DiscriminantBranches = |pb|::two_identity_discriminant_branches(true);
+    assert_true(!dt.zero_is_self_id && dt.one_is_self_id);
+    let df: |pb|::DiscriminantBranches = |pb|::two_identity_discriminant_branches(false);
+    assert_true(df.zero_is_self_id && !df.one_is_self_id);
+}

@@ -72,39 +72,41 @@ impl LocSet {
     }
 
     #[inline]
-    pub(crate) fn contains(&self, id: u32) -> bool {
-        let idx = (id / 64) as usize;
-        let bit = 1u64 << (id % 64);
+    pub(crate) fn contains(&self, location_id: u32) -> bool {
+        let word_index = (location_id / 64) as usize;
+        let location_bit = 1u64 << (location_id % 64);
         match self {
-            Self::Small(bits) => idx == 0 && (*bits & bit) != 0,
-            Self::Large(words) => words.get(idx).is_some_and(|&w| (w & bit) != 0),
+            Self::Small(bits) => word_index == 0 && (*bits & location_bit) != 0,
+            Self::Large(words) => words
+                .get(word_index)
+                .is_some_and(|&w| (w & location_bit) != 0),
         }
     }
 
     #[inline]
-    fn insert(&mut self, id: u32) -> bool {
-        let idx = (id / 64) as usize;
-        let bit = 1u64 << (id % 64);
+    fn insert(&mut self, location_id: u32) -> bool {
+        let word_index = (location_id / 64) as usize;
+        let location_bit = 1u64 << (location_id % 64);
         match self {
-            Self::Small(bits) if idx == 0 => {
-                let prev = *bits;
-                *bits |= bit;
-                *bits != prev
+            Self::Small(bits) if word_index == 0 => {
+                let previous_bits = *bits;
+                *bits |= location_bit;
+                *bits != previous_bits
             }
             Self::Small(bits) => {
-                let mut words = vec![0u64; idx + 1];
+                let mut words = vec![0u64; word_index + 1];
                 words[0] = *bits;
-                words[idx] = bit;
+                words[word_index] = location_bit;
                 *self = Self::Large(words);
                 true
             }
             Self::Large(words) => {
-                if idx >= words.len() {
-                    words.resize(idx + 1, 0);
+                if word_index >= words.len() {
+                    words.resize(word_index + 1, 0);
                 }
-                let prev = words[idx];
-                words[idx] |= bit;
-                words[idx] != prev
+                let previous_bits = words[word_index];
+                words[word_index] |= location_bit;
+                words[word_index] != previous_bits
             }
         }
     }
@@ -448,36 +450,37 @@ impl TransportScratch {
     }
 
     #[inline]
-    fn established_is_empty(&self, pos_idx: u32) -> bool {
-        let idx = pos_idx as usize;
-        self.established_stamp[idx] != self.stamp || self.established[idx].is_empty()
+    fn established_is_empty(&self, position_index: u32) -> bool {
+        let position_offset = position_index as usize;
+        self.established_stamp[position_offset] != self.stamp
+            || self.established[position_offset].is_empty()
     }
 
     #[inline]
-    fn established_mut(&mut self, pos_idx: u32) -> &mut LocSet {
-        let idx = pos_idx as usize;
-        if self.established_stamp[idx] != self.stamp {
-            self.established_stamp[idx] = self.stamp;
-            self.established[idx] = LocSet::EMPTY;
-            self.touched.push(pos_idx);
+    fn established_mut(&mut self, position_index: u32) -> &mut LocSet {
+        let position_offset = position_index as usize;
+        if self.established_stamp[position_offset] != self.stamp {
+            self.established_stamp[position_offset] = self.stamp;
+            self.established[position_offset] = LocSet::EMPTY;
+            self.touched.push(position_index);
         }
-        &mut self.established[idx]
+        &mut self.established[position_offset]
     }
 
     #[inline]
-    fn set_established(&mut self, pos_idx: u32, value: LocSet) -> bool {
-        let idx = pos_idx as usize;
-        if self.established_stamp[idx] != self.stamp {
+    fn set_established(&mut self, position_index: u32, value: LocSet) -> bool {
+        let position_offset = position_index as usize;
+        if self.established_stamp[position_offset] != self.stamp {
             if value.is_empty() {
                 return false;
             }
-            self.established_stamp[idx] = self.stamp;
-            self.established[idx] = value;
-            self.touched.push(pos_idx);
+            self.established_stamp[position_offset] = self.stamp;
+            self.established[position_offset] = value;
+            self.touched.push(position_index);
             return true;
         }
-        if self.established[idx] != value {
-            self.established[idx] = value;
+        if self.established[position_offset] != value {
+            self.established[position_offset] = value;
             true
         } else {
             false
@@ -970,14 +973,14 @@ fn run_must_refinement_pass(
     start: DescriptorStart,
     invalidate_containers: bool,
 ) {
-    for i in 0..scratch.must_seeds.len() {
-        let pos_idx = scratch.must_seeds[i];
-        if Some(pos_idx) != birth_idx
-            && !scratch.established_is_empty(pos_idx)
-            && !scratch.in_worklist[pos_idx as usize]
+    for seed_index in 0..scratch.must_seeds.len() {
+        let position_index = scratch.must_seeds[seed_index];
+        if Some(position_index) != birth_idx
+            && !scratch.established_is_empty(position_index)
+            && !scratch.in_worklist[position_index as usize]
         {
-            scratch.in_worklist[pos_idx as usize] = true;
-            scratch.worklist.push_back(pos_idx);
+            scratch.in_worklist[position_index as usize] = true;
+            scratch.worklist.push_back(position_index);
         }
     }
     scratch.must_seeds.clear();

@@ -1,0 +1,266 @@
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_psi}/psi.omg;
+use {compiler_foundation}/check_state.omg as cst;
+use {omega_interpreter}/psi_wire.omg;
+use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
+use {omega_interpreter}/psi_wire_parity_test.omg as parity;
+use {source_admission}/custody.omg as source_custody;
+use build_request_sites.omg as build_sites;
+
+public trait CheckedBuildRequestTests {
+    machine run(
+        prog: @mutable |pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        m: @mutable |pw_cod|::PsiModule,
+        st: @mutable |pw_cod|::PsiExecState
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data CheckedBuildRequestTestFn = machine(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+) crashes? Trap terminates?;
+
+public machine with_request_arenas<const Test: CheckedBuildRequestTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable prog: |pops|::ProgramArena;
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    mutable m: |pw_cod|::PsiModule;
+    mutable st: |pw_cod|::PsiExecState;
+    Test(@mutable prog, @mutable ir, @mutable cs, @mutable m, @mutable st);
+}
+
+machine test_build_source(
+) -> @[u8] {
+    "<build-prelude>BuildRequestOperations validate_dependency DependencyRegistration register_path_dependency"
+}
+
+machine build_source_rows(
+    prog: @mutable |pops|::ProgramArena,
+    capture: @mutable |source_custody|::SourceFile
+)
+    terminates?
+{
+    let source: @[u8] = test_build_source();
+    let text_length: u64 = match source.length >= 15 {
+        true -> source.length - 15,
+        _ -> 0
+    };
+    prog.ok = true;
+    capture.origin = |source_custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    capture.dependency_scope = 1;
+    capture.path.len = 15;
+    capture.source.start = 15;
+    capture.source.len = text_length;
+    prog.file_count = 2;
+    prog.files[1].path_start = 0;
+    prog.files[1].path_len = 15;
+    prog.files[1].src_start = 15;
+    prog.files[1].src_len = text_length;
+    prog.mods.file_pkg_id[1] = |arena|::PKG_OMEGA;
+    prog.decl_count = 6;
+    prog.decls[4].file_id = 1;
+    prog.decls[4].kind = |arena|::DECL_DATA;
+    prog.decls[4].name_start = 58;
+    prog.decls[4].name_len = 22;
+    prog.decls[2].name_start = 15;
+    prog.decls[2].name_len = 22;
+    prog.decls[2].kind = |arena|::DECL_BOUNDARY;
+    prog.decls[2].file_id = 1;
+    prog.decls[3].name_start = 38;
+    prog.decls[3].name_len = 19;
+    prog.decls[3].kind = |arena|::DECL_MACHINE;
+    prog.decls[3].parent_decl = 2;
+    prog.decls[3].file_id = 1;
+    prog.decls[3].flags = |arena|::FLAG_BOUNDARY_OP;
+    prog.decls[3].param_count = 2;
+
+    prog.decls[5].name_start = 81;
+    prog.decls[5].name_len = 24;
+    prog.decls[5].kind = |arena|::DECL_MACHINE;
+    prog.decls[5].parent_decl = 2;
+    prog.decls[5].file_id = 1;
+    prog.decls[5].flags = |arena|::FLAG_BOUNDARY_OP;
+    prog.decls[5].param_count = 6;
+    prog.decls[6] = prog.decls[4];
+    prog.decls[6].file_id = 2;
+}
+
+machine checked_validation_branch(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    capture: @mutable |source_custody|::SourceFile
+)
+    terminates?
+{
+    |parity|::reset_clean(prog, ir, cs, m, 1, |psi|::TY_UNIT);
+    build_source_rows(prog, capture);
+    let gate: u64 = |parity|::add_c(ir, |psi|::TY_BOOL, 1);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_UNIT, dst: 0, arg0: gate, arg1: 2, imm: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
+    // The caller stops before the host reads either structural operand.
+    let receiver: u64 = |parity|::add_v(ir, |psi|::VAL_READ_PLACE, |psi|::TY_BORROW);
+    let registration: u64 = |parity|::add_v(ir, |psi|::VAL_READ_PLACE, |psi|::TY_DATA_BASE + 4);
+    let first: u64 = |psi|::push_call_arg(ir, receiver, 0);
+    _ = |psi|::push_call_arg(ir, registration, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CALL, type_id: |psi|::TY_UNIT, dst: 0, arg0: 3, arg1: first, imm: 2, src_tok: 0 }, 0);
+    ir.inst_contract[3] = 3;
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 3, inst_count: 2, term_inst: 4 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 5, inst_count: 1, term_inst: 5 }, 0);
+}
+
+// A checked boundary in an untaken block can never produce a host event. This
+// fixture starts at checked IR so the same operation is present in both runs.
+machine checked_build_request_dispatch(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies CheckedBuildRequestTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable capture: |source_custody|::SourceFile;
+    checked_validation_branch(prog, ir, cs, m, @mutable capture);
+    let source: @[u8] = test_build_source();
+    prog.ok = false;
+    |parity|::require_true(!|build_sites|::publish_checked_build_machine(source, prog, source, @capture, ir, cs, m) && m.op_count == 0);
+    prog.ok = true;
+    capture.origin = |source_custody|::SOURCE_ORIGIN_USER;
+    |parity|::require_true(!|build_sites|::publish_checked_build_machine(source, prog, source, @capture, ir, cs, m) && m.op_count == 0);
+    capture.origin = |source_custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    capture.dependency_scope = 0;
+    |parity|::require_true(!|build_sites|::publish_checked_build_machine(source, prog, source, @capture, ir, cs, m) && m.op_count == 0);
+    capture.dependency_scope = 1;
+    prog.decls[3].file_id = 2;
+    |parity|::require_true(|build_sites|::publish_checked_build_machine(source, prog, source, @capture, ir, cs, m) && m.op_build_request[2] == 0);
+    |pw_cod|::reset_psi_module(m);
+    prog.decls[3].file_id = 1;
+    |parity|::require_true(|build_sites|::publish_checked_build_machine(source, prog, source, @capture, ir, cs, m) && m.op_build_request[2] == |build_sites|::VALIDATE_DEPENDENCY);
+    m.entry_machine_id = 1;
+    let ordinary_run: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(m, 30, st);
+    |parity|::require_true(ordinary_run.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && ordinary_run.steps_used == 0);
+    st.mem[0] = 27;
+    |parity|::require_true(!|psi_wire|::psi_exec_init_host(m, 30, true, 1, 0, 42, st) && st.frame_depth == 0 && st.mem[0] == 27);
+    |parity|::require_true(|psi_wire|::psi_exec_init_host(m, 30, false, 0, 0, 0, st));
+    let ordinary: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(m, st);
+    |parity|::require_true(ordinary.status == |pw_cod|::PSI_OUTCOME_FAULTED && st.steps == 0);
+    _ = |psi_wire|::psi_exec_step_for_build(m, st);
+    _ = |psi_wire|::psi_exec_step_for_build(m, st);
+    let steps_before_call: u64 = st.steps;
+    let call: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_for_build(m, st);
+    let pending: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_for_build(m, st);
+    |parity|::require_true(call.status == |pw_cod|::PSI_STEP_BUILD_REQUEST && call.cid == 3 && call.oidx == 2 && pending.status == call.status
+        && pending.oidx == call.oidx && st.steps == steps_before_call);
+    |pw_cod|::reset_psi_module(m);
+    ir.insts[1].imm = 0;
+    |parity|::require_true(|build_sites|::publish_checked_build_machine(source, prog, source, @capture, ir, cs, m));
+    m.entry_machine_id = 1;
+    |parity|::require_true(|psi_wire|::psi_exec_init_host(m, 30, false, 0, 0, 0, st));
+    _ = |psi_wire|::psi_exec_step_for_build(m, st);
+    _ = |psi_wire|::psi_exec_step_for_build(m, st);
+    let inactive: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_for_build(m, st);
+    |parity|::require_true(inactive.status == |pw_cod|::PSI_OUTCOME_RETURNED);
+}
+
+machine portable_module_clears_build_bindings(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies CheckedBuildRequestTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable capture: |source_custody|::SourceFile;
+    checked_validation_branch(prog, ir, cs, m, @mutable capture);
+    let source: @[u8] = test_build_source();
+    |parity|::require_true(|build_sites|::publish_checked_build_machine(source, prog, source, @capture, ir, cs, m));
+    m.entry_machine_id = 1;
+    mutable wire: |pw_cod|::PsiBuffer;
+    |parity|::require_true(!|psi_wire|::encode_psi_module(prog, m, @mutable wire) && wire.err_code == |pw_cod|::PSI_ERR_INVOCATION_ONLY && wire.len == 0);
+    |pw_cod|::reset_psi_module(m);
+    |parity|::require_true(|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m));
+    m.entry_machine_id = 1;
+    |parity|::require_true(|psi_wire|::encode_psi_module(prog, m, @mutable wire));
+    |pw_cod|::reset_psi_module(m);
+    |parity|::require_true(|build_sites|::publish_checked_build_machine(source, prog, source, @capture, ir, cs, m) && m.build_invocation);
+    |parity|::require_true(|psi_wire|::decode_psi_module(@mutable wire, |pw_cod|::PSI_MAX_BYTES, m));
+    |parity|::require_true(!m.build_invocation && m.op_count >= 2 && m.op_source_boundary[2] == 0 && m.op_build_request[2] == 0);
+}
+
+machine checked_path_request_publication(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    m: @mutable |pw_cod|::PsiModule,
+    st: @mutable |pw_cod|::PsiExecState
+)
+    satisfies CheckedBuildRequestTests::run
+    crashes? Trap
+    terminates?
+{
+    |parity|::reset_clean(prog, ir, cs, m, 1, |psi|::TY_UNIT);
+    mutable capture: |source_custody|::SourceFile;
+    build_source_rows(prog, @mutable capture);
+    let source: @[u8] = test_build_source();
+    // Construct a single published call. Execution must still authenticate
+    // the builder, bytes, options and filesystem before minting a registration.
+    let builder: u64 = |parity|::add_v(ir, |psi|::VAL_READ_PLACE, |psi|::TY_BORROW);
+    let alias_flag: u64 = |parity|::add_v(ir, |psi|::VAL_READ_PLACE, |psi|::TY_BOOL);
+    let alias: u64 = |parity|::add_v(ir, |psi|::VAL_READ_PLACE, |psi|::TY_SLICE);
+    let path: u64 = |parity|::add_v(ir, |psi|::VAL_READ_PLACE, |psi|::TY_SLICE);
+    let options: u64 = |parity|::add_v(ir, |psi|::VAL_READ_PLACE, |psi|::TY_DATA_BASE + 7);
+    let filesystem: u64 = |parity|::add_v(ir, |psi|::VAL_READ_PLACE, |psi|::TY_BORROW);
+    let first: u64 = |psi|::push_call_arg(ir, builder, 0);
+    _ = |psi|::push_call_arg(ir, alias_flag, 0);
+    _ = |psi|::push_call_arg(ir, alias, 0);
+    _ = |psi|::push_call_arg(ir, path, 0);
+    _ = |psi|::push_call_arg(ir, options, 0);
+    _ = |psi|::push_call_arg(ir, filesystem, 0);
+    let result: u64 = |parity|::add_v(ir, |psi|::VAL_OP_RESULT, |psi|::TY_DATA_BASE + 4);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CALL, type_id: |psi|::TY_DATA_BASE + 4, dst: result, arg0: 5, arg1: first, imm: 6, src_tok: 0 }, 0);
+    ir.inst_contract[1] = 5;
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 2, term_inst: 2 }, 0);
+    // The host's source ID and byte offsets are independent of the checked index.
+    let retained: @[u8] = "host:<build-prelude>BuildRequestOperations validate_dependency DependencyRegistration register_path_dependency";
+    let changed: @[u8] = "host:<build-prelude>BuildRequestOperations\tvalidate_dependency DependencyRegistration register_path_dependency";
+    capture.source_id.index = 5;
+    capture.path.start = 5;
+    capture.source.start = 20;
+    |parity|::require_true(!|build_sites|::publish_checked_build_machine(source, prog, changed, @capture, ir, cs, m) && m.op_count == 0);
+    prog.file_count = |arena|::MAX_FILES;
+    |parity|::require_true(!|build_sites|::publish_checked_build_machine(source, prog, retained, @capture, ir, cs, m) && m.op_count == 0);
+    prog.file_count = 2;
+    prog.files[2] = prog.files[1];
+    prog.mods.file_pkg_id[2] = |arena|::PKG_OMEGA;
+    |parity|::require_true(!|build_sites|::publish_checked_build_machine(source, prog, retained, @capture, ir, cs, m) && m.op_count == 0);
+    prog.mods.file_pkg_id[2] = |arena|::PKG_ROOT;
+    |parity|::require_true(|build_sites|::publish_checked_build_machine(source, prog, retained, @capture, ir, cs, m));
+    |parity|::require_true(m.op_source_boundary[1] == 5 && m.op_build_request[1] == |build_sites|::PATH_DEPENDENCY && m.op_res_ty[1] == |psi|::TY_DATA_BASE + 4);
+    let count: u64 = m.op_count;
+    |parity|::require_true(!|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m) && m.ok && m.op_count == count);
+    |parity|::require_true(!|build_sites|::publish_checked_build_machine(source, prog, retained, @capture, ir, cs, m) && m.ok && m.op_count == count);
+    |pw_cod|::reset_psi_module(m);
+    ir.insts[1].type_id = |psi|::TY_DATA_BASE + 6;
+    |parity|::require_true(|build_sites|::publish_checked_build_machine(source, prog, retained, @capture, ir, cs, m) && m.op_build_request[1] == 0);
+}

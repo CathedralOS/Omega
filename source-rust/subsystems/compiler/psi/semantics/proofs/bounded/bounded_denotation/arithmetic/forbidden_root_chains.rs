@@ -36,122 +36,129 @@ impl Denotation {
         from: TermHandle,
         to: TermHandle,
         proof: TermHandle,
-        src: TermHandle,
+        source_term: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let v = self.var(1);
-        let rw = if fixed_left {
-            self.binary_terms(op, fixed, v)?
+        let bound_variable = self.var(1);
+        let rewritten_term = if fixed_left {
+            self.binary_terms(op, fixed, bound_variable)?
         } else {
-            self.binary_terms(op, v, fixed)?
+            self.binary_terms(op, bound_variable, fixed)?
         };
-        let (body, base) = (self.id(int, src, rw), self.refl(int, src));
+        let (body, base) = (
+            self.id(int, source_term, rewritten_term),
+            self.refl(int, source_term),
+        );
         Ok(self.id_elim(int, from, to, proof, base, body))
     }
 
     pub(super) fn chain_steps(
         &mut self,
         branch: &CorrelatedAffineBranchWitness,
-        ity: IntegerType,
-        evs: &[(Proposition, TermHandle)],
-        cur: &mut usize,
+        integer_type: IntegerType,
+        evidence: &[(Proposition, TermHandle)],
+        evidence_index: &mut usize,
     ) -> Result<Option<Vec<ChainStep>>, BoundedDenotationError> {
         let mut steps = Vec::with_capacity(branch.steps.len());
         for step in &branch.steps {
-            let lit_ev = if step.literal_axiom.is_some() {
-                let Some(p) = evs.get(*cur) else {
+            let literal_evidence = if step.literal_axiom.is_some() {
+                let Some(literal_entry) = evidence.get(*evidence_index) else {
                     return Ok(None);
                 };
-                *cur += 1;
-                Some(p.clone())
+                *evidence_index += 1;
+                Some(literal_entry)
             } else {
                 None
             };
-            let Some((dp, dev)) = evs.get(*cur) else {
+            let Some((definition_proposition, definition_witness)) = evidence.get(*evidence_index)
+            else {
                 return Ok(None);
             };
-            *cur += 1;
-            let Some((current, expr)) = dp.as_equal() else {
+            *evidence_index += 1;
+            let Some((current, expr)) = definition_proposition.as_equal() else {
                 return Ok(None);
             };
-            let (op, next, sib) = match expr {
+            let (op, next, sibling) = match expr {
                 ScalarTerm::ExactIntegerAdd {
                     scalar_type: t,
                     left: l,
                     right: r,
-                } if *t == ity => (BinaryOp::Add, l.as_ref(), r.as_ref()),
+                } if *t == integer_type => (BinaryOp::Add, l.as_ref(), r.as_ref()),
                 ScalarTerm::ExactIntegerSubtract {
                     scalar_type: t,
                     left: l,
                     right: r,
-                } if *t == ity => (BinaryOp::Sub, l.as_ref(), r.as_ref()),
+                } if *t == integer_type => (BinaryOp::Sub, l.as_ref(), r.as_ref()),
                 ScalarTerm::ExactIntegerMultiply {
                     scalar_type: t,
                     left: l,
                     right: r,
-                } if *t == ity => (BinaryOp::Mul, l.as_ref(), r.as_ref()),
+                } if *t == integer_type => (BinaryOp::Mul, l.as_ref(), r.as_ref()),
                 _ => return Ok(None),
             };
-            let (ct, nt, st) = (
+            let (current_term, next_term, sibling_term) = (
                 self.fixed_scalar_term(current)?,
                 self.fixed_scalar_term(next)?,
-                self.fixed_scalar_term(sib)?,
+                self.fixed_scalar_term(sibling)?,
             );
-            let et = self.binary_terms(op, nt, st)?;
-            let Some(definition) = self.directed_prop_eq(dp, *dev, ct, et)? else {
+            let expression_term = self.binary_terms(op, next_term, sibling_term)?;
+            let Some(definition) = self.directed_prop_eq(
+                definition_proposition,
+                *definition_witness,
+                current_term,
+                expression_term,
+            )?
+            else {
                 return Ok(None);
             };
-            let (lv, lt, lproof) = match lit_ev {
+            let (literal_value, literal_term, literal_proof) = match literal_evidence {
                 None => {
-                    let Some(v) = signed_literal(sib, ity) else {
+                    let Some(value) = signed_literal(sibling, integer_type) else {
                         return Ok(None);
                     };
-                    (v, st, None)
+                    (value, sibling_term, None)
                 }
                 Some((prop, ev)) => {
-                    let Proposition::Equal(l, r) = &prop else {
+                    let Proposition::Equal(l, r) = prop else {
                         return Ok(None);
                     };
-                    if l != sib {
+                    if l != sibling {
                         return Ok(None);
                     }
-                    let Some(v) = signed_literal(r, ity) else {
+                    let Some(value) = signed_literal(r, integer_type) else {
                         return Ok(None);
                     };
-                    let lt = self.integer_numeral(v)?;
-                    let Some(ev) = self.directed_prop_eq(&prop, ev, st, lt)? else {
+                    let literal_term = self.integer_numeral(value)?;
+                    let Some(ev) = self.directed_prop_eq(prop, *ev, sibling_term, literal_term)?
+                    else {
                         return Ok(None);
                     };
-                    (v, lt, Some(ev))
+                    (value, literal_term, Some(ev))
                 }
             };
             steps.push(ChainStep {
                 definition,
-                literal: lproof,
+                literal: literal_proof,
                 op,
-                next: nt,
-                sibling: st,
-                literal_term: lt,
-                literal_value: lv,
-                expression: et,
-                current: ct,
+                next: next_term,
+                sibling: sibling_term,
+                literal_term,
+                literal_value,
+                expression: expression_term,
+                current: current_term,
             });
         }
         Ok(Some(steps))
     }
 
-    pub(super) fn lift_step(&mut self, s: &ChainStep, amt: u32) -> ChainStep {
+    fn lift_step_in_place(&mut self, s: &mut ChainStep, amt: u32) {
         let mut sh = |h| shift(&mut self.arena, h, 0, amt);
-        ChainStep {
-            definition: sh(s.definition),
-            literal: s.literal.map(&mut sh),
-            op: s.op,
-            next: sh(s.next),
-            sibling: sh(s.sibling),
-            literal_term: sh(s.literal_term),
-            literal_value: s.literal_value,
-            expression: sh(s.expression),
-            current: sh(s.current),
-        }
+        s.definition = sh(s.definition);
+        s.literal = s.literal.map(&mut sh);
+        s.next = sh(s.next);
+        s.sibling = sh(s.sibling);
+        s.literal_term = sh(s.literal_term);
+        s.expression = sh(s.expression);
+        s.current = sh(s.current);
     }
 
     pub(super) fn solve_divisor(
@@ -410,16 +417,16 @@ impl Denotation {
         self.irreflexive(bt, c)
     }
 
-    pub(super) fn disjunct_3(&mut self, idx: usize, payload: TermHandle) -> TermHandle {
-        match idx {
+    pub(super) fn disjunct_3(&mut self, disjunct_index: usize, payload: TermHandle) -> TermHandle {
+        match disjunct_index {
             0 => self.pair(self.two_zero, payload),
             1 => {
-                let i = self.pair(self.two_zero, payload);
-                self.pair(self.two_one, i)
+                let inner_pair = self.pair(self.two_zero, payload);
+                self.pair(self.two_one, inner_pair)
             }
             _ => {
-                let i = self.pair(self.two_one, payload);
-                self.pair(self.two_one, i)
+                let inner_pair = self.pair(self.two_one, payload);
+                self.pair(self.two_one, inner_pair)
             }
         }
     }
@@ -444,6 +451,23 @@ impl Denotation {
         let Some(min_p1) = min.checked_add(1) else {
             return Ok(None);
         };
+        let [lo_b, hi_b] = bd_ev else {
+            return Ok(None);
+        };
+        let expected_ax_len: usize = [&w.dividend, &w.divisor]
+            .into_iter()
+            .map(|branch| {
+                branch.steps.len()
+                    + branch
+                        .steps
+                        .iter()
+                        .filter(|step| step.literal_axiom.is_some())
+                        .count()
+            })
+            .sum();
+        if ax_ev.len() != expected_ax_len {
+            return Ok(None);
+        }
         let (int, root_t, divd_t, divr_t, (lo, hi)) = (
             self.integer_constant()?,
             self.fixed_scalar_term(chk.root())?,
@@ -452,7 +476,7 @@ impl Denotation {
             chk.interval(),
         );
         let mut cur = 0;
-        let (Some(d_steps), Some(r_steps)) = (
+        let (Some(mut d_steps), Some(mut r_steps)) = (
             self.chain_steps(&w.dividend, ity, ax_ev, &mut cur)?,
             self.chain_steps(&w.divisor, ity, ax_ev, &mut cur)?,
         ) else {
@@ -470,9 +494,6 @@ impl Denotation {
         if cur != ax_ev.len() || !ok(self, &d_steps, divd_t) || !ok(self, &r_steps, divr_t) {
             return Ok(None);
         }
-        let [lo_b, hi_b] = bd_ev else {
-            return Ok(None);
-        };
         let mut bside =
             |p: &Proposition,
              v: i128,
@@ -514,15 +535,17 @@ impl Denotation {
             return Ok(None);
         }
         let (cm1, c0) = (self.id(int, divr_t, m1_t), self.id(int, divr_t, z_t));
-        let d_lifted: Vec<_> = d_steps.iter().map(|s| self.lift_step(s, 1)).collect();
-        let r_solve: Vec<_> = r_steps.iter().rev().map(|s| self.lift_step(s, 1)).collect();
+        r_steps.reverse();
+        for s in &mut r_steps {
+            self.lift_step_in_place(s, 1);
+        }
         let (lo_ev, hi_ev, hyp) = (
             shift(&mut self.arena, lo_b.1, 0, 1),
             shift(&mut self.arena, hi_b.1, 0, 1),
             self.var(0),
         );
 
-        let zbody = match self.solve_divisor(ity, &r_solve, divr_t, hyp, 0, root_t)? {
+        let zbody = match self.solve_divisor(ity, &r_steps, divr_t, hyp, 0, root_t)? {
             None => return Ok(None),
             Some(SolveOutcome::Refuted(e)) => self.empty_elim(goal, e),
             Some(SolveOutcome::Root {
@@ -544,7 +567,7 @@ impl Denotation {
             }
         };
         let zbr = self.lam(c0, zbody);
-        let Some(m1_out) = self.solve_divisor(ity, &r_solve, divr_t, hyp, -1, root_t)? else {
+        let Some(m1_out) = self.solve_divisor(ity, &r_steps, divr_t, hyp, -1, root_t)? else {
             return Ok(None);
         };
         let bproof = match m1_out {
@@ -565,8 +588,11 @@ impl Denotation {
                         self.endpoint_contradiction(below, root_t, q, qt, bv, bt, be, equality)?;
                     self.empty_elim(cb, e)
                 } else {
+                    for s in &mut d_steps {
+                        self.lift_step_in_place(s, 1);
+                    }
                     let Some((ev, eeq)) =
-                        self.eval_dividend(&d_lifted, equality, root_t, q, divd_t)?
+                        self.eval_dividend(&d_steps, equality, root_t, q, divd_t)?
                     else {
                         return Ok(None);
                     };

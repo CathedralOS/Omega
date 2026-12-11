@@ -216,13 +216,41 @@ impl TerminalBuildBindingHost {
     }
 }
 
+fn decode_test_engine_config(
+    target_code: u64,
+    engine_code: u64,
+    policy_code: u64,
+) -> Result<
+    (
+        semantic_vocabulary::source_selections::ProductTarget,
+        bool,
+        TestEnginePolicy,
+    ),
+    &'static str,
+> {
+    let target = semantic_vocabulary::source_selections::ProductTarget::from_code(target_code)
+        .ok_or("unknown test target")?;
+    let policy = match policy_code {
+        0 => TestEnginePolicy::IfAvailable,
+        1 => TestEnginePolicy::Required,
+        2 => TestEnginePolicy::Disabled,
+        _ => return Err("unknown test engine policy"),
+    };
+    let native = match engine_code {
+        0 => false,
+        1 => true,
+        _ => return Err("unknown test engine"),
+    };
+    Ok((target, native, policy))
+}
+
 impl TerminalBuildBindingAdapter {
     pub(super) fn configure_test_engine(
         &mut self,
         registration: usize,
         effect: &TerminalEffect,
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
-        use semantic_vocabulary::{IntegerValue, source_selections::ProductTarget};
+        use semantic_vocabulary::IntegerValue;
         let refuse = TerminalEffectRejection::new;
         let TerminalEffect::BoundaryCall {
             arguments,
@@ -252,19 +280,9 @@ impl TerminalBuildBindingAdapter {
             } => u64::try_from(*value).map_err(|_| refuse("test engine selector is too large")),
             _ => Err(refuse("test engine selector must be an unsigned integer")),
         };
-        let target = ProductTarget::from_code(number(target)?)
-            .ok_or_else(|| refuse("unknown test target"))?;
-        let policy = match number(policy)? {
-            0 => TestEnginePolicy::IfAvailable,
-            1 => TestEnginePolicy::Required,
-            2 => TestEnginePolicy::Disabled,
-            _ => return Err(refuse("unknown test engine policy")),
-        };
-        let native = match number(engine)? {
-            0 => false,
-            1 => true,
-            _ => return Err(refuse("unknown test engine")),
-        };
+        let (target, native, policy) =
+            decode_test_engine_config(number(target)?, number(engine)?, number(policy)?)
+                .map_err(refuse)?;
         let mut state = lock_state(&self.host.state).map_err(refuse)?;
         let Some(ActivationSelection::TestGroup(group)) = state.executed.get_mut(registration)
         else {
@@ -311,5 +329,28 @@ impl TerminalBuildBindingAdapter {
             selection.psi = policy;
         }
         Ok(TerminalEffectResult::Unit)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_test_engine_config;
+    use semantic_vocabulary::source_selections::ProductTarget;
+    use source_compiler::registered_tests::TestEnginePolicy;
+
+    #[test]
+    fn decode_test_engine_config_validates_target_engine_and_policy() {
+        let target_code = ProductTarget::MacosArm64.code();
+        assert_eq!(
+            decode_test_engine_config(target_code, 0, 1),
+            Ok((ProductTarget::MacosArm64, false, TestEnginePolicy::Required))
+        );
+        assert_eq!(
+            decode_test_engine_config(target_code, 1, 2),
+            Ok((ProductTarget::MacosArm64, true, TestEnginePolicy::Disabled))
+        );
+        assert!(decode_test_engine_config(u64::MAX, 0, 0).is_err());
+        assert!(decode_test_engine_config(target_code, 2, 0).is_err());
+        assert!(decode_test_engine_config(target_code, 0, 3).is_err());
     }
 }

@@ -64,6 +64,7 @@ fn prepare(
         .is_some_and(|abi| abi.assembly_hardware_entry.is_some());
     if !is_hardware_entry && let Some(contract) = &selected.structural {
         let parameters = &mut publication.parameters;
+        parameters.reserve(contract.parameters.len());
         let homes = &mut publication.homes;
         for parameter in &contract.parameters {
             let target = &parameter.target;
@@ -89,16 +90,25 @@ fn prepare(
             });
         }
     }
+    let mut cached_frame_bytes: Option<u32> = None;
     for contract in selected
         .calls
         .iter()
         .filter(|contract| published_call(selected, contract))
     {
         let call = &contract.call;
-        let frame_bytes = u32::try_from(
-            source::frame(source, selected.machine)?.map_or(0, |frame| frame.frame_size_bytes),
-        )
-        .map_err(|_| Error::Overflow)?;
+        let frame_bytes = match cached_frame_bytes {
+            Some(bytes) => bytes,
+            None => {
+                let bytes = u32::try_from(
+                    source::frame(source, selected.machine)?
+                        .map_or(0, |frame| frame.frame_size_bytes),
+                )
+                .map_err(|_| Error::Overflow)?;
+                cached_frame_bytes = Some(bytes);
+                bytes
+            }
+        };
         let mut arguments = Vec::new();
         let mut scalar_arguments = Vec::new();
         for (parameter_index, argument) in call.arguments.iter().enumerate() {
@@ -171,30 +181,27 @@ fn prepare(
                     .owner
                     .operation()
                     .ok_or(Error::Mismatch("cleanup cannot own an outgoing value copy"))?;
-                let memory = selected.memory_accesses.iter().filter(|access| {
-                    access.origin
-                        == selected_instructions::SelectedMemoryAccessOrigin::Operation(operation)
-                        && access.place == target.place
-                });
-                PhysicalArgumentSpan::Copy {
-                    extent: memory
-                        .clone()
-                        .filter(|row| {
-                            !matches!(row.role, SelectedMemoryAccessRole::AddressOutgoing { .. })
-                        })
-                        .map(|row| row.instruction)
-                        .collect(),
-                    transfers: memory
-                        .filter(|row| {
-                            matches!(
-                                row.role,
-                                SelectedMemoryAccessRole::ReadPlace
-                                    | SelectedMemoryAccessRole::WriteOutgoing { .. }
-                            )
-                        })
-                        .map(|row| row.instruction)
-                        .collect(),
+                let mut extent = Vec::new();
+                let mut transfers = Vec::new();
+                for row in &selected.memory_accesses {
+                    if row.origin
+                        != selected_instructions::SelectedMemoryAccessOrigin::Operation(operation)
+                        || row.place != target.place
+                    {
+                        continue;
+                    }
+                    if !matches!(row.role, SelectedMemoryAccessRole::AddressOutgoing { .. }) {
+                        extent.push(row.instruction);
+                    }
+                    if matches!(
+                        row.role,
+                        SelectedMemoryAccessRole::ReadPlace
+                            | SelectedMemoryAccessRole::WriteOutgoing { .. }
+                    ) {
+                        transfers.push(row.instruction);
+                    }
                 }
+                PhysicalArgumentSpan::Copy { extent, transfers }
             } else {
                 PhysicalArgumentSpan::Call
             };

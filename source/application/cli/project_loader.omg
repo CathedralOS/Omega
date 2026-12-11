@@ -2136,8 +2136,13 @@ public machine load_project_from_disk_for_target(
         mutable info: |pl_pool|::BuildParseInfo;
         mutable deps: |sa_cor|::BuildDepList;
         |pl_deps|::inspect_build_tokens(@pool.buf[..], ts, @mutable uses, @mutable info);
-        let dep_ok: bool = |pl_deps|::parse_build_deps_loader(@pool.buf[..], ts, @mutable deps);
-        match dep_ok && dir_s <= |pl_pool|::POOL_CAP && dir_l <= |pl_pool|::POOL_CAP - dir_s {
+        let dependencies_parsed: bool = |pl_deps|::parse_build_deps_loader(@pool.buf[..], ts, @mutable deps);
+        let registration_status: u8 = match dependencies_parsed && dir_s <= |pl_pool|::POOL_CAP && dir_l <= |pl_pool|::POOL_CAP - dir_s {
+            true -> blocks? |dep_guards|::validate_registration_requests(@pool.buf[..], @pool.buf[dir_s..dir_s + dir_l], ts, @uses),
+            false -> |dep_guards|::REGISTRATION_NOT_REQUESTED
+        };
+        let dep_ok: bool = dependencies_parsed && registration_status != |dep_guards|::REGISTRATION_UNPROVED;
+        match dep_ok && registration_status == |dep_guards|::REGISTRATION_NOT_REQUESTED && dir_s <= |pl_pool|::POOL_CAP && dir_l <= |pl_pool|::POOL_CAP - dir_s {
             true -> blocks? |dep_guards|::filter_path_dependencies(@pool.buf[..], @pool.buf[dir_s..dir_s + dir_l], ts, @uses, @mutable deps),
             _ -> {
             }
@@ -2164,6 +2169,7 @@ public machine load_project_from_disk_for_target(
         let reg_ok: bool = reg1 && blocks? |pl_stm|::register_transitive_pkg_deps(pool, first_new_pkg, ts, prog);
         let uses_ok: bool = !reg_ok || chain_depth > 0 || resolve_build_uses(pool, @mutable uses, prog);
         transition {
+            registration_status == |dep_guards|::REGISTRATION_UNPROVED -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_BUILD_REGISTRATION),
             !dep_ok -> {
                 pool.err_is_sum_case_call = deps.is_sum_case_call;
                 let final_err: u8 = match dep_err == |pl_pool|::LOAD_ERR_MISSING_DEP {
@@ -3425,3 +3431,5 @@ public machine stream_project_passes(
 }
 
 public const STREAM_SYM_BUCKETS: u64 = |pl_pool|::STREAM_SYM_BUCKETS;
+
+public const LOAD_ERR_BUILD_REGISTRATION: u8 = |pl_pool|::LOAD_ERR_BUILD_REGISTRATION;

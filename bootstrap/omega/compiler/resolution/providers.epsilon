@@ -159,6 +159,7 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
         }
     }
     machine load_implementation(index: i32) {
+        self.build.deferred_exit_body[index].end = 0;
         transition self.select_construction_unit(source, self.declaration_unit(OmegaDeclarationKind::Implementation, index)) {
             1 -> provider(index, self.parser.implementations[index])
             _ -> return 0
@@ -261,7 +262,7 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
     machine ordinary_body(index: i32, entry: OmegaMachineStateSyntax, target: OmegaRelativeSpan) {
         transition self.forwards_exit_status(source, entry) {
             1 -> remember_ordinary_provider(index, target)
-            _ -> unsupported(target.start)
+            _ -> unserved_body(index, target)
         }
     }
     machine remember_ordinary_provider(index: i32, target: OmegaRelativeSpan) {
@@ -289,11 +290,29 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
     machine body(index: i32, entry: OmegaMachineStateSyntax, name: OmegaRelativeSpan) {
         transition self.forwards_exit_status(source, entry) {
             1 -> implementation(index + 1)
-            _ -> unsupported(name.start)
+            _ -> unserved_body(index, name)
         }
     }
-    machine rejected(coordinate: i32) { self.record_reject(-1, 4, coordinate); return 0; }
-    machine unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }
+    machine unserved_body(index: i32, site: OmegaRelativeSpan) {
+        transition self.build.checking_scope {
+            1 -> retain_body(index, site)
+            _ -> unsupported(site.start)
+        }
+    }
+    machine retain_body(index: i32, site: OmegaRelativeSpan) {
+        self.build.deferred_exit_body[index] = site;
+        transition true { true -> implementation(index + 1) }
+    }
+    machine rejected(coordinate: i32) {
+        self.build.terminal_failure_code = 1;
+        self.record_reject(-1, 4, coordinate);
+        return 0;
+    }
+    machine unsupported(coordinate: i32) {
+        self.build.terminal_failure_code = 2;
+        self.record_incomplete(4, coordinate);
+        return 0;
+    }
 }
 
 machine OmegaScalarCompiler::exit_member_contract(

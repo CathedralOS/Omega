@@ -149,18 +149,18 @@ impl FloatMeaningEGraph {
         })
     }
 
-    fn root(&mut self, value: usize) -> usize {
-        let mut root = value;
-        while self.parents[root] != root {
-            root = self.parents[root];
+    fn root(&mut self, value_index: usize) -> usize {
+        let mut root_index = value_index;
+        while self.parents[root_index] != root_index {
+            root_index = self.parents[root_index];
         }
-        let mut next = value;
-        while self.parents[next] != root {
-            let prev = self.parents[next];
-            self.parents[next] = root;
-            next = prev;
+        let mut node_index = value_index;
+        while self.parents[node_index] != root_index {
+            let previous_parent = self.parents[node_index];
+            self.parents[node_index] = root_index;
+            node_index = previous_parent;
         }
-        root
+        root_index
     }
 
     fn queue(&mut self, value: usize) {
@@ -170,44 +170,46 @@ impl FloatMeaningEGraph {
         }
     }
 
-    fn join(&mut self, a: usize, b: usize, reason: MergeReason) {
-        let mut left = self.root(a);
-        let mut right = self.root(b);
-        if left == right {
+    fn join(&mut self, left_value_index: usize, right_value_index: usize, reason: MergeReason) {
+        let mut left_root_index = self.root(left_value_index);
+        let mut right_root_index = self.root(right_value_index);
+        if left_root_index == right_root_index {
             return;
         }
-        let edge_idx = self.proof_edges.len();
+        let proof_edge_index = self.proof_edges.len();
         self.proof_edges.push(ProofEdge {
-            left: a,
-            right: b,
+            left: left_value_index,
+            right: right_value_index,
             reason,
         });
         self.edge_proofs.push(None);
-        self.adj[a].push((b, edge_idx));
-        self.adj[b].push((a, edge_idx));
+        self.adj[left_value_index].push((right_value_index, proof_edge_index));
+        self.adj[right_value_index].push((left_value_index, proof_edge_index));
 
-        if self.sizes[left] < self.sizes[right] {
-            std::mem::swap(&mut left, &mut right);
+        if self.sizes[left_root_index] < self.sizes[right_root_index] {
+            std::mem::swap(&mut left_root_index, &mut right_root_index);
         }
-        self.parents[right] = left;
-        self.sizes[left] += self.sizes[right];
+        self.parents[right_root_index] = left_root_index;
+        self.sizes[left_root_index] += self.sizes[right_root_index];
 
-        let gains_literal = self.literals[left].is_none() && self.literals[right].is_some();
-        let gains_representation = !self.represented[left] && self.represented[right];
+        let gains_literal =
+            self.literals[left_root_index].is_none() && self.literals[right_root_index].is_some();
+        let gains_representation =
+            !self.represented[left_root_index] && self.represented[right_root_index];
         if gains_literal {
-            self.literals[left] = self.literals[right];
+            self.literals[left_root_index] = self.literals[right_root_index];
         }
-        self.represented[left] |= self.represented[right];
+        self.represented[left_root_index] |= self.represented[right_root_index];
         if gains_literal || gains_representation {
-            for idx in 0..self.users[left].len() {
-                let user = self.users[left][idx];
+            for user_index in 0..self.users[left_root_index].len() {
+                let user = self.users[left_root_index][user_index];
                 self.queue(user);
             }
         }
-        let users = std::mem::take(&mut self.users[right]);
+        let users = std::mem::take(&mut self.users[right_root_index]);
         for user in users {
             self.queue(user);
-            self.users[left].push(user);
+            self.users[left_root_index].push(user);
         }
     }
 
@@ -1241,31 +1243,31 @@ impl Denotation {
     fn prove_closed_finite_div(
         &mut self,
         format: IeeeFloatFormat,
-        dir: RoundingDir,
-        a: DecodedFinite,
-        b: DecodedFinite,
+        rounding_direction: RoundingDir,
+        dividend: DecodedFinite,
+        divisor: DecodedFinite,
         lhs_term: TermHandle,
         result_term: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
         let (bin, _, bds, _, _, ia, ids) = self.ensure_ieee_div_sqrt_ops()?;
-        let res_carrier = self.meaning_carrier(format)?;
-        let fmt_c = self.constant(match format {
+        let result_carrier = self.meaning_carrier(format)?;
+        let format_constant = self.constant(match format {
             IeeeFloatFormat::Binary32 => ia.fmt_32,
             IeeeFloatFormat::Binary64 => ia.fmt_64,
         });
-        let dir_c = self.constant(dir.decl(ia));
-        let base_k = match format {
+        let direction_constant = self.constant(rounding_direction.decl(ia));
+        let base_shift = match format {
             IeeeFloatFormat::Binary32 => 25u32,
             IeeeFloatFormat::Binary64 => 54u32,
         };
-        let bl1 = bit_len_u128(a.sig);
-        let bl2 = bit_len_u128(b.sig);
-        let k = base_k + bl2.saturating_sub(bl1);
-        let num = a.sig << k;
-        let q = num / b.sig;
-        let r = num % b.sig;
-        let exp_q = a.exp - b.exp - i64::from(k);
-        let neg = a.neg != b.neg;
+        let dividend_bit_length = bit_len_u128(dividend.sig);
+        let divisor_bit_length = bit_len_u128(divisor.sig);
+        let dividend_shift = base_shift + divisor_bit_length.saturating_sub(dividend_bit_length);
+        let scaled_dividend = dividend.sig << dividend_shift;
+        let quotient = scaled_dividend / divisor.sig;
+        let remainder = scaled_dividend % divisor.sig;
+        let quotient_exponent = dividend.exp - divisor.exp - i64::from(dividend_shift);
+        let quotient_is_negative = dividend.neg != divisor.neg;
 
         let bi_ty = self.constant(bin.bin_int);
         let p_ty = self.constant(bin.bin_pos);
@@ -1274,21 +1276,21 @@ impl Denotation {
         let t1 = self.two_one;
         let bpos_ctor = self.constant(bin.bin_pos_ctor);
 
-        let q1_t = bin_int_literal(&mut self.arena, bin, a.neg, u128::from(a.mag));
-        let q2_t = bin_int_literal(&mut self.arena, bin, b.neg, u128::from(b.mag));
-        let mag1_t = bin_pos_literal(&mut self.arena, bin, u128::from(a.mag));
-        let mag2_t = bin_pos_literal(&mut self.arena, bin, u128::from(b.mag));
-        let num_t = bin_pos_literal(&mut self.arena, bin, num);
-        let sig2_t = bin_pos_literal(&mut self.arena, bin, b.sig);
-        let q_t = bin_pos_literal(&mut self.arena, bin, q);
-        let r_t = bin_int_literal(&mut self.arena, bin, false, r);
+        let q1_t = bin_int_literal(&mut self.arena, bin, dividend.neg, u128::from(dividend.mag));
+        let q2_t = bin_int_literal(&mut self.arena, bin, divisor.neg, u128::from(divisor.mag));
+        let mag1_t = bin_pos_literal(&mut self.arena, bin, u128::from(dividend.mag));
+        let mag2_t = bin_pos_literal(&mut self.arena, bin, u128::from(divisor.mag));
+        let num_t = bin_pos_literal(&mut self.arena, bin, scaled_dividend);
+        let sig2_t = bin_pos_literal(&mut self.arena, bin, divisor.sig);
+        let q_t = bin_pos_literal(&mut self.arena, bin, quotient);
+        let r_t = bin_int_literal(&mut self.arena, bin, false, remainder);
         let exp_q_t = bin_int_literal(
             &mut self.arena,
             bin,
-            exp_q < 0,
-            u128::from(exp_q.unsigned_abs()),
+            quotient_exponent < 0,
+            u128::from(quotient_exponent.unsigned_abs()),
         );
-        let neg_t = if neg { t1 } else { t0 };
+        let neg_t = if quotient_is_negative { t1 } else { t0 };
 
         let bpos_m1 = self.app(bpos_ctor, mag1_t);
         let bpos_m2 = self.app(bpos_ctor, mag2_t);
@@ -1298,9 +1300,10 @@ impl Denotation {
         let dr_mk = self.constant(bds.bin_div_rem_mk);
         let qr_pair = self.arena.apply_binary(dr_mk, bpos_q, r_t);
         let from_qr = self.constant(ids.ieee_div_from_qr);
-        let mid = self
-            .arena
-            .apply_arguments(from_qr, &[fmt_c, dir_c, neg_t, exp_q_t, qr_pair]);
+        let mid = self.arena.apply_arguments(
+            from_qr,
+            &[format_constant, direction_constant, neg_t, exp_q_t, qr_pair],
+        );
 
         let h_m1 = self.refl(bi_ty, bpos_m1);
         let h_m2 = self.refl(bi_ty, bpos_m2);
@@ -1316,41 +1319,60 @@ impl Denotation {
         let step1 = self.arena.apply_arguments(
             lemma,
             &[
-                fmt_c, dir_c, q1_t, q2_t, mag1_t, mag2_t, num_t, sig2_t, q_t, r_t, exp_q_t, neg_t,
-                h_m1, h_m2, h_neg, h_num, h_den, h_exp, h_div, h_r_lo, h_r_hi,
+                format_constant,
+                direction_constant,
+                q1_t,
+                q2_t,
+                mag1_t,
+                mag2_t,
+                num_t,
+                sig2_t,
+                q_t,
+                r_t,
+                exp_q_t,
+                neg_t,
+                h_m1,
+                h_m2,
+                h_neg,
+                h_num,
+                h_den,
+                h_exp,
+                h_div,
+                h_r_lo,
+                h_r_hi,
             ],
         );
-        let step2 = self.refl(res_carrier, result_term);
-        Ok(self.transitivity(res_carrier, lhs_term, mid, result_term, step1, step2))
+        let step2 = self.refl(result_carrier, result_term);
+        Ok(self.transitivity(result_carrier, lhs_term, mid, result_term, step1, step2))
     }
 
     fn prove_closed_positive_sqrt(
         &mut self,
         format: IeeeFloatFormat,
-        dir: RoundingDir,
-        a: DecodedFinite,
+        rounding_direction: RoundingDir,
+        operand: DecodedFinite,
         lhs_term: TermHandle,
         result_term: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
         let (bin, _, bds, _, _, ia, ids) = self.ensure_ieee_div_sqrt_ops()?;
-        let res_carrier = self.meaning_carrier(format)?;
-        let fmt_c = self.constant(match format {
+        let result_carrier = self.meaning_carrier(format)?;
+        let format_constant = self.constant(match format {
             IeeeFloatFormat::Binary32 => ia.fmt_32,
             IeeeFloatFormat::Binary64 => ia.fmt_64,
         });
-        let dir_c = self.constant(dir.decl(ia));
-        let target_bl = match format {
+        let direction_constant = self.constant(rounding_direction.decl(ia));
+        let target_bit_length = match format {
             IeeeFloatFormat::Binary32 => 50u32,
             IeeeFloatFormat::Binary64 => 108u32,
         };
-        let bl = bit_len_u128(a.sig);
-        let mut sh = target_bl - bl;
-        if (i64::from(sh) & 1) != (a.exp & 1) {
-            sh += 1;
+        let operand_bit_length = bit_len_u128(operand.sig);
+        let mut significand_shift = target_bit_length - operand_bit_length;
+        if (i64::from(significand_shift) & 1) != (operand.exp & 1) {
+            significand_shift += 1;
         }
-        let rad = a.sig << sh;
-        let half_exp = (a.exp - i64::from(sh)) / 2;
-        let (s, r) = isqrt_u128(rad);
+        let radicand = operand.sig << significand_shift;
+        let root_exponent = (operand.exp - i64::from(significand_shift)) / 2;
+        let (root_significand, remainder) = isqrt_u128(radicand);
 
         let bi_ty = self.constant(bin.bin_int);
         let p_ty = self.constant(bin.bin_pos);
@@ -1359,15 +1381,15 @@ impl Denotation {
         let t1 = self.two_one;
         let bpos_ctor = self.constant(bin.bin_pos_ctor);
 
-        let mag_t = bin_pos_literal(&mut self.arena, bin, u128::from(a.mag));
-        let rad_t = bin_pos_literal(&mut self.arena, bin, rad);
-        let s_t = bin_pos_literal(&mut self.arena, bin, s);
-        let r_t = bin_int_literal(&mut self.arena, bin, false, r);
+        let mag_t = bin_pos_literal(&mut self.arena, bin, u128::from(operand.mag));
+        let rad_t = bin_pos_literal(&mut self.arena, bin, radicand);
+        let s_t = bin_pos_literal(&mut self.arena, bin, root_significand);
+        let r_t = bin_int_literal(&mut self.arena, bin, false, remainder);
         let he_t = bin_int_literal(
             &mut self.arena,
             bin,
-            half_exp < 0,
-            u128::from(half_exp.unsigned_abs()),
+            root_exponent < 0,
+            u128::from(root_exponent.unsigned_abs()),
         );
 
         let bpos_rad = self.app(bpos_ctor, rad_t);
@@ -1376,9 +1398,10 @@ impl Denotation {
         let dr_mk = self.constant(bds.bin_div_rem_mk);
         let qr_pair = self.arena.apply_binary(dr_mk, bpos_s, r_t);
         let from_qr = self.constant(ids.ieee_div_from_qr);
-        let mid = self
-            .arena
-            .apply_arguments(from_qr, &[fmt_c, dir_c, t0, he_t, qr_pair]);
+        let mid = self.arena.apply_arguments(
+            from_qr,
+            &[format_constant, direction_constant, t0, he_t, qr_pair],
+        );
 
         let h_rad = self.refl(p_ty, rad_t);
         let h_exp = self.refl(bi_ty, he_t);
@@ -1390,11 +1413,22 @@ impl Denotation {
         let step1 = self.arena.apply_arguments(
             lemma,
             &[
-                fmt_c, dir_c, mag_t, rad_t, s_t, r_t, he_t, h_rad, h_exp, h_sq, h_r_lo, h_r_hi,
+                format_constant,
+                direction_constant,
+                mag_t,
+                rad_t,
+                s_t,
+                r_t,
+                he_t,
+                h_rad,
+                h_exp,
+                h_sq,
+                h_r_lo,
+                h_r_hi,
             ],
         );
-        let step2 = self.refl(res_carrier, result_term);
-        Ok(self.transitivity(res_carrier, lhs_term, mid, result_term, step1, step2))
+        let step2 = self.refl(result_carrier, result_term);
+        Ok(self.transitivity(result_carrier, lhs_term, mid, result_term, step1, step2))
     }
 }
 

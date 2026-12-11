@@ -249,7 +249,9 @@ impl SourceIntegerTheory {
             .chain(t.numeral_equations.values().copied())
             .chain(t.numeral_quotients.values().copied())
             .collect();
-        pos.sort_unstable();
+        if !pos.is_sorted() {
+            pos.sort_unstable();
+        }
         pos.dedup();
         pos
     }
@@ -350,7 +352,6 @@ impl Denotation {
         &mut self,
         term: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let sig = Signature::from_declarations(self.declarations.clone());
         let values = &self.tables.closed_math_values;
         let bin = self.tables.binary_ops;
         let ctors = self.tables.numeral_ctors;
@@ -358,20 +359,56 @@ impl Denotation {
         let le = self.tables.integer_less_or_equal;
         let zero = self.tables.numeral_zero;
         let pow2 = self.tables.integer_theory.pow2_laws().map(|p| p.int_pow2);
+        let retained = |pos: u32| {
+            values.get(pos as usize).and_then(Option::as_ref).is_some()
+                || bin.contains(&Some(pos))
+                || ctors.contains(&Some(pos))
+                || lt == Some(pos)
+                || le == Some(pos)
+                || zero == Some(pos)
+                || pow2 == Some(pos)
+        };
+        if !matches!(
+            self.arena.get(term),
+            Term::Constant { .. }
+                | Term::Apply { .. }
+                | Term::Fst { .. }
+                | Term::Snd { .. }
+                | Term::CaseTwo { .. }
+                | Term::IdElim { .. }
+                | Term::EmptyElim { .. }
+                | Term::SquashElim { .. }
+                | Term::BoxElim { .. }
+        ) {
+            return Ok(term);
+        }
+        let mut head = term;
+        while let Term::Apply { function, .. } = self.arena.get(head) {
+            head = function;
+        }
+        match self.arena.get(head) {
+            Term::Variable(_) => return Ok(term),
+            Term::Constant { declaration, .. } => {
+                if let Some(decl) = self.declarations.get(declaration as usize)
+                    && (retained(declaration)
+                        || (decl.body.is_none()
+                            && !matches!(
+                                decl.kind,
+                                mathematical_kernel::DeclarationKind::Recursor { .. }
+                            )))
+                {
+                    return Ok(term);
+                }
+            }
+            _ => {}
+        }
+        let sig = Signature::from_declarations(self.declarations.clone());
         weak_head_normalize_retaining(
             &mut self.arena,
             &sig,
             term,
             &mut Budget::new(DEFAULT_CONVERSION_STEPS),
-            &|pos| {
-                values.get(pos as usize).and_then(Option::as_ref).is_some()
-                    || bin.contains(&Some(pos))
-                    || ctors.contains(&Some(pos))
-                    || lt == Some(pos)
-                    || le == Some(pos)
-                    || zero == Some(pos)
-                    || pow2 == Some(pos)
-            },
+            &retained,
         )
         .map_err(BoundedDenotationError::Kernel)
     }
@@ -459,46 +496,78 @@ impl Denotation {
 
     pub(super) fn source_integer_value(
         &mut self,
-        orig: TermHandle,
+        original_term: TermHandle,
         depth: usize,
     ) -> Result<Option<(BigInt, TermHandle, TermHandle)>, BoundedDenotationError> {
         if depth > 128 {
             return Err(BoundedDenotationError::DepthLimitExceeded);
         }
-        let (term, int) = (self.source_head(orig)?, self.integer_constant()?);
-        if let Some(v) = self.closed_math_value(term) {
-            return Ok(Some((v, term, self.refl(int, term))));
+        let (term, int) = (self.source_head(original_term)?, self.integer_constant()?);
+        if let Some(known_value) = self.closed_math_value(term) {
+            return Ok(Some((known_value, term, self.refl(int, term))));
         }
-        let Some((decl, l, r)) = self.source_binary(term)? else {
+        let Some((operation_declaration, left_expression, right_expression)) =
+            self.source_binary(term)?
+        else {
             return Ok(None);
         };
-        let Some(op) = self.source_binary_op(decl)? else {
+        let Some(operation) = self.source_binary_op(operation_declaration)? else {
             return Ok(None);
         };
-        let (Some((lv, lt, lp)), Some((rv, rt, rp))) = (
-            self.source_integer_value(l, depth + 1)?,
-            self.source_integer_value(r, depth + 1)?,
+        let (
+            Some((left_value, left_literal, left_proof)),
+            Some((right_value, right_literal, right_proof)),
+        ) = (
+            self.source_integer_value(left_expression, depth + 1)?,
+            self.source_integer_value(right_expression, depth + 1)?,
+        )
+        else {
+            return Ok(None);
+        };
+        let result_value = operation.eval_big(&left_value, &right_value);
+        let (Some(left_integer), Some(right_integer), Some(result_integer)) = (
+            integer_value_of(&left_value),
+            integer_value_of(&right_value),
+            integer_value_of(&result_value),
         ) else {
             return Ok(None);
         };
-        let val = op.eval_big(&lv, &rv);
-        let (Some(li), Some(ri), Some(vi)) = (
-            integer_value_of(&lv),
-            integer_value_of(&rv),
-            integer_value_of(&val),
-        ) else {
+        let result_literal = self.math_literal(result_value.clone())?;
+        let Some(equation_proof) = self.numeral_binary_equation(
+            operation,
+            left_integer,
+            right_integer,
+            result_integer,
+            left_literal,
+            right_literal,
+            result_literal,
+        )?
+        else {
             return Ok(None);
         };
-        let res = self.math_literal(val.clone())?;
-        let Some(eq) = self.numeral_binary_equation(op, li, ri, vi, lt, rt, res)? else {
-            return Ok(None);
-        };
-        let head = self.constant(decl);
-        let (norm, comb) = self.source_binary_congruence(int, head, term, l, r, lt, lp, rt, rp)?;
+        let head = self.constant(operation_declaration);
+        let (normalized_expression, congruence_proof) = self.source_binary_congruence(
+            int,
+            head,
+            term,
+            left_expression,
+            right_expression,
+            left_literal,
+            left_proof,
+            right_literal,
+            right_proof,
+        )?;
         Ok(Some((
-            val,
-            res,
-            self.transitivity(int, term, norm, res, comb, eq),
+            result_value,
+            result_literal,
+            self.transitivity(
+                int,
+                term,
+                normalized_expression,
+                result_literal,
+                congruence_proof,
+                equation_proof,
+            ),
         )))
     }
 
@@ -587,23 +656,42 @@ impl Denotation {
         }
         let head = self.source_head(term)?;
         let node = match self.arena.get(head) {
-            Term::Constant {
-                declaration,
-                levels,
-            } if levels.is_empty() => return Ok(self.constant(declaration)),
-            Term::Apply { function, argument } => Term::Apply {
-                function: self.source_normal_proposition(function, depth + 1)?,
-                argument: self.source_normal_proposition(argument, depth + 1)?,
-            },
-            Term::Id { ty, left, right } => Term::Id {
-                ty: self.source_normal_proposition(ty, depth + 1)?,
-                left: self.source_normal_proposition(left, depth + 1)?,
-                right: self.source_normal_proposition(right, depth + 1)?,
-            },
-            Term::Sigma { domain, codomain } => Term::Sigma {
-                domain: self.source_normal_proposition(domain, depth + 1)?,
-                codomain: self.source_normal_proposition(codomain, depth + 1)?,
-            },
+            Term::Constant { levels, .. } if levels.is_empty() => return Ok(head),
+            Term::Apply { function, argument } => {
+                let nf = self.source_normal_proposition(function, depth + 1)?;
+                let na = self.source_normal_proposition(argument, depth + 1)?;
+                if nf == function && na == argument {
+                    return Ok(head);
+                }
+                Term::Apply {
+                    function: nf,
+                    argument: na,
+                }
+            }
+            Term::Id { ty, left, right } => {
+                let nt = self.source_normal_proposition(ty, depth + 1)?;
+                let nl = self.source_normal_proposition(left, depth + 1)?;
+                let nr = self.source_normal_proposition(right, depth + 1)?;
+                if nt == ty && nl == left && nr == right {
+                    return Ok(head);
+                }
+                Term::Id {
+                    ty: nt,
+                    left: nl,
+                    right: nr,
+                }
+            }
+            Term::Sigma { domain, codomain } => {
+                let nd = self.source_normal_proposition(domain, depth + 1)?;
+                let nc = self.source_normal_proposition(codomain, depth + 1)?;
+                if nd == domain && nc == codomain {
+                    return Ok(head);
+                }
+                Term::Sigma {
+                    domain: nd,
+                    codomain: nc,
+                }
+            }
             _ => return Ok(head),
         };
         Ok(self.arena.insert(node))

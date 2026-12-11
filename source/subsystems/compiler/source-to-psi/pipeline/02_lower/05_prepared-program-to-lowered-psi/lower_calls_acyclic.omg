@@ -5411,6 +5411,19 @@ public machine lower_field_read_ex_mono(
             true -> |lcor|::emit_val_inst_local(op, rty, pid, 0, 0, pos, ir),
             _ -> 0
         };
+        let selector: u64 = match {
+            |lcor|::span_eq(src, f_pos, f_len, "declaration_position") -> |psi|::FIELD_INFO_DECLARATION_POSITION,
+            |lcor|::span_eq(src, f_pos, f_len, "is_erased") -> |psi|::FIELD_INFO_IS_ERASED,
+            _ -> 0
+        };
+        match vid > 0 && selector > 0 {
+            true -> {
+                let instruction_index: u64 = ir.inst_count;
+                |lcor|::stamp_inst_field(ir, instruction_index, selector, |psi|::ACC_OP_READ);
+            },
+            _ -> {
+            }
+        };
         match vid > 0 && vid < |psi|::MAX_VALS && rty == |psi|::TY_SLICE {
             true -> {
                 ir.val_elem_types[vid] = |psi|::TY_U8;
@@ -5438,7 +5451,11 @@ public machine lower_field_read_ex_mono(
     ) -> |lcor|::ExprResult
         terminates?
     {
-        let ety: u16 = |llfp|::resolve_member_borrow_elem(src, prog, fp.member_slot);
+        let owner_file: u64 = match fp.owner_did > 0 && fp.owner_did < |arena|::MAX_DECLS {
+            true -> prog.decls[fp.owner_did].file_id,
+            _ -> prog.mods.active_fid
+        };
+        let ety: u16 = |llfp|::resolve_member_borrow_elem_in_file(src, prog, fp.member_slot, owner_file);
         let rd_op: u8 = match cur_deref {
             true -> |psi|::OP_DEREF_FIELD_READ,
             _ -> |psi|::OP_FIELD_READ
@@ -5450,6 +5467,13 @@ public machine lower_field_read_ex_mono(
         let mut_f: u8 = match fp.type_id == |psi|::TY_BORROW_MUT || fp.type_id == |psi|::TY_BORROW_WRITE {
             true -> 1,
             _ -> 0
+        };
+        match br_v > 0 && br_v < |psi|::MAX_VALS {
+            true -> {
+                ir.val_elem_types[br_v] = ety;
+            },
+            _ -> {
+            }
         };
         let br_p: u64 = match br_v > 0 {
             true ->
@@ -5479,7 +5503,7 @@ public machine lower_field_read_ex_mono(
             _ -> 0
         };
         let next_rec: u16 = |psi|::strip_domains(prog, ety);
-        let nfp: |lcor|::FieldPathResult = match st_i > 0 && |psi|::is_data_type(next_rec) {
+        let nfp: |lcor|::FieldPathResult = match st_i > 0 && (|psi|::is_data_type(next_rec) || |psi|::is_layout_storage_type(next_rec)) {
             true -> |lidx|::resolve_field_path(src, prog, ts, fp.next_tok, next_rec, base),
             _ -> |lcor|::FieldPathResult {
                     ok: false,
@@ -5491,12 +5515,32 @@ public machine lower_field_read_ex_mono(
                     member_slot: 0
                 }
         };
+        let layout_entry: u64 = match nfp.ok && |psi|::is_layout_storage_type(next_rec) && nfp.owner_did == |lcor|::resolve_ls_or_data_did(prog, next_rec)
+                && nfp.owner_did > 0 && nfp.owner_did < |arena|::MAX_DECLS {
+            true -> {
+                let first_member: u64 = prog.decls[nfp.owner_did].first_member;
+                match nfp.member_slot >= first_member {
+                    true -> |lcor|::find_ls_plan_entry(prog, next_rec, nfp.member_slot - first_member),
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        };
+        let addressable: bool = !|psi|::is_layout_storage_type(next_rec) || (layout_entry > 0 && layout_entry < 256 && prog.layout_plans.entry_kind[layout_entry] == |arena|::FPLAN_AT);
         let more_br: bool = nfp.ok && |psi|::is_borrow_type(nfp.type_id) && nfp.next_tok < 4093 && |lcor|::tok_kind(ts, nfp.next_tok) == |lex|::TOK_DOT
             && |lcor|::is_field_name_tok(|lcor|::tok_kind(ts, nfp.next_tok + 1));
         transition {
-            more_br -> run_borrow_field_chain(src, prog, ts, br_p, true, nfp, pos, expected_ty, base, depth + 1, ir),
-            nfp.ok && (expected_ty == |psi|::TY_NONE || nfp.type_id == expected_ty) -> {
+            addressable && more_br -> run_borrow_field_chain(src, prog, ts, br_p, true, nfp, pos, expected_ty, base, depth + 1, ir),
+            addressable && nfp.ok && (expected_ty == |psi|::TY_NONE || nfp.type_id == expected_ty) -> {
                 let fv: u64 = |lcor|::emit_val_inst_local(|psi|::OP_DEREF_FIELD_READ, nfp.type_id, br_p, nfp.leaf_slot, nfp.byte_off, pos, ir);
+                match fv > 0 && layout_entry > 0 && layout_entry < 256 {
+                    true -> {
+                        let read_instruction: u64 = ir.inst_count;
+                        |lcor|::stamp_inst_field(ir, read_instruction, prog.layout_plans.entry_field_key[layout_entry] as u64, |psi|::ACC_OP_READ)
+                    },
+                    _ -> {
+                    }
+                };
                 match fv > 0 {
                     true -> |lcor|::ExprResult { val_id: fv, type_id: nfp.type_id, next_tok: nfp.next_tok },
                     _ -> |lcor|::err_expr_d(ir, 202, pos)

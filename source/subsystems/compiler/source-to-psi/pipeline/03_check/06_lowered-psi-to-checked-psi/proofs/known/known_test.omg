@@ -1,0 +1,271 @@
+// Tests for Stage 06 sparse ValueRows and child-branch normalization inheritance.
+
+use value_rows.omg as vr;
+use normalization.omg as norm;
+
+public trait KnownTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Mirrors Rust `a_value_without_a_row_reads_as_a_fresh_dense_row` over namespace 1..=100_000.
+public machine test_sparse_value_rows_and_overflow()
+    satisfies KnownTests::run
+    crashes? Trap
+    terminates?
+{
+    let raw: [u64; 3] = [7u64, 3u64, 7u64];
+    mutable members: [u64; 8];
+    let fam: |vr|::ValueFamilyMeta = |vr|::build_value_family(1u64, 100001u64, @raw[..], 3u64, @mutable members[..]);
+    assert_true(fam.member_count == 2u64);
+    assert_true(!fam.is_contiguous);
+    assert_true(members[0u64] == 3u64);
+    assert_true(members[1u64] == 7u64);
+
+    mutable rows: [u64; 8];
+    mutable ov_keys: [u64; 8];
+    mutable ov_vals: [u64; 8];
+    let m0: |vr|::ValueRowsMeta = |vr|::value_rows_init(fam, 0u64, @mutable rows[..]);
+
+    // Unnamed namespace member reads default; out-of-namespace reads absent.
+    let g50k: |vr|::LookupU64 = |vr|::value_rows_get(m0, @members[..], @rows[..], @ov_keys[..], @ov_vals[..], 50000u64);
+    assert_true(g50k.present && g50k.value == 0u64);
+    let goob: |vr|::LookupU64 = |vr|::value_rows_get(m0, @members[..], @rows[..], @ov_keys[..], @ov_vals[..], 100001u64);
+    assert_true(!goob.present);
+
+    // Write family member 7 -> 1, overflow 90_000 -> 2, overflow 40 -> 3 (out of order!).
+    let s1: |vr|::SetRowResult = |vr|::value_rows_set(m0, @members[..], @mutable rows[..], @mutable ov_keys[..], @mutable ov_vals[..], 7u64, 1u64);
+    assert_true(s1.ok && s1.meta.overflow_count == 0u64);
+    let s2: |vr|::SetRowResult = |vr|::value_rows_set(s1.meta, @members[..], @mutable rows[..], @mutable ov_keys[..], @mutable ov_vals[..], 90000u64, 2u64);
+    assert_true(s2.ok && s2.meta.overflow_count == 1u64);
+    let s3: |vr|::SetRowResult = |vr|::value_rows_set(s2.meta, @members[..], @mutable rows[..], @mutable ov_keys[..], @mutable ov_vals[..], 40u64, 3u64);
+    assert_true(s3.ok && s3.meta.overflow_count == 2u64);
+
+    // Overflow keys stayed sorted: [40, 90000].
+    assert_true(ov_keys[0u64] == 40u64);
+    assert_true(ov_keys[1u64] == 90000u64);
+    assert_true(|vr|::value_rows_get(s3.meta, @members[..], @rows[..], @ov_keys[..], @ov_vals[..], 7u64).value == 1u64);
+    assert_true(|vr|::value_rows_get(s3.meta, @members[..], @rows[..], @ov_keys[..], @ov_vals[..], 90000u64).value == 2u64);
+    assert_true(|vr|::value_rows_get(s3.meta, @members[..], @rows[..], @ov_keys[..], @ov_vals[..], 40u64).value == 3u64);
+    assert_true(|vr|::value_rows_get(s3.meta, @members[..], @rows[..], @ov_keys[..], @ov_vals[..], 3u64).value == 0u64);
+
+    // Out-of-namespace write is refused.
+    let s4: |vr|::SetRowResult = |vr|::value_rows_set(s3.meta, @members[..], @mutable rows[..], @mutable ov_keys[..], @mutable ov_vals[..], 100001u64, 9u64);
+    assert_true(!s4.ok);
+}
+
+// 2. Contiguous O(1) family fast path + empty namespace (`an_empty_namespace_has_no_values`).
+public machine test_contiguous_family_and_empty_namespace()
+    satisfies KnownTests::run
+    crashes? Trap
+    terminates?
+{
+    let raw: [u64; 4] = [12u64, 10u64, 11u64, 11u64];
+    mutable members: [u64; 8];
+    let fam: |vr|::ValueFamilyMeta = |vr|::build_value_family(1u64, 100u64, @raw[..], 4u64, @mutable members[..]);
+    assert_true(fam.member_count == 3u64);
+    assert_true(fam.is_contiguous);
+    assert_true(fam.first_member == 10u64);
+    assert_true(|vr|::value_family_index(fam, @members[..], 10u64) == 0u64);
+    assert_true(|vr|::value_family_index(fam, @members[..], 12u64) == 2u64);
+    assert_true(|vr|::value_family_index(fam, @members[..], 9u64) == |vr|::INVALID_POS);
+    assert_true(|vr|::value_family_index(fam, @members[..], 13u64) == |vr|::INVALID_POS);
+
+    // Empty namespace 0..0 reports absent for any query.
+    let empty_fam: |vr|::ValueFamilyMeta = |vr|::build_value_family(0u64, 0u64, @raw[..], 4u64, @mutable members[..]);
+    assert_true(empty_fam.member_count == 0u64);
+    mutable rows: [u64; 8];
+    mutable ov_k: [u64; 4];
+    mutable ov_v: [u64; 4];
+    let em: |vr|::ValueRowsMeta = |vr|::value_rows_init(empty_fam, 0u64, @mutable rows[..]);
+    assert_true(!|vr|::value_rows_get(em, @members[..], @rows[..], @ov_k[..], @ov_v[..], 1u64).present);
+}
+
+// 3. BranchPreparation parent_declaration mapping and declared proof cache inheritance.
+public machine test_branch_declaration_mapping_and_cache_inheritance()
+    satisfies KnownTests::run
+    crashes? Trap
+    terminates?
+{
+    // Parent has 2 assumptions (indices 0, 1) and 2 axioms (indices 2, 3) => declared = 4.
+    // Child appends 1 assumption with 2 conjuncts (indices 2, 3), shifting axioms to (4, 5) => declared = 6.
+    let parent_meta: |norm|::NormalizedPremisesMeta = |norm|::NormalizedPremisesMeta {
+        assumption_count: 2u64,
+        declared_count: 4u64,
+        eq_fact_len: 0u64
+    };
+    let child_meta: |norm|::NormalizedPremisesMeta = |norm|::NormalizedPremisesMeta {
+        assumption_count: 4u64,
+        declared_count: 6u64,
+        eq_fact_len: 0u64
+    };
+    assert_true(|norm|::parent_declaration(child_meta, parent_meta, 0u64) == 0u64);
+    assert_true(|norm|::parent_declaration(child_meta, parent_meta, 1u64) == 1u64);
+    assert_true(|norm|::parent_declaration(child_meta, parent_meta, 2u64) == |norm|::INVALID_FACT);
+    assert_true(|norm|::parent_declaration(child_meta, parent_meta, 3u64) == |norm|::INVALID_FACT);
+    assert_true(|norm|::parent_declaration(child_meta, parent_meta, 4u64) == 2u64);
+    assert_true(|norm|::parent_declaration(child_meta, parent_meta, 5u64) == 3u64);
+    assert_true(|norm|::parent_declaration(child_meta, parent_meta, 6u64) == |norm|::INVALID_FACT);
+
+    let parent_facts: [|norm|::FactSlot; 4] = [
+        |norm|::FactSlot { prop_id: 100u64, cache_id: 500u64 },
+        |norm|::FactSlot { prop_id: 101u64, cache_id: 501u64 },
+        |norm|::FactSlot { prop_id: 200u64, cache_id: 600u64 },
+        |norm|::FactSlot { prop_id: 201u64, cache_id: 601u64 }
+    ];
+    mutable child_facts: [|norm|::FactSlot; 6] = [
+        |norm|::FactSlot { prop_id: 100u64, cache_id: 1u64 },
+        |norm|::FactSlot { prop_id: 101u64, cache_id: 2u64 },
+        |norm|::FactSlot { prop_id: 300u64, cache_id: 3u64 },
+        |norm|::FactSlot { prop_id: 301u64, cache_id: 4u64 },
+        |norm|::FactSlot { prop_id: 200u64, cache_id: 5u64 },
+        |norm|::FactSlot { prop_id: 201u64, cache_id: 6u64 }
+    ];
+    |norm|::inherit_declared_proofs(child_meta, parent_meta, @parent_facts[..], @mutable child_facts[..], 6u64);
+    assert_true(child_facts[0u64].cache_id == 500u64);
+    assert_true(child_facts[1u64].cache_id == 501u64);
+    assert_true(child_facts[2u64].cache_id == 3u64);
+    assert_true(child_facts[4u64].cache_id == 600u64);
+    assert_true(child_facts[5u64].cache_id == 601u64);
+}
+
+// 4. BranchPreparation record & check_inherited (Unchanged, Derived shared/unshared, mismatch).
+public machine test_normalization_inheritance_reuse()
+    satisfies KnownTests::run
+    crashes? Trap
+    terminates?
+{
+    // Parent: 1 assumption (index 0), 2 axioms (indices 1, 2), plus derived fact at index 3.
+    mutable parent_rows: [|norm|::ResultRow; 4];
+    mutable parent_eq_facts: [u64; 8];
+    let pm0: |norm|::NormalizedPremisesMeta = |norm|::begin_preparation(1u64, 3u64, @mutable parent_rows[..]);
+    let p_equations: [u64; 2] = [0u64, 1u64];
+    let sel_empty: [u64; 1] = [0u64];
+    // Record fact 1 as Unchanged (result == 1, 0 equations).
+    let pm1: |norm|::NormalizedPremisesMeta = |norm|::record_normalized_row(
+        pm0,
+        @mutable parent_rows[..],
+        @mutable parent_eq_facts[..],
+        1u64,
+        1u64,
+        @p_equations[..],
+        @sel_empty[..],
+        0u64
+    );
+    // Record fact 2 as Derived -> fact 3 using equation 0 (fact index 0).
+    let sel_one: [u64; 1] = [0u64];
+    let pm2: |norm|::NormalizedPremisesMeta = |norm|::record_normalized_row(
+        pm1,
+        @mutable parent_rows[..],
+        @mutable parent_eq_facts[..],
+        2u64,
+        3u64,
+        @p_equations[..],
+        @sel_one[..],
+        1u64
+    );
+
+    let parent_facts: [|norm|::FactSlot; 4] = [
+        |norm|::FactSlot { prop_id: 10u64, cache_id: 900u64 },
+        |norm|::FactSlot { prop_id: 20u64, cache_id: 901u64 },
+        |norm|::FactSlot { prop_id: 30u64, cache_id: 902u64 },
+        |norm|::FactSlot { prop_id: 40u64, cache_id: 903u64 }
+    ];
+
+    // Child adds 1 assumption at index 1; axioms shift to indices 2 and 3.
+    let child_meta: |norm|::NormalizedPremisesMeta = |norm|::NormalizedPremisesMeta {
+        assumption_count: 2u64,
+        declared_count: 4u64,
+        eq_fact_len: 0u64
+    };
+    mutable child_facts: [|norm|::FactSlot; 4] = [
+        |norm|::FactSlot { prop_id: 10u64, cache_id: 1u64 },
+        |norm|::FactSlot { prop_id: 10u64, cache_id: 77u64 },
+        |norm|::FactSlot { prop_id: 20u64, cache_id: 2u64 },
+        |norm|::FactSlot { prop_id: 30u64, cache_id: 3u64 }
+    ];
+    |norm|::inherit_declared_proofs(child_meta, pm2, @parent_facts[..], @mutable child_facts[..], 4u64);
+
+    // Child fact 2 (parent 1) with 0 equations -> INHERITED_UNCHANGED.
+    let c_equations: [u64; 2] = [0u64, 1u64];
+    let o1: |norm|::InheritedOutcome = |norm|::check_inherited(
+        child_meta,
+        pm2,
+        @parent_rows[..],
+        @parent_eq_facts[..],
+        @parent_facts[..],
+        @child_facts[..],
+        2u64,
+        @c_equations[..],
+        @sel_empty[..],
+        0u64
+    );
+    assert_true(o1.kind == |norm|::INHERITED_UNCHANGED);
+    assert_true(o1.can_share_parent);
+
+    // Child fact 3 (parent 2) with selected eq 0 (child fact 0 == parent 0, shared cache) -> INHERITED_DERIVED + shared.
+    let o2: |norm|::InheritedOutcome = |norm|::check_inherited(
+        child_meta,
+        pm2,
+        @parent_rows[..],
+        @parent_eq_facts[..],
+        @parent_facts[..],
+        @child_facts[..],
+        3u64,
+        @c_equations[..],
+        @sel_one[..],
+        1u64
+    );
+    assert_true(o2.kind == |norm|::INHERITED_DERIVED);
+    assert_true(o2.parent_result_fact == 3u64);
+    assert_true(o2.can_share_parent);
+
+    // Child fact 3 using child fact 1 (same prop_id 10, different unshared cache_id 77) -> INHERITED_DERIVED, !can_share_parent!
+    let sel_alt: [u64; 1] = [1u64];
+    let o3: |norm|::InheritedOutcome = |norm|::check_inherited(
+        child_meta,
+        pm2,
+        @parent_rows[..],
+        @parent_eq_facts[..],
+        @parent_facts[..],
+        @child_facts[..],
+        3u64,
+        @c_equations[..],
+        @sel_alt[..],
+        1u64
+    );
+    assert_true(o3.kind == |norm|::INHERITED_DERIVED);
+    assert_true(o3.parent_result_fact == 3u64);
+    assert_true(!o3.can_share_parent);
+
+    // Mismatched equation count -> INHERITED_NONE.
+    let o4: |norm|::InheritedOutcome = |norm|::check_inherited(
+        child_meta,
+        pm2,
+        @parent_rows[..],
+        @parent_eq_facts[..],
+        @parent_facts[..],
+        @child_facts[..],
+        3u64,
+        @c_equations[..],
+        @sel_empty[..],
+        0u64
+    );
+    assert_true(o4.kind == |norm|::INHERITED_NONE);
+}

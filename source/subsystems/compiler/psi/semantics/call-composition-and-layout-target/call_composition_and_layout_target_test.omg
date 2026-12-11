@@ -1,0 +1,126 @@
+use call_composition_and_layout_target.omg as cclt;
+
+public trait CallCompositionAndLayoutTargetTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_stored_view_field_presentation()
+    satisfies CallCompositionAndLayoutTargetTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|cclt|::allows_stored_view_field_presentation(|cclt|::ACCESS_SHARED, |cclt|::ACCESS_SHARED, false, false, true, |cclt|::CARRIER_BORROWED_SHARED));
+    // Empty path or mutable carrier fails closed.
+    assert_true(!|cclt|::allows_stored_view_field_presentation(|cclt|::ACCESS_SHARED, |cclt|::ACCESS_SHARED, false, true, true, |cclt|::CARRIER_BORROWED_SHARED));
+    assert_true(!|cclt|::allows_stored_view_field_presentation(
+        |cclt|::ACCESS_SHARED,
+        |cclt|::ACCESS_SHARED,
+        false,
+        false,
+        true,
+        |cclt|::CARRIER_BORROWED_MUTABLE
+    ));
+}
+
+public machine test_inline_byte_field_capacity()
+    satisfies CallCompositionAndLayoutTargetTests::run
+    crashes? Trap
+    terminates?
+{
+    // Shared borrow with empty path reads BoundedOwned root capacity directly.
+    let shared_root: |cclt|::CapacityLookup = |cclt|::resolve_inline_byte_field_capacity(
+        |cclt|::ACCESS_SHARED,
+        |cclt|::ACCESS_SHARED,
+        |cclt|::ACCESS_SHARED,
+        false,
+        false,
+        true,
+        true,
+        |cclt|::CARRIER_BOUNDED_OWNED,
+        64u64,
+        |cclt|::CARRIER_OTHER,
+        0u64,
+        false
+    );
+    assert_true(shared_root.found && shared_root.capacity == 64u64);
+
+    // Mutable borrow with empty path returns not found; non-empty path with predicates is rejected.
+    let mut_empty: |cclt|::CapacityLookup = |cclt|::resolve_inline_byte_field_capacity(
+        |cclt|::ACCESS_MUTABLE,
+        |cclt|::ACCESS_MUTABLE,
+        |cclt|::ACCESS_MUTABLE,
+        false,
+        false,
+        true,
+        true,
+        |cclt|::CARRIER_BOUNDED_OWNED,
+        64u64,
+        |cclt|::CARRIER_BOUNDED_OWNED,
+        32u64,
+        false
+    );
+    assert_true(!mut_empty.found);
+
+    let mut_pred: |cclt|::CapacityLookup = |cclt|::resolve_inline_byte_field_capacity(
+        |cclt|::ACCESS_MUTABLE,
+        |cclt|::ACCESS_MUTABLE,
+        |cclt|::ACCESS_MUTABLE,
+        false,
+        false,
+        true,
+        false,
+        |cclt|::CARRIER_OTHER,
+        0u64,
+        |cclt|::CARRIER_BOUNDED_OWNED,
+        32u64,
+        true
+    );
+    assert_true(!mut_pred.found);
+
+    let mut_ok: |cclt|::CapacityLookup = |cclt|::resolve_inline_byte_field_capacity(
+        |cclt|::ACCESS_MUTABLE,
+        |cclt|::ACCESS_MUTABLE,
+        |cclt|::ACCESS_MUTABLE,
+        false,
+        false,
+        true,
+        false,
+        |cclt|::CARRIER_OTHER,
+        0u64,
+        |cclt|::CARRIER_BOUNDED_OWNED,
+        32u64,
+        false
+    );
+    assert_true(mut_ok.found && mut_ok.capacity == 32u64);
+}
+
+public machine test_layout_target_snapshot_validation()
+    satisfies CallCompositionAndLayoutTargetTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|cclt|::validate_layout_target_snapshot(true, true, true, true, true, true) == |cclt|::SNAPSHOT_OK);
+    assert_true(|cclt|::validate_layout_target_snapshot(false, true, true, true, true, true) == |cclt|::SNAPSHOT_ERR_DECLARATION);
+    assert_true(|cclt|::validate_layout_target_snapshot(true, false, true, true, true, true) == |cclt|::SNAPSHOT_ERR_CONTRACT);
+    assert_true(|cclt|::validate_layout_target_snapshot(true, true, false, true, true, true) == |cclt|::SNAPSHOT_ERR_PARAMS);
+    assert_true(|cclt|::validate_layout_target_snapshot(true, true, true, false, true, true) == |cclt|::SNAPSHOT_ERR_INPUT);
+    assert_true(|cclt|::validate_layout_target_snapshot(true, true, true, true, false, true) == |cclt|::SNAPSHOT_ERR_RESULT);
+    assert_true(|cclt|::validate_layout_target_snapshot(true, true, true, true, true, false) == |cclt|::SNAPSHOT_ERR_FIELDS);
+}

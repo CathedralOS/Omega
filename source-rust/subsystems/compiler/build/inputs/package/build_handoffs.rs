@@ -254,16 +254,18 @@ impl PackageCompilationInputs {
         }
     }
 
-    fn dependency_source_instances(&self) -> BTreeSet<(PackageKeyIdentity, DependencyPurpose)> {
-        let mut instances = BTreeSet::new();
+    fn dependency_source_instances(&self) -> Vec<(PackageKeyIdentity, DependencyPurpose)> {
+        let mut instances: Vec<(PackageKeyIdentity, DependencyPurpose)> =
+            Vec::with_capacity(self.source.packages.len());
         let mut pending = vec![(self.source.root, DependencyPurpose::Product)];
         pending.extend(
             self.build_dependencies()
                 .map(|(_, _, package)| (package, DependencyPurpose::Build)),
         );
         while let Some((package, scope)) = pending.pop() {
-            if !instances.insert((package, scope)) {
-                continue;
+            match instances.binary_search(&(package, scope)) {
+                Ok(_) => continue,
+                Err(insert_index) => instances.insert(insert_index, (package, scope)),
             }
             if let Some(record) = self.source.packages.get(&package) {
                 pending.extend(
@@ -274,7 +276,11 @@ impl PackageCompilationInputs {
                 );
             }
         }
-        instances.remove(&(self.source.root, DependencyPurpose::Product));
+        if let Ok(root_index) =
+            instances.binary_search(&(self.source.root, DependencyPurpose::Product))
+        {
+            instances.remove(root_index);
+        }
         instances
     }
 
@@ -283,38 +289,61 @@ impl PackageCompilationInputs {
         purpose: DependencyPurpose,
     ) -> semantic_vocabulary::dependency_reach::ExecutionReachPolicy {
         let mut edges = self.execution_service_edges(purpose);
-        let deferred_by_requester: BTreeMap<_, _> = self
+        let purpose_handoffs: Vec<&PackageBuildHandoff> = self
             .dependency_build_handoff_instances()
-            .filter(|(scope, _)| *scope == purpose)
-            .filter(|(_, handoff)| !handoff.deferred_services().is_empty())
-            .map(|(_, handoff)| (Some(handoff.package()), handoff.deferred_services()))
+            .filter_map(|(scope, handoff)| (scope == purpose).then_some(handoff))
             .collect();
-        for edge in &mut edges {
-            if edge.requester == Some(self.root())
-                || edge.max_reach.deferred_service_paths().next().is_none()
-            {
-                continue;
-            }
-            let Some(resolved) = deferred_by_requester.get(&edge.requester) else {
-                continue;
-            };
-            // Replace deferred service paths resolved by the requester's own
-            // Build handoff; leave any unresolved path intact so product
-            // compilation refuses it with a diagnostic.
-            if let Ok(updated) = edge.max_reach.resolve_deferred(|path| {
-                Ok(resolved
+        let needs_deferred_resolution = edges.iter().any(|edge| {
+            edge.requester != Some(self.root())
+                && edge.max_reach.deferred_service_paths().next().is_some()
+        });
+        if needs_deferred_resolution {
+            let mut deferred_by_requester: Vec<(PackageKeyIdentity, &[(String, Vec<String>)])> =
+                purpose_handoffs
                     .iter()
-                    .find(|(authored, _)| authored == path)
-                    .map(|(_, identities)| identities.clone())
-                    .unwrap_or_else(|| {
-                        vec![
-                            semantic_vocabulary::dependency_reach::DependencyReach::deferred_service(
-                                path,
-                            ),
-                        ]
-                    }))
-            }) {
-                edge.max_reach = updated;
+                    .copied()
+                    .filter(|handoff| !handoff.deferred_services().is_empty())
+                    .map(|handoff| (handoff.package(), handoff.deferred_services()))
+                    .collect();
+            if deferred_by_requester.len() > 1 {
+                deferred_by_requester.sort_unstable_by_key(|(package, _)| *package);
+                deferred_by_requester.dedup_by_key(|(package, _)| *package);
+            }
+            if !deferred_by_requester.is_empty() {
+                for edge in &mut edges {
+                    let Some(requester) = edge.requester else {
+                        continue;
+                    };
+                    if requester == self.root()
+                        || edge.max_reach.deferred_service_paths().next().is_none()
+                    {
+                        continue;
+                    }
+                    let Ok(entry_index) = deferred_by_requester
+                        .binary_search_by_key(&requester, |(package, _)| *package)
+                    else {
+                        continue;
+                    };
+                    let resolved = deferred_by_requester[entry_index].1;
+                    // Replace deferred service paths resolved by the requester's own
+                    // Build handoff; leave any unresolved path intact so product
+                    // compilation refuses it with a diagnostic.
+                    if let Ok(updated) = edge.max_reach.resolve_deferred(|path| {
+                        Ok(resolved
+                            .iter()
+                            .find(|(authored, _)| authored == path)
+                            .map(|(_, identities)| identities.clone())
+                            .unwrap_or_else(|| {
+                                vec![
+                                    semantic_vocabulary::dependency_reach::DependencyReach::deferred_service(
+                                        path,
+                                    ),
+                                ]
+                            }))
+                    }) {
+                        edge.max_reach = updated;
+                    }
+                }
             }
         }
         semantic_vocabulary::dependency_reach::ExecutionReachPolicy {
@@ -326,10 +355,9 @@ impl PackageCompilationInputs {
                 .map(|(&package, record)| (package, record.canonical_name.clone()))
                 .collect(),
             edges,
-            enabled_unsafe: self
-                .dependency_build_handoff_instances()
-                .filter(|(scope, _)| *scope == purpose)
-                .map(|(_, handoff)| {
+            enabled_unsafe: purpose_handoffs
+                .into_iter()
+                .map(|handoff| {
                     (
                         Some(handoff.package()),
                         handoff.enabled_unsafe_atoms().clone(),

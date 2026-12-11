@@ -117,7 +117,19 @@ pub(super) fn execute(
 
     let mut command = Command::new(&wasmtime);
     command.env_clear().current_dir(&working);
-    command.args(["run", "-W", "simd=y"]);
+    // Wasmtime runs under the same address-space limit as other test children.
+    // Allocate guest linear memory as needed and keep JIT output in this process.
+    command.args([
+        "run",
+        "-C",
+        "cache=n",
+        "-O",
+        "memory-reservation=0",
+        "-O",
+        "memory-reservation-for-growth=0",
+        "-W",
+        "simd=y",
+    ]);
     if is_memory64 {
         command.args(["-W", "memory64=y"]);
     }

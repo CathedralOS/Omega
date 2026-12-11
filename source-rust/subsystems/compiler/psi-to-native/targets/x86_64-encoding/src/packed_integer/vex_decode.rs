@@ -122,6 +122,20 @@ impl Instruction {
                             tail,
                         )
                     }
+                    (3, 1, false, 0x38) => {
+                        let (&imm, tail) = after_modrm.split_first()?;
+                        if imm != 1 {
+                            return None;
+                        }
+                        (
+                            Self::Vinserti128Hi {
+                                destination_ymm: reg,
+                                low_ymm: vvvv,
+                                high_xmm: rm,
+                            },
+                            tail,
+                        )
+                    }
                     (1, 1, false, 0xfd) => (
                         Self::VpaddwYmm {
                             destination_ymm: reg,
@@ -349,6 +363,30 @@ impl Instruction {
                             tail,
                         )
                     }
+                    (2, 1, false, 0x08) => (
+                        Self::VpsignbYmm {
+                            destination_ymm: reg,
+                            magnitude_ymm: vvvv,
+                            sign_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0x64) => (
+                        Self::VpcmpgtbYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x50) => (
+                        Self::VpdpbusdYmm {
+                            accumulator_ymm: reg,
+                            unsigned_bytes_ymm: vvvv,
+                            signed_bytes_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
                     (1, 1, false, 0xdf) => (
                         Self::VpandnYmm {
                             destination_ymm: reg,
@@ -576,6 +614,14 @@ impl Instruction {
                     ),
                     (1, 1, false, 0xee) => (
                         Self::VpmaxswYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0x65) => (
+                        Self::VpcmpgtwYmm {
                             destination_ymm: reg,
                             left_ymm: vvvv,
                             right_ymm: rm,

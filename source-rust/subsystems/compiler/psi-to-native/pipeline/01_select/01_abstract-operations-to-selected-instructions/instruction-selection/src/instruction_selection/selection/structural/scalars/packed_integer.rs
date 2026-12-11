@@ -722,6 +722,7 @@ pub(crate) fn emit(
                 | PackedIntegerBinaryOperation::NarrowPairInLanesI16x16ToU8x32Saturating
                 | PackedIntegerBinaryOperation::BroadcastPairI16x4ToI16x16
                 | PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32
+                | PackedIntegerBinaryOperation::ConcatPairI16x8ToI16x16
                 | PackedIntegerBinaryOperation::WrappingMulI16x16
                 | PackedIntegerBinaryOperation::MulHighRoundScaleI16x16
                 | PackedIntegerBinaryOperation::UnpackLowDwordsInLanesI32x8
@@ -737,7 +738,11 @@ pub(crate) fn emit(
                 | PackedIntegerBinaryOperation::PermuteVarI32x8
                 | PackedIntegerBinaryOperation::MinI16x16
                 | PackedIntegerBinaryOperation::MaxI16x16
-                | PackedIntegerBinaryOperation::BitOrI16x16 => {
+                | PackedIntegerBinaryOperation::BitOrI16x16
+                | PackedIntegerBinaryOperation::CmpGtI16x16
+                | PackedIntegerBinaryOperation::BitAndI16x16
+                | PackedIntegerBinaryOperation::BitAndNotI16x16
+                | PackedIntegerBinaryOperation::AbsDiffI16x16 => {
                     unreachable!("handled by emit_int256")
                 }
             };

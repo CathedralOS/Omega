@@ -1,0 +1,163 @@
+use observations.omg;
+use outgoing_operations.omg;
+
+public trait BuildPlanningProductTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_process_exit_and_crash_observations()
+    satisfies BuildPlanningProductTests::run
+    crashes? Trap
+    terminates?
+{
+    let exited_70: |observations|::ProcessExitObservation = |observations|::observation_exited(70i32);
+    require_true(|observations|::matches_host_presentation(exited_70, 70i32, true) == |observations|::PRESENTATION_MATCHED);
+    require_true(|observations|::matches_host_presentation(|observations|::observation_signaled(5i32), 5i32, true) == |observations|::PRESENTATION_MISMATCHED);
+    require_true(|observations|::matches_host_presentation(|observations|::observation_terminated(), -1i32, false) == |observations|::PRESENTATION_MISMATCHED);
+
+    let exited_212: |observations|::ProcessExitObservation = |observations|::observation_exited(212i32);
+    require_true(|observations|::matches_host_presentation(exited_212, -44i32, true) == |observations|::PRESENTATION_UNVERIFIED);
+    require_true(|observations|::matches_host_presentation(exited_212, -44i32, false) == |observations|::PRESENTATION_MISMATCHED);
+    require_true(|observations|::matches_host_presentation(|observations|::observation_exited(0i32), 256i32, true) == |observations|::PRESENTATION_UNVERIFIED);
+    require_true(|observations|::matches_host_presentation(|observations|::observation_exited(1i32), 256i32, true) == |observations|::PRESENTATION_MISMATCHED);
+
+    let sigtrap: |observations|::ProcessExitObservation = |observations|::observation_signaled(5i32);
+    require_true(|observations|::matches_crash_presentation_for_target(
+        sigtrap,
+        |observations|::TARGET_PROFILE_MACOS_ARM64,
+        |observations|::TARGET_PROFILE_MACOS_ARM64,
+        |observations|::CRASH_CAUSE_TRAP
+    ) == |observations|::PRESENTATION_MATCHED);
+    require_true(|observations|::matches_crash_presentation_for_target(
+        |observations|::observation_signaled(11i32),
+        |observations|::TARGET_PROFILE_MACOS_ARM64,
+        |observations|::TARGET_PROFILE_MACOS_ARM64,
+        |observations|::CRASH_CAUSE_TRAP
+    ) == |observations|::PRESENTATION_MISMATCHED);
+    require_true(|observations|::matches_crash_presentation_for_target(
+        sigtrap,
+        |observations|::TARGET_PROFILE_MACOS_ARM64,
+        |observations|::TARGET_PROFILE_MACOS_ARM64,
+        |observations|::CRASH_CAUSE_ABORT
+    ) == |observations|::PRESENTATION_UNVERIFIED);
+    require_true(|observations|::matches_crash_presentation_for_target(
+        |observations|::observation_wasm_trap(),
+        |observations|::TARGET_PROFILE_WASM32_WASI,
+        |observations|::TARGET_PROFILE_MACOS_ARM64,
+        |observations|::CRASH_CAUSE_TRAP
+    ) == |observations|::PRESENTATION_MATCHED);
+}
+
+public machine test_outgoing_operations_classification_and_entry_resolution()
+    satisfies BuildPlanningProductTests::run
+    crashes? Trap
+    terminates?
+{
+    let imported: |outgoing_operations|::BoundaryClassificationResult = |outgoing_operations|::classify_outgoing_boundary(
+        true,
+        true,
+        |outgoing_operations|::PLAN_BINDING_OPAQUE,
+        false,
+        false,
+        false
+    );
+    require_true(imported.binding_kind == |outgoing_operations|::OUTGOING_BINDING_REPLACEABLE && imported.records_assumption && !imported.records_coverage_gap);
+
+    let local: |outgoing_operations|::BoundaryClassificationResult = |outgoing_operations|::classify_outgoing_boundary(
+        false,
+        true,
+        |outgoing_operations|::PLAN_BINDING_OPAQUE,
+        false,
+        false,
+        false
+    );
+    require_true(local.binding_kind == |outgoing_operations|::OUTGOING_BINDING_SELECTED_LOCAL && !local.records_assumption && !local.records_coverage_gap);
+
+    let opaque: |outgoing_operations|::BoundaryClassificationResult = |outgoing_operations|::classify_outgoing_boundary(
+        false,
+        false,
+        |outgoing_operations|::PLAN_BINDING_OPAQUE,
+        false,
+        false,
+        false
+    );
+    require_true(opaque.binding_kind == |outgoing_operations|::OUTGOING_BINDING_OPAQUE_EXTERNAL && opaque.records_assumption && opaque.records_coverage_gap);
+
+    let unresolved: |outgoing_operations|::BoundaryClassificationResult = |outgoing_operations|::classify_outgoing_boundary(
+        false,
+        false,
+        |outgoing_operations|::PLAN_BINDING_NONE,
+        false,
+        false,
+        false
+    );
+    require_true(unresolved.binding_kind == |outgoing_operations|::OUTGOING_BINDING_UNRESOLVED && unresolved.records_coverage_gap);
+
+    let exact_over_suffix: [|outgoing_operations|::MachineNameMatchCandidate; 3] = [
+        |outgoing_operations|::MachineNameMatchCandidate {
+            machine_identity: 10u64,
+            matches_exact: false,
+            matches_suffix: true
+        },
+        |outgoing_operations|::MachineNameMatchCandidate {
+            machine_identity: 20u64,
+            matches_exact: true,
+            matches_suffix: true
+        },
+        |outgoing_operations|::MachineNameMatchCandidate {
+            machine_identity: 30u64,
+            matches_exact: false,
+            matches_suffix: true
+        }
+    ];
+    let exact_res: |outgoing_operations|::EntryResolutionResult = |outgoing_operations|::resolve_named_entry_single_pass(@exact_over_suffix[..], 3u64);
+    require_true(exact_res.status == |outgoing_operations|::ENTRY_MATCH_OK && exact_res.machine_identity == 20u64);
+
+    let multiple_exact: [|outgoing_operations|::MachineNameMatchCandidate; 2] = [
+        |outgoing_operations|::MachineNameMatchCandidate {
+            machine_identity: 10u64,
+            matches_exact: true,
+            matches_suffix: false
+        },
+        |outgoing_operations|::MachineNameMatchCandidate {
+            machine_identity: 20u64,
+            matches_exact: true,
+            matches_suffix: false
+        }
+    ];
+    require_true(|outgoing_operations|::resolve_named_entry_single_pass(@multiple_exact[..], 2u64).status == |outgoing_operations|::ENTRY_MATCH_MULTIPLE_EXACT);
+
+    let ambiguous_suffix: [|outgoing_operations|::MachineNameMatchCandidate; 2] = [
+        |outgoing_operations|::MachineNameMatchCandidate {
+            machine_identity: 10u64,
+            matches_exact: false,
+            matches_suffix: true
+        },
+        |outgoing_operations|::MachineNameMatchCandidate {
+            machine_identity: 20u64,
+            matches_exact: false,
+            matches_suffix: true
+        }
+    ];
+    require_true(|outgoing_operations|::resolve_named_entry_single_pass(@ambiguous_suffix[..], 2u64).status == |outgoing_operations|::ENTRY_MATCH_AMBIGUOUS_SUFFIX);
+
+    require_true(|outgoing_operations|::is_complete_empty_bound(0u64, 0u64, 0u64, 0u64, 0u64));
+    require_true(!|outgoing_operations|::is_complete_empty_bound(1u64, 0u64, 0u64, 0u64, 0u64));
+}

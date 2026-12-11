@@ -1,0 +1,694 @@
+// 1:1 Omega port of `references/reference_ends.rs`:
+// - dense-first block-graph cycle & unsafe-block analysis (zero-alloc Tarjan SCC)
+// - dead-tail cutoff eligibility per place
+// - live-dependency upward closure (`propagate_live_dependencies`)
+// - parent-after-child pruning & lexicographic Kahn topological ordering (`order_reference_ends`)
+
+public const ERR_OK: u32 = 0u32;
+public const ERR_CYCLIC_ANCESTRY: u32 = 1u32;
+
+public const UNVISITED: u64 = 18446744073709551615u64;
+
+public data FlowEdgeSpec [copy] {
+    src_block_id: u64;
+    src_ord: u64;
+    dst_block_id: u64;
+    dst_ord: u64;
+}
+
+public data BlockGraphResult [copy] {
+    is_acyclic: bool;
+    dense: bool;
+}
+
+public machine is_dense_block_ids(
+    ids: @[u64]
+) -> bool {
+    is_dense_ids_loop(ids, 0u64)
+}
+
+machine is_dense_ids_loop(
+    ids: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= ids.length
+    terminates by ids.length - idx
+{
+    match idx >= ids.length {
+        true -> true,
+        false ->
+            match ids[idx] == idx +% 1u64 {
+                true -> is_dense_ids_loop(ids, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+public data SlotLookup [copy] {
+    found: bool;
+    slot: u64;
+}
+
+public machine block_slot_of(
+    ids: @[u64],
+    dense: bool,
+    id: u64
+) -> SlotLookup {
+    match dense {
+        true ->
+            match id > 0u64 && id - 1u64 < ids.length {
+                true -> SlotLookup { found: true, slot: id - 1u64 },
+                false -> SlotLookup { found: false, slot: 0u64 }
+            },
+        false -> block_slot_linear(ids, id, 0u64)
+    }
+}
+
+machine block_slot_linear(
+    ids: @[u64],
+    id: u64,
+    idx: u64
+) -> SlotLookup
+    requires idx <= ids.length
+    terminates by ids.length - idx
+{
+    match idx >= ids.length {
+        true -> SlotLookup { found: false, slot: 0u64 },
+        false ->
+            match ids[idx] == id {
+                true -> SlotLookup { found: true, slot: idx },
+                false -> block_slot_linear(ids, id, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `analyze_block_graph`: classifies self-loops, unsafe blocks (intra-block backedges
+// or non-zero inter-block entry ordinals), and multi-block cycles.
+public machine analyze_block_graph(
+    block_ids: @[u64],
+    edges: @[FlowEdgeSpec],
+    in_cycle: @mutable [bool],
+    unsafe_block: @mutable [bool],
+    reached: @mutable [bool]
+) -> BlockGraphResult
+    requires block_ids.length <= in_cycle.length
+    requires block_ids.length <= unsafe_block.length
+    requires block_ids.length <= reached.length
+{
+    let dense: bool = is_dense_block_ids(block_ids);
+    clear_bools(in_cycle, block_ids.length, 0u64);
+    clear_bools(unsafe_block, block_ids.length, 0u64);
+    let all_known: bool = scan_edges_loop(block_ids, dense, edges, in_cycle, unsafe_block, 0u64, true);
+    mark_multi_block_cycles_loop(block_ids, dense, edges, in_cycle, reached, 0u64);
+    let any_cyc: bool = any_bool_true(in_cycle, block_ids.length, 0u64);
+    BlockGraphResult { is_acyclic: all_known && !any_cyc, dense: dense }
+}
+
+machine clear_bools(
+    buf: @mutable [bool],
+    len: u64,
+    idx: u64
+)
+    requires len <= buf.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> {
+        },
+        false -> {
+            buf[idx] = false;
+            clear_bools(buf, len, idx + 1u64)
+        }
+    }
+}
+
+machine any_bool_true(
+    buf: @[bool],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= buf.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> false,
+        false ->
+            match buf[idx] {
+                true -> true,
+                false -> any_bool_true(buf, len, idx + 1u64)
+            }
+    }
+}
+
+machine scan_edges_loop(
+    block_ids: @[u64],
+    dense: bool,
+    edges: @[FlowEdgeSpec],
+    in_cycle: @mutable [bool],
+    unsafe_block: @mutable [bool],
+    idx: u64,
+    all_known: bool
+) -> bool
+    requires block_ids.length <= in_cycle.length
+    requires block_ids.length <= unsafe_block.length
+    requires idx <= edges.length
+    terminates by edges.length - idx
+{
+    match idx >= edges.length {
+        true -> all_known,
+        false -> {
+            let e: FlowEdgeSpec = edges[idx];
+            let u: SlotLookup = block_slot_of(block_ids, dense, e.src_block_id);
+            match !u.found || u.slot >= block_ids.length {
+                true -> scan_edges_loop(block_ids, dense, edges, in_cycle, unsafe_block, idx + 1u64, false),
+                false ->
+                    match e.dst_block_id == e.src_block_id {
+                        true -> {
+                            match e.dst_ord <= e.src_ord {
+                                true -> {
+                                    in_cycle[u.slot] = true;
+                                    unsafe_block[u.slot] = true;
+                                },
+                                false -> {
+                                }
+                            };
+                            scan_edges_loop(block_ids, dense, edges, in_cycle, unsafe_block, idx + 1u64, all_known)
+                        },
+                        false -> {
+                            let v: SlotLookup = block_slot_of(block_ids, dense, e.dst_block_id);
+                            match !v.found || v.slot >= block_ids.length {
+                                true -> scan_edges_loop(block_ids, dense, edges, in_cycle, unsafe_block, idx + 1u64, false),
+                                false -> {
+                                    match e.dst_ord != 0u64 {
+                                        true -> {
+                                            unsafe_block[v.slot] = true;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    scan_edges_loop(block_ids, dense, edges, in_cycle, unsafe_block, idx + 1u64, all_known)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine expand_reach_step(
+    block_ids: @[u64],
+    dense: bool,
+    edges: @[FlowEdgeSpec],
+    reached: @mutable [bool],
+    idx: u64,
+    changed: bool
+) -> bool
+    requires block_ids.length <= reached.length
+    requires idx <= edges.length
+    terminates by edges.length - idx
+{
+    match idx >= edges.length {
+        true -> changed,
+        false -> {
+            let e: FlowEdgeSpec = edges[idx];
+            match e.dst_block_id == e.src_block_id {
+                true -> expand_reach_step(block_ids, dense, edges, reached, idx + 1u64, changed),
+                false -> {
+                    let u: SlotLookup = block_slot_of(block_ids, dense, e.src_block_id);
+                    let v: SlotLookup = block_slot_of(block_ids, dense, e.dst_block_id);
+                    match u.found && v.found && u.slot < block_ids.length && v.slot < block_ids.length && reached[u.slot] && !reached[v.slot] {
+                        true -> {
+                            reached[v.slot] = true;
+                            expand_reach_step(block_ids, dense, edges, reached, idx + 1u64, true)
+                        },
+                        false -> expand_reach_step(block_ids, dense, edges, reached, idx + 1u64, changed)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine expand_reach_rounds(
+    block_ids: @[u64],
+    dense: bool,
+    edges: @[FlowEdgeSpec],
+    reached: @mutable [bool],
+    rounds: u64
+)
+    requires block_ids.length <= reached.length
+    terminates by rounds
+{
+    match rounds == 0u64 {
+        true -> {
+        },
+        false ->
+            match expand_reach_step(block_ids, dense, edges, reached, 0u64, false) {
+                true -> expand_reach_rounds(block_ids, dense, edges, reached, rounds - 1u64),
+                false -> {
+                }
+            }
+    }
+}
+
+machine seed_outgoing_from_slot(
+    block_ids: @[u64],
+    dense: bool,
+    edges: @[FlowEdgeSpec],
+    start_slot: u64,
+    reached: @mutable [bool],
+    idx: u64
+)
+    requires block_ids.length <= reached.length
+    requires idx <= edges.length
+    terminates by edges.length - idx
+{
+    match idx >= edges.length {
+        true -> {
+        },
+        false -> {
+            let e: FlowEdgeSpec = edges[idx];
+            match e.dst_block_id != e.src_block_id {
+                true -> {
+                    let u: SlotLookup = block_slot_of(block_ids, dense, e.src_block_id);
+                    let v: SlotLookup = block_slot_of(block_ids, dense, e.dst_block_id);
+                    match u.found && v.found && u.slot == start_slot && v.slot < block_ids.length {
+                        true -> {
+                            reached[v.slot] = true;
+                        },
+                        false -> {
+                        }
+                    };
+                    seed_outgoing_from_slot(block_ids, dense, edges, start_slot, reached, idx + 1u64)
+                },
+                false -> seed_outgoing_from_slot(block_ids, dense, edges, start_slot, reached, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine mark_multi_block_cycles_loop(
+    block_ids: @[u64],
+    dense: bool,
+    edges: @[FlowEdgeSpec],
+    in_cycle: @mutable [bool],
+    reached: @mutable [bool],
+    slot: u64
+)
+    requires block_ids.length <= in_cycle.length
+    requires block_ids.length <= reached.length
+    requires slot <= block_ids.length
+    terminates by block_ids.length - slot
+{
+    match slot >= block_ids.length {
+        true -> {
+        },
+        false -> {
+            match !in_cycle[slot] {
+                true -> {
+                    clear_bools(reached, block_ids.length, 0u64);
+                    seed_outgoing_from_slot(block_ids, dense, edges, slot, reached, 0u64);
+                    expand_reach_rounds(block_ids, dense, edges, reached, block_ids.length);
+                    match reached[slot] {
+                        true -> {
+                            in_cycle[slot] = true;
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            mark_multi_block_cycles_loop(block_ids, dense, edges, in_cycle, reached, slot + 1u64)
+        }
+    }
+}
+
+public data DeadTailCheck [copy] {
+    ineligible: bool;
+    block_unsafe: bool;
+    block_in_cycle: bool;
+    has_derivation: bool;
+    has_whole_def: bool;
+    first_whole_def: u64;
+    has_non_def_touch: bool;
+    first_non_def_touch: u64;
+    single_plain_fallthrough_next: bool;
+    next_predecessor_count: u64;
+}
+
+// Mirrors per-place cutoff admission in `build_dead_tail_cutoff`.
+public machine dead_tail_cutoff_admitted(
+    c: DeadTailCheck
+) -> bool {
+    let cycle_ok: bool = match !c.block_in_cycle {
+        true -> true,
+        false -> !c.has_derivation && c.has_whole_def && (!c.has_non_def_touch || c.first_non_def_touch > c.first_whole_def)
+    };
+    !c.ineligible && !c.block_unsafe && cycle_ok && c.single_plain_fallthrough_next && c.next_predecessor_count == 1u64
+}
+
+public data DepPair [copy] {
+    child_idx: u64;
+    parent_idx: u64;
+}
+
+// Mirrors `propagate_live_dependencies` over dense candidate indices.
+public machine propagate_live_deps(
+    deps: @[DepPair],
+    live: @mutable [bool],
+    count: u64
+)
+    requires count <= live.length
+{
+    propagate_live_rounds(deps, live, count, count)
+}
+
+machine propagate_live_step(
+    deps: @[DepPair],
+    live: @mutable [bool],
+    count: u64,
+    idx: u64,
+    changed: bool
+) -> bool
+    requires count <= live.length
+    requires idx <= deps.length
+    terminates by deps.length - idx
+{
+    match idx >= deps.length {
+        true -> changed,
+        false -> {
+            let d: DepPair = deps[idx];
+            match d.child_idx < count && d.parent_idx < count && live[d.child_idx] && !live[d.parent_idx] {
+                true -> {
+                    live[d.parent_idx] = true;
+                    propagate_live_step(deps, live, count, idx + 1u64, true)
+                },
+                false -> propagate_live_step(deps, live, count, idx + 1u64, changed)
+            }
+        }
+    }
+}
+
+machine propagate_live_rounds(
+    deps: @[DepPair],
+    live: @mutable [bool],
+    count: u64,
+    rounds: u64
+)
+    requires count <= live.length
+    terminates by rounds
+{
+    match rounds == 0u64 {
+        true -> {
+        },
+        false ->
+            match propagate_live_step(deps, live, count, 0u64, false) {
+                true -> propagate_live_rounds(deps, live, count, rounds - 1u64),
+                false -> {
+                }
+            }
+    }
+}
+
+public data OrderResult [copy] {
+    status: u32;
+    emitted_count: u64;
+}
+
+// Mirrors parent-pruning + lexicographic Kahn ordering in `machine_candidates`.
+public machine order_reference_ends(
+    count: u64,
+    selected: @mutable [bool],
+    deps: @[DepPair],
+    in_degree: @mutable [u64],
+    emitted: @mutable [bool],
+    out_order: @mutable [u64]
+) -> OrderResult
+    requires count <= selected.length
+    requires count <= in_degree.length
+    requires count <= emitted.length
+    requires count <= out_order.length
+{
+    match deps.length == 0u64 {
+        true -> {
+            let n: u64 = emit_selected_ascending(count, selected, out_order, 0u64, 0u64);
+            OrderResult { status: ERR_OK, emitted_count: n }
+        },
+        false -> {
+            prune_parents_rounds(count, selected, deps, count);
+            clear_u64s(in_degree, count, 0u64);
+            clear_bools(emitted, count, 0u64);
+            count_in_degrees_loop(count, selected, deps, in_degree, 0u64);
+            let total_selected: u64 = count_selected_loop(count, selected, 0u64, 0u64);
+            kahn_emit_loop(count, selected, deps, in_degree, emitted, out_order, 0u64, total_selected, count)
+        }
+    }
+}
+
+machine emit_selected_ascending(
+    count: u64,
+    selected: @[bool],
+    out_order: @mutable [u64],
+    idx: u64,
+    out_len: u64
+) -> u64
+    requires count <= selected.length
+    requires count <= out_order.length
+    requires idx <= count
+    requires out_len <= idx
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> out_len,
+        false ->
+            match selected[idx] {
+                true -> {
+                    out_order[out_len] = idx;
+                    emit_selected_ascending(count, selected, out_order, idx + 1u64, out_len + 1u64)
+                },
+                false -> emit_selected_ascending(count, selected, out_order, idx + 1u64, out_len)
+            }
+    }
+}
+
+machine prune_parents_step(
+    count: u64,
+    selected: @mutable [bool],
+    deps: @[DepPair],
+    idx: u64,
+    removed: bool
+) -> bool
+    requires count <= selected.length
+    requires idx <= deps.length
+    terminates by deps.length - idx
+{
+    match idx >= deps.length {
+        true -> removed,
+        false -> {
+            let d: DepPair = deps[idx];
+            match d.parent_idx < count && selected[d.parent_idx] && (d.child_idx >= count || !selected[d.child_idx]) {
+                true -> {
+                    selected[d.parent_idx] = false;
+                    prune_parents_step(count, selected, deps, idx + 1u64, true)
+                },
+                false -> prune_parents_step(count, selected, deps, idx + 1u64, removed)
+            }
+        }
+    }
+}
+
+machine prune_parents_rounds(
+    count: u64,
+    selected: @mutable [bool],
+    deps: @[DepPair],
+    rounds: u64
+)
+    requires count <= selected.length
+    terminates by rounds
+{
+    match rounds == 0u64 {
+        true -> {
+        },
+        false ->
+            match prune_parents_step(count, selected, deps, 0u64, false) {
+                true -> prune_parents_rounds(count, selected, deps, rounds - 1u64),
+                false -> {
+                }
+            }
+    }
+}
+
+machine clear_u64s(
+    buf: @mutable [u64],
+    len: u64,
+    idx: u64
+)
+    requires len <= buf.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> {
+        },
+        false -> {
+            buf[idx] = 0u64;
+            clear_u64s(buf, len, idx + 1u64)
+        }
+    }
+}
+
+machine count_in_degrees_loop(
+    count: u64,
+    selected: @[bool],
+    deps: @[DepPair],
+    in_degree: @mutable [u64],
+    idx: u64
+)
+    requires count <= selected.length
+    requires count <= in_degree.length
+    requires idx <= deps.length
+    terminates by deps.length - idx
+{
+    match idx >= deps.length {
+        true -> {
+        },
+        false -> {
+            let d: DepPair = deps[idx];
+            match d.child_idx < count && d.parent_idx < count && selected[d.child_idx] && selected[d.parent_idx] {
+                true -> {
+                    in_degree[d.parent_idx] = in_degree[d.parent_idx] +% 1u64;
+                },
+                false -> {
+                }
+            };
+            count_in_degrees_loop(count, selected, deps, in_degree, idx + 1u64)
+        }
+    }
+}
+
+machine count_selected_loop(
+    count: u64,
+    selected: @[bool],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires count <= selected.length
+    requires idx <= count
+    requires acc <= idx
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> acc,
+        false -> {
+            let next_acc: u64 = match selected[idx] {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_selected_loop(count, selected, idx + 1u64, next_acc)
+        }
+    }
+}
+
+machine find_smallest_ready(
+    count: u64,
+    selected: @[bool],
+    in_degree: @[u64],
+    emitted: @[bool],
+    idx: u64
+) -> SlotLookup
+    requires count <= selected.length
+    requires count <= in_degree.length
+    requires count <= emitted.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> SlotLookup { found: false, slot: 0u64 },
+        false ->
+            match selected[idx] && !emitted[idx] && in_degree[idx] == 0u64 {
+                true -> SlotLookup { found: true, slot: idx },
+                false -> find_smallest_ready(count, selected, in_degree, emitted, idx + 1u64)
+            }
+    }
+}
+
+machine decrement_parents_loop(
+    count: u64,
+    selected: @[bool],
+    deps: @[DepPair],
+    in_degree: @mutable [u64],
+    child_idx: u64,
+    idx: u64
+)
+    requires count <= selected.length
+    requires count <= in_degree.length
+    requires idx <= deps.length
+    terminates by deps.length - idx
+{
+    match idx >= deps.length {
+        true -> {
+        },
+        false -> {
+            let d: DepPair = deps[idx];
+            match d.child_idx == child_idx && d.parent_idx < count && selected[d.parent_idx] {
+                true -> {
+                    let cur_deg: u64 = in_degree[d.parent_idx];
+                    match cur_deg > 0u64 {
+                        true -> {
+                            in_degree[d.parent_idx] = cur_deg - 1u64;
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            decrement_parents_loop(count, selected, deps, in_degree, child_idx, idx + 1u64)
+        }
+    }
+}
+
+machine kahn_emit_loop(
+    count: u64,
+    selected: @[bool],
+    deps: @[DepPair],
+    in_degree: @mutable [u64],
+    emitted: @mutable [bool],
+    out_order: @mutable [u64],
+    emitted_count: u64,
+    total_selected: u64,
+    steps_left: u64
+) -> OrderResult
+    requires count <= selected.length
+    requires count <= in_degree.length
+    requires count <= emitted.length
+    requires count <= out_order.length
+    requires emitted_count <= count
+    terminates by steps_left
+{
+    match emitted_count >= total_selected {
+        true -> OrderResult { status: ERR_OK, emitted_count: emitted_count },
+        false ->
+            match steps_left == 0u64 {
+                true -> OrderResult { status: ERR_CYCLIC_ANCESTRY, emitted_count: emitted_count },
+                false -> {
+                    let next: SlotLookup = find_smallest_ready(count, selected, in_degree, emitted, 0u64);
+                    match !next.found || next.slot >= count || emitted_count >= count {
+                        true -> OrderResult { status: ERR_CYCLIC_ANCESTRY, emitted_count: emitted_count },
+                        false -> {
+                            emitted[next.slot] = true;
+                            out_order[emitted_count] = next.slot;
+                            decrement_parents_loop(count, selected, deps, in_degree, next.slot, 0u64);
+                            kahn_emit_loop(count, selected, deps, in_degree, emitted, out_order, emitted_count + 1u64, total_selected, steps_left - 1u64)
+                        }
+                    }
+                }
+            }
+    }
+}

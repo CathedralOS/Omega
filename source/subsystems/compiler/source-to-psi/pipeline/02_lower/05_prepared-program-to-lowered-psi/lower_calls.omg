@@ -6,6 +6,7 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use representations/mono.omg;
 use representations/mono_core.omg as mcor;
+use pipeline/01_analyze/04_typed-program-to-prepared-program/content_projection.omg;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/record_omission.omg as ro;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_alias.omg as lali;
@@ -962,47 +963,19 @@ public machine lower_inline_record_lit_by_did(
         let ty: u16 = |psi|::TY_DATA_BASE + (did as u16);
         let d: |ptab|::Decl = prog.decls[did];
         let fc: u64 = |llfp|::count_data_leaves(src, prog, did);
-        let pid: u64 = match fc > 4 {
-            true ->
-                |psi|::push_place_sized_anon(
-                    ir,
-                    |psi|::Place {
-                        kind: |psi|::PLACE_LOCAL,
-                        mutable_flag: 1,
-                        copy_kind: d.copy_kind,
-                        lifetime_origin: 0,
-                        type_id: ty,
-                        elem_type: 0,
-                        name_start: 0,
-                        name_len: 0,
-                        byte_offset: 0,
-                        check_slot: 0,
-                        field_count: fc
-                    },
-                    d.byte_size,
-                    d.align,
-                    pos
-                ),
-            _ ->
-                |psi|::push_place_sized(
-                    ir,
-                    |psi|::Place {
-                        kind: |psi|::PLACE_LOCAL,
-                        mutable_flag: 1,
-                        copy_kind: d.copy_kind,
-                        lifetime_origin: 0,
-                        type_id: ty,
-                        elem_type: 0,
-                        name_start: 0,
-                        name_len: 0,
-                        byte_offset: 0,
-                        check_slot: 0,
-                        field_count: fc
-                    },
-                    d.byte_size,
-                    d.align,
-                    pos
-                )
+        let constructor_place: |psi|::Place = |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: d.copy_kind,
+            type_id: ty,
+            field_count: fc,
+            ..
+        };
+        let erased_result: bool = ir.erased_mode != 0 && ty == ir.ret_type && |content_projection|::has_core_content_edge(src, prog, ir.decl_id);
+        let pid: u64 = match {
+            erased_result -> |psi|::push_place_erased(ir, constructor_place, pos),
+            fc > 4 -> |psi|::push_place_sized_anon(ir, constructor_place, d.byte_size, d.align, pos),
+            _ -> |psi|::push_place_sized(ir, constructor_place, d.byte_size, d.align, pos)
         };
         let exp_base: u16 = match expected_ty > |psi|::TY_QUAL_BASE {
             true -> |psi|::strip_domains(prog, expected_ty),

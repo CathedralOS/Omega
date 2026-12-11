@@ -573,6 +573,33 @@ machine m22_g6_diagnostics_renderer(
     |fix|::require_true(test_g6_diagnostics_renderer(ts, prog, ir, cs));
 }
 
+machine m22_subtraction_diagnostics(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies |fix|::AppTsProgIrCsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable buf: |diag|::DiagBuffer;
+    let unsigned_ok: bool = |cli|::cli_check_source_diag("unsigned.omg", "machine main() -> u64 { 0u64 - 1u64 }", ts, prog, ir, cs, @mutable buf);
+    |fix|::require_true(!unsigned_ok && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW && slice_contains(
+        @buf.bytes[..],
+        buf.len,
+        "exact arithmetic may overflow `u64` in this subtraction"
+    ));
+    let signed_ok: bool = |cli|::cli_check_source_diag("signed.omg", "machine main() -> i8 { 127i8 - (-1i8) }", ts, prog, ir, cs, @mutable buf);
+    |fix|::require_true(!signed_ok && cs.err_kind == |cst|::CHK_SUB_UNDERFLOW && slice_contains(
+        @buf.bytes[..],
+        buf.len,
+        "exact arithmetic may overflow `i8` in this subtraction"
+    ));
+    let safe: bool = |cli|::cli_check_source_diag("safe.omg", "machine main(a: u8) -> u8 { a - 0u8 }", ts, prog, ir, cs, @mutable buf);
+    |fix|::require_true(safe && buf.len == 0);
+}
+
 machine m22_g7_package_wave_scheduler()
     satisfies |fix|::AppUnitTests::run
     crashes? Trap

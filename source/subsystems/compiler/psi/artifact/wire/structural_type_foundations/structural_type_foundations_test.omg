@@ -1,0 +1,256 @@
+use structural_type_foundations.omg as stf;
+
+public trait StructuralTypeFoundationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_envelope_and_endian_bit_conflicts()
+    satisfies StructuralTypeFoundationsTests::run
+    crashes? Trap
+{
+    let f_with_storage: [|stf|::FieldDeclSpec; 1] = [|stf|::FieldDeclSpec { field_id: 1u64, identity: 10u32, is_erased_relevance: false, field_kind: |stf|::FIELD_SCALAR, has_valid_atomic_scalar: false, structural_type_id: 0u64, erased_type_identity: 0u32, has_storage: true, has_byte_offset: true, byte_offset: 0u64, has_element_stride: false, element_stride: 0u64, bit_start: 0u64, bit_end: 8u64, has_bit_range: true, overlay_group: 0u32, has_overlay_group: false }];
+    let no_fields: [|stf|::FieldDeclSpec; 0] = [];
+
+    // Field storage allowed only on Authored or AccessView records; refused on Packed / Sum / Mixed.
+    require_true(|stf|::validate_field_storage_envelope(|stf|::SHAPE_RECORD, |stf|::REC_STORAGE_AUTHORED, @f_with_storage[..], @no_fields[..]) == |stf|::ERR_OK);
+    require_true(|stf|::validate_field_storage_envelope(|stf|::SHAPE_RECORD, |stf|::REC_STORAGE_PACKED, @f_with_storage[..], @no_fields[..]) == |stf|::ERR_FIELD_STORAGE_ENVELOPE);
+    require_true(|stf|::validate_field_storage_envelope(|stf|::SHAPE_SUM, |stf|::REC_STORAGE_PACKED, @no_fields[..], @f_with_storage[..]) == |stf|::ERR_FIELD_STORAGE_ENVELOPE);
+
+    // Endianness-dependent bit conflict (mirrors `a_whole_field_and_a_low_transfer_byte_overlap_according_to_the_target`).
+    let low_le: |stf|::BitRangeSpec = |stf|::low_byte_transfer_bit_range(0u64, 2u64, true);
+    let low_be: |stf|::BitRangeSpec = |stf|::low_byte_transfer_bit_range(0u64, 2u64, false);
+    let whole_b0: |stf|::BitRangeSpec = |stf|::BitRangeSpec {
+        start: 0u64,
+        end: 8u64,
+        field_id: 2u64,
+        has_group: false,
+        group: 0u32
+    };
+    let whole_b1: |stf|::BitRangeSpec = |stf|::BitRangeSpec {
+        start: 8u64,
+        end: 16u64,
+        field_id: 2u64,
+        has_group: false,
+        group: 0u32
+    };
+    let pair_le_hit: [|stf|::BitRangeSpec; 2] = [low_le, whole_b0];
+    let pair_le_ok: [|stf|::BitRangeSpec; 2] = [low_le, whole_b1];
+    let pair_be_hit: [|stf|::BitRangeSpec; 2] = [low_be, whole_b1];
+    let pair_be_ok: [|stf|::BitRangeSpec; 2] = [low_be, whole_b0];
+    require_true(|stf|::has_conflicting_bit_ranges(@pair_le_hit[..], 2u64));
+    require_true(!|stf|::has_conflicting_bit_ranges(@pair_le_ok[..], 2u64));
+    require_true(|stf|::has_conflicting_bit_ranges(@pair_be_hit[..], 2u64));
+    require_true(!|stf|::has_conflicting_bit_ranges(@pair_be_ok[..], 2u64));
+
+    // Same overlay group permits overlapping bits across distinct fields.
+    let overlay_ok: [|stf|::BitRangeSpec; 2] = [
+        |stf|::BitRangeSpec {
+            start: 0u64,
+            end: 8u64,
+            field_id: 1u64,
+            has_group: true,
+            group: 7u32
+        },
+        |stf|::BitRangeSpec {
+            start: 0u64,
+            end: 8u64,
+            field_id: 2u64,
+            has_group: true,
+            group: 7u32
+        }
+    ];
+    require_true(!|stf|::has_conflicting_bit_ranges(@overlay_ok[..], 2u64));
+}
+
+public machine test_catalog_type_shape_validation()
+    satisfies StructuralTypeFoundationsTests::run
+    crashes? Trap
+{
+    let types: [u64; 2] = [1u64, 2u64];
+    let referents: [u64; 1] = [10u64];
+    let attachments: [u64; 1] = [2u64];
+    let no_fields: [|stf|::FieldDeclSpec; 0] = [];
+    let no_cases: [|stf|::CaseDeclSpec; 0] = [];
+    mutable scratch: [|stf|::BitRangeSpec; 4];
+
+    // Valid authored record with 2 disjoint 8-bit fields in a 2-byte record.
+    let rec_decl: |stf|::TypeDeclSpec = |stf|::TypeDeclSpec {
+        id: 2u64,
+        declaration_identity: 5u32,
+        identity: 5u32,
+        shape_kind: |stf|::SHAPE_RECORD,
+        target_sum_resolved: false,
+        owns_linear_claim: false,
+        multiplicity: |stf|::MULT_AFFINE,
+        is_copyable: false,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        has_nominal_cleanup: false,
+        has_erased_lifetimes: false,
+        has_quotient_carrier: false,
+        has_requires: false,
+        has_scalar_restriction: false,
+        restriction_requires_evidence: false,
+        restriction_carrier_matches: false,
+        referent_or_element_id: 0u64,
+        access: |stf|::ACCESS_OWNED,
+        has_access: false,
+        atomic_cell_supported: false,
+        record_storage_kind: |stf|::REC_STORAGE_AUTHORED,
+        record_byte_size: 2u64,
+        record_byte_alignment: 2u64
+    };
+    let rec_fields_ok: [|stf|::FieldDeclSpec; 2] = [
+        |stf|::FieldDeclSpec {
+            field_id: 1u64,
+            identity: 11u32,
+            is_erased_relevance: false,
+            field_kind: |stf|::FIELD_SCALAR,
+            has_valid_atomic_scalar: false,
+            structural_type_id: 0u64,
+            erased_type_identity: 0u32,
+            has_storage: true,
+            has_byte_offset: true,
+            byte_offset: 0u64,
+            has_element_stride: false,
+            element_stride: 0u64,
+            bit_start: 0u64,
+            bit_end: 8u64,
+            has_bit_range: true,
+            overlay_group: 0u32,
+            has_overlay_group: false
+        },
+        |stf|::FieldDeclSpec {
+            field_id: 2u64,
+            identity: 12u32,
+            is_erased_relevance: false,
+            field_kind: |stf|::FIELD_ERASED,
+            has_valid_atomic_scalar: false,
+            structural_type_id: 0u64,
+            erased_type_identity: 99u32,
+            has_storage: true,
+            has_byte_offset: true,
+            byte_offset: 1u64,
+            has_element_stride: false,
+            element_stride: 0u64,
+            bit_start: 8u64,
+            bit_end: 16u64,
+            has_bit_range: true,
+            overlay_group: 0u32,
+            has_overlay_group: false
+        }
+    ];
+    // Passes because id=2 is in `attachments` (hoisted allow_attachment_erased = true!).
+    require_true(|stf|::validate_catalog_type_shape(
+        rec_decl,
+        @types[..],
+        @referents[..],
+        @attachments[..],
+        @rec_fields_ok[..],
+        @no_cases[..],
+        @no_fields[..],
+        @mutable scratch[..]
+    ) == |stf|::ERR_OK);
+    // Without attachment storage entry, non-erased relevance on FIELD_ERASED is refused.
+    let no_att: [u64; 0] = [];
+    require_true(|stf|::validate_catalog_type_shape(
+        rec_decl,
+        @types[..],
+        @referents[..],
+        @no_att[..],
+        @rec_fields_ok[..],
+        @no_cases[..],
+        @no_fields[..],
+        @mutable scratch[..]
+    ) == |stf|::ERR_INCOMPLETE_ATTACHMENT_ERASED);
+
+    // Reference to referent 10 with SharedBorrow passes; Owned access fails immediately.
+    let ref_ok: |stf|::TypeDeclSpec = |stf|::TypeDeclSpec {
+        id: 3u64,
+        declaration_identity: 6u32,
+        identity: 6u32,
+        shape_kind: |stf|::SHAPE_REFERENCE,
+        target_sum_resolved: false,
+        owns_linear_claim: false,
+        multiplicity: |stf|::MULT_UNRESTRICTED,
+        is_copyable: true,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: false,
+        has_nominal_cleanup: false,
+        has_erased_lifetimes: false,
+        has_quotient_carrier: false,
+        has_requires: false,
+        has_scalar_restriction: false,
+        restriction_requires_evidence: false,
+        restriction_carrier_matches: false,
+        referent_or_element_id: 10u64,
+        access: |stf|::ACCESS_SHARED_BORROW,
+        has_access: true,
+        atomic_cell_supported: false,
+        record_storage_kind: |stf|::REC_STORAGE_PACKED,
+        record_byte_size: 0u64,
+        record_byte_alignment: 0u64
+    };
+    let ref_owned: |stf|::TypeDeclSpec = |stf|::TypeDeclSpec {
+        id: 3u64,
+        declaration_identity: 6u32,
+        identity: 6u32,
+        shape_kind: |stf|::SHAPE_REFERENCE,
+        target_sum_resolved: false,
+        owns_linear_claim: false,
+        multiplicity: |stf|::MULT_UNRESTRICTED,
+        is_copyable: true,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: false,
+        has_nominal_cleanup: false,
+        has_erased_lifetimes: false,
+        has_quotient_carrier: false,
+        has_requires: false,
+        has_scalar_restriction: false,
+        restriction_requires_evidence: false,
+        restriction_carrier_matches: false,
+        referent_or_element_id: 10u64,
+        access: |stf|::ACCESS_OWNED,
+        has_access: true,
+        atomic_cell_supported: false,
+        record_storage_kind: |stf|::REC_STORAGE_PACKED,
+        record_byte_size: 0u64,
+        record_byte_alignment: 0u64
+    };
+    require_true(|stf|::validate_catalog_type_shape(
+        ref_ok,
+        @types[..],
+        @referents[..],
+        @no_att[..],
+        @no_fields[..],
+        @no_cases[..],
+        @no_fields[..],
+        @mutable scratch[..]
+    ) == |stf|::ERR_OK);
+    require_true(|stf|::validate_catalog_type_shape(
+        ref_owned,
+        @types[..],
+        @referents[..],
+        @no_att[..],
+        @no_fields[..],
+        @no_cases[..],
+        @no_fields[..],
+        @mutable scratch[..]
+    ) == |stf|::ERR_REFERENCE_INVALID);
+}

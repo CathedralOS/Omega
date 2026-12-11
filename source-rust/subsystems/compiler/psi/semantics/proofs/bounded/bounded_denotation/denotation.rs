@@ -32,12 +32,12 @@ impl<K: Eq + Hash, V> FlatIndexMap<K, V> {
             return None;
         }
         let mask = self.slots.len() - 1;
-        let mut idx = Self::hash_key(key) & mask;
-        while let Some((existing, value)) = &self.slots[idx] {
+        let mut slot_index = Self::hash_key(key) & mask;
+        while let Some((existing, value)) = &self.slots[slot_index] {
             if existing == key {
                 return Some(value);
             }
-            idx = (idx + 1) & mask;
+            slot_index = (slot_index + 1) & mask;
         }
         None
     }
@@ -47,14 +47,14 @@ impl<K: Eq + Hash, V> FlatIndexMap<K, V> {
             self.grow();
         }
         let mask = self.slots.len() - 1;
-        let mut idx = Self::hash_key(&key) & mask;
-        while let Some((existing, existing_value)) = &mut self.slots[idx] {
+        let mut slot_index = Self::hash_key(&key) & mask;
+        while let Some((existing, existing_value)) = &mut self.slots[slot_index] {
             if existing == &key {
                 return Some(std::mem::replace(existing_value, value));
             }
-            idx = (idx + 1) & mask;
+            slot_index = (slot_index + 1) & mask;
         }
-        self.slots[idx] = Some((key, value));
+        self.slots[slot_index] = Some((key, value));
         self.len += 1;
         None
     }
@@ -78,11 +78,11 @@ impl<K: Eq + Hash, V> FlatIndexMap<K, V> {
         next.resize_with(new_cap, || None);
         let mask = new_cap - 1;
         for entry in self.slots.drain(..).flatten() {
-            let mut idx = Self::hash_key(&entry.0) & mask;
-            while next[idx].is_some() {
-                idx = (idx + 1) & mask;
+            let mut slot_index = Self::hash_key(&entry.0) & mask;
+            while next[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
             }
-            next[idx] = Some(entry);
+            next[slot_index] = Some(entry);
         }
         self.slots = next;
     }
@@ -99,16 +99,22 @@ impl<'a, K: Eq + Hash, V> FlatIndexEntry<'a, K, V> {
             self.map.grow();
         }
         let mask = self.map.slots.len() - 1;
-        let mut idx = FlatIndexMap::<K, V>::hash_key(&self.key) & mask;
-        while let Some((existing, _)) = &self.map.slots[idx] {
+        let mut slot_index = FlatIndexMap::<K, V>::hash_key(&self.key) & mask;
+        while let Some((existing, _)) = &self.map.slots[slot_index] {
             if existing == &self.key {
-                return &mut self.map.slots[idx].as_mut().expect("occupied slot").1;
+                return &mut self.map.slots[slot_index]
+                    .as_mut()
+                    .expect("occupied slot")
+                    .1;
             }
-            idx = (idx + 1) & mask;
+            slot_index = (slot_index + 1) & mask;
         }
-        self.map.slots[idx] = Some((self.key, default));
+        self.map.slots[slot_index] = Some((self.key, default));
         self.map.len += 1;
-        &mut self.map.slots[idx].as_mut().expect("inserted slot").1
+        &mut self.map.slots[slot_index]
+            .as_mut()
+            .expect("inserted slot")
+            .1
     }
 }
 
@@ -343,27 +349,29 @@ impl Denotation {
     }
 
     pub(super) fn constant(&mut self, decl: u32) -> TermHandle {
-        let idx = decl as usize;
-        if let Some(&Some(h)) = self.tables.constants.get(idx) {
-            return h;
+        let declaration_index = decl as usize;
+        if let Some(&Some(constant_term)) = self.tables.constants.get(declaration_index) {
+            return constant_term;
         }
-        let h = self.arena.insert(Term::Constant {
+        let constant_term = self.arena.insert(Term::Constant {
             declaration: decl,
             levels: Vec::new(),
         });
-        if self.tables.constants.len() <= idx {
-            self.tables.constants.resize(idx + 1, None);
+        if self.tables.constants.len() <= declaration_index {
+            self.tables.constants.resize(declaration_index + 1, None);
         }
-        self.tables.constants[idx] = Some(h);
-        h
+        self.tables.constants[declaration_index] = Some(constant_term);
+        constant_term
     }
 
     pub(super) fn record_closed_math_value(&mut self, pos: u32, value: BigInt) {
-        let idx = pos as usize;
-        if self.tables.closed_math_values.len() <= idx {
-            self.tables.closed_math_values.resize(idx + 1, None);
+        let declaration_index = pos as usize;
+        if self.tables.closed_math_values.len() <= declaration_index {
+            self.tables
+                .closed_math_values
+                .resize(declaration_index + 1, None);
         }
-        self.tables.closed_math_values[idx] = Some(value);
+        self.tables.closed_math_values[declaration_index] = Some(value);
     }
 
     pub(super) fn closed_math_value(&self, term: TermHandle) -> Option<BigInt> {
@@ -379,35 +387,37 @@ impl Denotation {
     pub(super) fn interned_slot(
         &mut self,
         slot: impl Fn(&mut Self) -> &mut Option<u32>,
-        ty_fn: impl FnOnce(&mut Self) -> Result<TermHandle, BoundedDenotationError>,
+        build_type: impl FnOnce(&mut Self) -> Result<TermHandle, BoundedDenotationError>,
     ) -> Result<u32, BoundedDenotationError> {
-        if let Some(p) = *slot(self) {
-            return Ok(p);
+        if let Some(declaration_index) = *slot(self) {
+            return Ok(declaration_index);
         }
-        let ty = ty_fn(self)?;
-        if let Some(p) = *slot(self) {
-            return Ok(p);
+        let declaration_type = build_type(self)?;
+        if let Some(declaration_index) = *slot(self) {
+            return Ok(declaration_index);
         }
-        let p = self.position()?;
-        self.declarations.push(Declaration::assumption(0, ty));
-        *slot(self) = Some(p);
-        Ok(p)
+        let declaration_index = self.position()?;
+        self.declarations
+            .push(Declaration::assumption(0, declaration_type));
+        *slot(self) = Some(declaration_index);
+        Ok(declaration_index)
     }
 
     pub(super) fn interned_keyed<K, M: PositionRoster<K>>(
         &mut self,
         roster: impl Fn(&mut Self) -> &mut M,
         key: K,
-        ty_fn: impl FnOnce(&mut Self) -> Result<TermHandle, BoundedDenotationError>,
+        build_type: impl FnOnce(&mut Self) -> Result<TermHandle, BoundedDenotationError>,
     ) -> Result<u32, BoundedDenotationError> {
-        if let Some(p) = roster(self).roster_position(&key) {
-            return Ok(p);
+        if let Some(declaration_index) = roster(self).roster_position(&key) {
+            return Ok(declaration_index);
         }
-        let ty = ty_fn(self)?;
-        let p = self.position()?;
-        self.declarations.push(Declaration::assumption(0, ty));
-        roster(self).record_position(key, p);
-        Ok(p)
+        let declaration_type = build_type(self)?;
+        let declaration_index = self.position()?;
+        self.declarations
+            .push(Declaration::assumption(0, declaration_type));
+        roster(self).record_position(key, declaration_index);
+        Ok(declaration_index)
     }
 
     pub(super) fn integer(&mut self) -> Result<u32, BoundedDenotationError> {
@@ -1592,23 +1602,27 @@ impl Denotation {
                 .ok_or(BoundedDenotationError::Unsupported(
                     "float meaning source type",
                 ))?;
-        let pos = if let Some(&p) = self.tables.projections.get(&format) {
-            p
-        } else {
-            let raw = self.carrier(source.scalar_type())?;
-            let meaning = self.meaning_carrier(format)?;
-            let ty = self.pi(raw, meaning);
-            let v0 = self.var(0);
-            let snd_v0 = self.snd(v0);
-            let body = self.lam(raw, snd_v0);
-            let p = self.position()?;
-            self.declarations.push(Declaration::definition(0, ty, body));
-            self.tables.projections.insert(format, p);
-            p
-        };
-        let project = self.constant(pos);
-        let raw = self.scalar_term(source)?;
-        let term = self.arena.apply_arguments(project, &[raw]);
+        let projection_declaration_index =
+            if let Some(&declaration_index) = self.tables.projections.get(&format) {
+                declaration_index
+            } else {
+                let source_carrier = self.carrier(source.scalar_type())?;
+                let meaning_carrier = self.meaning_carrier(format)?;
+                let projection_type = self.pi(source_carrier, meaning_carrier);
+                let bound_source_value = self.var(0);
+                let projected_meaning = self.snd(bound_source_value);
+                let body = self.lam(source_carrier, projected_meaning);
+                let declaration_index = self.position()?;
+                self.declarations
+                    .push(Declaration::definition(0, projection_type, body));
+                self.tables.projections.insert(format, declaration_index);
+                declaration_index
+            };
+        let projection_function = self.constant(projection_declaration_index);
+        let source_term = self.scalar_term(source)?;
+        let term = self
+            .arena
+            .apply_arguments(projection_function, &[source_term]);
         self.tables.projected_terms.insert(source.clone(), term);
         Ok(term)
     }
@@ -1755,20 +1769,23 @@ impl Denotation {
                     | "divide_toward_positive"
                     | "divide_toward_negative"),
                 ),
-                &[x, y],
+                &[dividend, divisor],
             ) => {
                 let (_, _, _, _, _, ia, ids) = self.ensure_ieee_div_sqrt_ops()?;
-                let fmt_c = fmt_const(self, ia);
-                let dir_decl = match name {
+                let format_constant = fmt_const(self, ia);
+                let direction_declaration = match name {
                     "divide" => ia.dir_rne,
                     "divide_toward_zero" => ia.dir_rtz,
                     "divide_toward_positive" => ia.dir_rtp,
                     "divide_toward_negative" => ia.dir_rtn,
                     _ => unreachable!(),
                 };
-                let f = self.constant(ids.ieee_div);
-                let dir_c = self.constant(dir_decl);
-                self.arena.apply_arguments(f, &[fmt_c, dir_c, x, y])
+                let divide_function = self.constant(ids.ieee_div);
+                let direction_constant = self.constant(direction_declaration);
+                self.arena.apply_arguments(
+                    divide_function,
+                    &[format_constant, direction_constant, dividend, divisor],
+                )
             }
             (
                 FloatSemanticName::Fixed(
@@ -1777,20 +1794,23 @@ impl Denotation {
                     | "square_root_toward_positive"
                     | "square_root_toward_negative"),
                 ),
-                &[x],
+                &[operand],
             ) => {
                 let (_, _, _, _, _, ia, ids) = self.ensure_ieee_div_sqrt_ops()?;
-                let fmt_c = fmt_const(self, ia);
-                let dir_decl = match name {
+                let format_constant = fmt_const(self, ia);
+                let direction_declaration = match name {
                     "square_root" => ia.dir_rne,
                     "square_root_toward_zero" => ia.dir_rtz,
                     "square_root_toward_positive" => ia.dir_rtp,
                     "square_root_toward_negative" => ia.dir_rtn,
                     _ => unreachable!(),
                 };
-                let f = self.constant(ids.ieee_sqrt);
-                let dir_c = self.constant(dir_decl);
-                self.arena.apply_arguments(f, &[fmt_c, dir_c, x])
+                let square_root_function = self.constant(ids.ieee_sqrt);
+                let direction_constant = self.constant(direction_declaration);
+                self.arena.apply_arguments(
+                    square_root_function,
+                    &[format_constant, direction_constant, operand],
+                )
             }
             _ => return Ok(None),
         };

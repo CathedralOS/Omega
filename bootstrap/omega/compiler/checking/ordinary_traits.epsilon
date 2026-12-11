@@ -1,0 +1,185 @@
+// A concrete Unit requirement has no static substitutions. Mutable arguments
+// retain their checked referent and position. The requirement permits an
+// unguarded Trap or divergence only when it declares that ceiling. A satisfier
+// still has its own checked body and effects.
+machine OmegaScalarCompiler::check_unit_trait(@mutable self, source: @[u8], item: OmegaTraitSyntax) -> i32 {
+    transition (self.construction.active == 0) && (item.static_parameter_count == 0) &&
+        (item.parent_count == 0) && (item.requirement_count == 1) {
+        true -> signature(self.parser.callable_signatures[item.first_requirement])
+        _ -> unsupported()
+    }
+    machine signature(row: OmegaCallableSignatureSyntax) {
+        transition (row.static_parameter_count == 0) && (self.mutable_signature_parameters(source, row.first_parameter, row.parameter_count) == 1) &&
+            (row.has_return_type == 0) && (row.callback_count == 0) && (row.predicate_count == 0) &&
+            (self.unit_requirement_effects(source, row.first_clause, row.clause_count) >= 0) {
+            true -> name(item.name)
+            _ -> unsupported()
+        }
+    }
+    machine name(span: OmegaRelativeSpan) {
+        transition (self.parser.reserved_namespace(source, span.start, span.end) == 0) &&
+            (self.supplier_name_count(source, span, OmegaDeclarationKind::OrdinaryTrait) == 1) &&
+            (self.supplier_name_count(source, span, OmegaDeclarationKind::Service) == 0) &&
+            (self.supplier_name_count(source, span, OmegaDeclarationKind::Alias) == 0) &&
+            (self.supplier_name_count(source, span, OmegaDeclarationKind::Data) == 0) &&
+            (self.supplier_name_count(source, span, OmegaDeclarationKind::Const) == 0) &&
+            (self.supplier_name_count(source, span, OmegaDeclarationKind::Machine) == 0) &&
+            (self.supplier_name_count(source, span, OmegaDeclarationKind::BoundaryMachine) == 0) &&
+            (self.supplier_name_count(source, span, OmegaDeclarationKind::Implementation) == 0) {
+            true -> return 1
+            _ -> unsupported()
+        }
+    }
+    machine unsupported() { self.record_incomplete(4, item.keyword.start); return 0; }
+}
+
+machine OmegaScalarCompiler::unit_requirement_effects(@mutable self, source: @[u8], first: i32, count: i32) -> i32 {
+    transition true { true -> clauses(first, 0) }
+    machine clauses(index: i32, flags: i32) {
+        transition index < first + count {
+            true -> clause(index, flags, self.parser.machine_clauses[index])
+            _ -> return flags
+        }
+    }
+    machine clause(index: i32, flags: i32, row: OmegaMachineClauseSyntax) {
+        transition row.kind {
+            OmegaMachineClauseKind::MayCrash -> crash(index, flags, row)
+            OmegaMachineClauseKind::EventualTermination -> add(index, flags, 2)
+            _ -> return -1
+        }
+    }
+    machine crash(index: i32, flags: i32, row: OmegaMachineClauseSyntax) {
+        transition (row.member_count == 1) && (row.guard_count == 0) {
+            true -> cause(index, flags, self.parser.members[row.first_member])
+            _ -> return -1
+        }
+    }
+    machine cause(index: i32, flags: i32, name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "Trap") {
+            1 -> add(index, flags, 1)
+            _ -> return -1
+        }
+    }
+    machine add(index: i32, flags: i32, bit: i32) {
+        transition (flags & bit) == 0 { true -> clauses(index + 1, flags | bit) _ -> return -1 }
+    }
+}
+
+machine OmegaScalarCompiler::check_unit_satisfaction(@mutable self, source: @[u8], item: OmegaMachineSyntax, index: i32) -> i32 {
+    let clause: OmegaMachineClauseSyntax = self.parser.machine_clauses[index];
+    transition (self.construction.active == 0) && (item.state_count > 0) && (clause.trait_type >= 0) &&
+        (clause.member_count == 2) && (clause.has_external_binding == 0) && (clause.by_keyword.end == 0) &&
+        (clause.view_member_count == 0) && (clause.view_argument_count == 0) {
+        true -> reference(self.parser.type_references[clause.trait_type].kind, self.parser.members[clause.first_member])
+        _ -> unsupported(clause.start)
+    }
+    machine reference(kind: OmegaTypeReferenceKind, name: OmegaRelativeSpan) {
+        transition kind {
+            OmegaTypeReferenceKind::Named -> selected(name, self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::OrdinaryTrait))
+            _ -> unsupported(self.parser.machine_clauses[index].start)
+        }
+    }
+    machine selected(name: OmegaRelativeSpan, owner: i32) {
+        transition owner >= 0 {
+            true -> checked(self.parser.ordinary_traits[owner])
+            _ -> absent(name)
+        }
+    }
+    machine absent(name: OmegaRelativeSpan) {
+        // A valid selector with no binding in the authoring file is invalid.
+        // A bound name may still denote a boundary or generic requirement.
+        transition (source[name.start] == '|') && (self.parser.file_selected_name(source[0..name.end], name.start) == 1) &&
+            (self.file_import_named(source, self.parser.sources.unit_at(name.start), self.parser.selector_alias) < 0) {
+            true -> reject(name.start)
+            _ -> unsupported(self.parser.machine_clauses[index].start)
+        }
+    }
+    machine checked(owner: OmegaTraitSyntax) {
+        transition self.check_unit_trait(source, owner) {
+            1 -> member(self.parser.callable_signatures[owner.first_requirement], self.parser.members[self.parser.machine_clauses[index].first_member + 1])
+            _ -> return 0
+        }
+    }
+    machine member(row: OmegaCallableSignatureSyntax, name: OmegaRelativeSpan) {
+        transition self.parser.sources.equal_name(source, row.name, name) {
+            1 -> shape(self.parser.machine_states[item.first_state], row)
+            _ -> reject(name.start)
+        }
+    }
+    machine shape(state: OmegaMachineStateSyntax, row: OmegaCallableSignatureSyntax) {
+        transition state.parameter_count == row.parameter_count {
+            true -> arguments(state, row)
+            _ -> reject(item.start)
+        }
+    }
+    machine arguments(state: OmegaMachineStateSyntax, row: OmegaCallableSignatureSyntax) {
+        transition self.check_mutable_signature_arguments(source, row.first_parameter, state.first_parameter, row.parameter_count) {
+            1 -> result(state, self.unit_requirement_effects(source, row.first_clause, row.clause_count))
+            _ -> return 0
+        }
+    }
+    machine result(state: OmegaMachineStateSyntax, effects: i32) {
+        transition state.has_return_type {
+            0 -> conditions(state, effects)
+            _ -> result_type(state, effects, self.scalar_type(source, state.return_type))
+        }
+    }
+    machine result_type(state: OmegaMachineStateSyntax, effects: i32, kind: i32) {
+        transition kind {
+            2 -> conditions(state, effects)
+            _ -> other_result(kind)
+        }
+    }
+    machine other_result(kind: i32) {
+        transition kind > 0 { true -> reject(item.start) _ -> unsupported(item.start) }
+    }
+    machine conditions(state: OmegaMachineStateSyntax, effects: i32) {
+        transition (state.static_parameter_count == 0) && (state.requirement_count == 0) {
+            true -> annotations(item.first_clause, effects, 0)
+            _ -> unsupported(item.start)
+        }
+    }
+    machine annotations(at: i32, effects: i32, seen: i32) {
+        transition at < item.first_clause + item.clause_count {
+            true -> annotation(at, effects, seen, self.parser.machine_clauses[at])
+            _ -> return 1
+        }
+    }
+    machine annotation(at: i32, effects: i32, seen: i32, row: OmegaMachineClauseSyntax) {
+        transition row.kind {
+            OmegaMachineClauseKind::Satisfies -> same(at, effects, seen)
+            OmegaMachineClauseKind::MayCrash -> crash(at, effects, seen, row)
+            OmegaMachineClauseKind::EventualTermination -> allowed(at, effects, seen, 2)
+            _ -> unsupported(row.start)
+        }
+    }
+    machine same(at: i32, effects: i32, seen: i32) {
+        transition at == index { true -> annotations(at + 1, effects, seen) _ -> reject(self.parser.machine_clauses[at].start) }
+    }
+    machine crash(at: i32, effects: i32, seen: i32, row: OmegaMachineClauseSyntax) {
+        transition (row.guard_count == 0) && (row.member_count == 1) {
+            true -> crash_cause(at, effects, seen, self.parser.members[row.first_member])
+            _ -> unsupported(row.start)
+        }
+    }
+    machine crash_cause(at: i32, effects: i32, seen: i32, name: OmegaRelativeSpan) {
+        transition self.span_equals(source, name.start, name.end, "Trap") {
+            1 -> allowed(at, effects, seen, 1)
+            _ -> reject(name.start)
+        }
+    }
+    machine allowed(at: i32, effects: i32, seen: i32, bit: i32) {
+        transition (effects & bit) == bit {
+            true -> unique(at, effects, seen, bit)
+            _ -> reject(self.parser.machine_clauses[at].start)
+        }
+    }
+    machine unique(at: i32, effects: i32, seen: i32, bit: i32) {
+        transition (seen & bit) == 0 {
+            true -> annotations(at + 1, effects, seen | bit)
+            _ -> unsupported(self.parser.machine_clauses[at].start)
+        }
+    }
+    machine reject(at: i32) { self.record_reject(-1, 4, at); return 0; }
+    machine unsupported(at: i32) { self.record_incomplete(4, at); return 0; }
+}

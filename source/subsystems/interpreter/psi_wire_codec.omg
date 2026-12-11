@@ -30,6 +30,7 @@ public const PSI_ERR_ORDER: u8 = 6;
 public const PSI_ERR_LIMIT: u8 = 7;
 public const PSI_ERR_SUMMARY_ABI: u8 = 8; // M20 Section 6 ABI hash mismatch
 public const PSI_ERR_SUMMARY_HASH: u8 = 9; // M20 Section 6 content SHA-256 mismatch
+public const PSI_ERR_INVOCATION_ONLY: u8 = 11; // An in-process Build cannot become a portable artifact.
 public const PSI_ERR_LINK_UNRESOLVED: u8 = 10; // M20 Cross-package linker unresolved symbol
 
 // --- `encoding.md` operation tags ---
@@ -178,6 +179,7 @@ public data PsiBuffer {
 }
 
 public data PsiModule {
+    build_invocation: bool;
     entry_machine_id: u64;
     machine_count: u64; // <= 2047 (1-based live slots 1..=machine_count)
     machine_ids: [u64; 2048];
@@ -198,6 +200,10 @@ public data PsiModule {
     // Flat ops across all blocks (1-based 1..=op_count):
     op_count: u64; // <= 4095
     op_tag: [u8; 4096];
+    // Checked boundary requirement and explicitly installed Build request, indexed by emitted operation.
+    // These belong to this in-process module and have no portable wire representation.
+    op_source_boundary: [u16; 4096];
+    op_build_request: [u8; 4096];
     op_res_ty: [u16; 4096];
     op_dst: [u64; 4096];
     op_arg0: [u64; 4096];
@@ -206,6 +212,8 @@ public data PsiModule {
     // Live Build admission. These bits are absent from saved Psi.
     has_memset_admission: bool;
     op_memset_extent: [u32; 4096];
+    has_native_provider_calls: bool;
+    op_native_provider_import: [u8; 4096]; // One-based ELF import roster row, live only.
     // Flat call args across all ops (1-based 1..=call_arg_count):
     call_arg_count: u64; // <= 2047
     call_args: [u64; 2048];
@@ -237,6 +245,16 @@ public data FrameWindow [copy] {
     base: u64;
     count: u64;
 }
+public const PSI_MAX_RETAINED_PROVIDER_HOMES: u64 = 32;
+
+public data RetainedProviderHome [copy] {
+    provider_instance: u64;
+    occurrence: u64;
+    guest_address: u64;
+    byte_count: u64;
+    owner_frame: u64;
+}
+
 public data PsiExecState {
     frame_depth: u64;
     frame_mid: [u64; 1024];
@@ -266,6 +284,32 @@ public data PsiExecState {
     act_pool: PsiActivationPool;
     work_budget: u64;
     steps: u64;
+    pending_native_provider_step: u64;
+    retained_provider_home_count: u64;
+    retained_provider_homes: [RetainedProviderHome; 32];
+}
+
+public machine frame_retained_by_provider(
+    state: @PsiExecState,
+    frame_index: u64
+) -> bool
+    terminates?
+{
+    scan_retained_frames(state, frame_index, 0)
+
+    machine scan_retained_frames(
+        state: @PsiExecState,
+        frame_index: u64,
+        home_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            home_index >= state.retained_provider_home_count || home_index >= PSI_MAX_RETAINED_PROVIDER_HOMES -> false,
+            state.retained_provider_homes[home_index].owner_frame == frame_index -> true,
+            _ -> scan_retained_frames(state, frame_index, home_index + 1)
+        }
+    }
 }
 
 // --- Reset helpers (O(1) metadata reset) ---
@@ -286,12 +330,14 @@ public machine reset_psi_module(
 )
     terminates?
 {
-    match m.has_memset_admission {
-        true -> clear_memset(m, 0),
+    match m.has_memset_admission || m.has_native_provider_calls {
+        true -> clear_live_foreign_calls(m, 0),
         _ -> {
         }
     };
     m.has_memset_admission = false;
+    m.has_native_provider_calls = false;
+    m.build_invocation = false;
     m.entry_machine_id = 0;
     m.machine_count = 0;
     m.blk_count = 0;
@@ -306,7 +352,7 @@ public machine reset_psi_module(
     m.big_place_count = 0;
     m.err_code = PSI_ERR_NONE;
     m.ok = false;
-    machine clear_memset(
+    machine clear_live_foreign_calls(
         m: @mutable PsiModule,
         i: u64
     )
@@ -315,7 +361,8 @@ public machine reset_psi_module(
         transition i <= m.op_count && i < PSI_MAX_OPS {
             true -> {
                 m.op_memset_extent[i] = 0;
-                clear_memset(m, i + 1)
+                m.op_native_provider_import[i] = 0;
+                clear_live_foreign_calls(m, i + 1)
             },
             _ -> {
             }
@@ -3245,9 +3292,11 @@ public const HOST_SVC_FOREIGN_MEMSET: u64 = 4294967297u64;
 
 public const PSI_STEP_CONTINUE: u8 = 0;
 public const PSI_STEP_HOST_CALL: u8 = 10;
+public const PSI_STEP_BUILD_REQUEST: u8 = 11;
+public const PSI_STEP_NATIVE_PROVIDER: u8 = 12;
 
 public data PsiHostStep [copy] {
-    status: u8; // 0=continue, 1..5=PSI_OUTCOME_*, 10=PSI_STEP_HOST_CALL
+    status: u8; // 0=continue, 1..5=PSI_OUTCOME_*, 10=host call, 11=Build request
     exit_code: u64;
     frame: u64;
     oidx: u64;

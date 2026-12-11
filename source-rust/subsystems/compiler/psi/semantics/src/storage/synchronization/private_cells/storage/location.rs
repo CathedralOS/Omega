@@ -160,9 +160,12 @@ impl Location {
         let tail_ranges = count_ranges(&self.path);
         match &self.root {
             Root::Allocation(_) => tail_ranges == self.indices.len(),
-            Root::Choice(homes) => homes
-                .iter()
-                .all(|w| count_ranges(&w.value.path) + tail_ranges == self.indices.len()),
+            Root::Choice(homes) => {
+                let Some(needed) = self.indices.len().checked_sub(tail_ranges) else {
+                    return false;
+                };
+                homes.iter().all(|w| count_ranges(&w.value.path) == needed)
+            }
         }
     }
 
@@ -178,6 +181,30 @@ impl Location {
         self.each_candidate(|allocation, path, _| visit(allocation, path));
     }
 
+    fn any_home(&self, visit: &mut impl FnMut(Allocation, &[Segment]) -> bool) -> bool {
+        match &self.root {
+            Root::Allocation(n) => visit(*n, &self.path),
+            Root::Choice(homes) => {
+                let mut scratch = Vec::new();
+                for group in homes.chunk_by(|a, b| a.value == b.value) {
+                    let home = &group[0].value;
+                    let matched = if self.path.is_empty() {
+                        visit(home.allocation, &home.path)
+                    } else {
+                        scratch.clear();
+                        scratch.extend_from_slice(&home.path);
+                        scratch.extend_from_slice(&self.path);
+                        visit(home.allocation, &scratch)
+                    };
+                    if matched {
+                        return true;
+                    }
+                }
+                false
+            }
+        }
+    }
+
     pub(super) fn each_candidate(
         &self,
         mut visit: impl FnMut(Allocation, &[Segment], Option<TargetBranches>),
@@ -185,6 +212,7 @@ impl Location {
         match &self.root {
             Root::Allocation(n) => visit(*n, &self.path, None),
             Root::Choice(homes) => {
+                let mut scratch = Vec::new();
                 let mut start = 0;
                 for group in homes.chunk_by(|a, b| a.value == b.value) {
                     let end = start + group.len();
@@ -197,9 +225,10 @@ impl Location {
                     if self.path.is_empty() {
                         visit(home.allocation, &home.path, paths);
                     } else {
-                        let mut path = home.path.clone();
-                        path.extend_from_slice(&self.path);
-                        visit(home.allocation, &path, paths);
+                        scratch.clear();
+                        scratch.extend_from_slice(&home.path);
+                        scratch.extend_from_slice(&self.path);
+                        visit(home.allocation, &scratch, paths);
                     }
                     start = end;
                 }
@@ -296,18 +325,11 @@ impl Location {
         if let (Root::Allocation(left), Root::Allocation(right)) = (&self.root, &other.root) {
             return left == right && crate::structural_paths_may_overlap(&self.path, &other.path);
         }
-        let mut overlap = false;
-        self.each_home(|left, first| {
-            if overlap {
-                return;
-            }
-            other.each_home(|right, second| {
-                if !overlap && left == right && crate::structural_paths_may_overlap(first, second) {
-                    overlap = true;
-                }
-            });
-        });
-        overlap
+        self.any_home(&mut |left, first| {
+            other.any_home(&mut |right, second| {
+                left == right && crate::structural_paths_may_overlap(first, second)
+            })
+        })
     }
 
     /// The extra projections below this exact selection, when it contains
@@ -315,10 +337,11 @@ impl Location {
     pub(in super::super) fn suffix<'a>(&self, other: &'a Self) -> Option<&'a [Segment]> {
         if self.root == other.root
             && self.indices == other.indices
+            && let Some(suffix) = other.path.strip_prefix(self.path.as_slice())
             && self.stable()
             && other.stable()
         {
-            other.path.strip_prefix(self.path.as_slice())
+            Some(suffix)
         } else {
             None
         }

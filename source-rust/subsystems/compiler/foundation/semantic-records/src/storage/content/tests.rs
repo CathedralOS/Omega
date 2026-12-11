@@ -23,17 +23,21 @@ fn projection(root: PlaceId, version: ContentPlaceVersion, field: &str) -> Conte
 #[test]
 fn separate_flattens_and_sorts_but_rejects_duplicate_authority() {
     let root = PlaceId::new(1).expect("place");
-    let a = projection(root, ContentPlaceVersion::Current, "a");
-    let b = projection(root, ContentPlaceVersion::Current, "b");
-    let c = projection(root, ContentPlaceVersion::Current, "c");
-    let nested = ContentTerm::Separate(vec![c.clone(), a.clone()]);
+    let first_field = projection(root, ContentPlaceVersion::Current, "a");
+    let second_field = projection(root, ContentPlaceVersion::Current, "b");
+    let third_field = projection(root, ContentPlaceVersion::Current, "c");
+    let nested = ContentTerm::Separate(vec![third_field.clone(), first_field.clone()]);
 
     assert_eq!(
-        ContentTerm::separate([b.clone(), nested]),
-        Ok(ContentTerm::Separate(vec![a.clone(), b.clone(), c]))
+        ContentTerm::separate([second_field.clone(), nested]),
+        Ok(ContentTerm::Separate(vec![
+            first_field.clone(),
+            second_field.clone(),
+            third_field
+        ]))
     );
     assert_eq!(
-        ContentTerm::separate([a.clone(), a]),
+        ContentTerm::separate([first_field.clone(), first_field]),
         Err(PropositionError::NonCanonicalContentSeparationOrder)
     );
 }
@@ -188,18 +192,20 @@ fn content_scalar_leaf_paths_and_projection_visits_preserve_exact_order() {
     assert_eq!(leaf.cmp(&nested), Ordering::Less);
 
     let root = PlaceId::new(1).expect("place");
-    let a = projection(root, ContentPlaceVersion::Entry, "a");
-    let b = projection(root, ContentPlaceVersion::Entry, "b");
-    let c = projection(root, ContentPlaceVersion::Current, "c");
-    let d = projection(root, ContentPlaceVersion::Current, "d");
+    let first_entry_field = projection(root, ContentPlaceVersion::Entry, "a");
+    let second_entry_field = projection(root, ContentPlaceVersion::Entry, "b");
+    let first_current_field = projection(root, ContentPlaceVersion::Current, "c");
+    let second_current_field = projection(root, ContentPlaceVersion::Current, "d");
     let algebra = ContentAlgebra {
         kind: ContentAlgebraKind::CountedQuantity,
         parameter: "Bytes".into(),
     };
 
     // ContentConservation::new canonicalizes left <= right, placing Projection before Separate.
-    let flat_sep = ContentTerm::separate([b.clone(), a.clone()]).expect("flat");
-    let flat_cons = ContentConservation::new(algebra.clone(), flat_sep, c.clone());
+    let flat_sep = ContentTerm::separate([second_entry_field.clone(), first_entry_field.clone()])
+        .expect("flat");
+    let flat_cons =
+        ContentConservation::new(algebra.clone(), flat_sep, first_current_field.clone());
     let mut visited = Vec::new();
     flat_cons
         .try_for_each_projection::<()>(|_, subject| {
@@ -217,7 +223,11 @@ fn content_scalar_leaf_paths_and_projection_visits_preserve_exact_order() {
     );
 
     // Unvalidated nested Separate still visits left-to-right in depth-first order.
-    let nested_sep = ContentTerm::Separate(vec![a, ContentTerm::Separate(vec![b, c]), d]);
+    let nested_sep = ContentTerm::Separate(vec![
+        first_entry_field,
+        ContentTerm::Separate(vec![second_entry_field, first_current_field]),
+        second_current_field,
+    ]);
     let nested_cons = ContentConservation::new(
         algebra,
         nested_sep,

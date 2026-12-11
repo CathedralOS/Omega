@@ -761,7 +761,7 @@ impl Denotation {
         let mut pending = Vec::new();
         let mut cur = goal;
         'descend: loop {
-            let mut val = if let Some(inh) = self.closed_atomic_inhabitant(cur)? {
+            let mut inhabitant = if let Some(inh) = self.closed_atomic_inhabitant(cur)? {
                 Some(inh)
             } else if self.identity_parts(cur).is_some() || self.integer_relation(cur).is_some() {
                 let mut rem = MAX_ELABORATION_NODES;
@@ -828,25 +828,25 @@ impl Denotation {
             loop {
                 match pending.pop() {
                     Some(P::First(s)) => {
-                        if let Some(f) = val {
+                        if let Some(f) = inhabitant {
                             pending.push(P::Second(f));
                             cur = s;
                             continue 'descend;
                         }
                     }
-                    Some(P::Second(f)) => val = val.map(|s| self.pair(f, s)),
+                    Some(P::Second(f)) => inhabitant = inhabitant.map(|s| self.pair(f, s)),
                     Some(P::Zero(o)) => {
-                        if let Some(p) = val {
-                            val = Some(self.pair(self.two_zero, p));
+                        if let Some(p) = inhabitant {
+                            inhabitant = Some(self.pair(self.two_zero, p));
                         } else if !self.occurs_free(o, 0) {
                             pending.push(P::One);
                             cur = o;
                             continue 'descend;
                         }
                     }
-                    Some(P::One) => val = val.map(|p| self.pair(self.two_one, p)),
-                    Some(P::Body(d)) => val = val.map(|b| self.lam(d, b)),
-                    None => return Ok(val),
+                    Some(P::One) => inhabitant = inhabitant.map(|p| self.pair(self.two_one, p)),
+                    Some(P::Body(d)) => inhabitant = inhabitant.map(|b| self.lam(d, b)),
+                    None => return Ok(inhabitant),
                 }
             }
         }
@@ -1023,7 +1023,7 @@ impl Denotation {
         let mut failed_pairs = crate::bounded_denotation::FlatU64Set::new();
         let (mut pending, mut work) = (Vec::new(), W::Coerce(r(prem, goal, ev)));
         'drive: loop {
-            let mut val = match work {
+            let mut coerced_evidence = match work {
                 W::Coerce(x) => {
                     let key = (x.p.arena_index(), x.g.arena_index());
                     let packed_key = (key.0 as u64) | ((key.1 as u64) << 32);
@@ -1190,31 +1190,31 @@ impl Denotation {
             loop {
                 match pending.pop() {
                     Some(P::MemoFail(key)) => {
-                        if val.is_none() && *rem > 0 {
+                        if coerced_evidence.is_none() && *rem > 0 {
                             failed_pairs.insert((key.0 as u64) | ((key.1 as u64) << 32));
                         }
                     }
                     Some(P::Fallback(x)) => {
-                        if val.is_none() {
+                        if coerced_evidence.is_none() {
                             work = W::Shuffle(x);
                             continue 'drive;
                         }
                     }
                     Some(P::Refutation(x)) => {
-                        if val.is_none() {
+                        if coerced_evidence.is_none() {
                             work = W::Shape(x);
                             continue 'drive;
                         }
                     }
                     Some(P::RefuteFirst(x, cod)) => {
-                        if val.is_none() {
+                        if coerced_evidence.is_none() {
                             let s = self.snd(x.e);
                             work = W::Refute(r(cod, x.g, s));
                             continue 'drive;
                         }
                     }
                     Some(P::FnArg(e, cod, gd, gc)) => {
-                        if let Some(arg) = val {
+                        if let Some(arg) = coerced_evidence {
                             let f = shift(&mut self.arena, e, 0, 1);
                             let app = self.app(f, arg);
                             pending.push(P::FnBody(gd));
@@ -1222,9 +1222,11 @@ impl Denotation {
                             continue 'drive;
                         }
                     }
-                    Some(P::FnBody(d)) => val = val.map(|b| self.lam(d, b)),
+                    Some(P::FnBody(d)) => {
+                        coerced_evidence = coerced_evidence.map(|b| self.lam(d, b))
+                    }
                     Some(P::ProdFirst(x, dom, cod, gd, gc)) => {
-                        if let Some(first) = val {
+                        if let Some(first) = coerced_evidence {
                             let cases = match (self.arena.get(cod), self.arena.get(gc)) {
                                 (
                                     Term::CaseTwo {
@@ -1279,12 +1281,14 @@ impl Denotation {
                                 work = W::Coerce(r(cod, gc, s));
                                 continue 'drive;
                             }
-                            val = None;
+                            coerced_evidence = None;
                         }
                     }
-                    Some(P::PairSecond(f)) => val = val.map(|s| self.pair(f, s)),
+                    Some(P::PairSecond(f)) => {
+                        coerced_evidence = coerced_evidence.map(|s| self.pair(f, s))
+                    }
                     Some(P::CaseZero(c)) => {
-                        if let Some(co) = val {
+                        if let Some(co) = coerced_evidence {
                             let zb = self.lam(c.z, co);
                             let h = self.var(0);
                             pending.push(P::CaseOne(c, zb));
@@ -1293,15 +1297,15 @@ impl Denotation {
                         }
                     }
                     Some(P::CaseOne(c, zb)) => {
-                        if let Some(co) = val {
+                        if let Some(co) = coerced_evidence {
                             let ob = self.lam(c.o, co);
                             let (tag, arg) = (self.fst(c.e), self.snd(c.e));
                             let elim = self.case_two(c.m, zb, ob, tag);
-                            val = Some(self.app(elim, arg));
+                            coerced_evidence = Some(self.app(elim, arg));
                         }
                     }
                     Some(P::ShuffleFirst(x, cod)) => {
-                        if val.is_none() {
+                        if coerced_evidence.is_none() {
                             let p = self.snd(x.e);
                             pending.push(P::ShuffleSecond(x));
                             work = W::Coerce(r(cod, x.g, p));
@@ -1309,29 +1313,31 @@ impl Denotation {
                         }
                     }
                     Some(P::ShuffleSecond(x)) => {
-                        if val.is_none() {
+                        if coerced_evidence.is_none() {
                             work = W::ShuffleRest(x);
                             continue 'drive;
                         }
                     }
                     Some(P::GoalFirst(x, cod)) => {
-                        if let Some(f) = val {
+                        if let Some(f) = coerced_evidence {
                             pending.push(P::PairSecond(f));
                             work = W::Coerce(r(x.p, cod, x.e));
                             continue 'drive;
                         }
                     }
                     Some(P::TagZero(x, o)) => {
-                        if let Some(p) = val {
-                            val = Some(self.pair(self.two_zero, p));
+                        if let Some(p) = coerced_evidence {
+                            coerced_evidence = Some(self.pair(self.two_zero, p));
                         } else {
                             pending.push(P::TagOne);
                             work = W::Coerce(r(x.p, o, x.e));
                             continue 'drive;
                         }
                     }
-                    Some(P::TagOne) => val = val.map(|p| self.pair(self.two_one, p)),
-                    None => return Ok(val),
+                    Some(P::TagOne) => {
+                        coerced_evidence = coerced_evidence.map(|p| self.pair(self.two_one, p))
+                    }
+                    None => return Ok(coerced_evidence),
                 }
             }
         }

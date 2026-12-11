@@ -1,0 +1,277 @@
+// 1:1 port of `lock_order/analyzer/helpers.rs`:
+// Zero-scalar classification, resource & write-effect intersection,
+// in-place async-backed field intersection, and cycle-wait formal propagation.
+
+public const SCALAR_KIND_UINT: u64 = 0u64;
+public const SCALAR_KIND_SINT: u64 = 1u64;
+public const SCALAR_KIND_BOOL: u64 = 2u64;
+public const SCALAR_KIND_FLOAT: u64 = 3u64;
+
+public const WRITE_EFFECT_ANY: u64 = 0u64;
+public const WRITE_EFFECT_CONST: u64 = 1u64;
+public const WRITE_EFFECT_FETCH_OR: u64 = 2u64;
+
+public const RESOURCE_KIND_FORMAL: u64 = 0u64;
+public const RESOURCE_KIND_LOCAL: u64 = 1u64;
+public const RESOURCE_KIND_PROVIDER: u64 = 2u64;
+
+public data WriteEffectEntry [copy] {
+    resource: u64;
+    kind: u64;
+    bits: u64;
+}
+
+public data IntersectResult [copy] {
+    changed: bool;
+    remaining: u64;
+}
+
+public data AsyncBackedMerge [copy] {
+    retained: bool;
+    changed: bool;
+    has_blocked: bool;
+    blocked_mask: u64;
+}
+
+public data CycleWaitOutcome [copy] {
+    propagated_formal: bool;
+    unresolved: bool;
+}
+
+machine select_u64(
+    cond: bool,
+    when_true: u64,
+    when_false: u64
+) -> u64 {
+    transition cond {
+        true -> when_true,
+        false -> when_false
+    }
+}
+
+// 1:1 with `is_zero_scalar`.
+public machine is_zero_scalar(
+    kind: u64,
+    value_bits: u64,
+    bool_val: bool
+) -> bool {
+    transition kind == SCALAR_KIND_UINT || kind == SCALAR_KIND_SINT {
+        true -> {
+            value_bits == 0u64
+        },
+        false -> {
+            transition kind == SCALAR_KIND_BOOL {
+                true -> {
+                    !bool_val
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+// 1:1 with `insert_write_effect` merge rule (sequential composition on same resource).
+public machine compose_write_effect(
+    existing: WriteEffectEntry,
+    incoming: WriteEffectEntry
+) -> WriteEffectEntry {
+    transition existing.kind == WRITE_EFFECT_FETCH_OR && incoming.kind == WRITE_EFFECT_FETCH_OR {
+        true -> WriteEffectEntry {
+                resource: existing.resource,
+                kind: WRITE_EFFECT_FETCH_OR,
+                bits: existing.bits | incoming.bits
+            },
+        false -> incoming
+    }
+}
+
+// 1:1 with `WriteEffect::meet` used by `intersect_write_effects`.
+public machine meet_write_effect(
+    left: WriteEffectEntry,
+    right: WriteEffectEntry
+) -> WriteEffectEntry {
+    transition left.kind == right.kind && left.bits == right.bits {
+        true -> left,
+        false -> {
+            transition left.kind == WRITE_EFFECT_FETCH_OR && right.kind == WRITE_EFFECT_FETCH_OR {
+                true -> {
+                    let common: u64 = left.bits & right.bits;
+                    transition common != 0u64 {
+                        true -> WriteEffectEntry {
+                                resource: left.resource,
+                                kind: WRITE_EFFECT_FETCH_OR,
+                                bits: common
+                            },
+                        false -> WriteEffectEntry { resource: left.resource, kind: WRITE_EFFECT_ANY, bits: 0u64 }
+                    }
+                },
+                false -> WriteEffectEntry { resource: left.resource, kind: WRITE_EFFECT_ANY, bits: 0u64 }
+            }
+        }
+    }
+}
+
+// 1:1 with `intersect_resources` on bounded resource sets.
+machine contains_u64_loop(
+    items: [u64; 8],
+    count: u64,
+    needle: u64,
+    idx: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition rem == 0u64 || idx >= count || idx >= 8u64 {
+        true -> false,
+        false -> {
+            transition items[idx] == needle {
+                true -> true,
+                false -> contains_u64_loop(items, count, needle, idx + 1u64, rem - 1u64)
+            }
+        }
+    }
+}
+
+machine count_retained_resources_loop(
+    existing: [u64; 8],
+    existing_count: u64,
+    incoming: [u64; 8],
+    incoming_count: u64,
+    idx: u64,
+    acc: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition rem == 0u64 || idx >= existing_count || idx >= 8u64 {
+        true -> acc,
+        false -> {
+            let kept: bool = contains_u64_loop(incoming, incoming_count, existing[idx], 0u64, 8u64);
+            let add: u64 = select_u64(kept, 1u64, 0u64) & 1u64;
+            let next_acc: u64 = (acc & 15u64) + add;
+            count_retained_resources_loop(existing, existing_count, incoming, incoming_count, idx + 1u64, next_acc, rem - 1u64)
+        }
+    }
+}
+
+public machine intersect_resources_step(
+    slot_initialized: bool,
+    existing: [u64; 8],
+    existing_count: u64,
+    incoming: [u64; 8],
+    incoming_count: u64
+) -> IntersectResult {
+    transition !slot_initialized {
+        true -> IntersectResult { changed: true, remaining: incoming_count },
+        false -> {
+            let kept: u64 = count_retained_resources_loop(existing, existing_count, incoming, incoming_count, 0u64, 0u64, 8u64);
+            IntersectResult { changed: kept != existing_count, remaining: kept }
+        }
+    }
+}
+
+// 1:1 with in-place `intersect_async_backed` merge for one existing entry.
+public machine merge_async_backed_entry(
+    incoming_present: bool,
+    existing_has_blocked: bool,
+    existing_blocked_mask: u64,
+    incoming_has_blocked: bool,
+    incoming_blocked_mask: u64
+) -> AsyncBackedMerge {
+    transition !incoming_present {
+        true -> AsyncBackedMerge {
+                retained: false,
+                changed: true,
+                has_blocked: false,
+                blocked_mask: 0u64
+            },
+        false -> {
+            transition !existing_has_blocked && !incoming_has_blocked {
+                true -> AsyncBackedMerge {
+                        retained: true,
+                        changed: false,
+                        has_blocked: false,
+                        blocked_mask: 0u64
+                    },
+                false -> {
+                    transition existing_has_blocked && !incoming_has_blocked {
+                        true -> AsyncBackedMerge {
+                                retained: true,
+                                changed: false,
+                                has_blocked: true,
+                                blocked_mask: existing_blocked_mask
+                            },
+                        false -> {
+                            transition !existing_has_blocked && incoming_has_blocked {
+                                true -> AsyncBackedMerge {
+                                        retained: true,
+                                        changed: true,
+                                        has_blocked: true,
+                                        blocked_mask: incoming_blocked_mask
+                                    },
+                                false -> {
+                                    let next_mask: u64 = existing_blocked_mask & incoming_blocked_mask;
+                                    AsyncBackedMerge {
+                                        retained: true,
+                                        changed: next_mask != existing_blocked_mask,
+                                        has_blocked: true,
+                                        blocked_mask: next_mask
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `insert_async_backed` wait-list union rule on existing entry.
+public machine insert_async_backed_blocked(
+    existing_has_blocked: bool,
+    existing_blocked_mask: u64,
+    new_has_blocked: bool,
+    new_blocked_mask: u64
+) -> AsyncBackedMerge {
+    transition !new_has_blocked || !existing_has_blocked {
+        true -> AsyncBackedMerge {
+                retained: true,
+                changed: existing_has_blocked,
+                has_blocked: false,
+                blocked_mask: 0u64
+            },
+        false -> {
+            let union_mask: u64 = existing_blocked_mask | new_blocked_mask;
+            AsyncBackedMerge {
+                retained: true,
+                changed: union_mask != existing_blocked_mask,
+                has_blocked: true,
+                blocked_mask: union_mask
+            }
+        }
+    }
+}
+
+// 1:1 with `propagate_cycle_wait_formals` resource disposition.
+public machine classify_cycle_wait_resource(
+    arg_present: bool,
+    targets_resolved: bool,
+    resource_kind: u64,
+    all_observed_backed: bool
+) -> CycleWaitOutcome {
+    transition !arg_present || !targets_resolved {
+        true -> CycleWaitOutcome { propagated_formal: false, unresolved: true },
+        false -> {
+            transition resource_kind == RESOURCE_KIND_FORMAL {
+                true -> CycleWaitOutcome { propagated_formal: !all_observed_backed, unresolved: false },
+                false -> {
+                    transition resource_kind == RESOURCE_KIND_LOCAL {
+                        true -> CycleWaitOutcome { propagated_formal: false, unresolved: !all_observed_backed },
+                        false -> CycleWaitOutcome { propagated_formal: false, unresolved: true }
+                    }
+                }
+            }
+        }
+    }
+}

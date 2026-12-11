@@ -1,0 +1,8 @@
+use forbidden_root_chains_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "bounded_forbidden_root_chains" };
+    _ = builder.tests.group::<|tests|::BoundedForbiddenRootChainsTests::run>();
+}

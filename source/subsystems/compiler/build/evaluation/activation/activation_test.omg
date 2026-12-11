@@ -1,0 +1,288 @@
+use source_join.omg;
+use preparation.omg;
+
+public trait BuildEvaluationActivationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_dependency_source_join_and_demanded_lookup()
+    satisfies BuildEvaluationActivationTests::run
+    crashes? Trap
+    terminates?
+{
+    let requests: [|source_join|::DependencyRequestSummary; 3] = [
+        |source_join|::DependencyRequestSummary {
+            is_dependency_request: true,
+            purpose: |source_join|::DEPENDENCY_PURPOSE_PRODUCT,
+            alias_hash: 0u64,
+            has_explicit_alias: false,
+            max_reach_mask: 3u64,
+            request_digest: 101u64
+        },
+        |source_join|::DependencyRequestSummary {
+            is_dependency_request: false,
+            purpose: 0u8,
+            alias_hash: 0u64,
+            has_explicit_alias: false,
+            max_reach_mask: 0u64,
+            request_digest: 0u64
+        },
+        |source_join|::DependencyRequestSummary {
+            is_dependency_request: true,
+            purpose: |source_join|::DEPENDENCY_PURPOSE_BUILD,
+            alias_hash: 777u64,
+            has_explicit_alias: true,
+            max_reach_mask: 5u64,
+            request_digest: 202u64
+        }
+    ];
+    let packages: [|source_join|::PackageEntry; 2] = [
+        |source_join|::PackageEntry { package_identity: 10u64, name_hash: 500u64 },
+        |source_join|::PackageEntry { package_identity: 20u64, name_hash: 600u64 }
+    ];
+    let direct_edges: [|source_join|::DirectDependencyEdge; 2] = [
+        |source_join|::DirectDependencyEdge {
+            purpose: |source_join|::DEPENDENCY_PURPOSE_PRODUCT,
+            alias_hash: 500u64,
+            target_package_identity: 10u64,
+            max_reach_mask: 3u64
+        },
+        |source_join|::DirectDependencyEdge {
+            purpose: |source_join|::DEPENDENCY_PURPOSE_BUILD,
+            alias_hash: 777u64,
+            target_package_identity: 20u64,
+            max_reach_mask: 5u64
+        }
+    ];
+    let selections: [|source_join|::BuildDependencySelection; 2] = [
+        |source_join|::BuildDependencySelection {
+            purpose: |source_join|::DEPENDENCY_PURPOSE_PRODUCT,
+            request_ordinal: 0u64,
+            package_identity: 10u64
+        },
+        |source_join|::BuildDependencySelection {
+            purpose: |source_join|::DEPENDENCY_PURPOSE_BUILD,
+            request_ordinal: 0u64,
+            package_identity: 20u64
+        }
+    ];
+    let acquisitions: [|source_join|::AcquiredDependencyRecord; 2] = [
+        |source_join|::AcquiredDependencyRecord {
+            purpose: |source_join|::DEPENDENCY_PURPOSE_PRODUCT,
+            request_ordinal: 0u64,
+            package_identity: 10u64,
+            request_digest: 101u64
+        },
+        |source_join|::AcquiredDependencyRecord {
+            purpose: |source_join|::DEPENDENCY_PURPOSE_BUILD,
+            request_ordinal: 0u64,
+            package_identity: 20u64,
+            request_digest: 202u64
+        }
+    ];
+    let matching_demanded: [|source_join|::BuildDependencySelection; 1] = [|source_join|::BuildDependencySelection { purpose: |source_join|::DEPENDENCY_PURPOSE_BUILD, request_ordinal: 0u64, package_identity: 20u64 }];
+    let mismatched_demanded: [|source_join|::BuildDependencySelection; 1] = [|source_join|::BuildDependencySelection { purpose: |source_join|::DEPENDENCY_PURPOSE_BUILD, request_ordinal: 0u64, package_identity: 99u64 }];
+    let graph: |source_join|::SourceJoinGraphSummary = |source_join|::SourceJoinGraphSummary {
+        root_role: |source_join|::BUILD_DECLARATION_APPLICATION,
+        root_name_hash: 42u64,
+        direct_product_dependency_count: 1u64,
+        direct_build_dependency_count: 1u64
+    };
+    mutable product_packages: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable build_packages: [u64; 3] = [0u64, 0u64, 0u64];
+
+    let ok_status: u8 = |source_join|::validate_dependency_sources(
+        |source_join|::BUILD_DECLARATION_APPLICATION,
+        42u64,
+        @requests[..],
+        3u64,
+        @matching_demanded[..],
+        1u64,
+        graph,
+        @packages[..],
+        2u64,
+        @direct_edges[..],
+        2u64,
+        @selections[..],
+        2u64,
+        @acquisitions[..],
+        2u64,
+        @mutable product_packages[..],
+        @mutable build_packages[..]
+    );
+    require_true(ok_status == |source_join|::SOURCE_JOIN_OK);
+
+    let bad_demanded_status: u8 = |source_join|::validate_dependency_sources(
+        |source_join|::BUILD_DECLARATION_APPLICATION,
+        42u64,
+        @requests[..],
+        3u64,
+        @mismatched_demanded[..],
+        1u64,
+        graph,
+        @packages[..],
+        2u64,
+        @direct_edges[..],
+        2u64,
+        @selections[..],
+        2u64,
+        @acquisitions[..],
+        2u64,
+        @mutable product_packages[..],
+        @mutable build_packages[..]
+    );
+    require_true(bad_demanded_status == |source_join|::SOURCE_JOIN_DEMANDED_SOURCE_MISMATCH);
+
+    let workspace_status: u8 = |source_join|::validate_dependency_sources(
+        |source_join|::BUILD_DECLARATION_WORKSPACE,
+        42u64,
+        @requests[..],
+        3u64,
+        @matching_demanded[..],
+        1u64,
+        graph,
+        @packages[..],
+        2u64,
+        @direct_edges[..],
+        2u64,
+        @selections[..],
+        2u64,
+        @acquisitions[..],
+        2u64,
+        @mutable product_packages[..],
+        @mutable build_packages[..]
+    );
+    require_true(workspace_status == |source_join|::SOURCE_JOIN_WORKSPACE_HAS_NO_JOIN);
+
+    let workspace_roster_ok: u8 = |source_join|::validate_source_join_completion(
+        |source_join|::BUILD_DECLARATION_WORKSPACE,
+        false,
+        2u64,
+        false,
+        0u64,
+        false,
+        0u64,
+        0u64,
+        false,
+        false
+    );
+    require_true(workspace_roster_ok == |source_join|::SOURCE_JOIN_OK);
+
+    let missing_join: u8 = |source_join|::validate_source_join_completion(
+        |source_join|::BUILD_DECLARATION_PACKAGE,
+        false,
+        1u64,
+        false,
+        0u64,
+        true,
+        55u64,
+        1u64,
+        false,
+        false
+    );
+    require_true(missing_join == |source_join|::SOURCE_JOIN_SUPPLIED_LIBRARIES_REQUIRE_JOIN);
+
+    let unbound_deps: u8 = |source_join|::validate_source_join_completion(
+        |source_join|::BUILD_DECLARATION_PACKAGE,
+        false,
+        0u64,
+        false,
+        0u64,
+        true,
+        55u64,
+        1u64,
+        true,
+        true
+    );
+    require_true(unbound_deps == |source_join|::SOURCE_JOIN_UNBOUND_REQUIRES_SETTLEMENT);
+}
+
+public machine test_preparation_artifact_only_successor_and_native_exports()
+    satisfies BuildEvaluationActivationTests::run
+    crashes? Trap
+    terminates?
+{
+    let selections_mixed: [|preparation|::ProductSelectionSummary; 2] = [
+        |preparation|::ProductSelectionSummary {
+            operation: |preparation|::BUILD_OPERATION_NATIVE_BINDING,
+            has_test_group: false
+        },
+        |preparation|::ProductSelectionSummary {
+            operation: |preparation|::BUILD_OPERATION_PROVIDER_SELECTION,
+            has_test_group: false
+        }
+    ];
+    let provider_precedence: u8 = |preparation|::executable_selection_in_artifact_only(0u64, 1u64, @selections_mixed[..], 2u64);
+    require_true(provider_precedence == |preparation|::ARTIFACT_ONLY_REFUSE_PROVIDER_SELECTIONS);
+
+    let native_only: u8 = |preparation|::executable_selection_in_artifact_only(0u64, 0u64, @selections_mixed[..], 1u64);
+    require_true(native_only == |preparation|::ARTIFACT_ONLY_REFUSE_NATIVE_BINDINGS);
+
+    let root_precedence: u8 = |preparation|::executable_selection_in_artifact_only(1u64, 0u64, @selections_mixed[..], 2u64);
+    require_true(root_precedence == |preparation|::ARTIFACT_ONLY_REFUSE_ROOT_BINDINGS);
+
+    let provider_only_selections: [|preparation|::ProductSelectionSummary; 1] = [|preparation|::ProductSelectionSummary { operation: |preparation|::BUILD_OPERATION_PROVIDER_SELECTION, has_test_group: false }];
+    require_true(|preparation|::successor_selections_are_supported(0u64, 0u64, 0u64, false, false, @provider_only_selections[..], 1u64));
+    require_true(!|preparation|::successor_selections_are_supported(0u64, 0u64, 0u64, false, false, @selections_mixed[..], 2u64));
+
+    let valid_exports: [|preparation|::ExecutedNativeExportSummary; 2] = [
+        |preparation|::ExecutedNativeExportSummary {
+            target: |preparation|::PRODUCT_TARGET_MACOS_ARM64,
+            locator_kind: |preparation|::EXPORT_LOCATOR_MACHO_SYMBOL,
+            has_symbol_name: true,
+            symbol_name_hash: 9001u64,
+            pe_ordinal: 0u16,
+            is_valid_utf8: true
+        },
+        |preparation|::ExecutedNativeExportSummary {
+            target: |preparation|::PRODUCT_TARGET_MACOS_X86_64,
+            locator_kind: |preparation|::EXPORT_LOCATOR_MACHO_SYMBOL,
+            has_symbol_name: true,
+            symbol_name_hash: 9001u64,
+            pe_ordinal: 0u16,
+            is_valid_utf8: true
+        }
+    ];
+    require_true(|preparation|::validate_native_exports(true, @valid_exports[..], 2u64) == |preparation|::NATIVE_EXPORTS_OK);
+    require_true(|preparation|::validate_native_exports(false, @valid_exports[..], 2u64) == |preparation|::NATIVE_EXPORTS_REQUIRE_SHARED_LIBRARY);
+
+    let duplicate_pe_ordinal: [|preparation|::ExecutedNativeExportSummary; 2] = [
+        |preparation|::ExecutedNativeExportSummary {
+            target: |preparation|::PRODUCT_TARGET_WINDOWS_X86_64,
+            locator_kind: |preparation|::EXPORT_LOCATOR_PE_BY_ORDINAL,
+            has_symbol_name: false,
+            symbol_name_hash: 0u64,
+            pe_ordinal: 7u16,
+            is_valid_utf8: true
+        },
+        |preparation|::ExecutedNativeExportSummary {
+            target: |preparation|::PRODUCT_TARGET_WINDOWS_X86_64,
+            locator_kind: |preparation|::EXPORT_LOCATOR_PE_BY_ORDINAL,
+            has_symbol_name: true,
+            symbol_name_hash: 1234u64,
+            pe_ordinal: 7u16,
+            is_valid_utf8: true
+        }
+    ];
+    require_true(|preparation|::validate_native_exports(true, @duplicate_pe_ordinal[..], 2u64) == |preparation|::NATIVE_EXPORTS_DUPLICATE_PE_ORDINAL);
+
+    let bad_wasm_utf8: [|preparation|::ExecutedNativeExportSummary; 1] = [|preparation|::ExecutedNativeExportSummary { target: |preparation|::PRODUCT_TARGET_WASM32_WASI, locator_kind: |preparation|::EXPORT_LOCATOR_WASM_EXPORT, has_symbol_name: true, symbol_name_hash: 55u64, pe_ordinal: 0u16, is_valid_utf8: false }];
+    require_true(|preparation|::validate_native_exports(true, @bad_wasm_utf8[..], 1u64) == |preparation|::NATIVE_EXPORTS_INVALID_WASM_UTF8);
+}

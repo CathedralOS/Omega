@@ -234,23 +234,24 @@ impl BigInt {
         let mut left_carry = self.negative;
         let mut right_carry = other.negative;
         let mut magnitude = Vec::with_capacity(word_count);
-        for position in 0..word_count {
-            let word = |value: &Self, carry: &mut bool| {
-                let word = value.magnitude.get(position).copied().unwrap_or(0);
+        for word_index in 0..word_count {
+            let twos_complement_word = |value: &Self, carry: &mut bool| {
+                let magnitude_word = value.magnitude.get(word_index).copied().unwrap_or(0);
                 if value.negative {
-                    let (word, overflow) = (!word).overflowing_add(u64::from(*carry));
+                    let (complemented_word, overflow) =
+                        (!magnitude_word).overflowing_add(u64::from(*carry));
                     *carry = overflow;
-                    word
+                    complemented_word
                 } else {
-                    word
+                    magnitude_word
                 }
             };
-            let left = word(self, &mut left_carry);
-            let right = word(other, &mut right_carry);
+            let left_word = twos_complement_word(self, &mut left_carry);
+            let right_word = twos_complement_word(other, &mut right_carry);
             magnitude.push(match operation {
-                IntegerBitwiseOperation::And => left & right,
-                IntegerBitwiseOperation::Or => left | right,
-                IntegerBitwiseOperation::Xor => left ^ right,
+                IntegerBitwiseOperation::And => left_word & right_word,
+                IntegerBitwiseOperation::Or => left_word | right_word,
+                IntegerBitwiseOperation::Xor => left_word ^ right_word,
             });
         }
         let negative = magnitude.last().is_some_and(|word| word >> 63 != 0);

@@ -155,6 +155,7 @@ public machine main()
     let acc4: |simd|::Lanes<i32, 4> = |i32x8|::low(@acc);
     let signed: |simd|::Lanes<i32, 8> = |i32x8|::dot_add_i8x32(@acc, @a, @b);
     let mixed: |simd|::Lanes<i32, 8> = |i32x8|::dot_add_u8_i8_x32(@acc, @u, @b);
+    let converted: |simd|::Lanes<f32, 8> = |f32x8|::from_i32x8(@signed);
     let mixed4: |simd|::Lanes<i32, 4> = |i32x4|::dot_add_u8_i8_x16(@acc4, @a4, @b4);
 
     let halves: |simd|::Lanes<u16, 8> = |simd|::Lanes {
@@ -187,6 +188,7 @@ public machine main()
     let max_input: |simd|::Lanes<f32, 8> = |f32x8|::load(@[neg_zero, qnan, -6.0f32, -4.0f32, 0.0f32, -7.0f32, qnan, -8.0f32]);
     let ok: bool = |flt|::to_bits(|f32x8|::reduce_min(@min_input)) == 2147483648u32 && |flt|::to_bits(|f32x8|::reduce_max(@max_input)) == 0u32
         && signed.values[0] == -2147418113i32 && signed.values[1] == -2147419132i32 && signed.values[2] == 30i32 && signed.values[3] == -147i32
+        && converted.values[2] == 30.0f32 && converted.values[7] == 32455.0f32
         && signed.values[4] == 56i32 && signed.values[5] == -240i32 && signed.values[6] == -820i32 && signed.values[7] == 32455i32 && mixed.values[0] == 2147353087i32
         && mixed.values[1] == -2147354108i32 && mixed.values[2] == 395i32 && mixed.values[3] == 15471i32 && mixed.values[4] == 6150i32 && mixed.values[5] == 1240i32
         && mixed.values[6] == -1728i32 && mixed.values[7] == -32572i32 && mixed4.values[0] == 2147353087i32 && mixed4.values[1] == -2147354108i32

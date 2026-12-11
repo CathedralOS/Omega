@@ -106,10 +106,12 @@ public machine check_add_inst(
         };
         let cmin: |cint|::SmInt = |cint|::carrier_min(bty);
         let cmax: |cint|::SmInt = |cint|::carrier_max_sm(bty);
-        let lo0: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[a0], mag: cs.val_lo[a0] };
-        let hi0: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[a0], mag: cs.val_hi[a0] };
-        let lo1: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[a1], mag: cs.val_lo[a1] };
-        let hi1: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[a1], mag: cs.val_hi[a1] };
+        let left_interval: IntegerOperandInterval = checked_operand_interval(ir, cs, a0, idx, bty, ins.imm);
+        let right_interval: IntegerOperandInterval = checked_operand_interval(ir, cs, a1, idx, bty, ins.imm);
+        let lo0: |cint|::SmInt = left_interval.lower;
+        let hi0: |cint|::SmInt = left_interval.upper;
+        let lo1: |cint|::SmInt = right_interval.lower;
+        let hi1: |cint|::SmInt = right_interval.upper;
         let rlo: |cint|::SmOpt = |cint|::sm_add_checked(lo0, lo1);
         let rhi_raw: |cint|::SmOpt = |cint|::sm_add_checked(hi0, hi1);
         let sum_bound: |cint|::SmOpt = match cs.sum_count > 0 {
@@ -744,9 +746,74 @@ public machine check_add_inst(
     }
 }
 
-data SubOperand [copy] {
-    lo: |cint|::SmInt;
-    hi: |cint|::SmInt;
+data IntegerOperandInterval [copy] {
+    lower: |cint|::SmInt;
+    upper: |cint|::SmInt;
+}
+
+machine checked_operand_interval(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    value: u64,
+    before: u64,
+    carrier: u16,
+    policy: u64
+) -> IntegerOperandInterval
+    requires value < |psi|::MAX_VALS
+    terminates?
+{
+    let width: u64 = |psi|::int_bit_width(carrier);
+    transition width > 1 && width <= 64 && (policy == |psi|::ARITH_WRAP || policy == |psi|::ARITH_SAT) {
+        true -> integer_operand_interval(ir, cs, value, before),
+        _ ->
+            IntegerOperandInterval {
+                lower: |cint|::sm_make(cs.val_lo_neg[value], cs.val_lo[value]),
+                upper: |cint|::sm_make(cs.val_hi_neg[value], cs.val_hi[value])
+            }
+    }
+}
+
+machine integer_operand_interval(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    value: u64,
+    before: u64
+) -> IntegerOperandInterval
+    requires value < |psi|::MAX_VALS
+    terminates?
+{
+    let bounds: IntegerOperandInterval = IntegerOperandInterval {
+        lower: |cint|::sm_make(cs.val_lo_neg[value], cs.val_lo[value]),
+        upper: |cint|::sm_make(cs.val_hi_neg[value], cs.val_hi[value])
+    };
+    let producer: u64 = |psi|::defining_inst(ir, value, before);
+    transition producer > 0 && producer < |psi|::MAX_INSTS && ir.insts[producer].op == |psi|::OP_READ {
+        true -> refine_entry_operand(ir, cs, ir.insts[producer].arg0, ir.vals[value].type_id, bounds),
+        _ -> bounds
+    }
+}
+machine refine_entry_operand(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    place: u64,
+    operand_type: u16,
+    bounds: IntegerOperandInterval
+) -> IntegerOperandInterval
+    terminates?
+{
+    let storage_slot: u64 = match place > 0 && place < |psi|::MAX_PLACES && ir.places[place].kind == |psi|::PLACE_PARAM && ir.places[place].type_id == operand_type
+            && ir.places[place].mutable_flag == 0 && cs.place_ver[place] == 0 {
+        true -> |cint|::place_slot(ir, place),
+        _ -> 0
+    };
+    transition storage_slot > 0 && storage_slot < |psi|::MAX_PLACES && cs.place_live[storage_slot] == 1 {
+        true ->
+            IntegerOperandInterval {
+                lower: |cint|::sm_max(bounds.lower, |cint|::sm_make(cs.place_lo_neg[storage_slot], cs.place_lo[storage_slot])),
+                upper: |cint|::sm_min(bounds.upper, |cint|::sm_make(cs.place_hi_neg[storage_slot], cs.place_hi[storage_slot]))
+            },
+        _ -> bounds
+    }
 }
 
 public machine check_sub_inst(
@@ -780,12 +847,12 @@ public machine check_sub_inst(
         let bty: u16 = |psi|::strip_domains(prog, ins.type_id);
         let cmin: |cint|::SmInt = |cint|::carrier_min(bty);
         let cmax: |cint|::SmInt = |cint|::carrier_max_sm(bty);
-        let lhs: SubOperand = sub_operand(ir, cs, a0, idx, ins.imm == |psi|::ARITH_WRAP && |psi|::int_bit_width(bty) > 1);
-        let rhs: SubOperand = sub_operand(ir, cs, a1, idx, ins.imm == |psi|::ARITH_WRAP && |psi|::int_bit_width(bty) > 1);
-        let lo0: |cint|::SmInt = lhs.lo;
-        let hi0: |cint|::SmInt = lhs.hi;
-        let lo1: |cint|::SmInt = rhs.lo;
-        let hi1: |cint|::SmInt = rhs.hi;
+        let left_interval: IntegerOperandInterval = checked_operand_interval(ir, cs, a0, idx, bty, ins.imm);
+        let right_interval: IntegerOperandInterval = checked_operand_interval(ir, cs, a1, idx, bty, ins.imm);
+        let lo0: |cint|::SmInt = left_interval.lower;
+        let hi0: |cint|::SmInt = left_interval.upper;
+        let lo1: |cint|::SmInt = right_interval.lower;
+        let hi1: |cint|::SmInt = right_interval.upper;
         let rlo_raw: |cint|::SmOpt = |cint|::sm_sub_checked(lo0, hi1);
         let rel_lt_ok: bool = cs.rel_count > 0 && |crel|::has_rel_lt(ir, cs, a1, a0);
         let rel_le_ok: bool = rel_lt_ok || (cs.rel_le_count > 0 && |crel|::has_rel_le(ir, cs, a1, a0));
@@ -815,49 +882,6 @@ public machine check_sub_inst(
             ins.imm == |psi|::ARITH_TRAP -> do_trap(dst, cmin, cmax, rlo, rhi, exact_safe, idx, ins.src_tok, cs),
             rlo.ok && rhi.ok && in_range -> commit(ir, dst, a0, a1, lo1, rlo.val, rhi.val, cs),
             _ -> |cint|::reject(cs, |cst|::CHK_SUB_UNDERFLOW, idx, ins.src_tok)
-        }
-    }
-    machine sub_operand(
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        value: u64,
-        before: u64,
-        refine: bool
-    ) -> SubOperand
-        requires value < |psi|::MAX_VALS
-        terminates?
-    {
-        let bounds: SubOperand = SubOperand {
-            lo: |cint|::sm_make(cs.val_lo_neg[value], cs.val_lo[value]),
-            hi: |cint|::sm_make(cs.val_hi_neg[value], cs.val_hi[value])
-        };
-        let def: u64 = |psi|::defining_inst(ir, value, before);
-        transition refine && def > 0 && def < |psi|::MAX_INSTS && ir.insts[def].op == |psi|::OP_READ {
-            true -> refine_sub_operand(ir, cs, ir.insts[def].arg0, ir.vals[value].type_id, bounds),
-            _ -> bounds
-        }
-    }
-    machine refine_sub_operand(
-        ir: @|psi|::TerminalMachine,
-        cs: @|cst|::CheckState,
-        pid: u64,
-        ty: u16,
-        bounds: SubOperand
-    ) -> SubOperand
-        terminates?
-    {
-        let slot: u64 = match pid > 0 && pid < |psi|::MAX_PLACES && ir.places[pid].kind == |psi|::PLACE_PARAM && ir.places[pid].type_id == ty
-                && ir.places[pid].mutable_flag == 0 && cs.place_ver[pid] == 0 {
-            true -> |cint|::place_slot(ir, pid),
-            _ -> 0
-        };
-        transition slot > 0 && slot < |psi|::MAX_PLACES && cs.place_live[slot] == 1 {
-            true ->
-                SubOperand {
-                    lo: |cint|::sm_max(bounds.lo, |cint|::sm_make(cs.place_lo_neg[slot], cs.place_lo[slot])),
-                    hi: |cint|::sm_min(bounds.hi, |cint|::sm_make(cs.place_hi_neg[slot], cs.place_hi[slot]))
-                },
-            _ -> bounds
         }
     }
     machine do_sat(
@@ -4229,10 +4253,12 @@ public machine check_mul_inst(
         let bty: u16 = |psi|::strip_domains(prog, ins.type_id);
         let cmin: |cint|::SmInt = |cint|::carrier_min(bty);
         let cmax: |cint|::SmInt = |cint|::carrier_max_sm(bty);
-        let lo0: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[a0], mag: cs.val_lo[a0] };
-        let hi0: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[a0], mag: cs.val_hi[a0] };
-        let lo1: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[a1], mag: cs.val_lo[a1] };
-        let hi1: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[a1], mag: cs.val_hi[a1] };
+        let left_interval: IntegerOperandInterval = checked_operand_interval(ir, cs, a0, idx, bty, ins.imm);
+        let right_interval: IntegerOperandInterval = checked_operand_interval(ir, cs, a1, idx, bty, ins.imm);
+        let lo0: |cint|::SmInt = left_interval.lower;
+        let hi0: |cint|::SmInt = left_interval.upper;
+        let lo1: |cint|::SmInt = right_interval.lower;
+        let hi1: |cint|::SmInt = right_interval.upper;
         let p00: |cint|::SmOpt = |cint|::sm_mul_checked(lo0, lo1);
         let p01: |cint|::SmOpt = |cint|::sm_mul_checked(lo0, hi1);
         let p10: |cint|::SmOpt = |cint|::sm_mul_checked(hi0, lo1);

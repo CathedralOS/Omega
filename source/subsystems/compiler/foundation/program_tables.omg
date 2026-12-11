@@ -881,6 +881,20 @@ public data DeadlockGraph {
     held_rank: [u16; 16]; // Dynamic rank ValId of held lock class u (0 = static/unranked)
 }
 
+// A closed data application retained by the program's physical layout pass.
+// Argument positions use the same kinds and evaluated type/constant values as
+// the per-machine monomorphization table.
+public data AppliedDataLayout [copy] {
+    template: u64;
+    argument_count: u8;
+    argument_kinds: [u8; 16];
+    argument_types: [u16; 16];
+    argument_values: [u64; 16];
+    key_hash: u64;
+    declaration: u64;
+    type_index: u16;
+}
+
 public data TypeEntry [copy] {
     kind: u8; // TYK_* constant; 0 = None (ZII).
     flags: u8; // TYF_* bitmask.

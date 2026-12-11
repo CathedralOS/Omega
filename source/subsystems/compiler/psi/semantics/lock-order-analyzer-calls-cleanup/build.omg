@@ -1,0 +1,8 @@
+use lock_order_calls_cleanup_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "lock_order_analyzer_calls_cleanup" };
+    _ = builder.tests.group::<|tests|::LockOrderCallsCleanupTests::run>();
+}

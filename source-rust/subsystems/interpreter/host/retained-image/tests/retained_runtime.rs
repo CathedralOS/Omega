@@ -34,6 +34,7 @@ fn retained_execution_preserves_identity_and_resumes_without_decoding() {
                     requested_boundaries: Vec::new(),
                     application: Default::default(),
                     behavior_exclusions: &[],
+                    x86_features: target::X86FeatureSet::EMPTY,
                     x86_scalar_fma_provider: None,
                 },
             },

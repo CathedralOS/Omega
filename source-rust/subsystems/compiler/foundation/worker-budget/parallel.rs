@@ -23,9 +23,9 @@ struct SlotVec<T> {
 unsafe impl<T: Send> Sync for SlotVec<T> {}
 
 impl<T: Send> SlotVec<T> {
-    fn empty(len: usize) -> Self {
-        let mut slots = Vec::with_capacity(len);
-        slots.resize_with(len, || UnsafeCell::new(None));
+    fn empty(slot_count: usize) -> Self {
+        let mut slots = Vec::with_capacity(slot_count);
+        slots.resize_with(slot_count, || UnsafeCell::new(None));
         Self { slots }
     }
 
@@ -59,7 +59,7 @@ impl<T: Send> SlotVec<T> {
 
 impl<T: Send> SlotVec<Option<T>> {
     fn into_flattened_options(self) -> Vec<T> {
-        let count = self
+        let populated_slot_count = self
             .slots
             .iter()
             .filter(|cell| {
@@ -67,19 +67,19 @@ impl<T: Send> SlotVec<Option<T>> {
                 unsafe { (*cell.get()).as_ref().is_some_and(Option::is_some) }
             })
             .count();
-        let mut out = Vec::with_capacity(count);
+        let mut items = Vec::with_capacity(populated_slot_count);
         for cell in self.slots {
             if let Some(Some(item)) = cell.into_inner() {
-                out.push(item);
+                items.push(item);
             }
         }
-        out
+        items
     }
 }
 
 impl<T: Send> SlotVec<Vec<T>> {
     fn into_flattened_vecs(self) -> Vec<T> {
-        let total_len: usize = self
+        let total_item_count: usize = self
             .slots
             .iter()
             .map(|cell| {
@@ -87,13 +87,13 @@ impl<T: Send> SlotVec<Vec<T>> {
                 unsafe { (*cell.get()).as_ref().map_or(0, Vec::len) }
             })
             .sum();
-        let mut out = Vec::with_capacity(total_len);
+        let mut combined_items = Vec::with_capacity(total_item_count);
         for cell in self.slots {
             if let Some(items) = cell.into_inner() {
-                out.extend(items);
+                combined_items.extend(items);
             }
         }
-        out
+        combined_items
     }
 }
 
@@ -126,10 +126,12 @@ impl<'a, T: Send> MutSliceRef<'a, T> {
 
     #[inline]
     #[allow(clippy::mut_from_ref)]
-    unsafe fn range_mut(&self, lo: usize, hi: usize) -> &'a mut [T] {
-        debug_assert!(lo <= hi && hi <= self.len);
-        // SAFETY: Caller guarantees unique ownership of disjoint range `lo..hi <= self.len`.
-        unsafe { std::slice::from_raw_parts_mut(self.ptr.add(lo), hi - lo) }
+    unsafe fn range_mut(&self, start_index: usize, end_index: usize) -> &'a mut [T] {
+        debug_assert!(start_index <= end_index && end_index <= self.len);
+        // SAFETY: Caller guarantees unique ownership of disjoint range `start_index..end_index <= self.len`.
+        unsafe {
+            std::slice::from_raw_parts_mut(self.ptr.add(start_index), end_index - start_index)
+        }
     }
 }
 

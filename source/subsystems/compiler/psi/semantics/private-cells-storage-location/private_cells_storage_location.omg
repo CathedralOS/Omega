@@ -1,0 +1,492 @@
+// 1:1 Omega port of `storage/synchronization/private_cells/storage/location.rs`:
+// - `Allocation` (`Private`, `ExclusiveInput`, `SharedInput`) & `includes_shared` / `is_async_shared`
+// - `collect_local_ids` deduplicated extraction across single allocation or choice homes
+// - `stable` (with early `tail_ranges > indices_count` short-circuit) & `tracks_selection`
+// - `may_be_written_by` (early-exit overlap across choice candidates) & `suffix` (cheap-first prefix check)
+
+public const ALLOC_PRIVATE: u8 = 0u8;
+public const ALLOC_EXCLUSIVE_INPUT: u8 = 1u8;
+public const ALLOC_SHARED_INPUT: u8 = 2u8;
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_FIXED_INDEX: u8 = 1u8;
+public const SEG_FIXED_RANGE: u8 = 2u8;
+
+public data AllocationSpec [copy] {
+    kind: u8;
+    id: u64;
+}
+
+public data LocalIdResult [copy] {
+    has_local: bool;
+    id: u64;
+}
+
+public machine allocation_local_id(
+    a: AllocationSpec
+) -> LocalIdResult {
+    match a.kind == ALLOC_SHARED_INPUT {
+        true -> LocalIdResult { has_local: false, id: 0u64 },
+        false -> LocalIdResult { has_local: true, id: a.id }
+    }
+}
+
+public machine allocation_eq(
+    a: AllocationSpec,
+    b: AllocationSpec
+) -> bool {
+    a.kind == b.kind && a.id == b.id
+}
+
+public data HomeSpec [copy] {
+    allocation: AllocationSpec;
+    path_start: u64;
+    path_len: u64;
+    range_count: u64;
+}
+
+public data PathSegmentSpec [copy] {
+    kind: u8;
+    start_or_id: u64;
+    end: u64;
+}
+
+public data LocationSpec [copy] {
+    is_choice: bool;
+    choice_identity: u64;
+    single_alloc: AllocationSpec;
+    home_start: u64;
+    home_count: u64;
+    tail_start: u64;
+    tail_len: u64;
+    tail_range_count: u64;
+    indices_hash: u64;
+    indices_count: u64;
+}
+
+machine u64_slice_contains(
+    values: @[u64],
+    len: u64,
+    target: u64,
+    idx: u64
+) -> bool
+    requires len <= values.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> false,
+        false ->
+            match values[idx] == target {
+                true -> true,
+                false -> u64_slice_contains(values, len, target, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `Location::includes_shared`.
+public machine location_includes_shared(
+    loc: LocationSpec,
+    homes: @[HomeSpec]
+) -> bool {
+    match !loc.is_choice {
+        true -> loc.single_alloc.kind == ALLOC_SHARED_INPUT,
+        false -> homes_any_shared_loop(homes, loc.home_start, loc.home_count, 0u64)
+    }
+}
+
+machine homes_any_shared_loop(
+    homes: @[HomeSpec],
+    start: u64,
+    count: u64,
+    idx: u64
+) -> bool
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> false,
+        false -> {
+            let pos: u64 = start +% idx;
+            match pos < homes.length && homes[pos].allocation.kind == ALLOC_SHARED_INPUT {
+                true -> true,
+                false -> homes_any_shared_loop(homes, start, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `Location::is_async_shared`.
+public machine location_is_async_shared(
+    loc: LocationSpec,
+    homes: @[HomeSpec],
+    shared_allocations: @[u64]
+) -> bool {
+    match shared_allocations.length == 0u64 {
+        true -> false,
+        false ->
+            match !loc.is_choice {
+                true -> {
+                    let lid: LocalIdResult = allocation_local_id(loc.single_alloc);
+                    lid.has_local && u64_slice_contains(shared_allocations, shared_allocations.length, lid.id, 0u64)
+                },
+                false ->
+                    match loc.home_count == 0u64 {
+                        true -> false,
+                        false -> homes_all_async_shared_loop(homes, loc.home_start, loc.home_count, shared_allocations, 0u64)
+                    }
+            }
+    }
+}
+
+machine homes_all_async_shared_loop(
+    homes: @[HomeSpec],
+    start: u64,
+    count: u64,
+    shared_allocations: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> true,
+        false -> {
+            let pos: u64 = start +% idx;
+            match pos < homes.length {
+                false -> false,
+                true -> {
+                    let lid: LocalIdResult = allocation_local_id(homes[pos].allocation);
+                    match lid.has_local && u64_slice_contains(shared_allocations, shared_allocations.length, lid.id, 0u64) {
+                        true -> homes_all_async_shared_loop(homes, start, count, shared_allocations, idx + 1u64),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Location::collect_local_ids`.
+public machine collect_location_local_ids(
+    loc: LocationSpec,
+    homes: @[HomeSpec],
+    out: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires out_len <= out.length
+    ensures result <= out.length
+{
+    match !loc.is_choice {
+        true -> {
+            let lid: LocalIdResult = allocation_local_id(loc.single_alloc);
+            match lid.has_local && !u64_slice_contains(out, out_len, lid.id, 0u64) && out_len < out.length {
+                true -> {
+                    out[out_len] = lid.id;
+                    out_len + 1u64
+                },
+                false -> out_len
+            }
+        },
+        false -> collect_home_local_ids_loop(homes, loc.home_start, loc.home_count, out, out_len, 0u64)
+    }
+}
+
+machine collect_home_local_ids_loop(
+    homes: @[HomeSpec],
+    start: u64,
+    count: u64,
+    out: @mutable [u64],
+    out_len: u64,
+    idx: u64
+) -> u64
+    requires out_len <= out.length
+    requires idx <= count
+    ensures result <= out.length
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> out_len,
+        false -> {
+            let pos: u64 = start +% idx;
+            let next_len: u64 = match pos < homes.length {
+                true -> {
+                    let lid: LocalIdResult = allocation_local_id(homes[pos].allocation);
+                    match lid.has_local && !u64_slice_contains(out, out_len, lid.id, 0u64) && out_len < out.length {
+                        true -> {
+                            out[out_len] = lid.id;
+                            out_len + 1u64
+                        },
+                        false -> out_len
+                    }
+                },
+                false -> out_len
+            };
+            collect_home_local_ids_loop(homes, start, count, out, next_len, idx + 1u64)
+        }
+    }
+}
+
+// Mirrors `Location::stable` with early `tail_range_count > indices_count` short-circuit.
+public machine location_is_stable(
+    loc: LocationSpec,
+    homes: @[HomeSpec]
+) -> bool {
+    match !loc.is_choice {
+        true -> loc.tail_range_count == loc.indices_count,
+        false ->
+            match loc.tail_range_count > loc.indices_count {
+                true -> false,
+                false -> {
+                    let needed: u64 = loc.indices_count - loc.tail_range_count;
+                    homes_all_range_count_loop(homes, loc.home_start, loc.home_count, needed, 0u64)
+                }
+            }
+    }
+}
+
+machine homes_all_range_count_loop(
+    homes: @[HomeSpec],
+    start: u64,
+    count: u64,
+    needed: u64,
+    idx: u64
+) -> bool
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> true,
+        false -> {
+            let pos: u64 = start +% idx;
+            match pos < homes.length && homes[pos].range_count == needed {
+                true -> homes_all_range_count_loop(homes, start, count, needed, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine location_tracks_selection(
+    loc: LocationSpec,
+    homes: @[HomeSpec]
+) -> bool {
+    (loc.is_choice || loc.indices_count > 0u64) && location_is_stable(loc, homes)
+}
+
+public machine segment_may_overlap(
+    a: PathSegmentSpec,
+    b: PathSegmentSpec
+) -> bool {
+    match a.kind == SEG_FIELD && b.kind == SEG_FIELD {
+        true -> a.start_or_id == b.start_or_id,
+        false ->
+            match a.kind == SEG_FIXED_INDEX && b.kind == SEG_FIXED_INDEX {
+                true -> a.start_or_id == b.start_or_id,
+                false ->
+                    match a.kind == SEG_FIXED_RANGE && b.kind == SEG_FIXED_INDEX {
+                        true -> b.start_or_id >= a.start_or_id && b.start_or_id < a.end,
+                        false ->
+                            match a.kind == SEG_FIXED_INDEX && b.kind == SEG_FIXED_RANGE {
+                                true -> a.start_or_id >= b.start_or_id && a.start_or_id < b.end,
+                                false ->
+                                    match a.kind == SEG_FIXED_RANGE && b.kind == SEG_FIXED_RANGE {
+                                        true -> a.start_or_id < b.end && b.start_or_id < a.end,
+                                        false -> false
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine paths_may_overlap(
+    segs: @[PathSegmentSpec],
+    a_start: u64,
+    a_len: u64,
+    b_start: u64,
+    b_len: u64
+) -> bool {
+    let min_len: u64 = match a_len < b_len {
+        true -> a_len,
+        false -> b_len
+    };
+    paths_overlap_loop(segs, a_start, b_start, min_len, 0u64)
+}
+
+machine paths_overlap_loop(
+    segs: @[PathSegmentSpec],
+    a_start: u64,
+    b_start: u64,
+    min_len: u64,
+    idx: u64
+) -> bool
+    requires idx <= min_len
+    terminates by min_len - idx
+{
+    match idx >= min_len {
+        true -> true,
+        false -> {
+            let ap: u64 = a_start +% idx;
+            let bp: u64 = b_start +% idx;
+            match ap < segs.length && bp < segs.length && segment_may_overlap(segs[ap], segs[bp]) {
+                true -> paths_overlap_loop(segs, a_start, b_start, min_len, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+// Mirrors `Location::may_be_written_by` with early exit on first overlapping home pair.
+public machine location_may_be_written_by(
+    left: LocationSpec,
+    right: LocationSpec,
+    homes: @[HomeSpec],
+    segs: @[PathSegmentSpec]
+) -> bool {
+    match !left.is_choice && !right.is_choice {
+        true ->
+            allocation_eq(left.single_alloc, right.single_alloc) && paths_may_overlap(segs, left.tail_start, left.tail_len, right.tail_start, right.tail_len),
+        false ->
+            match left.is_choice && !right.is_choice {
+                true -> choice_overlaps_single_loop(homes, segs, left.home_start, left.home_count, right.single_alloc, right.tail_start, right.tail_len, 0u64),
+                false ->
+                    match !left.is_choice && right.is_choice {
+                        true ->
+                            choice_overlaps_single_loop(
+                                homes,
+                                segs,
+                                right.home_start,
+                                right.home_count,
+                                left.single_alloc,
+                                left.tail_start,
+                                left.tail_len,
+                                0u64
+                            ),
+                        false -> choice_overlaps_choice_outer(homes, segs, left.home_start, left.home_count, right.home_start, right.home_count, 0u64)
+                    }
+            }
+    }
+}
+
+machine choice_overlaps_single_loop(
+    homes: @[HomeSpec],
+    segs: @[PathSegmentSpec],
+    c_start: u64,
+    c_count: u64,
+    single_alloc: AllocationSpec,
+    single_path_start: u64,
+    single_path_len: u64,
+    idx: u64
+) -> bool
+    requires idx <= c_count
+    terminates by c_count - idx
+{
+    match idx >= c_count {
+        true -> false,
+        false -> {
+            let pos: u64 = c_start +% idx;
+            match pos < homes.length && allocation_eq(homes[pos].allocation, single_alloc) && paths_may_overlap(
+                    segs,
+                    homes[pos].path_start,
+                    homes[pos].path_len,
+                    single_path_start,
+                    single_path_len
+                ) {
+                true -> true,
+                false -> choice_overlaps_single_loop(homes, segs, c_start, c_count, single_alloc, single_path_start, single_path_len, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine choice_overlaps_choice_outer(
+    homes: @[HomeSpec],
+    segs: @[PathSegmentSpec],
+    l_start: u64,
+    l_count: u64,
+    r_start: u64,
+    r_count: u64,
+    idx: u64
+) -> bool
+    requires idx <= l_count
+    terminates by l_count - idx
+{
+    match idx >= l_count {
+        true -> false,
+        false -> {
+            let pos: u64 = l_start +% idx;
+            match pos < homes.length && choice_overlaps_single_loop(
+                    homes,
+                    segs,
+                    r_start,
+                    r_count,
+                    homes[pos].allocation,
+                    homes[pos].path_start,
+                    homes[pos].path_len,
+                    0u64
+                ) {
+                true -> true,
+                false -> choice_overlaps_choice_outer(homes, segs, l_start, l_count, r_start, r_count, idx + 1u64)
+            }
+        }
+    }
+}
+
+public data SuffixResult [copy] {
+    found: bool;
+    suffix_start: u64;
+    suffix_len: u64;
+}
+
+machine segments_equal_loop(
+    segs: @[PathSegmentSpec],
+    a_start: u64,
+    b_start: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> true,
+        false -> {
+            let ap: u64 = a_start +% idx;
+            let bp: u64 = b_start +% idx;
+            match ap < segs.length && bp < segs.length && segs[ap].kind == segs[bp].kind && segs[ap].start_or_id == segs[bp].start_or_id && segs[ap].end == segs[bp].end {
+                true -> segments_equal_loop(segs, a_start, b_start, len, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+// Mirrors `Location::suffix` with cheap-first root/indices/prefix check before stability walk.
+public machine location_suffix(
+    base: LocationSpec,
+    other: LocationSpec,
+    homes: @[HomeSpec],
+    segs: @[PathSegmentSpec]
+) -> SuffixResult {
+    let same_root: bool = match base.is_choice == other.is_choice {
+        false -> false,
+        true ->
+            match base.is_choice {
+                true -> base.choice_identity == other.choice_identity,
+                false -> allocation_eq(base.single_alloc, other.single_alloc)
+            }
+    };
+    match same_root && base.indices_count == other.indices_count && base.indices_hash == other.indices_hash && other.tail_len >= base.tail_len
+            && segments_equal_loop(segs, base.tail_start, other.tail_start, base.tail_len, 0u64) && location_is_stable(base, homes) && location_is_stable(
+            other,
+            homes
+        ) {
+        true -> SuffixResult {
+                found: true,
+                suffix_start: other.tail_start +% base.tail_len,
+                suffix_len: other.tail_len - base.tail_len
+            },
+        false -> SuffixResult { found: false, suffix_start: 0u64, suffix_len: 0u64 }
+    }
+}

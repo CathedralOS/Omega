@@ -157,14 +157,14 @@ fn formation_authors(
         .iter()
         .map(|occurrence| (source_key(occurrence.request.source_span), occurrence))
         .collect::<Vec<_>>();
-    occurrences.sort_by_key(|(span, _)| *span);
-    let mut formations = Vec::new();
+    occurrences.sort_unstable_by_key(|(span, _)| *span);
+    let mut formations = Vec::with_capacity(declared.len());
     for &request in declared {
         let key = source_key(request.source_span);
         let first = occurrences.partition_point(|(span, _)| *span < key);
-        let last = occurrences.partition_point(|(span, _)| *span <= key);
-        let mut owners = occurrences[first..last]
+        let mut owners = occurrences[first..]
             .iter()
+            .take_while(|(span, _)| *span == key)
             .filter(|(_, occurrence)| {
                 typed.same_product_request_source(&occurrence.request, request)
             })

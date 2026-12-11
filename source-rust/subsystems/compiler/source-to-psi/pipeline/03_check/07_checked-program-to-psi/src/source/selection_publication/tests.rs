@@ -1234,7 +1234,14 @@ machine entry() reaches Input {}
             .first()
             .unwrap()
             .symbol;
-        let mut declarations = Declarations::new(source.selection_view(), source.module()).unwrap();
+        let generated_accessors =
+            crate::provider_supply::generated_accessor_boundaries(source.module());
+        let mut declarations = Declarations::new(
+            source.selection_view(),
+            source.module(),
+            &generated_accessors,
+        )
+        .unwrap();
         let mut questions = SelectionQuestions::default();
         let description = declarations
             .symbol_reference(
@@ -1306,7 +1313,14 @@ machine entry() reaches Input {}
             &[],
         );
         let typed = source.source();
-        let mut declarations = Declarations::new(source.selection_view(), source.module()).unwrap();
+        let generated_accessors =
+            crate::provider_supply::generated_accessor_boundaries(source.module());
+        let mut declarations = Declarations::new(
+            source.selection_view(),
+            source.module(),
+            &generated_accessors,
+        )
+        .unwrap();
         let mut questions = SelectionQuestions::default();
         let mut checked = Vec::new();
         for (_, opening) in typed.package_openings.iter() {
@@ -1402,7 +1416,14 @@ machine entry() reaches Input {}
         assert!(received.next().is_none());
         assert_ne!(left_copy, left);
         assert_ne!(right_copy, right);
-        let mut declarations = Declarations::new(source.selection_view(), source.module()).unwrap();
+        let generated_accessors =
+            crate::provider_supply::generated_accessor_boundaries(source.module());
+        let mut declarations = Declarations::new(
+            source.selection_view(),
+            source.module(),
+            &generated_accessors,
+        )
+        .unwrap();
         let mut questions = SelectionQuestions::default();
         for (owner, own, foreign) in [
             (left, left_witness, right_witness),
@@ -1456,7 +1477,14 @@ machine entry() reaches Input {}
             panic!("KeyHash must retain its source callable");
         };
         let scope = typed.runtime_callable_contract(*contract).signature.symbol;
-        let mut declarations = Declarations::new(source.selection_view(), source.module()).unwrap();
+        let generated_accessors =
+            crate::provider_supply::generated_accessor_boundaries(source.module());
+        let mut declarations = Declarations::new(
+            source.selection_view(),
+            source.module(),
+            &generated_accessors,
+        )
+        .unwrap();
         let mut questions = SelectionQuestions::default();
         declarations
             .local_binding(&mut questions, scope, binder(owner), owner.symbol)

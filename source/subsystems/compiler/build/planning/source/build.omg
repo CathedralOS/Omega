@@ -1,0 +1,8 @@
+use planning_source_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "build_planning_source" };
+    _ = builder.tests.group::<|test|::BuildPlanningSourceTests::run>();
+}

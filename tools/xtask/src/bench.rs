@@ -140,60 +140,134 @@ struct BenchArgs {
 
 fn parse_args(args: &[String]) -> Result<BenchArgs, String> {
     let mut parsed = BenchArgs::default();
-    let mut i = 0;
-    while i < args.len() {
-        let flag = args[i].as_str();
-        let next = |i: &mut usize, name: &str| -> Result<String, String> {
-            *i += 1;
-            args.get(*i)
-                .cloned()
-                .ok_or_else(|| format!("missing value for `{name}`"))
-        };
+    let mut argument_index = 0;
+    while argument_index < args.len() {
+        let flag = args[argument_index].as_str();
+        let read_argument_value =
+            |argument_index: &mut usize, name: &str| -> Result<String, String> {
+                *argument_index += 1;
+                args.get(*argument_index)
+                    .cloned()
+                    .ok_or_else(|| format!("missing value for `{name}`"))
+            };
         match flag {
-            "--omega" => parsed.omega = Some(PathBuf::from(next(&mut i, flag)?)),
-            "--out-dir" => parsed.out_dir = Some(PathBuf::from(next(&mut i, flag)?)),
-            "--out" => parsed.out_file = Some(next(&mut i, flag)?),
+            "--omega" => {
+                parsed.omega = Some(PathBuf::from(read_argument_value(
+                    &mut argument_index,
+                    flag,
+                )?))
+            }
+            "--out-dir" => {
+                parsed.out_dir = Some(PathBuf::from(read_argument_value(
+                    &mut argument_index,
+                    flag,
+                )?))
+            }
+            "--out" => parsed.out_file = Some(read_argument_value(&mut argument_index, flag)?),
             "--mode" => {
-                let m = next(&mut i, flag)?;
-                if m != "check" && m != "build" {
+                let mode = read_argument_value(&mut argument_index, flag)?;
+                if mode != "check" && mode != "build" {
                     return Err(format!(
-                        "invalid --mode `{m}` (expected `check` or `build`)"
+                        "invalid --mode `{mode}` (expected `check` or `build`)"
                     ));
                 }
-                parsed.mode = Some(m);
+                parsed.mode = Some(mode);
             }
-            "--runs" => parsed.runs = Some(parse_range(&next(&mut i, flag)?, flag, 1, 15)?),
+            "--runs" => {
+                parsed.runs = Some(parse_range(
+                    &read_argument_value(&mut argument_index, flag)?,
+                    flag,
+                    1,
+                    15,
+                )?)
+            }
             "--runtime-runs" => {
-                parsed.runtime_runs = Some(parse_range(&next(&mut i, flag)?, flag, 1, 15)?)
+                parsed.runtime_runs = Some(parse_range(
+                    &read_argument_value(&mut argument_index, flag)?,
+                    flag,
+                    1,
+                    15,
+                )?)
             }
-            "--warmup" => parsed.warmup = Some(parse_range(&next(&mut i, flag)?, flag, 0, 5)?),
+            "--warmup" => {
+                parsed.warmup = Some(parse_range(
+                    &read_argument_value(&mut argument_index, flag)?,
+                    flag,
+                    0,
+                    5,
+                )?)
+            }
             "--stage-runs" => {
-                parsed.stage_runs = Some(parse_range(&next(&mut i, flag)?, flag, 1, 15)?)
+                parsed.stage_runs = Some(parse_range(
+                    &read_argument_value(&mut argument_index, flag)?,
+                    flag,
+                    1,
+                    15,
+                )?)
             }
-            "--only" => parsed.only = Some(next(&mut i, flag)?),
-            "--target" => parsed.target = Some(next(&mut i, flag)?),
-            "--iters" => parsed.iters = Some(parse_range(&next(&mut i, flag)?, flag, 1, u64::MAX)?),
+            "--only" => parsed.only = Some(read_argument_value(&mut argument_index, flag)?),
+            "--target" => parsed.target = Some(read_argument_value(&mut argument_index, flag)?),
+            "--iters" => {
+                parsed.iters = Some(parse_range(
+                    &read_argument_value(&mut argument_index, flag)?,
+                    flag,
+                    1,
+                    u64::MAX,
+                )?)
+            }
             "--timeout-ms" => {
-                parsed.timeout_ms = Some(parse_range(&next(&mut i, flag)?, flag, 1_000, 3_600_000)?)
+                parsed.timeout_ms = Some(parse_range(
+                    &read_argument_value(&mut argument_index, flag)?,
+                    flag,
+                    1_000,
+                    3_600_000,
+                )?)
             }
-            "--rust-lexer" => parsed.rust_lexer = Some(PathBuf::from(next(&mut i, flag)?)),
+            "--rust-lexer" => {
+                parsed.rust_lexer = Some(PathBuf::from(read_argument_value(
+                    &mut argument_index,
+                    flag,
+                )?))
+            }
             "--build-rust-lexer" => parsed.build_rust_lexer = true,
             "--skip-verify" => parsed.skip_verify = true,
             "--skip-rust-lexer" => parsed.skip_rust_lexer = true,
             "--skip-kernel-build" => parsed.skip_kernel_build = true,
             "--skip-pillars" => parsed.skip_pillars = true,
-            "--data-file" => parsed.data_file = Some(PathBuf::from(next(&mut i, flag)?)),
-            "--compile-tsv" => parsed.compile_tsv = Some(PathBuf::from(next(&mut i, flag)?)),
-            "--runtime-tsv" => parsed.runtime_tsv = Some(PathBuf::from(next(&mut i, flag)?)),
-            "--build-wall-s" => parsed.build_wall_s = Some(next(&mut i, flag)?),
-            "--revision" => parsed.revision = Some(next(&mut i, flag)?),
-            "--date" => parsed.date = Some(next(&mut i, flag)?),
-            "--profile" => parsed.profile = Some(next(&mut i, flag)?),
-            "--profile-name" => parsed.profile_name = Some(next(&mut i, flag)?),
-            "--app-json" => parsed.app_jsons.push(PathBuf::from(next(&mut i, flag)?)),
+            "--data-file" => {
+                parsed.data_file = Some(PathBuf::from(read_argument_value(
+                    &mut argument_index,
+                    flag,
+                )?))
+            }
+            "--compile-tsv" => {
+                parsed.compile_tsv = Some(PathBuf::from(read_argument_value(
+                    &mut argument_index,
+                    flag,
+                )?))
+            }
+            "--runtime-tsv" => {
+                parsed.runtime_tsv = Some(PathBuf::from(read_argument_value(
+                    &mut argument_index,
+                    flag,
+                )?))
+            }
+            "--build-wall-s" => {
+                parsed.build_wall_s = Some(read_argument_value(&mut argument_index, flag)?)
+            }
+            "--revision" => parsed.revision = Some(read_argument_value(&mut argument_index, flag)?),
+            "--date" => parsed.date = Some(read_argument_value(&mut argument_index, flag)?),
+            "--profile" => parsed.profile = Some(read_argument_value(&mut argument_index, flag)?),
+            "--profile-name" => {
+                parsed.profile_name = Some(read_argument_value(&mut argument_index, flag)?)
+            }
+            "--app-json" => parsed.app_jsons.push(PathBuf::from(read_argument_value(
+                &mut argument_index,
+                flag,
+            )?)),
             "--replace-apps" => parsed.replace_apps = true,
             "--app-dir" => {
-                let raw = next(&mut i, flag)?;
+                let raw = read_argument_value(&mut argument_index, flag)?;
                 let (id, path) = raw
                     .split_once('=')
                     .ok_or_else(|| format!("--app-dir expects `<id>=<path>`, got `{raw}`"))?;
@@ -206,47 +280,71 @@ fn parse_args(args: &[String]) -> Result<BenchArgs, String> {
             }
             "--use-local-head" => parsed.use_local_head = true,
             "--list" => parsed.list_only = true,
-            "--data-dir" => parsed.data_dir = Some(PathBuf::from(next(&mut i, flag)?)),
+            "--data-dir" => {
+                parsed.data_dir = Some(PathBuf::from(read_argument_value(
+                    &mut argument_index,
+                    flag,
+                )?))
+            }
             "--skip-js-check" => parsed.skip_js_check = true,
-            "--baseline" => parsed.baseline = Some(PathBuf::from(next(&mut i, flag)?)),
-            "--candidate" => parsed.candidate = Some(PathBuf::from(next(&mut i, flag)?)),
+            "--baseline" => {
+                parsed.baseline = Some(PathBuf::from(read_argument_value(
+                    &mut argument_index,
+                    flag,
+                )?))
+            }
+            "--candidate" => {
+                parsed.candidate = Some(PathBuf::from(read_argument_value(
+                    &mut argument_index,
+                    flag,
+                )?))
+            }
             "--max-wall-pct" => {
-                parsed.max_wall_pct = Some(parse_non_neg_f64(&next(&mut i, flag)?, flag)?)
+                parsed.max_wall_pct = Some(parse_non_neg_f64(
+                    &read_argument_value(&mut argument_index, flag)?,
+                    flag,
+                )?)
             }
             "--max-rss-pct" => {
-                parsed.max_rss_pct = Some(parse_non_neg_f64(&next(&mut i, flag)?, flag)?)
+                parsed.max_rss_pct = Some(parse_non_neg_f64(
+                    &read_argument_value(&mut argument_index, flag)?,
+                    flag,
+                )?)
             }
             "--min-wall-ms" => {
-                parsed.min_wall_ms = Some(parse_non_neg_f64(&next(&mut i, flag)?, flag)?)
+                parsed.min_wall_ms = Some(parse_non_neg_f64(
+                    &read_argument_value(&mut argument_index, flag)?,
+                    flag,
+                )?)
             }
             "--allow-superlinear" => parsed.allow_superlinear = true,
             other => return Err(format!("unknown flag `{other}`")),
         }
-        i += 1;
+        argument_index += 1;
     }
     Ok(parsed)
 }
 
-fn parse_range(raw: &str, flag: &str, lo: u64, hi: u64) -> Result<u64, String> {
-    let val = raw
+fn parse_range(raw: &str, flag: &str, minimum: u64, maximum: u64) -> Result<u64, String> {
+    let value = raw
         .parse::<u64>()
         .map_err(|_| format!("{flag}: `{raw}` is not a non-negative integer"))?;
-    if val < lo || val > hi {
+    if value < minimum || value > maximum {
         return Err(format!(
-            "{flag}: `{val}` is outside allowed range {lo}..={hi}"
+            "{flag}: `{value}` is outside allowed range {minimum}..={maximum}"
         ));
     }
-    Ok(val)
+    Ok(value)
 }
 
 fn parse_non_neg_f64(raw: &str, flag: &str) -> Result<f64, String> {
-    let val = raw
+    let value = raw
         .parse::<f64>()
         .map_err(|_| format!("{flag}: `{raw}` is not a finite non-negative number"))?;
-    if !val.is_finite() || val < 0.0 {
-        return Err(format!("{flag}: `{val}` must be finite and >= 0"));
+    if !value.is_finite() || value < 0.0 {
+        return Err(format!("{flag}: `{value}` must be finite and >= 0"));
     }
-    Ok(val)
+    Ok(value)
 }
 
 pub fn run(args: &[String]) -> Result<(), u8> {
@@ -254,9 +352,9 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         println!("{}", usage());
         return Ok(());
     }
-    let sub = args[0].as_str();
+    let subcommand = args[0].as_str();
     let root = repo_root()?;
-    if sub == "roll" {
+    if subcommand == "roll" {
         let only = match args.get(1).map(String::as_str) {
             Some("--only") => args.get(2).map(String::as_str),
             Some(pos) if !pos.starts_with('-') => Some(pos),
@@ -267,28 +365,28 @@ pub fn run(args: &[String]) -> Result<(), u8> {
             1u8
         });
     }
-    let parsed = parse_args(&args[1..]).map_err(|e| {
-        eprintln!("xtask bench {sub}: {e}\n\n{}", usage());
+    let bench_args = parse_args(&args[1..]).map_err(|e| {
+        eprintln!("xtask bench {subcommand}: {e}\n\n{}", usage());
         2u8
     })?;
-    let res = match sub {
-        "suite" => run_suite(&root, &parsed).map(|_| ()),
-        "apps" => run_apps(&root, &parsed).map(|_| ()),
-        "pillars" => run_pillars(&root, &parsed).map(|_| ()),
-        "runtime" => run_runtime(&root, &parsed).map(|_| ()),
-        "diff" => run_bench_diff(&root, &parsed, "diff"),
-        "runtime-diff" => run_bench_diff(&root, &parsed, "runtime-diff"),
-        "gate" => run_gate(&root, &parsed),
-        "collect" => run_collect(&root, &parsed),
-        "all" => run_all(&root, &parsed),
-        "validate" => run_validate(&root, &parsed),
+    let command_result = match subcommand {
+        "suite" => run_suite(&root, &bench_args).map(|_| ()),
+        "apps" => run_apps(&root, &bench_args).map(|_| ()),
+        "pillars" => run_pillars(&root, &bench_args).map(|_| ()),
+        "runtime" => run_runtime(&root, &bench_args).map(|_| ()),
+        "diff" => run_bench_diff(&root, &bench_args, "diff"),
+        "runtime-diff" => run_bench_diff(&root, &bench_args, "runtime-diff"),
+        "gate" => run_gate(&root, &bench_args),
+        "collect" => run_collect(&root, &bench_args),
+        "all" => run_all(&root, &bench_args),
+        "validate" => run_validate(&root, &bench_args),
         other => {
             eprintln!("xtask bench: unknown subcommand `{other}`\n\n{}", usage());
             return Err(2);
         }
     };
-    res.map_err(|e| {
-        eprintln!("xtask bench {sub}: {e}");
+    command_result.map_err(|e| {
+        eprintln!("xtask bench {subcommand}: {e}");
         1
     })
 }
@@ -613,30 +711,36 @@ fn run_runtime(root: &Path, args: &BenchArgs) -> Result<PathBuf, String> {
                 .arg(&build_dir)
                 .arg(&manifest);
             run_status(&mut build_cmd, &format!("omega build runtime/{kernel}"))?;
-            let src_bin = build_dir.join(&exe_name);
-            let dst_bin = bins_abs.join(format!("bench_runtime_{kernel}{}", exe_suffix()));
-            fs::copy(&src_bin, &dst_bin)
-                .map_err(|e| format!("copy {} -> {}: {e}", src_bin.display(), dst_bin.display()))?;
+            let built_kernel_binary = build_dir.join(&exe_name);
+            let staged_kernel_binary =
+                bins_abs.join(format!("bench_runtime_{kernel}{}", exe_suffix()));
+            fs::copy(&built_kernel_binary, &staged_kernel_binary).map_err(|e| {
+                format!(
+                    "copy {} -> {}: {e}",
+                    built_kernel_binary.display(),
+                    staged_kernel_binary.display()
+                )
+            })?;
         }
     }
 
     let staged_rust_lexer = if args.skip_rust_lexer {
         None
-    } else if let Some(found) =
+    } else if let Some(rust_lexer_binary) =
         ensure_rust_lexer(root, args.rust_lexer.as_deref(), args.build_rust_lexer)?
     {
-        let dst = bins_abs.join(format!("rust_lexer{}", exe_suffix()));
-        fs::copy(&found, &dst).map_err(|e| {
+        let staged_lexer_path = bins_abs.join(format!("rust_lexer{}", exe_suffix()));
+        fs::copy(&rust_lexer_binary, &staged_lexer_path).map_err(|e| {
             format!(
                 "copy rust_lexer {} -> {}: {e}",
-                found.display(),
-                dst.display()
+                rust_lexer_binary.display(),
+                staged_lexer_path.display()
             )
         })?;
-        Some(dst)
+        Some(staged_lexer_path)
     } else {
         eprintln!(
-            "xtask bench runtime: note: Rust Psi 00 comparator (`lexing_lexer_timing`) not found; pass `--build-rust-lexer` or `--rust-lexer <path>` for head-to-head parity"
+            "xtask bench runtime: note: Rust Psi 00 comparator (`lexing_lexer_timing`) not rust_lexer_binary; pass `--build-rust-lexer` or `--rust-lexer <path>` for head-to-head parity"
         );
         None
     };
@@ -1208,78 +1312,87 @@ fn check_dashboard_js(js_path: &Path) -> Result<(), String> {
 
 pub(crate) fn validate_data_dir(data_dir: &Path) -> Result<usize, String> {
     let index_path = data_dir.join("index.json");
-    let raw = fs::read_to_string(&index_path)
+    let index_text = fs::read_to_string(&index_path)
         .map_err(|e| format!("read {}: {e}", index_path.display()))?;
-    let idx: Value =
-        serde_json::from_str(&raw).map_err(|e| format!("parse {}: {e}", index_path.display()))?;
-    let targets = idx
+    let dashboard_index: Value = serde_json::from_str(&index_text)
+        .map_err(|e| format!("parse {}: {e}", index_path.display()))?;
+    let targets = dashboard_index
         .get("targets")
         .and_then(Value::as_array)
         .ok_or_else(|| format!("{}: missing `targets` array", index_path.display()))?;
 
     let mut seen_files = BTreeSet::new();
-    let mut validated = 0usize;
-    for t in targets {
-        let target_id = t
+    let mut validated_host_count = 0usize;
+    for target_entry in targets {
+        let target_id = target_entry
             .get("id")
             .and_then(Value::as_str)
             .ok_or_else(|| format!("{}: target entry missing string `id`", index_path.display()))?;
-        let machines = t.get("machines").and_then(Value::as_array).ok_or_else(|| {
-            format!(
-                "{}: target `{target_id}` missing `machines` array",
-                index_path.display()
-            )
-        })?;
-        for m in machines {
-            let mid = m.get("id").and_then(Value::as_str).ok_or_else(|| {
+        let machines = target_entry
+            .get("machines")
+            .and_then(Value::as_array)
+            .ok_or_else(|| {
                 format!(
-                    "{}: machine under `{target_id}` missing string `id`",
+                    "{}: target `{target_id}` missing `machines` array",
                     index_path.display()
                 )
             })?;
-            let file = m.get("file").and_then(Value::as_str).ok_or_else(|| {
-                format!(
-                    "{}: machine `{target_id}/{mid}` missing string `file`",
-                    index_path.display()
-                )
-            })?;
-            if !seen_files.insert(file.to_owned()) {
+        for machine_entry in machines {
+            let machine_id = machine_entry
+                .get("id")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    format!(
+                        "{}: machine under `{target_id}` missing string `id`",
+                        index_path.display()
+                    )
+                })?;
+            let relative_host_path = machine_entry
+                .get("file")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    format!(
+                        "{}: machine `{target_id}/{machine_id}` missing string `file`",
+                        index_path.display()
+                    )
+                })?;
+            if !seen_files.insert(relative_host_path.to_owned()) {
                 return Err(format!(
-                    "{}: duplicate host data file `{file}`",
+                    "{}: duplicate host data file `{relative_host_path}`",
                     index_path.display()
                 ));
             }
-            let host_path = data_dir.join(file);
-            let host_doc = validate_host_json(&host_path)?;
-            if host_doc.get("target").and_then(Value::as_str) != Some(target_id) {
+            let host_path = data_dir.join(relative_host_path);
+            let host_document = validate_host_json(&host_path)?;
+            if host_document.get("target").and_then(Value::as_str) != Some(target_id) {
                 return Err(format!(
                     "{}: `target` does not match index.json `{target_id}`",
                     host_path.display()
                 ));
             }
-            if host_doc.get("machine_id").and_then(Value::as_str) != Some(mid) {
+            if host_document.get("machine_id").and_then(Value::as_str) != Some(machine_id) {
                 return Err(format!(
-                    "{}: `machine_id` does not match index.json `{mid}`",
+                    "{}: `machine_id` does not match index.json `{machine_id}`",
                     host_path.display()
                 ));
             }
-            validated += 1;
+            validated_host_count += 1;
         }
     }
-    Ok(validated)
+    Ok(validated_host_count)
 }
 
 fn is_hex64(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn check_non_neg(v: &Value, ctx: &str) -> Result<(), String> {
-    let n = v
+fn check_non_neg(field_value: &Value, field_context: &str) -> Result<(), String> {
+    let number = field_value
         .as_f64()
-        .ok_or_else(|| format!("{ctx}: expected number, got {v}"))?;
-    if !n.is_finite() || n < 0.0 {
+        .ok_or_else(|| format!("{field_context}: expected number, got {field_value}"))?;
+    if !number.is_finite() || number < 0.0 {
         return Err(format!(
-            "{ctx}: expected finite non-negative number, got {n}"
+            "{field_context}: expected finite non-negative number, got {number}"
         ));
     }
     Ok(())

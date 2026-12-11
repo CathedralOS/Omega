@@ -214,38 +214,38 @@ impl<T> HandleSpan<T> {
     ///
     /// # Panics
     /// Panics if the offset is outside the span or the index overflows.
-    pub fn handle_at(self, offset: u32) -> Handle<T> {
+    pub fn handle_at(self, row_offset: u32) -> Handle<T> {
         assert!(
-            offset < self.count,
-            "handle span offset {offset} out of bounds for {} rows",
+            row_offset < self.count,
+            "handle span offset {row_offset} out of bounds for {} rows",
             self.count
         );
         Handle::from_parts(
             self.start
                 .arena_index()
-                .checked_add(offset)
+                .checked_add(row_offset)
                 .expect("handle span index overflow"),
             self.start.generation(),
         )
     }
 
-    /// Drops the first `offset` rows. Dropping the entire span returns an empty span.
-    pub fn suffix(self, offset: u32) -> Self {
+    /// Drops the first `row_offset` rows. Dropping the entire span returns an empty span.
+    pub fn suffix(self, row_offset: u32) -> Self {
         let remaining = self
             .count
-            .checked_sub(offset)
+            .checked_sub(row_offset)
             .expect("span suffix starts past the end");
         if remaining == 0 {
             Self::empty()
         } else {
-            Self::from_parts(self.handle_at(offset), remaining)
+            Self::from_parts(self.handle_at(row_offset), remaining)
         }
     }
 
     pub fn handles(self) -> SpanHandles<T> {
         SpanHandles {
             span: self,
-            offset: 0,
+            next_row_offset: 0,
         }
     }
 
@@ -289,20 +289,20 @@ impl<T> HandleSpan<T> {
 #[derive(Debug)]
 pub struct SpanHandles<T> {
     span: HandleSpan<T>,
-    offset: u32,
+    next_row_offset: u32,
 }
 
 impl<T> SpanHandles<T> {
     pub const fn empty() -> Self {
         Self {
             span: HandleSpan::empty(),
-            offset: 0,
+            next_row_offset: 0,
         }
     }
 
     #[inline]
     fn remaining(&self) -> u32 {
-        self.span.count() - self.offset
+        self.span.count() - self.next_row_offset
     }
 }
 
@@ -319,12 +319,12 @@ impl<T> Iterator for SpanHandles<T> {
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        if self.offset >= self.span.count() {
+        if self.next_row_offset >= self.span.count() {
             return None;
         }
 
-        let handle = self.span.handle_at(self.offset);
-        self.offset += 1;
+        let handle = self.span.handle_at(self.next_row_offset);
+        self.next_row_offset += 1;
 
         Some(handle)
     }
@@ -335,14 +335,14 @@ impl<T> Iterator for SpanHandles<T> {
         (remaining, Some(remaining))
     }
 
-    fn nth(&mut self, n: usize) -> Option<Self::Item> {
-        match u32::try_from(n) {
+    fn nth(&mut self, skip_count: usize) -> Option<Self::Item> {
+        match u32::try_from(skip_count) {
             Ok(skip) if skip < self.remaining() => {
-                self.offset += skip;
+                self.next_row_offset += skip;
                 self.next()
             }
             _ => {
-                self.offset = self.span.count();
+                self.next_row_offset = self.span.count();
                 None
             }
         }

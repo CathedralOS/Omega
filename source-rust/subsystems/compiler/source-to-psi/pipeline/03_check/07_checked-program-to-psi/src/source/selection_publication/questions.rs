@@ -106,6 +106,7 @@ impl<'source> RequirementSelections<'source> {
 pub(super) struct Questions<'source> {
     source: SelectionSourceView<'source>,
     module: &'source TerminalModule,
+    generated_accessors: arena::IdSet<semantic_vocabulary::BoundaryMachineId>,
     declarations: Declarations<'source>,
     exact_toolchain_sources:
         std::cell::OnceCell<Result<Vec<(source_text::SourceId, [u8; 32])>, String>>,
@@ -126,12 +127,15 @@ impl<'source> Questions<'source> {
     ) -> Result<Self, Diagnostic> {
         let requirements =
             RequirementSelections::from_elaboration(&source.elaboration().selections)?;
+        let generated_accessors = crate::provider_supply::generated_accessor_boundaries(module);
+        let declarations = Declarations::new(source, module, &generated_accessors)?;
         let mut calls_by_site: Vec<_> = source.correspondence().calls.iter().collect();
         calls_by_site.sort_unstable_by_key(|call| (call.machine, call.site));
         Ok(Self {
             source,
             module,
-            declarations: Declarations::new(source, module)?,
+            generated_accessors,
+            declarations,
             exact_toolchain_sources: Default::default(),
             operation_records: Default::default(),
             output: SelectionQuestions::default(),
@@ -789,6 +793,14 @@ impl<'source> Questions<'source> {
     /// type application and static arguments, rather than a caller expression.
     fn cleanup_bindings(&mut self) -> Result<Vec<CleanupSelectionBinding>, Diagnostic> {
         let source = self.source;
+        if !source
+            .correspondence()
+            .records
+            .iter()
+            .any(|record| record.cleanup.is_some())
+        {
+            return Ok(Vec::new());
+        }
         let typed = source.source();
         let mut questions = self
             .output
@@ -878,7 +890,8 @@ impl<'source> Questions<'source> {
             };
             let key = (author, node, selected);
             let start = questions.partition_point(|(candidate, _)| *candidate < key);
-            let end = questions.partition_point(|(candidate, _)| *candidate <= key);
+            let end =
+                start + questions[start..].partition_point(|(candidate, _)| *candidate == key);
             let [(_, question)] = &questions[start..end] else {
                 return Err(refused(
                     "cleanup application has no unique captured source question",
@@ -910,6 +923,7 @@ impl<'source> Questions<'source> {
         let elaboration = &self.source.elaboration();
         let correspondence = self.source.correspondence();
         let constructions = &correspondence.constructions;
+        let mut successors = Vec::new();
         for machine in &module.machines {
             let sources = elaboration.sources.get(machine.id).ok_or_else(|| {
                 refused("source machine lost its emitted identity correspondence")
@@ -944,10 +958,7 @@ impl<'source> Questions<'source> {
                         if !matches!(
                             call.callee,
                             TargetMachineCallable::Boundary(boundary)
-                                if crate::provider_supply::is_generated_accessor_boundary(
-                                    self.module,
-                                    boundary,
-                                )
+                                if self.generated_accessors.contains(boundary)
                         ) {
                             self.retain_invocation(
                                 machine.id,
@@ -972,9 +983,10 @@ impl<'source> Questions<'source> {
                         let start = constructions.partition_point(|(emitted, selected, _, _)| {
                             (*emitted, *selected) < emitted_site
                         });
-                        let end = constructions.partition_point(|(emitted, selected, _, _)| {
-                            (*emitted, *selected) <= emitted_site
-                        });
+                        let end = start
+                            + constructions[start..].partition_point(
+                                |(emitted, selected, _, _)| (*emitted, *selected) == emitted_site,
+                            );
                         let (owner, expression) = match &constructions[start..end] {
                             [(_, _, owner, expression)] => (*owner, *expression),
                             [] => {
@@ -1095,11 +1107,13 @@ impl<'source> Questions<'source> {
             if count == 0 {
                 continue;
             }
-            let mut successors = machine
-                .blocks
-                .iter()
-                .flat_map(|block| block.terminator.successor_edges())
-                .collect::<Vec<_>>();
+            successors.clear();
+            successors.extend(
+                machine
+                    .blocks
+                    .iter()
+                    .flat_map(|block| block.terminator.successor_edges()),
+            );
             successors.sort_unstable_by_key(|(edge, _)| *edge);
             for call in &calls[..count] {
                 let (edge, owner, node) = (call.site, call.owner, call.source);
@@ -1138,7 +1152,7 @@ impl<'source> Questions<'source> {
             }
         }
         for (boundary, symbol) in elaboration.boundaries.iter() {
-            if crate::provider_supply::is_generated_accessor_boundary(self.module, boundary) {
+            if self.generated_accessors.contains(boundary) {
                 continue;
             }
             let owner = elaboration.boundary_owners.get(boundary).copied();

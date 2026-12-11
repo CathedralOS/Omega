@@ -1,0 +1,8 @@
+use descriptor_loan_choices_test.omg as loan_choice_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_descriptor_loan_choices" };
+    _ = builder.tests.group::<|loan_choice_tests|::PsiSemanticsDescriptorLoanChoicesTests::run>();
+}

@@ -1,0 +1,743 @@
+// Stage 06 difference-constraint counterexample solver and weighted projection.
+//
+// 1:1 port of `proofs/prove/ordering/premise_order/{counterexample.rs, counterexample/weighted.rs}`.
+// Node 0 is the constant zero; nodes `1..node_count` are fixed-width integer
+// subjects with automatic carrier `[min, max]` edges.
+
+use premise_order.omg as po;
+
+public const ATOM_LESS_THAN: u64 = 0u64;
+public const ATOM_LESS_OR_EQUAL: u64 = 1u64;
+public const ATOM_EQUAL: u64 = 2u64;
+public const ATOM_NOT_EQUAL: u64 = 3u64;
+
+public data OrderTerm [copy] {
+    node: u64;
+    offset: i64;
+}
+
+public data OrderAtom [copy] {
+    left: OrderTerm;
+    right: OrderTerm;
+    relation: u64;
+}
+
+public data DiffEdge [copy] {
+    from: u64;
+    to: u64;
+    weight: i64;
+}
+
+public data WeightedTerm [copy] {
+    node: u64;
+    offset: i64;
+    coefficient: i64;
+    on_left: bool;
+}
+
+public data EdgePushResult [copy] {
+    ok: bool;
+    edge_count: u64;
+}
+
+public data WeightedFixResult [copy] {
+    ok: bool;
+    edge_count: u64;
+    fixed_value: i64;
+    goal: OrderAtom;
+}
+
+data RelaxPassResult [copy] {
+    ok: bool;
+    changed: bool;
+}
+
+public machine carrier_min_i64(
+    carrier: u64
+) -> |po|::OptI64 {
+    |po|::carrier_lower_weight(carrier)
+}
+
+public machine carrier_max_i64(
+    carrier: u64
+) -> |po|::OptI64 {
+    let neg_max: |po|::OptI64 = |po|::carrier_upper_weight(carrier);
+    match neg_max.present {
+        false -> |po|::OptI64 { present: false, value: 0i64 },
+        true -> |po|::checked_neg_i64(neg_max.value)
+    }
+}
+
+// Seed carrier bounds for nodes `1..node_count`:
+// `min <= x` => `0 - x <= -min` (`from: id, to: 0, weight: -min`)
+// `x <= max` => `x - 0 <= max` (`from: 0, to: id, weight: max`)
+public machine seed_carrier_edges(
+    carriers: @[u64],
+    node_count: u64,
+    pos: u64,
+    edges: @mutable [DiffEdge],
+    edge_count: u64
+) -> EdgePushResult
+    requires node_count <= carriers.length
+    requires pos <= node_count
+    requires edge_count <= edges.length
+    ensures result.edge_count <= edges.length
+    terminates?
+{
+    match pos < node_count {
+        false -> EdgePushResult { ok: true, edge_count: edge_count },
+        true ->
+            match pos == |po|::SUBJECT_ZERO {
+                true -> seed_carrier_edges(carriers, node_count, pos + 1u64, edges, edge_count),
+                false -> {
+                    let cmin: |po|::OptI64 = carrier_min_i64(carriers[pos]);
+                    let cmax: |po|::OptI64 = carrier_max_i64(carriers[pos]);
+                    match cmin.present {
+                        false -> EdgePushResult { ok: false, edge_count: edge_count },
+                        true ->
+                            match cmax.present {
+                                false -> EdgePushResult { ok: false, edge_count: edge_count },
+                                true -> {
+                                    let neg_min: |po|::OptI64 = |po|::checked_neg_i64(cmin.value);
+                                    match neg_min.present {
+                                        false -> EdgePushResult { ok: false, edge_count: edge_count },
+                                        true ->
+                                            match edge_count < edges.length {
+                                                false -> EdgePushResult { ok: false, edge_count: edge_count },
+                                                true ->
+                                                    match edge_count + 1u64 < edges.length {
+                                                        false -> EdgePushResult { ok: false, edge_count: edge_count },
+                                                        true -> {
+                                                            edges[edge_count] = DiffEdge { from: pos, to: |po|::SUBJECT_ZERO, weight: neg_min.value };
+                                                            edges[edge_count + 1u64] = DiffEdge { from: |po|::SUBJECT_ZERO, to: pos, weight: cmax.value };
+                                                            seed_carrier_edges(carriers, node_count, pos + 1u64, edges, edge_count + 2u64)
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Add `left <= right` (or `left < right` when `strict == true`):
+// `u + c1 <= v + c2` <=> `u - v <= c2 - c1` (`from: v, to: u, weight: c2 - c1 - strict`).
+public machine add_le_edge(
+    edges: @mutable [DiffEdge],
+    edge_count: u64,
+    node_count: u64,
+    left: OrderTerm,
+    right: OrderTerm,
+    strict: bool
+) -> EdgePushResult
+    requires edge_count <= edges.length
+    ensures result.edge_count <= edges.length
+{
+    match left.node < node_count {
+        false -> EdgePushResult { ok: false, edge_count: edge_count },
+        true ->
+            match right.node < node_count {
+                false -> EdgePushResult { ok: false, edge_count: edge_count },
+                true -> {
+                    let d1: |po|::OptI64 = |po|::checked_sub_i64(right.offset, left.offset);
+                    match d1.present {
+                        false -> EdgePushResult { ok: false, edge_count: edge_count },
+                        true -> {
+                            let w: |po|::OptI64 = match strict {
+                                true -> |po|::checked_sub_i64(d1.value, 1i64),
+                                false -> d1
+                            };
+                            match w.present {
+                                false -> EdgePushResult { ok: false, edge_count: edge_count },
+                                true ->
+                                    match edge_count < edges.length {
+                                        false -> EdgePushResult { ok: false, edge_count: edge_count },
+                                        true -> {
+                                            edges[edge_count] = DiffEdge { from: right.node, to: left.node, weight: w.value };
+                                            EdgePushResult { ok: true, edge_count: edge_count + 1u64 }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine add_atom_edges(
+    edges: @mutable [DiffEdge],
+    edge_count: u64,
+    node_count: u64,
+    atom: OrderAtom
+) -> EdgePushResult
+    requires edge_count <= edges.length
+    ensures result.edge_count <= edges.length
+{
+    match atom.relation == ATOM_LESS_THAN {
+        true -> add_le_edge(edges, edge_count, node_count, atom.left, atom.right, true),
+        false ->
+            match atom.relation == ATOM_LESS_OR_EQUAL {
+                true -> add_le_edge(edges, edge_count, node_count, atom.left, atom.right, false),
+                false ->
+                    match atom.relation == ATOM_EQUAL {
+                        true -> {
+                            let r1: EdgePushResult = add_le_edge(edges, edge_count, node_count, atom.left, atom.right, false);
+                            match r1.ok {
+                                false -> r1,
+                                true -> add_le_edge(edges, r1.edge_count, node_count, atom.right, atom.left, false)
+                            }
+                        },
+                        false -> EdgePushResult { ok: false, edge_count: edge_count }
+                    }
+            }
+    }
+}
+
+machine zero_i64_slice(
+    buf: @mutable [i64],
+    pos: u64,
+    len: u64
+)
+    requires len <= buf.length
+    requires pos <= len
+    terminates?
+{
+    match pos < len {
+        false -> {
+        },
+        true -> {
+            buf[pos] = 0i64;
+            zero_i64_slice(buf, pos + 1u64, len)
+        }
+    }
+}
+
+machine bellman_ford_pass(
+    edges: @[DiffEdge],
+    edge_count: u64,
+    pos: u64,
+    node_count: u64,
+    dist: @mutable [i64],
+    changed: bool
+) -> RelaxPassResult
+    requires edge_count <= edges.length
+    requires pos <= edge_count
+    requires node_count <= dist.length
+    terminates?
+{
+    match pos < edge_count {
+        false -> RelaxPassResult { ok: true, changed: changed },
+        true -> {
+            let e: DiffEdge = edges[pos];
+            match e.from < node_count {
+                false -> RelaxPassResult { ok: false, changed: false },
+                true ->
+                    match e.to < node_count {
+                        false -> RelaxPassResult { ok: false, changed: false },
+                        true -> {
+                            let cand: |po|::OptI64 = |po|::checked_add_i64(dist[e.from], e.weight);
+                            match cand.present {
+                                false -> RelaxPassResult { ok: false, changed: false },
+                                true -> {
+                                    mutable next_changed: bool = changed;
+                                    match cand.value < dist[e.to] {
+                                        true -> {
+                                            dist[e.to] = cand.value;
+                                            next_changed = true;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    bellman_ford_pass(edges, edge_count, pos + 1u64, node_count, dist, next_changed)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine bellman_ford_rounds(
+    edges: @[DiffEdge],
+    edge_count: u64,
+    node_count: u64,
+    dist: @mutable [i64],
+    rounds_left: u64
+) -> bool
+    requires edge_count <= edges.length
+    requires node_count <= dist.length
+    terminates?
+{
+    match rounds_left == 0u64 {
+        true -> true,
+        false -> {
+            let p: RelaxPassResult = bellman_ford_pass(edges, edge_count, 0u64, node_count, dist, false);
+            match p.ok {
+                false -> false,
+                true ->
+                    match p.changed {
+                        false -> true,
+                        true -> bellman_ford_rounds(edges, edge_count, node_count, dist, rounds_left - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine check_no_negative_cycle(
+    edges: @[DiffEdge],
+    edge_count: u64,
+    pos: u64,
+    node_count: u64,
+    dist: @[i64]
+) -> bool
+    requires edge_count <= edges.length
+    requires pos <= edge_count
+    requires node_count <= dist.length
+    terminates?
+{
+    match pos < edge_count {
+        false -> true,
+        true -> {
+            let e: DiffEdge = edges[pos];
+            match e.from < node_count {
+                false -> false,
+                true ->
+                    match e.to < node_count {
+                        false -> false,
+                        true -> {
+                            let cand: |po|::OptI64 = |po|::checked_add_i64(dist[e.from], e.weight);
+                            match cand.present {
+                                false -> false,
+                                true ->
+                                    match cand.value < dist[e.to] {
+                                        true -> false,
+                                        false -> check_no_negative_cycle(edges, edge_count, pos + 1u64, node_count, dist)
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine normalize_origin(
+    dist: @mutable [i64],
+    pos: u64,
+    node_count: u64,
+    origin: i64
+) -> bool
+    requires node_count <= dist.length
+    requires pos <= node_count
+    terminates?
+{
+    match pos < node_count {
+        false -> true,
+        true -> {
+            let shifted: |po|::OptI64 = |po|::checked_sub_i64(dist[pos], origin);
+            match shifted.present {
+                false -> false,
+                true -> {
+                    dist[pos] = shifted.value;
+                    normalize_origin(dist, pos + 1u64, node_count, origin)
+                }
+            }
+        }
+    }
+}
+
+// Bellman-Ford shortest paths from a super-source at 0, shifted so `dist[0] == 0`.
+public machine solve_bellman_ford(
+    edges: @[DiffEdge],
+    edge_count: u64,
+    node_count: u64,
+    dist: @mutable [i64]
+) -> bool
+    requires edge_count <= edges.length
+    requires node_count <= dist.length
+    requires node_count >= 1u64
+    terminates?
+{
+    zero_i64_slice(dist, 0u64, node_count);
+    let ok: bool = bellman_ford_rounds(edges, edge_count, node_count, dist, node_count - 1u64);
+    match ok {
+        false -> false,
+        true ->
+            match check_no_negative_cycle(edges, edge_count, 0u64, node_count, dist) {
+                false -> false,
+                true -> {
+                    let origin: i64 = dist[|po|::SUBJECT_ZERO];
+                    normalize_origin(dist, 0u64, node_count, origin)
+                }
+            }
+    }
+}
+
+// Add the negation of `goal` to `edges[0..edge_count]` and solve for a counterexample
+// assignment in `dist[0..node_count]`. For `Equal`, tries `<` first then overwrites and tries `>`.
+public machine violate_goal(
+    edges: @mutable [DiffEdge],
+    edge_count: u64,
+    node_count: u64,
+    goal: OrderAtom,
+    dist: @mutable [i64]
+) -> bool
+    requires edge_count <= edges.length
+    requires node_count <= dist.length
+    requires node_count >= 1u64
+    terminates?
+{
+    match goal.relation == ATOM_LESS_OR_EQUAL {
+        true -> {
+            let r: EdgePushResult = add_le_edge(edges, edge_count, node_count, goal.right, goal.left, true);
+            match r.ok {
+                false -> false,
+                true -> solve_bellman_ford(edges, r.edge_count, node_count, dist)
+            }
+        },
+        false ->
+            match goal.relation == ATOM_LESS_THAN {
+                true -> {
+                    let r: EdgePushResult = add_le_edge(edges, edge_count, node_count, goal.right, goal.left, false);
+                    match r.ok {
+                        false -> false,
+                        true -> solve_bellman_ford(edges, r.edge_count, node_count, dist)
+                    }
+                },
+                false ->
+                    match goal.relation == ATOM_NOT_EQUAL {
+                        true -> {
+                            let r1: EdgePushResult = add_le_edge(edges, edge_count, node_count, goal.left, goal.right, false);
+                            match r1.ok {
+                                false -> false,
+                                true -> {
+                                    let r2: EdgePushResult = add_le_edge(edges, r1.edge_count, node_count, goal.right, goal.left, false);
+                                    match r2.ok {
+                                        false -> false,
+                                        true -> solve_bellman_ford(edges, r2.edge_count, node_count, dist)
+                                    }
+                                }
+                            }
+                        },
+                        false ->
+                            match goal.relation == ATOM_EQUAL {
+                                true -> {
+                                    let r1: EdgePushResult = add_le_edge(edges, edge_count, node_count, goal.left, goal.right, true);
+                                    match r1.ok {
+                                        false -> false,
+                                        true ->
+                                            match solve_bellman_ford(edges, r1.edge_count, node_count, dist) {
+                                                true -> true,
+                                                false -> {
+                                                    let r2: EdgePushResult = add_le_edge(edges, edge_count, node_count, goal.right, goal.left, true);
+                                                    match r2.ok {
+                                                        false -> false,
+                                                        true -> solve_bellman_ford(edges, r2.edge_count, node_count, dist)
+                                                    }
+                                                }
+                                            }
+                                    }
+                                },
+                                false -> false
+                            }
+                    }
+            }
+    }
+}
+
+machine init_lower_bounds(
+    carriers: @[u64],
+    node_count: u64,
+    pos: u64,
+    lower: @mutable [i64]
+) -> bool
+    requires node_count <= carriers.length
+    requires node_count <= lower.length
+    requires pos <= node_count
+    terminates?
+{
+    match pos < node_count {
+        false -> true,
+        true ->
+            match pos == |po|::SUBJECT_ZERO {
+                true -> {
+                    lower[|po|::SUBJECT_ZERO] = 0i64;
+                    init_lower_bounds(carriers, node_count, pos + 1u64, lower)
+                },
+                false -> {
+                    let cmin: |po|::OptI64 = carrier_min_i64(carriers[pos]);
+                    match cmin.present {
+                        false -> false,
+                        true -> {
+                            lower[pos] = cmin.value;
+                            init_lower_bounds(carriers, node_count, pos + 1u64, lower)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine propagate_lower_pass(
+    edges: @[DiffEdge],
+    edge_count: u64,
+    pos: u64,
+    node_count: u64,
+    lower: @mutable [i64],
+    changed: bool
+) -> RelaxPassResult
+    requires edge_count <= edges.length
+    requires pos <= edge_count
+    requires node_count <= lower.length
+    terminates?
+{
+    match pos < edge_count {
+        false -> RelaxPassResult { ok: true, changed: changed },
+        true -> {
+            let e: DiffEdge = edges[pos];
+            match e.from < node_count {
+                false -> RelaxPassResult { ok: false, changed: false },
+                true ->
+                    match e.to < node_count {
+                        false -> RelaxPassResult { ok: false, changed: false },
+                        true -> {
+                            let cand: |po|::OptI64 = |po|::checked_sub_i64(lower[e.to], e.weight);
+                            match cand.present {
+                                false -> RelaxPassResult { ok: false, changed: false },
+                                true -> {
+                                    mutable next_changed: bool = changed;
+                                    match cand.value > lower[e.from] {
+                                        true -> {
+                                            lower[e.from] = cand.value;
+                                            next_changed = true;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    propagate_lower_pass(edges, edge_count, pos + 1u64, node_count, lower, next_changed)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine propagate_lower_rounds(
+    edges: @[DiffEdge],
+    edge_count: u64,
+    node_count: u64,
+    lower: @mutable [i64],
+    rounds_left: u64
+) -> bool
+    requires edge_count <= edges.length
+    requires node_count <= lower.length
+    terminates?
+{
+    match rounds_left == 0u64 {
+        true -> true,
+        false -> {
+            let p: RelaxPassResult = propagate_lower_pass(edges, edge_count, 0u64, node_count, lower, false);
+            match p.ok {
+                false -> false,
+                true ->
+                    match p.changed {
+                        false -> true,
+                        true -> propagate_lower_rounds(edges, edge_count, node_count, lower, rounds_left - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine lower_endpoint(
+    edges: @[DiffEdge],
+    edge_count: u64,
+    carriers: @[u64],
+    node_count: u64,
+    target_node: u64,
+    lower: @mutable [i64]
+) -> |po|::OptI64
+    requires edge_count <= edges.length
+    requires node_count <= carriers.length
+    requires node_count <= lower.length
+    requires node_count >= 1u64
+    terminates?
+{
+    match target_node < node_count {
+        false -> |po|::OptI64 { present: false, value: 0i64 },
+        true ->
+            match init_lower_bounds(carriers, node_count, 0u64, lower) {
+                false -> |po|::OptI64 { present: false, value: 0i64 },
+                true ->
+                    match propagate_lower_rounds(edges, edge_count, node_count, lower, node_count - 1u64) {
+                        false -> |po|::OptI64 { present: false, value: 0i64 },
+                        true -> |po|::OptI64 { present: true, value: lower[target_node] }
+                    }
+            }
+    }
+}
+
+machine checked_mul_i64(
+    a: i64,
+    b: i64
+) -> |po|::OptI64 {
+    let limit: i64 = 1073741824i64;
+    let neg_limit: i64 = -1073741824i64;
+    match a >= neg_limit {
+        false -> |po|::OptI64 { present: false, value: 0i64 },
+        true ->
+            match a <= limit {
+                false -> |po|::OptI64 { present: false, value: 0i64 },
+                true ->
+                    match b >= neg_limit {
+                        false -> |po|::OptI64 { present: false, value: 0i64 },
+                        true ->
+                            match b <= limit {
+                                false -> |po|::OptI64 { present: false, value: 0i64 },
+                                true -> |po|::OptI64 { present: true, value: a * b }
+                            }
+                    }
+            }
+    }
+}
+
+// Fix a weighted subject at its least feasible value and fold `(value + offset) * coeff`
+// into the goal atom (`WeightedTerm::fix_in`).
+public machine fix_weighted_in(
+    term: WeightedTerm,
+    edges: @mutable [DiffEdge],
+    edge_count: u64,
+    carriers: @[u64],
+    node_count: u64,
+    goal: OrderAtom,
+    lower_scratch: @mutable [i64]
+) -> WeightedFixResult
+    requires edge_count <= edges.length
+    requires node_count <= carriers.length
+    requires node_count <= lower_scratch.length
+    requires node_count >= 1u64
+    ensures result.edge_count <= edges.length
+    terminates?
+{
+    let lo: |po|::OptI64 = lower_endpoint(edges, edge_count, carriers, node_count, term.node, lower_scratch);
+    match lo.present {
+        false -> WeightedFixResult {
+                ok: false,
+                edge_count: edge_count,
+                fixed_value: 0i64,
+                goal: goal
+            },
+        true -> {
+            let neg_val: |po|::OptI64 = |po|::checked_neg_i64(lo.value);
+            let shifted: |po|::OptI64 = |po|::checked_add_i64(lo.value, term.offset);
+            match neg_val.present {
+                false -> WeightedFixResult {
+                        ok: false,
+                        edge_count: edge_count,
+                        fixed_value: 0i64,
+                        goal: goal
+                    },
+                true ->
+                    match shifted.present {
+                        false -> WeightedFixResult {
+                                ok: false,
+                                edge_count: edge_count,
+                                fixed_value: 0i64,
+                                goal: goal
+                            },
+                        true -> {
+                            let prod: |po|::OptI64 = checked_mul_i64(shifted.value, term.coefficient);
+                            match prod.present {
+                                false -> WeightedFixResult {
+                                        ok: false,
+                                        edge_count: edge_count,
+                                        fixed_value: 0i64,
+                                        goal: goal
+                                    },
+                                true ->
+                                    match edge_count < edges.length {
+                                        false -> WeightedFixResult {
+                                                ok: false,
+                                                edge_count: edge_count,
+                                                fixed_value: 0i64,
+                                                goal: goal
+                                            },
+                                        true ->
+                                            match edge_count + 1u64 < edges.length {
+                                                false -> WeightedFixResult {
+                                                        ok: false,
+                                                        edge_count: edge_count,
+                                                        fixed_value: 0i64,
+                                                        goal: goal
+                                                    },
+                                                true -> {
+                                                    edges[edge_count] = DiffEdge { from: |po|::SUBJECT_ZERO, to: term.node, weight: lo.value };
+                                                    edges[edge_count + 1u64] = DiffEdge {
+                                                        from: term.node,
+                                                        to: |po|::SUBJECT_ZERO,
+                                                        weight: neg_val.value
+                                                    };
+                                                    match term.on_left {
+                                                        true -> {
+                                                            let new_off: |po|::OptI64 = |po|::checked_add_i64(goal.left.offset, prod.value);
+                                                            match new_off.present {
+                                                                false -> WeightedFixResult {
+                                                                        ok: false,
+                                                                        edge_count: edge_count,
+                                                                        fixed_value: 0i64,
+                                                                        goal: goal
+                                                                    },
+                                                                true ->
+                                                                    WeightedFixResult {
+                                                                        ok: true,
+                                                                        edge_count: edge_count + 2u64,
+                                                                        fixed_value: lo.value,
+                                                                        goal: OrderAtom {
+                                                                            left: OrderTerm { node: goal.left.node, offset: new_off.value },
+                                                                            right: goal.right,
+                                                                            relation: goal.relation
+                                                                        }
+                                                                    }
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            let new_off: |po|::OptI64 = |po|::checked_add_i64(goal.right.offset, prod.value);
+                                                            match new_off.present {
+                                                                false -> WeightedFixResult {
+                                                                        ok: false,
+                                                                        edge_count: edge_count,
+                                                                        fixed_value: 0i64,
+                                                                        goal: goal
+                                                                    },
+                                                                true ->
+                                                                    WeightedFixResult {
+                                                                        ok: true,
+                                                                        edge_count: edge_count + 2u64,
+                                                                        fixed_value: lo.value,
+                                                                        goal: OrderAtom {
+                                                                            left: goal.left,
+                                                                            right: OrderTerm { node: goal.right.node, offset: new_off.value },
+                                                                            relation: goal.relation
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}

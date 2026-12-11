@@ -70,6 +70,41 @@ pub(super) struct CallableScope {
     pub(super) package_bindings: Vec<(SymbolHandle, SymbolHandle)>,
 }
 
+type WitnessScopeKey = ((u32, u32), (u32, u32), (u32, u32));
+
+fn symbol_key(symbol: SymbolHandle) -> (u32, u32) {
+    (symbol.arena_index(), symbol.generation())
+}
+
+fn collect_package_witness_scopes(typed: &TypedTrees) -> Vec<WitnessScopeKey> {
+    if typed.package_openings.is_empty() {
+        return Vec::new();
+    }
+    let mut scopes = Vec::new();
+    for (_, opening) in typed.package_openings.iter() {
+        if !opening.subject.steps.is_empty() {
+            continue;
+        }
+        let crate::source_state::package_openings::PackageSubjectRoot::Binding(owner) =
+            opening.subject.root
+        else {
+            continue;
+        };
+        let owner_key = symbol_key(owner);
+        let state_key = symbol_key(opening.state);
+        for (_, witness) in &opening.witnesses {
+            if let crate::source_state::types::TypeReferenceNode::Named { symbol: named, .. } =
+                typed.type_reference_table.type_reference(*witness)
+            {
+                scopes.push((owner_key, symbol_key(*named), state_key));
+            }
+        }
+    }
+    scopes.sort_unstable();
+    scopes.dedup();
+    scopes
+}
+
 pub(super) struct Declarations<'source> {
     pub(super) typed: &'source TypedTrees,
     pub(super) build_entry_source: Option<&'source source_admission::SourceFile>,
@@ -81,12 +116,15 @@ pub(super) struct Declarations<'source> {
         arena::IdTable<semantic_vocabulary::BoundaryMachineId, Option<SelectionDeclarationId>>,
     pub(super) sources: Vec<(SelectionDeclarationId, source_text::SourceSpan)>,
     pub(super) core_operators: Vec<(CoreIntegerOperatorSignature, SelectionDeclarationId)>,
+    package_witness_scopes: Vec<WitnessScopeKey>,
+    scope_scratch: Vec<SymbolHandle>,
 }
 
 impl<'source> Declarations<'source> {
     pub(super) fn new(
         source: SelectionSourceView<'source>,
         module: &TerminalModule,
+        generated_accessors: &arena::IdSet<semantic_vocabulary::BoundaryMachineId>,
     ) -> Result<Self, Diagnostic> {
         let mut identities = SymbolRows::new(source.source().symbols.symbols().nodes().len());
         let elaboration = &source.elaboration();
@@ -107,7 +145,7 @@ impl<'source> Declarations<'source> {
             identities.retain_identity(symbol, identity, true)?;
         }
         for (boundary, symbol) in elaboration.boundaries.iter() {
-            if crate::provider_supply::is_generated_accessor_boundary(module, boundary) {
+            if generated_accessors.contains(boundary) {
                 continue;
             }
             let declaration = module
@@ -132,6 +170,7 @@ impl<'source> Declarations<'source> {
         }
         // Reuse the checked identities on anonymous Build records and fields so
         // they keep their invocation-scoped identity.
+        let mut fields = Vec::new();
         for source_record in &source.correspondence().records {
             let record = module
                 .structural_type(source_record.record)
@@ -147,7 +186,11 @@ impl<'source> Declarations<'source> {
                 identities.retain_identity(symbol, identity, true)
             };
             retain(source_record.declaration, record.declaration_identity)?;
-            let mut fields = record.shape.fields().collect::<Vec<_>>();
+            if source_record.fields.is_empty() {
+                continue;
+            }
+            fields.clear();
+            fields.extend(record.shape.fields());
             fields.sort_unstable_by_key(|field| field.id);
             for field in &source_record.fields {
                 let position = fields
@@ -190,6 +233,7 @@ impl<'source> Declarations<'source> {
             })
             .and_then(|span| source.source().symbols.source_file(span))
             .filter(|file| file.dependency_scope == source_provenance::DependencyScope::Build);
+        let package_witness_scopes = collect_package_witness_scopes(source.source());
         Ok(Self {
             typed: source.source(),
             build_entry_source,
@@ -200,6 +244,8 @@ impl<'source> Declarations<'source> {
             slot_boundaries: elaboration.boundaries.map(|_, _| None),
             sources: Vec::new(),
             core_operators: Vec::new(),
+            package_witness_scopes,
+            scope_scratch: Vec::new(),
         })
     }
 
@@ -217,6 +263,8 @@ impl<'source> Declarations<'source> {
             slot_boundaries: arena::IdTable::default(),
             sources: Vec::new(),
             core_operators: Vec::new(),
+            package_witness_scopes: collect_package_witness_scopes(typed),
+            scope_scratch: Vec::new(),
         }
     }
 
@@ -593,18 +641,12 @@ impl<'source> Declarations<'source> {
                 SymbolKind::Parameter | SymbolKind::Local
             ) {
             let state = self.typed.symbols.get(declared_owner).parent;
-            let scoped_witness = self.typed.package_openings.iter().any(|(_, opening)| {
-                opening.state == state
-                    && opening.subject.steps.is_empty()
-                    && matches!(opening.subject.root,
-                        crate::source_state::package_openings::PackageSubjectRoot::Binding(owner)
-                            if owner == declared_owner)
-                    && opening.witnesses.iter().any(|(_, witness)|
-                        matches!(self.typed.type_reference_table.type_reference(*witness),
-                            crate::source_state::types::TypeReferenceNode::Named { symbol: named, .. }
-                                if *named == symbol))
-            });
-            if scoped_witness {
+            let key = (
+                symbol_key(declared_owner),
+                symbol_key(symbol),
+                symbol_key(state),
+            );
+            if self.package_witness_scopes.binary_search(&key).is_ok() {
                 state
             } else {
                 declared_owner
@@ -614,19 +656,30 @@ impl<'source> Declarations<'source> {
         };
         // Walk lexical parents to verify visibility, following original
         // templates first and falling back to specialized parents for copied binders.
-        let mut scopes = Vec::new();
+        self.scope_scratch.clear();
+        let typed = self.typed;
+        let contracts = &self.contracts;
+        let scopes = &mut self.scope_scratch;
+        let valid_symbol = |target: SymbolHandle, role: &str| -> Result<(), Diagnostic> {
+            if !target.is_valid() || !typed.symbols.symbols().nodes().is_valid(target) {
+                return Err(refused(format!(
+                    "source selection {role} has a missing or stale declaration coordinate {target:?}"
+                )));
+            }
+            Ok(())
+        };
         let mut sees_binding = |follow_copied_parents: bool| -> Result<bool, Diagnostic> {
             let first = scopes.len();
             let mut scope = lexical_owner;
             while scope.is_valid() {
-                self.valid(scope, "enclosing local scope")?;
+                valid_symbol(scope, "enclosing local scope")?;
                 if scopes[first..].contains(&scope) {
                     return Err(refused("local selection has a cyclic lexical scope"));
                 }
                 scopes.push(scope);
                 if scope == scope_owner
-                    || self.typed.machine_by_symbol(scope).is_some_and(|machine| {
-                        self.typed
+                    || typed.machine_by_symbol(scope).is_some_and(|machine| {
+                        typed
                             .machine_states(machine)
                             .iter()
                             .any(|state| state.symbol == scope_owner)
@@ -634,55 +687,49 @@ impl<'source> Declarations<'source> {
                 {
                     return Ok(true);
                 }
-                scope = if self.typed.symbols.get(scope).kind == SymbolKind::CallableContract {
+                scope = if typed.symbols.get(scope).kind == SymbolKind::CallableContract {
                     // Anonymous callable signatures sit at root; get their lexical
                     // parent from the contract record instead.
-                    let mut parents = self
-                        .contracts
+                    let mut parents = contracts
                         .get(&scope)
                         .into_iter()
                         .flat_map(|row| &row.contracts)
-                        .map(|&handle| self.typed.runtime_callable_contract(handle).lexical_owner);
+                        .map(|&handle| typed.runtime_callable_contract(handle).lexical_owner);
                     let parent = parents
                         .next()
                         .ok_or_else(|| refused("callable scope has no retained contract"))?;
-                    self.valid(parent, "callable's enclosing source declaration")?;
+                    valid_symbol(parent, "callable's enclosing source declaration")?;
                     if parents.any(|other| other != parent) {
                         return Err(refused(
                             "callable scope has ambiguous retained lexical parents",
                         ));
                     }
                     parent
-                } else if let Some((owner, _)) = self.typed.owned_conformance_realization(scope) {
+                } else if let Some((owner, _)) = typed.owned_conformance_realization(scope) {
                     owner.symbol
                 } else if !follow_copied_parents
-                    && let Some(template) = self
-                        .typed
-                        .executable_application_template(scope)
-                        .ok()
-                        .flatten()
+                    && let Some(template) =
+                        typed.executable_application_template(scope).ok().flatten()
                 {
                     template
                 } else if !follow_copied_parents
-                    && let Some(closed) = self.typed.closed_requirement_application(scope)
+                    && let Some(closed) = typed.closed_requirement_application(scope)
                 {
                     closed.template
                 } else {
-                    self.typed.symbols.get(scope).parent
+                    typed.symbols.get(scope).parent
                 };
             }
             Ok(false)
         };
         let visible = sees_binding(false)?
             || (!matches!(kind, SelectionBindingKind::Value)
-                && self
-                    .typed
+                && typed
                     .executable_application_template(declared_owner)
                     .is_ok_and(|application| application.is_some())
                 && sees_binding(true)?)
             || (kind == SelectionBindingKind::Type
-                && self
-                    .contracts
+                && contracts
                     .get(&lexical_owner)
                     .is_some_and(|row| row.package_bindings.contains(&(scope_owner, symbol))));
         if !visible {
@@ -694,6 +741,12 @@ impl<'source> Declarations<'source> {
                     self.provenance(symbol),
                 )
             };
+            let visited = self
+                .scope_scratch
+                .iter()
+                .copied()
+                .map(description)
+                .collect::<Vec<_>>();
             return Err(selection_context(
                 super::refused_with(
                     diagnostics::PublicationRefusalKind::DeclarationSelectionOutsideLexicalContext,
@@ -704,7 +757,7 @@ impl<'source> Declarations<'source> {
                     description(lexical_owner),
                     description(symbol),
                     description(declared_owner),
-                    scopes.into_iter().map(description).collect::<Vec<_>>(),
+                    visited,
                 ),
             ));
         }

@@ -159,15 +159,17 @@ impl<'a> Storage<'a> {
                 destination,
             });
         }
-        transfers.sort_unstable_by_key(|row| row.operand);
-        if transfers
-            .windows(2)
-            .any(|pair| pair[0].operand == pair[1].operand)
-        {
-            return Err(self.foreign(
-                Construct::Machine,
-                "an unfinished constructor has two initialization destinations",
-            ));
+        if transfers.len() > 1 {
+            transfers.sort_unstable_by_key(|row| row.operand);
+            if transfers
+                .windows(2)
+                .any(|pair| pair[0].operand == pair[1].operand)
+            {
+                return Err(self.foreign(
+                    Construct::Machine,
+                    "an unfinished constructor has two initialization destinations",
+                ));
+            }
         }
         let transfers = OmissionTransfers(transfers);
         for &(_, parent, _) in &tables.omitted_field_initializations {

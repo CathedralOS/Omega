@@ -27,15 +27,15 @@ pub fn encode_beside_with<T: Record, External: 'static>(
     limits: RecordLimits,
     configure: impl FnOnce(&mut RecordWriter),
 ) -> Result<Vec<u8>, RecordError> {
-    let mut output = RecordWriter::new(limits);
-    let pointer = std::sync::Arc::as_ptr(external).cast::<()>() as usize;
-    output
+    let mut writer = RecordWriter::new(limits);
+    let external_address = std::sync::Arc::as_ptr(external).cast::<()>() as usize;
+    writer
         .shared_values
-        .insert((TypeId::of::<External>(), pointer, 0), 1);
-    output.external = Some((TypeId::of::<External>(), pointer));
-    configure(&mut output);
-    value.write(&mut output)?;
-    Ok(output.finish())
+        .insert((TypeId::of::<External>(), external_address, 0), 1);
+    writer.external = Some((TypeId::of::<External>(), external_address));
+    configure(&mut writer);
+    value.write(&mut writer)?;
+    Ok(writer.finish())
 }
 
 /*
@@ -46,10 +46,10 @@ pub fn encode_with<T: Record>(
     limits: RecordLimits,
     configure: impl FnOnce(&mut RecordWriter),
 ) -> Result<Vec<u8>, RecordError> {
-    let mut output = RecordWriter::new(limits);
-    configure(&mut output);
-    value.write(&mut output)?;
-    Ok(output.finish())
+    let mut writer = RecordWriter::new(limits);
+    configure(&mut writer);
+    value.write(&mut writer)?;
+    Ok(writer.finish())
 }
 
 pub struct RecordWriter {
@@ -207,14 +207,14 @@ impl RecordWriter {
             return self.extend(&[remaining_value as u8]);
         }
         let mut encoded_bytes = [0u8; 10];
-        let mut encoded_byte_count = 0;
+        let mut next_byte_index = 0;
         while remaining_value >= 0x80 {
-            encoded_bytes[encoded_byte_count] = (remaining_value as u8) | 0x80;
+            encoded_bytes[next_byte_index] = (remaining_value as u8) | 0x80;
             remaining_value >>= 7;
-            encoded_byte_count += 1;
+            next_byte_index += 1;
         }
-        encoded_bytes[encoded_byte_count] = remaining_value as u8;
-        self.extend(&encoded_bytes[..=encoded_byte_count])
+        encoded_bytes[next_byte_index] = remaining_value as u8;
+        self.extend(&encoded_bytes[..=next_byte_index])
     }
 
     #[inline]

@@ -1,0 +1,177 @@
+// 1:1 port of `bounded_denotation/arithmetic/bitwise_prefix.rs`:
+// Zero-allocation common-bit split for nonnegative bitwise evaluation,
+// shared-prefix parameter extraction (`k`, `prefix`, `p_hi`, `m_hi`, `m_lo`),
+// bitwise prefix image bound derivation (including direct `or_ge_left` fast path),
+// and early input gating before theory materialization.
+
+public data CommonBitSplit [copy] {
+    common_bits: u64;
+    ta: u64;
+    tb: u64;
+}
+
+public data PrefixSplitParams [copy] {
+    k: u64;
+    low_mask: u64;
+    prefix: u64;
+    p_hi: u64;
+    m_hi: u64;
+    m_lo: u64;
+}
+
+public data BitwiseImageBound [copy] {
+    used_direct_or_fast_path: bool;
+    endpoint: u64;
+}
+
+machine bit_length_loop(
+    v: u64,
+    acc: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition rem == 0u64 || v == 0u64 {
+        true -> acc,
+        false -> bit_length_loop(v >> 1u64, (acc & 63u64) + 1u64, rem - 1u64)
+    }
+}
+
+public machine bit_length_u64(
+    v: u64
+) -> u64 {
+    bit_length_loop(v, 0u64, 64u64)
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition a <= b {
+        true -> a,
+        false -> b
+    }
+}
+
+// 1:1 with zero-Vec `bw_eval_nonneg_op` common-bit split.
+public machine compute_common_bit_split(
+    a: u64,
+    b: u64
+) -> CommonBitSplit {
+    let common: u64 = min_u64(bit_length_u64(a), bit_length_u64(b));
+    transition common >= 64u64 {
+        true -> CommonBitSplit { common_bits: 64u64, ta: 0u64, tb: 0u64 },
+        false -> CommonBitSplit { common_bits: common, ta: a >> common, tb: b >> common }
+    }
+}
+
+// 1:1 with `bitwise_prefix_evidence` section 3 (`lower <= upper`, both <= 62-bit).
+public machine compute_prefix_split_params(
+    lower: u64,
+    upper: u64,
+    m: u64
+) -> PrefixSplitParams {
+    let k: u64 = bit_length_u64(lower ^ upper);
+    transition k >= 63u64 {
+        true -> PrefixSplitParams {
+                k: 63u64,
+                low_mask: 9223372036854775807u64,
+                prefix: 0u64,
+                p_hi: 0u64,
+                m_hi: 0u64,
+                m_lo: m & 9223372036854775807u64
+            },
+        false -> {
+            let pow: u64 = 1u64 << k;
+            let low_mask: u64 = pow - 1u64;
+            let p_hi: u64 = lower >> k;
+            let prefix: u64 = lower & (18446744073709551615u64 ^ low_mask);
+            let m_hi: u64 = m >> k;
+            let m_lo: u64 = m & low_mask;
+            PrefixSplitParams {
+                k: k,
+                low_mask: low_mask,
+                prefix: prefix,
+                p_hi: p_hi,
+                m_hi: m_hi,
+                m_lo: m_lo
+            }
+        }
+    }
+}
+
+// 1:1 with `bitwise_prefix_evidence` section 4 (`&` and `|` lower/upper image bounds).
+public machine derive_bitwise_prefix_image(
+    is_and: bool,
+    mapped_is_lower: bool,
+    lower: u64,
+    upper: u64,
+    m: u64
+) -> BitwiseImageBound {
+    let params: PrefixSplitParams = compute_prefix_split_params(lower, upper, m);
+    transition !is_and && mapped_is_lower && lower >= (params.prefix | m) {
+        true -> BitwiseImageBound { used_direct_or_fast_path: true, endpoint: lower },
+        false -> {
+            let hi_res: u64 = select_u64(is_and, params.p_hi & params.m_hi, params.p_hi | params.m_hi);
+            let hi_shifted: u64 = shift_left_clamped(hi_res, params.k);
+            transition is_and {
+                true -> {
+                    transition mapped_is_lower {
+                        true -> BitwiseImageBound { used_direct_or_fast_path: false, endpoint: hi_shifted },
+                        false -> BitwiseImageBound {
+                                used_direct_or_fast_path: false,
+                                endpoint: hi_shifted | params.m_lo
+                            }
+                    }
+                },
+                false -> {
+                    transition mapped_is_lower {
+                        true -> BitwiseImageBound {
+                                used_direct_or_fast_path: false,
+                                endpoint: hi_shifted | params.m_lo
+                            },
+                        false -> BitwiseImageBound {
+                                used_direct_or_fast_path: false,
+                                endpoint: hi_shifted | params.low_mask
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine select_u64(
+    cond: bool,
+    when_true: u64,
+    when_false: u64
+) -> u64 {
+    transition cond {
+        true -> when_true,
+        false -> when_false
+    }
+}
+
+machine shift_left_clamped(
+    val: u64,
+    k: u64
+) -> u64 {
+    transition k <= 31u64 && val <= 4294967295u64 {
+        true -> {
+            val << k
+        },
+        false -> 0u64
+    }
+}
+
+// 1:1 with `bitwise_prefix_evidence` early gating before theory initialization.
+public machine validate_bitwise_prefix_inputs(
+    m_val: i64,
+    mapped_is_lower: bool,
+    other_is_lower: bool,
+    goal_is_lower: bool,
+    lower: i64,
+    upper: i64
+) -> bool {
+    m_val >= 0i64 && mapped_is_lower != other_is_lower && goal_is_lower == mapped_is_lower && lower >= 0i64 && upper >= lower
+}

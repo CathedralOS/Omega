@@ -3806,6 +3806,8 @@ public machine check_assert_inst(
                         let ci: |psi|::Inst = ir.insts[cdi];
                         let ai: |psi|::Inst = ir.insts[adi];
                         match {
+                            ci.op == |psi|::OP_CMP_LE && ai.op == |psi|::OP_CMP_LT ->
+                                same_int_leaf(ir, cs, ci.arg0, ai.arg0) && same_int_leaf(ir, cs, ci.arg1, ai.arg1),
                             ci.op != ai.op -> false,
                             ci.op == |psi|::OP_CMP_LT || ci.op == |psi|::OP_CMP_LE ->
                                 same_int_leaf(ir, cs, ci.arg0, ai.arg0) && same_int_leaf(ir, cs, ci.arg1, ai.arg1),
@@ -3856,6 +3858,8 @@ public machine check_assert_inst(
                                     ci.arg0,
                                     ai.arg1
                                 ) && assume_implies_0(ir, cs, ci.arg1, ai.arg0)),
+                            ci.op == |psi|::OP_LOG_OR && ai.op != |psi|::OP_LOG_OR ->
+                                assume_implies_0(ir, cs, ci.arg0, av) || assume_implies_0(ir, cs, ci.arg1, av),
                             ci.op == |psi|::OP_LOG_NOT && ai.op == |psi|::OP_LOG_NOT -> assume_implies_0(ir, cs, ai.arg0, ci.arg0),
                             ai.op == |psi|::OP_LOG_OR ->
                                 (known_false_arm(ir, cs, ai.arg0) || assume_implies_0(ir, cs, cv, ai.arg0)) && (known_false_arm(ir, cs, ai.arg1)
@@ -3904,6 +3908,8 @@ public machine check_assert_inst(
                                     ci.arg0,
                                     ai.arg1
                                 ) && assume_implies_1(ir, cs, ci.arg1, ai.arg0)),
+                            ci.op == |psi|::OP_LOG_OR && ai.op != |psi|::OP_LOG_OR ->
+                                assume_implies_1(ir, cs, ci.arg0, av) || assume_implies_1(ir, cs, ci.arg1, av),
                             ci.op == |psi|::OP_LOG_NOT && ai.op == |psi|::OP_LOG_NOT -> assume_implies_1(ir, cs, ai.arg0, ci.arg0),
                             ai.op == |psi|::OP_LOG_OR ->
                                 (known_false_arm(ir, cs, ai.arg0) || assume_implies_1(ir, cs, cv, ai.arg0)) && (known_false_arm(ir, cs, ai.arg1)

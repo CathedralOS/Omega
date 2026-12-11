@@ -41,6 +41,7 @@ pub(super) fn is_int256_op(kind: &LegalizedScalarInstructionKind) -> bool {
                 | Bin::NarrowPairInLanesI16x16ToU8x32Saturating
                 | Bin::BroadcastPairI16x4ToI16x16
                 | Bin::ConcatPairU8x16ToU8x32
+                | Bin::ConcatPairI16x8ToI16x16
                 | Bin::WrappingMulI16x16
                 | Bin::MulHighRoundScaleI16x16
                 | Bin::UnpackLowDwordsInLanesI32x8
@@ -56,7 +57,11 @@ pub(super) fn is_int256_op(kind: &LegalizedScalarInstructionKind) -> bool {
                 | Bin::PermuteVarI32x8
                 | Bin::MinI16x16
                 | Bin::MaxI16x16
-                | Bin::BitOrI16x16,
+                | Bin::BitOrI16x16
+                | Bin::CmpGtI16x16
+                | Bin::BitAndI16x16
+                | Bin::BitAndNotI16x16
+                | Bin::AbsDiffI16x16,
             ..
         } | LegalizedScalarInstructionKind::PackedIntegerUnary {
             operation: Un::ShiftRightArithmeticI16x16 { .. }
@@ -110,7 +115,9 @@ pub(super) fn emit_int256(
             // quarter) of the result; every other binary form reads 32 bytes.
             let (in_bytes, right_role) = match operation {
                 Bin::BroadcastPairI16x4ToI16x16 => (8, PackedArrayRole::RightInput),
-                Bin::ConcatPairU8x16ToU8x32 => (16, PackedArrayRole::RightInput),
+                Bin::ConcatPairU8x16ToU8x32 | Bin::ConcatPairI16x8ToI16x16 => {
+                    (16, PackedArrayRole::RightInput)
+                }
                 _ => (32, PackedArrayRole::Input),
             };
             (
@@ -299,6 +306,8 @@ pub(super) fn emit_int256(
     let vec_ty = vec_u128_scalar_type();
     let vec256_ty = vec_u256_scalar_type();
 
+    let avx_vnni = builder.avx_vnni;
+
     // x86-64 AVX2 path: emit 256-bit VECTOR256 register instructions directly.
     if let (Some(load256), Some(store256)) = (keys.packed_load_256, keys.packed_store_256) {
         let mut emit_load256 = |idx: usize| -> Result<VirtualRegisterId, SelectedInstructionError> {
@@ -324,8 +333,13 @@ pub(super) fn emit_int256(
             LegalizedScalarInstructionKind::PackedIntegerTernary { operation, .. } => {
                 let (kind, semantic) = if *operation == Tern::SdotAddI8x32ToI32x8 {
                     (
-                        SelectedInstructionKind::PackedSdotAddI8x32ToI32x8Reg,
+                        SelectedInstructionKind::PackedSdotAddI8x32ToI32x8Reg { avx_vnni },
                         MachineSemanticKind::PackedSdotAddI8x32ToI32x8Reg,
+                    )
+                } else if avx_vnni {
+                    (
+                        SelectedInstructionKind::PackedAvxVnniDotAddU8I8x32Reg,
+                        MachineSemanticKind::PackedAvxVnniDotAddU8I8x32Reg,
                     )
                 } else {
                     (
@@ -334,14 +348,35 @@ pub(super) fn emit_int256(
                     )
                 };
                 let key = keys.for_semantic(semantic).ok_or_else(invalid)?;
-                let a = emit_load256(0)?;
-                let b = emit_load256(1)?;
-                let acc = emit_load256(2)?;
-                let out = push_typed_scratch(builder, key, 3, vec256_ty)?;
-                let low = push_typed_scratch(builder, key, 4, vec256_ty)?;
-                let high = push_typed_scratch(builder, key, 5, vec256_ty)?;
-                builder.emit(kind, key, &[a, b, acc, out, low, high], provenance(row))?;
-                out
+                let left = emit_load256(0)?;
+                let right = emit_load256(1)?;
+                let accumulator = emit_load256(2)?;
+                let destination = push_typed_scratch(builder, key, 3, vec256_ty)?;
+                if kind == SelectedInstructionKind::PackedAvxVnniDotAddU8I8x32Reg {
+                    builder.emit(
+                        kind,
+                        key,
+                        &[left, right, accumulator, destination],
+                        provenance(row),
+                    )?;
+                } else {
+                    let first_scratch = push_typed_scratch(builder, key, 4, vec256_ty)?;
+                    let second_scratch = push_typed_scratch(builder, key, 5, vec256_ty)?;
+                    builder.emit(
+                        kind,
+                        key,
+                        &[
+                            left,
+                            right,
+                            accumulator,
+                            destination,
+                            first_scratch,
+                            second_scratch,
+                        ],
+                        provenance(row),
+                    )?;
+                }
+                destination
             }
             LegalizedScalarInstructionKind::PackedFloatUnary { operation, .. } => {
                 if *operation == Float::ConvertF16x8ToF32x8 {
@@ -403,6 +438,46 @@ pub(super) fn emit_int256(
                     builder.transport.pointers.push((result.place, destination));
                     return Ok(());
                 }
+            }
+            LegalizedScalarInstructionKind::PackedIntegerBinary {
+                operation: Bin::ConcatPairI16x8ToI16x16,
+                ..
+            } => {
+                // Load each 128-bit half via `PackedLoad128` so `vec128_promotion`
+                // forwards upstream `xmm` values directly into `vinserti128`
+                // with zero stack spills or store-forwarding stalls.
+                let load128 = keys.packed_load_128.ok_or_else(invalid)?;
+                let insert_key = keys
+                    .for_semantic(MachineSemanticKind::PackedInsertHigh128Of256Reg)
+                    .ok_or_else(invalid)?;
+                let mut halves = [VirtualRegisterId(0); 2];
+                for (slot_index, half) in halves.iter_mut().enumerate() {
+                    let (ptr, place, base_off, bytes) = input_ptrs[slot_index];
+                    let v = push_typed_scratch(builder, load128, 1, vec_ty)?;
+                    memory(
+                        builder,
+                        row,
+                        place,
+                        base_off,
+                        bytes,
+                        SelectedMemoryAccessRole::ReadPlace,
+                    )?;
+                    builder.emit(
+                        SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+                        load128,
+                        &[ptr, v],
+                        provenance(row),
+                    )?;
+                    *half = v;
+                }
+                let out = push_typed_scratch(builder, insert_key, 2, vec256_ty)?;
+                builder.emit(
+                    SelectedInstructionKind::PackedInsertHigh128Of256Reg,
+                    insert_key,
+                    &[halves[0], halves[1], out],
+                    provenance(row),
+                )?;
+                out
             }
             LegalizedScalarInstructionKind::PackedIntegerBinary {
                 operation: op @ (Bin::BroadcastPairI16x4ToI16x16 | Bin::ConcatPairU8x16ToU8x32),
@@ -545,6 +620,22 @@ pub(super) fn emit_int256(
                     Bin::BitOrI16x16 => (
                         SelectedInstructionKind::PackedOrU8x32Reg,
                         MachineSemanticKind::PackedOrU8x32Reg,
+                    ),
+                    Bin::CmpGtI16x16 => (
+                        SelectedInstructionKind::PackedCmpGtI16x16Reg,
+                        MachineSemanticKind::PackedCmpGtI16x16Reg,
+                    ),
+                    Bin::BitAndI16x16 => (
+                        SelectedInstructionKind::PackedAndU8x32Reg,
+                        MachineSemanticKind::PackedAndU8x32Reg,
+                    ),
+                    Bin::BitAndNotI16x16 => (
+                        SelectedInstructionKind::PackedAndNotU8x32Reg,
+                        MachineSemanticKind::PackedAndNotU8x32Reg,
+                    ),
+                    Bin::AbsDiffI16x16 => (
+                        SelectedInstructionKind::PackedAbsDiffI16x16Reg,
+                        MachineSemanticKind::PackedAbsDiffI16x16Reg,
                     ),
                     Bin::PackI32x8PairToI16x16Saturating => (
                         SelectedInstructionKind::PackedPackI32x8ToI16x16Reg,
@@ -974,7 +1065,11 @@ pub(super) fn emit_int256(
             | Bin::BitOrI32x8
             | Bin::MinI16x16
             | Bin::MaxI16x16
-            | Bin::BitOrI16x16 => {
+            | Bin::BitOrI16x16
+            | Bin::CmpGtI16x16
+            | Bin::BitAndI16x16
+            | Bin::BitAndNotI16x16
+            | Bin::AbsDiffI16x16 => {
                 let (reg_kind, sem) = match operation {
                     Bin::WrappingAddI16x16 => (
                         SelectedInstructionKind::PackedAddI16x8Reg,
@@ -1035,6 +1130,22 @@ pub(super) fn emit_int256(
                     Bin::BitOrI16x16 => (
                         SelectedInstructionKind::PackedBitOrU8x16Reg,
                         MachineSemanticKind::PackedBitOrU8x16Reg,
+                    ),
+                    Bin::CmpGtI16x16 => (
+                        SelectedInstructionKind::PackedCmpGtI16x8Reg,
+                        MachineSemanticKind::PackedCmpGtI16x8Reg,
+                    ),
+                    Bin::BitAndI16x16 => (
+                        SelectedInstructionKind::PackedBitAndU8x16Reg,
+                        MachineSemanticKind::PackedBitAndU8x16Reg,
+                    ),
+                    Bin::BitAndNotI16x16 => (
+                        SelectedInstructionKind::PackedBitAndNotI16x8Reg,
+                        MachineSemanticKind::PackedBitAndNotI16x8Reg,
+                    ),
+                    Bin::AbsDiffI16x16 => (
+                        SelectedInstructionKind::PackedAbsDiffI16x8Reg,
+                        MachineSemanticKind::PackedAbsDiffI16x8Reg,
                     ),
                     Bin::WrappingAddU8x32 => (
                         SelectedInstructionKind::PackedAddU8x16Reg,
@@ -1172,7 +1283,7 @@ pub(super) fn emit_int256(
                     emit_store128(builder, vout, dst_off)?;
                 }
             }
-            Bin::ConcatPairU8x16ToU8x32 => {
+            Bin::ConcatPairU8x16ToU8x32 | Bin::ConcatPairI16x8ToI16x16 => {
                 for (input_idx, dst_off) in [(0usize, 0u32), (1usize, 16u32)] {
                     let v = emit_load128(builder, input_ptrs[input_idx], 0)?;
                     emit_store128(builder, v, dst_off)?;

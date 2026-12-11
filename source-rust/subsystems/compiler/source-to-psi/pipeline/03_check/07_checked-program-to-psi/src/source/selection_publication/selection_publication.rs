@@ -138,11 +138,22 @@ impl<Value> SymbolRows<Value> {
         symbol: SymbolHandle,
         make: impl FnOnce() -> Value,
     ) -> Result<&mut Value, Diagnostic> {
-        if self.get(&symbol).is_none() {
-            self.insert(symbol, make())?;
+        let slot_position = self
+            .positions
+            .get_mut(symbol.arena_index() as usize)
+            .filter(|_| symbol.is_valid())
+            .ok_or_else(|| refused("source declaration is outside its symbol arena"))?;
+        if *slot_position == 0 {
+            self.rows.push((symbol, make()));
+            let new_position = self.rows.len();
+            *slot_position = new_position;
+            return Ok(&mut self.rows[new_position - 1].1);
         }
-        let position = self.positions[symbol.arena_index() as usize];
-        Ok(&mut self.rows[position - 1].1)
+        let (retained, row) = &mut self.rows[*slot_position - 1];
+        if *retained != symbol {
+            return Err(refused("source declaration changed its symbol generation"));
+        }
+        Ok(row)
     }
 }
 

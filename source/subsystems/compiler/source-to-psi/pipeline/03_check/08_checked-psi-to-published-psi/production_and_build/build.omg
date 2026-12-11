@@ -1,0 +1,8 @@
+use production_and_build_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage08_production_and_build" };
+    _ = builder.tests.group::<|production_and_build_test|::Stage08ProductionAndBuildTests::run>();
+}

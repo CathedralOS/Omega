@@ -1391,6 +1391,22 @@ impl Instruction {
                 mem_disp: None,
                 imm8: Some(1),
             }),
+            Self::Vinserti128Hi {
+                destination_ymm,
+                low_ymm,
+                high_xmm,
+            } => Some(VexSpec {
+                is_256: true,
+                map: 3,
+                pp: 1,
+                w: false,
+                vvvv: low_ymm,
+                opcode: 0x38,
+                reg: destination_ymm,
+                rm: high_xmm,
+                mem_disp: None,
+                imm8: Some(1),
+            }),
             Self::Vhaddps {
                 destination_xmm,
                 left_xmm,
@@ -1615,6 +1631,11 @@ impl Instruction {
                 left_ymm,
                 right_ymm,
             } => reg_bin_256(1, 0xee, destination_ymm, left_ymm, right_ymm),
+            Self::VpcmpgtwYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin_256(1, 0x65, destination_ymm, left_ymm, right_ymm),
             Self::VpmovzxbwYmm {
                 destination_ymm,
                 source_xmm,
@@ -1896,6 +1917,43 @@ impl Instruction {
                     None
                 }
             }
+            Self::VpsignbYmm {
+                destination_ymm,
+                magnitude_ymm,
+                sign_ymm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                is_256: true,
+                vvvv: magnitude_ymm,
+                opcode: 0x08,
+                reg: destination_ymm,
+                rm: sign_ymm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::VpcmpgtbYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => reg_bin_256(1, 0x64, destination_ymm, left_ymm, right_ymm),
+            Self::VpdpbusdYmm {
+                accumulator_ymm,
+                unsigned_bytes_ymm,
+                signed_bytes_ymm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                is_256: true,
+                vvvv: unsigned_bytes_ymm,
+                opcode: 0x50,
+                reg: accumulator_ymm,
+                rm: signed_bytes_ymm,
+                mem_disp: None,
+                imm8: None,
+            }),
             Self::VpandnYmm {
                 destination_ymm,
                 left_ymm,

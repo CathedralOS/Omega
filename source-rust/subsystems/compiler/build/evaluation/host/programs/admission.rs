@@ -27,61 +27,74 @@ impl ProgramInstallation {
         let mut reaches_launch = false;
         let mut delegates_programs = false;
         let mut result = None;
-        for call in calls
-            .iter()
-            .filter(|call| imports.contains(&call.site.boundary))
-        {
-            match call.action {
-                TerminalBuildRequestOperation::LaunchProgram => {
-                    reaches_launch = true;
-                    if !invocation.allow {
-                        let caller = view
+        if !imports.is_empty() {
+            for call in calls
+                .iter()
+                .filter(|call| imports.contains(&call.site.boundary))
+            {
+                match call.action {
+                    TerminalBuildRequestOperation::LaunchProgram => {
+                        reaches_launch = true;
+                        if !invocation.allow {
+                            let caller = view
+                                .module()
+                                .machine(call.site.machine)
+                                .and_then(|body| body.declaration.as_ref())
+                                .and_then(|declaration| {
+                                    view.module()
+                                        .identities
+                                        .text(declaration.machine.identity())
+                                })
+                                .unwrap_or(entry);
+                            return Err(vec![Diagnostic::error(format!(
+                                "Build entry `{entry}`: `{caller}` uses `ProgramLaunch` without permission"
+                            )).with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid)]);
+                        }
+                        let boundary = view
                             .module()
-                            .machine(call.site.machine)
-                            .and_then(|body| body.declaration.as_ref())
-                            .and_then(|declaration| {
-                                view.module()
-                                    .identities
-                                    .text(declaration.machine.identity())
-                            })
-                            .unwrap_or(entry);
-                        return Err(vec![Diagnostic::error(format!(
-                            "Build entry `{entry}`: `{caller}` uses `ProgramLaunch` without permission"
-                        )).with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid)]);
+                            .boundary_machine(call.site.boundary)
+                            .ok_or_else(|| refused("missing launcher signature".into()))?;
+                        let terminal_psi::BoundaryMachineResult::Structural(result_type) =
+                            &boundary.result
+                        else {
+                            return Err(refused("invalid launcher result".into()));
+                        };
+                        let candidate =
+                            ResultShape::new(view.module(), result_type.structural_type)
+                                .map_err(refused)?;
+                        if let Some(previous) = result.as_ref()
+                            && previous != &candidate
+                        {
+                            return Err(refused(
+                                "inconsistent launcher result declarations".into(),
+                            ));
+                        }
+                        result = Some(candidate);
                     }
-                    let boundary = view
-                        .module()
-                        .boundary_machine(call.site.boundary)
-                        .ok_or_else(|| refused("missing launcher signature".into()))?;
-                    let terminal_psi::BoundaryMachineResult::Structural(result_type) =
-                        &boundary.result
-                    else {
-                        return Err(refused("invalid launcher result".into()));
-                    };
-                    let candidate = ResultShape::new(view.module(), result_type.structural_type)
-                        .map_err(refused)?;
-                    if let Some(previous) = result.as_ref()
-                        && previous != &candidate
-                    {
-                        return Err(refused("inconsistent launcher result declarations".into()));
+                    TerminalBuildRequestOperation::DelegateProgram => {
+                        delegates_programs = true;
                     }
-                    result = Some(candidate);
+                    _ => continue,
                 }
-                TerminalBuildRequestOperation::DelegateProgram => {
-                    delegates_programs = true;
-                }
-                _ => continue,
             }
         }
 
-        let mut pinned = invocation.clone();
-        if (!pinned.bindings.is_empty() || !pinned.table.is_empty()) && !pinned.allow {
+        if (!invocation.bindings.is_empty() || !invocation.table.is_empty()) && !invocation.allow {
             return Err(refused(
                 "an executable binding needs the ProgramLaunch ceiling".into(),
             ));
         }
-        pinned.pin_bindings().map_err(refused)?;
-        let table = pinned.table;
+        let table = if invocation.bindings.is_empty() {
+            if invocation.table.is_empty() {
+                ProgramLaunchTable::new()
+            } else {
+                invocation.table.clone()
+            }
+        } else {
+            let mut pinned = invocation.clone();
+            pinned.pin_bindings().map_err(refused)?;
+            pinned.table
+        };
 
         for grant in table.values() {
             if let Some(files) = &grant.files {

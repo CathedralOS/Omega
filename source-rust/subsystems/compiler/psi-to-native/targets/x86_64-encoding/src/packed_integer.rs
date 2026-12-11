@@ -940,6 +940,11 @@ pub enum Instruction {
         destination_xmm: u8,
         source_ymm: u8,
     },
+    Vinserti128Hi {
+        destination_ymm: u8,
+        low_ymm: u8,
+        high_xmm: u8,
+    },
     Vhaddps {
         destination_xmm: u8,
         left_xmm: u8,
@@ -1039,6 +1044,11 @@ pub enum Instruction {
         right_ymm: u8,
     },
     VpmaxswYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpcmpgtwYmm {
         destination_ymm: u8,
         left_ymm: u8,
         right_ymm: u8,
@@ -1196,6 +1206,22 @@ pub enum Instruction {
         left_ymm: u8,
         right_ymm: u8,
         predicate: u8,
+    },
+    VpsignbYmm {
+        destination_ymm: u8,
+        magnitude_ymm: u8,
+        sign_ymm: u8,
+    },
+    VpcmpgtbYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    /// AVX-VNNI wrapping dot product of unsigned and signed bytes.
+    VpdpbusdYmm {
+        accumulator_ymm: u8,
+        unsigned_bytes_ymm: u8,
+        signed_bytes_ymm: u8,
     },
     VpandnYmm {
         destination_ymm: u8,

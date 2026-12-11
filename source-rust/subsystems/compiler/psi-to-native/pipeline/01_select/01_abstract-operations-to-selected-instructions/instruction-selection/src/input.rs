@@ -39,6 +39,7 @@ pub(crate) struct BoundExecutionPlan<'input> {
     installations: &'input BoundInstallations,
     pub(crate) remainder_mask: bool,
     pub(crate) scaled_loads: bool,
+    pub(crate) avx_vnni: bool,
     pub(crate) allow_vector128_copy: bool,
     pub(crate) allow_opportunistic_vector_registers: bool,
 }
@@ -71,6 +72,7 @@ impl<'input> BoundExecutionPlan<'input> {
             installations,
             remainder_mask: false,
             scaled_loads: false,
+            avx_vnni: false,
             allow_vector128_copy: true,
             allow_opportunistic_vector_registers: true,
         })

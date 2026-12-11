@@ -609,6 +609,7 @@ machine reset_program_ex(
     prog.file_count = 0;
     prog.import_count = 0;
     prog.decl_count = 0;
+    prog.applied_data_layout_count = 0;
     prog.qual_fields_ensured = 0;
     prog.param_count = 0;
     prog.member_count = 0;
@@ -2114,7 +2115,8 @@ public machine stream_decl_record_batch(
         let is_dom: bool = d.parent_decl == 0 && d.kind == |ptab|::DECL_DOMAIN && (d.file_id == 0 || d.file_id == 1) && d.name_len > 0;
         let is_top: bool = (d.parent_decl == 0 && d.file_id == 1 && d.kind != |ptab|::DECL_NONE && d.name_len > 0) || is_dom;
         let is_pub: bool = (d.flags & |ptab|::FLAG_PUBLIC) != 0;
-        match is_top && (is_pub || inc_priv) {
+        let authored: bool = d.kind != |ptab|::DECL_DATA || d.mono_origin_decl == 0;
+        match authored && is_top && (is_pub || inc_priv) {
             true ->
                 match d.kind == |ptab|::DECL_DOMAIN {
                     true -> record_domain_one(src, prog, d, pkg_id, fhash, sidx),

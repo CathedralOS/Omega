@@ -1113,6 +1113,14 @@ fn vex256_and_vzeroupper_round_trip() {
         [0xc4, 0xe3, 0x7d, 0x19, 0xc1, 0x01]
     );
     assert_eq!(
+        encode_check(Vinserti128Hi {
+            destination_ymm: 0,
+            low_ymm: 1,
+            high_xmm: 2,
+        }),
+        [0xc4, 0xe3, 0x75, 0x38, 0xc2, 0x01]
+    );
+    assert_eq!(
         encode_check(VbroadcastssYmm {
             destination_ymm: 0,
             source_xmm: 1,
@@ -1162,6 +1170,11 @@ fn vex256_and_vzeroupper_round_trip() {
                 Vextractf128Hi {
                     destination_xmm: r0,
                     source_ymm: r1,
+                },
+                Vinserti128Hi {
+                    destination_ymm: r0,
+                    low_ymm: r1,
+                    high_xmm: r2,
                 },
                 Vhaddps {
                     destination_xmm: r0,
@@ -1393,6 +1406,11 @@ fn avx2_int256_instructions_round_trip() {
                     left_ymm: r1,
                     right_ymm: r2,
                 },
+                VpcmpgtwYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
                 VpmovzxbwYmm {
                     destination_ymm: r0,
                     source_xmm: r1,
@@ -1569,6 +1587,22 @@ fn avx2_int256_instructions_round_trip() {
         }
     }
     // Spot-check canonical Intel encodings for 256-bit YMM forms.
+    assert_eq!(
+        encode_check(VpdpbusdYmm {
+            accumulator_ymm: 0,
+            unsigned_bytes_ymm: 1,
+            signed_bytes_ymm: 2,
+        }),
+        [0xc4, 0xe2, 0x75, 0x50, 0xc2]
+    );
+    assert_eq!(
+        encode_check(VpdpbusdYmm {
+            accumulator_ymm: 9,
+            unsigned_bytes_ymm: 10,
+            signed_bytes_ymm: 11,
+        }),
+        [0xc4, 0x42, 0x2d, 0x50, 0xcb]
+    );
     assert_eq!(
         encode_check(VpaddwYmm {
             destination_ymm: 0,

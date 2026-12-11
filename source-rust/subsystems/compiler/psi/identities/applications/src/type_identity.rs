@@ -66,7 +66,12 @@ pub fn package_declaration_identity(
     path: &str,
 ) -> String {
     let owner = wire::digest_encoder::hex(&package.digest());
-    format!("package:{owner}::{path}")
+    let mut identity = String::with_capacity("package:".len() + owner.len() + 2 + path.len());
+    identity.push_str("package:");
+    identity.push_str(&owner);
+    identity.push_str("::");
+    identity.push_str(path);
+    identity
 }
 
 /// Checks that a closed requirement declaration and its calling ABI share the
@@ -388,7 +393,8 @@ fn closed_callable_matches(
                         .checked_add(1)
                         .ok_or(Error::ResourceLimitExceeded)?;
                 } else {
-                    matched &= omitted_callbacks.contains(&ordinal);
+                    matched &=
+                        !omitted_callbacks.is_empty() && omitted_callbacks.contains(&ordinal);
                 }
                 ordinal = ordinal.checked_add(1).ok_or(Error::ResourceLimitExceeded)?;
             }
@@ -567,25 +573,48 @@ pub fn validate_source_type_description(description: &str) -> Result<(), TypeIde
 /// is still part of the original application; arrays, references and nominal
 /// wrappers each remain their own carrier.
 pub fn source_type_carrier(description: &str) -> Result<&str, TypeIdentityVisitError> {
-    validate_source_type_description(description)?;
-    let mut reader = framing::Reader::new(description);
-    while reader.peek::<vocabulary::TypeForm>() == Some(vocabulary::TypeForm::Constrained) {
-        reader.expect_tag(vocabulary::TypeForm::Constrained)?;
-        reader.expect(b'(')?;
-    }
-    let start = reader.position();
-    if start == 0 {
+    if !description.starts_with("constrained(") {
+        validate_source_type_description(description)?;
         return Ok(description);
     }
-    grammar::type_identity(&mut reader, &mut DeclarationIdentitySyntax::default())?;
-    Ok(&description[start..reader.position()])
+    let mut reader = framing::Reader::new(description);
+    let mut syntax = DeclarationIdentitySyntax::default();
+    let (start, end) = parse_constrained_carrier(&mut reader, &mut syntax)?;
+    reader.finish()?;
+    Ok(&description[start..end])
+}
+
+fn parse_constrained_carrier(
+    reader: &mut framing::Reader<'_>,
+    visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
+) -> Result<(usize, usize)> {
+    if reader.peek::<vocabulary::TypeForm>() == Some(vocabulary::TypeForm::Constrained) {
+        reader.production::<vocabulary::TypeForm>()?;
+        grammar::compound(reader, visitor, |reader, visitor| {
+            let span = parse_constrained_carrier(reader, visitor)?;
+            while reader.next(b',') {
+                reader.expect(b',')?;
+                grammar::constraint(reader, visitor)?;
+            }
+            Ok(span)
+        })
+    } else {
+        let start = reader.position();
+        grammar::type_identity(reader, visitor)?;
+        Ok((start, reader.position()))
+    }
 }
 
 /// Checks whether `exact` matches `declared` after stripping toolchain source
 /// revisions from nominal owners. Paths, digests, structure, and constants must match.
 pub fn exact_type_describes(declared: &str, exact: &str) -> bool {
+    use vocabulary::Spelled;
+    let needs_projection = declared != exact;
+    if needs_projection && !exact.contains(vocabulary::OwnerForm::ToolchainSource.spelling()) {
+        return false;
+    }
     let mut reader = framing::Reader::new(exact);
-    reader.project_owners(declared != exact);
+    reader.project_owners(needs_projection);
     let mut syntax = DeclarationIdentitySyntax {
         require_exact_owners: true,
         ..Default::default()
@@ -639,20 +668,31 @@ pub fn schema_carrier_region_count(
     carrier: &str,
     first_region: Option<u32>,
 ) -> Option<u32> {
-    let mut reader = framing::Reader::new(declared);
-    reader.erased_schema = Some(Box::default());
     let mut syntax = DeclarationIdentitySyntax {
         signature_regions: true,
         ..Default::default()
     };
+    if !declared.contains("region(") {
+        if declared != carrier {
+            return None;
+        }
+        let mut reader = framing::Reader::new(declared);
+        grammar::type_identity(&mut reader, &mut syntax).ok()?;
+        reader.finish().ok()?;
+        return Some(0);
+    }
+    let mut reader = framing::Reader::new(declared);
+    reader.erased_schema = Some(Box::default());
     grammar::type_identity(&mut reader, &mut syntax).ok()?;
     reader.finish().ok()?;
     let mut schema = reader.erased_schema?;
     let count = u32::try_from(schema.regions.len()).ok()?;
     if let Some(first) = first_region {
-        schema
-            .regions
-            .sort_unstable_by_key(|(position, _)| *position);
+        if schema.regions.len() > 1 {
+            schema
+                .regions
+                .sort_unstable_by_key(|(position, _)| *position);
+        }
         if !schema
             .regions
             .iter()
@@ -662,7 +702,9 @@ pub fn schema_carrier_region_count(
             return None;
         }
     }
-    schema.edits.sort_unstable_by_key(|(start, _, _)| *start);
+    if schema.edits.len() > 1 {
+        schema.edits.sort_unstable_by_key(|(start, _, _)| *start);
+    }
     let mut start = 0;
     let mut remaining = carrier;
     for (from, to, replacement) in schema.edits {

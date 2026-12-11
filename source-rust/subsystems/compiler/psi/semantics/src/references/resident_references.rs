@@ -30,13 +30,12 @@ pub fn resident_reference_plan(
         return Err("resident interpretation cannot increase source borrow access");
     }
     if resident.granted == resident.resident
-        || [resident.granted, resident.resident]
-            .iter()
-            .any(|identity| {
-                module
-                    .structural_domain(*identity)
-                    .is_none_or(|domain| domain.carrier != source_type)
-            })
+        || module
+            .structural_domain(resident.granted)
+            .is_none_or(|domain| domain.carrier != source_type)
+        || module
+            .structural_domain(resident.resident)
+            .is_none_or(|domain| domain.carrier != source_type)
     {
         return Err("resident interpretation lost distinct source-owner qualification roles");
     }
@@ -74,38 +73,146 @@ pub fn validate_resident_owner_fields(
     if !declaration.owns_linear_claim || base == length {
         return Err("placement extent lost linear custody or distinct geometry fields");
     }
-    let mut base_type = None;
-    let mut length_type = None;
+    let mut found_base = false;
+    let mut found_length = false;
     for field in fields {
         if field.relevance.is_erased() {
             continue;
         }
-        if field.id == base && base_type.is_none() {
-            base_type = field
+        if field.id == base && !found_base {
+            let valid_base = field
                 .field_type
                 .scalar_type()
-                .and_then(|scalar| scalar.as_integer());
-            if length_type.is_some() {
-                break;
+                .and_then(|scalar| scalar.as_integer())
+                .is_some_and(|integer| integer.is_address());
+            if !valid_base {
+                return Err("placement extent geometry roles have incorrect scalar types");
             }
-        } else if field.id == length && length_type.is_none() {
-            length_type = field
+            found_base = true;
+            if found_length {
+                return Ok(());
+            }
+        } else if field.id == length && !found_length {
+            let valid_length = field
                 .field_type
                 .scalar_type()
-                .and_then(|scalar| scalar.as_integer());
-            if base_type.is_some() {
-                break;
+                .and_then(|scalar| scalar.as_integer())
+                .is_some_and(|integer| {
+                    !integer.is_address()
+                        && integer.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                        && integer.bits() == Some(64)
+                });
+            if !valid_length {
+                return Err("placement extent geometry roles have incorrect scalar types");
+            }
+            found_length = true;
+            if found_base {
+                return Ok(());
             }
         }
     }
-    if base_type.is_none_or(|integer| !integer.is_address())
-        || length_type.is_none_or(|integer| {
-            integer.is_address()
-                || integer.sign() != semantic_vocabulary::IntegerSign::Unsigned
-                || integer.bits() != Some(64)
-        })
-    {
-        return Err("placement extent geometry roles have incorrect scalar types");
+    Err("placement extent geometry roles have incorrect scalar types")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{
+        IntegerSign, IntegerType, ScalarType, StructuralFieldId, StructuralTypeId,
+    };
+    use terminal_psi::{
+        BindingRelevance, StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
+        StructuralRecordStorage, StructuralTypeDeclaration, TerminalIdentityIndex,
+    };
+
+    fn scalar_field(
+        number: u32,
+        relevance: BindingRelevance,
+        scalar_type: ScalarType,
+    ) -> StructuralFieldDeclaration {
+        StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            inline_carrier: None,
+            id: StructuralFieldId::new(u64::from(number)).unwrap(),
+            identity: TerminalIdentityIndex(number),
+            relevance,
+            field_type: StructuralFieldType::Scalar(scalar_type),
+            storage: None,
+        }
     }
-    Ok(())
+
+    fn record_declaration(
+        owns_linear_claim: bool,
+        fields: Vec<StructuralFieldDeclaration>,
+    ) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            requires: Vec::new(),
+            quotient_carrier: None,
+            id: StructuralTypeId::new(1).unwrap(),
+            identity: TerminalIdentityIndex(1),
+            owns_linear_claim,
+            no_code_affine_cleanup: true,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            shape: StructuralTypeShape::Record {
+                storage: StructuralRecordStorage::Packed,
+                fields,
+            },
+        }
+    }
+
+    #[test]
+    fn resident_owner_fields_require_linear_record_with_address_base_and_u64_length() {
+        let base = StructuralFieldId::new(1).unwrap();
+        let length = StructuralFieldId::new(2).unwrap();
+        let address_scalar = ScalarType::Integer(IntegerType::address(64).unwrap());
+        let length_scalar =
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let invalid_signed_length =
+            ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap());
+
+        let valid = record_declaration(
+            true,
+            vec![
+                scalar_field(1, BindingRelevance::Erased, invalid_signed_length),
+                scalar_field(1, BindingRelevance::Relevant, address_scalar),
+                scalar_field(2, BindingRelevance::Relevant, length_scalar),
+            ],
+        );
+        assert!(validate_resident_owner_fields(&valid, base, length).is_ok());
+
+        // Non-linear owner and duplicate field IDs fail closed.
+        let non_linear = record_declaration(
+            false,
+            vec![
+                scalar_field(1, BindingRelevance::Relevant, address_scalar),
+                scalar_field(2, BindingRelevance::Relevant, length_scalar),
+            ],
+        );
+        assert!(validate_resident_owner_fields(&non_linear, base, length).is_err());
+        assert!(validate_resident_owner_fields(&valid, base, base).is_err());
+
+        // Signed length or non-address base fails closed immediately.
+        let wrong_length = record_declaration(
+            true,
+            vec![
+                scalar_field(1, BindingRelevance::Relevant, address_scalar),
+                scalar_field(2, BindingRelevance::Relevant, invalid_signed_length),
+            ],
+        );
+        assert!(validate_resident_owner_fields(&wrong_length, base, length).is_err());
+
+        let wrong_base = record_declaration(
+            true,
+            vec![
+                scalar_field(1, BindingRelevance::Relevant, length_scalar),
+                scalar_field(2, BindingRelevance::Relevant, length_scalar),
+            ],
+        );
+        assert!(validate_resident_owner_fields(&wrong_base, base, length).is_err());
+    }
 }

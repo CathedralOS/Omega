@@ -1,0 +1,185 @@
+use case_path_foundations.omg as cpf;
+
+public trait CasePathFoundationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_eliminate_empty_fast_path_and_errors()
+    satisfies CasePathFoundationsTests::run
+    crashes? Trap
+{
+    let slots_ok: [|cpf|::SlotBinding; 1] = [|cpf|::SlotBinding { slot_id: 1u64, is_write_only_borrow: false, structural_type: 10u64, is_actual_slot: true }];
+    let blocks_ok: [|cpf|::BlockRecord; 1] = [|cpf|::BlockRecord { block_id: 1u64, op_start: 0u64, op_count: 0u64, is_eliminate_empty: true, elim_source_slot: 1u64, elim_step_start: 0u64, elim_step_count: 0u64, elim_proved_empty: true }];
+    let machines_ok: [|cpf|::MachineRecord; 1] = [|cpf|::MachineRecord { machine_id: 1u64, block_start: 0u64, block_count: 1u64, slot_start: 0u64, slot_count: 1u64, availability_complete: true, has_unavailable: false }];
+    let empty_ops: [|cpf|::OpRecord; 0] = [];
+    let empty_steps: [|cpf|::StepEntry; 0] = [];
+    let empty_facts: [|cpf|::EstablishedCaseFact; 0] = [];
+
+    // Empty-path EliminateEmpty succeeds and skips descriptor analysis entirely
+    let res_ok: |cpf|::ValidationOutcome = |cpf|::validate_case_path_foundations(
+        @machines_ok[..],
+        @slots_ok[..],
+        @blocks_ok[..],
+        @empty_ops[..],
+        @empty_steps[..],
+        @empty_facts[..],
+        false
+    );
+    require_true(res_ok.ok);
+    require_true(!res_ok.descriptor_analysis_used);
+
+    // Write-only borrow rejected
+    let slots_wo: [|cpf|::SlotBinding; 1] = [|cpf|::SlotBinding { slot_id: 1u64, is_write_only_borrow: true, structural_type: 10u64, is_actual_slot: true }];
+    let res_wo: |cpf|::ValidationOutcome = |cpf|::validate_case_path_foundations(
+        @machines_ok[..],
+        @slots_wo[..],
+        @blocks_ok[..],
+        @empty_ops[..],
+        @empty_steps[..],
+        @empty_facts[..],
+        true
+    );
+    require_true(!res_wo.ok);
+    require_true(res_wo.code == |cpf|::ERR_ELIM_WRITE_ONLY_STORAGE);
+
+    // Non-actual (e.g. Result placeholder) rejected
+    let slots_res: [|cpf|::SlotBinding; 1] = [|cpf|::SlotBinding { slot_id: 1u64, is_write_only_borrow: false, structural_type: 10u64, is_actual_slot: false }];
+    let res_nonactual: |cpf|::ValidationOutcome = |cpf|::validate_case_path_foundations(
+        @machines_ok[..],
+        @slots_res[..],
+        @blocks_ok[..],
+        @empty_ops[..],
+        @empty_steps[..],
+        @empty_facts[..],
+        true
+    );
+    require_true(!res_nonactual.ok);
+    require_true(res_nonactual.code == |cpf|::ERR_ELIM_NO_ACTUAL_SOURCE);
+
+    // Unproved empty domain rejected
+    let blocks_unproved: [|cpf|::BlockRecord; 1] = [|cpf|::BlockRecord { block_id: 1u64, op_start: 0u64, op_count: 0u64, is_eliminate_empty: true, elim_source_slot: 1u64, elim_step_start: 0u64, elim_step_count: 0u64, elim_proved_empty: false }];
+    let res_unproved: |cpf|::ValidationOutcome = |cpf|::validate_case_path_foundations(
+        @machines_ok[..],
+        @slots_ok[..],
+        @blocks_unproved[..],
+        @empty_ops[..],
+        @empty_steps[..],
+        @empty_facts[..],
+        true
+    );
+    require_true(!res_unproved.ok);
+    require_true(res_unproved.code == |cpf|::ERR_ELIM_NOT_PROVED_EMPTY);
+
+    // Unavailable storage on EliminateEmpty machine rejected with ERR_ELIM_UNAVAILABLE_STORAGE
+    let machines_unavail: [|cpf|::MachineRecord; 1] = [|cpf|::MachineRecord { machine_id: 1u64, block_start: 0u64, block_count: 1u64, slot_start: 0u64, slot_count: 1u64, availability_complete: true, has_unavailable: true }];
+    let res_unavail: |cpf|::ValidationOutcome = |cpf|::validate_case_path_foundations(
+        @machines_unavail[..],
+        @slots_ok[..],
+        @blocks_ok[..],
+        @empty_ops[..],
+        @empty_steps[..],
+        @empty_facts[..],
+        true
+    );
+    require_true(!res_unavail.ok);
+    require_true(res_unavail.code == |cpf|::ERR_ELIM_UNAVAILABLE_STORAGE);
+}
+
+public machine test_case_release_and_case_path_establishment()
+    satisfies CasePathFoundationsTests::run
+    crashes? Trap
+{
+    let slots: [|cpf|::SlotBinding; 1] = [|cpf|::SlotBinding { slot_id: 1u64, is_write_only_borrow: false, structural_type: 20u64, is_actual_slot: true }];
+    let steps: [|cpf|::StepEntry; 2] = [
+        |cpf|::StepEntry { kind: |cpf|::STEP_CASE, id: 2u64 },
+        |cpf|::StepEntry { kind: |cpf|::STEP_FIELD, id: 3u64 }
+    ];
+    let ops: [|cpf|::OpRecord; 1] = [|cpf|::OpRecord { block_id: 3u64, ordinal: 0u64, is_release_reference: true, source_slot: 1u64, step_start: 0u64, step_count: 2u64 }];
+    let blocks_rel: [|cpf|::BlockRecord; 1] = [|cpf|::BlockRecord { block_id: 3u64, op_start: 0u64, op_count: 1u64, is_eliminate_empty: false, elim_source_slot: 0u64, elim_step_start: 0u64, elim_step_count: 0u64, elim_proved_empty: false }];
+    let machines_rel: [|cpf|::MachineRecord; 1] = [|cpf|::MachineRecord { machine_id: 1u64, block_start: 0u64, block_count: 1u64, slot_start: 0u64, slot_count: 1u64, availability_complete: true, has_unavailable: false }];
+    let facts_ok: [|cpf|::EstablishedCaseFact; 1] = [|cpf|::EstablishedCaseFact { machine_id: 1u64, block_id: 3u64, ordinal: 0u64, source_slot: 1u64, root_type: 20u64, prefix_len: 0u64, case_id: 2u64 }];
+    let empty_ops: [|cpf|::OpRecord; 0] = [];
+    let empty_facts: [|cpf|::EstablishedCaseFact; 0] = [];
+
+    // Established case release succeeds and uses descriptor analysis
+    let res_rel_ok: |cpf|::ValidationOutcome = |cpf|::validate_case_path_foundations(
+        @machines_rel[..],
+        @slots[..],
+        @blocks_rel[..],
+        @ops[..],
+        @steps[..],
+        @facts_ok[..],
+        true
+    );
+    require_true(res_rel_ok.ok);
+    require_true(res_rel_ok.descriptor_analysis_used);
+
+    // Incomplete descriptor closure causes case release to fail with ERR_RELEASE_MISSING_CASE
+    let res_incomplete_desc: |cpf|::ValidationOutcome = |cpf|::validate_case_path_foundations(
+        @machines_rel[..],
+        @slots[..],
+        @blocks_rel[..],
+        @ops[..],
+        @steps[..],
+        @facts_ok[..],
+        false
+    );
+    require_true(!res_incomplete_desc.ok);
+    require_true(res_incomplete_desc.code == |cpf|::ERR_RELEASE_MISSING_CASE);
+
+    // Unavailable storage on release-only machine fails with ERR_RELEASE_UNAVAILABLE_STORAGE
+    let machines_rel_unavail: [|cpf|::MachineRecord; 1] = [|cpf|::MachineRecord { machine_id: 1u64, block_start: 0u64, block_count: 1u64, slot_start: 0u64, slot_count: 1u64, availability_complete: true, has_unavailable: true }];
+    let res_rel_unavail: |cpf|::ValidationOutcome = |cpf|::validate_case_path_foundations(
+        @machines_rel_unavail[..],
+        @slots[..],
+        @blocks_rel[..],
+        @ops[..],
+        @steps[..],
+        @facts_ok[..],
+        true
+    );
+    require_true(!res_rel_unavail.ok);
+    require_true(res_rel_unavail.code == |cpf|::ERR_RELEASE_UNAVAILABLE_STORAGE);
+
+    // EliminateEmpty with case step needs established case
+    let blocks_elim_case: [|cpf|::BlockRecord; 1] = [|cpf|::BlockRecord { block_id: 3u64, op_start: 0u64, op_count: 0u64, is_eliminate_empty: true, elim_source_slot: 1u64, elim_step_start: 0u64, elim_step_count: 1u64, elim_proved_empty: true }];
+    let res_elim_ok: |cpf|::ValidationOutcome = |cpf|::validate_case_path_foundations(
+        @machines_rel[..],
+        @slots[..],
+        @blocks_elim_case[..],
+        @empty_ops[..],
+        @steps[..],
+        @facts_ok[..],
+        true
+    );
+    require_true(res_elim_ok.ok);
+    require_true(res_elim_ok.descriptor_analysis_used);
+
+    let res_elim_missing_case: |cpf|::ValidationOutcome = |cpf|::validate_case_path_foundations(
+        @machines_rel[..],
+        @slots[..],
+        @blocks_elim_case[..],
+        @empty_ops[..],
+        @steps[..],
+        @empty_facts[..],
+        true
+    );
+    require_true(!res_elim_missing_case.ok);
+    require_true(res_elim_missing_case.code == |cpf|::ERR_ELIM_MISSING_CASE);
+}

@@ -1,0 +1,8 @@
+use arithmetic_numerals_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "bounded_arithmetic_numerals" };
+    _ = builder.tests.group::<|tests|::BoundedArithmeticNumeralsTests::run>();
+}

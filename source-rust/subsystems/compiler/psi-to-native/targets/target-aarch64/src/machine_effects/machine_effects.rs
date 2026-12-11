@@ -1982,6 +1982,7 @@ fn encoded_effects(
         | S::PackedExtractLow128Of256Reg
         | S::PackedExtractHigh128Of256Reg
         | S::PackedBlendHalvesI256Reg
+        | S::PackedInsertHigh128Of256Reg
         | S::PackedWidenLowInLanesU8x32Reg
         | S::PackedWidenHighInLanesU8x32Reg
         | S::PackedCopy256Reg
@@ -1992,6 +1993,7 @@ fn encoded_effects(
         | S::PackedFmaF32x8Reg
         | S::PackedSdotAddI8x32ToI32x8Reg
         | S::PackedUsdotAddU8I8x32ToI32x8Reg
+        | S::PackedAvxVnniDotAddU8I8x32Reg
         | S::PackedConvertF16x8ToF32x8Reg
         | S::PackedConvertF32x8ToF16x8Reg
         | S::PackedHsumF32x8ToF32Reg
@@ -2016,6 +2018,9 @@ fn encoded_effects(
         | S::PackedMinI16x16Reg
         | S::PackedMaxI16x16Reg
         | S::PackedSllI16x16Reg
+        | S::PackedCmpGtI16x16Reg
+        | S::PackedAndNotU8x32Reg
+        | S::PackedAbsDiffI16x16Reg
         | S::PackedWidenU8x16ToI16x16Reg
         | S::PackedWidenI16x8ToI32x8Reg
         | S::PackedAddU8x32Reg

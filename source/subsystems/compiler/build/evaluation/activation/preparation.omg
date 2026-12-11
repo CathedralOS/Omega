@@ -1,0 +1,242 @@
+// Build activation preparation and settlement rules.
+// Mirrors `source-rust/subsystems/compiler/build/evaluation/activation/preparation.rs` 1:1.
+
+public const BUILD_OPERATION_OTHER: u8 = 0u8;
+public const BUILD_OPERATION_PROVIDER_SELECTION: u8 = 1u8;
+public const BUILD_OPERATION_NATIVE_BINDING: u8 = 2u8;
+
+public const ARTIFACT_ONLY_ALLOWED: u8 = 0u8;
+public const ARTIFACT_ONLY_REFUSE_ROOT_BINDINGS: u8 = 1u8;
+public const ARTIFACT_ONLY_REFUSE_PROVIDER_SELECTIONS: u8 = 2u8;
+public const ARTIFACT_ONLY_REFUSE_NATIVE_BINDINGS: u8 = 3u8;
+
+public const PRODUCT_TARGET_LINUX_ARM64: u8 = 0u8;
+public const PRODUCT_TARGET_LINUX_X86_64: u8 = 1u8;
+public const PRODUCT_TARGET_MACOS_ARM64: u8 = 2u8;
+public const PRODUCT_TARGET_MACOS_X86_64: u8 = 3u8;
+public const PRODUCT_TARGET_WINDOWS_X86_64: u8 = 4u8;
+public const PRODUCT_TARGET_WINDOWS_ARM64: u8 = 5u8;
+public const PRODUCT_TARGET_WASM32_WASI: u8 = 6u8;
+public const PRODUCT_TARGET_WASM32_FREESTANDING: u8 = 7u8;
+public const PRODUCT_TARGET_WASM32_WASI_P2: u8 = 8u8;
+public const PRODUCT_TARGET_WASM64_WASI: u8 = 9u8;
+public const PRODUCT_TARGET_WASM64_FREESTANDING: u8 = 10u8;
+public const PRODUCT_TARGET_OTHER: u8 = 11u8;
+
+public const EXPORT_LOCATOR_PE_BY_NAME: u8 = 0u8;
+public const EXPORT_LOCATOR_PE_BY_ORDINAL: u8 = 1u8;
+public const EXPORT_LOCATOR_ELF_VERSIONED: u8 = 2u8;
+public const EXPORT_LOCATOR_MACHO_SYMBOL: u8 = 3u8;
+public const EXPORT_LOCATOR_WASM_EXPORT: u8 = 4u8;
+
+public const NATIVE_EXPORTS_OK: u8 = 0u8;
+public const NATIVE_EXPORTS_REQUIRE_SHARED_LIBRARY: u8 = 1u8;
+public const NATIVE_EXPORTS_TARGET_MISMATCH: u8 = 2u8;
+public const NATIVE_EXPORTS_INVALID_WASM_UTF8: u8 = 3u8;
+public const NATIVE_EXPORTS_DUPLICATE_SYMBOL_NAME: u8 = 4u8;
+public const NATIVE_EXPORTS_DUPLICATE_PE_ORDINAL: u8 = 5u8;
+
+public data ProductSelectionSummary [copy] {
+    operation: u8;
+    has_test_group: bool;
+}
+
+public data ExecutedNativeExportSummary [copy] {
+    target: u8;
+    locator_kind: u8;
+    has_symbol_name: bool;
+    symbol_name_hash: u64;
+    pe_ordinal: u16;
+    is_valid_utf8: bool;
+}
+
+machine scan_artifact_only_selections(
+    product_selections: @[ProductSelectionSummary],
+    selection_count: u64,
+    selection_index: u64,
+    has_native_binding_selection: bool
+) -> u8
+    requires selection_count <= product_selections.length
+    requires selection_index <= selection_count
+    terminates by selection_count - selection_index
+{
+    match selection_index < selection_count {
+        true -> {
+            let selection: ProductSelectionSummary = product_selections[selection_index];
+            match selection.operation == BUILD_OPERATION_PROVIDER_SELECTION {
+                true -> ARTIFACT_ONLY_REFUSE_PROVIDER_SELECTIONS,
+                false -> {
+                    let next_has_native_binding: bool = has_native_binding_selection || selection.operation == BUILD_OPERATION_NATIVE_BINDING;
+                    scan_artifact_only_selections(product_selections, selection_count, selection_index + 1u64, next_has_native_binding)
+                }
+            }
+        },
+        false ->
+            match has_native_binding_selection {
+                true -> ARTIFACT_ONLY_REFUSE_NATIVE_BINDINGS,
+                false -> ARTIFACT_ONLY_ALLOWED
+            }
+    }
+}
+
+public machine executable_selection_in_artifact_only(
+    root_binding_count: u64,
+    native_binding_count: u64,
+    product_selections: @[ProductSelectionSummary],
+    selection_count: u64
+) -> u8
+    requires selection_count <= product_selections.length
+{
+    match root_binding_count > 0u64 {
+        true -> ARTIFACT_ONLY_REFUSE_ROOT_BINDINGS,
+        false -> scan_artifact_only_selections(product_selections, selection_count, 0u64, native_binding_count > 0u64)
+    }
+}
+
+machine has_unsupported_successor_selection(
+    product_selections: @[ProductSelectionSummary],
+    selection_count: u64,
+    selection_index: u64
+) -> bool
+    requires selection_count <= product_selections.length
+    requires selection_index <= selection_count
+    terminates by selection_count - selection_index
+{
+    match selection_index < selection_count {
+        true -> {
+            let selection: ProductSelectionSummary = product_selections[selection_index];
+            match selection.operation != BUILD_OPERATION_PROVIDER_SELECTION || selection.has_test_group {
+                true -> true,
+                false -> has_unsupported_successor_selection(product_selections, selection_count, selection_index + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+public machine successor_selections_are_supported(
+    root_binding_count: u64,
+    native_binding_count: u64,
+    exclusion_count: u64,
+    has_non_default_settings: bool,
+    has_non_default_optimization_report: bool,
+    product_selections: @[ProductSelectionSummary],
+    selection_count: u64
+) -> bool
+    requires selection_count <= product_selections.length
+{
+    match root_binding_count > 0u64 || native_binding_count > 0u64 || exclusion_count > 0u64 || has_non_default_settings || has_non_default_optimization_report {
+        true -> false,
+        false -> !has_unsupported_successor_selection(product_selections, selection_count, 0u64)
+    }
+}
+
+public machine export_locator_matches_target(
+    locator_kind: u8,
+    target: u8
+) -> bool {
+    let is_windows: bool = target == PRODUCT_TARGET_WINDOWS_X86_64 || target == PRODUCT_TARGET_WINDOWS_ARM64;
+    let is_linux: bool = target == PRODUCT_TARGET_LINUX_X86_64 || target == PRODUCT_TARGET_LINUX_ARM64;
+    let is_macos: bool = target == PRODUCT_TARGET_MACOS_ARM64 || target == PRODUCT_TARGET_MACOS_X86_64;
+    let is_wasm: bool = target == PRODUCT_TARGET_WASM32_WASI || target == PRODUCT_TARGET_WASM32_FREESTANDING || target == PRODUCT_TARGET_WASM32_WASI_P2
+        || target == PRODUCT_TARGET_WASM64_WASI || target == PRODUCT_TARGET_WASM64_FREESTANDING;
+    match locator_kind == EXPORT_LOCATOR_PE_BY_NAME || locator_kind == EXPORT_LOCATOR_PE_BY_ORDINAL {
+        true -> is_windows,
+        false ->
+            match locator_kind == EXPORT_LOCATOR_ELF_VERSIONED {
+                true -> is_linux,
+                false ->
+                    match locator_kind == EXPORT_LOCATOR_MACHO_SYMBOL {
+                        true -> is_macos,
+                        false ->
+                            match locator_kind == EXPORT_LOCATOR_WASM_EXPORT {
+                                true -> is_wasm,
+                                false -> false
+                            }
+                    }
+            }
+    }
+}
+
+machine check_prior_native_exports(
+    exports: @[ExecutedNativeExportSummary],
+    current_index: u64,
+    current_export: ExecutedNativeExportSummary,
+    prior_index: u64
+) -> u8
+    requires current_index < exports.length
+    requires prior_index <= current_index
+    terminates by current_index - prior_index
+{
+    match prior_index < current_index {
+        true -> {
+            let prior_export: ExecutedNativeExportSummary = exports[prior_index];
+            match prior_export.target == current_export.target {
+                false -> check_prior_native_exports(exports, current_index, current_export, prior_index + 1u64),
+                true -> {
+                    let duplicate_name: bool = current_export.has_symbol_name && prior_export.has_symbol_name && current_export.symbol_name_hash == prior_export.symbol_name_hash;
+                    match duplicate_name {
+                        true -> NATIVE_EXPORTS_DUPLICATE_SYMBOL_NAME,
+                        false -> {
+                            let duplicate_ordinal: bool = current_export.locator_kind == EXPORT_LOCATOR_PE_BY_ORDINAL && prior_export.locator_kind == EXPORT_LOCATOR_PE_BY_ORDINAL
+                                && current_export.pe_ordinal == prior_export.pe_ordinal;
+                            match duplicate_ordinal {
+                                true -> NATIVE_EXPORTS_DUPLICATE_PE_ORDINAL,
+                                false -> check_prior_native_exports(exports, current_index, current_export, prior_index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> NATIVE_EXPORTS_OK
+    }
+}
+
+machine validate_native_exports_loop(
+    exports: @[ExecutedNativeExportSummary],
+    export_count: u64,
+    export_index: u64
+) -> u8
+    requires export_count <= exports.length
+    requires export_index <= export_count
+    terminates by export_count - export_index
+{
+    match export_index < export_count {
+        true -> {
+            let current_export: ExecutedNativeExportSummary = exports[export_index];
+            match export_locator_matches_target(current_export.locator_kind, current_export.target) {
+                false -> NATIVE_EXPORTS_TARGET_MISMATCH,
+                true ->
+                    match current_export.locator_kind == EXPORT_LOCATOR_WASM_EXPORT && !current_export.is_valid_utf8 {
+                        true -> NATIVE_EXPORTS_INVALID_WASM_UTF8,
+                        false -> {
+                            let prior_status: u8 = check_prior_native_exports(exports, export_index, current_export, 0u64);
+                            match prior_status == NATIVE_EXPORTS_OK {
+                                true -> validate_native_exports_loop(exports, export_count, export_index + 1u64),
+                                false -> prior_status
+                            }
+                        }
+                    }
+            }
+        },
+        false -> NATIVE_EXPORTS_OK
+    }
+}
+
+public machine validate_native_exports(
+    is_shared_library: bool,
+    exports: @[ExecutedNativeExportSummary],
+    export_count: u64
+) -> u8
+    requires export_count <= exports.length
+{
+    match export_count == 0u64 {
+        true -> NATIVE_EXPORTS_OK,
+        false ->
+            match is_shared_library {
+                false -> NATIVE_EXPORTS_REQUIRE_SHARED_LIBRARY,
+                true -> validate_native_exports_loop(exports, export_count, 0u64)
+            }
+    }
+}

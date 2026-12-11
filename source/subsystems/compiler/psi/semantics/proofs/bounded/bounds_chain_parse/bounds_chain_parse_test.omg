@@ -1,0 +1,79 @@
+use bounds_chain_parse.omg as bcp;
+
+public trait BoundedBoundsChainParseTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_defs_layout_and_div_policy()
+    satisfies BoundedBoundsChainParseTests::run
+    crashes? Trap
+    terminates?
+{
+    let lits: [bool; 8] = [true, false, true, false, false, false, false, false];
+    // 3 defs + 2 literals = 5 evidence entries.
+    assert_true(|bcp|::check_chain_defs_layout(3u64, 3u64, lits, 5u64));
+    assert_true(!|bcp|::check_chain_defs_layout(3u64, 3u64, lits, 4u64));
+    assert_true(!|bcp|::check_chain_defs_layout(3u64, 2u64, lits, 5u64));
+
+    assert_true(|bcp|::classify_div_policy(|bcp|::DIV_OP_EXACT, false, true, 0i64) == |bcp|::DIV_POLICY_REJECT);
+    assert_true(|bcp|::classify_div_policy(|bcp|::DIV_OP_EXACT, false, true, -1i64) == |bcp|::DIV_POLICY_EXACT);
+    assert_true(|bcp|::classify_div_policy(|bcp|::DIV_OP_WRAPPING, true, true, 4i64) == |bcp|::DIV_POLICY_EXACT);
+    assert_true(|bcp|::classify_div_policy(|bcp|::DIV_OP_WRAPPING, false, true, -1i64) == |bcp|::DIV_POLICY_REJECT);
+    assert_true(|bcp|::classify_div_policy(|bcp|::DIV_OP_WRAPPING, false, true, 3i64) == |bcp|::DIV_POLICY_SIGNED_WRAP);
+    assert_true(|bcp|::classify_div_policy(|bcp|::DIV_OP_SATURATING, false, true, 3i64) == |bcp|::DIV_POLICY_SIGNED_SAT);
+    assert_true(|bcp|::classify_div_policy(|bcp|::DIV_OP_SATURATING, false, false, 3i64) == |bcp|::DIV_POLICY_REJECT);
+}
+
+public machine test_step_direction_and_lazy_laws()
+    satisfies BoundedBoundsChainParseTests::run
+    crashes? Trap
+    terminates?
+{
+    // Forward step does not require binary_add_laws.
+    let fwd: |bcp|::ChainDirectionResult = |bcp|::classify_chain_step_direction(true, true, false, true, false, true, false);
+    assert_true(fwd.kind == |bcp|::STEP_FORWARD && !fwd.needs_binary_add_laws);
+
+    // Inverse exact add triggers lazy binary_add_laws.
+    let inv_exact: |bcp|::ChainDirectionResult = |bcp|::classify_chain_step_direction(true, false, true, true, false, true, true);
+    assert_true(inv_exact.kind == |bcp|::STEP_INVERSE_EXACT_ADD && inv_exact.needs_binary_add_laws);
+
+    // Inverse wrapping add does not require binary_add_laws.
+    let inv_wrap: |bcp|::ChainDirectionResult = |bcp|::classify_chain_step_direction(true, false, true, false, true, true, true);
+    assert_true(inv_wrap.kind == |bcp|::STEP_INVERSE_WRAPPING_ADD && !inv_wrap.needs_binary_add_laws);
+
+    // Inverse wrapping add without fixed width rejects.
+    let inv_unbounded: |bcp|::ChainDirectionResult = |bcp|::classify_chain_step_direction(true, false, true, false, true, false, true);
+    assert_true(inv_unbounded.kind == |bcp|::STEP_NONE);
+}
+
+public machine test_shift_validation_and_completion()
+    satisfies BoundedBoundsChainParseTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|bcp|::validate_shift_count_u64(true, 64u64, true, 63u64));
+    assert_true(!|bcp|::validate_shift_count_u64(true, 64u64, true, 64u64));
+    assert_true(!|bcp|::validate_shift_count_u64(true, 64u64, false, 1u64));
+    assert_true(!|bcp|::validate_shift_count_u64(false, 64u64, true, 1u64));
+
+    assert_true(|bcp|::check_chain_completion(2u64, true, false) == |bcp|::COMPLETE_DONE);
+    assert_true(|bcp|::check_chain_completion(0u64, true, false) == |bcp|::COMPLETE_REJECT_EMPTY);
+    assert_true(|bcp|::check_chain_completion(0u64, false, true) == |bcp|::COMPLETE_NEEDS_FINAL_EXPR);
+    assert_true(|bcp|::check_chain_completion(1u64, false, false) == |bcp|::COMPLETE_REJECT_EMPTY);
+}

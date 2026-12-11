@@ -39,6 +39,7 @@ machine OmegaScalarCompiler::declaration_unit(@mutable self, kind: OmegaDeclarat
             OmegaDeclarationKind::Machine -> return self.construction.machines[index].unit
             OmegaDeclarationKind::Data -> return self.construction.types[index].unit
             OmegaDeclarationKind::Service -> return self.construction.services[index].unit
+            OmegaDeclarationKind::OrdinaryTrait -> return -1
             OmegaDeclarationKind::Const -> return self.construction.consts[index].unit
             OmegaDeclarationKind::Alias -> return self.construction.aliases[index].unit
             OmegaDeclarationKind::BoundaryMachine -> return self.construction.boundary_machines[index].unit
@@ -50,6 +51,7 @@ machine OmegaScalarCompiler::declaration_unit(@mutable self, kind: OmegaDeclarat
             OmegaDeclarationKind::Machine -> return self.parser.sources.unit_at(self.parser.machine_items[index].start)
             OmegaDeclarationKind::Data -> return self.parser.sources.unit_at(self.parser.data_items[index].start)
             OmegaDeclarationKind::Service -> return self.parser.sources.unit_at(self.parser.boundary_traits[index].boundary_keyword.start)
+            OmegaDeclarationKind::OrdinaryTrait -> return self.parser.sources.unit_at(self.parser.ordinary_traits[index].keyword.start)
             OmegaDeclarationKind::Const -> return self.parser.sources.unit_at(self.parser.consts[index].start)
             OmegaDeclarationKind::Alias -> return self.parser.sources.unit_at(self.parser.type_aliases[index].start)
             OmegaDeclarationKind::BoundaryMachine -> return self.parser.sources.unit_at(

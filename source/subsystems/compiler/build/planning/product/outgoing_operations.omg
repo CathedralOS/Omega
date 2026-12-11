@@ -1,0 +1,212 @@
+// Checked Product outgoing-operation classification, single-pass entry lookup, and coverage bounds.
+// Mirrors `source-rust/subsystems/compiler/build/planning/product/outgoing_operations.rs` 1:1.
+
+public const PLAN_BINDING_NONE: u8 = 0u8;
+public const PLAN_BINDING_COMPILER_INTRINSIC: u8 = 1u8;
+public const PLAN_BINDING_CHECKED_ADAPTER: u8 = 2u8;
+public const PLAN_BINDING_OPAQUE: u8 = 3u8;
+
+public const OUTGOING_BINDING_SELECTED_LOCAL: u8 = 0u8;
+public const OUTGOING_BINDING_REPLACEABLE: u8 = 1u8;
+public const OUTGOING_BINDING_COMPILER_INTRINSIC: u8 = 2u8;
+public const OUTGOING_BINDING_OPAQUE_EXTERNAL: u8 = 3u8;
+public const OUTGOING_BINDING_UNRESOLVED: u8 = 4u8;
+
+public const ENTRY_MATCH_OK: u8 = 0u8;
+public const ENTRY_MATCH_MULTIPLE_EXACT: u8 = 1u8;
+public const ENTRY_MATCH_MISSING: u8 = 2u8;
+public const ENTRY_MATCH_AMBIGUOUS_SUFFIX: u8 = 3u8;
+
+public data BoundaryClassificationResult [copy] {
+    binding_kind: u8;
+    records_assumption: bool;
+    records_coverage_gap: bool;
+}
+
+public data MachineNameMatchCandidate [copy] {
+    machine_identity: u64;
+    matches_exact: bool;
+    matches_suffix: bool;
+}
+
+public data EntryResolutionResult [copy] {
+    status: u8;
+    machine_identity: u64;
+}
+
+public machine classify_outgoing_boundary(
+    has_imported_component: bool,
+    has_local_adapter: bool,
+    plan_binding_kind: u8,
+    has_replaceable_selection: bool,
+    has_native_binding: bool,
+    service_reach_is_installation_bound: bool
+) -> BoundaryClassificationResult {
+    match has_imported_component {
+        true -> BoundaryClassificationResult {
+                binding_kind: OUTGOING_BINDING_REPLACEABLE,
+                records_assumption: true,
+                records_coverage_gap: false
+            },
+        false ->
+            match has_local_adapter {
+                true -> BoundaryClassificationResult {
+                        binding_kind: OUTGOING_BINDING_SELECTED_LOCAL,
+                        records_assumption: false,
+                        records_coverage_gap: false
+                    },
+                false ->
+                    match plan_binding_kind == PLAN_BINDING_COMPILER_INTRINSIC {
+                        true ->
+                            BoundaryClassificationResult {
+                                binding_kind: OUTGOING_BINDING_COMPILER_INTRINSIC,
+                                records_assumption: false,
+                                records_coverage_gap: false
+                            },
+                        false ->
+                            match plan_binding_kind == PLAN_BINDING_CHECKED_ADAPTER {
+                                true ->
+                                    BoundaryClassificationResult {
+                                        binding_kind: OUTGOING_BINDING_UNRESOLVED,
+                                        records_assumption: false,
+                                        records_coverage_gap: true
+                                    },
+                                false ->
+                                    match plan_binding_kind == PLAN_BINDING_OPAQUE {
+                                        true ->
+                                            BoundaryClassificationResult {
+                                                binding_kind: OUTGOING_BINDING_OPAQUE_EXTERNAL,
+                                                records_assumption: true,
+                                                records_coverage_gap: true
+                                            },
+                                        false ->
+                                            match has_replaceable_selection {
+                                                true ->
+                                                    BoundaryClassificationResult {
+                                                        binding_kind: OUTGOING_BINDING_REPLACEABLE,
+                                                        records_assumption: true,
+                                                        records_coverage_gap: false
+                                                    },
+                                                false ->
+                                                    match has_native_binding {
+                                                        true ->
+                                                            BoundaryClassificationResult {
+                                                                binding_kind: OUTGOING_BINDING_OPAQUE_EXTERNAL,
+                                                                records_assumption: true,
+                                                                records_coverage_gap: true
+                                                            },
+                                                        false ->
+                                                            match service_reach_is_installation_bound {
+                                                                true ->
+                                                                    BoundaryClassificationResult {
+                                                                        binding_kind: OUTGOING_BINDING_REPLACEABLE,
+                                                                        records_assumption: true,
+                                                                        records_coverage_gap: false
+                                                                    },
+                                                                false ->
+                                                                    BoundaryClassificationResult {
+                                                                        binding_kind: OUTGOING_BINDING_UNRESOLVED,
+                                                                        records_assumption: false,
+                                                                        records_coverage_gap: true
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine resolve_named_entry_step(
+    candidates: @[MachineNameMatchCandidate],
+    candidate_count: u64,
+    candidate_index: u64,
+    has_exact: bool,
+    exact_machine: u64,
+    suffix_count: u8,
+    suffix_machine: u64
+) -> EntryResolutionResult
+    requires candidate_count <= candidates.length
+    requires candidate_index <= candidate_count
+    requires suffix_count <= 2u8
+    terminates by candidate_count - candidate_index
+{
+    match candidate_index < candidate_count {
+        true -> {
+            let candidate: MachineNameMatchCandidate = candidates[candidate_index];
+            match candidate.matches_exact {
+                true ->
+                    match has_exact {
+                        true -> EntryResolutionResult { status: ENTRY_MATCH_MULTIPLE_EXACT, machine_identity: 0u64 },
+                        false ->
+                            resolve_named_entry_step(
+                                candidates,
+                                candidate_count,
+                                candidate_index + 1u64,
+                                true,
+                                candidate.machine_identity,
+                                suffix_count,
+                                suffix_machine
+                            )
+                    },
+                false ->
+                    match !has_exact && suffix_count < 2u8 && candidate.matches_suffix {
+                        true ->
+                            resolve_named_entry_step(
+                                candidates,
+                                candidate_count,
+                                candidate_index + 1u64,
+                                false,
+                                0u64,
+                                suffix_count + 1u8,
+                                candidate.machine_identity
+                            ),
+                        false ->
+                            resolve_named_entry_step(
+                                candidates,
+                                candidate_count,
+                                candidate_index + 1u64,
+                                has_exact,
+                                exact_machine,
+                                suffix_count,
+                                suffix_machine
+                            )
+                    }
+            }
+        },
+        false ->
+            match has_exact {
+                true -> EntryResolutionResult { status: ENTRY_MATCH_OK, machine_identity: exact_machine },
+                false ->
+                    match suffix_count == 1u8 {
+                        true -> EntryResolutionResult { status: ENTRY_MATCH_OK, machine_identity: suffix_machine },
+                        false ->
+                            match suffix_count == 0u8 {
+                                true -> EntryResolutionResult { status: ENTRY_MATCH_MISSING, machine_identity: 0u64 },
+                                false -> EntryResolutionResult { status: ENTRY_MATCH_AMBIGUOUS_SUFFIX, machine_identity: 0u64 }
+                            }
+                    }
+            }
+    }
+}
+
+public machine resolve_named_entry_single_pass(
+    candidates: @[MachineNameMatchCandidate],
+    candidate_count: u64
+) -> EntryResolutionResult
+    requires candidate_count <= candidates.length
+{
+    resolve_named_entry_step(candidates, candidate_count, 0u64, false, 0u64, 0u8, 0u64)
+}
+
+public machine is_complete_empty_bound(
+    coverage_gap_count: u64,
+    operation_count: u64,
+    service_count: u64,
+    port_write_count: u64,
+    register_access_count: u64
+) -> bool {
+    coverage_gap_count == 0u64 && operation_count == 0u64 && service_count == 0u64 && port_write_count == 0u64 && register_access_count == 0u64
+}

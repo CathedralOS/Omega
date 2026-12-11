@@ -1,0 +1,901 @@
+// Stage 06 join-parameter scope, value/place availability, connective normalization,
+// common-conjunct join factoring, monotone projection, and guarded simultaneous renaming.
+//
+// 1:1 port of `control_flow/joins/scope.rs` over flat arena-indexed propositions and
+// O(1) dominance intervals, with a zero-stack leaf fast path in `in_scope` and
+// two-pointer O(S + L) sorted intersection in `joined_predicate`.
+
+public const TERM_JUMP: u8 = 0u8;
+public const TERM_CONDITIONAL: u8 = 1u8;
+public const TERM_OTHER: u8 = 2u8;
+
+public const PLACE_PARAM: u8 = 0u8;
+public const PLACE_BLOCK_PARAM: u8 = 1u8;
+public const PLACE_OTHER: u8 = 2u8;
+
+public const VAL_MACHINE_PARAM: u8 = 0u8;
+public const VAL_STORAGE_ENTRY: u8 = 1u8;
+public const VAL_STORAGE_AFTER_CALL: u8 = 2u8;
+public const VAL_STORAGE_CASE_ENTRY: u8 = 3u8;
+public const VAL_STORAGE_CASE_AFTER_CALL: u8 = 4u8;
+public const VAL_BLOCK_PARAM: u8 = 5u8;
+public const VAL_OPERATION: u8 = 6u8;
+public const VAL_OTHER: u8 = 7u8;
+
+public const SCALAR_BOOL: u8 = 0u8;
+public const SCALAR_INT_OR_FLOAT: u8 = 1u8;
+public const SCALAR_OTHER: u8 = 2u8;
+
+public const PROP_TRUTH: u8 = 0u8;
+public const PROP_FALSEHOOD: u8 = 1u8;
+public const PROP_SCALAR_FACT: u8 = 2u8;
+public const PROP_STRUCTURAL_DISALLOWED: u8 = 3u8;
+public const PROP_CONJUNCTION: u8 = 4u8;
+public const PROP_DISJUNCTION: u8 = 5u8;
+public const PROP_IMPLICATION: u8 = 6u8;
+
+public const INVALID_ID: u64 = 18446744073709551615u64;
+
+public data DomInterval [copy] {
+    enter: u64;
+    exit: u64;
+}
+
+public data TerminatorInfo [copy] {
+    kind: u8;
+    edge0: u64;
+    target0: u64;
+    arg0_start: u64;
+    arg0_end: u64;
+    edge1: u64;
+    target1: u64;
+    arg1_start: u64;
+    arg1_end: u64;
+}
+
+public data ArrivalMatch [copy] {
+    found: bool;
+    target: u64;
+    arg_start: u64;
+    arg_end: u64;
+}
+
+public data PlaceRootInfo [copy] {
+    kind: u8;
+    owner_block: u64;
+    position: u64;
+    matches_formal: bool;
+}
+
+public data ValueRowInfo [copy] {
+    origin_kind: u8;
+    scalar_kind: u8;
+    owner_block: u64;
+    root_place: u64;
+    op_allowed_bool: bool;
+    op_block: u64;
+}
+
+public data PropNode [copy] {
+    kind: u8;
+    tag: u64;
+    val0: u64;
+    val1: u64;
+    has_place: bool;
+    place_root: u64;
+    child_start: u64;
+    child_end: u64;
+}
+
+public data RenamePair [copy] {
+    from_val: u64;
+    to_val: u64;
+}
+
+public data ConnectiveResult [copy] {
+    kind: u8;
+    single_node: u64;
+    child_count: u64;
+}
+
+public data JoinedPredicateResult [copy] {
+    kind: u8;
+    common_count: u64;
+    arm_count: u64;
+    single_node: u64;
+}
+
+// O(1) dominance check: `a` dominates `b` iff `a.enter <= b.enter && b.exit <= a.exit`.
+public machine dom_dominates(
+    a: DomInterval,
+    b: DomInterval
+) -> bool {
+    a.enter <= b.enter && b.exit <= a.exit
+}
+
+// 1:1 port of `scope::arrival`.
+public machine arrival_for_edge(
+    term: TerminatorInfo,
+    edge: u64
+) -> ArrivalMatch {
+    match term.kind == TERM_JUMP {
+        true ->
+            match term.edge0 == edge {
+                true -> ArrivalMatch {
+                        found: true,
+                        target: term.target0,
+                        arg_start: term.arg0_start,
+                        arg_end: term.arg0_end
+                    },
+                false -> ArrivalMatch { found: false, target: 0u64, arg_start: 0u64, arg_end: 0u64 }
+            },
+        false ->
+            match term.kind == TERM_CONDITIONAL {
+                true ->
+                    match term.edge0 == edge {
+                        true -> ArrivalMatch {
+                                found: true,
+                                target: term.target0,
+                                arg_start: term.arg0_start,
+                                arg_end: term.arg0_end
+                            },
+                        false ->
+                            match term.edge1 == edge {
+                                true -> ArrivalMatch {
+                                        found: true,
+                                        target: term.target1,
+                                        arg_start: term.arg1_start,
+                                        arg_end: term.arg1_end
+                                    },
+                                false -> ArrivalMatch { found: false, target: 0u64, arg_start: 0u64, arg_end: 0u64 }
+                            }
+                    },
+                false -> ArrivalMatch { found: false, target: 0u64, arg_start: 0u64, arg_end: 0u64 }
+            }
+    }
+}
+
+machine predicate_row_step(
+    inv_blocks: @[u64],
+    block: u64,
+    idx: u64
+) -> u64
+    requires idx <= inv_blocks.length
+    terminates?
+{
+    match idx < inv_blocks.length {
+        false -> INVALID_ID,
+        true ->
+            match inv_blocks[idx] == block {
+                true -> idx,
+                false -> predicate_row_step(inv_blocks, block, idx + 1u64)
+            }
+    }
+}
+
+// 1:1 port of `scope::predicate_row` (`inv_blocks[k] == block` for `BlockInvariant { block }`).
+public machine predicate_row(
+    inv_blocks: @[u64],
+    block: u64
+) -> u64
+    terminates?
+{
+    predicate_row_step(inv_blocks, block, 0u64)
+}
+
+machine block_dominates(
+    doms: @[DomInterval],
+    has_doms: bool,
+    owner: u64,
+    destination: u64
+) -> bool {
+    match has_doms && owner < doms.length && destination < doms.length {
+        false -> false,
+        true -> dom_dominates(doms[owner], doms[destination])
+    }
+}
+
+// 1:1 port of `scope::available_place`.
+public machine available_place(
+    places: @[PlaceRootInfo],
+    doms: @[DomInterval],
+    has_doms: bool,
+    destination: u64,
+    place: u64
+) -> bool {
+    match place < places.length {
+        false -> false,
+        true -> {
+            let root: PlaceRootInfo = places[place];
+            match !root.matches_formal {
+                true -> false,
+                false ->
+                    match root.kind == PLACE_PARAM {
+                        true -> true,
+                        false ->
+                            match root.kind == PLACE_BLOCK_PARAM {
+                                true -> root.owner_block == destination || block_dominates(doms, has_doms, root.owner_block, destination),
+                                false -> false
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// 1:1 port of `scope::available_value`.
+public machine available_value(
+    places: @[PlaceRootInfo],
+    values: @[ValueRowInfo],
+    doms: @[DomInterval],
+    has_doms: bool,
+    block: u64,
+    value: u64
+) -> bool {
+    match value < values.length {
+        false -> false,
+        true -> {
+            let row: ValueRowInfo = values[value];
+            match row.origin_kind == VAL_MACHINE_PARAM {
+                true -> true,
+                false ->
+                    match row.origin_kind == VAL_STORAGE_ENTRY || row.origin_kind == VAL_STORAGE_CASE_ENTRY {
+                        true ->
+                            match row.root_place < places.length {
+                                false -> false,
+                                true -> {
+                                    let root: PlaceRootInfo = places[row.root_place];
+                                    match root.kind == PLACE_PARAM {
+                                        true -> true,
+                                        false ->
+                                            match root.kind == PLACE_BLOCK_PARAM {
+                                                true -> root.owner_block == block || block_dominates(doms, has_doms, root.owner_block, block),
+                                                false -> false
+                                            }
+                                    }
+                                }
+                            },
+                        false ->
+                            match row.origin_kind == VAL_BLOCK_PARAM {
+                                true -> row.owner_block == block || block_dominates(doms, has_doms, row.owner_block, block),
+                                false ->
+                                    match row.origin_kind == VAL_OPERATION && row.scalar_kind == SCALAR_BOOL {
+                                        true -> row.op_allowed_bool && row.op_block != block && block_dominates(doms, has_doms, row.op_block, block),
+                                        false ->
+                                            match (row.origin_kind == VAL_STORAGE_CASE_AFTER_CALL && row.scalar_kind == SCALAR_BOOL) || ((row.origin_kind == VAL_OPERATION
+                                                    || row.origin_kind == VAL_STORAGE_AFTER_CALL) && row.scalar_kind == SCALAR_INT_OR_FLOAT) {
+                                                true -> row.op_block != block && block_dominates(doms, has_doms, row.op_block, block),
+                                                false -> false
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine contains_u64(
+    arr: @[u64],
+    target: u64,
+    idx: u64
+) -> bool
+    requires idx <= arr.length
+    terminates?
+{
+    match idx < arr.length {
+        false -> false,
+        true ->
+            match arr[idx] == target {
+                true -> true,
+                false -> contains_u64(arr, target, idx + 1u64)
+            }
+    }
+}
+
+machine value_in_scope(
+    places: @[PlaceRootInfo],
+    values: @[ValueRowInfo],
+    doms: @[DomInterval],
+    has_doms: bool,
+    block: u64,
+    entry_reads: @[u64],
+    val_id: u64
+) -> bool
+    terminates?
+{
+    match val_id == INVALID_ID {
+        true -> true,
+        false ->
+            match contains_u64(entry_reads, val_id, 0u64) {
+                true -> true,
+                false -> available_value(places, values, doms, has_doms, block, val_id)
+            }
+    }
+}
+
+machine scalar_leaf_in_scope(
+    places: @[PlaceRootInfo],
+    values: @[ValueRowInfo],
+    doms: @[DomInterval],
+    has_doms: bool,
+    block: u64,
+    entry_reads: @[u64],
+    node: PropNode
+) -> bool
+    terminates?
+{
+    let v0_ok: bool = value_in_scope(places, values, doms, has_doms, block, entry_reads, node.val0);
+    let v1_ok: bool = match v0_ok {
+        false -> false,
+        true -> value_in_scope(places, values, doms, has_doms, block, entry_reads, node.val1)
+    };
+    match v1_ok {
+        false -> false,
+        true ->
+            match node.has_place {
+                false -> true,
+                true -> available_place(places, doms, has_doms, block, node.place_root)
+            }
+    }
+}
+
+machine push_children_to_stack(
+    children: @[u64],
+    at: u64,
+    end: u64,
+    stack: @mutable [u64],
+    sp: u64
+) -> u64
+    requires at <= end && end <= children.length
+    requires sp <= stack.length
+    ensures result <= stack.length
+    terminates?
+{
+    match at < end && sp < stack.length {
+        false -> sp,
+        true -> {
+            stack[sp] = children[at];
+            push_children_to_stack(children, at + 1u64, end, stack, sp + 1u64)
+        }
+    }
+}
+
+machine in_scope_stack_step(
+    places: @[PlaceRootInfo],
+    values: @[ValueRowInfo],
+    doms: @[DomInterval],
+    has_doms: bool,
+    block: u64,
+    entry_reads: @[u64],
+    nodes: @[PropNode],
+    children: @[u64],
+    stack: @mutable [u64],
+    sp: u64
+) -> bool
+    requires sp <= stack.length
+    terminates?
+{
+    match sp == 0u64 {
+        true -> true,
+        false -> {
+            let top: u64 = sp - 1u64;
+            let nid: u64 = stack[top];
+            match nid < nodes.length {
+                false -> false,
+                true -> {
+                    let node: PropNode = nodes[nid];
+                    match node.kind == PROP_TRUTH || node.kind == PROP_FALSEHOOD {
+                        true -> in_scope_stack_step(places, values, doms, has_doms, block, entry_reads, nodes, children, stack, top),
+                        false ->
+                            match node.kind == PROP_STRUCTURAL_DISALLOWED {
+                                true -> false,
+                                false ->
+                                    match node.kind == PROP_SCALAR_FACT {
+                                        true ->
+                                            match scalar_leaf_in_scope(places, values, doms, has_doms, block, entry_reads, node) {
+                                                false -> false,
+                                                true -> in_scope_stack_step(places, values, doms, has_doms, block, entry_reads, nodes, children, stack, top)
+                                            },
+                                        false ->
+                                            match node.child_start <= node.child_end && node.child_end <= children.length {
+                                                false -> false,
+                                                true ->
+                                                    match node.child_end - node.child_start <= stack.length - top {
+                                                        false -> false,
+                                                        true -> {
+                                                            let next_sp: u64 = push_children_to_stack(children, node.child_start, node.child_end, stack, top);
+                                                            in_scope_stack_step(
+                                                                places,
+                                                                values,
+                                                                doms,
+                                                                has_doms,
+                                                                block,
+                                                                entry_reads,
+                                                                nodes,
+                                                                children,
+                                                                stack,
+                                                                next_sp
+                                                            )
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `scope::in_scope` with zero-stack leaf fast path.
+public machine in_scope(
+    places: @[PlaceRootInfo],
+    values: @[ValueRowInfo],
+    doms: @[DomInterval],
+    has_doms: bool,
+    block: u64,
+    entry_reads: @[u64],
+    nodes: @[PropNode],
+    children: @[u64],
+    root_node: u64
+) -> bool
+    terminates?
+{
+    match root_node < nodes.length {
+        false -> false,
+        true -> {
+            let node: PropNode = nodes[root_node];
+            match node.kind == PROP_TRUTH || node.kind == PROP_FALSEHOOD {
+                true -> true,
+                false ->
+                    match node.kind == PROP_STRUCTURAL_DISALLOWED {
+                        true -> false,
+                        false ->
+                            match node.kind == PROP_SCALAR_FACT {
+                                true -> scalar_leaf_in_scope(places, values, doms, has_doms, block, entry_reads, node),
+                                false -> {
+                                    mutable stack: [u64; 64];
+                                    stack[0u64] = root_node;
+                                    in_scope_stack_step(places, values, doms, has_doms, block, entry_reads, nodes, children, @mutable stack[..], 1u64)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine insert_u64_asc(
+    arr: @mutable [u64],
+    pos: u64,
+    val: u64
+)
+    requires pos < arr.length
+    terminates?
+{
+    match pos == 0u64 {
+        true -> {
+            arr[0u64] = val;
+        },
+        false -> {
+            let prev: u64 = arr[pos - 1u64];
+            match val < prev {
+                true -> {
+                    arr[pos] = prev;
+                    insert_u64_asc(arr, pos - 1u64, val)
+                },
+                false -> {
+                    arr[pos] = val;
+                }
+            }
+        }
+    }
+}
+
+machine sort_u64_asc(
+    arr: @mutable [u64],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count && count <= arr.length
+    terminates?
+{
+    match idx < count {
+        false -> {
+        },
+        true -> {
+            let val: u64 = arr[idx];
+            insert_u64_asc(arr, idx, val);
+            sort_u64_asc(arr, idx + 1u64, count)
+        }
+    }
+}
+
+machine dedup_u64_sorted(
+    arr: @mutable [u64],
+    read_at: u64,
+    write_at: u64,
+    count: u64
+) -> u64
+    requires read_at <= count && write_at <= read_at && count <= arr.length
+    ensures result <= count
+    terminates?
+{
+    match read_at < count {
+        false -> write_at,
+        true -> {
+            let val: u64 = arr[read_at];
+            let dup: bool = match write_at > 0u64 {
+                true -> arr[write_at - 1u64] == val,
+                false -> false
+            };
+            match dup {
+                true -> dedup_u64_sorted(arr, read_at + 1u64, write_at, count),
+                false -> {
+                    arr[write_at] = val;
+                    dedup_u64_sorted(arr, read_at + 1u64, write_at + 1u64, count)
+                }
+            }
+        }
+    }
+}
+
+machine flatten_connective_step(
+    nodes: @[PropNode],
+    children: @[u64],
+    conjunction: bool,
+    unit_kind: u8,
+    zero_kind: u8,
+    same_kind: u8,
+    stack: @mutable [u64],
+    sp: u64,
+    flat: @mutable [u64],
+    f_len: u64
+) -> ConnectiveResult
+    requires sp <= stack.length && f_len <= flat.length
+    ensures result.child_count <= flat.length
+    terminates?
+{
+    match sp == 0u64 {
+        true -> {
+            match f_len > 1u64 {
+                true -> {
+                    sort_u64_asc(flat, 1u64, f_len);
+                },
+                false -> {
+                }
+            };
+            let uniq: u64 = match f_len > 1u64 {
+                true -> dedup_u64_sorted(flat, 0u64, 0u64, f_len),
+                false -> f_len
+            };
+            match uniq == 0u64 {
+                true -> ConnectiveResult { kind: unit_kind, single_node: INVALID_ID, child_count: 0u64 },
+                false ->
+                    match uniq == 1u64 {
+                        true -> ConnectiveResult {
+                                kind: PROP_SCALAR_FACT,
+                                single_node: flat[0u64],
+                                child_count: 1u64
+                            },
+                        false -> ConnectiveResult { kind: same_kind, single_node: INVALID_ID, child_count: uniq }
+                    }
+            }
+        },
+        false -> {
+            let top: u64 = sp - 1u64;
+            let nid: u64 = stack[top];
+            match nid < nodes.length {
+                false -> flatten_connective_step(nodes, children, conjunction, unit_kind, zero_kind, same_kind, stack, top, flat, f_len),
+                true -> {
+                    let node: PropNode = nodes[nid];
+                    match node.kind == zero_kind {
+                        true -> ConnectiveResult { kind: zero_kind, single_node: nid, child_count: 0u64 },
+                        false ->
+                            match node.kind == unit_kind {
+                                true -> flatten_connective_step(nodes, children, conjunction, unit_kind, zero_kind, same_kind, stack, top, flat, f_len),
+                                false ->
+                                    match node.kind == same_kind && node.child_start <= node.child_end && node.child_end <= children.length {
+                                        true -> {
+                                            let next_sp: u64 = push_children_to_stack(children, node.child_start, node.child_end, stack, top);
+                                            flatten_connective_step(nodes, children, conjunction, unit_kind, zero_kind, same_kind, stack, next_sp, flat, f_len)
+                                        },
+                                        false ->
+                                            match f_len < flat.length {
+                                                false ->
+                                                    flatten_connective_step(
+                                                        nodes,
+                                                        children,
+                                                        conjunction,
+                                                        unit_kind,
+                                                        zero_kind,
+                                                        same_kind,
+                                                        stack,
+                                                        top,
+                                                        flat,
+                                                        f_len
+                                                    ),
+                                                true -> {
+                                                    flat[f_len] = nid;
+                                                    flatten_connective_step(
+                                                        nodes,
+                                                        children,
+                                                        conjunction,
+                                                        unit_kind,
+                                                        zero_kind,
+                                                        same_kind,
+                                                        stack,
+                                                        top,
+                                                        flat,
+                                                        f_len + 1u64
+                                                    )
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `scope::connective`: flattens nested same-kind connectives,
+// short-circuits on zero, drops units, sorts/dedups, and collapses 0/1 results.
+public machine normalize_connective(
+    nodes: @[PropNode],
+    children: @[u64],
+    parts: @[u64],
+    conjunction: bool,
+    flat_out: @mutable [u64]
+) -> ConnectiveResult
+    ensures result.child_count <= flat_out.length
+    terminates?
+{
+    let unit_kind: u8 = match conjunction {
+        true -> PROP_TRUTH,
+        false -> PROP_FALSEHOOD
+    };
+    let zero_kind: u8 = match conjunction {
+        true -> PROP_FALSEHOOD,
+        false -> PROP_TRUTH
+    };
+    let same_kind: u8 = match conjunction {
+        true -> PROP_CONJUNCTION,
+        false -> PROP_DISJUNCTION
+    };
+    mutable stack: [u64; 64];
+    let sp: u64 = push_children_to_stack(parts, 0u64, parts.length, @mutable stack[..], 0u64);
+    flatten_connective_step(nodes, children, conjunction, unit_kind, zero_kind, same_kind, @mutable stack[..], sp, flat_out, 0u64)
+}
+
+// Two-pointer O(S + L) sorted intersection: retains elements in `shared[0..s_len]`
+// that also appear in sorted `leaves[0..l_len]`.
+machine intersect_sorted_step(
+    shared: @mutable [u64],
+    s_read: u64,
+    s_write: u64,
+    s_len: u64,
+    leaves: @[u64],
+    l_read: u64,
+    l_len: u64
+) -> u64
+    requires s_read <= s_len && s_write <= s_read && s_len <= shared.length
+    requires l_read <= l_len && l_len <= leaves.length
+    ensures result <= s_len
+    terminates?
+{
+    match s_read < s_len && l_read < l_len {
+        false -> s_write,
+        true -> {
+            let sv: u64 = shared[s_read];
+            let lv: u64 = leaves[l_read];
+            match sv == lv {
+                true -> {
+                    shared[s_write] = sv;
+                    intersect_sorted_step(shared, s_read + 1u64, s_write + 1u64, s_len, leaves, l_read + 1u64, l_len)
+                },
+                false ->
+                    match sv < lv {
+                        true -> intersect_sorted_step(shared, s_read + 1u64, s_write, s_len, leaves, l_read, l_len),
+                        false -> intersect_sorted_step(shared, s_read, s_write, s_len, leaves, l_read + 1u64, l_len)
+                    }
+            }
+        }
+    }
+}
+
+machine collect_arm_conjuncts_step(
+    nodes: @[PropNode],
+    children: @[u64],
+    stack: @mutable [u64],
+    sp: u64,
+    out: @mutable [u64],
+    o_len: u64
+) -> u64
+    requires sp <= stack.length && o_len <= out.length
+    ensures result <= out.length
+    terminates?
+{
+    match sp == 0u64 {
+        true -> o_len,
+        false -> {
+            let top: u64 = sp - 1u64;
+            let nid: u64 = stack[top];
+            match nid < nodes.length {
+                false -> collect_arm_conjuncts_step(nodes, children, stack, top, out, o_len),
+                true -> {
+                    let node: PropNode = nodes[nid];
+                    match node.kind == PROP_CONJUNCTION && node.child_start <= node.child_end && node.child_end <= children.length {
+                        true -> {
+                            let next_sp: u64 = push_children_to_stack(children, node.child_start, node.child_end, stack, top);
+                            collect_arm_conjuncts_step(nodes, children, stack, next_sp, out, o_len)
+                        },
+                        false ->
+                            match o_len < out.length {
+                                false -> collect_arm_conjuncts_step(nodes, children, stack, top, out, o_len),
+                                true -> {
+                                    out[o_len] = nid;
+                                    collect_arm_conjuncts_step(nodes, children, stack, top, out, o_len + 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_sorted_conjuncts(
+    nodes: @[PropNode],
+    children: @[u64],
+    arm_node: u64,
+    out: @mutable [u64]
+) -> u64
+    ensures result <= out.length
+    terminates?
+{
+    mutable stack: [u64; 64];
+    stack[0u64] = arm_node;
+    let raw: u64 = collect_arm_conjuncts_step(nodes, children, @mutable stack[..], 1u64, out, 0u64);
+    match raw > 1u64 {
+        true -> {
+            sort_u64_asc(out, 1u64, raw);
+            dedup_u64_sorted(out, 0u64, 0u64, raw)
+        },
+        false -> raw
+    }
+}
+
+machine intersect_all_arms_step(
+    nodes: @[PropNode],
+    children: @[u64],
+    arms: @[u64],
+    arm_idx: u64,
+    arm_count: u64,
+    shared: @mutable [u64],
+    s_len: u64
+) -> u64
+    requires arm_idx <= arm_count && arm_count <= arms.length
+    requires s_len <= shared.length
+    ensures result <= shared.length
+    terminates?
+{
+    match arm_idx < arm_count && s_len > 0u64 {
+        false -> s_len,
+        true -> {
+            mutable leaves: [u64; 64];
+            let l_len: u64 = collect_sorted_conjuncts(nodes, children, arms[arm_idx], @mutable leaves[..]);
+            let next_s: u64 = intersect_sorted_step(shared, 0u64, 0u64, s_len, @leaves[..], 0u64, l_len);
+            intersect_all_arms_step(nodes, children, arms, arm_idx + 1u64, arm_count, shared, next_s)
+        }
+    }
+}
+
+// 1:1 port of `scope::joined_predicate` common-conjunct factoring across arrival arms:
+// Extracts every conjunct present in ALL disjunction arms into `common_out` using O(S + L)
+// sorted intersection, returning `PROP_CONJUNCTION` when common facts were factored out.
+public machine factor_joined_predicate(
+    nodes: @[PropNode],
+    children: @[u64],
+    arrivals: @[u64],
+    arms_out: @mutable [u64],
+    common_out: @mutable [u64]
+) -> JoinedPredicateResult
+    ensures result.arm_count <= arms_out.length
+    ensures result.common_count <= common_out.length
+    terminates?
+{
+    let disj: ConnectiveResult = normalize_connective(nodes, children, arrivals, false, arms_out);
+    match disj.kind == PROP_DISJUNCTION && disj.child_count >= 2u64 {
+        false -> JoinedPredicateResult {
+                kind: disj.kind,
+                common_count: 0u64,
+                arm_count: disj.child_count,
+                single_node: disj.single_node
+            },
+        true -> {
+            let init_common: u64 = collect_sorted_conjuncts(nodes, children, arms_out[0u64], common_out);
+            let final_common: u64 = intersect_all_arms_step(nodes, children, arms_out, 1u64, disj.child_count, common_out, init_common);
+            match final_common == 0u64 {
+                true -> JoinedPredicateResult {
+                        kind: PROP_DISJUNCTION,
+                        common_count: 0u64,
+                        arm_count: disj.child_count,
+                        single_node: INVALID_ID
+                    },
+                false -> JoinedPredicateResult {
+                        kind: PROP_CONJUNCTION,
+                        common_count: final_common,
+                        arm_count: disj.child_count,
+                        single_node: INVALID_ID
+                    }
+            }
+        }
+    }
+}
+
+machine find_rename_target(
+    renaming: @[RenamePair],
+    val_id: u64,
+    idx: u64
+) -> u64
+    requires idx <= renaming.length
+    terminates?
+{
+    match idx < renaming.length {
+        false -> val_id,
+        true ->
+            match renaming[idx].from_val == val_id {
+                true -> renaming[idx].to_val,
+                false -> find_rename_target(renaming, val_id, idx + 1u64)
+            }
+    }
+}
+
+// 1:1 port of `scope::rename_if_changed` on a scalar-fact node:
+// Returns `changed = true` only when at least one value ID maps to a different ID.
+public data RenameLeafResult [copy] {
+    changed: bool;
+    node: PropNode;
+}
+
+public machine rename_leaf_if_changed(
+    node: PropNode,
+    renaming: @[RenamePair]
+) -> RenameLeafResult
+    terminates?
+{
+    match renaming.length == 0u64 || node.kind != PROP_SCALAR_FACT {
+        true -> RenameLeafResult { changed: false, node: node },
+        false -> {
+            let n0: u64 = match node.val0 == INVALID_ID {
+                true -> INVALID_ID,
+                false -> find_rename_target(renaming, node.val0, 0u64)
+            };
+            let n1: u64 = match node.val1 == INVALID_ID {
+                true -> INVALID_ID,
+                false -> find_rename_target(renaming, node.val1, 0u64)
+            };
+            match n0 == node.val0 && n1 == node.val1 {
+                true -> RenameLeafResult { changed: false, node: node },
+                false ->
+                    RenameLeafResult {
+                        changed: true,
+                        node: PropNode {
+                            kind: node.kind,
+                            tag: node.tag,
+                            val0: n0,
+                            val1: n1,
+                            has_place: node.has_place,
+                            place_root: node.place_root,
+                            child_start: node.child_start,
+                            child_end: node.child_end
+                        }
+                    }
+            }
+        }
+    }
+}

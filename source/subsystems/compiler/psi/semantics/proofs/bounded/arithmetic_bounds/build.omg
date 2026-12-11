@@ -1,0 +1,8 @@
+use arithmetic_bounds_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "bounded_arithmetic_bounds" };
+    _ = builder.tests.group::<|tests|::BoundedArithmeticBoundsTests::run>();
+}

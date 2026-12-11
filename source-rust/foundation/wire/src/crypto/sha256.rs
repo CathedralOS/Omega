@@ -206,16 +206,16 @@ fn compress_block(chaining_state: &mut [u32; 8], block: &[u8; 64]) {
         ($a:ident, $b:ident, $c:ident, $d:ident, $e:ident, $f:ident, $g:ident, $h:ident, $round_index:expr) => {{
             let big_sigma1 = $e.rotate_right(6) ^ $e.rotate_right(11) ^ $e.rotate_right(25);
             let choose = $g ^ ($e & ($f ^ $g));
-            let temp1 = $h
+            let round_message_sum = $h
                 .wrapping_add(big_sigma1)
                 .wrapping_add(choose)
                 .wrapping_add(ROUND_CONSTANTS[$round_index])
                 .wrapping_add(message_schedule[$round_index]);
             let big_sigma0 = $a.rotate_right(2) ^ $a.rotate_right(13) ^ $a.rotate_right(22);
             let majority = ($a & ($b | $c)) | ($b & $c);
-            let temp2 = big_sigma0.wrapping_add(majority);
-            $d = $d.wrapping_add(temp1);
-            $h = temp1.wrapping_add(temp2);
+            let majority_sigma_sum = big_sigma0.wrapping_add(majority);
+            $d = $d.wrapping_add(round_message_sum);
+            $h = round_message_sum.wrapping_add(majority_sigma_sum);
         }};
     }
 

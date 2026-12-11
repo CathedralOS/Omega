@@ -35,21 +35,21 @@ impl TerminalExecution<'_> {
         };
         match op {
             PackedIntegerTernaryOperation::TableLookup2U8x16 => {
-                let t0: [u64; 16] = self.packed_input_u64_lanes(a, input_check)?;
-                let t1: [u64; 16] = self.packed_input_u64_lanes(b, input_check)?;
-                let idx: [u64; 16] = self.packed_input_u64_lanes(c, input_check)?;
-                let elements = (0..16).map(|i| {
-                    let k = (idx[i] & 0xff) as usize;
-                    let v = if k < 16 {
-                        t0[k] & 0xff
-                    } else if k < 32 {
-                        t1[k - 16] & 0xff
+                let first_table: [u64; 16] = self.packed_input_u64_lanes(a, input_check)?;
+                let second_table: [u64; 16] = self.packed_input_u64_lanes(b, input_check)?;
+                let lookup_indices: [u64; 16] = self.packed_input_u64_lanes(c, input_check)?;
+                let elements = (0..16).map(|lane_index| {
+                    let table_index = (lookup_indices[lane_index] & 0xff) as usize;
+                    let lane_value = if table_index < 16 {
+                        first_table[table_index] & 0xff
+                    } else if table_index < 32 {
+                        second_table[table_index - 16] & 0xff
                     } else {
                         0
                     };
                     Ok(TerminalScalarValue::Integer {
                         scalar_type: result_int,
-                        value: IntegerValue::Unsigned(u128::from(v)),
+                        value: IntegerValue::Unsigned(u128::from(lane_value)),
                     })
                 });
                 let snapshot = TerminalScalarArrayValue::collect(
@@ -455,6 +455,7 @@ impl TerminalExecution<'_> {
                     | Bin::NarrowPairInLanesI16x16ToU8x32Saturating
                     | Bin::BroadcastPairI16x4ToI16x16
                     | Bin::ConcatPairU8x16ToU8x32
+                    | Bin::ConcatPairI16x8ToI16x16
                     | Bin::WrappingMulI16x16
                     | Bin::MulHighRoundScaleI16x16
                     | Bin::UnpackLowDwordsInLanesI32x8
@@ -470,7 +471,11 @@ impl TerminalExecution<'_> {
                     | Bin::PermuteVarI32x8
                     | Bin::MinI16x16
                     | Bin::MaxI16x16
-                    | Bin::BitOrI16x16),
+                    | Bin::BitOrI16x16
+                    | Bin::CmpGtI16x16
+                    | Bin::BitAndI16x16
+                    | Bin::BitAndNotI16x16
+                    | Bin::AbsDiffI16x16),
                 left,
                 right,
             } => Some(self.execute_packed_int256_binary(result, *op, left, right)),
@@ -525,7 +530,11 @@ impl TerminalExecution<'_> {
             | PackedIntegerBinaryOperation::MulHighRoundScaleI16x16
             | PackedIntegerBinaryOperation::MinI16x16
             | PackedIntegerBinaryOperation::MaxI16x16
-            | PackedIntegerBinaryOperation::BitOrI16x16 => {
+            | PackedIntegerBinaryOperation::BitOrI16x16
+            | PackedIntegerBinaryOperation::CmpGtI16x16
+            | PackedIntegerBinaryOperation::BitAndI16x16
+            | PackedIntegerBinaryOperation::BitAndNotI16x16
+            | PackedIntegerBinaryOperation::AbsDiffI16x16 => {
                 let l: [i64; 16] = self.packed_input_i64_lanes(left, input_check)?;
                 let r: [i64; 16] = self.packed_input_i64_lanes(right, input_check)?;
                 (0..16)
@@ -543,6 +552,18 @@ impl TerminalExecution<'_> {
                             PackedIntegerBinaryOperation::MinI16x16 => a.min(b),
                             PackedIntegerBinaryOperation::MaxI16x16 => a.max(b),
                             PackedIntegerBinaryOperation::BitOrI16x16 => a | b,
+                            PackedIntegerBinaryOperation::CmpGtI16x16 => {
+                                if a > b {
+                                    -1
+                                } else {
+                                    0
+                                }
+                            }
+                            PackedIntegerBinaryOperation::BitAndI16x16 => a & b,
+                            PackedIntegerBinaryOperation::BitAndNotI16x16 => (!a) & b,
+                            PackedIntegerBinaryOperation::AbsDiffI16x16 => {
+                                (i32::from(a) - i32::from(b)).unsigned_abs() as u16 as i16
+                            }
                             _ => unreachable!(),
                         };
                         TerminalScalarValue::Integer {
@@ -908,6 +929,25 @@ impl TerminalExecution<'_> {
                     })
                     .collect()
             }
+            PackedIntegerBinaryOperation::ConcatPairI16x8ToI16x16 => {
+                let right_check = |ty| {
+                    terminal_semantics::packed_integer_array_type(
+                        types.values(),
+                        ty,
+                        op,
+                        PackedArrayRole::RightInput,
+                    )
+                };
+                let l: [i64; 8] = self.packed_input_i64_lanes(left, input_check)?;
+                let r: [i64; 8] = self.packed_input_i64_lanes(right, right_check)?;
+                l.iter()
+                    .chain(r.iter())
+                    .map(|&raw| TerminalScalarValue::Integer {
+                        scalar_type: result_int,
+                        value: IntegerValue::Signed(i128::from(raw as i16)),
+                    })
+                    .collect()
+            }
             _ => return Err(malformed()),
         };
         let len = values.len() as u64;
@@ -965,7 +1005,9 @@ impl TerminalExecution<'_> {
                 src.into_iter()
                     .map(|raw| TerminalScalarValue::Integer {
                         scalar_type: result_int,
-                        value: IntegerValue::Signed(i128::from(((raw as i16 as u16) << count) as i16)),
+                        value: IntegerValue::Signed(i128::from(
+                            ((raw as i16 as u16) << count) as i16,
+                        )),
                     })
                     .collect()
             }
@@ -999,7 +1041,9 @@ impl TerminalExecution<'_> {
                 src.into_iter()
                     .map(|raw| TerminalScalarValue::Integer {
                         scalar_type: result_int,
-                        value: IntegerValue::Signed(i128::from(((raw as i32 as u32) >> count) as i32)),
+                        value: IntegerValue::Signed(i128::from(
+                            ((raw as i32 as u32) >> count) as i32,
+                        )),
                     })
                     .collect()
             }

@@ -824,6 +824,13 @@ pub(super) fn fall_back_or_defect(refused: Refusal) -> Checked<RouteVerdict> {
 pub(super) fn without_restated_clauses(
     unproved: Vec<UnprovedObligation>,
 ) -> Vec<UnprovedObligation> {
+    if unproved.len() <= 1
+        || !unproved
+            .iter()
+            .any(|entry| matches!(entry.kind, ObligationKind::PublishedGuarantee { .. }))
+    {
+        return unproved;
+    }
     let restated = |candidate: &UnprovedObligation| {
         matches!(candidate.kind, ObligationKind::PublishedGuarantee { .. })
             && unproved.iter().any(|exit| {

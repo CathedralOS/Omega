@@ -80,3 +80,41 @@ fn lookups_match_a_front_to_back_scan_of_bodies_and_terminators() {
     );
     assert!(!SelectedInstructionRoster::default().contains(SelectedInstructionId(7)));
 }
+
+#[test]
+fn dense_and_sparse_unique_rosters_resolve_all_ids() {
+    let dense_blocks = [
+        block(0, vec![instruction(10, 1), instruction(11, 2)], 12),
+        block(1, vec![instruction(13, 3)], 14),
+    ];
+    let dense = SelectedInstructionRoster::new(&dense_blocks);
+    assert_eq!(dense.dense_base, Some(10));
+    assert!(dense.unique_ids);
+    assert!(!dense.contains(SelectedInstructionId(9)));
+    assert!(!dense.contains(SelectedInstructionId(15)));
+    assert_eq!(
+        dense
+            .unique(SelectedInstructionId(11))
+            .and_then(|(b, i)| Some((b.id, callee(i)?))),
+        Some((SelectedBlockId(0), MachineId::new(2).unwrap()))
+    );
+    assert_eq!(
+        dense
+            .unique(SelectedInstructionId(14))
+            .and_then(|(b, i)| Some((b.id, callee(i)?))),
+        Some((SelectedBlockId(1), MachineId::new(91).unwrap()))
+    );
+
+    let sparse_blocks = [block(0, vec![instruction(2, 5), instruction(10, 6)], 20)];
+    let sparse = SelectedInstructionRoster::new(&sparse_blocks);
+    assert_eq!(sparse.dense_base, None);
+    assert!(sparse.unique_ids);
+    assert!(sparse.contains(SelectedInstructionId(10)));
+    assert!(!sparse.contains(SelectedInstructionId(11)));
+    assert_eq!(
+        sparse
+            .unique_body_instruction(SelectedInstructionId(2))
+            .and_then(|(_, i)| callee(i)),
+        MachineId::new(5)
+    );
+}

@@ -399,35 +399,38 @@ pub(super) fn violations(metadata: &Metadata) -> Result<Vec<String>, String> {
             .parent()
             .ok_or("manifest has no parent")?;
         let owner = normalize_relative(root, owner)?;
-        for dep in &package.dependencies {
+        for declared_dependency in &package.dependencies {
             // Test dependencies count: a test that links an issuer could build
             // a product no stage produced.
-            if let Some(path) = dep.path.as_deref()
+            if let Some(path) = declared_dependency.path.as_deref()
                 && normalize_relative(root, Path::new(path))
                     .is_ok_and(|dependency| !may_issue(&owner, &dependency))
             {
                 errors.push(format!(
                     "{} -> {}: only the producing source stage may issue this product",
-                    package.name, dep.name
+                    package.name, declared_dependency.name
                 ));
             }
-            if dep
+            if declared_dependency
                 .path
                 .as_deref()
                 .is_some_and(|path| recycled(&metadata.workspace_root, path))
             {
                 errors.push(format!(
                     "{} -> {}: Cargo dependency points into _recycling",
-                    package.name, dep.name
+                    package.name, declared_dependency.name
                 ));
             }
-            if dep.kind.as_deref() != Some("dev")
-                && dep.path.is_some()
-                && dep.features.iter().any(|feature| feature == "test-support")
+            if declared_dependency.kind.as_deref() != Some("dev")
+                && declared_dependency.path.is_some()
+                && declared_dependency
+                    .features
+                    .iter()
+                    .any(|feature| feature == "test-support")
             {
                 errors.push(format!(
                     "production dependency enables test-support: {} -> {}",
-                    package.name, dep.name
+                    package.name, declared_dependency.name
                 ));
             }
         }

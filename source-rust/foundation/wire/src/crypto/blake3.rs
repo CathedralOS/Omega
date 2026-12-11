@@ -170,17 +170,17 @@ pub fn hash(input: &[u8]) -> Hash {
         let mut block = [0u8; BLOCK_LEN];
         block[..input.len()].copy_from_slice(input);
         let words = words_from_le_bytes_64(&block);
-        let out = compress_scalar(
+        let compressed_words = compress_scalar(
             &IV,
             &words,
             0,
             input.len() as u32,
             CHUNK_START | CHUNK_END | ROOT,
         );
-        return Hash(le_bytes_from_words_8(&first_8(&out)));
+        return Hash(le_bytes_from_words_8(&first_8(&compressed_words)));
     }
     if input.len() <= CHUNK_LEN {
-        let mut cv = IV;
+        let mut chaining_value = IV;
         let mut offset = 0usize;
         let mut start_flag = CHUNK_START;
         while input.len() - offset > BLOCK_LEN {
@@ -188,8 +188,8 @@ pub fn hash(input: &[u8]) -> Hash {
                 .try_into()
                 .expect("full block");
             let words = words_from_le_bytes_64(block);
-            cv = first_8(&compress_scalar(
-                &cv,
+            chaining_value = first_8(&compress_scalar(
+                &chaining_value,
                 &words,
                 0,
                 BLOCK_LEN as u32,
@@ -202,14 +202,14 @@ pub fn hash(input: &[u8]) -> Hash {
         let mut block = [0u8; BLOCK_LEN];
         block[..tail.len()].copy_from_slice(tail);
         let words = words_from_le_bytes_64(&block);
-        let out = compress_scalar(
-            &cv,
+        let compressed_words = compress_scalar(
+            &chaining_value,
             &words,
             0,
             tail.len() as u32,
             start_flag | CHUNK_END | ROOT,
         );
-        return Hash(le_bytes_from_words_8(&first_8(&out)));
+        return Hash(le_bytes_from_words_8(&first_8(&compressed_words)));
     }
 
     let mut hasher = Hasher::new();
@@ -447,14 +447,14 @@ impl Output {
 
     #[inline]
     fn root_hash_bytes(&self) -> [u8; OUT_LEN] {
-        let out = compress_scalar(
+        let compressed_words = compress_scalar(
             &self.input_cv,
             &self.block_words,
             0,
             self.block_len,
             self.flags | ROOT,
         );
-        le_bytes_from_words_8(&first_8(&out))
+        le_bytes_from_words_8(&first_8(&compressed_words))
     }
 }
 
@@ -516,16 +516,80 @@ fn g(state: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize, mx: u32, my:
 }
 
 #[inline(always)]
-fn round(state: &mut [u32; 16], m: &[u32; 16], r: usize) {
-    let s = &MSG_SCHEDULE[r];
-    g(state, 0, 4, 8, 12, m[s[0]], m[s[1]]);
-    g(state, 1, 5, 9, 13, m[s[2]], m[s[3]]);
-    g(state, 2, 6, 10, 14, m[s[4]], m[s[5]]);
-    g(state, 3, 7, 11, 15, m[s[6]], m[s[7]]);
-    g(state, 0, 5, 10, 15, m[s[8]], m[s[9]]);
-    g(state, 1, 6, 11, 12, m[s[10]], m[s[11]]);
-    g(state, 2, 7, 8, 13, m[s[12]], m[s[13]]);
-    g(state, 3, 4, 9, 14, m[s[14]], m[s[15]]);
+fn round(state: &mut [u32; 16], message_words: &[u32; 16], round_index: usize) {
+    let word_schedule = &MSG_SCHEDULE[round_index];
+    g(
+        state,
+        0,
+        4,
+        8,
+        12,
+        message_words[word_schedule[0]],
+        message_words[word_schedule[1]],
+    );
+    g(
+        state,
+        1,
+        5,
+        9,
+        13,
+        message_words[word_schedule[2]],
+        message_words[word_schedule[3]],
+    );
+    g(
+        state,
+        2,
+        6,
+        10,
+        14,
+        message_words[word_schedule[4]],
+        message_words[word_schedule[5]],
+    );
+    g(
+        state,
+        3,
+        7,
+        11,
+        15,
+        message_words[word_schedule[6]],
+        message_words[word_schedule[7]],
+    );
+    g(
+        state,
+        0,
+        5,
+        10,
+        15,
+        message_words[word_schedule[8]],
+        message_words[word_schedule[9]],
+    );
+    g(
+        state,
+        1,
+        6,
+        11,
+        12,
+        message_words[word_schedule[10]],
+        message_words[word_schedule[11]],
+    );
+    g(
+        state,
+        2,
+        7,
+        8,
+        13,
+        message_words[word_schedule[12]],
+        message_words[word_schedule[13]],
+    );
+    g(
+        state,
+        3,
+        4,
+        9,
+        14,
+        message_words[word_schedule[14]],
+        message_words[word_schedule[15]],
+    );
 }
 
 #[inline]

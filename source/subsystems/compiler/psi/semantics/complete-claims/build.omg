@@ -1,0 +1,8 @@
+use complete_claims_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "complete_claims" };
+    _ = builder.tests.group::<|test|::CompleteClaimsTests::run>();
+}

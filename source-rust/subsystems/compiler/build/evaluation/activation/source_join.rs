@@ -3,8 +3,8 @@
 //! purpose-local ordinal and alias. Product compilation consumes the graph that passed this join.
 
 use super::ReturnedBuild;
-use package_compilation::build_declarations::{BuildDeclaration, BuildRequest, DependencyPurpose};
 use package_compilation::PackageCompilationInputs;
+use package_compilation::build_declarations::{BuildDeclaration, BuildRequest, DependencyPurpose};
 use semantic_vocabulary::PackageKeyIdentity;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,10 +113,12 @@ impl ReturnedBuild {
                 backings.insert(
                     (DependencyPurpose::Build, first + index),
                     DependencyBacking {
-                        frozen: Some(crate::build_execution::host::requests::FrozenBuildBinding::new(
-                            std::sync::Arc::clone(&sources.libraries),
-                            index,
-                        )),
+                        frozen: Some(
+                            crate::build_execution::host::requests::FrozenBuildBinding::new(
+                                std::sync::Arc::clone(&sources.libraries),
+                                index,
+                            ),
+                        ),
                         ..Default::default()
                     },
                 );
@@ -260,6 +262,9 @@ pub(crate) fn validate_dependency_sources<'request>(
     }
     let mut product_count = 0;
     let mut build_count = 0;
+    let track_demanded = !demanded_sources.is_empty();
+    let mut product_packages = Vec::new();
+    let mut build_packages = Vec::new();
     let mut product_selections = selections
         .iter()
         .filter(|selection| selection.purpose == DependencyPurpose::Product);
@@ -294,16 +299,18 @@ pub(crate) fn validate_dependency_sources<'request>(
         else {
             continue;
         };
-        let (ordinal, selected, acquired) = match purpose {
+        let (ordinal, selected, acquired, packages) = match purpose {
             DependencyPurpose::Product => (
                 &mut product_count,
                 product_selections.next(),
                 product_acquisitions.next(),
+                &mut product_packages,
             ),
             DependencyPurpose::Build => (
                 &mut build_count,
                 build_selections.next(),
                 build_acquisitions.next(),
+                &mut build_packages,
             ),
         };
         let selected = selected.ok_or_else(|| {
@@ -335,6 +342,9 @@ pub(crate) fn validate_dependency_sources<'request>(
         {
             return Err("issued dependency differs from its exact acquired source request".into());
         }
+        if track_demanded {
+            packages.push(selected.package);
+        }
         *ordinal += 1;
     }
     if selections.len() != product_count + build_count
@@ -348,11 +358,11 @@ pub(crate) fn validate_dependency_sources<'request>(
         return Err("joined source graph contains unrequested dependency selections".into());
     }
     for demanded in demanded_sources {
-        if !selections.iter().any(|selected| {
-            selected.purpose == demanded.purpose
-                && selected.request_ordinal == demanded.request_ordinal
-                && selected.package == demanded.package
-        }) {
+        let packages = match demanded.purpose {
+            DependencyPurpose::Product => &product_packages,
+            DependencyPurpose::Build => &build_packages,
+        };
+        if packages.get(demanded.request_ordinal) != Some(&demanded.package) {
             return Err("joined source graph differs from a dependency used during Build".into());
         }
     }

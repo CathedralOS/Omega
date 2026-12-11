@@ -173,14 +173,17 @@ impl DescriptorFlowEdge {
     /// A borrowed header keeps the permission of the actual it names.
     /// When the actual crosses a reference, its immediate descriptor is
     /// the authorizing name; an inline projection keeps its root's loan.
-    pub(crate) fn borrowed_authority(&self, name: &DescriptorLocation) -> Vec<DescriptorLocation> {
+    pub(crate) fn borrowed_authority<'a>(
+        &'a self,
+        name: &'a DescriptorLocation,
+    ) -> impl Iterator<Item = DescriptorLocation> + 'a {
         self.bindings
             .iter()
             .filter(|binding| {
                 binding.access != terminal_psi::StructuralAccess::Owned
                     && binding.source_access == binding.access
             })
-            .filter_map(|binding| {
+            .filter_map(move |binding| {
                 let source = binding.source.exact_location()?;
                 let parent = source
                     .path
@@ -189,7 +192,6 @@ impl DescriptorFlowEdge {
                 let prefix = parent.map_or(&[][..], |position| &source.path[..position]);
                 (name.root == source.root && name.path == prefix).then(|| binding.parameter.clone())
             })
-            .collect()
     }
 
     pub fn derivations(
@@ -236,29 +238,40 @@ impl DescriptorFlowEdge {
         if self.is_plain_fallthrough() {
             return before.clone();
         }
-        let definitions = self
-            .parameters
-            .iter()
-            .chain(&self.definitions)
-            .cloned()
-            .collect::<Vec<_>>();
-        let mut after_cleanup = before.clone();
-        for (_, effect) in &self.effects {
-            let derivations = if invalidate_containers {
-                &effect.derivations
+        let definitions: std::borrow::Cow<'_, [DescriptorLocation]> = if self.parameters.is_empty()
+        {
+            std::borrow::Cow::Borrowed(&self.definitions)
+        } else if self.definitions.is_empty() {
+            std::borrow::Cow::Borrowed(&self.parameters)
+        } else {
+            let mut combined = Vec::with_capacity(self.parameters.len() + self.definitions.len());
+            combined.extend(self.parameters.iter().cloned());
+            combined.extend(self.definitions.iter().cloned());
+            std::borrow::Cow::Owned(combined)
+        };
+        let after_cleanup: std::borrow::Cow<'_, BTreeSet<DescriptorLocation>> =
+            if self.effects.is_empty() {
+                std::borrow::Cow::Borrowed(before)
             } else {
-                &effect.authority_derivations
+                let mut current = before.clone();
+                for (_, effect) in &self.effects {
+                    let derivations = if invalidate_containers {
+                        &effect.derivations
+                    } else {
+                        &effect.authority_derivations
+                    };
+                    current = transport_authority(
+                        &current,
+                        &effect.definitions,
+                        derivations
+                            .iter()
+                            .map(|(source, destination)| (source, destination)),
+                        invalidate_containers,
+                        may,
+                    );
+                }
+                std::borrow::Cow::Owned(current)
             };
-            after_cleanup = transport_authority(
-                &after_cleanup,
-                &effect.definitions,
-                derivations
-                    .iter()
-                    .map(|(source, destination)| (source, destination)),
-                invalidate_containers,
-                may,
-            );
-        }
         let mut transported = transport_authority(
             &after_cleanup,
             &definitions,
@@ -266,32 +279,36 @@ impl DescriptorFlowEdge {
             invalidate_containers,
             may,
         );
-        transported.retain(|name| !self.ends_address(name));
-        let captured = if invalidate_containers {
-            transport_authority(
-                before,
-                &definitions,
-                self.derivations(),
-                invalidate_containers,
-                may,
-            )
-        } else {
-            transport_authority(
-                before,
-                &definitions,
-                self.authority_derivations(),
-                invalidate_containers,
-                may,
-            )
-        };
-        transported.extend(captured.into_iter().filter(|name| {
-            self.bindings
-                .iter()
-                .any(|binding| binding.parameter.contains(name))
-        }));
-        if !invalidate_containers {
-            for name in before {
-                transported.extend(self.borrowed_authority(name));
+        if !self.borrowed_header_ends.is_empty() {
+            transported.retain(|name| !self.ends_address(name));
+        }
+        if !self.bindings.is_empty() {
+            let captured = if invalidate_containers {
+                transport_authority(
+                    before,
+                    &definitions,
+                    self.derivations(),
+                    invalidate_containers,
+                    may,
+                )
+            } else {
+                transport_authority(
+                    before,
+                    &definitions,
+                    self.authority_derivations(),
+                    invalidate_containers,
+                    may,
+                )
+            };
+            transported.extend(captured.into_iter().filter(|name| {
+                self.bindings
+                    .iter()
+                    .any(|binding| binding.parameter.contains(name))
+            }));
+            if !invalidate_containers {
+                for name in before {
+                    transported.extend(self.borrowed_authority(name));
+                }
             }
         }
         transported
@@ -302,6 +319,18 @@ impl DescriptorFlowEdge {
         source: &DescriptorLocation,
         authority: bool,
     ) -> Vec<DescriptorLocation> {
+        if self.effects.is_empty() {
+            if self.ends_address(source)
+                || self
+                    .parameters
+                    .iter()
+                    .chain(&self.definitions)
+                    .any(|definition| definition.contains(source))
+            {
+                return Vec::new();
+            }
+            return vec![source.clone()];
+        }
         let mut names = vec![source.clone()];
         for (_, effect) in &self.effects {
             let derivations = if authority {
@@ -341,21 +370,31 @@ impl DescriptorFlowEdge {
     }
 
     fn forward_authority(&self, source: &DescriptorLocation) -> Vec<DescriptorLocation> {
+        if self.is_plain_fallthrough() {
+            return vec![source.clone()];
+        }
         let mut result = self.forward_effects(source, true);
-        result.extend(
-            self.authority_derivations()
-                .filter_map(|(actual, parameter)| source.transported(actual, parameter)),
-        );
-        result.extend(self.borrowed_authority(source));
+        if !self.bindings.is_empty() {
+            result.extend(
+                self.authority_derivations()
+                    .filter_map(|(actual, parameter)| source.transported(actual, parameter)),
+            );
+            result.extend(self.borrowed_authority(source));
+        }
         result
     }
 
     pub fn forward(&self, source: &DescriptorLocation) -> Vec<DescriptorLocation> {
+        if self.is_plain_fallthrough() {
+            return vec![source.clone()];
+        }
         let mut result = self.forward_effects(source, false);
-        result.extend(
-            self.derivations()
-                .filter_map(|(actual, parameter)| source.transported(actual, parameter)),
-        );
+        if !self.bindings.is_empty() {
+            result.extend(
+                self.derivations()
+                    .filter_map(|(actual, parameter)| source.transported(actual, parameter)),
+            );
+        }
         result
     }
 }

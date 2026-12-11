@@ -1,0 +1,1009 @@
+/*
+    Stage 08 source entry custody issuance, package-review numeric requirements,
+    single-shot publication retention, and captured Build selection admission.
+
+    Mirrors `source/entry.rs`, `source/package_review.rs`, `source/publication.rs`,
+    and `source/selections.rs` in `07_checked-program-to-psi` over flat
+    zero-allocation tables.
+*/
+
+public const NO_VALUE: u32 = 0u32;
+
+// Entry custody statuses (`source/entry.rs`).
+public const CUSTODY_OK: u8 = 0u8;
+public const CUSTODY_ERR_NO_OWNERS: u8 = 1u8;
+public const CUSTODY_ERR_MISSING_IDENTITY: u8 = 2u8;
+public const CUSTODY_ERR_OWNERS_FAILED: u8 = 3u8;
+
+// Publication retention states (`source/publication.rs`).
+public const PUB_STATE_UNPUBLISHED: u8 = 0u8;
+public const PUB_STATE_PUBLISHED: u8 = 1u8;
+public const PUB_STATE_REFUSED: u8 = 2u8;
+
+// Publication retention call outcomes.
+public const PUB_RESULT_PUBLISHED: u8 = 0u8;
+public const PUB_RESULT_REFUSED: u8 = 1u8;
+public const PUB_RESULT_OPTIMIZATION_MISMATCH: u8 = 2u8;
+
+// Captured execution admission outcomes (`source/selections.rs`).
+public const ADMIT_OK: u8 = 0u8;
+public const ADMIT_ERR_FOREIGN_INVOCATION: u8 = 1u8;
+public const ADMIT_ERR_ENTRY_NO_CONSENT: u8 = 2u8;
+public const ADMIT_ERR_MISSING_DESCRIPTOR: u8 = 3u8;
+public const ADMIT_ERR_MISSING_QUESTION: u8 = 4u8;
+public const ADMIT_ERR_CALL_NO_CONSENT: u8 = 5u8;
+
+// Selection join kinds.
+public const JOIN_KIND_OTHER: u8 = 0u8;
+public const JOIN_KIND_INVOCATION: u8 = 1u8;
+public const JOIN_KIND_DESCRIPTOR: u8 = 2u8;
+
+// Selection reference kinds.
+public const SELECTION_REF_OTHER: u8 = 0u8;
+public const SELECTION_REF_DECLARATION: u8 = 1u8;
+
+// Declaration custody kinds.
+public const DECLARATION_CUSTODY_OTHER: u8 = 0u8;
+public const DECLARATION_CUSTODY_PACKAGE: u8 = 1u8;
+
+// Call target kinds.
+public const CALLABLE_KIND_MACHINE: u8 = 1u8;
+public const CALLABLE_KIND_BOUNDARY: u8 = 2u8;
+
+public data EntryContractInput [copy] {
+    schema_declaration_id: u32;
+    has_identity_text: bool;
+}
+
+public data IssuedEntryCustodyRow [copy] {
+    schema_declaration_id: u32;
+    status: u8;
+}
+
+public data CallingPolicyRequestInput [copy] {
+    declaration_ok: bool;
+    declaration_id: u32;
+}
+
+public data IssuedEntryMetadataSummary [copy] {
+    entry_custody_count: u64;
+    calling_custody_status: u8;
+    calling_declaration_count: u64;
+}
+
+public data NumericBoundaryRow [copy] {
+    boundary_id: u32;
+    is_numeric_primitive: bool;
+}
+
+public data MachineBoundaryCallRow [copy] {
+    machine_id: u32;
+    boundary_id: u32;
+}
+
+public data PublicationRetainState [copy] {
+    fixed_optimization_mask: u64;
+    lifecycle_state: u8;
+    artifact_id: u32;
+    refusal_code: u32;
+    produce_attempt_count: u32;
+}
+
+public data PublicationRetainOutcome [copy] {
+    status: u8;
+    artifact_id: u32;
+    refusal_code: u32;
+    updated_state: PublicationRetainState;
+}
+
+public data CapturedCallKey [copy] {
+    caller_machine_id: u32;
+    has_site: bool;
+    site_id: u32;
+    target_kind: u8;
+    target_id: u32;
+}
+
+public data SelectionJoinRow [copy] {
+    join_kind: u8;
+    question_id: u32;
+    machine_id: u32;
+    site_id: u32;
+    descriptor_id: u32;
+    target_kind: u8;
+    target_id: u32;
+}
+
+public data SelectionQuestionRow [copy] {
+    question_id: u32;
+    selected_kind: u8;
+    selected_declaration_id: u32;
+}
+
+public data SelectionDeclarationRow [copy] {
+    declaration_id: u32;
+    custody_kind: u8;
+}
+
+public data DescriptorEntryRow [copy] {
+    descriptor_id: u32;
+    machine_id: u32;
+}
+
+machine compare_u32(
+    left: u32,
+    right: u32
+) -> u8 {
+    match left < right {
+        true -> 0u8,
+        false ->
+            match left > right {
+                true -> 2u8,
+                false -> 1u8
+            }
+    }
+}
+
+machine compare_captured_call_key(
+    left: CapturedCallKey,
+    right: CapturedCallKey
+) -> u8 {
+    let caller_order: u8 = compare_u32(left.caller_machine_id, right.caller_machine_id);
+    match caller_order != 1u8 {
+        true -> caller_order,
+        false -> {
+            let left_has: u32 = match left.has_site {
+                true -> 1u32,
+                false -> 0u32
+            };
+            let right_has: u32 = match right.has_site {
+                true -> 1u32,
+                false -> 0u32
+            };
+            let has_order: u8 = compare_u32(left_has, right_has);
+            match has_order != 1u8 {
+                true -> has_order,
+                false -> {
+                    let site_order: u8 = compare_u32(left.site_id, right.site_id);
+                    match site_order != 1u8 {
+                        true -> site_order,
+                        false -> {
+                            let kind_order: u8 = compare_u32(left.target_kind as u32, right.target_kind as u32);
+                            match kind_order != 1u8 {
+                                true -> kind_order,
+                                false -> compare_u32(left.target_id, right.target_id)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine sort_and_dedup_u32(
+    values: @mutable [u32],
+    value_count: u64
+) -> u64
+    terminates?
+{
+    let bounded_count: u64 = match value_count <= values.length {
+        true -> value_count,
+        false -> values.length
+    };
+    sort_step(values, bounded_count, 1u64);
+    transition bounded_count <= 1u64 {
+        true -> bounded_count,
+        false -> compact_step(values, bounded_count, 1u64, 1u64)
+    }
+    machine sort_step(
+        buffer: @mutable [u32],
+        count: u64,
+        position: u64
+    )
+        terminates?
+    {
+        transition position >= count || position >= buffer.length {
+            true -> {
+            },
+            false -> {
+                let candidate: u32 = buffer[position];
+                shift_slot(buffer, candidate, position);
+                sort_step(buffer, count, position +% 1u64)
+            }
+        }
+    }
+    machine shift_slot(
+        buffer: @mutable [u32],
+        candidate: u32,
+        slot_index: u64
+    )
+        terminates?
+    {
+        transition slot_index == 0u64 || slot_index >= buffer.length {
+            true -> {
+                match slot_index < buffer.length {
+                    true -> {
+                        buffer[slot_index] = candidate;
+                    },
+                    false -> {
+                    }
+                }
+            },
+            false -> {
+                let previous_index: u64 = slot_index - 1u64;
+                let previous_value: u32 = buffer[previous_index];
+                transition previous_value > candidate {
+                    true -> {
+                        buffer[slot_index] = previous_value;
+                        shift_slot(buffer, candidate, previous_index)
+                    },
+                    false -> {
+                        buffer[slot_index] = candidate;
+                    }
+                }
+            }
+        }
+    }
+    machine compact_step(
+        buffer: @mutable [u32],
+        count: u64,
+        read_index: u64,
+        write_index: u64
+    ) -> u64
+        terminates?
+    {
+        transition read_index >= count || read_index >= buffer.length || write_index == 0u64 || write_index >= buffer.length {
+            true -> write_index,
+            false -> {
+                let prior_index: u64 = write_index - 1u64;
+                let current_value: u32 = buffer[read_index];
+                transition current_value == buffer[prior_index] {
+                    true -> compact_step(buffer, count, read_index +% 1u64, write_index),
+                    false -> {
+                        buffer[write_index] = current_value;
+                        compact_step(buffer, count, read_index +% 1u64, write_index +% 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine binary_search_u32(
+    sorted_values: @[u32],
+    value_count: u64,
+    needle: u32
+) -> bool
+    terminates?
+{
+    let upper: u64 = match value_count <= sorted_values.length {
+        true -> value_count,
+        false -> sorted_values.length
+    };
+    search(sorted_values, needle, 0u64, upper)
+    machine search(
+        values: @[u32],
+        target: u32,
+        low: u64,
+        high: u64
+    ) -> bool
+        terminates?
+    {
+        transition low >= high {
+            true -> false,
+            false -> {
+                let middle: u64 = low +% ((high -% low) / 2u64);
+                transition middle < values.length {
+                    false -> false,
+                    true -> {
+                        let candidate: u32 = values[middle];
+                        transition candidate == target {
+                            true -> true,
+                            false -> {
+                                transition candidate < target {
+                                    true -> search(values, target, middle +% 1u64, high),
+                                    false -> search(values, target, low, middle)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `source/entry.rs::issue`: deduplicates entry contracts in order,
+// enforces canonical declaration identity presence, and collects sorted unique
+// calling policy declaration IDs.
+public machine issue_entry_custody(
+    entry_contracts: @[EntryContractInput],
+    calling_requests: @[CallingPolicyRequestInput],
+    owners_present: bool,
+    owners_ok: bool,
+    scratch_seen_entries: @mutable [bool],
+    out_entry_custody: @mutable [IssuedEntryCustodyRow],
+    out_calling_declarations: @mutable [u32]
+) -> IssuedEntryMetadataSummary
+    terminates?
+{
+    clear_flags(scratch_seen_entries, 0u64);
+    let entry_count: u64 = process_entries(entry_contracts, owners_present, owners_ok, 0u64, scratch_seen_entries, out_entry_custody, 0u64);
+    let raw_calling_count: u64 = collect_calling(calling_requests, 0u64, out_calling_declarations, 0u64);
+    let unique_calling_count: u64 = sort_and_dedup_u32(out_calling_declarations, raw_calling_count);
+    let calling_status: u8 = match !owners_present {
+        true -> CUSTODY_ERR_NO_OWNERS,
+        false ->
+            match !owners_ok {
+                true -> CUSTODY_ERR_OWNERS_FAILED,
+                false -> CUSTODY_OK
+            }
+    };
+    IssuedEntryMetadataSummary {
+        entry_custody_count: entry_count,
+        calling_custody_status: calling_status,
+        calling_declaration_count: match calling_status == CUSTODY_OK {
+            true -> unique_calling_count,
+            false -> 0u64
+        }
+    }
+    machine clear_flags(
+        flags: @mutable [bool],
+        slot_index: u64
+    )
+        terminates?
+    {
+        transition slot_index >= flags.length {
+            true -> {
+            },
+            false -> {
+                flags[slot_index] = false;
+                clear_flags(flags, slot_index +% 1u64)
+            }
+        }
+    }
+    machine process_entries(
+        contracts: @[EntryContractInput],
+        has_owners: bool,
+        owners_valid: bool,
+        contract_index: u64,
+        seen_entries: @mutable [bool],
+        out_rows: @mutable [IssuedEntryCustodyRow],
+        written_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition contract_index >= contracts.length || written_count >= out_rows.length {
+            true -> written_count,
+            false -> {
+                let contract: EntryContractInput = contracts[contract_index];
+                let declaration_slot: u64 = contract.schema_declaration_id as u64;
+                let already_seen: bool = match declaration_slot < seen_entries.length {
+                    true -> seen_entries[declaration_slot],
+                    false -> false
+                };
+                transition already_seen {
+                    true -> process_entries(contracts, has_owners, owners_valid, contract_index +% 1u64, seen_entries, out_rows, written_count),
+                    false -> {
+                        match declaration_slot < seen_entries.length {
+                            true -> {
+                                seen_entries[declaration_slot] = true;
+                            },
+                            false -> {
+                            }
+                        };
+                        let row_status: u8 = match !has_owners {
+                            true -> CUSTODY_ERR_NO_OWNERS,
+                            false ->
+                                match !contract.has_identity_text {
+                                    true -> CUSTODY_ERR_MISSING_IDENTITY,
+                                    false ->
+                                        match !owners_valid {
+                                            true -> CUSTODY_ERR_OWNERS_FAILED,
+                                            false -> CUSTODY_OK
+                                        }
+                                }
+                        };
+                        out_rows[written_count] = IssuedEntryCustodyRow {
+                            schema_declaration_id: contract.schema_declaration_id,
+                            status: row_status
+                        };
+                        process_entries(contracts, has_owners, owners_valid, contract_index +% 1u64, seen_entries, out_rows, written_count +% 1u64)
+                    }
+                }
+            }
+        }
+    }
+    machine collect_calling(
+        requests: @[CallingPolicyRequestInput],
+        request_index: u64,
+        out_ids: @mutable [u32],
+        written_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition request_index >= requests.length || written_count >= out_ids.length {
+            true -> written_count,
+            false -> {
+                let request: CallingPolicyRequestInput = requests[request_index];
+                transition request.declaration_ok {
+                    true -> {
+                        out_ids[written_count] = request.declaration_id;
+                        collect_calling(requests, request_index +% 1u64, out_ids, written_count +% 1u64)
+                    },
+                    false -> collect_calling(requests, request_index +% 1u64, out_ids, written_count)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `source/package_review.rs::compute_numeric_requirements` using a dense
+// bitmap for O(1) numeric-primitive checks per call instead of binary searches.
+public machine compute_numeric_review_requirements(
+    boundary_rows: @[NumericBoundaryRow],
+    roots_empty: bool,
+    has_exact_closure: bool,
+    reached_machine_bitmap: @[bool],
+    machine_boundary_calls: @[MachineBoundaryCallRow],
+    scratch_numeric_bitmap: @mutable [bool],
+    out_demanded_boundaries: @mutable [u32]
+) -> u64
+    terminates?
+{
+    clear_bitmap(scratch_numeric_bitmap, 0u64);
+    let numeric_count: u64 = mark_numeric_boundaries(boundary_rows, 0u64, scratch_numeric_bitmap, 0u64);
+    transition numeric_count == 0u64 || roots_empty {
+        true -> 0u64,
+        false -> {
+            transition !has_exact_closure {
+                true -> {
+                    let copied: u64 = copy_all_numeric(boundary_rows, 0u64, out_demanded_boundaries, 0u64);
+                    sort_and_dedup_u32(out_demanded_boundaries, copied)
+                },
+                false -> {
+                    let collected: u64 = scan_reached_calls(
+                        machine_boundary_calls,
+                        reached_machine_bitmap,
+                        scratch_numeric_bitmap,
+                        0u64,
+                        out_demanded_boundaries,
+                        0u64
+                    );
+                    sort_and_dedup_u32(out_demanded_boundaries, collected)
+                }
+            }
+        }
+    }
+    machine clear_bitmap(
+        bitmap: @mutable [bool],
+        slot_index: u64
+    )
+        terminates?
+    {
+        transition slot_index >= bitmap.length {
+            true -> {
+            },
+            false -> {
+                bitmap[slot_index] = false;
+                clear_bitmap(bitmap, slot_index +% 1u64)
+            }
+        }
+    }
+    machine mark_numeric_boundaries(
+        rows: @[NumericBoundaryRow],
+        row_index: u64,
+        bitmap: @mutable [bool],
+        counted: u64
+    ) -> u64
+        terminates?
+    {
+        transition row_index >= rows.length {
+            true -> counted,
+            false -> {
+                let row: NumericBoundaryRow = rows[row_index];
+                let next_counted: u64 = match row.is_numeric_primitive {
+                    true -> {
+                        let slot: u64 = row.boundary_id as u64;
+                        match slot < bitmap.length {
+                            true -> {
+                                bitmap[slot] = true;
+                            },
+                            false -> {
+                            }
+                        };
+                        counted +% 1u64
+                    },
+                    false -> counted
+                };
+                mark_numeric_boundaries(rows, row_index +% 1u64, bitmap, next_counted)
+            }
+        }
+    }
+    machine copy_all_numeric(
+        rows: @[NumericBoundaryRow],
+        row_index: u64,
+        out_ids: @mutable [u32],
+        written_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition row_index >= rows.length || written_count >= out_ids.length {
+            true -> written_count,
+            false -> {
+                let row: NumericBoundaryRow = rows[row_index];
+                transition row.is_numeric_primitive {
+                    true -> {
+                        out_ids[written_count] = row.boundary_id;
+                        copy_all_numeric(rows, row_index +% 1u64, out_ids, written_count +% 1u64)
+                    },
+                    false -> copy_all_numeric(rows, row_index +% 1u64, out_ids, written_count)
+                }
+            }
+        }
+    }
+    machine scan_reached_calls(
+        calls: @[MachineBoundaryCallRow],
+        reached_machines: @[bool],
+        numeric_bitmap: @[bool],
+        call_index: u64,
+        out_ids: @mutable [u32],
+        written_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition call_index >= calls.length || written_count >= out_ids.length {
+            true -> written_count,
+            false -> {
+                let call: MachineBoundaryCallRow = calls[call_index];
+                let machine_slot: u64 = call.machine_id as u64;
+                let boundary_slot: u64 = call.boundary_id as u64;
+                let machine_reached: bool = match machine_slot < reached_machines.length {
+                    true -> reached_machines[machine_slot],
+                    false -> false
+                };
+                let boundary_numeric: bool = match boundary_slot < numeric_bitmap.length {
+                    true -> numeric_bitmap[boundary_slot],
+                    false -> false
+                };
+                transition machine_reached && boundary_numeric {
+                    true -> {
+                        out_ids[written_count] = call.boundary_id;
+                        scan_reached_calls(calls, reached_machines, numeric_bitmap, call_index +% 1u64, out_ids, written_count +% 1u64)
+                    },
+                    false -> scan_reached_calls(calls, reached_machines, numeric_bitmap, call_index +% 1u64, out_ids, written_count)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `source/publication.rs::retain`: validates fixed Psi optimization
+// selections and retains the first published artifact or refusal without retry.
+public machine retain_publication_once(
+    state: PublicationRetainState,
+    requested_optimization_mask: u64,
+    produce_succeeds: bool,
+    produced_artifact_id: u32,
+    produced_refusal_code: u32
+) -> PublicationRetainOutcome {
+    match state.fixed_optimization_mask != requested_optimization_mask {
+        true -> PublicationRetainOutcome {
+                status: PUB_RESULT_OPTIMIZATION_MISMATCH,
+                artifact_id: 0u32,
+                refusal_code: 0u32,
+                updated_state: state
+            },
+        false ->
+            match state.lifecycle_state {
+                1u8 -> PublicationRetainOutcome {
+                        status: PUB_RESULT_PUBLISHED,
+                        artifact_id: state.artifact_id,
+                        refusal_code: 0u32,
+                        updated_state: state
+                    },
+                2u8 -> PublicationRetainOutcome {
+                        status: PUB_RESULT_REFUSED,
+                        artifact_id: 0u32,
+                        refusal_code: state.refusal_code,
+                        updated_state: state
+                    },
+                _ ->
+                    match produce_succeeds {
+                        true -> {
+                            let next_state: PublicationRetainState = PublicationRetainState {
+                                fixed_optimization_mask: state.fixed_optimization_mask,
+                                lifecycle_state: PUB_STATE_PUBLISHED,
+                                artifact_id: produced_artifact_id,
+                                refusal_code: 0u32,
+                                produce_attempt_count: state.produce_attempt_count +% 1u32
+                            };
+                            PublicationRetainOutcome {
+                                status: PUB_RESULT_PUBLISHED,
+                                artifact_id: produced_artifact_id,
+                                refusal_code: 0u32,
+                                updated_state: next_state
+                            }
+                        },
+                        false -> {
+                            let next_state: PublicationRetainState = PublicationRetainState {
+                                fixed_optimization_mask: state.fixed_optimization_mask,
+                                lifecycle_state: PUB_STATE_REFUSED,
+                                artifact_id: 0u32,
+                                refusal_code: produced_refusal_code,
+                                produce_attempt_count: state.produce_attempt_count +% 1u32
+                            };
+                            PublicationRetainOutcome {
+                                status: PUB_RESULT_REFUSED,
+                                artifact_id: 0u32,
+                                refusal_code: produced_refusal_code,
+                                updated_state: next_state
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors `source/selections.rs::InvocationSelectionConsent::allows_question`.
+public machine allows_selection_question(
+    selections_custody_id: u64,
+    artifact_custody_id: u64,
+    sorted_consent_questions: @[u32],
+    question_id: u32
+) -> bool
+    terminates?
+{
+    selections_custody_id == artifact_custody_id && binary_search_u32(sorted_consent_questions, sorted_consent_questions.length, question_id)
+}
+
+// Mirrors `source/selections.rs::InvocationSelectionConsent::allows_supplied_library`.
+public machine allows_supplied_library_question(
+    same_packet_owner: bool,
+    selections_custody_id: u64,
+    artifact_custody_id: u64,
+    sorted_consent_questions: @[u32],
+    questions: @[SelectionQuestionRow],
+    declarations: @[SelectionDeclarationRow],
+    question_id: u32
+) -> bool
+    terminates?
+{
+    let allowed: bool = same_packet_owner && allows_selection_question(selections_custody_id, artifact_custody_id, sorted_consent_questions, question_id);
+    transition !allowed {
+        true -> false,
+        false -> check_question_package_custody(questions, declarations, question_id, 0u64)
+    }
+    machine check_declaration_is_package(
+        declaration_rows: @[SelectionDeclarationRow],
+        target_declaration_id: u32,
+        declaration_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition declaration_index >= declaration_rows.length {
+            true -> false,
+            false -> {
+                let row: SelectionDeclarationRow = declaration_rows[declaration_index];
+                transition row.declaration_id == target_declaration_id {
+                    true -> (row.custody_kind == DECLARATION_CUSTODY_PACKAGE),
+                    false -> check_declaration_is_package(declaration_rows, target_declaration_id, declaration_index +% 1u64)
+                }
+            }
+        }
+    }
+    machine check_question_package_custody(
+        question_rows: @[SelectionQuestionRow],
+        declaration_rows: @[SelectionDeclarationRow],
+        target_question_id: u32,
+        question_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition question_index >= question_rows.length {
+            true -> false,
+            false -> {
+                let row: SelectionQuestionRow = question_rows[question_index];
+                transition row.question_id == target_question_id {
+                    true ->
+                        match row.selected_kind == SELECTION_REF_DECLARATION {
+                            true -> check_declaration_is_package(declaration_rows, row.selected_declaration_id, 0u64),
+                            false -> false
+                        },
+                    false -> check_question_package_custody(question_rows, declaration_rows, target_question_id, question_index +% 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `source/selections.rs::admit_captured_execution`.
+public machine admit_captured_execution(
+    selections_custody_id: u64,
+    artifact_custody_id: u64,
+    has_requested_entry: bool,
+    requested_entry_id: u32,
+    captured_entry_id: u32,
+    module_entry_id: u32,
+    sorted_consent_questions: @[u32],
+    joins: @[SelectionJoinRow],
+    questions: @[SelectionQuestionRow],
+    descriptors: @[DescriptorEntryRow],
+    required_calls: @[CapturedCallKey],
+    scratch_admitted_calls: @mutable [CapturedCallKey]
+) -> u8
+    terminates?
+{
+    transition selections_custody_id != artifact_custody_id {
+        true -> ADMIT_ERR_FOREIGN_INVOCATION,
+        false -> {
+            let entry_refused: bool = has_requested_entry && (requested_entry_id != captured_entry_id || requested_entry_id != module_entry_id);
+            transition entry_refused {
+                true -> ADMIT_ERR_ENTRY_NO_CONSENT,
+                false -> {
+                    transition required_calls.length == 0u64 {
+                        true -> ADMIT_OK,
+                        false -> {
+                            let collected: CollectAdmittedResult = collect_admitted_joins(
+                                joins,
+                                questions,
+                                descriptors,
+                                sorted_consent_questions,
+                                0u64,
+                                scratch_admitted_calls,
+                                0u64
+                            );
+                            transition collected.status != ADMIT_OK {
+                                true -> collected.status,
+                                false -> {
+                                    sort_captured_calls(scratch_admitted_calls, collected.admitted_count);
+                                    verify_required_calls(required_calls, scratch_admitted_calls, collected.admitted_count, 0u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    machine find_descriptor_machine(
+        descriptor_rows: @[DescriptorEntryRow],
+        target_descriptor_id: u32,
+        descriptor_index: u64
+    ) -> u32
+        terminates?
+    {
+        transition descriptor_index >= descriptor_rows.length {
+            true -> NO_VALUE,
+            false -> {
+                let row: DescriptorEntryRow = descriptor_rows[descriptor_index];
+                transition row.descriptor_id == target_descriptor_id {
+                    true -> row.machine_id,
+                    false -> find_descriptor_machine(descriptor_rows, target_descriptor_id, descriptor_index +% 1u64)
+                }
+            }
+        }
+    }
+    machine find_question_selected_kind(
+        question_rows: @[SelectionQuestionRow],
+        target_question_id: u32,
+        question_index: u64
+    ) -> u8
+        terminates?
+    {
+        transition question_index >= question_rows.length {
+            true -> 255u8,
+            false -> {
+                let row: SelectionQuestionRow = question_rows[question_index];
+                transition row.question_id == target_question_id {
+                    true -> row.selected_kind,
+                    false -> find_question_selected_kind(question_rows, target_question_id, question_index +% 1u64)
+                }
+            }
+        }
+    }
+    machine collect_admitted_joins(
+        join_rows: @[SelectionJoinRow],
+        question_rows: @[SelectionQuestionRow],
+        descriptor_rows: @[DescriptorEntryRow],
+        consent_questions: @[u32],
+        join_index: u64,
+        out_admitted: @mutable [CapturedCallKey],
+        written_count: u64
+    ) -> CollectAdmittedResult
+        terminates?
+    {
+        transition join_index >= join_rows.length {
+            true -> CollectAdmittedResult { status: ADMIT_OK, admitted_count: written_count },
+            false -> {
+                let join: SelectionJoinRow = join_rows[join_index];
+                transition join.join_kind == JOIN_KIND_OTHER {
+                    true ->
+                        collect_admitted_joins(join_rows, question_rows, descriptor_rows, consent_questions, join_index +% 1u64, out_admitted, written_count),
+                    false -> {
+                        let descriptor_machine: u32 = match join.join_kind == JOIN_KIND_DESCRIPTOR {
+                            true -> find_descriptor_machine(descriptor_rows, join.descriptor_id, 0u64),
+                            false -> join.target_id
+                        };
+                        transition join.join_kind == JOIN_KIND_DESCRIPTOR && descriptor_machine == NO_VALUE {
+                            true -> CollectAdmittedResult {
+                                    status: ADMIT_ERR_MISSING_DESCRIPTOR,
+                                    admitted_count: written_count
+                                },
+                            false -> {
+                                let selected_kind: u8 = find_question_selected_kind(question_rows, join.question_id, 0u64);
+                                transition selected_kind == 255u8 {
+                                    true -> CollectAdmittedResult {
+                                            status: ADMIT_ERR_MISSING_QUESTION,
+                                            admitted_count: written_count
+                                        },
+                                    false -> {
+                                        let consented: bool = selected_kind == SELECTION_REF_DECLARATION && binary_search_u32(
+                                            consent_questions,
+                                            consent_questions.length,
+                                            join.question_id
+                                        );
+                                        let next_written: u64 = match consented && written_count < out_admitted.length {
+                                            true -> {
+                                                let has_site: bool = join.join_kind == JOIN_KIND_INVOCATION;
+                                                let target_kind: u8 = match join.join_kind == JOIN_KIND_DESCRIPTOR {
+                                                    true -> CALLABLE_KIND_MACHINE,
+                                                    false -> join.target_kind
+                                                };
+                                                out_admitted[written_count] = CapturedCallKey {
+                                                    caller_machine_id: join.machine_id,
+                                                    has_site: has_site,
+                                                    site_id: match has_site {
+                                                        true -> join.site_id,
+                                                        false -> 0u32
+                                                    },
+                                                    target_kind: target_kind,
+                                                    target_id: descriptor_machine
+                                                };
+                                                written_count +% 1u64
+                                            },
+                                            false -> written_count
+                                        };
+                                        collect_admitted_joins(
+                                            join_rows,
+                                            question_rows,
+                                            descriptor_rows,
+                                            consent_questions,
+                                            join_index +% 1u64,
+                                            out_admitted,
+                                            next_written
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    machine sort_captured_calls(
+        calls: @mutable [CapturedCallKey],
+        call_count: u64
+    )
+        terminates?
+    {
+        let bounded: u64 = match call_count <= calls.length {
+            true -> call_count,
+            false -> calls.length
+        };
+        sort_step(calls, bounded, 1u64)
+        machine sort_step(
+            buffer: @mutable [CapturedCallKey],
+            count: u64,
+            position: u64
+        )
+            terminates?
+        {
+            transition position >= count || position >= buffer.length {
+                true -> {
+                },
+                false -> {
+                    let candidate: CapturedCallKey = buffer[position];
+                    shift_call(buffer, candidate, position);
+                    sort_step(buffer, count, position +% 1u64)
+                }
+            }
+        }
+        machine shift_call(
+            buffer: @mutable [CapturedCallKey],
+            candidate: CapturedCallKey,
+            slot_index: u64
+        )
+            terminates?
+        {
+            transition slot_index == 0u64 || slot_index >= buffer.length {
+                true -> {
+                    match slot_index < buffer.length {
+                        true -> {
+                            buffer[slot_index] = candidate;
+                        },
+                        false -> {
+                        }
+                    }
+                },
+                false -> {
+                    let previous_index: u64 = slot_index - 1u64;
+                    let previous_call: CapturedCallKey = buffer[previous_index];
+                    transition compare_captured_call_key(previous_call, candidate) == 2u8 {
+                        true -> {
+                            buffer[slot_index] = previous_call;
+                            shift_call(buffer, candidate, previous_index)
+                        },
+                        false -> {
+                            buffer[slot_index] = candidate;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    machine binary_search_captured_call(
+        sorted_calls: @[CapturedCallKey],
+        call_count: u64,
+        needle: CapturedCallKey
+    ) -> bool
+        terminates?
+    {
+        let upper: u64 = match call_count <= sorted_calls.length {
+            true -> call_count,
+            false -> sorted_calls.length
+        };
+        search(sorted_calls, needle, 0u64, upper)
+        machine search(
+            calls: @[CapturedCallKey],
+            target: CapturedCallKey,
+            low: u64,
+            high: u64
+        ) -> bool
+            terminates?
+        {
+            transition low >= high {
+                true -> false,
+                false -> {
+                    let middle: u64 = low +% ((high -% low) / 2u64);
+                    transition middle < calls.length {
+                        false -> false,
+                        true -> {
+                            let ordering: u8 = compare_captured_call_key(calls[middle], target);
+                            transition ordering {
+                                1u8 -> true,
+                                0u8 -> search(calls, target, middle +% 1u64, high),
+                                _ -> search(calls, target, low, middle)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    machine verify_required_calls(
+        required: @[CapturedCallKey],
+        sorted_admitted: @[CapturedCallKey],
+        admitted_count: u64,
+        call_index: u64
+    ) -> u8
+        terminates?
+    {
+        transition call_index >= required.length {
+            true -> ADMIT_OK,
+            false -> {
+                transition binary_search_captured_call(sorted_admitted, admitted_count, required[call_index]) {
+                    true -> verify_required_calls(required, sorted_admitted, admitted_count, call_index +% 1u64),
+                    false -> ADMIT_ERR_CALL_NO_CONSENT
+                }
+            }
+        }
+    }
+}
+
+data CollectAdmittedResult [copy] {
+    status: u8;
+    admitted_count: u64;
+}

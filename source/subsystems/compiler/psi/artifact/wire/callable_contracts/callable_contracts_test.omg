@@ -1,0 +1,231 @@
+use callable_contracts.omg as cc;
+
+public trait CallableContractsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_catalog_envelopes_fast_and_last_wins()
+    satisfies CallableContractsTests::run
+    crashes? Trap
+{
+    let contracts: [|cc|::CatalogContractSpec; 2] = [
+        |cc|::CatalogContractSpec {
+            id: 1u64,
+            has_requirement: true,
+            requirement_nonempty: true,
+            identity_nonempty: true
+        },
+        |cc|::CatalogContractSpec {
+            id: 2u64,
+            has_requirement: false,
+            requirement_nonempty: false,
+            identity_nonempty: true
+        }
+    ];
+    let mach_envs: [|cc|::MachineEnvelopeSpec; 2] = [
+        |cc|::MachineEnvelopeSpec {
+            present: true,
+            machine_id: 1u64,
+            machine_has_declaration: true
+        },
+        |cc|::MachineEnvelopeSpec {
+            present: false,
+            machine_id: 0u64,
+            machine_has_declaration: false
+        }
+    ];
+    let sync_pool: [u64; 2] = [10u64, 20u64];
+    let inv_pool: [|cc|::InvocationEntry; 3] = [
+        |cc|::InvocationEntry { kind: |cc|::INV_SERVICE, service_id: 10u64 },
+        |cc|::InvocationEntry { kind: |cc|::INV_PARAMETER, service_id: 999u64 },
+        |cc|::InvocationEntry { kind: |cc|::INV_SERVICE, service_id: 20u64 }
+    ];
+    // Strictly increasing boundaries (fast path: direct binary search, zero copy/sort).
+    let bounds_strict: [|cc|::BoundaryDeclSpec; 2] = [
+        |cc|::BoundaryDeclSpec {
+            id: 1u64,
+            has_declaration: true,
+            published_service_ceiling_hash: 777u64,
+            sync_entries_start: 0u64,
+            sync_entries_len: 2u64,
+            published_may_suspend: false,
+            published_may_block: true,
+            unconditional_termination: true
+        },
+        |cc|::BoundaryDeclSpec {
+            id: 2u64,
+            has_declaration: false,
+            published_service_ceiling_hash: 0u64,
+            sync_entries_start: 0u64,
+            sync_entries_len: 0u64,
+            published_may_suspend: false,
+            published_may_block: false,
+            unconditional_termination: false
+        }
+    ];
+    let b_envs_ok: [|cc|::BoundaryEnvelopeSpec; 2] = [
+        |cc|::BoundaryEnvelopeSpec {
+            present: true,
+            boundary_id: 1u64,
+            service_reach_hash: 777u64,
+            invocations_start: 0u64,
+            invocations_len: 3u64,
+            suspends: false,
+            blocks: true,
+            unconditional_termination: true
+        },
+        |cc|::BoundaryEnvelopeSpec {
+            present: false,
+            boundary_id: 0u64,
+            service_reach_hash: 0u64,
+            invocations_start: 0u64,
+            invocations_len: 0u64,
+            suspends: false,
+            blocks: false,
+            unconditional_termination: false
+        }
+    ];
+    mutable scratch: [|cc|::BoundaryDeclSpec; 4];
+    require_true(|cc|::validate_callable_catalog_and_envelopes(
+        @contracts[..],
+        @mach_envs[..],
+        @bounds_strict[..],
+        @b_envs_ok[..],
+        @sync_pool[..],
+        @inv_pool[..],
+        @mutable scratch[..]
+    ) == |cc|::ERR_OK);
+
+    // Unsorted with duplicate boundary id=1: last-wins entry matches b_envs_ok!
+    let bounds_dup: [|cc|::BoundaryDeclSpec; 2] = [
+        |cc|::BoundaryDeclSpec {
+            id: 1u64,
+            has_declaration: true,
+            published_service_ceiling_hash: 111u64,
+            sync_entries_start: 0u64,
+            sync_entries_len: 0u64,
+            published_may_suspend: true,
+            published_may_block: false,
+            unconditional_termination: false
+        },
+        |cc|::BoundaryDeclSpec {
+            id: 1u64,
+            has_declaration: true,
+            published_service_ceiling_hash: 777u64,
+            sync_entries_start: 0u64,
+            sync_entries_len: 2u64,
+            published_may_suspend: false,
+            published_may_block: true,
+            unconditional_termination: true
+        }
+    ];
+    require_true(|cc|::validate_callable_catalog_and_envelopes(
+        @contracts[..],
+        @mach_envs[..],
+        @bounds_dup[..],
+        @b_envs_ok[..],
+        @sync_pool[..],
+        @inv_pool[..],
+        @mutable scratch[..]
+    ) == |cc|::ERR_OK);
+
+    // Missing envelope for checked boundary 1 is refused.
+    let b_envs_missing: [|cc|::BoundaryEnvelopeSpec; 1] = [|cc|::BoundaryEnvelopeSpec { present: false, boundary_id: 0u64, service_reach_hash: 0u64, invocations_start: 0u64, invocations_len: 0u64, suspends: false, blocks: false, unconditional_termination: false }];
+    require_true(|cc|::validate_callable_catalog_and_envelopes(
+        @contracts[..],
+        @mach_envs[..],
+        @bounds_strict[..],
+        @b_envs_missing[..],
+        @sync_pool[..],
+        @inv_pool[..],
+        @mutable scratch[..]
+    ) == |cc|::ERR_MISSING_BOUNDARY_ENVELOPE);
+}
+
+public machine test_disjointness_ceilings_and_entry_claims()
+    satisfies CallableContractsTests::run
+    crashes? Trap
+{
+    let body_unsorted: [u64; 3] = [30u64, 10u64, 20u64];
+    let no_sel: [bool; 3] = [false, false, false];
+    let with_sel: [bool; 3] = [false, true, false];
+    let decl_disjoint: [u64; 2] = [5u64, 25u64];
+    let decl_alias: [u64; 2] = [5u64, 20u64];
+    mutable scratch: [u64; 4];
+    require_true(|cc|::validate_body_decl_contract_disjointness(@body_unsorted[..], @no_sel[..], @decl_disjoint[..], @mutable scratch[..]) == |cc|::ERR_OK);
+    require_true(|cc|::validate_body_decl_contract_disjointness(@body_unsorted[..], @no_sel[..], @decl_alias[..], @mutable scratch[..]) == |cc|::ERR_BODY_CONTRACT_ALIAS);
+    require_true(|cc|::validate_body_decl_contract_disjointness(@body_unsorted[..], @with_sel[..], @decl_disjoint[..], @mutable scratch[..]) == |cc|::ERR_BODY_SELECTED_APP);
+
+    // Effect ceiling & declaration contract parity.
+    let eff_ok: |cc|::EffectCeilingSpec = |cc|::EffectCeilingSpec {
+        has_declared_reach: true,
+        declared_reach_hash: 42u64,
+        published_reach_hash: 42u64,
+        has_declared_sync: true,
+        declared_sync_hash: 99u64,
+        published_sync_hash: 99u64,
+        crash_routes_match: true,
+        has_fixed_suspend: true,
+        fixed_suspend: false,
+        published_may_suspend: false,
+        has_fixed_block: true,
+        fixed_block: true,
+        published_may_block: true
+    };
+    let decl_ok: |cc|::DeclContractSpec = |cc|::DeclContractSpec {
+        id: 5u64,
+        has_declaration: true,
+        commitment_nonzero: true,
+        decl_may_suspend: false,
+        decl_may_block: true,
+        contract_may_suspend: false,
+        contract_may_block: true,
+        decl_param_type_count: 4u64,
+        parameter_order_len: 2u64,
+        erased_scalar_len: 1u64,
+        erased_value_proof_len: 1u64
+    };
+    let decl_bad_roster: |cc|::DeclContractSpec = |cc|::DeclContractSpec {
+        id: 5u64,
+        has_declaration: true,
+        commitment_nonzero: true,
+        decl_may_suspend: false,
+        decl_may_block: true,
+        contract_may_suspend: false,
+        contract_may_block: true,
+        decl_param_type_count: 5u64,
+        parameter_order_len: 2u64,
+        erased_scalar_len: 1u64,
+        erased_value_proof_len: 1u64
+    };
+    require_true(|cc|::validate_effect_ceilings_and_decl_contract(eff_ok, decl_ok) == |cc|::ERR_OK);
+    require_true(|cc|::validate_effect_ceilings_and_decl_contract(eff_ok, decl_bad_roster) == |cc|::ERR_FORMAL_ROSTER_MISMATCH);
+
+    // Entry claim lookup & multiplicity check.
+    let params: [|cc|::StructuralParamSpec; 2] = [
+        |cc|::StructuralParamSpec { place_id: 1u64, multiplicity: |cc|::MULT_AFFINE },
+        |cc|::StructuralParamSpec { place_id: 4u64, multiplicity: |cc|::MULT_UNRESTRICTED }
+    ];
+    let claims_ok: [u64; 1] = [1u64];
+    let claims_unrestricted: [u64; 1] = [4u64];
+    let claims_missing: [u64; 1] = [9u64];
+    require_true(|cc|::validate_entry_claim_formals(@params[..], @claims_ok[..]) == |cc|::ERR_OK);
+    require_true(|cc|::validate_entry_claim_formals(@params[..], @claims_unrestricted[..]) == |cc|::ERR_CLAIM_UNRESTRICTED);
+    require_true(|cc|::validate_entry_claim_formals(@params[..], @claims_missing[..]) == |cc|::ERR_CLAIM_NO_FORMAL);
+}

@@ -1,0 +1,152 @@
+// 1:1 port of `bounded_denotation/vocabulary.rs` & `proof/integer_bound_rules.rs`:
+// Direct limb-read fixed magnitude decoding, integer operation arity/family
+// classification, affine accepted-rule precedence, single-pass exact-definition
+// orientation checking, and correlated forbidden-root ledger boundary validation.
+
+public const OP_FAMILY_UNARY: u64 = 1u64;
+public const OP_FAMILY_TYPED_VALUE: u64 = 2u64;
+public const OP_FAMILY_MATH_VALUE: u64 = 3u64;
+public const OP_FAMILY_BITWISE: u64 = 4u64;
+public const OP_FAMILY_SHIFT: u64 = 5u64;
+public const OP_FAMILY_ARITH: u64 = 6u64;
+
+public const RULE_AFFINE_BOUND: u64 = 1u64;
+public const RULE_REMAINDER_WITHIN_DIVIDEND: u64 = 2u64;
+public const RULE_QUOTIENT_AT_MOST_DIVIDEND: u64 = 3u64;
+public const RULE_BITWISE_WITHIN_PREFIX: u64 = 4u64;
+public const RULE_MULTIPLE_REMAINDER: u64 = 5u64;
+
+public const DEF_ORIENT_MISMATCH: u64 = 0u64;
+public const DEF_ORIENT_LEFT_VALUE: u64 = 1u64;
+public const DEF_ORIENT_RIGHT_VALUE: u64 = 2u64;
+
+public const LEDGER_OK: u64 = 0u64;
+public const LEDGER_ERR_DEF_BOUNDARY: u64 = 1u64;
+public const LEDGER_ERR_UNKNOWN_SEMANTIC: u64 = 2u64;
+public const LEDGER_ERR_REQ_BOUNDARY: u64 = 3u64;
+public const LEDGER_ERR_UNKNOWN_ASSUMPTION: u64 = 4u64;
+
+public data FixedMagnitudeResult [copy] {
+    fits: bool;
+    negative: bool;
+    lo: u64;
+    hi: u64;
+}
+
+// 1:1 with zero-allocation `vocabulary.rs::fixed_magnitude` direct limb read.
+public machine decode_fixed_magnitude_limbs(
+    negative: bool,
+    bit_length: u64,
+    word_count: u64,
+    w0: u64,
+    w1: u64
+) -> FixedMagnitudeResult {
+    transition bit_length > 128u64 {
+        true -> FixedMagnitudeResult { fits: false, negative: false, lo: 0u64, hi: 0u64 },
+        false -> {
+            let lo: u64 = select_u64(word_count >= 1u64, w0, 0u64);
+            let hi: u64 = select_u64(word_count >= 2u64, w1, 0u64);
+            FixedMagnitudeResult { fits: true, negative: negative, lo: lo, hi: hi }
+        }
+    }
+}
+
+machine select_u64(
+    cond: bool,
+    when_true: u64,
+    when_false: u64
+) -> u64 {
+    transition cond {
+        true -> when_true,
+        false -> when_false
+    }
+}
+
+// 1:1 with `vocabulary.rs::IntegerOperation::arity`.
+public machine integer_operation_arity(
+    op_family: u64
+) -> u64 {
+    transition op_family == OP_FAMILY_UNARY || op_family == OP_FAMILY_TYPED_VALUE || op_family == OP_FAMILY_MATH_VALUE {
+        true -> 1u64,
+        false -> 2u64
+    }
+}
+
+// 1:1 with `integer_bound_rules.rs::affine_bound_relation` accepted rule precedence.
+public machine classify_affine_accepted_rule(
+    is_remainder_within_dividend: bool,
+    is_quotient_at_most_dividend: bool,
+    is_bitwise_within_prefix: bool,
+    is_multiple_remainder: bool
+) -> u64 {
+    transition is_remainder_within_dividend {
+        true -> RULE_REMAINDER_WITHIN_DIVIDEND,
+        false -> {
+            transition is_quotient_at_most_dividend {
+                true -> RULE_QUOTIENT_AT_MOST_DIVIDEND,
+                false -> {
+                    transition is_bitwise_within_prefix {
+                        true -> RULE_BITWISE_WITHIN_PREFIX,
+                        false -> {
+                            transition is_multiple_remainder {
+                                true -> RULE_MULTIPLE_REMAINDER,
+                                false -> RULE_AFFINE_BOUND
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `integer_bound_rules.rs::exact_definition_bound_relation` single-pass orientation check.
+public machine check_exact_definition_orientation(
+    first_is_value: bool,
+    second_matches_op: bool,
+    second_is_value: bool,
+    first_matches_op: bool
+) -> u64 {
+    transition first_is_value && second_matches_op {
+        true -> DEF_ORIENT_LEFT_VALUE,
+        false -> {
+            transition second_is_value && first_matches_op {
+                true -> DEF_ORIENT_RIGHT_VALUE,
+                false -> DEF_ORIENT_MISMATCH
+            }
+        }
+    }
+}
+
+// 1:1 with `integer_bound_rules.rs::correlated_forbidden_roots_relation` ledger checks.
+public machine check_correlated_ledger_boundaries(
+    witness_def_count: u64,
+    semantic_len: u64,
+    assumption_len: u64,
+    max_cited_semantic: u64,
+    has_semantic_citations: bool,
+    lower_bound_ledger: u64,
+    upper_bound_ledger: u64
+) -> u64 {
+    transition witness_def_count != semantic_len {
+        true -> LEDGER_ERR_DEF_BOUNDARY,
+        false -> {
+            transition has_semantic_citations && max_cited_semantic >= semantic_len {
+                true -> LEDGER_ERR_UNKNOWN_SEMANTIC,
+                false -> {
+                    transition lower_bound_ledger < semantic_len || upper_bound_ledger < semantic_len {
+                        true -> LEDGER_ERR_REQ_BOUNDARY,
+                        false -> {
+                            let lower_idx: u64 = lower_bound_ledger - semantic_len;
+                            let upper_idx: u64 = upper_bound_ledger - semantic_len;
+                            transition lower_idx >= assumption_len || upper_idx >= assumption_len {
+                                true -> LEDGER_ERR_UNKNOWN_ASSUMPTION,
+                                false -> LEDGER_OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

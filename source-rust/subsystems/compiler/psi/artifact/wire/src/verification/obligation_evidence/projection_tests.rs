@@ -384,10 +384,10 @@ fn operations_and_terminators_own_each_nested_array_bound() {
     let mut body = crate::semantic_module::entry_tests::unit_machine(machine);
     let unsigned = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let signed = IntegerType::new(IntegerSign::Signed, 32).unwrap();
-    let ty = |raw| StructuralTypeId::new(raw).unwrap();
+    let structural_type_id = |raw| StructuralTypeId::new(raw).unwrap();
     let value = |raw| ValueId::new(raw).unwrap();
     let obligation = |raw| ObligationId::new(raw).unwrap();
-    let root = PlaceId::new(1).unwrap();
+    let root_place_id = PlaceId::new(1).unwrap();
     let operation = OperationId::new(1).unwrap();
     let scalar = |id, integer| ValueDeclaration {
         id: value(id),
@@ -398,11 +398,11 @@ fn operations_and_terminators_own_each_nested_array_bound() {
     module.types.structural_types = [
         StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(unsigned)),
         StructuralTypeShape::FixedArray {
-            element: ty(1),
+            element: structural_type_id(1),
             length: ArrayExtent::Literal(5),
         },
         StructuralTypeShape::FixedArray {
-            element: ty(2),
+            element: structural_type_id(2),
             length: ArrayExtent::Literal(2),
         },
     ]
@@ -410,7 +410,7 @@ fn operations_and_terminators_own_each_nested_array_bound() {
     .enumerate()
     .map(|(position, shape)| StructuralTypeDeclaration {
         declaration_identity: Default::default(),
-        id: ty(position as u64 + 1),
+        id: structural_type_id(position as u64 + 1),
         identity: TerminalIdentityIndex::ABSENT,
         quotient_carrier: None,
         owns_linear_claim: false,
@@ -425,7 +425,7 @@ fn operations_and_terminators_own_each_nested_array_bound() {
     })
     .collect();
     body.structural_places.push(StructuralPlaceDeclaration {
-        id: root,
+        id: root_place_id,
         kind: StructuralPlaceKind::BlockParameter {
             block: body.blocks[0].id,
             position: 0,
@@ -434,9 +434,9 @@ fn operations_and_terminators_own_each_nested_array_bound() {
     body.blocks[0]
         .structural_parameters
         .push(StructuralParameterDeclaration {
-            place: root,
+            place: root_place_id,
             position: 0,
-            structural_type: ty(3),
+            structural_type: structural_type_id(3),
             multiplicity: StructuralMultiplicity::Unrestricted,
             access: StructuralAccess::Owned,
             qualifications: vec![],
@@ -447,7 +447,7 @@ fn operations_and_terminators_own_each_nested_array_bound() {
         operation,
         OperationResult::Scalar(scalar(3, unsigned)),
         OperationKind::PrimitiveScalarRead {
-            source: root,
+            source: root_place_id,
             path: [1, 2]
                 .into_iter()
                 .map(|index| StructuralPathSegment::RuntimeIndex {
@@ -532,7 +532,7 @@ fn operations_and_terminators_own_each_nested_array_bound() {
     };
     dispatch.machines[0].blocks[0].operations.clear();
     dispatch.machines[0].blocks[0].terminator = terminal_psi::Terminator::StructuralCase {
-        source: root,
+        source: root_place_id,
         path: path.clone(),
         cases: cases
             .iter()

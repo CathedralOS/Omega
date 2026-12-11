@@ -1,8 +1,19 @@
+use {omega}/build/dependency.omg;
+use checked_request_test.omg as checked;
 use requests_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "build_host_requests" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../source-to-psi/representations/source-files/custody" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../../source-to-psi/pipeline/03_check/08_checked-psi-to-published-psi/build-requests" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../interpreter" }));
+    _ = builder.tests.group::<|checked|::CheckedBuildRequestTests::run, |checked|::with_request_arenas>();
     _ = builder.tests.group::<|test|::BuildHostRequestsTests::run>();
 }

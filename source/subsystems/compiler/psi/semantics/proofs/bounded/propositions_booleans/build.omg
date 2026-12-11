@@ -1,0 +1,8 @@
+use propositions_booleans_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "bounded_propositions_booleans" };
+    _ = builder.tests.group::<|tests|::BoundedPropositionsBooleansTests::run>();
+}

@@ -44,6 +44,7 @@ public const LOAD_ERR_MATHEMATICAL_DECLARATION: u8 = 11;
 public const LOAD_ERR_UNDECLARED_DEP: u8 = 12;
 public const LOAD_ERR_GIT_SOURCE: u8 = 13;
 public const LOAD_ERR_BUILD_PLAN_OWNER: u8 = 14;
+public const LOAD_ERR_BUILD_REGISTRATION: u8 = 15;
 
 public data BuildSourceScope [copy] {
     entry_status: u8;

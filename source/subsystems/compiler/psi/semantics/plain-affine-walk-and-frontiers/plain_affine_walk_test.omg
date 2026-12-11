@@ -1,0 +1,89 @@
+use plain_affine_walk.omg as paw;
+
+public trait PlainAffineWalkTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_root_tracking_and_fast_paths()
+    satisfies PlainAffineWalkTests::run
+    crashes? Trap
+    terminates?
+{
+    // Copyable owned root with no cleanup/reference/retirement needs no region when observe_copyable is false.
+    let r_plain: |paw|::RootTracking = |paw|::classify_root_tracking(true, true, false, false, false, true, true, false, false, false, false);
+    assert_true(!r_plain.tracked && r_plain.copyable_owned && !r_plain.needs_region);
+
+    // Explicit retirement on a copyable owned root triggers region tracking.
+    let r_retire: |paw|::RootTracking = |paw|::classify_root_tracking(true, true, false, false, false, true, true, false, false, true, false);
+    assert_true(!r_retire.tracked && r_retire.copyable_owned && r_retire.needs_region);
+
+    // Borrowed descriptor block parameter triggers region tracking even when copyable.
+    let r_hdr: |paw|::RootTracking = |paw|::classify_root_tracking(false, true, false, false, false, true, true, false, false, false, true);
+    assert_true(!r_hdr.tracked && !r_hdr.copyable_owned && r_hdr.needs_region);
+
+    assert_true(|paw|::should_stop_without_claims(true, false, false));
+    assert_true(!|paw|::should_stop_without_claims(true, true, false));
+    assert_true(!|paw|::should_stop_without_claims(true, false, true));
+
+    assert_true(|paw|::needs_reference_backing(false, true, false));
+    assert_true(!|paw|::needs_reference_backing(false, false, false));
+    assert_true(|paw|::needs_storage_flow(false, true, false, true));
+    assert_true(!|paw|::needs_storage_flow(false, false, true, true));
+}
+
+public machine test_successor_access_and_straight_line()
+    satisfies PlainAffineWalkTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|paw|::validate_successor_access(false, |paw|::ACCESS_OWNED, |paw|::ACCESS_OWNED, |paw|::ACCESS_OWNED, true) == |paw|::SUCC_ERR_ARITY);
+    assert_true(|paw|::validate_successor_access(true, |paw|::ACCESS_SHARED, |paw|::ACCESS_MUTABLE, |paw|::ACCESS_OWNED, true) == |paw|::SUCC_ERR_ACCESS_COVER);
+    assert_true(|paw|::validate_successor_access(true, |paw|::ACCESS_OWNED, |paw|::ACCESS_SHARED, |paw|::ACCESS_SHARED, true) == |paw|::SUCC_ERR_BORROW_CLAIMS_OWNED);
+    assert_true(|paw|::validate_successor_access(true, |paw|::ACCESS_MUTABLE, |paw|::ACCESS_SHARED, |paw|::ACCESS_MUTABLE, false) == |paw|::SUCC_ERR_PROJECTION_INACCESSIBLE);
+    assert_true(|paw|::validate_successor_access(true, |paw|::ACCESS_MUTABLE, |paw|::ACCESS_SHARED, |paw|::ACCESS_MUTABLE, true) == |paw|::SUCC_OK);
+
+    let jumps_ok: [bool; 8] = [true, true, false, false, false, false, false, false];
+    let no_succs: [bool; 8] = [false, false, true, false, false, false, false, false];
+    assert_true(|paw|::is_straight_line_cfg(true, false, 3u64, jumps_ok, no_succs));
+    assert_true(!|paw|::is_straight_line_cfg(true, true, 3u64, jumps_ok, no_succs));
+    assert_true(!|paw|::is_straight_line_cfg(true, false, 3u64, no_succs, no_succs));
+}
+
+public machine test_must_execute_completion_effect()
+    satisfies PlainAffineWalkTests::run
+    crashes? Trap
+    terminates?
+{
+    // Diamond CFG: 0 -> {1, 2}, 1 -> 3, 2 -> 3.
+    // Bits: 0=1, 1=2, 2=4, 3=8.
+    let diamond: [u64; 8] = [6u64, 8u64, 8u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    // Effect on both arms (blocks 1 and 2, mask = 6): block 3 MUST have executed the effect!
+    let both_arms: u64 = |paw|::compute_must_execute_effect_mask(diamond, 4u64, 1u64, 6u64);
+    assert_true(both_arms == 14u64);
+
+    // Effect on only block 1 (mask = 2): block 3 does NOT must-execute because path 0->2->3 lacks it.
+    let one_arm: u64 = |paw|::compute_must_execute_effect_mask(diamond, 4u64, 1u64, 2u64);
+    assert_true(one_arm == 2u64);
+
+    // Effect in entry block 0 (mask = 1): all reachable blocks 0,1,2,3 (mask = 15) must-execute.
+    let entry_eff: u64 = |paw|::compute_must_execute_effect_mask(diamond, 4u64, 1u64, 1u64);
+    assert_true(entry_eff == 15u64);
+}

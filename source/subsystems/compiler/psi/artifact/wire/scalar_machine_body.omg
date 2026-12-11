@@ -22,6 +22,7 @@ public data DirectCallSite [copy] {
 public data ScalarType [copy] {
     tag: u8;
     width: u16;
+    signed: bool;
 }
 
 public data ScalarValue [copy] {
@@ -31,18 +32,24 @@ public data ScalarValue [copy] {
 
 public machine boolean_type(
 ) -> ScalarType {
-    ScalarType { tag: |places|::SCALAR_BOOLEAN, width: 0 }
+    ScalarType { tag: |places|::SCALAR_BOOLEAN, width: 0, signed: false }
 }
 
 public machine unsigned_type(
     width: u16
 ) -> ScalarType {
-    ScalarType { tag: |places|::SCALAR_INTEGER, width: width }
+    ScalarType { tag: |places|::SCALAR_INTEGER, width: width, signed: false }
+}
+
+public machine signed_type(
+    width: u16
+) -> ScalarType {
+    ScalarType { tag: |places|::SCALAR_INTEGER, width: width, signed: true }
 }
 
 public machine unknown_type(
 ) -> ScalarType {
-    ScalarType { tag: 0, width: 0 }
+    ScalarType { tag: 0, width: 0, signed: false }
 }
 
 public machine is_boolean(
@@ -51,7 +58,7 @@ public machine is_boolean(
     value.tag == |places|::SCALAR_BOOLEAN
 }
 
-machine unsigned(
+machine fixed_integer(
     value: ScalarType
 ) -> bool {
     value.tag == |places|::SCALAR_INTEGER && value.width > 0 && value.width <= 64
@@ -61,7 +68,7 @@ public machine same_type(
     a: ScalarType,
     b: ScalarType
 ) -> bool {
-    a.tag != 0 && a.tag == b.tag && a.width == b.width
+    a.tag != 0 && a.tag == b.tag && a.width == b.width && a.signed == b.signed
 }
 
 machine admitted_type(
@@ -69,6 +76,7 @@ machine admitted_type(
 ) -> ScalarType {
     transition {
         value.tag == |places|::SCALAR_BOOLEAN -> boolean_type(),
+        value.tag == |places|::SCALAR_INTEGER && value.sub_tag == 1 && value.width_bits > 0 && value.width_bits <= 64 -> signed_type(value.width_bits),
         value.tag == |places|::SCALAR_INTEGER && value.sub_tag == 2 && value.width_bits > 0 && value.width_bits <= 64 -> unsigned_type(value.width_bits),
         _ -> unknown_type()
     }
@@ -218,13 +226,17 @@ machine operands(
 {
     transition {
         op.kind == INTEGER_CONSTANT -> {
-            transition byte_is(bytes, pos, 2) {
-                true -> {
-                    let low: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-                    let high: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-                    op.constant = low.value;
-                    low.ok && high.ok && high.value == 0 && unsigned(op.result.scalar_type) && constant_fits(low.value, op.result.scalar_type.width)
-                },
+            let literal: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+            let low: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            let high: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            let result_type: ScalarType = op.result.scalar_type;
+            op.constant = low.value;
+            transition {
+                !literal.ok || !low.ok || !high.ok || !fixed_integer(result_type) -> false,
+                !result_type.signed -> (literal.value == 2 && high.value == 0 && constant_fits(low.value, result_type.width)),
+                literal.value != 1 || result_type.width == 0 -> false,
+                high.value == 0 -> constant_fits(low.value, result_type.width - 1),
+                high.value == 18446744073709551615u64 -> constant_fits(18446744073709551615u64 - low.value, result_type.width - 1),
                 _ -> false
             }
         },
@@ -280,7 +292,8 @@ machine constant_fits(
 ) -> bool {
     transition {
         width == 64 -> true,
-        width == 0 || width > 63 -> false,
+        width == 0 -> (value == 0),
+        width > 63 -> false,
         _ -> {
             (value >>(width as u32)) == 0
         }
@@ -517,9 +530,9 @@ machine binary_types(
     right: ScalarType
 ) -> bool {
     transition {
-        !unsigned(left) || !same_type(left, right) -> false,
+        !fixed_integer(left) || !fixed_integer(right) -> false,
         op.kind == INTEGER_EQUAL -> is_boolean(op.result.scalar_type),
-        op.kind == WRAPPING_INTEGER_ADD -> same_type(left, op.result.scalar_type),
+        op.kind == WRAPPING_INTEGER_ADD -> (same_type(left, right) && same_type(left, op.result.scalar_type)),
         _ -> false
     }
 }

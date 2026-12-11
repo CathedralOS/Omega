@@ -1,0 +1,218 @@
+// Build host product-query role matching, record-description field validation, and inspection rules.
+// Mirrors `source-rust/subsystems/compiler/build/evaluation/host/bindings/product_queries.rs` 1:1.
+
+public const QUERY_OPERATION_ENTRY: u8 = 0u8;
+public const QUERY_OPERATION_SCHEMA: u8 = 1u8;
+public const QUERY_OPERATION_PROVIDER: u8 = 2u8;
+public const QUERY_OPERATION_PARAMETER: u8 = 3u8;
+public const QUERY_OPERATION_FIELD: u8 = 4u8;
+public const QUERY_OPERATION_CASE: u8 = 5u8;
+public const QUERY_OPERATION_SCHEMA_PATH: u8 = 6u8;
+public const QUERY_OPERATION_PROVIDER_PATH: u8 = 7u8;
+
+public const DESCRIPTION_ROLE_ENTRY: u8 = 0u8;
+public const DESCRIPTION_ROLE_SCHEMA: u8 = 1u8;
+public const DESCRIPTION_ROLE_PROVIDER: u8 = 2u8;
+public const DESCRIPTION_ROLE_PARAMETER: u8 = 3u8;
+public const DESCRIPTION_ROLE_FIELD: u8 = 4u8;
+public const DESCRIPTION_ROLE_CASE: u8 = 5u8;
+
+public const VALUE_SHAPE_BYTES: u8 = 0u8;
+public const VALUE_SHAPE_WORD: u8 = 1u8;
+public const VALUE_SHAPE_BOOLEAN: u8 = 2u8;
+
+public const RECORD_CONTENT_OK: u8 = 0u8;
+public const RECORD_CONTENT_WRONG_ROLE: u8 = 1u8;
+public const RECORD_CONTENT_WRONG_FIELD_COUNT: u8 = 2u8;
+public const RECORD_CONTENT_UNKNOWN_FIELD: u8 = 3u8;
+public const RECORD_CONTENT_DUPLICATE_FIELD: u8 = 4u8;
+public const RECORD_CONTENT_TYPE_MISMATCH: u8 = 5u8;
+
+public data RecordFieldExpectation [copy] {
+    field_slot_index: u8;
+    field_shape: u8;
+}
+
+public machine answer_role_matches(
+    operation: u8,
+    description_role: u8
+) -> bool {
+    (operation == QUERY_OPERATION_ENTRY && description_role == DESCRIPTION_ROLE_ENTRY) || (operation == QUERY_OPERATION_SCHEMA && description_role == DESCRIPTION_ROLE_SCHEMA)
+        || (operation == QUERY_OPERATION_PROVIDER && description_role == DESCRIPTION_ROLE_PROVIDER) || (operation == QUERY_OPERATION_PARAMETER
+        && description_role == DESCRIPTION_ROLE_PARAMETER) || (operation == QUERY_OPERATION_FIELD && description_role == DESCRIPTION_ROLE_FIELD)
+        || (operation == QUERY_OPERATION_CASE && description_role == DESCRIPTION_ROLE_CASE)
+}
+
+public machine value_query_expected_arity(
+    operation: u8
+) -> u64 {
+    match operation == QUERY_OPERATION_ENTRY {
+        true -> 3u64,
+        false ->
+            match operation == QUERY_OPERATION_SCHEMA || operation == QUERY_OPERATION_PROVIDER {
+                true -> 2u64,
+                false -> 0u64
+            }
+    }
+}
+
+public machine description_inspection_matches_role(
+    operation: u8,
+    description_role: u8
+) -> bool {
+    (operation == QUERY_OPERATION_SCHEMA_PATH && description_role == DESCRIPTION_ROLE_SCHEMA) || (operation == QUERY_OPERATION_PROVIDER_PATH && description_role == DESCRIPTION_ROLE_PROVIDER)
+}
+
+public machine expected_record_field_count(
+    description_role: u8
+) -> u64 {
+    match description_role == DESCRIPTION_ROLE_PARAMETER {
+        true -> 6u64,
+        false ->
+            match description_role == DESCRIPTION_ROLE_CASE {
+                true -> 7u64,
+                false ->
+                    match description_role == DESCRIPTION_ROLE_FIELD {
+                        true -> 11u64,
+                        false -> 0u64
+                    }
+            }
+    }
+}
+
+machine expected_field_shape_for_role(
+    description_role: u8,
+    slot_index: u8
+) -> u8 {
+    match description_role == DESCRIPTION_ROLE_PARAMETER {
+        true ->
+            match slot_index == 4u8 {
+                true -> VALUE_SHAPE_WORD,
+                false -> VALUE_SHAPE_BYTES
+            },
+        false ->
+            match description_role == DESCRIPTION_ROLE_CASE {
+                true ->
+                    match slot_index == 4u8 || slot_index == 6u8 {
+                        true -> VALUE_SHAPE_WORD,
+                        false ->
+                            match slot_index == 5u8 {
+                                true -> VALUE_SHAPE_BOOLEAN,
+                                false -> VALUE_SHAPE_BYTES
+                            }
+                    },
+                false ->
+                    match slot_index == 6u8 || slot_index == 9u8 {
+                        true -> VALUE_SHAPE_WORD,
+                        false ->
+                            match slot_index == 7u8 || slot_index == 8u8 {
+                                true -> VALUE_SHAPE_BOOLEAN,
+                                false -> VALUE_SHAPE_BYTES
+                            }
+                    }
+            }
+    }
+}
+
+machine slot_bit_mask(
+    slot_index: u8
+) -> u16 {
+    match slot_index == 0u8 {
+        true -> 1u16,
+        false ->
+            match slot_index == 1u8 {
+                true -> 2u16,
+                false ->
+                    match slot_index == 2u8 {
+                        true -> 4u16,
+                        false ->
+                            match slot_index == 3u8 {
+                                true -> 8u16,
+                                false ->
+                                    match slot_index == 4u8 {
+                                        true -> 16u16,
+                                        false ->
+                                            match slot_index == 5u8 {
+                                                true -> 32u16,
+                                                false ->
+                                                    match slot_index == 6u8 {
+                                                        true -> 64u16,
+                                                        false ->
+                                                            match slot_index == 7u8 {
+                                                                true -> 128u16,
+                                                                false ->
+                                                                    match slot_index == 8u8 {
+                                                                        true -> 256u16,
+                                                                        false ->
+                                                                            match slot_index == 9u8 {
+                                                                                true -> 512u16,
+                                                                                false ->
+                                                                                    match slot_index == 10u8 {
+                                                                                        true -> 1024u16,
+                                                                                        false -> 0u16
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine validate_record_fields_step(
+    description_role: u8,
+    expected_count: u64,
+    fields: @[RecordFieldExpectation],
+    field_index: u64,
+    used_mask: u16
+) -> u8
+    requires expected_count <= fields.length
+    requires field_index <= expected_count
+    terminates by expected_count - field_index
+{
+    match field_index < expected_count {
+        true -> {
+            let field: RecordFieldExpectation = fields[field_index];
+            let slot_as_u64: u64 = field.field_slot_index as u64;
+            match slot_as_u64 >= expected_count {
+                true -> RECORD_CONTENT_UNKNOWN_FIELD,
+                false -> {
+                    let bit: u16 = slot_bit_mask(field.field_slot_index);
+                    match (used_mask & bit) != 0u16 {
+                        true -> RECORD_CONTENT_DUPLICATE_FIELD,
+                        false -> {
+                            let expected_shape: u8 = expected_field_shape_for_role(description_role, field.field_slot_index);
+                            match field.field_shape == expected_shape {
+                                false -> RECORD_CONTENT_TYPE_MISMATCH,
+                                true -> validate_record_fields_step(description_role, expected_count, fields, field_index + 1u64, used_mask | bit)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> RECORD_CONTENT_OK
+    }
+}
+
+public machine validate_record_description_fields(
+    description_role: u8,
+    fields: @[RecordFieldExpectation],
+    field_count: u64
+) -> u8
+    requires field_count <= fields.length
+{
+    let expected_count: u64 = expected_record_field_count(description_role);
+    match expected_count == 0u64 {
+        true -> RECORD_CONTENT_WRONG_ROLE,
+        false ->
+            match field_count != expected_count {
+                true -> RECORD_CONTENT_WRONG_FIELD_COUNT,
+                false -> validate_record_fields_step(description_role, expected_count, fields, 0u64, 0u16)
+            }
+    }
+}

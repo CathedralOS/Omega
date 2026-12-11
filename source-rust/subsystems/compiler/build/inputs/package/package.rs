@@ -514,7 +514,7 @@ impl PackageCompilationInputs {
             if !description.independent_suppliers().is_empty() {
                 let dependencies = self.product_dependencies_of(package);
                 for supplier in description.independent_suppliers() {
-                    if *supplier == package || !dependencies.contains(supplier) {
+                    if *supplier == package || dependencies.binary_search(supplier).is_err() {
                         errors.push(PackageCompilationInputError::ForeignComponentSupplier {
                             package,
                             supplier: *supplier,

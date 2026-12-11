@@ -363,6 +363,18 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::BitOrI16x16 => crate::body::PackedIntegerOperation::Binary(
                 PackedIntegerBinaryOperation::BitOrI16x16,
             ),
+            PackedIntegerPrimitive::CmpGtI16x16 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::CmpGtI16x16,
+            ),
+            PackedIntegerPrimitive::BitAndI16x16 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitAndI16x16,
+            ),
+            PackedIntegerPrimitive::BitAndNotI16x16 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitAndNotI16x16,
+            ),
+            PackedIntegerPrimitive::AbsDiffI16x16 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::AbsDiffI16x16,
+            ),
             PackedIntegerPrimitive::ShiftLeftI16x16 => crate::body::PackedIntegerOperation::Unary(
                 PackedIntegerUnaryOperation::ShiftLeftI16x16 {
                     count: shift_count("packed shift")?,
@@ -507,6 +519,11 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::ConcatPairU8x16ToU8x32 => {
                 crate::body::PackedIntegerOperation::Binary(
                     PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32,
+                )
+            }
+            PackedIntegerPrimitive::ConcatPairI16x8ToI16x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::ConcatPairI16x8ToI16x16,
                 )
             }
             PackedIntegerPrimitive::WidenLowInLanesU8x32ToI16x16 => {

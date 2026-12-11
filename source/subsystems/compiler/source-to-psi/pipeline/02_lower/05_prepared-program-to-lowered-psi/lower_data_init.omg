@@ -48,28 +48,6 @@ public machine decl_has_type_gparam(
     }
 }
 
-machine fill_rval_subst(
-    mono: @|mcor|::MonoTable,
-    base_idx: u64,
-    k: u64,
-    sub: @mutable |mcor|::TypeSubst
-)
-    requires base_idx <= 2048
-    terminates?
-{
-    transition k < 16 && base_idx < 2048 - k {
-        true -> {
-            sub.arg_kinds[k] = mono.arg_kinds[base_idx + k];
-            sub.arg_types[k] = mono.arg_types[base_idx + k];
-            sub.arg_consts[k] = mono.arg_consts[base_idx + k];
-            fill_rval_subst(mono, base_idx, k + 1, sub)
-        },
-        _ -> {
-        }
-    }
-}
-
-// Reconstruct the monomorphization TypeSubst for a monomorphized data declaration `did`.
 public machine extract_data_rval_subst(
     prog: @|pops|::ProgramArena,
     mono: @|mcor|::MonoTable,
@@ -77,23 +55,7 @@ public machine extract_data_rval_subst(
 ) -> |mcor|::TypeSubst
     terminates?
 {
-    transition did > 0 && did < |arena|::MAX_DECLS {
-        true -> {
-            let d: |ptab|::Decl = prog.decls[did];
-            let mid: u64 = d.mono_id;
-            match d.mono_origin_decl > 0 && mid > 0 && mid < 128 {
-                true -> {
-                    mutable sub: |mcor|::TypeSubst = |mcor|::empty_subst();
-                    sub.template_decl = d.mono_origin_decl;
-                    sub.arg_count = mono.arg_count[mid];
-                    fill_rval_subst(mono, mid * 16, 0, @mutable sub);
-                    sub
-                },
-                _ -> |mcor|::empty_subst()
-            }
-        },
-        _ -> |mcor|::empty_subst()
-    }
+    |mcor|::concrete_data_subst(prog, mono, did)
 }
 
 // Reject construction of a sum variant marked uninhabited by its type guard (`requires T == ...`).

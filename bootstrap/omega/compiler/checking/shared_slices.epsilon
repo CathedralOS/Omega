@@ -149,7 +149,7 @@ machine OmegaScalarCompiler::check_slice_range(
         }
     }
     machine constant_count(collection: i32, range: OmegaRangeExpressionSyntax, image: i32, count: i32) {
-        transition count > 0 {
+        transition count >= 0 {
             true -> constant_bounds(collection, range, image, count)
             _ -> unsupported()
         }
@@ -196,7 +196,7 @@ machine OmegaScalarCompiler::check_slice_range(
         }
     }
     machine count(collection: i32, range: OmegaRangeExpressionSyntax, length: i32) {
-        transition length > 0 {
+        transition length >= 0 {
             true -> bounds(collection, range, length)
             _ -> unsupported()
         }
@@ -1709,7 +1709,17 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
             (self.statement_arm_stable_goal(state_index, before,
                 OmegaGuardGoal::IndexAtLength(index, slot, strict)) == 1) {
             true -> return 1
-            _ -> subtraction(self.immutable_value_source(index))
+            _ -> guarded_origin(self.immutable_value_source(index))
+        }
+    }
+    machine guarded_origin(expr: i32) {
+        transition (expr != index) && (self.stable_predicate(state_index, expr) == 1) &&
+            (((guard >= 0) &&
+                (self.guard_implies(OmegaGuardGoal::IndexAtLength(expr, slot, strict), guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(state_index, before,
+                OmegaGuardGoal::IndexAtLength(expr, slot, strict)) == 1)) {
+            true -> return 1
+            _ -> subtraction(expr)
         }
     }
     // A checked unsigned subtraction from slot.length stays at or below
@@ -2035,7 +2045,7 @@ machine OmegaScalarCompiler::check_array_view_cast(@mutable self, source: @[u8],
         }
     }
     machine extent(collection: i32, length: i32) {
-        transition length > 0 {
+        transition length >= 0 {
             true -> return self.retain_fixed_slice(source, expression, collection, 0, length, target)
             _ -> unsupported()
         }

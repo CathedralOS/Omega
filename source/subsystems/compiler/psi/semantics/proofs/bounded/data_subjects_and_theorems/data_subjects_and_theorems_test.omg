@@ -1,0 +1,107 @@
+use data_subjects_and_theorems.omg as dst;
+
+public trait BoundedDataSubjectsAndTheoremsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_subject_uniqueness_and_carrier_binders()
+    satisfies BoundedDataSubjectsAndTheoremsTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|dst|::subjects_are_unique(empty, 0u64));
+    assert_true(|dst|::subjects_are_unique(empty, 1u64));
+
+    let pair_ok: [u64; 8] = [3u64, 7u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|dst|::subjects_are_unique(pair_ok, 2u64));
+
+    let pair_dup: [u64; 8] = [7u64, 7u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(!|dst|::subjects_are_unique(pair_dup, 2u64));
+
+    let four_ok: [u64; 8] = [10u64, 2u64, 9u64, 5u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|dst|::subjects_are_unique(four_ok, 4u64));
+
+    let four_dup: [u64; 8] = [10u64, 2u64, 9u64, 2u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(!|dst|::subjects_are_unique(four_dup, 4u64));
+
+    assert_true(|dst|::carrier_bound_binder_count(|dst|::CARRIER_FIXED_SIGNED) == 2u64);
+    assert_true(|dst|::carrier_bound_binder_count(|dst|::CARRIER_FIXED_UNSIGNED) == 2u64);
+    assert_true(|dst|::carrier_bound_binder_count(|dst|::CARRIER_ADDRESS) == 1u64);
+    assert_true(|dst|::carrier_bound_binder_count(|dst|::CARRIER_BOOLEAN) == 0u64);
+    assert_true(|dst|::carrier_bound_binder_count(|dst|::CARRIER_IEEE_FLOAT) == 0u64);
+    assert_true(|dst|::carrier_bound_binder_count(|dst|::CARRIER_UNBOUNDED_SIGNED) == 0u64);
+}
+
+public machine test_hypothesis_constant_shift_and_disjunct_injection()
+    satisfies BoundedDataSubjectsAndTheoremsTests::run
+    crashes? Trap
+    terminates?
+{
+    let ok: |dst|::ShiftConstantResult = |dst|::shift_closed_hypothesis_constant(2u64, 10u64, 5u64, 1000u64);
+    assert_true(ok.closed);
+    assert_true(ok.shifted == 12u64);
+
+    let out_of_block: |dst|::ShiftConstantResult = |dst|::shift_closed_hypothesis_constant(5u64, 10u64, 5u64, 1000u64);
+    assert_true(!out_of_block.closed);
+
+    let overflow: |dst|::ShiftConstantResult = |dst|::shift_closed_hypothesis_constant(1u64, 998u64, 5u64, 1000u64);
+    assert_true(!overflow.closed);
+
+    let single: |dst|::InjectionPlan = |dst|::plan_disjunct_injection(1u64, 0u64);
+    assert_true(single.ones_count == 0u64);
+    assert_true(!single.has_trailing_zero);
+
+    let first_of_three: |dst|::InjectionPlan = |dst|::plan_disjunct_injection(3u64, 0u64);
+    assert_true(first_of_three.ones_count == 0u64);
+    assert_true(first_of_three.has_trailing_zero);
+
+    let mid_of_three: |dst|::InjectionPlan = |dst|::plan_disjunct_injection(3u64, 1u64);
+    assert_true(mid_of_three.ones_count == 1u64);
+    assert_true(mid_of_three.has_trailing_zero);
+
+    let last_of_three: |dst|::InjectionPlan = |dst|::plan_disjunct_injection(3u64, 2u64);
+    assert_true(last_of_three.ones_count == 2u64);
+    assert_true(!last_of_three.has_trailing_zero);
+}
+
+public machine test_case_exhaustion_and_data_identity()
+    satisfies BoundedDataSubjectsAndTheoremsTests::run
+    crashes? Trap
+    terminates?
+{
+    let perm_ok: [u64; 8] = [2u64, 0u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|dst|::validate_case_exhaustion_permutation(perm_ok, 3u64, 3u64) == |dst|::EXHAUST_OK);
+
+    let omitted: [u64; 8] = [0u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|dst|::validate_case_exhaustion_permutation(omitted, 2u64, 3u64) == |dst|::EXHAUST_OMITTED_CASE);
+
+    let dup: [u64; 8] = [1u64, 1u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|dst|::validate_case_exhaustion_permutation(dup, 3u64, 3u64) == |dst|::EXHAUST_DUPLICATE_CASE);
+
+    let unknown: [u64; 8] = [0u64, 4u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|dst|::validate_case_exhaustion_permutation(unknown, 3u64, 3u64) == |dst|::EXHAUST_UNKNOWN_CASE);
+
+    // Data identity fast-skip when no data subjects exist.
+    assert_true(|dst|::check_data_identity_inputs(false, 2u64, true, true, 1u64, 1u64, 1u64, 1u64) == |dst|::DATA_ID_SKIP);
+    // Matching declaration & clause types: OK.
+    assert_true(|dst|::check_data_identity_inputs(true, 2u64, true, true, 4u64, 4u64, 4u64, 4u64) == |dst|::DATA_ID_OK);
+    // Mismatched declarations: MISMATCH.
+    assert_true(|dst|::check_data_identity_inputs(true, 2u64, true, true, 4u64, 5u64, 4u64, 5u64) == |dst|::DATA_ID_MISMATCH);
+}

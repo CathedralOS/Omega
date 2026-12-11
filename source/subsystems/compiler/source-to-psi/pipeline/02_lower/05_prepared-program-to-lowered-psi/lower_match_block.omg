@@ -6191,14 +6191,7 @@ public machine lower_one_match_arm(
                         }
                 }
         };
-        let sum_mid: u64 = match sum_did > 0 && sum_did < |arena|::MAX_DECLS {
-            true -> prog.decls[sum_did].mono_id,
-            _ -> 0
-        };
-        let sum_sub: |mcor|::TypeSubst = match sum_mid > 0 {
-            true -> |mono|::load_subst(mono, sum_mid),
-            _ -> |mono|::empty_subst()
-        };
+        let sum_sub: |mcor|::TypeSubst = |mcor|::concrete_data_subst(prog, mono, sum_did);
         let rec_ty: u16 = |mfld|::recovered_case_type_eq(src, prog, sum_did, @sum_sub, v_s, v_l, res_ty);
         transition after_pat > 0 && after_pat < 4094 && |lcor|::tok_kind(ts, after_pat) == |lex|::TOK_ARROW {
             true -> assume_and_finish_sum(src, prog, mono, prov, ts, br_id, after_pat + 1, subj_pid, res_p, res_ty, rec_ty, saved_pc, pos, base, ir),

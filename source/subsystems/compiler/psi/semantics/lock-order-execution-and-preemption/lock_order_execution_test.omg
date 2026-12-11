@@ -1,0 +1,78 @@
+use lock_order_execution.omg as loe;
+
+public trait LockOrderExecutionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_execution_order_and_worker_gating()
+    satisfies LockOrderExecutionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Unsummarized entry fails closed.
+    assert_true(|loe|::gate_execution_order_entry(false, false, false, false, false, false, false, false, false, false, false) == |loe|::CHECK_UNPROVED);
+    // Open interface allows cycle_wait_formals when strict mode is active without other failures.
+    assert_true(|loe|::gate_execution_order_entry(true, true, false, false, false, false, true, false, true, false, false) == |loe|::CHECK_OK);
+    // Closed interface rejects cycle_wait_formals.
+    assert_true(|loe|::gate_execution_order_entry(true, true, false, false, false, false, false, false, true, false, false) == |loe|::CHECK_UNPROVED);
+    // Serial worker check skips concurrent checks.
+    assert_true(|loe|::check_concurrent_worker_summary(true, false, true, true, true, true, true, 2000u64, true) == |loe|::CHECK_OK);
+    // Worker holding a lock on return reports Deadlock; exceeding 1024 nested workers reports Unproved.
+    assert_true(|loe|::check_concurrent_worker_summary(false, true, false, false, false, true, false, 1u64, false) == |loe|::CHECK_DEADLOCK);
+    assert_true(|loe|::check_concurrent_worker_summary(false, true, false, false, false, false, false, 1025u64, false) == |loe|::CHECK_UNPROVED);
+    assert_true(|loe|::check_concurrent_worker_summary(false, true, false, false, false, false, false, 4u64, false) == |loe|::CHECK_OK);
+}
+
+public machine test_interrupt_wait_discharge()
+    satisfies LockOrderExecutionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Diverging handler can never discharge an interrupt wait.
+    assert_true(!|loe|::handler_enables_interrupt_wait(true, false, true, true, true, true));
+    // Predicate mode requires all predicates implied regardless of fallback writes.
+    assert_true(|loe|::handler_enables_interrupt_wait(false, true, true, false, false, false));
+    assert_true(!|loe|::handler_enables_interrupt_wait(false, true, false, true, true, true));
+    // Non-predicate mode accepts non-zero write effect, non-zero guaranteed signal, or zero with counter-signal.
+    assert_true(|loe|::handler_enables_interrupt_wait(false, false, false, true, false, false));
+    assert_true(|loe|::handler_enables_interrupt_wait(false, false, false, false, true, false));
+    assert_true(|loe|::handler_enables_interrupt_wait(false, false, false, false, false, true));
+    assert_true(!|loe|::handler_enables_interrupt_wait(false, false, false, false, false, false));
+}
+
+public machine test_context_swap_and_preemption_checks()
+    satisfies LockOrderExecutionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Swapping parameter 2 <-> 0 preserves distinct non-zero parameters.
+    assert_true(|loe|::swap_context_param(2u64, 2u64) == 0u64);
+    assert_true(|loe|::swap_context_param(0u64, 2u64) == 2u64);
+    assert_true(|loe|::swap_context_param(1u64, 2u64) == 1u64);
+
+    assert_true(|loe|::is_shared_context_edge(0u64, 0u64));
+    assert_true(!|loe|::is_shared_context_edge(0u64, 1u64));
+    assert_true(!|loe|::is_shared_context_edge(1u64, 0u64));
+
+    assert_true(|loe|::check_preemption_pair(false, true, false, true, false) == |loe|::CHECK_DEADLOCK);
+    assert_true(|loe|::check_preemption_pair(false, false, true, true, false) == |loe|::CHECK_UNPROVED);
+    assert_true(|loe|::check_preemption_pair(false, false, false, true, true) == |loe|::CHECK_UNPROVED);
+    assert_true(|loe|::check_preemption_pair(false, false, false, true, false) == |loe|::CHECK_OK);
+}

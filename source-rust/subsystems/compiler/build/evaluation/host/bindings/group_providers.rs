@@ -25,17 +25,22 @@ impl TerminalBuildBindingHost {
         let [request] = requests else {
             return Err(refuse());
         };
+        let shape = self.group_shape.as_ref().ok_or_else(refuse)?;
         if request.root().artifact() != self.artifact.semantic()
             || request.argument_index() != 0
             || request.access() != terminal_psi::StructuralAccess::MutableBorrow
             || !request.argument_path().is_empty()
             || !request.referent().is_empty()
-            || !(self.group_requests.iter().any(|call| call.site.boundary == boundary)
-                && self.group_shape.as_ref().is_some_and(|shape| shape.referent() == request.view_type())
+            || !(shape.referent() == request.view_type()
+                && self
+                    .group_requests
+                    .iter()
+                    .any(|call| call.site.boundary == boundary)
                 || self.calls.iter().any(|call| {
-                call.site.boundary == boundary && matches!(call.operand,
-                    Some(TerminalBuildBindingOperand::TestGroup { referent }) if referent == request.view_type())
-            }))
+                    call.site.boundary == boundary
+                        && matches!(call.operand,
+                            Some(TerminalBuildBindingOperand::TestGroup { referent }) if referent == request.view_type())
+                }))
         {
             return Err(refuse());
         }
@@ -46,18 +51,23 @@ impl TerminalBuildBindingHost {
         {
             return Err(refuse());
         }
-        let shape = self.group_shape.as_ref().ok_or_else(refuse)?;
         let disabled = fields
             .binary_search_by(|field| field.path().cmp(&shape.disabled_path()))
             .map_err(|_| refuse())?;
+        let disabled_backing = fields[disabled].backing().ok_or_else(refuse)?;
+        let state = lock_state(&self.state).map_err(TerminalEffectRejection::new)?;
+        let group = state
+            .executed
+            .iter()
+            .position(|selection| {
+                matches!(selection, ActivationSelection::TestGroup(group) if group.owns_settings(disabled_backing.as_ref()))
+            })
+            .ok_or_else(refuse)?;
+        drop(state);
         let backings = fields
             .iter()
             .map(|field| field.backing().cloned().ok_or_else(refuse))
             .collect::<Result<Vec<_>, _>>()?;
-        let state = lock_state(&self.state).map_err(TerminalEffectRejection::new)?;
-        let group = state.executed.iter().position(|selection| {
-            matches!(selection, ActivationSelection::TestGroup(group) if group.owns_settings(backings[disabled].as_ref()))
-        }).ok_or_else(refuse)?;
         Ok((group, request.root(), vec![backings]))
     }
 }

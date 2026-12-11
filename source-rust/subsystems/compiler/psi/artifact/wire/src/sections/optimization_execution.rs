@@ -100,20 +100,20 @@ pub fn build_identity_optimization_execution_record(
 pub fn encode_psi_optimization_execution_record(
     record: &PsiOptimizationExecutionRecord,
 ) -> Vec<u8> {
-    let selections = record.selections.encode();
-    // 8 (magic) + 2 (format marker) + 8 (selections len) + selections + 2 * 34 (identities).
-    let mut bytes = Vec::with_capacity(18 + selections.len() + 68);
-    bytes.extend_from_slice(MAGIC);
-    crate::codec_bytes::push_encoded(&mut bytes, FORMAT_MARKER.to_le_bytes());
-    bytes.extend_from_slice(
-        &u64::try_from(selections.len())
+    let selection_bytes = record.selections.encode();
+    // 8 (magic) + 2 (format marker) + 8 (selection length) + selections + 2 * 34 (identities).
+    let mut encoded_record = Vec::with_capacity(18 + selection_bytes.len() + 68);
+    encoded_record.extend_from_slice(MAGIC);
+    crate::codec_bytes::push_encoded(&mut encoded_record, FORMAT_MARKER.to_le_bytes());
+    encoded_record.extend_from_slice(
+        &u64::try_from(selection_bytes.len())
             .expect("the in-memory optimization selection fits u64")
             .to_le_bytes(),
     );
-    bytes.extend_from_slice(&selections);
-    append_terminal_identity(&mut bytes, record.input_semantic);
-    append_terminal_identity(&mut bytes, record.output_semantic);
-    bytes
+    encoded_record.extend_from_slice(&selection_bytes);
+    append_terminal_identity(&mut encoded_record, record.input_semantic);
+    append_terminal_identity(&mut encoded_record, record.output_semantic);
+    encoded_record
 }
 
 pub fn decode_psi_optimization_execution_record(
@@ -123,13 +123,15 @@ pub fn decode_psi_optimization_execution_record(
     if cursor.take(MAGIC.len())? != MAGIC {
         return Err(PsiOptimizationExecutionRecordDecodeError::InvalidMagic);
     }
-    let marker = cursor.u16()?;
-    if marker != FORMAT_MARKER {
-        return Err(PsiOptimizationExecutionRecordDecodeError::UnsupportedFormatMarker(marker));
+    let format_marker = cursor.u16()?;
+    if format_marker != FORMAT_MARKER {
+        return Err(
+            PsiOptimizationExecutionRecordDecodeError::UnsupportedFormatMarker(format_marker),
+        );
     }
-    let selections_len = usize::try_from(cursor.u64()?)
+    let selection_byte_count = usize::try_from(cursor.u64()?)
         .map_err(|_| PsiOptimizationExecutionRecordDecodeError::UnexpectedEnd)?;
-    let selections = PsiOptimizationSelections::decode(cursor.take(selections_len)?)
+    let selections = PsiOptimizationSelections::decode(cursor.take(selection_byte_count)?)
         .map_err(PsiOptimizationExecutionRecordDecodeError::Selection)?;
     let input_semantic = decode_terminal_identity(&mut cursor)?;
     let output_semantic = decode_terminal_identity(&mut cursor)?;

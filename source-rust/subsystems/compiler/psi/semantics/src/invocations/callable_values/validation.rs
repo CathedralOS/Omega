@@ -24,12 +24,14 @@ impl<'p> CallableValueView<'p> {
         implementations: &[CallableBoundaryImplementation],
     ) -> CallableValueResult<Vec<CallableBoundaryImplementation>> {
         let mut bindings = implementations.to_vec();
-        bindings.sort_unstable_by_key(|binding| binding.boundary);
-        if bindings
-            .windows(2)
-            .any(|pair| pair[0].boundary == pair[1].boundary)
-        {
-            return Err("callable boundary application has competing selected bodies");
+        if bindings.len() > 1 {
+            bindings.sort_unstable_by_key(|binding| binding.boundary);
+            if bindings
+                .windows(2)
+                .any(|pair| pair[0].boundary == pair[1].boundary)
+            {
+                return Err("callable boundary application has competing selected bodies");
+            }
         }
         for binding in &bindings {
             self.body(binding.machine)?;
@@ -93,9 +95,9 @@ impl<'p> CallableValueView<'p> {
         invocation: &CallableInvocation,
     ) -> CallableValueResult<()> {
         let body = self.body(caller)?;
-        if *self.bound(body.invocation(invocation.site)?)? != *invocation
-            || invocation.operation != invocation.site.operation()
+        if invocation.operation != invocation.site.operation()
             || invocation.structural_actual_types.len() != invocation.structural_arguments.len()
+            || *self.bound(body.invocation(invocation.site)?)? != *invocation
             || invocation
                 .scalar_arguments
                 .iter()
@@ -187,21 +189,18 @@ impl<'p> CallableValueView<'p> {
             if ordinal >= actions.len() {
                 return Err("callable cleanup action ordinal is stale");
             }
-            let flow = self.flow(caller)?;
-            let mut analysis =
-                DescriptorAnalysis::with_reference_slots(self.structural_types, self.graph);
-            for action in &actions[..ordinal] {
-                let prior = crate::descriptor_lifetimes::descriptor_location(
-                    self.structural_types,
-                    action.place(),
-                    *flow
-                        .place_types
-                        .get(&action.place())
-                        .ok_or("earlier cleanup has no exact storage declaration")?,
-                    action.path(),
-                    None,
-                )
-                .ok_or("earlier cleanup has no exact storage projection")?;
+            if ordinal > 0 {
+                let flow = self.flow(caller)?;
+                let mut analysis = match self.type_index {
+                    Some(index) => DescriptorAnalysis::with_reference_slots_indexed(
+                        self.structural_types,
+                        index,
+                        self.graph,
+                    ),
+                    None => {
+                        DescriptorAnalysis::with_reference_slots(self.structural_types, self.graph)
+                    }
+                };
                 let direct = |location: &DescriptorLocation| {
                     !location.path.contains(&DescriptorPathSegment::Referent)
                         && flow.places.iter().any(|place| {
@@ -220,20 +219,42 @@ impl<'p> CallableValueView<'p> {
                 let left = analysis
                     .location(caller, invocation.position, location)
                     .or_else(|| direct(location).then(|| location.clone()));
-                let right = analysis
-                    .location(caller, invocation.position, &prior)
-                    .or_else(|| direct(&prior).then(|| prior.clone()));
-                if match (left, right) {
-                    (Some(left), Some(right)) => left.overlaps(&right),
-                    _ => true,
-                } {
-                    if matches!(
-                        action,
-                        terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
-                    ) {
-                        return Ok(CallableActualValue::Ceiling(input.contract));
+                for action in &actions[..ordinal] {
+                    let action_root_type = *flow
+                        .place_types
+                        .get(&action.place())
+                        .ok_or("earlier cleanup has no exact storage declaration")?;
+                    let prior = match self.type_index {
+                        Some(index) => index.descriptor_location(
+                            action.place(),
+                            action_root_type,
+                            action.path(),
+                            None,
+                        ),
+                        None => crate::descriptor_lifetimes::descriptor_location(
+                            self.structural_types,
+                            action.place(),
+                            action_root_type,
+                            action.path(),
+                            None,
+                        ),
                     }
-                    return Err("callable cleanup input was retired by an earlier action");
+                    .ok_or("earlier cleanup has no exact storage projection")?;
+                    let right = analysis
+                        .location(caller, invocation.position, &prior)
+                        .or_else(|| direct(&prior).then(|| prior.clone()));
+                    if match (&left, right) {
+                        (Some(left), Some(right)) => left.overlaps(&right),
+                        _ => true,
+                    } {
+                        if matches!(
+                            action,
+                            terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
+                        ) {
+                            return Ok(CallableActualValue::Ceiling(input.contract));
+                        }
+                        return Err("callable cleanup input was retired by an earlier action");
+                    }
                 }
             }
         }

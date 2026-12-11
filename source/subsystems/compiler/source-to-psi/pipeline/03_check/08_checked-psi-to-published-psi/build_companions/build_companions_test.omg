@@ -1,0 +1,349 @@
+use protocol_classification.omg;
+use locator_shapes.omg;
+
+public trait Stage08BuildCompanionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_protocol_classification_and_companion_authority()
+    satisfies Stage08BuildCompanionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Authorized SandboxOutput::write in SandboxStreams companion file.
+    let sandbox_write: |protocol_classification|::BoundaryProtocolInput = |protocol_classification|::BoundaryProtocolInput {
+        owner_is_boundary: true,
+        owner_name_code: |protocol_classification|::OWNER_NAME_SANDBOX_OUTPUT,
+        requirement_name_code: |protocol_classification|::REQ_NAME_WRITE,
+        companion_file_code: |protocol_classification|::COMPANION_FILE_SANDBOX_STREAMS,
+        has_matching_toolchain_core_root: false,
+        is_official_build_protocol: false
+    };
+    let sandbox_classified: |protocol_classification|::BoundaryProtocolClassification = |protocol_classification|::classify_boundary_protocol(sandbox_write);
+    assert_equal_u32(sandbox_classified.status, |protocol_classification|::COMPANION_OK);
+    assert_equal_u32(sandbox_classified.protocol_kind, |protocol_classification|::PROTOCOL_KIND_REQUEST);
+    assert_equal_u32(sandbox_classified.action_code, |protocol_classification|::ACTION_SANDBOX_WRITE);
+
+    // User package spoofing SandboxOutput::write (COMPANION_FILE_NONE) must NOT acquire host service.
+    mutable spoofed_sandbox: |protocol_classification|::BoundaryProtocolInput = sandbox_write;
+    spoofed_sandbox.companion_file_code = |protocol_classification|::COMPANION_FILE_NONE;
+    let spoofed_classified: |protocol_classification|::BoundaryProtocolClassification = |protocol_classification|::classify_boundary_protocol(spoofed_sandbox);
+    assert_equal_u32(spoofed_classified.protocol_kind, |protocol_classification|::PROTOCOL_KIND_NONE);
+
+    // SystemFilesystem requires matching toolchain core root.
+    let system_fs: |protocol_classification|::BoundaryProtocolInput = |protocol_classification|::BoundaryProtocolInput {
+        owner_is_boundary: true,
+        owner_name_code: |protocol_classification|::OWNER_NAME_FILESYSTEM,
+        requirement_name_code: |protocol_classification|::REQ_NAME_FS_READ_ALL,
+        companion_file_code: |protocol_classification|::COMPANION_FILE_SYSTEM_FILESYSTEM,
+        has_matching_toolchain_core_root: true,
+        is_official_build_protocol: false
+    };
+    let system_fs_ok: |protocol_classification|::BoundaryProtocolClassification = |protocol_classification|::classify_boundary_protocol(system_fs);
+    assert_equal_u32(system_fs_ok.protocol_kind, |protocol_classification|::PROTOCOL_KIND_FILESYSTEM);
+    assert_equal_u32(system_fs_ok.action_code, |protocol_classification|::ACTION_READ_ALL);
+
+    // Unknown BuildProductOperations member must refuse.
+    let bad_query: |protocol_classification|::BoundaryProtocolInput = |protocol_classification|::BoundaryProtocolInput {
+        owner_is_boundary: true,
+        owner_name_code: |protocol_classification|::OWNER_NAME_BUILD_PRODUCT_PROTOCOL,
+        requirement_name_code: |protocol_classification|::REQ_NAME_UNKNOWN,
+        companion_file_code: |protocol_classification|::COMPANION_FILE_NONE,
+        has_matching_toolchain_core_root: false,
+        is_official_build_protocol: true
+    };
+    let bad_query_result: |protocol_classification|::BoundaryProtocolClassification = |protocol_classification|::classify_boundary_protocol(bad_query);
+    assert_equal_u32(bad_query_result.status, |protocol_classification|::COMPANION_ERR_UNKNOWN_OPERATION);
+}
+
+public machine test_native_actions_provider_options_and_designated_operands()
+    satisfies Stage08BuildCompanionsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_u32(
+        |protocol_classification|::verify_native_action_agreement(
+            |protocol_classification|::BINDING_ACTION_BIND_NATIVE,
+            |protocol_classification|::BUILD_OP_NATIVE_BINDING
+        ),
+        |protocol_classification|::COMPANION_OK
+    );
+    assert_equal_u32(
+        |protocol_classification|::verify_native_action_agreement(
+            |protocol_classification|::BINDING_ACTION_BIND_NATIVE,
+            |protocol_classification|::BUILD_OP_NATIVE_EXPORT
+        ),
+        |protocol_classification|::COMPANION_ERR_NATIVE_OPERATION_DISAGREEMENT
+    );
+
+    mutable records: [|protocol_classification|::RecordOwnerRow; 2];
+    records[0u64] = |protocol_classification|::RecordOwnerRow {
+        structural_type_id: 10u32,
+        is_build_prelude_symbol: true,
+        prelude_type_code: |protocol_classification|::PRELUDE_TYPE_TEST_GROUP_SETTINGS
+    };
+    records[1u64] = |protocol_classification|::RecordOwnerRow {
+        structural_type_id: 11u32,
+        is_build_prelude_symbol: true,
+        prelude_type_code: |protocol_classification|::PRELUDE_TYPE_COMPOSITION_MODE
+    };
+    mutable mode_cases: [|protocol_classification|::ProviderOptionCaseRow; 2];
+    mode_cases[0u64] = |protocol_classification|::ProviderOptionCaseRow {
+        case_id: 0u32,
+        case_name_code: |protocol_classification|::SUM_CASE_FUSED,
+        field_count: 0u32
+    };
+    mode_cases[1u64] = |protocol_classification|::ProviderOptionCaseRow {
+        case_id: 1u32,
+        case_name_code: |protocol_classification|::SUM_CASE_INDEPENDENT,
+        field_count: 0u32
+    };
+
+    // Targeted borrowed TestGroupSettings loan succeeds.
+    let borrowed_group_sig: |protocol_classification|::BoundaryOperandSignature = |protocol_classification|::BoundaryOperandSignature {
+        structural_parameter_count: 1u32,
+        parameter_access: |protocol_classification|::ACCESS_BORROWED,
+        parameter_structural_type_id: 10u32,
+        is_sum_shape: false
+    };
+    let group_outcome: |protocol_classification|::ProviderOptionOutcome = |protocol_classification|::verify_provider_option_operand(
+        true,
+        borrowed_group_sig,
+        @records[..],
+        @mode_cases[..]
+    );
+    assert_equal_u32(group_outcome.status, |protocol_classification|::COMPANION_OK);
+    assert_equal_u32(group_outcome.operand_kind, |protocol_classification|::OPTION_RESULT_TEST_GROUP);
+
+    // Owned CompositionMode sum passes; non-empty field on sum case refuses.
+    let owned_mode_sig: |protocol_classification|::BoundaryOperandSignature = |protocol_classification|::BoundaryOperandSignature {
+        structural_parameter_count: 1u32,
+        parameter_access: |protocol_classification|::ACCESS_OWNED,
+        parameter_structural_type_id: 11u32,
+        is_sum_shape: true
+    };
+    let mode_ok: |protocol_classification|::ProviderOptionOutcome = |protocol_classification|::verify_provider_option_operand(
+        true,
+        owned_mode_sig,
+        @records[..],
+        @mode_cases[..]
+    );
+    assert_equal_u32(mode_ok.status, |protocol_classification|::COMPANION_OK);
+    assert_equal_u64(mode_ok.validated_case_count, 2u64);
+
+    mode_cases[1u64].field_count = 1u32;
+    let mode_bad_case: |protocol_classification|::ProviderOptionOutcome = |protocol_classification|::verify_provider_option_operand(
+        true,
+        owned_mode_sig,
+        @records[..],
+        @mode_cases[..]
+    );
+    assert_equal_u32(mode_bad_case.status, |protocol_classification|::COMPANION_ERR_PROVIDER_OPTION_INVALID_CASE);
+
+    // Designated operands: exact match passes; unconsumed operand refuses.
+    mutable operands: [|protocol_classification|::DesignatedOperandSite; 2];
+    operands[0u64] = |protocol_classification|::DesignatedOperandSite {
+        machine_id: 1u32,
+        operation_id: 4u32,
+        request_id: 10u32,
+        consumed: false
+    };
+    operands[1u64] = |protocol_classification|::DesignatedOperandSite {
+        machine_id: 2u32,
+        operation_id: 7u32,
+        request_id: 11u32,
+        consumed: false
+    };
+    mutable calls: [|protocol_classification|::SelectionCallSite; 2];
+    calls[0u64] = |protocol_classification|::SelectionCallSite { machine_id: 2u32, operation_id: 7u32 };
+    calls[1u64] = |protocol_classification|::SelectionCallSite { machine_id: 1u32, operation_id: 4u32 };
+    assert_equal_u32(
+        |protocol_classification|::consume_and_verify_designated_operands(@mutable operands[..], @calls[..]),
+        |protocol_classification|::COMPANION_OK
+    );
+
+    operands[0u64].consumed = false;
+    operands[1u64].consumed = false;
+    mutable one_call: [|protocol_classification|::SelectionCallSite; 1];
+    one_call[0u64] = calls[0u64];
+    assert_equal_u32(
+        |protocol_classification|::consume_and_verify_designated_operands(@mutable operands[..], @one_call[..]),
+        |protocol_classification|::COMPANION_ERR_DESIGNATED_OPERAND_UNCONSUMED
+    );
+}
+
+public machine test_native_locator_shape_graph_and_cycle_detection()
+    satisfies Stage08BuildCompanionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Type 0: Scalar; Type 1: FixedArray of Type 0; Type 2: Record with Scalar + Structural(Type 1) + SharedBytes.
+    mutable types: [|locator_shapes|::StructuralTypeDescriptor; 3];
+    types[0u64] = |locator_shapes|::StructuralTypeDescriptor {
+        structural_type_id: 0u32,
+        owns_linear_claim: false,
+        has_quotient_carrier: false,
+        shape_kind: |locator_shapes|::STRUCTURAL_KIND_SCALAR,
+        array_element_type_id: 0u32,
+        array_has_literal_extent: true,
+        field_start: 0u32,
+        field_count: 0u32,
+        case_start: 0u32,
+        case_count: 0u32
+    };
+    types[1u64] = |locator_shapes|::StructuralTypeDescriptor {
+        structural_type_id: 1u32,
+        owns_linear_claim: false,
+        has_quotient_carrier: false,
+        shape_kind: |locator_shapes|::STRUCTURAL_KIND_FIXED_ARRAY,
+        array_element_type_id: 0u32,
+        array_has_literal_extent: true,
+        field_start: 0u32,
+        field_count: 0u32,
+        case_start: 0u32,
+        case_count: 0u32
+    };
+    types[2u64] = |locator_shapes|::StructuralTypeDescriptor {
+        structural_type_id: 2u32,
+        owns_linear_claim: false,
+        has_quotient_carrier: false,
+        shape_kind: |locator_shapes|::STRUCTURAL_KIND_RECORD,
+        array_element_type_id: 0u32,
+        array_has_literal_extent: true,
+        field_start: 0u32,
+        field_count: 3u32,
+        case_start: 0u32,
+        case_count: 0u32
+    };
+
+    mutable record_fields: [|locator_shapes|::StructuralFieldDescriptor; 3];
+    record_fields[0u64] = |locator_shapes|::StructuralFieldDescriptor {
+        is_erased: false,
+        has_label: true,
+        storage_kind: |locator_shapes|::FIELD_STORAGE_SCALAR,
+        child_structural_type_id: 0u32
+    };
+    record_fields[1u64] = |locator_shapes|::StructuralFieldDescriptor {
+        is_erased: false,
+        has_label: true,
+        storage_kind: |locator_shapes|::FIELD_STORAGE_STRUCTURAL,
+        child_structural_type_id: 1u32
+    };
+    record_fields[2u64] = |locator_shapes|::StructuralFieldDescriptor {
+        is_erased: false,
+        has_label: true,
+        storage_kind: |locator_shapes|::FIELD_STORAGE_SHARED_BYTES,
+        child_structural_type_id: 0u32
+    };
+    mutable sum_cases: [|locator_shapes|::StructuralCaseDescriptor; 1];
+    mutable case_fields: [|locator_shapes|::StructuralFieldDescriptor; 1];
+    mutable visit_states: [u8; 3];
+    mutable work_stack: [|locator_shapes|::ShapeTraversalFrame; 8];
+
+    assert_equal_u32(|locator_shapes|::verify_structural_type_table_unique(@types[..]), |locator_shapes|::SHAPE_OK);
+    assert_equal_u32(
+        |locator_shapes|::validate_native_locator_shape(
+            @types[..],
+            @record_fields[..],
+            @sum_cases[..],
+            @case_fields[..],
+            2u32,
+            @mutable visit_states[..],
+            @mutable work_stack[..]
+        ),
+        |locator_shapes|::SHAPE_OK
+    );
+
+    // Recursive owned shape (Type 1 -> Type 2 -> Type 1) must refuse.
+    types[1u64].array_element_type_id = 2u32;
+    visit_states[0u64] = |locator_shapes|::SHAPE_STATE_UNREAD;
+    visit_states[1u64] = |locator_shapes|::SHAPE_STATE_UNREAD;
+    visit_states[2u64] = |locator_shapes|::SHAPE_STATE_UNREAD;
+    assert_equal_u32(
+        |locator_shapes|::validate_native_locator_shape(
+            @types[..],
+            @record_fields[..],
+            @sum_cases[..],
+            @case_fields[..],
+            2u32,
+            @mutable visit_states[..],
+            @mutable work_stack[..]
+        ),
+        |locator_shapes|::SHAPE_ERR_RECURSIVE_OWNED_SHAPE
+    );
+
+    // Linear claim on locator record must refuse.
+    types[1u64].array_element_type_id = 0u32;
+    types[2u64].owns_linear_claim = true;
+    visit_states[0u64] = |locator_shapes|::SHAPE_STATE_UNREAD;
+    visit_states[1u64] = |locator_shapes|::SHAPE_STATE_UNREAD;
+    visit_states[2u64] = |locator_shapes|::SHAPE_STATE_UNREAD;
+    assert_equal_u32(
+        |locator_shapes|::validate_native_locator_shape(
+            @types[..],
+            @record_fields[..],
+            @sum_cases[..],
+            @case_fields[..],
+            2u32,
+            @mutable visit_states[..],
+            @mutable work_stack[..]
+        ),
+        |locator_shapes|::SHAPE_ERR_LINEAR_OR_QUOTIENT
+    );
+}
+
+public machine test_native_formation_ownership_deduplication()
+    satisfies Stage08BuildCompanionsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable incoming: [|locator_shapes|::NativeFormationRow; 3];
+    incoming[0u64] = |locator_shapes|::NativeFormationRow { request_digest: 100u64, formation_digest: 500u64 };
+    incoming[1u64] = |locator_shapes|::NativeFormationRow { request_digest: 200u64, formation_digest: 600u64 };
+    incoming[2u64] = |locator_shapes|::NativeFormationRow { request_digest: 100u64, formation_digest: 500u64 };
+    mutable retained: [|locator_shapes|::NativeFormationRow; 4];
+
+    let ok_result: |locator_shapes|::NativeFormationCollectionResult = |locator_shapes|::collect_unique_native_formations(@incoming[..], @mutable retained[..]);
+    assert_equal_u32(ok_result.status, |locator_shapes|::SHAPE_OK);
+    assert_equal_u64(ok_result.unique_formation_count, 2u64);
+
+    // Competing formation digest for same request must refuse.
+    incoming[2u64].formation_digest = 501u64;
+    let conflict_result: |locator_shapes|::NativeFormationCollectionResult = |locator_shapes|::collect_unique_native_formations(
+        @incoming[..],
+        @mutable retained[..]
+    );
+    assert_equal_u32(conflict_result.status, |locator_shapes|::SHAPE_ERR_AMBIGUOUS_FORMATION_OWNERSHIP);
+}

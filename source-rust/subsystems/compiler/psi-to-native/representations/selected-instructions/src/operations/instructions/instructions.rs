@@ -773,8 +773,9 @@ pub enum SelectedInstructionKind {
     PackedSubF32x8Reg,
     PackedMulF32x8Reg,
     PackedFmaF32x8Reg,
-    PackedSdotAddI8x32ToI32x8Reg,
+    PackedSdotAddI8x32ToI32x8Reg { avx_vnni: bool },
     PackedUsdotAddU8I8x32ToI32x8Reg,
+    PackedAvxVnniDotAddU8I8x32Reg,
     PackedConvertF16x8ToF32x8Reg,
     PackedConvertF32x8ToF16x8Reg,
     PackedHsumF32x8ToF32Reg,
@@ -807,6 +808,9 @@ pub enum SelectedInstructionKind {
     PackedMaxF32x8Reg,
     PackedConvertF32x8ToI32x8SaturatingReg,
     PackedConvertI32x8ToF32x8Reg,
+    PackedCmpGtI16x16Reg,
+    PackedAndNotU8x32Reg,
+    PackedAbsDiffI16x16Reg,
     PackedWidenU8x16ToI16x16Reg,
     PackedWidenI16x8ToI32x8Reg,
     PackedAddU8x32Reg,
@@ -827,6 +831,7 @@ pub enum SelectedInstructionKind {
     PackedUnpackHighQuadwordsI16x16Reg,
     PackedNarrowPairInLanesI16x16ToU8x32Reg,
     PackedBlendHalvesI256Reg,
+    PackedInsertHigh128Of256Reg,
     PackedExtractLow128Of256Reg,
     PackedExtractHigh128Of256Reg,
     PackedWidenLowInLanesU8x32Reg,
@@ -1648,8 +1653,9 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedSubF32x8Reg
             | $crate::SelectedInstructionKind::PackedMulF32x8Reg
             | $crate::SelectedInstructionKind::PackedFmaF32x8Reg
-            | $crate::SelectedInstructionKind::PackedSdotAddI8x32ToI32x8Reg
+            | $crate::SelectedInstructionKind::PackedSdotAddI8x32ToI32x8Reg { .. }
             | $crate::SelectedInstructionKind::PackedUsdotAddU8I8x32ToI32x8Reg
+            | $crate::SelectedInstructionKind::PackedAvxVnniDotAddU8I8x32Reg
             | $crate::SelectedInstructionKind::PackedConvertF16x8ToF32x8Reg
             | $crate::SelectedInstructionKind::PackedConvertF32x8ToF16x8Reg
             | $crate::SelectedInstructionKind::PackedHsumF32x8ToF32Reg
@@ -1674,6 +1680,9 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedMaxF32x8Reg
             | $crate::SelectedInstructionKind::PackedConvertF32x8ToI32x8SaturatingReg
             | $crate::SelectedInstructionKind::PackedConvertI32x8ToF32x8Reg
+            | $crate::SelectedInstructionKind::PackedCmpGtI16x16Reg
+            | $crate::SelectedInstructionKind::PackedAndNotU8x32Reg
+            | $crate::SelectedInstructionKind::PackedAbsDiffI16x16Reg
             | $crate::SelectedInstructionKind::PackedWidenU8x16ToI16x16Reg
             | $crate::SelectedInstructionKind::PackedWidenI16x8ToI32x8Reg
             | $crate::SelectedInstructionKind::PackedAddU8x32Reg
@@ -1694,6 +1703,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedUnpackHighQuadwordsI16x16Reg
             | $crate::SelectedInstructionKind::PackedNarrowPairInLanesI16x16ToU8x32Reg
             | $crate::SelectedInstructionKind::PackedBlendHalvesI256Reg
+            | $crate::SelectedInstructionKind::PackedInsertHigh128Of256Reg
             | $crate::SelectedInstructionKind::PackedExtractLow128Of256Reg
             | $crate::SelectedInstructionKind::PackedExtractHigh128Of256Reg
             | $crate::SelectedInstructionKind::PackedWidenLowInLanesU8x32Reg

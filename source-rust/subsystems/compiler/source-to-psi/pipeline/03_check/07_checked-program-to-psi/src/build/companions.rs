@@ -97,7 +97,19 @@ pub(crate) fn produce(
     let mut companions = BuildCompanions::default();
     let mut formations = crate::source_state::product_operand::NativeBindingFormations::new(source);
     capture_declared_inputs(accepted, module, &mut companions, &mut formations)?;
-    let mut shapes = NativeLocatorShapes::new(module)?;
+    if elaboration.boundaries.is_empty() {
+        if correspondence
+            .designated
+            .iter()
+            .any(|(_, rows)| !rows.is_empty())
+        {
+            return Err(refused(
+                "a Build selection's designated operands reached no selection call",
+            ));
+        }
+        return Ok(companions);
+    }
+    let mut shapes = None;
     let mut native_authors = None;
     let mut protocols = elaboration.boundaries.map(|_, &symbol| (symbol, None));
     let mut operands: Vec<_> = correspondence
@@ -108,7 +120,9 @@ pub(crate) fn produce(
                 .map(move |(operation, operands)| ((machine, *operation), Some(operands)))
         })
         .collect();
-    operands.sort_unstable_by_key(|(site, _)| *site);
+    if operands.len() > 1 {
+        operands.sort_unstable_by_key(|(site, _)| *site);
+    }
     for machine in &module.machines {
         for invocation in machine.boundary_invocations() {
             let boundary = invocation.boundary;
@@ -185,8 +199,11 @@ pub(crate) fn produce(
                         else {
                             return Err(refused("a declaration query has no record result"));
                         };
-                        let result_shape =
-                            collect_shape(module, result.structural_type, &mut shapes)?;
+                        let result_shape = collect_shape(
+                            module,
+                            result.structural_type,
+                            ensure_shapes(module, &mut shapes)?,
+                        )?;
                         let selecting = *elaboration
                             .machines
                             .get(designated.selecting)
@@ -407,7 +424,7 @@ fn binding(
     accepted: &AcceptedTerminalSource,
     module: &TerminalModule,
     site: BuildCallSite,
-    shapes: &mut NativeLocatorShapes,
+    shapes: &mut Option<NativeLocatorShapes>,
     designated: &lowered_source_publication::DesignatedOperands,
     selection: &crate::source_state::expression::BuildSelectionCall,
 ) -> Result<TerminalBuildBindingCall, Diagnostic> {
@@ -645,20 +662,16 @@ fn capture_declared_inputs(
         terminal_psi::TargetMachineCallable::Machine(id) => elaboration.machines.get(id).copied(),
         _ => None,
     });
-    let mut selected: Vec<_> = elaboration
-        .machines
-        .iter()
-        .map(|(_, symbol)| (symbol.arena_index(), symbol.generation()))
-        .collect();
-    selected.sort_unstable();
-    selected.dedup();
+    let mut selected = arena::HandleSet::new();
+    for (_, &symbol) in elaboration.machines.iter() {
+        selected.insert(symbol);
+    }
     // Formation is checked for source in this compilation even when no branch
     // issues the request. Unselected Product source supplies no Build intent.
-    let machines = source.machines().iter().filter(|machine| {
-        selected
-            .binary_search(&(machine.symbol.arena_index(), machine.symbol.generation()))
-            .is_ok()
-    });
+    let machines = source
+        .machines()
+        .iter()
+        .filter(|machine| selected.contains(&machine.symbol));
     for occurrence in crate::source_state::product_operand::selections_in_machines(source, machines)
     {
         let declaration = occurrence.request;
@@ -810,7 +823,7 @@ fn native_locator(
     source: &AcceptedTerminalSource,
     boundary: BoundaryMachineId,
     module: &TerminalModule,
-    shapes: &mut NativeLocatorShapes,
+    shapes: &mut Option<NativeLocatorShapes>,
 ) -> Result<TerminalBuildNativeLocator, Diagnostic> {
     let record = owned_binding_operand(
         source,
@@ -835,7 +848,7 @@ fn native_locator(
                 .map_err(|diagnostics| refused(diagnostics::join_messages(&diagnostics)))?;
         TerminalBuildNativeLocatorKind::ForeignBinding { widths }
     };
-    let shape = collect_shape(module, record.record, shapes)?;
+    let shape = collect_shape(module, record.record, ensure_shapes(module, shapes)?)?;
     Ok(TerminalBuildNativeLocator {
         structural_type: record.record,
         kind,
@@ -847,7 +860,7 @@ fn native_export_locator(
     source: &AcceptedTerminalSource,
     boundary: BoundaryMachineId,
     module: &TerminalModule,
-    shapes: &mut NativeLocatorShapes,
+    shapes: &mut Option<NativeLocatorShapes>,
 ) -> Result<TerminalBuildNativeLocator, Diagnostic> {
     let record = owned_binding_operand(
         source,
@@ -866,7 +879,7 @@ fn native_export_locator(
         application.reference,
     )
     .map_err(|diagnostics| refused(diagnostics::join_messages(&diagnostics)))?;
-    let shape = collect_shape(module, record.record, shapes)?;
+    let shape = collect_shape(module, record.record, ensure_shapes(module, shapes)?)?;
     Ok(TerminalBuildNativeLocator {
         structural_type: record.record,
         kind: TerminalBuildNativeLocatorKind::ForeignExport { widths },
@@ -884,6 +897,16 @@ struct NativeLocatorShapes {
     rows: Vec<(StructuralTypeId, LocatorShapeState)>,
 }
 
+fn ensure_shapes<'a>(
+    module: &TerminalModule,
+    shapes: &'a mut Option<NativeLocatorShapes>,
+) -> Result<&'a mut NativeLocatorShapes, Diagnostic> {
+    if shapes.is_none() {
+        *shapes = Some(NativeLocatorShapes::new(module)?);
+    }
+    Ok(shapes.as_mut().expect("initialized above"))
+}
+
 impl NativeLocatorShapes {
     fn new(module: &TerminalModule) -> Result<Self, Diagnostic> {
         let mut rows = module
@@ -892,7 +915,9 @@ impl NativeLocatorShapes {
             .iter()
             .map(|row| (row.id, LocatorShapeState::Unread))
             .collect::<Vec<_>>();
-        rows.sort_unstable_by_key(|(id, _)| *id);
+        if !rows.is_sorted_by_key(|(id, _)| *id) {
+            rows.sort_unstable_by_key(|(id, _)| *id);
+        }
         if rows.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(refused("native locator type rows repeat an identity"));
         }

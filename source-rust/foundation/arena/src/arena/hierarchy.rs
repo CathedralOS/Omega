@@ -102,7 +102,7 @@ impl<T: HierarchyNode, Storage: HierarchyStorage<T>> HierarchyArena<T, Storage> 
             "hierarchy arena parent already has a child range"
         );
 
-        let children = self
+        let child_span = self
             .nodes
             .insert_many(children.into_iter().map(|mut child| {
                 child.set_parent(parent);
@@ -110,9 +110,9 @@ impl<T: HierarchyNode, Storage: HierarchyStorage<T>> HierarchyArena<T, Storage> 
                 child
             }));
 
-        self.nodes.get_mut(parent).set_children(children);
+        self.nodes.get_mut(parent).set_children(child_span);
 
-        children
+        child_span
     }
 
     pub fn insert_supplemental_child(&mut self, parent: Handle<T>, mut node: T) -> Handle<T> {

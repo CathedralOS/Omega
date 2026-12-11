@@ -412,28 +412,28 @@ fn run_pillar_self_host(
 fn parse_runtime_result_timing(stdout: &str) -> Result<(u64, u64), String> {
     let trimmed = stdout.trim();
     if trimmed.starts_with('{')
-        && let Ok(val) = serde_json::from_str::<Value>(trimmed)
-        && let (Some(wu), Some(ns)) = (
-            val.get("work_units").and_then(Value::as_u64),
-            val.get("elapsed_ns").and_then(Value::as_u64),
+        && let Ok(timing_record) = serde_json::from_str::<Value>(trimmed)
+        && let (Some(parsed_work_units), Some(parsed_elapsed_ns)) = (
+            timing_record.get("work_units").and_then(Value::as_u64),
+            timing_record.get("elapsed_ns").and_then(Value::as_u64),
         )
-        && wu > 0
-        && ns > 0
+        && parsed_work_units > 0
+        && parsed_elapsed_ns > 0
     {
-        return Ok((wu, ns));
+        return Ok((parsed_work_units, parsed_elapsed_ns));
     }
     let mut work_units = 0u64;
     let mut elapsed_ns = 0u64;
     for line in stdout.lines() {
         if let Some(rest) = line.strip_prefix("RESULT ") {
-            for tok in rest.split_whitespace() {
-                if let Some(v) = tok.strip_prefix("work_units=") {
+            for result_field in rest.split_whitespace() {
+                if let Some(v) = result_field.strip_prefix("work_units=") {
                     work_units = v.parse().unwrap_or(0);
                 }
             }
         } else if let Some(rest) = line.strip_prefix("TIMING ") {
-            for tok in rest.split_whitespace() {
-                if let Some(v) = tok.strip_prefix("elapsed_ns=") {
+            for result_field in rest.split_whitespace() {
+                if let Some(v) = result_field.strip_prefix("elapsed_ns=") {
                     elapsed_ns = v.parse().unwrap_or(0);
                 }
             }
@@ -684,21 +684,22 @@ fn run_tsv_exe_runs(exe: &Path, args: &[&str], runs: usize) -> Result<Vec<Kernel
                 });
         }
     }
-    let mut out = Vec::new();
+    let mut median_kernel_samples = Vec::new();
     for name in order {
         let samples = per_kernel.remove(&name).unwrap_or_default();
-        let mut ns_vals: Vec<u64> = samples.iter().map(|s| s.elapsed_ns).collect();
-        let med_ns = median_u64(&mut ns_vals);
+        let mut elapsed_nanoseconds: Vec<u64> =
+            samples.iter().map(|sample| sample.elapsed_ns).collect();
+        let median_nanoseconds = median_u64(&mut elapsed_nanoseconds);
         let first = &samples[0];
-        out.push(KernelSample {
+        median_kernel_samples.push(KernelSample {
             name: first.name.clone(),
             bytes: first.bytes,
-            elapsed_ns: med_ns,
+            elapsed_ns: median_nanoseconds,
             matches: first.matches,
             checksum: first.checksum,
         });
     }
-    Ok(out)
+    Ok(median_kernel_samples)
 }
 
 // ---------------------------------------------------------------------------
@@ -843,20 +844,20 @@ fn ensure_prism_fixtures(ffmpeg: &Path, cache_dir: &Path) -> Result<PathBuf, Str
         ])?;
     }
     if !rgba_batch.is_file() {
-        let one = fs::read(&rgba).map_err(|e| format!("read rgba: {e}"))?;
-        let mut buf = Vec::with_capacity(one.len() * 10);
+        let rgba_frame_bytes = fs::read(&rgba).map_err(|e| format!("read rgba: {e}"))?;
+        let mut rgba_batch_bytes = Vec::with_capacity(rgba_frame_bytes.len() * 10);
         for _ in 0..10 {
-            buf.extend_from_slice(&one);
+            rgba_batch_bytes.extend_from_slice(&rgba_frame_bytes);
         }
-        fs::write(&rgba_batch, &buf).map_err(|e| format!("write rgba_batch: {e}"))?;
+        fs::write(&rgba_batch, &rgba_batch_bytes).map_err(|e| format!("write rgba_batch: {e}"))?;
     }
     if !pcm_batch.is_file() {
-        let one = fs::read(&pcm).map_err(|e| format!("read pcm: {e}"))?;
-        let mut buf = Vec::with_capacity(one.len() * 5);
+        let pcm_clip_bytes = fs::read(&pcm).map_err(|e| format!("read pcm: {e}"))?;
+        let mut pcm_batch_bytes = Vec::with_capacity(pcm_clip_bytes.len() * 5);
         for _ in 0..5 {
-            buf.extend_from_slice(&one);
+            pcm_batch_bytes.extend_from_slice(&pcm_clip_bytes);
         }
-        fs::write(&pcm_batch, &buf).map_err(|e| format!("write pcm_batch: {e}"))?;
+        fs::write(&pcm_batch, &pcm_batch_bytes).map_err(|e| format!("write pcm_batch: {e}"))?;
     }
 
     Ok(fdir)
@@ -1126,37 +1127,46 @@ fn run_pillar_prism(
     let mut workloads = Vec::new();
     let mut exact_count = 0usize;
 
-    for c in &cases {
-        let out_file = stage.join(format!("out_{}.{}", c.op, c.out_ext));
-        let iters_s = c.iters.to_string();
-        let in_s = c.in_path.to_string_lossy().into_owned();
-        let out_s = out_file.to_string_lossy().into_owned();
-        let res = run_tsv_exe_runs(&omega_exe, &[c.op, &iters_s, &in_s, &out_s], n_runs)?;
-        let sample = res
+    for case in &cases {
+        let out_file = stage.join(format!("out_{}.{}", case.op, case.out_ext));
+        let iterations_argument = case.iters.to_string();
+        let input_path_argument = case.in_path.to_string_lossy().into_owned();
+        let output_path_argument = out_file.to_string_lossy().into_owned();
+        let samples = run_tsv_exe_runs(
+            &omega_exe,
+            &[
+                case.op,
+                &iterations_argument,
+                &input_path_argument,
+                &output_path_argument,
+            ],
+            n_runs,
+        )?;
+        let sample = samples
             .first()
-            .ok_or_else(|| format!("prism `{}` produced no TSV output", c.op))?;
+            .ok_or_else(|| format!("prism `{}` produced no TSV output", case.op))?;
 
         // Verify correctness against FFmpeg / source fixture!
-        let verify_tag = match c.op {
+        let verify_tag = match case.op {
             "png_enc" => {
-                let rt = stage.join("rt_png.rgba");
-                let st = Command::new(&ffmpeg)
+                let round_trip_path = stage.join("rt_png.rgba");
+                let ffmpeg_status = Command::new(&ffmpeg)
                     .stdin(Stdio::null())
                     .args([
                         "-y",
                         "-v",
                         "error",
                         "-i",
-                        &out_s,
+                        &output_path_argument,
                         "-pix_fmt",
                         "rgba",
                         "-f",
                         "rawvideo",
-                        rt.to_str().unwrap(),
+                        round_trip_path.to_str().unwrap(),
                     ])
                     .status()
                     .map_err(|e| format!("ffmpeg roundtrip png: {e}"))?;
-                if !st.success() || digest(&rt)? != rgba_sha {
+                if !ffmpeg_status.success() || digest(&round_trip_path)? != rgba_sha {
                     return Err("omega_prism png_enc roundtrip SHA mismatch".to_owned());
                 }
                 exact_count += 1;
@@ -1164,30 +1174,33 @@ fn run_pillar_prism(
             }
             "png_dec" | "webp_dec" => {
                 if digest(&out_file)? != rgba_sha {
-                    return Err(format!("omega_prism {} SHA mismatch vs source RGBA", c.op));
+                    return Err(format!(
+                        "omega_prism {} SHA mismatch vs source RGBA",
+                        case.op
+                    ));
                 }
                 exact_count += 1;
                 "BIT-EXACT"
             }
             "flac_enc" => {
-                let rt = stage.join("rt_flac.pcm");
-                let st = Command::new(&ffmpeg)
+                let round_trip_path = stage.join("rt_flac.pcm");
+                let ffmpeg_status = Command::new(&ffmpeg)
                     .stdin(Stdio::null())
                     .args([
                         "-y",
                         "-v",
                         "error",
                         "-i",
-                        &out_s,
+                        &output_path_argument,
                         "-f",
                         "s16le",
                         "-acodec",
                         "pcm_s16le",
-                        rt.to_str().unwrap(),
+                        round_trip_path.to_str().unwrap(),
                     ])
                     .status()
                     .map_err(|e| format!("ffmpeg roundtrip flac: {e}"))?;
-                if !st.success() || digest(&rt)? != pcm_sha {
+                if !ffmpeg_status.success() || digest(&round_trip_path)? != pcm_sha {
                     return Err("omega_prism flac_enc roundtrip SHA mismatch".to_owned());
                 }
                 exact_count += 1;
@@ -1207,12 +1220,12 @@ fn run_pillar_prism(
         };
 
         let om_rate = (sample.bytes as f64 / (1024.0 * 1024.0)) / (sample.elapsed_ns as f64 / 1e9);
-        let ff_rate = (c.ff_total_bytes as f64 / (1024.0 * 1024.0)) / (c.ff_ns as f64 / 1e9);
-        let om_per_frame_ms = (sample.elapsed_ns as f64 / 1e6) / (c.iters as f64);
-        let ff_per_frame_ms = (c.ff_ns as f64 / 1e6) / (c.ff_iters as f64);
+        let ff_rate = (case.ff_total_bytes as f64 / (1024.0 * 1024.0)) / (case.ff_ns as f64 / 1e9);
+        let om_per_frame_ms = (sample.elapsed_ns as f64 / 1e6) / (case.iters as f64);
+        let ff_per_frame_ms = (case.ff_ns as f64 / 1e6) / (case.ff_iters as f64);
         println!(
             "  {:<12} Omega {:>8.1} MiB/s ({:>6.2} ms/fr) | FFmpeg {:>8.1} MiB/s ({:>6.2} ms/fr) | {:.2}x [{verify_tag}]",
-            c.op,
+            case.op,
             om_rate,
             om_per_frame_ms,
             ff_rate,
@@ -1220,8 +1233,8 @@ fn run_pillar_prism(
             om_rate / ff_rate.max(1e-9)
         );
         workloads.push(json!({
-            "name": c.op,
-            "label": c.label,
+            "name": case.op,
+            "label": case.label,
             "unit": "MiB/s",
             "omega_rate": round1(om_rate),
             "rust_rate": round1(ff_rate),
@@ -1584,16 +1597,21 @@ fn run_pillar_proofs(
 
     // Pass 1: stage every shimmed proof file first so cross-file `use` imports resolve.
     let mut staged = Vec::with_capacity(files.len());
-    for (rel, src_path) in &files {
-        let raw = fs::read_to_string(src_path)
-            .map_err(|e| format!("read {}: {e}", src_path.display()))?;
-        let shimmed = shim_proof_source(&raw);
-        let dst = stage.join(rel);
-        if let Some(parent) = dst.parent() {
+    for (proof_relative_path, original_proof_path) in &files {
+        let original_proof_source = fs::read_to_string(original_proof_path)
+            .map_err(|e| format!("read {}: {e}", original_proof_path.display()))?;
+        let shimmed_proof_source = shim_proof_source(&original_proof_source);
+        let staged_proof_path = stage.join(proof_relative_path);
+        if let Some(parent) = staged_proof_path.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
         }
-        fs::write(&dst, &shimmed).map_err(|e| format!("write {}: {e}", dst.display()))?;
-        staged.push((rel.as_str(), dst, shimmed.len() as u64));
+        fs::write(&staged_proof_path, &shimmed_proof_source)
+            .map_err(|e| format!("write {}: {e}", staged_proof_path.display()))?;
+        staged.push((
+            proof_relative_path.as_str(),
+            staged_proof_path,
+            shimmed_proof_source.len() as u64,
+        ));
     }
 
     // Pass 2: check every proof file via `omega --check` and aggregate per family.
@@ -1607,28 +1625,28 @@ fn run_pillar_proofs(
     let mut total_files = 0u64;
     let mut total_wall_ns = 0u64;
 
-    for (rel, dst, byte_len) in &staged {
-        let (fam_id, fam_label) = proof_family(rel);
-        fam_labels.insert(fam_id, fam_label);
-        *fam_total.entry(fam_id).or_default() += 1;
+    for (proof_relative_path, staged_proof_path, byte_len) in &staged {
+        let (family_id, family_label) = proof_family(proof_relative_path);
+        fam_labels.insert(family_id, family_label);
+        *fam_total.entry(family_id).or_default() += 1;
         total_files += 1;
 
-        let t0 = Instant::now();
-        let out = Command::new(omega)
+        let proof_check_started_at = Instant::now();
+        let proof_check_output = Command::new(omega)
             .current_dir(root)
             .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
             .stdin(Stdio::null())
             .args(["--check"])
-            .arg(dst)
+            .arg(staged_proof_path)
             .output()
-            .map_err(|e| format!("spawn omega --check {}: {e}", dst.display()))?;
-        let ns = t0.elapsed().as_nanos() as u64;
-        if out.status.success() {
+            .map_err(|e| format!("spawn omega --check {}: {e}", staged_proof_path.display()))?;
+        let proof_check_nanoseconds = proof_check_started_at.elapsed().as_nanos() as u64;
+        if proof_check_output.status.success() {
             total_proved += 1;
-            total_wall_ns += ns;
-            *fam_proved.entry(fam_id).or_default() += 1;
-            *fam_bytes.entry(fam_id).or_default() += *byte_len;
-            *fam_ns.entry(fam_id).or_default() += ns;
+            total_wall_ns += proof_check_nanoseconds;
+            *fam_proved.entry(family_id).or_default() += 1;
+            *fam_bytes.entry(family_id).or_default() += *byte_len;
+            *fam_ns.entry(family_id).or_default() += proof_check_nanoseconds;
         }
     }
 

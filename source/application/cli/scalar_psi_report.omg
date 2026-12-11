@@ -178,7 +178,10 @@ machine print_parameters(
                 _ -> {
                     |console|::Console::write("Integer(IntegerType { kind: Fixed(Bits(");
                     |output|::write_u64(values[i].scalar_type.width as u64);
-                    |console|::Console::write(")), sign: Unsigned })");
+                    match values[i].scalar_type.signed {
+                        true -> |console|::Console::write(")), sign: Signed })"),
+                        _ -> |console|::Console::write(")), sign: Unsigned })")
+                    };
                 }
             };
             |console|::Console::write(", qualifications: ScalarQualificationSetId(0) }");
@@ -206,8 +209,17 @@ machine print_operations(
             |output|::write_u64(ops[i].id);
             match ops[i].kind {
                 |scalar|::INTEGER_CONSTANT -> {
-                    |console|::Console::write(" kind=IntegerConstant { value: Unsigned(");
-                    |output|::write_u64(ops[i].constant);
+                    match ops[i].result.scalar_type.signed {
+                        true -> |console|::Console::write(" kind=IntegerConstant { value: Signed("),
+                        _ -> |console|::Console::write(" kind=IntegerConstant { value: Unsigned(")
+                    };
+                    match ops[i].result.scalar_type.signed && ops[i].constant > 9223372036854775807u64 {
+                        true -> {
+                            |console|::Console::write("-");
+                            |output|::write_u64(0u64 -% ops[i].constant);
+                        },
+                        _ -> |output|::write_u64(ops[i].constant)
+                    };
                     |console|::Console::write_line(") }");
                 },
                 |scalar|::SCALAR_CALL -> {

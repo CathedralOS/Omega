@@ -24,13 +24,13 @@ pub(super) fn apply_definition<'a>(
             scalar_type,
             left,
             right,
-        } if *scalar_type == integer_type
-            && (left.as_ref() == current || right.as_ref() == current) =>
-        {
+        } if *scalar_type == integer_type => {
             let operand = if left.as_ref() == current {
                 right
-            } else {
+            } else if right.as_ref() == current {
                 left
+            } else {
+                return None;
             };
             let (literal, used_landing) = signed_literal(operand, integer_type, landed)?;
             (
@@ -57,13 +57,13 @@ pub(super) fn apply_definition<'a>(
             scalar_type,
             left,
             right,
-        } if *scalar_type == integer_type
-            && (left.as_ref() == current || right.as_ref() == current) =>
-        {
+        } if *scalar_type == integer_type => {
             let sibling = if left.as_ref() == current {
                 right
-            } else {
+            } else if right.as_ref() == current {
                 left
+            } else {
+                return None;
             };
             let (literal, used_landing) = signed_literal(sibling, integer_type, landed)?;
             (
@@ -144,19 +144,21 @@ pub(super) fn apply_definition<'a>(
             scalar_type,
             left,
             right,
-        } if *scalar_type == integer_type
-            && integer_type.carrier() == IntegerCarrier::Fixed
-            && (left.as_ref() == current || right.as_ref() == current) =>
-        {
+        } if *scalar_type == integer_type && integer_type.carrier() == IntegerCarrier::Fixed => {
             let (sibling, current_operand) = if left.as_ref() == current {
                 (right, left)
-            } else {
+            } else if right.as_ref() == current {
                 (left, right)
+            } else {
+                return None;
             };
             let (literal, used_landing) = signed_literal(sibling, integer_type, landed)?;
+            let Some(next_offset) = offset.checked_add(literal) else {
+                return Some(Err(IntegerAffineWitnessError::CoefficientOverflow));
+            };
             (
                 Some(coefficient),
-                offset.checked_add(literal),
+                Some(next_offset),
                 used_landing,
                 policy_add_step(expression, current_operand, literal),
             )
@@ -175,11 +177,15 @@ pub(super) fn apply_definition<'a>(
             && left.as_ref() == current =>
         {
             let (literal, used_landing) = signed_literal(right, integer_type, landed)?;
+            let neg_literal = literal.checked_neg()?;
+            let Some(next_offset) = offset.checked_sub(literal) else {
+                return Some(Err(IntegerAffineWitnessError::CoefficientOverflow));
+            };
             (
                 Some(coefficient),
-                offset.checked_sub(literal),
+                Some(next_offset),
                 used_landing,
-                policy_add_step(expression, left, literal.checked_neg()?),
+                policy_add_step(expression, left, neg_literal),
             )
         }
         _ => return None,
@@ -445,10 +451,116 @@ pub(super) fn apply_exact_add_inverse<'a>(
     )
 }
 
-pub(super) fn both_orientations<'a, T>(
+pub(super) type DefinitionStep<'a> =
+    Result<(&'a ScalarTerm, i128, i128, bool, CheckedIntegerEndpointStep), IntegerAffineWitnessError>;
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn match_definition_equality<'a>(
     left: &'a ScalarTerm,
     right: &'a ScalarTerm,
-    read: impl Fn(&'a ScalarTerm, &'a ScalarTerm) -> T,
-) -> [T; 2] {
-    [read(left, right), read(right, left)]
+    current: &ScalarTerm,
+    integer_type: IntegerType,
+    coefficient: i128,
+    offset: i128,
+    landed: Option<&LandedInteger<'_>>,
+    index: usize,
+) -> Result<(&'a ScalarTerm, i128, i128, bool, CheckedIntegerEndpointStep), IntegerAffineWitnessError>
+{
+    let mut matched: Option<DefinitionStep<'a>> = None;
+    let mut record = |candidate: Option<DefinitionStep<'a>>| -> Result<(), IntegerAffineWitnessError> {
+        if let Some(step) = candidate {
+            if matched.is_some() {
+                return Err(IntegerAffineWitnessError::AmbiguousDefinition(index));
+            }
+            matched = Some(step);
+        }
+        Ok(())
+    };
+    for (first, second) in [(left, right), (right, left)] {
+        if !matches!(first, ScalarTerm::Value { .. }) {
+            continue;
+        }
+        match second {
+            ScalarTerm::ExactIntegerShiftLeft { .. } | ScalarTerm::ExactIntegerShiftRight { .. } => {
+                record(apply_shift_definition(
+                    first,
+                    second,
+                    current,
+                    integer_type,
+                    landed,
+                    index,
+                ))?;
+            }
+            ScalarTerm::ExactIntegerAdd { .. } => {
+                record(apply_definition(
+                    first,
+                    second,
+                    current,
+                    integer_type,
+                    coefficient,
+                    offset,
+                    landed,
+                ))?;
+                if first == current {
+                    record(apply_exact_add_inverse(
+                        first,
+                        second,
+                        current,
+                        integer_type,
+                        coefficient,
+                        offset,
+                        landed,
+                        index,
+                    ))?;
+                }
+            }
+            ScalarTerm::WrappingIntegerAdd { .. } => {
+                record(apply_definition(
+                    first,
+                    second,
+                    current,
+                    integer_type,
+                    coefficient,
+                    offset,
+                    landed,
+                ))?;
+                if first == current {
+                    record(apply_wrapping_add_inverse(
+                        first,
+                        second,
+                        current,
+                        integer_type,
+                        coefficient,
+                        offset,
+                        landed,
+                        index,
+                    ))?;
+                }
+            }
+            ScalarTerm::ExactIntegerSubtract { .. }
+            | ScalarTerm::ExactIntegerMultiply { .. }
+            | ScalarTerm::ExactIntegerDivide { .. }
+            | ScalarTerm::WrappingIntegerDivide { .. }
+            | ScalarTerm::SaturatingIntegerDivide { .. }
+            | ScalarTerm::ExactIntegerRemainder { .. }
+            | ScalarTerm::WrappingIntegerRemainder { .. }
+            | ScalarTerm::IntegerBitwiseAnd { .. }
+            | ScalarTerm::IntegerBitwiseOr { .. }
+            | ScalarTerm::SaturatingIntegerAdd { .. }
+            | ScalarTerm::WrappingIntegerSubtract { .. }
+            | ScalarTerm::SaturatingIntegerSubtract { .. } => {
+                record(apply_definition(
+                    first,
+                    second,
+                    current,
+                    integer_type,
+                    coefficient,
+                    offset,
+                    landed,
+                ))?;
+            }
+            _ => {}
+        }
+    }
+    matched.ok_or(IntegerAffineWitnessError::DefinitionShapeMismatch(index))?
 }

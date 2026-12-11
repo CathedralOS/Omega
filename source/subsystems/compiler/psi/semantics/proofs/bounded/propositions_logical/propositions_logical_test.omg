@@ -1,0 +1,322 @@
+use propositions_logical.omg as pl;
+
+public trait PropositionsLogicalTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_leaf_fast_path_and_single_probe_memo()
+    satisfies PropositionsLogicalTests::run
+    crashes? Trap
+{
+    let props: [|pl|::PropNode; 2] = [
+        |pl|::PropNode {
+            kind: |pl|::PROP_ATOM,
+            atom_tag: 42u32,
+            lhs: 0u32,
+            rhs: 0u32,
+            child_start: 0u32,
+            child_len: 0u32
+        },
+        |pl|::PropNode {
+            kind: |pl|::PROP_ATOM,
+            atom_tag: 42u32,
+            lhs: 0u32,
+            rhs: 0u32,
+            child_start: 0u32,
+            child_len: 0u32
+        }
+    ];
+    let prop_children: [u32; 1] = [0u32];
+
+    mutable atoms: [|pl|::AtomInternRow; 16];
+    mutable atom_len: [u32; 1] = [0u32];
+    mutable compounds: [|pl|::CompoundInternRow; 16];
+    mutable compound_len: [u32; 1] = [0u32];
+    mutable key_pool: [u32; 32];
+    mutable key_pool_len: [u32; 1] = [0u32];
+    mutable key_terms: [u32; 32];
+    mutable key_count: [u32; 1] = [0u32];
+    mutable terms: [|pl|::LogicalTerm; 32];
+    mutable term_count: [u32; 1] = [0u32];
+
+    let first: |pl|::DenoteOutcome = |pl|::denote_proposition(
+        @props[..],
+        @prop_children[..],
+        0u32,
+        @mutable atoms[..],
+        @mutable atom_len[..],
+        @mutable compounds[..],
+        @mutable compound_len[..],
+        @mutable key_pool[..],
+        @mutable key_pool_len[..],
+        @mutable key_terms[..],
+        @mutable key_count[..],
+        @mutable terms[..],
+        @mutable term_count[..]
+    );
+    require_true(first.status == |pl|::LOGICAL_OK);
+    require_true(first.term_id == 0u32);
+    require_true(first.leaf_denotations == 1u32);
+    require_true(first.cache_hits == 0u32);
+
+    // Distinct PropNode with identical atom_tag hits cache with zero new allocations.
+    let second: |pl|::DenoteOutcome = |pl|::denote_proposition(
+        @props[..],
+        @prop_children[..],
+        1u32,
+        @mutable atoms[..],
+        @mutable atom_len[..],
+        @mutable compounds[..],
+        @mutable compound_len[..],
+        @mutable key_pool[..],
+        @mutable key_pool_len[..],
+        @mutable key_terms[..],
+        @mutable key_count[..],
+        @mutable terms[..],
+        @mutable term_count[..]
+    );
+    require_true(second.status == |pl|::LOGICAL_OK);
+    require_true(second.term_id == first.term_id);
+    require_true(second.leaf_denotations == 0u32);
+    require_true(second.cache_hits == 1u32);
+    require_true(second.terms_allocated == 1u32);
+}
+
+public machine test_structural_dedup_conj_disj_imp()
+    satisfies PropositionsLogicalTests::run
+    crashes? Trap
+{
+    // 0: Atom(1), 1: Atom(2), 2: Atom(3)
+    // 3: Conj(0, 1, 2) -> right-nested SigmaPair(0, SigmaPair(1, 2))
+    // 4: Disj(0, 1) -> TaggedSum(0, 1)
+    // 5: Imp(3 -> 4)
+    // 6: Structural duplicate of Imp(Conj(0, 1, 2) -> Disj(0, 1)) using fresh node IDs!
+    let props: [|pl|::PropNode; 9] = [
+        |pl|::PropNode {
+            kind: |pl|::PROP_ATOM,
+            atom_tag: 1u32,
+            lhs: 0u32,
+            rhs: 0u32,
+            child_start: 0u32,
+            child_len: 0u32
+        },
+        |pl|::PropNode {
+            kind: |pl|::PROP_ATOM,
+            atom_tag: 2u32,
+            lhs: 0u32,
+            rhs: 0u32,
+            child_start: 0u32,
+            child_len: 0u32
+        },
+        |pl|::PropNode {
+            kind: |pl|::PROP_ATOM,
+            atom_tag: 3u32,
+            lhs: 0u32,
+            rhs: 0u32,
+            child_start: 0u32,
+            child_len: 0u32
+        },
+        |pl|::PropNode {
+            kind: |pl|::PROP_CONJUNCTION,
+            atom_tag: 0u32,
+            lhs: 0u32,
+            rhs: 0u32,
+            child_start: 0u32,
+            child_len: 3u32
+        },
+        |pl|::PropNode {
+            kind: |pl|::PROP_DISJUNCTION,
+            atom_tag: 0u32,
+            lhs: 0u32,
+            rhs: 0u32,
+            child_start: 3u32,
+            child_len: 2u32
+        },
+        |pl|::PropNode {
+            kind: |pl|::PROP_IMPLICATION,
+            atom_tag: 0u32,
+            lhs: 3u32,
+            rhs: 4u32,
+            child_start: 0u32,
+            child_len: 0u32
+        },
+        |pl|::PropNode {
+            kind: |pl|::PROP_CONJUNCTION,
+            atom_tag: 0u32,
+            lhs: 0u32,
+            rhs: 0u32,
+            child_start: 0u32,
+            child_len: 3u32
+        },
+        |pl|::PropNode {
+            kind: |pl|::PROP_DISJUNCTION,
+            atom_tag: 0u32,
+            lhs: 0u32,
+            rhs: 0u32,
+            child_start: 3u32,
+            child_len: 2u32
+        },
+        |pl|::PropNode {
+            kind: |pl|::PROP_IMPLICATION,
+            atom_tag: 0u32,
+            lhs: 6u32,
+            rhs: 7u32,
+            child_start: 0u32,
+            child_len: 0u32
+        }
+    ];
+    let prop_children: [u32; 5] = [0u32, 1u32, 2u32, 0u32, 1u32];
+
+    mutable atoms: [|pl|::AtomInternRow; 16];
+    mutable atom_len: [u32; 1] = [0u32];
+    mutable compounds: [|pl|::CompoundInternRow; 16];
+    mutable compound_len: [u32; 1] = [0u32];
+    mutable key_pool: [u32; 64];
+    mutable key_pool_len: [u32; 1] = [0u32];
+    mutable key_terms: [u32; 32];
+    mutable key_count: [u32; 1] = [0u32];
+    mutable terms: [|pl|::LogicalTerm; 32];
+    mutable term_count: [u32; 1] = [0u32];
+
+    let out1: |pl|::DenoteOutcome = |pl|::denote_proposition(
+        @props[..],
+        @prop_children[..],
+        5u32,
+        @mutable atoms[..],
+        @mutable atom_len[..],
+        @mutable compounds[..],
+        @mutable compound_len[..],
+        @mutable key_pool[..],
+        @mutable key_pool_len[..],
+        @mutable key_terms[..],
+        @mutable key_count[..],
+        @mutable terms[..],
+        @mutable term_count[..]
+    );
+    require_true(out1.status == |pl|::LOGICAL_OK);
+    // 3 unique atoms; Disj reuses Atom(1) & Atom(2) from cache (2 hits).
+    require_true(out1.leaf_denotations == 3u32);
+    require_true(out1.cache_hits == 2u32);
+    // Terms: 0=A1, 1=A2, 2=A3, 3=Pair(A2,A3), 4=Pair(A1,3), 5=Sum(A1,A2), 6=Pi(4,5) -> 7 terms.
+    require_true(out1.terms_allocated == 7u32);
+    require_true(out1.term_id == 6u32);
+    require_true(terms[6u64].kind == |pl|::TERM_PI && terms[6u64].a == 4u32 && terms[6u64].b == 5u32);
+    require_true(terms[4u64].kind == |pl|::TERM_SIGMA_PAIR && terms[4u64].a == 0u32 && terms[4u64].b == 3u32);
+    require_true(terms[3u64].kind == |pl|::TERM_SIGMA_PAIR && terms[3u64].a == 1u32 && terms[3u64].b == 2u32);
+
+    // Denoting structurally identical root 8 hits top-level compound cache immediately!
+    let out2: |pl|::DenoteOutcome = |pl|::denote_proposition(
+        @props[..],
+        @prop_children[..],
+        8u32,
+        @mutable atoms[..],
+        @mutable atom_len[..],
+        @mutable compounds[..],
+        @mutable compound_len[..],
+        @mutable key_pool[..],
+        @mutable key_pool_len[..],
+        @mutable key_terms[..],
+        @mutable key_count[..],
+        @mutable terms[..],
+        @mutable term_count[..]
+    );
+    require_true(out2.status == |pl|::LOGICAL_OK);
+    require_true(out2.term_id == out1.term_id);
+    require_true(out2.leaf_denotations == 0u32);
+    require_true(out2.cache_hits == 1u32);
+    require_true(out2.terms_allocated == 7u32);
+}
+
+public machine test_arity_validation_rejects_unary_connectives()
+    satisfies PropositionsLogicalTests::run
+    crashes? Trap
+{
+    let props: [|pl|::PropNode; 3] = [
+        |pl|::PropNode {
+            kind: |pl|::PROP_ATOM,
+            atom_tag: 7u32,
+            lhs: 0u32,
+            rhs: 0u32,
+            child_start: 0u32,
+            child_len: 0u32
+        },
+        |pl|::PropNode {
+            kind: |pl|::PROP_CONJUNCTION,
+            atom_tag: 0u32,
+            lhs: 0u32,
+            rhs: 0u32,
+            child_start: 0u32,
+            child_len: 1u32
+        },
+        |pl|::PropNode {
+            kind: |pl|::PROP_DISJUNCTION,
+            atom_tag: 0u32,
+            lhs: 0u32,
+            rhs: 0u32,
+            child_start: 0u32,
+            child_len: 1u32
+        }
+    ];
+    let prop_children: [u32; 1] = [0u32];
+
+    mutable atoms: [|pl|::AtomInternRow; 8];
+    mutable atom_len: [u32; 1] = [0u32];
+    mutable compounds: [|pl|::CompoundInternRow; 8];
+    mutable compound_len: [u32; 1] = [0u32];
+    mutable key_pool: [u32; 16];
+    mutable key_pool_len: [u32; 1] = [0u32];
+    mutable key_terms: [u32; 16];
+    mutable key_count: [u32; 1] = [0u32];
+    mutable terms: [|pl|::LogicalTerm; 16];
+    mutable term_count: [u32; 1] = [0u32];
+
+    let bad_conj: |pl|::DenoteOutcome = |pl|::denote_proposition(
+        @props[..],
+        @prop_children[..],
+        1u32,
+        @mutable atoms[..],
+        @mutable atom_len[..],
+        @mutable compounds[..],
+        @mutable compound_len[..],
+        @mutable key_pool[..],
+        @mutable key_pool_len[..],
+        @mutable key_terms[..],
+        @mutable key_count[..],
+        @mutable terms[..],
+        @mutable term_count[..]
+    );
+    require_true(bad_conj.status == |pl|::LOGICAL_ERR_CONJUNCTION_ARITY);
+
+    let bad_disj: |pl|::DenoteOutcome = |pl|::denote_proposition(
+        @props[..],
+        @prop_children[..],
+        2u32,
+        @mutable atoms[..],
+        @mutable atom_len[..],
+        @mutable compounds[..],
+        @mutable compound_len[..],
+        @mutable key_pool[..],
+        @mutable key_pool_len[..],
+        @mutable key_terms[..],
+        @mutable key_count[..],
+        @mutable terms[..],
+        @mutable term_count[..]
+    );
+    require_true(bad_disj.status == |pl|::LOGICAL_ERR_DISJUNCTION_ARITY);
+}

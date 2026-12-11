@@ -444,3 +444,32 @@ machine x64_case_payload_keeps_tag(
         }
     }
 }
+
+machine nested_array_place_extent(
+    program: @mutable |pops|::ProgramArena,
+    terminal: @mutable |psi|::TerminalMachine,
+    check_state: @mutable |cst|::CheckState,
+    output: @mutable |obuf|::OutputBuffer
+)
+    satisfies LayoutStorageEmitTests::run
+    crashes? Trap
+    terminates?
+{
+    |arena|::reset_program(program);
+    |psi|::reset_terminal_machine(terminal);
+    terminal.places[1].type_id = |psi|::TY_ARRAY;
+    terminal.places[1].elem_type = |psi|::TY_ARRAY;
+    terminal.places[1].field_count = 2;
+    terminal.place_inner_arr_len[1] = 3;
+    terminal.place_inner_elem_ty[1] = |psi|::TY_U64;
+    let wide_rows: bool = |xops|::place_arr_bytes(program, terminal, 1) == 48;
+    terminal.place_inner_elem_ty[1] = |psi|::TY_U16;
+    let narrow_rows: bool = |xops|::place_arr_bytes(program, terminal, 1) == 12;
+    terminal.place_inner_arr_len[1] = 16777216;
+    let oversized_rows: bool = |xops|::place_arr_bytes(program, terminal, 1) == 0;
+    terminal.place_inner_arr_len[1] = 0;
+    let missing_shape: bool = |xops|::place_arr_bytes(program, terminal, 1) == 0;
+    terminal.places[1].elem_type = |psi|::TY_U16;
+    let flat_array: bool = |xops|::place_arr_bytes(program, terminal, 1) == 4;
+    require_true(wide_rows && narrow_rows && oversized_rows && missing_shape && flat_array);
+}

@@ -1,0 +1,381 @@
+use symbol_rows.omg;
+use source_publication.omg;
+
+public trait Stage08SourceSelectionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_symbol_rows_generations_and_identities()
+    satisfies Stage08SourceSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mirrors Rust test `source_declaration_rows_keep_symbol_generations_and_arena_bounds`.
+    mutable positions: [u32; 8];
+    mutable rows: [|symbol_rows|::DeclarationIdentityRow; 8];
+    |symbol_rows|::clear_symbol_row_positions(@mutable positions[..]);
+
+    let first_symbol: |symbol_rows|::SymbolHandleKey = |symbol_rows|::SymbolHandleKey { arena_index: 2u32, generation: 1u32 };
+    let stale_symbol: |symbol_rows|::SymbolHandleKey = |symbol_rows|::SymbolHandleKey { arena_index: 2u32, generation: 2u32 };
+    let out_of_bounds_symbol: |symbol_rows|::SymbolHandleKey = |symbol_rows|::SymbolHandleKey { arena_index: 9u32, generation: 1u32 };
+
+    let inserted: |symbol_rows|::DeclarationIdentityInsertResult = |symbol_rows|::retain_declaration_identity(
+        @mutable positions[..],
+        @mutable rows[..],
+        0u64,
+        first_symbol,
+        101u32,
+        false
+    );
+    require_true(inserted.status == |symbol_rows|::SYMBOL_ROW_OK);
+    require_true(inserted.row_count == 1u64);
+    require_true(!|symbol_rows|::declaration_is_emitted(@positions[..], @rows[..], inserted.row_count, first_symbol));
+
+    // Re-retaining the exact same symbol and identity with emitted=true promotes emitted.
+    let promoted: |symbol_rows|::DeclarationIdentityInsertResult = |symbol_rows|::retain_declaration_identity(
+        @mutable positions[..],
+        @mutable rows[..],
+        inserted.row_count,
+        first_symbol,
+        101u32,
+        true
+    );
+    require_true(promoted.status == |symbol_rows|::SYMBOL_ROW_OK);
+    require_true(promoted.row_count == 1u64);
+    require_true(|symbol_rows|::declaration_is_emitted(@positions[..], @rows[..], promoted.row_count, first_symbol));
+
+    // Competing checked identity for the same symbol is refused.
+    let competing: |symbol_rows|::DeclarationIdentityInsertResult = |symbol_rows|::retain_declaration_identity(
+        @mutable positions[..],
+        @mutable rows[..],
+        promoted.row_count,
+        first_symbol,
+        202u32,
+        true
+    );
+    require_true(competing.status == |symbol_rows|::SYMBOL_ROW_ERR_COMPETING_IDENTITY);
+
+    // Different generation on the same arena slot is refused and invisible to lookup.
+    require_true(|symbol_rows|::lookup_declaration_identity_row(@positions[..], @rows[..], promoted.row_count, stale_symbol) == |symbol_rows|::INVALID_SLOT);
+    let generation_refused: |symbol_rows|::DeclarationIdentityInsertResult = |symbol_rows|::retain_declaration_identity(
+        @mutable positions[..],
+        @mutable rows[..],
+        promoted.row_count,
+        stale_symbol,
+        101u32,
+        true
+    );
+    require_true(generation_refused.status == |symbol_rows|::SYMBOL_ROW_ERR_GENERATION_MISMATCH);
+
+    // Out-of-bounds arena slot is refused.
+    let bounds_refused: |symbol_rows|::DeclarationIdentityInsertResult = |symbol_rows|::retain_declaration_identity(
+        @mutable positions[..],
+        @mutable rows[..],
+        promoted.row_count,
+        out_of_bounds_symbol,
+        303u32,
+        true
+    );
+    require_true(bounds_refused.status == |symbol_rows|::SYMBOL_ROW_ERR_OUT_OF_BOUNDS);
+}
+
+public machine test_package_callable_bindings_and_literal_fast_skip()
+    satisfies Stage08SourceSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let state_one: |symbol_rows|::SymbolHandleKey = |symbol_rows|::SymbolHandleKey { arena_index: 10u32, generation: 1u32 };
+    let witness_one: |symbol_rows|::SymbolHandleKey = |symbol_rows|::SymbolHandleKey { arena_index: 11u32, generation: 1u32 };
+    let projected_callable: |symbol_rows|::SymbolHandleKey = |symbol_rows|::SymbolHandleKey { arena_index: 12u32, generation: 1u32 };
+    let repacked_callable: |symbol_rows|::SymbolHandleKey = |symbol_rows|::SymbolHandleKey { arena_index: 13u32, generation: 1u32 };
+
+    let openings: [|symbol_rows|::PackageOpeningWitnessRow; 1] = [|symbol_rows|::PackageOpeningWitnessRow { state_symbol: state_one, witness_symbol: witness_one }];
+    let projections: [|symbol_rows|::PackageProjectionRow; 2] = [
+        |symbol_rows|::PackageProjectionRow {
+            opening_state_symbol: state_one,
+            witness_symbol: witness_one,
+            result_is_callable: true,
+            result_callable_symbol: projected_callable,
+            mentions_witness: true
+        },
+        |symbol_rows|::PackageProjectionRow {
+            opening_state_symbol: state_one,
+            witness_symbol: witness_one,
+            result_is_callable: false,
+            result_callable_symbol: |symbol_rows|::SymbolHandleKey { arena_index: 0u32, generation: 0u32 },
+            mentions_witness: true
+        }
+    ];
+    // Literal 0 has no callable fields (fast-skipped); Literal 1 repacks a callable mentioning witness_one.
+    let literals: [|symbol_rows|::PackageLiteralHeaderRow; 2] = [
+        |symbol_rows|::PackageLiteralHeaderRow {
+            witness_input_start: 0u32,
+            witness_input_count: 1u32,
+            field_start: 0u32,
+            field_count: 1u32
+        },
+        |symbol_rows|::PackageLiteralHeaderRow {
+            witness_input_start: 0u32,
+            witness_input_count: 1u32,
+            field_start: 1u32,
+            field_count: 1u32
+        }
+    ];
+    let literal_witness_inputs: [|symbol_rows|::SymbolHandleKey; 1] = [witness_one];
+    let literal_fields: [|symbol_rows|::PackageLiteralFieldRow; 2] = [
+        |symbol_rows|::PackageLiteralFieldRow {
+            is_callable: false,
+            callable_symbol: |symbol_rows|::SymbolHandleKey { arena_index: 0u32, generation: 0u32 },
+            mentioned_witness_symbol: witness_one
+        },
+        |symbol_rows|::PackageLiteralFieldRow {
+            is_callable: true,
+            callable_symbol: repacked_callable,
+            mentioned_witness_symbol: witness_one
+        }
+    ];
+    mutable out_bindings: [|symbol_rows|::PackageCallableBinding; 4];
+    let result: |symbol_rows|::RetainPackageBindingsResult = |symbol_rows|::retain_package_callable_bindings(
+        @openings[..],
+        @projections[..],
+        @literals[..],
+        @literal_witness_inputs[..],
+        @literal_fields[..],
+        @mutable out_bindings[..]
+    );
+    require_true(result.status == |symbol_rows|::SYMBOL_ROW_OK);
+    require_true(result.binding_count == 2u64);
+    require_true(result.skipped_non_callable_literals == 1u32);
+    require_true(out_bindings[0].callable_symbol.arena_index == 12u32);
+    require_true(out_bindings[1].callable_symbol.arena_index == 13u32);
+}
+
+public machine test_entry_custody_and_numeric_review_inventory()
+    satisfies Stage08SourceSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let entry_contracts: [|source_publication|::EntryContractInput; 3] = [
+        |source_publication|::EntryContractInput { schema_declaration_id: 3u32, has_identity_text: true },
+        |source_publication|::EntryContractInput { schema_declaration_id: 3u32, has_identity_text: true },
+        |source_publication|::EntryContractInput { schema_declaration_id: 5u32, has_identity_text: false }
+    ];
+    let calling_requests: [|source_publication|::CallingPolicyRequestInput; 4] = [
+        |source_publication|::CallingPolicyRequestInput { declaration_ok: true, declaration_id: 9u32 },
+        |source_publication|::CallingPolicyRequestInput { declaration_ok: false, declaration_id: 2u32 },
+        |source_publication|::CallingPolicyRequestInput { declaration_ok: true, declaration_id: 4u32 },
+        |source_publication|::CallingPolicyRequestInput { declaration_ok: true, declaration_id: 9u32 }
+    ];
+    mutable seen_entries: [bool; 8];
+    mutable out_entry_custody: [|source_publication|::IssuedEntryCustodyRow; 4];
+    mutable out_calling_ids: [u32; 4];
+    let issued: |source_publication|::IssuedEntryMetadataSummary = |source_publication|::issue_entry_custody(
+        @entry_contracts[..],
+        @calling_requests[..],
+        true,
+        true,
+        @mutable seen_entries[..],
+        @mutable out_entry_custody[..],
+        @mutable out_calling_ids[..]
+    );
+    require_true(issued.entry_custody_count == 2u64);
+    require_true(out_entry_custody[0].schema_declaration_id == 3u32 && out_entry_custody[0].status == |source_publication|::CUSTODY_OK);
+    require_true(out_entry_custody[1].schema_declaration_id == 5u32 && out_entry_custody[1].status == |source_publication|::CUSTODY_ERR_MISSING_IDENTITY);
+    require_true(issued.calling_custody_status == |source_publication|::CUSTODY_OK);
+    require_true(issued.calling_declaration_count == 2u64);
+    require_true(out_calling_ids[0] == 4u32 && out_calling_ids[1] == 9u32);
+
+    // Numeric review inventory: exact closure filters to reached machines; absent closure returns all numeric primitives.
+    let boundaries: [|source_publication|::NumericBoundaryRow; 3] = [
+        |source_publication|::NumericBoundaryRow { boundary_id: 1u32, is_numeric_primitive: true },
+        |source_publication|::NumericBoundaryRow { boundary_id: 2u32, is_numeric_primitive: false },
+        |source_publication|::NumericBoundaryRow { boundary_id: 4u32, is_numeric_primitive: true }
+    ];
+    let reached_machines: [bool; 4] = [false, true, false, false];
+    let machine_calls: [|source_publication|::MachineBoundaryCallRow; 3] = [
+        |source_publication|::MachineBoundaryCallRow { machine_id: 1u32, boundary_id: 1u32 },
+        |source_publication|::MachineBoundaryCallRow { machine_id: 1u32, boundary_id: 2u32 },
+        |source_publication|::MachineBoundaryCallRow { machine_id: 2u32, boundary_id: 4u32 }
+    ];
+    mutable numeric_bitmap: [bool; 8];
+    mutable demanded_boundaries: [u32; 4];
+    let exact_count: u64 = |source_publication|::compute_numeric_review_requirements(
+        @boundaries[..],
+        false,
+        true,
+        @reached_machines[..],
+        @machine_calls[..],
+        @mutable numeric_bitmap[..],
+        @mutable demanded_boundaries[..]
+    );
+    require_true(exact_count == 1u64 && demanded_boundaries[0] == 1u32);
+
+    let fallback_count: u64 = |source_publication|::compute_numeric_review_requirements(
+        @boundaries[..],
+        false,
+        false,
+        @reached_machines[..],
+        @machine_calls[..],
+        @mutable numeric_bitmap[..],
+        @mutable demanded_boundaries[..]
+    );
+    require_true(fallback_count == 2u64 && demanded_boundaries[0] == 1u32 && demanded_boundaries[1] == 4u32);
+}
+
+public machine test_publication_retention_and_captured_execution_admission()
+    satisfies Stage08SourceSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mirrors Rust test `publication_keeps_its_projection_and_one_refusal_without_retry`.
+    let initial_state: |source_publication|::PublicationRetainState = |source_publication|::PublicationRetainState {
+        fixed_optimization_mask: 0u64,
+        lifecycle_state: |source_publication|::PUB_STATE_UNPUBLISHED,
+        artifact_id: 0u32,
+        refusal_code: 0u32,
+        produce_attempt_count: 0u32
+    };
+    let first_attempt: |source_publication|::PublicationRetainOutcome = |source_publication|::retain_publication_once(initial_state, 0u64, false, 0u32, 77u32);
+    require_true(first_attempt.status == |source_publication|::PUB_RESULT_REFUSED);
+    require_true(first_attempt.refusal_code == 77u32);
+    require_true(first_attempt.updated_state.produce_attempt_count == 1u32);
+
+    // Second attempt must replay the retained refusal without re-running producer.
+    let second_attempt: |source_publication|::PublicationRetainOutcome = |source_publication|::retain_publication_once(
+        first_attempt.updated_state,
+        0u64,
+        true,
+        99u32,
+        0u32
+    );
+    require_true(second_attempt.status == |source_publication|::PUB_RESULT_REFUSED);
+    require_true(second_attempt.refusal_code == 77u32);
+    require_true(second_attempt.updated_state.produce_attempt_count == 1u32);
+
+    // Different optimization selection is rejected without re-running producer.
+    let mismatch_attempt: |source_publication|::PublicationRetainOutcome = |source_publication|::retain_publication_once(
+        second_attempt.updated_state,
+        1u64,
+        true,
+        99u32,
+        0u32
+    );
+    require_true(mismatch_attempt.status == |source_publication|::PUB_RESULT_OPTIMIZATION_MISMATCH);
+    require_true(mismatch_attempt.updated_state.produce_attempt_count == 1u32);
+
+    // Mirrors Rust test `equal_code_in_another_invocation_cannot_reuse_source_selections`.
+    let consent_questions: [u32; 2] = [10u32, 20u32];
+    let joins: [|source_publication|::SelectionJoinRow; 2] = [
+        |source_publication|::SelectionJoinRow {
+            join_kind: |source_publication|::JOIN_KIND_INVOCATION,
+            question_id: 10u32,
+            machine_id: 1u32,
+            site_id: 5u32,
+            descriptor_id: 0u32,
+            target_kind: |source_publication|::CALLABLE_KIND_MACHINE,
+            target_id: 2u32
+        },
+        |source_publication|::SelectionJoinRow {
+            join_kind: |source_publication|::JOIN_KIND_DESCRIPTOR,
+            question_id: 20u32,
+            machine_id: 1u32,
+            site_id: 0u32,
+            descriptor_id: 3u32,
+            target_kind: |source_publication|::CALLABLE_KIND_MACHINE,
+            target_id: 0u32
+        }
+    ];
+    let questions: [|source_publication|::SelectionQuestionRow; 2] = [
+        |source_publication|::SelectionQuestionRow {
+            question_id: 10u32,
+            selected_kind: |source_publication|::SELECTION_REF_DECLARATION,
+            selected_declaration_id: 100u32
+        },
+        |source_publication|::SelectionQuestionRow {
+            question_id: 20u32,
+            selected_kind: |source_publication|::SELECTION_REF_DECLARATION,
+            selected_declaration_id: 200u32
+        }
+    ];
+    let declarations: [|source_publication|::SelectionDeclarationRow; 2] = [
+        |source_publication|::SelectionDeclarationRow {
+            declaration_id: 100u32,
+            custody_kind: |source_publication|::DECLARATION_CUSTODY_PACKAGE
+        },
+        |source_publication|::SelectionDeclarationRow {
+            declaration_id: 200u32,
+            custody_kind: |source_publication|::DECLARATION_CUSTODY_OTHER
+        }
+    ];
+    let descriptors: [|source_publication|::DescriptorEntryRow; 1] = [|source_publication|::DescriptorEntryRow { descriptor_id: 3u32, machine_id: 7u32 }];
+    let required_calls: [|source_publication|::CapturedCallKey; 2] = [
+        |source_publication|::CapturedCallKey {
+            caller_machine_id: 1u32,
+            has_site: true,
+            site_id: 5u32,
+            target_kind: |source_publication|::CALLABLE_KIND_MACHINE,
+            target_id: 2u32
+        },
+        |source_publication|::CapturedCallKey {
+            caller_machine_id: 1u32,
+            has_site: false,
+            site_id: 0u32,
+            target_kind: |source_publication|::CALLABLE_KIND_MACHINE,
+            target_id: 7u32
+        }
+    ];
+    mutable scratch_admitted: [|source_publication|::CapturedCallKey; 4];
+
+    // Matching invocation custody admits both calls.
+    require_true(|source_publication|::admit_captured_execution(
+        42u64,
+        42u64,
+        true,
+        1u32,
+        1u32,
+        1u32,
+        @consent_questions[..],
+        @joins[..],
+        @questions[..],
+        @descriptors[..],
+        @required_calls[..],
+        @mutable scratch_admitted[..]
+    ) == |source_publication|::ADMIT_OK);
+
+    // Foreign invocation custody is rejected even with identical code.
+    require_true(|source_publication|::admit_captured_execution(
+        42u64,
+        99u64,
+        true,
+        1u32,
+        1u32,
+        1u32,
+        @consent_questions[..],
+        @joins[..],
+        @questions[..],
+        @descriptors[..],
+        @required_calls[..],
+        @mutable scratch_admitted[..]
+    ) == |source_publication|::ADMIT_ERR_FOREIGN_INVOCATION);
+
+    // Supplied library admission requires same packet owner, matching custody, consent, and package custody.
+    require_true(|source_publication|::allows_supplied_library_question(true, 42u64, 42u64, @consent_questions[..], @questions[..], @declarations[..], 10u32));
+    require_true(!|source_publication|::allows_supplied_library_question(true, 42u64, 42u64, @consent_questions[..], @questions[..], @declarations[..], 20u32));
+}

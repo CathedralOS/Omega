@@ -64,13 +64,15 @@ impl<K: Ord> MaskAccumulator<K> {
 type SingleMasks = MaskAccumulator<DescriptorLocation>;
 type PairMasks = MaskAccumulator<(DescriptorLocation, DescriptorLocation, u8)>;
 
-/// Small flat open-addressed linear-probing table mapping keys to dense group indices.
+/// Small flat open-addressed linear-probing table mapping keys to dense group
+/// indices, caching 64-bit hashes so growth never re-hashes and hits avoid
+/// allocating owned keys.
 struct FlatGroupIndex<K> {
-    slots: Vec<Option<(K, usize)>>,
+    slots: Vec<Option<(u64, K, usize)>>,
     len: usize,
 }
 
-impl<K: Eq + Hash> FlatGroupIndex<K> {
+impl<K> FlatGroupIndex<K> {
     fn new() -> Self {
         Self {
             slots: Vec::new(),
@@ -78,49 +80,54 @@ impl<K: Eq + Hash> FlatGroupIndex<K> {
         }
     }
 
-    fn hash_key(key: &K) -> usize {
-        BuildIndexHasher.hash_one(key) as usize
+    fn hash_query<Q: Hash + ?Sized>(query: &Q) -> u64 {
+        BuildIndexHasher.hash_one(query)
     }
 
-    fn get(&self, key: &K) -> Option<usize> {
-        if self.slots.is_empty() {
-            return None;
-        }
-        let mask = self.slots.len() - 1;
-        let mut idx = Self::hash_key(key) & mask;
-        while let Some((existing, value)) = &self.slots[idx] {
-            if existing == key {
-                return Some(*value);
+    fn get_or_insert_with(
+        &mut self,
+        hash: u64,
+        matches: impl Fn(&K) -> bool,
+        make_key: impl FnOnce() -> K,
+        new_value: usize,
+    ) -> (usize, bool) {
+        if !self.slots.is_empty() {
+            let mask = self.slots.len() - 1;
+            let mut slot_index = (hash as usize) & mask;
+            while let Some((existing_hash, existing_key, value)) = &self.slots[slot_index] {
+                if *existing_hash == hash && matches(existing_key) {
+                    return (*value, false);
+                }
+                slot_index = (slot_index + 1) & mask;
             }
-            idx = (idx + 1) & mask;
+            if (self.len + 1) * 10 < self.slots.len() * 7 {
+                self.slots[slot_index] = Some((hash, make_key(), new_value));
+                self.len += 1;
+                return (new_value, true);
+            }
         }
-        None
-    }
-
-    fn insert(&mut self, key: K, value: usize) {
-        if self.slots.is_empty() || (self.len + 1) * 10 >= self.slots.len() * 7 {
-            self.grow();
-        }
+        self.grow();
         let mask = self.slots.len() - 1;
-        let mut idx = Self::hash_key(&key) & mask;
-        while self.slots[idx].is_some() {
-            idx = (idx + 1) & mask;
+        let mut slot_index = (hash as usize) & mask;
+        while self.slots[slot_index].is_some() {
+            slot_index = (slot_index + 1) & mask;
         }
-        self.slots[idx] = Some((key, value));
+        self.slots[slot_index] = Some((hash, make_key(), new_value));
         self.len += 1;
+        (new_value, true)
     }
 
     fn grow(&mut self) {
-        let new_cap = (self.slots.len() * 2).max(8);
-        let mut next: Vec<Option<(K, usize)>> = Vec::with_capacity(new_cap);
-        next.resize_with(new_cap, || None);
-        let mask = new_cap - 1;
+        let new_capacity = (self.slots.len() * 2).max(8);
+        let mut next: Vec<Option<(u64, K, usize)>> = Vec::with_capacity(new_capacity);
+        next.resize_with(new_capacity, || None);
+        let mask = new_capacity - 1;
         for entry in self.slots.drain(..).flatten() {
-            let mut idx = Self::hash_key(&entry.0) & mask;
-            while next[idx].is_some() {
-                idx = (idx + 1) & mask;
+            let mut slot_index = (entry.0 as usize) & mask;
+            while next[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
             }
-            next[idx] = Some(entry);
+            next[slot_index] = Some(entry);
         }
         self.slots = next;
     }
@@ -258,11 +265,34 @@ impl FixedIndexSymmetry {
         }
     }
 
-    fn split_singletons(&mut self, mut mask: u64) {
-        while mask != 0 && !self.all_singletons() {
-            let bit = mask.isolate_lowest_one();
-            self.refine_mask(bit);
-            mask ^= bit;
+    fn split_singletons(&mut self, mask: u64) {
+        if mask == 0 || self.all_singletons() {
+            return;
+        }
+        let existing = self.class_count;
+        for class_index in 0..existing {
+            let class = self.classes[class_index];
+            if class.count_ones() <= 1 {
+                continue;
+            }
+            let mut singletons = class & mask;
+            if singletons == 0 {
+                continue;
+            }
+            let remainder = class & !mask;
+            if remainder != 0 {
+                self.classes[class_index] = remainder;
+            } else {
+                let first_bit = singletons.isolate_lowest_one();
+                self.classes[class_index] = first_bit;
+                singletons ^= first_bit;
+            }
+            while singletons != 0 {
+                let bit = singletons.isolate_lowest_one();
+                self.classes[self.class_count] = bit;
+                self.class_count += 1;
+                singletons ^= bit;
+            }
         }
     }
 
@@ -612,9 +642,20 @@ impl<'t> SlotSymmetryExpansion<'t> {
                 rep_index,
                 extra_indices,
             } => extra_indices.iter().any(|&extra_index| {
-                authorities
-                    .binary_search(&swap_fixed_index(input, extra_index, *rep_index))
-                    .is_ok()
+                let contains_swapped = input.path.iter().any(|segment| {
+                    matches!(
+                        *segment,
+                        DescriptorPathSegment::FixedIndex(index)
+                            if index == extra_index || index == *rep_index
+                    )
+                });
+                if !contains_swapped {
+                    authorities.binary_search(input).is_ok()
+                } else {
+                    authorities
+                        .binary_search(&swap_fixed_index(input, extra_index, *rep_index))
+                        .is_ok()
+                }
             }),
         }
     }
@@ -679,6 +720,7 @@ pub(crate) fn group_symmetric_slots<'t>(
     let mut groups: Vec<SlotSymmetryGroup<'t>> = Vec::with_capacity(slots.len());
     let mut by_swap_key: FlatGroupIndex<(Vec<DescriptorPathSegment>, u8)> = FlatGroupIndex::new();
     let mut by_tail_key: FlatGroupIndex<Vec<DescriptorPathSegment>> = FlatGroupIndex::new();
+    let mut key_path_buffer: Vec<DescriptorPathSegment> = Vec::new();
 
     for path in slots {
         let mut index_count = 0usize;
@@ -718,18 +760,24 @@ pub(crate) fn group_symmetric_slots<'t>(
                 });
                 continue;
             }
-            let mut key_path = path.clone();
-            key_path[single_offset] = DescriptorPathSegment::FixedIndex(u64::MAX);
-            let key = (key_path, class_id);
-            if let Some(group_idx) = by_swap_key.get(&key) {
-                if let SlotSymmetryExpansion::IndexSwap { extra_indices, .. } =
-                    &mut groups[group_idx].expansion
-                {
-                    extra_indices.push(single_index);
-                }
-            } else {
-                let group_idx = groups.len();
-                by_swap_key.insert(key, group_idx);
+            key_path_buffer.clear();
+            key_path_buffer.extend_from_slice(path);
+            key_path_buffer[single_offset] = DescriptorPathSegment::FixedIndex(u64::MAX);
+            let query_slice = key_path_buffer.as_slice();
+            let hash = FlatGroupIndex::<(Vec<DescriptorPathSegment>, u8)>::hash_query(&(
+                query_slice,
+                class_id,
+            ));
+            let next_group_index = groups.len();
+            let (group_index, inserted) = by_swap_key.get_or_insert_with(
+                hash,
+                |(existing_path, existing_class)| {
+                    *existing_class == class_id && existing_path.as_slice() == query_slice
+                },
+                || (query_slice.to_vec(), class_id),
+                next_group_index,
+            );
+            if inserted {
                 groups.push(SlotSymmetryGroup {
                     rep_path: path.as_slice(),
                     expansion: SlotSymmetryExpansion::IndexSwap {
@@ -737,6 +785,10 @@ pub(crate) fn group_symmetric_slots<'t>(
                         extra_indices: Vec::new(),
                     },
                 });
+            } else if let SlotSymmetryExpansion::IndexSwap { extra_indices, .. } =
+                &mut groups[group_index].expansion
+            {
+                extra_indices.push(single_index);
             }
             continue;
         }
@@ -754,24 +806,23 @@ pub(crate) fn group_symmetric_slots<'t>(
             });
             continue;
         };
-        let key: Vec<DescriptorPathSegment> = path
-            .iter()
-            .map(|seg| match *seg {
-                DescriptorPathSegment::FixedIndex(k) if !symmetry.is_touched(k) => {
-                    DescriptorPathSegment::FixedIndex(u64::MAX)
-                }
-                other => other,
-            })
-            .collect();
-        if let Some(group_idx) = by_tail_key.get(&key) {
-            if let SlotSymmetryExpansion::UnusedTail { extra_tails, .. } =
-                &mut groups[group_idx].expansion
-            {
-                extra_tails.push(&path[split_idx..]);
+        key_path_buffer.clear();
+        key_path_buffer.extend(path.iter().map(|seg| match *seg {
+            DescriptorPathSegment::FixedIndex(k) if !symmetry.is_touched(k) => {
+                DescriptorPathSegment::FixedIndex(u64::MAX)
             }
-        } else {
-            let group_idx = groups.len();
-            by_tail_key.insert(key, group_idx);
+            other => other,
+        }));
+        let query_slice = key_path_buffer.as_slice();
+        let hash = FlatGroupIndex::<Vec<DescriptorPathSegment>>::hash_query(query_slice);
+        let next_group_index = groups.len();
+        let (group_index, inserted) = by_tail_key.get_or_insert_with(
+            hash,
+            |existing_path| existing_path.as_slice() == query_slice,
+            || query_slice.to_vec(),
+            next_group_index,
+        );
+        if inserted {
             groups.push(SlotSymmetryGroup {
                 rep_path: path.as_slice(),
                 expansion: SlotSymmetryExpansion::UnusedTail {
@@ -779,6 +830,10 @@ pub(crate) fn group_symmetric_slots<'t>(
                     extra_tails: Vec::new(),
                 },
             });
+        } else if let SlotSymmetryExpansion::UnusedTail { extra_tails, .. } =
+            &mut groups[group_index].expansion
+        {
+            extra_tails.push(&path[split_idx..]);
         }
     }
     groups

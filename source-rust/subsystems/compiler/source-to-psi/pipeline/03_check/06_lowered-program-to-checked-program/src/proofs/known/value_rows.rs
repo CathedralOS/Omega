@@ -30,6 +30,9 @@ use super::ProofValues;
 pub(crate) struct ValueFamily {
     namespace: Range<u64>,
     members: Arc<[ValueId]>,
+    /// When `Some(base)`, `members` is strictly contiguous `[base..base + members.len())`,
+    /// enabling O(1) direct indexing without binary search or dereferencing `members`.
+    contiguous_base: Option<u64>,
 }
 
 impl ValueFamily {
@@ -52,12 +55,33 @@ impl ValueFamily {
                 }
             });
         }
-        members.sort_unstable();
-        members.dedup();
+        if members.len() > 1 {
+            members.sort_unstable();
+            members.dedup();
+        }
+        let contiguous_base = if !members.is_empty() {
+            let first = members[0].get();
+            let last = members[members.len() - 1].get();
+            (last - first == (members.len() - 1) as u64).then_some(first)
+        } else {
+            None
+        };
         Self {
             namespace,
             members: members.into(),
+            contiguous_base,
         }
+    }
+
+    #[inline]
+    fn index(&self, value: ValueId) -> Option<usize> {
+        if let Some(base) = self.contiguous_base {
+            let offset = value.get().checked_sub(base)?;
+            return usize::try_from(offset)
+                .ok()
+                .filter(|&idx| idx < self.members.len());
+        }
+        self.members.binary_search(&value).ok()
     }
 
     pub(crate) fn rows<T: Clone>(&self, default: T) -> ValueRows<T> {
@@ -93,8 +117,11 @@ impl<T: Clone> ValueRows<T> {
         if !self.family.namespace.contains(&value.get()) {
             return None;
         }
-        if let Ok(position) = self.family.members.binary_search(&value) {
+        if let Some(position) = self.family.index(value) {
             return self.rows.get(position);
+        }
+        if self.overflow.is_empty() {
+            return Some(&self.default);
         }
         Some(
             match self
@@ -111,8 +138,12 @@ impl<T: Clone> ValueRows<T> {
         if !self.family.namespace.contains(&value.get()) {
             return None;
         }
-        if let Ok(position) = self.family.members.binary_search(&value) {
+        if let Some(position) = self.family.index(value) {
             return self.rows.get_mut(position);
+        }
+        if self.overflow.is_empty() {
+            self.overflow.push((value, self.default.clone()));
+            return Some(&mut self.overflow[0].1);
         }
         let position = match self
             .overflow
@@ -215,5 +246,22 @@ mod tests {
     fn an_empty_namespace_has_no_values() {
         let rows = ValueRows::<Option<usize>>::default();
         assert_eq!(rows.get(value(1)), None);
+    }
+
+    #[test]
+    fn contiguous_family_uses_direct_index_and_handles_overflow() {
+        let facts = [named(12), named(10), named(11), named(11)];
+        let family = ValueFamily::of(&Namespace(1..=100), &facts);
+        assert_eq!(family.contiguous_base, Some(10));
+        assert_eq!(family.index(value(10)), Some(0));
+        assert_eq!(family.index(value(12)), Some(2));
+        assert_eq!(family.index(value(9)), None);
+        assert_eq!(family.index(value(13)), None);
+        let mut rows = family.rows(0usize);
+        *rows.get_mut(value(11)).unwrap() = 42;
+        assert_eq!(rows.get(value(11)), Some(&42));
+        assert_eq!(rows.get(value(50)), Some(&0));
+        *rows.get_mut(value(50)).unwrap() = 99;
+        assert_eq!(rows.get(value(50)), Some(&99));
     }
 }

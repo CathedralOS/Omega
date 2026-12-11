@@ -112,16 +112,19 @@ impl IntrinsicMemberships {
             });
         }
         // The judgment accepts only an identity declared exactly once.
-        identities.sort_unstable();
-        if identities.windows(2).any(|pair| pair[0] == pair[1]) {
-            let duplicated = identities
-                .windows(2)
-                .filter(|pair| pair[0] == pair[1])
-                .map(|pair| pair[0])
-                .collect::<Vec<_>>();
-            prepared.retain(|domain| duplicated.binary_search(&domain.id).is_err());
+        if !prepared.is_empty() {
+            identities.sort_unstable();
+            let mut duplicated = Vec::new();
+            for pair in identities.windows(2) {
+                if pair[0] == pair[1] && duplicated.last().copied() != Some(pair[0]) {
+                    duplicated.push(pair[0]);
+                }
+            }
+            if !duplicated.is_empty() {
+                prepared.retain(|domain| duplicated.binary_search(&domain.id).is_err());
+            }
+            prepared.sort_unstable_by_key(|domain| domain.id);
         }
-        prepared.sort_unstable_by_key(|domain| domain.id);
         Self { domains: prepared }
     }
 
@@ -142,7 +145,9 @@ impl IntrinsicMemberships {
             return false;
         };
         let domain = &self.domains[position];
-        if crate::qualification_path_carrier(types.clone(), root, path) != Some(domain.carrier) {
+        if domain.entailed_by.is_empty()
+            || crate::qualification_path_carrier(types.clone(), root, path) != Some(domain.carrier)
+        {
             return false;
         }
         crate::primitive_projection_restriction(types.clone(), root, path)
@@ -187,6 +192,9 @@ pub fn primitive_store_restriction<'types, 'domain>(
         additional_input,
         written,
     )?;
+    if predicates.is_empty() {
+        return Some(scalar);
+    }
     let mut ascii = ByteSequencePredicateSet::EMPTY;
     ascii.insert(ByteSequencePredicate::AsciiOnly);
     let nonzero = predicates
@@ -233,7 +241,7 @@ fn enclosing_byte_predicates<'types, 'domain>(
         if !crate::structural_paths_may_overlap(path, written) {
             continue;
         }
-        if expiring_input_predicate(
+        let resolved_input = match resolve_expiring_input_predicate(
             types.clone(),
             domains.clone(),
             root,
@@ -241,13 +249,20 @@ fn enclosing_byte_predicates<'types, 'domain>(
             domain,
             additional_input,
         ) {
-            continue;
-        }
+            InputPredicateStatus::Expired => continue,
+            InputPredicateStatus::Active(resolved) => resolved,
+        };
         let prefix = written.get(..path.len())?;
         StructuralPathQualification::selected_suffix(path, prefix)?;
         let suffix = &written[path.len()..];
-        let carrier_id = crate::qualification_path_carrier(types.clone(), root, path)?;
-        let declared = exact_domain(domains.clone(), carrier_id, domain)?;
+        let (carrier_id, declared) = match resolved_input {
+            Some(pair) => pair,
+            None => {
+                let carrier_id = crate::qualification_path_carrier(types.clone(), root, path)?;
+                let declared = exact_domain(domains.clone(), carrier_id, domain)?;
+                (carrier_id, declared)
+            }
+        };
         if suffix.is_empty() && scalar::primitive_carrier(types.clone(), carrier_id).is_some() {
             scalar::refinement(types.clone(), declared)?;
             continue;
@@ -340,7 +355,7 @@ fn whole_scalar_domains<'types, 'domain>(
         if path.len() != written.len() || !crate::structural_paths_may_overlap(path, written) {
             continue;
         }
-        if expiring_input_predicate(
+        let resolved_input = match resolve_expiring_input_predicate(
             types.clone(),
             domains.clone(),
             root,
@@ -348,12 +363,22 @@ fn whole_scalar_domains<'types, 'domain>(
             identity,
             additional_input,
         ) {
-            continue;
-        }
+            InputPredicateStatus::Expired => continue,
+            InputPredicateStatus::Active(resolved) => resolved,
+        };
         StructuralPathQualification::selected_suffix(path, written)?;
-        let carrier = crate::qualification_path_carrier(types.clone(), root, path)?;
+        let (carrier, resolved_domain) = match resolved_input {
+            Some((carrier, domain)) => (carrier, Some(domain)),
+            None => (
+                crate::qualification_path_carrier(types.clone(), root, path)?,
+                None,
+            ),
+        };
         if scalar::primitive_carrier(types.clone(), carrier).is_some() {
-            let domain = exact_domain(domains.clone(), carrier, identity)?;
+            let domain = match resolved_domain {
+                Some(domain) => domain,
+                None => exact_domain(domains.clone(), carrier, identity)?,
+            };
             result.extend(scalar::required_domains(domains.clone(), domain)?);
         }
     }
@@ -478,24 +503,37 @@ pub fn primitive_scalar_memberships<'types, 'domain>(
     Some(memberships)
 }
 
-fn expiring_input_predicate<'types, 'domain>(
+enum InputPredicateStatus<'domain> {
+    Expired,
+    Active(Option<(StructuralTypeId, &'domain StructuralDomainDeclaration)>),
+}
+
+fn resolve_expiring_input_predicate<'types, 'domain>(
     types: impl crate::StructuralDeclarations<'types>,
     domains: impl Iterator<Item = &'domain StructuralDomainDeclaration> + Clone,
     root: StructuralTypeId,
     path: &[StructuralPathSegment],
     membership: StructuralDomainId,
     additional: &[StructuralPathQualification],
-) -> bool {
+) -> InputPredicateStatus<'domain> {
     if additional.is_empty()
         || !additional
             .iter()
             .any(|row| row.domain == membership && row.path == path)
     {
-        return false;
+        return InputPredicateStatus::Active(None);
     }
-    crate::qualification_path_carrier(types, root, path)
-        .and_then(|carrier| exact_domain(domains, carrier, membership))
-        .is_some_and(StructuralDomainDeclaration::is_pure_predicate)
+    let Some(carrier) = crate::qualification_path_carrier(types, root, path) else {
+        return InputPredicateStatus::Active(None);
+    };
+    let Some(declared) = exact_domain(domains, carrier, membership) else {
+        return InputPredicateStatus::Active(None);
+    };
+    if declared.is_pure_predicate() {
+        InputPredicateStatus::Expired
+    } else {
+        InputPredicateStatus::Active(Some((carrier, declared)))
+    }
 }
 #[cfg(test)]
 mod tests;

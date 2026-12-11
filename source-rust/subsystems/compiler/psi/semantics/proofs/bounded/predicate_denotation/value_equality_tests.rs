@@ -40,23 +40,34 @@ fn value_substitution_preserves_boolean_structure_for_reusable_join_predicates()
 fn checked_equations_retain_their_order_and_charge_the_full_roster_to_each_query() {
     use super::CheckedValueEquations;
 
-    let id = ValueId::new(1).unwrap();
-    let context = PropositionContext::from_value_types([(id, ScalarType::Boolean)]).unwrap();
-    let value = ScalarTerm::value(id, ScalarType::Boolean);
-    let yes = Proposition::Equal(value.clone(), ScalarTerm::Boolean(true));
-    let no = Proposition::Equal(value, ScalarTerm::Boolean(false));
-    let ordinary = CheckedValueEquations::check(&context, [&yes, &no]).unwrap();
-    let fixed = CheckedValueEquations::check(&context, [&no, &yes]).unwrap();
-    assert_eq!(ordinary.denotation(&yes), Ok(Proposition::Truth));
-    assert_eq!(fixed.denotation(&yes), Ok(Proposition::Falsehood));
-    assert_eq!(ordinary.denotation(&no), Ok(Proposition::Falsehood));
+    let value_id = ValueId::new(1).unwrap();
+    let context = PropositionContext::from_value_types([(value_id, ScalarType::Boolean)]).unwrap();
+    let value = ScalarTerm::value(value_id, ScalarType::Boolean);
+    let true_equation = Proposition::Equal(value.clone(), ScalarTerm::Boolean(true));
+    let false_equation = Proposition::Equal(value, ScalarTerm::Boolean(false));
+    let true_first_equations =
+        CheckedValueEquations::check(&context, [&true_equation, &false_equation]).unwrap();
+    let false_first_equations =
+        CheckedValueEquations::check(&context, [&false_equation, &true_equation]).unwrap();
+    assert_eq!(
+        true_first_equations.denotation(&true_equation),
+        Ok(Proposition::Truth)
+    );
+    assert_eq!(
+        false_first_equations.denotation(&true_equation),
+        Ok(Proposition::Falsehood)
+    );
+    assert_eq!(
+        true_first_equations.denotation(&false_equation),
+        Ok(Proposition::Falsehood)
+    );
 
     // The equations fit by themselves. Adding even a small goal or its
     // transported form exceeds the shared limit, including on a later use.
-    let equations = vec![&yes; 1365];
+    let equations = vec![&true_equation; 1365];
     let checked = CheckedValueEquations::check(&context, equations.iter().copied()).unwrap();
     let malformed = Proposition::Conjunction(vec![Proposition::Truth]);
-    for goal in [&yes, &malformed, &Proposition::Truth] {
+    for goal in [&true_equation, &malformed, &Proposition::Truth] {
         assert_eq!(
             checked.denotation(goal),
             check_value_equality_denotation(&context, goal, equations.iter().copied())
@@ -67,7 +78,7 @@ fn checked_equations_retain_their_order_and_charge_the_full_roster_to_each_query
         );
     }
     assert_eq!(
-        checked.denotation(&yes),
+        checked.denotation(&true_equation),
         Err(PredicateDenotationError::ResourceLimitExceeded)
     );
     assert!(matches!(

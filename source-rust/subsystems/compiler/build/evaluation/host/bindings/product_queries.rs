@@ -115,68 +115,11 @@ impl TerminalBuildBindingHost {
         if query.request.as_ref() != request || query.answer.is_some() {
             return Err("Product answer belongs to another query or was already installed".into());
         }
-        let role_matches = matches!(
-            (request.operation, &answer),
-            (
-                TerminalBuildQueryOperation::Entry,
-                BuildProductDescription::Entry(_)
-            ) | (
-                TerminalBuildQueryOperation::Schema,
-                BuildProductDescription::Schema(_)
-            ) | (
-                TerminalBuildQueryOperation::Provider,
-                BuildProductDescription::Provider(_)
-            ) | (
-                TerminalBuildQueryOperation::Parameter,
-                BuildProductDescription::Parameter(_)
-            ) | (
-                TerminalBuildQueryOperation::Field,
-                BuildProductDescription::Field(_)
-            ) | (
-                TerminalBuildQueryOperation::Case,
-                BuildProductDescription::Case(_)
-            )
-        );
-        if !role_matches {
+        if !answer_role_matches(request.operation, &answer) {
             return Err("Product answer has the wrong description role".into());
         }
-        let payload = match &answer {
-            BuildProductDescription::Entry(entry) => {
-                entry.machine_name.len().checked_add(entry.slot.len())
-            }
-            BuildProductDescription::Schema(schema) => Some(schema.canonical_path.len()),
-            BuildProductDescription::Provider(provider) => Some(provider.canonical_path.len()),
-            BuildProductDescription::Parameter(value) => [
-                value.requirement_identity.len(),
-                value.requirement_application.len(),
-                value.parameter_identity.len(),
-                value.qualified_type.len(),
-                value.source_revision.len(),
-            ]
-            .into_iter()
-            .try_fold(0usize, usize::checked_add),
-            BuildProductDescription::Case(value) => [
-                value.member_identity.len(),
-                value.owner_identity.len(),
-                value.owner_application.len(),
-                value.name.len(),
-            ]
-            .into_iter()
-            .try_fold(0usize, usize::checked_add),
-            BuildProductDescription::Field(value) => [
-                value.member_identity.len(),
-                value.case_identity.len(),
-                value.owner_identity.len(),
-                value.owner_application.len(),
-                value.name.len(),
-                value.qualified_type.len(),
-                value.source_revision.len(),
-            ]
-            .into_iter()
-            .try_fold(0usize, usize::checked_add),
-        }
-        .and_then(|bytes| u64::try_from(bytes).ok())
-        .ok_or("Product description payload size overflowed")?;
+        let payload = description_payload_bytes(&answer)
+            .ok_or("Product description payload size overflowed")?;
         query.answer_storage = self
             .account
             .as_ref()
@@ -446,6 +389,67 @@ impl TerminalBuildBindingHost {
     }
 }
 
+fn answer_role_matches(
+    operation: TerminalBuildQueryOperation,
+    answer: &BuildProductDescription,
+) -> bool {
+    matches!(
+        (operation, answer),
+        (
+            TerminalBuildQueryOperation::Entry,
+            BuildProductDescription::Entry(_)
+        ) | (
+            TerminalBuildQueryOperation::Schema,
+            BuildProductDescription::Schema(_)
+        ) | (
+            TerminalBuildQueryOperation::Provider,
+            BuildProductDescription::Provider(_)
+        ) | (
+            TerminalBuildQueryOperation::Parameter,
+            BuildProductDescription::Parameter(_)
+        ) | (
+            TerminalBuildQueryOperation::Field,
+            BuildProductDescription::Field(_)
+        ) | (
+            TerminalBuildQueryOperation::Case,
+            BuildProductDescription::Case(_)
+        )
+    )
+}
+
+fn description_payload_bytes(answer: &BuildProductDescription) -> Option<u64> {
+    let total = match answer {
+        BuildProductDescription::Entry(entry) => {
+            entry.machine_name.len().checked_add(entry.slot.len())
+        }
+        BuildProductDescription::Schema(schema) => Some(schema.canonical_path.len()),
+        BuildProductDescription::Provider(provider) => Some(provider.canonical_path.len()),
+        BuildProductDescription::Parameter(value) => value
+            .requirement_identity
+            .len()
+            .checked_add(value.requirement_application.len())?
+            .checked_add(value.parameter_identity.len())?
+            .checked_add(value.qualified_type.len())?
+            .checked_add(value.source_revision.len()),
+        BuildProductDescription::Case(value) => value
+            .member_identity
+            .len()
+            .checked_add(value.owner_identity.len())?
+            .checked_add(value.owner_application.len())?
+            .checked_add(value.name.len()),
+        BuildProductDescription::Field(value) => value
+            .member_identity
+            .len()
+            .checked_add(value.case_identity.len())?
+            .checked_add(value.owner_identity.len())?
+            .checked_add(value.owner_application.len())?
+            .checked_add(value.name.len())?
+            .checked_add(value.qualified_type.len())?
+            .checked_add(value.source_revision.len()),
+    }?;
+    u64::try_from(total).ok()
+}
+
 fn description_contents(
     call: &TerminalBuildQueryCall,
     structural_type: semantic_vocabulary::StructuralTypeId,
@@ -460,23 +464,38 @@ fn description_contents(
         TerminalStorageContents,
     };
     let refuse = TerminalEffectRejection::new;
-    let bytes = |value: Vec<u8>| TerminalStorageContents::Bytes(Arc::from(value));
-    let word = |value: u64| TerminalStorageContents::Scalar {
-        value: TerminalScalarValue::Integer {
-            scalar_type: IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
-                .expect("u64 is a supported carrier"),
-            value: IntegerValue::Unsigned(u128::from(value)),
-        },
-        stored_scalar: ScalarType::Integer(
-            IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
-                .expect("u64 is a supported carrier"),
-        ),
+    let expected_field_count = match &answer {
+        BuildProductDescription::Parameter(_) => 6,
+        BuildProductDescription::Case(_) => 7,
+        BuildProductDescription::Field(_) => 11,
+        _ => return Err(refuse("record query received another description role")),
     };
-    let boolean = |value: bool| TerminalStorageContents::Scalar {
-        value: TerminalScalarValue::Boolean(value),
-        stored_scalar: ScalarType::Boolean,
+    let Some(TerminalBuildValueShape::Record { fields }) = call.result_shape.as_deref() else {
+        return Err(refuse("declaration query lost its checked record shape"));
     };
-    let values = match answer {
+    if fields.len() != expected_field_count {
+        return Err(refuse("declaration query has another result field roster"));
+    }
+    let word_type = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+        .expect("u64 is a supported carrier");
+    let word_scalar = ScalarType::Integer(word_type);
+    let bytes = |value: Vec<u8>| Some(TerminalStorageContents::Bytes(Arc::from(value)));
+    let word = |value: u64| {
+        Some(TerminalStorageContents::Scalar {
+            value: TerminalScalarValue::Integer {
+                scalar_type: word_type,
+                value: IntegerValue::Unsigned(u128::from(value)),
+            },
+            stored_scalar: word_scalar,
+        })
+    };
+    let boolean = |value: bool| {
+        Some(TerminalStorageContents::Scalar {
+            value: TerminalScalarValue::Boolean(value),
+            stored_scalar: ScalarType::Boolean,
+        })
+    };
+    let mut values = match answer {
         BuildProductDescription::Parameter(value) => vec![
             ("requirement_identity", bytes(value.requirement_identity)),
             (
@@ -510,28 +529,24 @@ fn description_contents(
             ("stable_number", word(value.stable_number)),
             ("source_revision", bytes(value.source_revision)),
         ],
-        _ => return Err(refuse("record query received another description role")),
+        _ => unreachable!("checked description role above"),
     };
-    let Some(TerminalBuildValueShape::Record { fields }) = call.result_shape.as_deref() else {
-        return Err(refuse("declaration query lost its checked record shape"));
-    };
-    if fields.len() != values.len() {
-        return Err(refuse("declaration query has another result field roster"));
-    }
     let mut contents = Vec::with_capacity(fields.len());
-    let mut used = vec![false; values.len()];
+    let mut used_mask: u16 = 0;
     for field in fields {
-        let mut matching = values
-            .iter()
-            .enumerate()
-            .filter(|(_, (name, _))| *name == field.name);
-        let (index, (_, value)) = matching
-            .next()
-            .ok_or_else(|| refuse("declaration query has an unknown result field"))?;
-        if matching.next().is_some() || std::mem::replace(&mut used[index], true) {
+        let Some(index) = values.iter().position(|(name, _)| *name == field.name) else {
+            return Err(refuse("declaration query has an unknown result field"));
+        };
+        let slot_bit = 1u16 << index;
+        if (used_mask & slot_bit) != 0 {
             return Err(refuse("declaration query repeats a result field"));
         }
-        let matches = match (field.shape.as_ref(), value) {
+        used_mask |= slot_bit;
+        let value = values[index]
+            .1
+            .take()
+            .ok_or_else(|| refuse("declaration query repeats a result field"))?;
+        let matches = match (field.shape.as_ref(), &value) {
             (TerminalBuildValueShape::Bytes, TerminalStorageContents::Bytes(_)) => true,
             (
                 TerminalBuildValueShape::Scalar(expected),
@@ -544,7 +559,7 @@ fn description_contents(
         }
         contents.push(TerminalBoundaryStorageValue {
             path: vec![Path::Field(field.id)],
-            contents: value.clone(),
+            contents: value,
         });
     }
     Ok(TerminalEffectResult::Aggregate(TerminalAggregateValue {
@@ -552,4 +567,32 @@ fn description_contents(
         result_case: None,
         fields: contents,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BuildProductDescription, answer_role_matches, description_payload_bytes};
+    use semantic_vocabulary::ParameterDescription;
+    use source_compiler::publication::TerminalBuildQueryOperation;
+
+    #[test]
+    fn answer_role_and_payload_bytes_match_description_kind() {
+        let parameter = BuildProductDescription::Parameter(ParameterDescription {
+            requirement_identity: b"req".to_vec(),
+            requirement_application: b"app".to_vec(),
+            parameter_identity: b"param".to_vec(),
+            qualified_type: b"u64".to_vec(),
+            declaration_position: 2,
+            source_revision: b"v1".to_vec(),
+        });
+        assert!(answer_role_matches(
+            TerminalBuildQueryOperation::Parameter,
+            &parameter
+        ));
+        assert!(!answer_role_matches(
+            TerminalBuildQueryOperation::Provider,
+            &parameter
+        ));
+        assert_eq!(description_payload_bytes(&parameter), Some(16));
+    }
 }

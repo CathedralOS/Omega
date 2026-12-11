@@ -197,7 +197,7 @@ struct StatusSnapshot {
 }
 
 struct Options {
-    out: PathBuf,
+    output_path: PathBuf,
     sample_gates: Vec<PathBuf>,
     profile: String,
     commit: Option<String>,
@@ -221,7 +221,7 @@ options:
 }
 
 fn parse_args(args: &[String]) -> Result<Options, String> {
-    let mut out = None;
+    let mut output_path = None;
     let mut sample_gates = Vec::new();
     let mut profile = "dev".to_owned();
     let mut commit = None;
@@ -229,23 +229,28 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut allow_dirty = false;
     let mut repo_checks_passed = false;
 
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
+    let mut argument_index = 0;
+    while argument_index < args.len() {
+        match args[argument_index].as_str() {
             "-h" | "--help" => return Err(usage().to_owned()),
             "--out" => {
-                i += 1;
-                out = Some(PathBuf::from(args.get(i).ok_or("--out requires a path")?));
+                argument_index += 1;
+                output_path = Some(PathBuf::from(
+                    args.get(argument_index).ok_or("--out requires a path")?,
+                ));
             }
             "--sample-gate" => {
-                i += 1;
+                argument_index += 1;
                 sample_gates.push(PathBuf::from(
-                    args.get(i).ok_or("--sample-gate requires a path")?,
+                    args.get(argument_index)
+                        .ok_or("--sample-gate requires a path")?,
                 ));
             }
             "--profile" => {
-                i += 1;
-                let value = args.get(i).ok_or("--profile requires `release` or `dev`")?;
+                argument_index += 1;
+                let value = args
+                    .get(argument_index)
+                    .ok_or("--profile requires `release` or `dev`")?;
                 if !matches!(value.as_str(), "release" | "dev") {
                     return Err(format!(
                         "--profile must be `release` or `dev`, got `{value}`"
@@ -254,27 +259,31 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                 profile = value.clone();
             }
             "--commit" => {
-                i += 1;
+                argument_index += 1;
                 commit = Some(
-                    args.get(i)
+                    args.get(argument_index)
                         .ok_or("--commit requires a revision SHA")?
                         .clone(),
                 );
             }
             "--release-url" => {
-                i += 1;
-                release_url = Some(args.get(i).ok_or("--release-url requires a URL")?.clone());
+                argument_index += 1;
+                release_url = Some(
+                    args.get(argument_index)
+                        .ok_or("--release-url requires a URL")?
+                        .clone(),
+                );
             }
             "--allow-dirty" => allow_dirty = true,
             "--repo-checks-passed" => repo_checks_passed = true,
             other => return Err(format!("unknown option `{other}`\n\n{}", usage())),
         }
-        i += 1;
+        argument_index += 1;
     }
 
-    let out = out.ok_or_else(|| format!("--out is required\n\n{}", usage()))?;
+    let output_path = output_path.ok_or_else(|| format!("--out is required\n\n{}", usage()))?;
     Ok(Options {
-        out,
+        output_path,
         sample_gates,
         profile,
         commit,
@@ -760,7 +769,11 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         1
     })?;
 
-    if let Some(parent) = opts.out.parent().filter(|p| !p.as_os_str().is_empty()) {
+    if let Some(parent) = opts
+        .output_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+    {
         fs::create_dir_all(parent).map_err(|e| {
             eprintln!("status-pack: {}: {e}", parent.display());
             1
@@ -770,13 +783,13 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         eprintln!("status-pack: serialize failed: {e}");
         1
     })?;
-    fs::write(&opts.out, format!("{json}\n")).map_err(|e| {
-        eprintln!("status-pack: {}: {e}", opts.out.display());
+    fs::write(&opts.output_path, format!("{json}\n")).map_err(|e| {
+        eprintln!("status-pack: {}: {e}", opts.output_path.display());
         1
     })?;
     println!(
         "status-pack: wrote {} ({} hosts reported, {} samples in repo)",
-        opts.out.display(),
+        opts.output_path.display(),
         opts.sample_gates.len(),
         snapshot.inventory.total_samples
     );

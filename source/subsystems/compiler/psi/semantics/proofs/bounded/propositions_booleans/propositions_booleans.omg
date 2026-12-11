@@ -1,0 +1,258 @@
+// 1:1 port of `bounded_denotation/propositions/booleans.rs`:
+// Bounded Boolean evaluation (TwoZero/TwoOne/Not/Eq/CaseTwo/Blocked atom),
+// constructive negation-to-complement classification, integer comparison branch
+// relation mapping, De Bruijn binder-lifting rewrite rules, and Two discriminant
+// branch selection.
+
+public const NODE_FALSE: u64 = 0u64;
+public const NODE_TRUE: u64 = 1u64;
+public const NODE_NOT: u64 = 2u64;
+public const NODE_EQ: u64 = 3u64;
+public const NODE_ATOM: u64 = 4u64;
+public const NODE_UNSUPPORTED: u64 = 5u64;
+
+public const EVAL_LITERAL_FALSE: u64 = 0u64;
+public const EVAL_LITERAL_TRUE: u64 = 1u64;
+public const EVAL_BLOCKED: u64 = 2u64;
+public const EVAL_UNSUPPORTED: u64 = 3u64;
+
+public const CMP_EQ_BOOL: u64 = 1u64;
+public const CMP_LT_BOOL: u64 = 2u64;
+public const CMP_LE_BOOL: u64 = 3u64;
+
+public const REL_NONE: u64 = 0u64;
+public const REL_EQ: u64 = 1u64;
+public const REL_NE_DISJ: u64 = 2u64;
+public const REL_LT: u64 = 3u64;
+public const REL_LE_REVERSED: u64 = 4u64;
+public const REL_LE: u64 = 5u64;
+public const REL_LT_REVERSED: u64 = 6u64;
+
+public const NEG_COMP_NONE: u64 = 0u64;
+public const NEG_COMP_TRUE_TO_FALSE: u64 = 1u64;
+public const NEG_COMP_FALSE_TO_TRUE: u64 = 2u64;
+
+public data BoolEvalResult [copy] {
+    kind: u64;
+    blocked_node: u64;
+}
+
+public data DiscriminantBranches [copy] {
+    zero_is_self_id: bool;
+    one_is_self_id: bool;
+}
+
+machine read_nibble(
+    packed: u64,
+    slot: u64
+) -> u64 {
+    transition slot < 8u64 {
+        true -> {
+            (packed >>(slot * 4u64)) & 15u64
+        },
+        false -> 0u64
+    }
+}
+
+machine write_nibble(
+    packed: u64,
+    slot: u64,
+    val: u64
+) -> u64 {
+    transition slot < 8u64 {
+        true -> {
+            let shift: u64 = slot * 4u64;
+            let clear: u64 = 4294967295u64 ^ (15u64 << shift);
+            (packed & clear) | ((val & 15u64) << shift)
+        },
+        false -> packed
+    }
+}
+
+// 1:1 with `booleans.rs::boolean_eval` over topologically ordered DAG nodes (`left < idx`, `right < idx`).
+machine eval_dag_loop(
+    kinds: [u64; 8],
+    lefts: [u64; 8],
+    rights: [u64; 8],
+    root: u64,
+    idx: u64,
+    res_kind: u64,
+    res_blk: u64,
+    rem: u64
+) -> BoolEvalResult
+    terminates by rem
+{
+    transition rem == 0u64 || idx >= 8u64 || root >= 8u64 {
+        true -> BoolEvalResult { kind: EVAL_UNSUPPORTED, blocked_node: 0u64 },
+        false -> {
+            let k: u64 = kinds[idx];
+            let l: u64 = lefts[idx];
+            let r: u64 = rights[idx];
+            let eval_cur: BoolEvalResult = eval_single_node(k, l, r, idx, res_kind, res_blk);
+            transition idx == root {
+                true -> eval_cur,
+                false -> {
+                    let next_kind: u64 = write_nibble(res_kind, idx, eval_cur.kind);
+                    let next_blk: u64 = write_nibble(res_blk, idx, eval_cur.blocked_node);
+                    eval_dag_loop(kinds, lefts, rights, root, idx + 1u64, next_kind, next_blk, rem - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine eval_single_node(
+    k: u64,
+    l: u64,
+    r: u64,
+    idx: u64,
+    res_kind: u64,
+    res_blk: u64
+) -> BoolEvalResult {
+    transition k == NODE_FALSE {
+        true -> BoolEvalResult { kind: EVAL_LITERAL_FALSE, blocked_node: 0u64 },
+        false -> {
+            transition k == NODE_TRUE {
+                true -> BoolEvalResult { kind: EVAL_LITERAL_TRUE, blocked_node: 0u64 },
+                false -> {
+                    transition k == NODE_ATOM {
+                        true -> BoolEvalResult { kind: EVAL_BLOCKED, blocked_node: idx },
+                        false -> {
+                            transition k == NODE_NOT && l < idx && l < 8u64 {
+                                true -> {
+                                    let lk: u64 = read_nibble(res_kind, l);
+                                    transition lk == EVAL_LITERAL_FALSE {
+                                        true -> BoolEvalResult { kind: EVAL_LITERAL_TRUE, blocked_node: 0u64 },
+                                        false -> {
+                                            transition lk == EVAL_LITERAL_TRUE {
+                                                true -> BoolEvalResult { kind: EVAL_LITERAL_FALSE, blocked_node: 0u64 },
+                                                false -> BoolEvalResult { kind: lk, blocked_node: read_nibble(res_blk, l) }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition k == NODE_EQ && l < idx && r < idx && l < 8u64 && r < 8u64 {
+                                        true -> {
+                                            let lk: u64 = read_nibble(res_kind, l);
+                                            transition lk != EVAL_LITERAL_FALSE && lk != EVAL_LITERAL_TRUE {
+                                                true -> BoolEvalResult { kind: lk, blocked_node: read_nibble(res_blk, l) },
+                                                false -> {
+                                                    let rk: u64 = read_nibble(res_kind, r);
+                                                    transition rk != EVAL_LITERAL_FALSE && rk != EVAL_LITERAL_TRUE {
+                                                        true -> BoolEvalResult { kind: rk, blocked_node: read_nibble(res_blk, r) },
+                                                        false -> {
+                                                            transition lk == rk {
+                                                                true -> BoolEvalResult { kind: EVAL_LITERAL_TRUE, blocked_node: 0u64 },
+                                                                false -> BoolEvalResult { kind: EVAL_LITERAL_FALSE, blocked_node: 0u64 }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> BoolEvalResult { kind: EVAL_UNSUPPORTED, blocked_node: 0u64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine eval_boolean_expr(
+    kinds: [u64; 8],
+    lefts: [u64; 8],
+    rights: [u64; 8],
+    root: u64
+) -> BoolEvalResult {
+    eval_dag_loop(kinds, lefts, rights, root, 0u64, 0u64, 0u64, 8u64)
+}
+
+// 1:1 with `booleans.rs::boolean_negation_to_complement` classification.
+public machine classify_negation_to_complement(
+    codomain_is_falsehood: bool,
+    codomain_has_free_var0: bool,
+    carriers_are_two: bool,
+    left_terms_equal: bool,
+    dom_right_is_one: bool,
+    goal_right_is_one: bool
+) -> u64 {
+    transition !codomain_is_falsehood || codomain_has_free_var0 || !carriers_are_two || !left_terms_equal {
+        true -> NEG_COMP_NONE,
+        false -> {
+            transition dom_right_is_one && !goal_right_is_one {
+                true -> NEG_COMP_TRUE_TO_FALSE,
+                false -> {
+                    transition !dom_right_is_one && goal_right_is_one {
+                        true -> NEG_COMP_FALSE_TO_TRUE,
+                        false -> NEG_COMP_NONE
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `booleans.rs::compare_branch_hypothesis` relation mapping.
+public machine compare_branch_relation_kind(
+    cmp_decl: u64,
+    is_one: bool
+) -> u64 {
+    transition cmp_decl == CMP_EQ_BOOL {
+        true -> {
+            transition is_one {
+                true -> REL_EQ,
+                false -> REL_NE_DISJ
+            }
+        },
+        false -> {
+            transition cmp_decl == CMP_LT_BOOL {
+                true -> {
+                    transition is_one {
+                        true -> REL_LT,
+                        false -> REL_LE_REVERSED
+                    }
+                },
+                false -> {
+                    transition cmp_decl == CMP_LE_BOOL {
+                        true -> {
+                            transition is_one {
+                                true -> REL_LE,
+                                false -> REL_LT_REVERSED
+                            }
+                        },
+                        false -> REL_NONE
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `booleans.rs::rewrite_atom` De Bruijn variable index lifting under binder insertion.
+public machine rewrite_variable_index(
+    var_idx: u64,
+    depth: u64,
+    is_binder_mode: bool
+) -> u64 {
+    transition is_binder_mode && var_idx >= depth && var_idx < 1000000u64 {
+        true -> {
+            var_idx + 1u64
+        },
+        false -> var_idx
+    }
+}
+
+// 1:1 with `booleans.rs::two_identity_discriminant` branch layout.
+public machine two_identity_discriminant_branches(
+    pl_lit: bool
+) -> DiscriminantBranches {
+    transition pl_lit {
+        true -> DiscriminantBranches { zero_is_self_id: false, one_is_self_id: true },
+        false -> DiscriminantBranches { zero_is_self_id: true, one_is_self_id: false }
+    }
+}

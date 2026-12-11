@@ -658,8 +658,15 @@ public machine check_error_carrier(
     terminates?
 {
     let inst: u64 = cs.err_inst;
-    transition cs.err_kind == |cst|::CHK_SHIFT_RESULT_RANGE && inst > 0 && inst < |psi|::MAX_INSTS && inst <= ir.inst_count {
-        true -> |psi|::strip_domains(prog, ir.insts[inst].type_id),
+    transition inst > 0 && inst < |psi|::MAX_INSTS && inst <= ir.inst_count {
+        true -> {
+            let op: |psi|::Inst = ir.insts[inst];
+            transition cs.err_kind == |cst|::CHK_SHIFT_RESULT_RANGE || (cs.err_kind == |cst|::CHK_SUB_UNDERFLOW && op.op == |psi|::OP_SUB_TRAP
+                    && op.imm == |psi|::ARITH_EXACT) {
+                true -> |psi|::strip_domains(prog, op.type_id),
+                _ -> |psi|::TY_NONE
+            }
+        },
         _ -> |psi|::TY_NONE
     }
 }
@@ -683,16 +690,22 @@ machine append_check_message(
     terminates?
 {
     let width: u64 = |psi|::int_bit_width(carrier);
-    transition code == |cst|::CHK_SHIFT_RESULT_RANGE && width > 0 {
+    transition width > 0 && (code == |cst|::CHK_SHIFT_RESULT_RANGE || code == |cst|::CHK_SUB_UNDERFLOW) {
         true -> {
             let prefix: u8 = match |psi|::is_signed_type(carrier) {
                 true -> 105u8,
                 _ -> 117u8
             };
-            diag_push_slice(out, "exact left shift may overflow `") && diag_push_u8(out, prefix) && diag_push_u64(out, width) && diag_push_slice(
-                out,
-                "`: the shifted value is not provably in range"
-            )
+            let shift: bool = code == |cst|::CHK_SHIFT_RESULT_RANGE;
+            let start: @[u8] = match shift {
+                true -> "exact left shift may overflow `",
+                _ -> "exact arithmetic may overflow `"
+            };
+            let end: @[u8] = match shift {
+                true -> "`: the shifted value is not provably in range",
+                _ -> "` in this subtraction"
+            };
+            diag_push_slice(out, start) && diag_push_u8(out, prefix) && diag_push_u64(out, width) && diag_push_slice(out, end)
         },
         _ -> diag_push_slice(out, chk_message(code))
     }

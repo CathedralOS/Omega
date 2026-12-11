@@ -1,0 +1,119 @@
+use affine_witness_checking.omg as awc;
+
+public trait BoundedAffineWitnessCheckingTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_correlated_witness_and_strict_preservation()
+    satisfies BoundedAffineWitnessCheckingTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|awc|::preserves_strict_endpoint(|awc|::STEP_ADD));
+    assert_true(|awc|::preserves_strict_endpoint(|awc|::STEP_SUBTRACT));
+    assert_true(|awc|::preserves_strict_endpoint(|awc|::STEP_WRAPPING_ADD));
+    assert_true(|awc|::preserves_strict_endpoint(|awc|::STEP_WRAPPING_ADD_BACKWARD));
+    assert_true(!|awc|::preserves_strict_endpoint(|awc|::STEP_MULTIPLY));
+    assert_true(!|awc|::preserves_strict_endpoint(|awc|::STEP_SATURATING_ADD));
+
+    assert_true(|awc|::check_correlated_witness_step(|awc|::OP_EXACT_ADD, |awc|::OP_EXACT_SUBTRACT, true, true, false, false) == |awc|::STEP_CORRELATED_ADD);
+    assert_true(|awc|::check_correlated_witness_step(|awc|::OP_EXACT_SUBTRACT, |awc|::OP_EXACT_ADD, true, true, true, false) == |awc|::STEP_CORRELATED_SUBTRACT_LOWER);
+    assert_true(|awc|::check_correlated_witness_step(|awc|::OP_EXACT_SUBTRACT, |awc|::OP_EXACT_ADD, true, true, false, true) == |awc|::STEP_CORRELATED_SUBTRACT_UPPER);
+    assert_true(|awc|::check_correlated_witness_step(|awc|::OP_EXACT_MULTIPLY, |awc|::OP_EXACT_DIVIDE, true, true, true, false) == |awc|::STEP_CORRELATED_MULTIPLY_MIN);
+    assert_true(|awc|::check_correlated_witness_step(|awc|::OP_EXACT_MULTIPLY, |awc|::OP_EXACT_DIVIDE, true, true, false, true) == |awc|::STEP_CORRELATED_MULTIPLY_MAX);
+    assert_true(|awc|::check_correlated_witness_step(|awc|::OP_EXACT_MULTIPLY, |awc|::OP_EXACT_DIVIDE, true, true, false, false) == |awc|::STEP_NONE);
+    assert_true(|awc|::check_correlated_witness_step(|awc|::OP_EXACT_ADD, |awc|::OP_EXACT_ADD, true, true, false, false) == |awc|::STEP_NONE);
+}
+
+public machine test_definition_dispatch_and_ambiguity_detection()
+    satisfies BoundedAffineWitnessCheckingTests::run
+    crashes? Trap
+    terminates?
+{
+    // Forward-only match on left=Value, right=ExactAdd: OK.
+    assert_true(|awc|::classify_definition_dispatch(true, false, |awc|::OP_EXACT_ADD, true, false, false, false, |awc|::OP_OTHER, false, false) == |awc|::DISPATCH_OK);
+
+    // Self-referential `x = x + 0` matches both forward and inverse: AMBIGUOUS.
+    assert_true(|awc|::classify_definition_dispatch(true, true, |awc|::OP_EXACT_ADD, true, true, false, false, |awc|::OP_OTHER, false, false) == |awc|::DISPATCH_AMBIGUOUS);
+
+    // Reversed orientation `expr = Value` (right=Value, left=ExactShift): OK.
+    assert_true(|awc|::classify_definition_dispatch(false, false, |awc|::OP_OTHER, true, true, true, false, |awc|::OP_EXACT_SHIFT, true, false) == |awc|::DISPATCH_OK);
+
+    // Neither orientation has a Value LHS: SHAPE_MISMATCH.
+    assert_true(|awc|::classify_definition_dispatch(false, false, |awc|::OP_EXACT_ADD, true, true, false, false, |awc|::OP_EXACT_ADD, true, true) == |awc|::DISPATCH_SHAPE_MISMATCH);
+}
+
+public machine test_canonical_order_and_affine_chain_fold()
+    satisfies BoundedAffineWitnessCheckingTests::run
+    crashes? Trap
+    terminates?
+{
+    let defs: [u64; 8] = [1u64, 3u64, 5u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let lits_ok_present: [bool; 8] = [true, false, true, false, false, false, false, false];
+    let lits_ok_idx: [u64; 8] = [0u64, 0u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|awc|::check_definition_chain_order(defs, lits_ok_present, lits_ok_idx, 3u64, 3u64) == |awc|::ORDER_OK);
+    assert_true(|awc|::check_definition_chain_order(defs, lits_ok_present, lits_ok_idx, 3u64, 2u64) == |awc|::ORDER_LITERAL_COUNT_MISMATCH);
+
+    let lits_bad_idx: [u64; 8] = [1u64, 0u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|awc|::check_definition_chain_order(defs, lits_ok_present, lits_bad_idx, 3u64, 3u64) == |awc|::ORDER_LITERAL_NOT_PRIOR);
+
+    let defs_non_canon: [u64; 8] = [2u64, 2u64, 5u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|awc|::check_definition_chain_order(defs_non_canon, lits_ok_present, lits_ok_idx, 3u64, 3u64) == |awc|::ORDER_NON_CANONICAL);
+
+    // Fold: (x + 3) * 2 - 4 => 2*x + 2.
+    let steps: [u64; 8] = [
+        |awc|::STEP_ADD,
+        |awc|::STEP_MULTIPLY,
+        |awc|::STEP_SUBTRACT,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let lits: [i64; 8] = [3i64, 2i64, 4i64, 0i64, 0i64, 0i64, 0i64, 0i64];
+    let folded: |awc|::AffineFoldResult = |awc|::evaluate_affine_chain(steps, lits, 3u64);
+    assert_true(folded.status == |awc|::CHAIN_OK);
+    assert_true(folded.coefficient == 2i64);
+    assert_true(folded.offset == 2i64);
+    assert_true(folded.steps == 3u64);
+
+    // Zero divisor triggers CHAIN_ZERO_DIV.
+    let div_steps: [u64; 8] = [|awc|::STEP_DIVIDE, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let div_lits: [i64; 8] = [0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64];
+    let div_res: |awc|::AffineFoldResult = |awc|::evaluate_affine_chain(div_steps, div_lits, 1u64);
+    assert_true(div_res.status == |awc|::CHAIN_ZERO_DIV);
+
+    // Shift resets affine coefficient/offset to (1, 0).
+    let shift_steps: [u64; 8] = [
+        |awc|::STEP_ADD,
+        |awc|::STEP_SHIFT_LEFT,
+        |awc|::STEP_ADD,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let shift_lits: [i64; 8] = [7i64, 2i64, 5i64, 0i64, 0i64, 0i64, 0i64, 0i64];
+    let shift_res: |awc|::AffineFoldResult = |awc|::evaluate_affine_chain(shift_steps, shift_lits, 3u64);
+    assert_true(shift_res.status == |awc|::CHAIN_OK);
+    assert_true(shift_res.coefficient == 1i64);
+    assert_true(shift_res.offset == 5i64);
+}

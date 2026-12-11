@@ -99,8 +99,20 @@ The unchanged 357-unit packet ran for 2,537 seconds. Generation one passed
 the earlier type-row refusal and returned guest status 2 with nine output
 bytes. Arena byte 3,596,049 (wire byte 3,603,365) is the start of the selected
 `source/application/construction/build.omg`. The Build replay uses this
-location when it lacks a more specific diagnostic. The failing operation
-still needs a separate trace.
+location when it lacks a more specific diagnostic.
+
+A source-mapped replay of that same ELF and packet reproduced the original
+nine bytes (SHA-256
+`58ba5bc33ebf857c7e573ac56efa20c8fe7dfd86876750afd2a722bc6b27a506`).
+The root Build selected its entry and registered its bundled system supplier.
+The supplier's 246 demanded Product sources yielded 1,768 machines, 913
+imports and 3,767 roots. Its 125,567-byte Build added 107 imports and 15
+machines. The import and service-declaration checks passed. Before executing
+that Build, `check_terminal_suppliers` returned Incomplete at arena byte
+2,290,662, the inline `exit_process` at
+`targets/wasm32_wasi/process_exit_impl.omg:13:13`. That provider forwards to
+the WASI import. The system Build selects it for `wasm32_wasi` and selects
+`NativeProcessExit` for `alpha_bootstrap`.
 
 The construction and generation reports include `reported_source_locations`
 for a guest source offset. Each candidate identifies the captured Product or
@@ -277,8 +289,9 @@ The comparison also emits `selected-product.bin` using captured ordinal order.
 For each Product instance it checks the requester, path and source digest,
 remaps the entry ordinal, and keeps all 12 packages, 17 edges, 13 Build
 sources and requester-local Build selections. The Build observations use the complete
-Git checkout and the complete frozen deployment, respectively. The projected packet describes their
-**output** and supplies a source-capacity comparison only.
+Git checkout and the complete frozen deployment, respectively. The projected
+packet describes their **output**. The compiled comparison below uses that
+output as the separate approved input to a constructor.
 
 The bundled system Build explains one concrete difference between the two
 customers. Its 125,567 bytes are identical at `a675929dc4bc` and
@@ -370,9 +383,41 @@ the authored coordinates. A repeated active registration of the same
 requirement produces a refusal at the second call. A missing member or wrong
 adapter kind produces a refusal at that operand. An unserved application or a
 bare lookup with an incomplete package inventory preserves a coverage refusal.
-Ordinary Product trait conformance remains outside the scalar compiler. A
-selected dependency trait keeps its original source coordinate across Build
-replay, including when the Product entry has no direct import of that trait.
+For an ordinary trait with one concrete Unit requirement, Product
+typing resolves a direct `satisfies` clause in the machine's source file.
+The member must match the requirement's parameter and result types. Its
+unguarded Trap and divergence permissions must fit the requirement's
+ceilings. The ordinary body checker still enforces the machine's own crash
+declarations and checks the types of its statements. Generic requirements,
+callbacks, by-value parameters, explicit results and additional contracts retain
+a coverage refusal in this profile. A selected dependency trait keeps its
+original source coordinate across Build replay, including when the Product
+entry has no direct import of that trait.
+
+The frozen ordinary roster contains 42 satisfiers of `AppUnitTests::run` in
+nine files. The seed evaluator parsed a 7,810-byte projection containing the
+original 42 machine declarations, their explicit file imports and the
+requirement. The production conformance checker resolved all 42 edges, each
+at the original declaration's location in the projection. The fixed source
+arena hashes to `f7a87b58dab092dac62ea269c83207587af147f35afb06e97926266d1f44f5a0`.
+The 677-byte observation hashes to
+`4e529da94896909cb04e881cc6dd39b4f101bd1ae63cdf83ee4b72cabcf62ec0`.
+The full body type and execution verdicts belong to separate Product and
+Test runs. The approved `ordinary-test-declared` and `ordinary-test-stronger`
+deployments exercise ordinary Product checking on the seed construction
+route. The `ordinary-test-` refusal controls cover the file alias, member
+identity, argument and return types, crash ceiling, and an ill-typed body.
+
+For a mutable reference parameter, Product checking resolves the referent in
+each declaration's authoring file. The arguments must agree in position,
+access and checked referent. The `mutable-satisfaction-call` deployment passes
+two distinct records through file imports with different aliases. Its
+satisfier reads the second and writes the first. The emitted 525-byte Alpha
+program returns 42 on both the reference evaluator and stamped Linux
+(SHA-256 `91b00823bf097e03419a97bad0ba5729c738b48ce1fcb772347f4745bef0ad96`).
+The signature checks and this direct call are ordinary Product operations.
+Selected Test execution also requires specializing and calling the registered
+fixture adapter.
 
 When replaying a hosted Git revision, the adapter reads its explicit package
 and dependency declarations from that same revision. This preserves the
@@ -624,6 +669,43 @@ support member to occur exactly once. Its wider transport leaves the
 constructor responsible for comparing the approved deployment against the
 separate invocation bytes before reading its Build or Product.
 
+### Publish a constructor for the selected hosted Product
+
+The ordinary planner first runs on both source trees. After their source and
+Build handoffs agree, `--prepare-selected-constructor` embeds the selected
+packet and the verified package roots in the Epsilon constructor from the
+specified compiler commit. It writes the source digest to `result.json`
+and packs the canonical Delta support for the next stage. Keep the independently
+supplied `selected-product.bin` for invocation.
+
+```sh
+tools=tests/bootstrap/independent
+compiler_revision=$(git rev-parse 2e8eef12c1b1)
+python3 "$tools/replay_hosted_build.py" "$revision" "$work/selected" \
+  --plan-runner "$plan_runner" --omega omega --prepare-selected-constructor "$compiler_revision"
+python3 "$tools/epsilon/deployment_compiler.py" "$work/compiled" "$work/source-compiler" \
+  --source "$work/selected/selected-constructor.epsilon"
+python3 "$tools/whole_request.py" "$work/selected" --frame-result "$work/source-compiler/module.out"
+python3 "$tools/delta_literal_compiler.py" "$work/compiled" "$work/packed-selection" \
+  --request "$work/selected/omega.dcreq"
+python3 "$tools/linux_image_compiler.py" "$work/compiled" "$work/image"
+ln -s gamma-image-compiler "$work/image/gamma-compiler"
+python3 "$tools/epsilon/deployment_compiler.py" "$work/image" "$work/selected-native" \
+  --application "$work/packed-selection/product.gamma"
+"$work/selected-native/deployed" < "$work/selected/selected-product.bin" > "$work/selected.out"
+```
+
+For the 425 Product files selected at `f1d28572a87d`, the constructor at
+`2e8eef12c1b1` occupied 21,203,904 source bytes. The seed-derived Epsilon
+compiler published a 57,990,575-byte module. The aligned literal lowerer
+published 116,538,774 bytes of Gamma against its 128 MiB limit. Selecting
+the 64 MiB invocation budget added one byte of Gamma source. The Linux image
+publisher emitted a 174,269,288-byte x86-64 constructor with SHA-256
+`2bf51ada007d9684c8467d840e5fa61d974ac82575fa8d0e24f35e968137078d`.
+This measures publication of the constructor. Its execution supplies the
+separate guest observation in `selected.out`. Replaying all supplier Builds
+requires the complete pre-Build deployment described above.
+
 ### Packed Delta literals on the compiled construction route
 
 Of the 7,946 top-level definitions in the historical 116,084,761-byte Gamma
@@ -633,6 +715,20 @@ An optional profile-2 Delta compiler groups up to seven admitted literal bytes
 in a positive Gamma integer. A private support function reconstructs ordinary
 immutable bytes, including the last short group. The sealed Product and
 constructor source retain their independent identities.
+
+The construction lowerer splits long literals on seven-byte word boundaries.
+It writes printable words of three to seven bytes as Gamma quoted integers.
+Source order in the quote is reversed because Gamma reads the first octet as
+least significant. The decoder still receives the original word length. A
+newline uses Gamma's newline escape. An apostrophe, backslash, tab or carriage
+return selects decimal spelling for that word. All ordinary Delta source and
+support validation precedes this choice.
+
+For example, the 75,547 source bytes in the frozen WASI filesystem module
+at `a675929dc4bc` produced 447,348 bytes of Gamma in an append-to-stdin
+program with the earlier decimal lowerer and 275,669 bytes with the aligned
+lowerer. The independent Linux programs each returned the complete original
+source followed by all 256 possible input bytes.
 
 Build the peer with the same seed-derived Gamma and Delta executables. Pass a
 canonical profile-2 request from `whole_request.py --frame-result` to compile

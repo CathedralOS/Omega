@@ -1,0 +1,2 @@
+scalar predicate is false
+layout-dependent ensures clause

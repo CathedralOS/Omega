@@ -1,0 +1,850 @@
+// Stage 06 operand license collection and multi-round citation admission scheduler.
+//
+// 1:1 Omega port of:
+// - source-rust/.../06_lowered-program-to-checked-program/src/proofs/laws/citations.rs
+//
+// Uses O(1) dense operation indexing for operand license merging and flat fixed-point
+// bitmask/array rounds for order-independent citation premise admission.
+
+use judgment.omg as judg;
+
+public const OPERAND_LAW_COMMUTES: u8 = 0u8;
+public const OPERAND_LAW_ASSOCIATES: u8 = 1u8;
+public const OPERAND_LAW_DISTRIBUTES: u8 = 2u8;
+
+public const EVIDENCE_STATEMENT: u8 = 0u8;
+public const EVIDENCE_HYPOTHESIS: u8 = 1u8;
+public const EVIDENCE_FUEL: u8 = 2u8;
+
+public const PROVE_OK: u8 = 0u8;
+public const PROVE_NO_PROOF: u8 = 1u8;
+public const PROVE_BUDGET_SEARCH: u8 = 2u8;
+public const PROVE_BUDGET_KERNEL: u8 = 3u8;
+public const PROVE_KERNEL_ERR: u8 = 4u8;
+
+public const SCHED_OK: u8 = 0u8;
+public const SCHED_PREMISE: u8 = 1u8;
+public const SCHED_DESCENT: u8 = 2u8;
+public const SCHED_BUDGET: u8 = 3u8;
+public const SCHED_KERNEL: u8 = 4u8;
+
+public const NONE_SLOT: u64 = 18446744073709551615u64;
+
+public data OperandLicenseGrant [copy] {
+    statement: u64;
+    operation: u64;
+    carrier_decl: u64;
+    law_kind: u8;
+    over_op: u64;
+    from_left: bool;
+    product_first: bool;
+    left_nested_first: bool;
+}
+
+public data LicenseEntry [copy] {
+    operation: u64;
+    carrier_decl: u64;
+    has_commutes: bool;
+    commutes_stmt: u64;
+    has_associates: bool;
+    associates_stmt: u64;
+    left_nested_first: bool;
+}
+
+public data DistributionEntry [copy] {
+    outer_op: u64;
+    inner_op: u64;
+    carrier_decl: u64;
+    law_stmt: u64;
+    from_left: bool;
+    product_first: bool;
+}
+
+public data LicenseCollectionResult [copy] {
+    license_count: u64;
+    distribution_count: u64;
+}
+
+public data CitationSpec [copy] {
+    evidence_kind: u8;
+    evidence_id: u64;
+    premise_start: u64;
+    premise_len: u64;
+    has_descent: bool;
+    descent_call_span: u64;
+}
+
+// Each premise row encodes what evidence bitmask is required to prove it,
+// or a direct failure status (budget/kernel error) if unprovable.
+public data PremiseOracleRow [copy] {
+    required_evidence_mask: u64;
+    fallback_status: u8;
+}
+
+public data CitationScheduleResult [copy] {
+    status: u8;
+    evidence_count: u64;
+    evidence_mask: u64;
+    rounds: u64;
+    descent_call_span: u64;
+    has_budget_limit: bool;
+    budget_kind: u8;
+}
+
+machine find_distribution_step(
+    dists: @[DistributionEntry],
+    dist_len: u64,
+    pos: u64,
+    outer_op: u64,
+    inner_op: u64,
+    from_left: bool
+) -> bool
+    requires dist_len <= dists.length
+    requires pos <= dist_len
+    terminates?
+{
+    match pos < dist_len {
+        false -> false,
+        true -> {
+            let cur: DistributionEntry = dists[pos];
+            match cur.outer_op == outer_op && cur.inner_op == inner_op && cur.from_left == from_left {
+                true -> true,
+                false -> find_distribution_step(dists, dist_len, pos + 1u64, outer_op, inner_op, from_left)
+            }
+        }
+    }
+}
+
+machine find_license_linear_step(
+    licenses: @[LicenseEntry],
+    lic_len: u64,
+    pos: u64,
+    operation: u64
+) -> u64
+    requires lic_len <= licenses.length
+    requires pos <= lic_len
+    ensures result == NONE_SLOT || result < lic_len
+    terminates?
+{
+    match pos < lic_len {
+        false -> NONE_SLOT,
+        true ->
+            match licenses[pos].operation == operation {
+                true -> pos,
+                false -> find_license_linear_step(licenses, lic_len, pos + 1u64, operation)
+            }
+    }
+}
+
+machine clear_slots_step(
+    slots: @mutable [u64],
+    pos: u64
+) -> u64
+    requires pos <= slots.length
+    terminates?
+{
+    match pos < slots.length {
+        false -> pos,
+        true -> {
+            slots[pos] = NONE_SLOT;
+            clear_slots_step(slots, pos + 1u64)
+        }
+    }
+}
+
+// Collects operand licenses and distributivity laws stated strictly before
+// `law_statement` (`grant.statement < law_statement`) whose declaration is a Pi.
+// Preserves first-declared-wins semantics with O(1) dense operation lookup.
+machine collect_operand_licenses_step(
+    decls: @[|judg|::DeclarationSpec],
+    grants: @[OperandLicenseGrant],
+    law_statement: u64,
+    pos: u64,
+    op_slots: @mutable [u64],
+    licenses_out: @mutable [LicenseEntry],
+    lic_len: u64,
+    dists_out: @mutable [DistributionEntry],
+    dist_len: u64
+) -> LicenseCollectionResult
+    requires pos <= grants.length
+    requires lic_len <= licenses_out.length
+    requires dist_len <= dists_out.length
+    terminates?
+{
+    match pos < grants.length {
+        false -> LicenseCollectionResult { license_count: lic_len, distribution_count: dist_len },
+        true -> {
+            let grant: OperandLicenseGrant = grants[pos];
+            match grant.statement < law_statement && grant.statement < decls.length {
+                false -> collect_operand_licenses_step(decls, grants, law_statement, pos + 1u64, op_slots, licenses_out, lic_len, dists_out, dist_len),
+                true ->
+                    match decls[grant.statement].is_pi {
+                        false -> collect_operand_licenses_step(decls, grants, law_statement, pos + 1u64, op_slots, licenses_out, lic_len, dists_out, dist_len),
+                        true ->
+                            match grant.law_kind == OPERAND_LAW_DISTRIBUTES {
+                                true -> {
+                                    let exists: bool = find_distribution_step(dists_out, dist_len, 0u64, grant.operation, grant.over_op, grant.from_left);
+                                    match !exists && dist_len < dists_out.length {
+                                        true -> {
+                                            dists_out[dist_len] = DistributionEntry {
+                                                outer_op: grant.operation,
+                                                inner_op: grant.over_op,
+                                                carrier_decl: grant.carrier_decl,
+                                                law_stmt: grant.statement,
+                                                from_left: grant.from_left,
+                                                product_first: grant.product_first
+                                            };
+                                            collect_operand_licenses_step(
+                                                decls,
+                                                grants,
+                                                law_statement,
+                                                pos + 1u64,
+                                                op_slots,
+                                                licenses_out,
+                                                lic_len,
+                                                dists_out,
+                                                dist_len + 1u64
+                                            )
+                                        },
+                                        false ->
+                                            collect_operand_licenses_step(
+                                                decls,
+                                                grants,
+                                                law_statement,
+                                                pos + 1u64,
+                                                op_slots,
+                                                licenses_out,
+                                                lic_len,
+                                                dists_out,
+                                                dist_len
+                                            )
+                                    }
+                                },
+                                false -> {
+                                    let existing_slot: u64 = match grant.operation < op_slots.length {
+                                        true -> {
+                                            let dense_idx: u64 = op_slots[grant.operation];
+                                            match dense_idx < lic_len {
+                                                true -> dense_idx,
+                                                false -> NONE_SLOT
+                                            }
+                                        },
+                                        false -> find_license_linear_step(licenses_out, lic_len, 0u64, grant.operation)
+                                    };
+                                    match existing_slot < lic_len {
+                                        true -> {
+                                            let cur: LicenseEntry = licenses_out[existing_slot];
+                                            let next_has_commutes: bool = match grant.law_kind == OPERAND_LAW_COMMUTES {
+                                                true -> true,
+                                                false -> cur.has_commutes
+                                            };
+                                            let next_commutes_stmt: u64 = match grant.law_kind == OPERAND_LAW_COMMUTES && !cur.has_commutes {
+                                                true -> grant.statement,
+                                                false -> cur.commutes_stmt
+                                            };
+                                            let next_has_associates: bool = match grant.law_kind == OPERAND_LAW_ASSOCIATES {
+                                                true -> true,
+                                                false -> cur.has_associates
+                                            };
+                                            let next_associates_stmt: u64 = match grant.law_kind == OPERAND_LAW_ASSOCIATES && !cur.has_associates {
+                                                true -> grant.statement,
+                                                false -> cur.associates_stmt
+                                            };
+                                            let next_left_nested: bool = match grant.law_kind == OPERAND_LAW_ASSOCIATES && !cur.has_associates {
+                                                true -> grant.left_nested_first,
+                                                false -> cur.left_nested_first
+                                            };
+                                            licenses_out[existing_slot] = LicenseEntry {
+                                                operation: cur.operation,
+                                                carrier_decl: cur.carrier_decl,
+                                                has_commutes: next_has_commutes,
+                                                commutes_stmt: next_commutes_stmt,
+                                                has_associates: next_has_associates,
+                                                associates_stmt: next_associates_stmt,
+                                                left_nested_first: next_left_nested
+                                            };
+                                            collect_operand_licenses_step(
+                                                decls,
+                                                grants,
+                                                law_statement,
+                                                pos + 1u64,
+                                                op_slots,
+                                                licenses_out,
+                                                lic_len,
+                                                dists_out,
+                                                dist_len
+                                            )
+                                        },
+                                        false ->
+                                            match lic_len < licenses_out.length {
+                                                false ->
+                                                    collect_operand_licenses_step(
+                                                        decls,
+                                                        grants,
+                                                        law_statement,
+                                                        pos + 1u64,
+                                                        op_slots,
+                                                        licenses_out,
+                                                        lic_len,
+                                                        dists_out,
+                                                        dist_len
+                                                    ),
+                                                true -> {
+                                                    let is_comm: bool = grant.law_kind == OPERAND_LAW_COMMUTES;
+                                                    let is_assoc: bool = grant.law_kind == OPERAND_LAW_ASSOCIATES;
+                                                    licenses_out[lic_len] = LicenseEntry {
+                                                        operation: grant.operation,
+                                                        carrier_decl: grant.carrier_decl,
+                                                        has_commutes: is_comm,
+                                                        commutes_stmt: match is_comm {
+                                                            true -> grant.statement,
+                                                            false -> 0u64
+                                                        },
+                                                        has_associates: is_assoc,
+                                                        associates_stmt: match is_assoc {
+                                                            true -> grant.statement,
+                                                            false -> 0u64
+                                                        },
+                                                        left_nested_first: match is_assoc {
+                                                            true -> grant.left_nested_first,
+                                                            false -> false
+                                                        }
+                                                    };
+                                                    match grant.operation < op_slots.length {
+                                                        true -> {
+                                                            op_slots[grant.operation] = lic_len;
+                                                            collect_operand_licenses_step(
+                                                                decls,
+                                                                grants,
+                                                                law_statement,
+                                                                pos + 1u64,
+                                                                op_slots,
+                                                                licenses_out,
+                                                                lic_len + 1u64,
+                                                                dists_out,
+                                                                dist_len
+                                                            )
+                                                        },
+                                                        false ->
+                                                            collect_operand_licenses_step(
+                                                                decls,
+                                                                grants,
+                                                                law_statement,
+                                                                pos + 1u64,
+                                                                op_slots,
+                                                                licenses_out,
+                                                                lic_len + 1u64,
+                                                                dists_out,
+                                                                dist_len
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine collect_operand_licenses(
+    decls: @[|judg|::DeclarationSpec],
+    grants: @[OperandLicenseGrant],
+    law_statement: u64,
+    op_slots: @mutable [u64],
+    licenses_out: @mutable [LicenseEntry],
+    dists_out: @mutable [DistributionEntry]
+) -> LicenseCollectionResult
+    terminates?
+{
+    let _cleared: u64 = clear_slots_step(op_slots, 0u64);
+    collect_operand_licenses_step(decls, grants, law_statement, 0u64, op_slots, licenses_out, 0u64, dists_out, 0u64)
+}
+
+machine bit_for_id(
+    id: u64
+) -> u64 {
+    match id < 63u64 {
+        true -> 1u64 << id,
+        false -> 0u64
+    }
+}
+
+// Evaluates all premises of one waiting citation against current `evidence_mask`.
+// Returns PROVE_OK if every premise is satisfied, or the first failing status.
+machine check_citation_premises_step(
+    premises: @[PremiseOracleRow],
+    start: u64,
+    end: u64,
+    pos: u64,
+    evidence_mask: u64
+) -> u8
+    requires start <= end
+    requires end <= premises.length
+    requires pos >= start && pos <= end
+    terminates?
+{
+    match pos < end {
+        false -> PROVE_OK,
+        true -> {
+            let row: PremiseOracleRow = premises[pos];
+            let satisfied: bool = (evidence_mask & row.required_evidence_mask) == row.required_evidence_mask && row.fallback_status != PROVE_KERNEL_ERR;
+            match satisfied {
+                true -> check_citation_premises_step(premises, start, end, pos + 1u64, evidence_mask),
+                false ->
+                    match row.fallback_status == PROVE_OK {
+                        true -> PROVE_NO_PROOF,
+                        false -> row.fallback_status
+                    }
+            }
+        }
+    }
+}
+
+data InitCitationsState [copy] {
+    evidence_count: u64;
+    evidence_mask: u64;
+    waiting_count: u64;
+}
+
+machine init_citations_step(
+    citations: @[CitationSpec],
+    pos: u64,
+    has_fuel_hypothesis: bool,
+    evidence_out: @mutable [u64],
+    evidence_count: u64,
+    evidence_mask: u64,
+    waiting_out: @mutable [u64],
+    waiting_count: u64
+) -> InitCitationsState
+    requires pos <= citations.length
+    requires evidence_count <= evidence_out.length
+    requires waiting_count <= waiting_out.length
+    terminates?
+{
+    match pos < citations.length {
+        false -> InitCitationsState {
+                evidence_count: evidence_count,
+                evidence_mask: evidence_mask,
+                waiting_count: waiting_count
+            },
+        true -> {
+            let cit: CitationSpec = citations[pos];
+            match cit.evidence_kind == EVIDENCE_FUEL && !has_fuel_hypothesis {
+                true -> init_citations_step(citations, pos + 1u64, has_fuel_hypothesis, evidence_out, evidence_count, evidence_mask, waiting_out, waiting_count),
+                false ->
+                    match cit.premise_len == 0u64 {
+                        true ->
+                            match evidence_count < evidence_out.length {
+                                true -> {
+                                    evidence_out[evidence_count] = cit.evidence_id;
+                                    let next_mask: u64 = evidence_mask | bit_for_id(cit.evidence_id);
+                                    init_citations_step(
+                                        citations,
+                                        pos + 1u64,
+                                        has_fuel_hypothesis,
+                                        evidence_out,
+                                        evidence_count + 1u64,
+                                        next_mask,
+                                        waiting_out,
+                                        waiting_count
+                                    )
+                                },
+                                false ->
+                                    init_citations_step(
+                                        citations,
+                                        pos + 1u64,
+                                        has_fuel_hypothesis,
+                                        evidence_out,
+                                        evidence_count,
+                                        evidence_mask,
+                                        waiting_out,
+                                        waiting_count
+                                    )
+                            },
+                        false ->
+                            match waiting_count < waiting_out.length {
+                                true -> {
+                                    waiting_out[waiting_count] = pos;
+                                    init_citations_step(
+                                        citations,
+                                        pos + 1u64,
+                                        has_fuel_hypothesis,
+                                        evidence_out,
+                                        evidence_count,
+                                        evidence_mask,
+                                        waiting_out,
+                                        waiting_count + 1u64
+                                    )
+                                },
+                                false ->
+                                    init_citations_step(
+                                        citations,
+                                        pos + 1u64,
+                                        has_fuel_hypothesis,
+                                        evidence_out,
+                                        evidence_count,
+                                        evidence_mask,
+                                        waiting_out,
+                                        waiting_count
+                                    )
+                            }
+                    }
+            }
+        }
+    }
+}
+
+data RoundState [copy] {
+    kernel_error: bool;
+    evidence_count: u64;
+    evidence_mask: u64;
+    next_waiting_count: u64;
+    has_exhausted: bool;
+    exhausted_budget_kind: u8;
+    has_refused_descent: bool;
+    descent_call_span: u64;
+    descent_has_budget: bool;
+    descent_budget_kind: u8;
+}
+
+machine budget_kind_from_prove_status(
+    status: u8
+) -> u8 {
+    match status == PROVE_BUDGET_SEARCH {
+        true -> |judg|::BUDGET_SEARCH_STEPS,
+        false ->
+            match status == PROVE_BUDGET_KERNEL {
+                true -> |judg|::BUDGET_KERNEL_STEPS,
+                false -> |judg|::BUDGET_NONE
+            }
+    }
+}
+
+machine run_waiting_round_step(
+    citations: @[CitationSpec],
+    premises: @[PremiseOracleRow],
+    waiting: @mutable [u64],
+    waiting_len: u64,
+    scan_pos: u64,
+    write_pos: u64,
+    evidence_out: @mutable [u64],
+    evidence_count: u64,
+    evidence_mask: u64,
+    has_exhausted: bool,
+    exhausted_budget_kind: u8,
+    has_refused_descent: bool,
+    descent_call_span: u64,
+    descent_has_budget: bool,
+    descent_budget_kind: u8
+) -> RoundState
+    requires waiting_len <= waiting.length
+    requires scan_pos <= waiting_len
+    requires write_pos <= scan_pos
+    requires evidence_count <= evidence_out.length
+    terminates?
+{
+    match scan_pos < waiting_len {
+        false ->
+            RoundState {
+                kernel_error: false,
+                evidence_count: evidence_count,
+                evidence_mask: evidence_mask,
+                next_waiting_count: write_pos,
+                has_exhausted: has_exhausted,
+                exhausted_budget_kind: exhausted_budget_kind,
+                has_refused_descent: has_refused_descent,
+                descent_call_span: descent_call_span,
+                descent_has_budget: descent_has_budget,
+                descent_budget_kind: descent_budget_kind
+            },
+        true -> {
+            let cit_idx: u64 = waiting[scan_pos];
+            match cit_idx < citations.length {
+                false ->
+                    run_waiting_round_step(
+                        citations,
+                        premises,
+                        waiting,
+                        waiting_len,
+                        scan_pos + 1u64,
+                        write_pos,
+                        evidence_out,
+                        evidence_count,
+                        evidence_mask,
+                        has_exhausted,
+                        exhausted_budget_kind,
+                        has_refused_descent,
+                        descent_call_span,
+                        descent_has_budget,
+                        descent_budget_kind
+                    ),
+                true -> {
+                    let cit: CitationSpec = citations[cit_idx];
+                    let status: u8 = match cit.premise_start <= premises.length && cit.premise_len <= premises.length - cit.premise_start {
+                        true -> check_citation_premises_step(premises, cit.premise_start, cit.premise_start + cit.premise_len, cit.premise_start, evidence_mask),
+                        false -> PROVE_KERNEL_ERR
+                    };
+                    match status == PROVE_KERNEL_ERR {
+                        true ->
+                            RoundState {
+                                kernel_error: true,
+                                evidence_count: evidence_count,
+                                evidence_mask: evidence_mask,
+                                next_waiting_count: write_pos,
+                                has_exhausted: has_exhausted,
+                                exhausted_budget_kind: exhausted_budget_kind,
+                                has_refused_descent: has_refused_descent,
+                                descent_call_span: descent_call_span,
+                                descent_has_budget: descent_has_budget,
+                                descent_budget_kind: descent_budget_kind
+                            },
+                        false ->
+                            match status == PROVE_OK {
+                                true ->
+                                    match evidence_count < evidence_out.length {
+                                        true -> {
+                                            evidence_out[evidence_count] = cit.evidence_id;
+                                            let next_mask: u64 = evidence_mask | bit_for_id(cit.evidence_id);
+                                            run_waiting_round_step(
+                                                citations,
+                                                premises,
+                                                waiting,
+                                                waiting_len,
+                                                scan_pos + 1u64,
+                                                write_pos,
+                                                evidence_out,
+                                                evidence_count + 1u64,
+                                                next_mask,
+                                                has_exhausted,
+                                                exhausted_budget_kind,
+                                                has_refused_descent,
+                                                descent_call_span,
+                                                descent_has_budget,
+                                                descent_budget_kind
+                                            )
+                                        },
+                                        false ->
+                                            run_waiting_round_step(
+                                                citations,
+                                                premises,
+                                                waiting,
+                                                waiting_len,
+                                                scan_pos + 1u64,
+                                                write_pos,
+                                                evidence_out,
+                                                evidence_count,
+                                                evidence_mask,
+                                                has_exhausted,
+                                                exhausted_budget_kind,
+                                                has_refused_descent,
+                                                descent_call_span,
+                                                descent_has_budget,
+                                                descent_budget_kind
+                                            )
+                                    },
+                                false -> {
+                                    waiting[write_pos] = cit_idx;
+                                    let spent_kind: u8 = budget_kind_from_prove_status(status);
+                                    let spent_budget: bool = spent_kind != |judg|::BUDGET_NONE;
+                                    let next_has_exhausted: bool = match has_exhausted {
+                                        true -> true,
+                                        false -> spent_budget
+                                    };
+                                    let next_exhausted_kind: u8 = match has_exhausted {
+                                        true -> exhausted_budget_kind,
+                                        false -> spent_kind
+                                    };
+                                    let record_descent: bool = !has_refused_descent && cit.has_descent;
+                                    let next_has_descent: bool = match has_refused_descent {
+                                        true -> true,
+                                        false -> cit.has_descent
+                                    };
+                                    let next_descent_span: u64 = match record_descent {
+                                        true -> cit.descent_call_span,
+                                        false -> descent_call_span
+                                    };
+                                    let next_descent_has_budget: bool = match record_descent {
+                                        true -> spent_budget,
+                                        false -> descent_has_budget
+                                    };
+                                    let next_descent_budget_kind: u8 = match record_descent {
+                                        true -> spent_kind,
+                                        false -> descent_budget_kind
+                                    };
+                                    run_waiting_round_step(
+                                        citations,
+                                        premises,
+                                        waiting,
+                                        waiting_len,
+                                        scan_pos + 1u64,
+                                        write_pos + 1u64,
+                                        evidence_out,
+                                        evidence_count,
+                                        evidence_mask,
+                                        next_has_exhausted,
+                                        next_exhausted_kind,
+                                        next_has_descent,
+                                        next_descent_span,
+                                        next_descent_has_budget,
+                                        next_descent_budget_kind
+                                    )
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine schedule_rounds_step(
+    citations: @[CitationSpec],
+    premises: @[PremiseOracleRow],
+    waiting: @mutable [u64],
+    waiting_len: u64,
+    evidence_out: @mutable [u64],
+    evidence_count: u64,
+    evidence_mask: u64,
+    rounds: u64
+) -> CitationScheduleResult
+    requires waiting_len <= waiting.length
+    requires evidence_count <= evidence_out.length
+    requires rounds <= 64u64
+    terminates?
+{
+    match waiting_len == 0u64 {
+        true ->
+            CitationScheduleResult {
+                status: SCHED_OK,
+                evidence_count: evidence_count,
+                evidence_mask: evidence_mask,
+                rounds: rounds,
+                descent_call_span: |judg|::NO_SPAN,
+                has_budget_limit: false,
+                budget_kind: |judg|::BUDGET_NONE
+            },
+        false -> {
+            let round: RoundState = run_waiting_round_step(
+                citations,
+                premises,
+                waiting,
+                waiting_len,
+                0u64,
+                0u64,
+                evidence_out,
+                evidence_count,
+                evidence_mask,
+                false,
+                |judg|::BUDGET_NONE,
+                false,
+                |judg|::NO_SPAN,
+                false,
+                |judg|::BUDGET_NONE
+            );
+            match round.kernel_error {
+                true ->
+                    CitationScheduleResult {
+                        status: SCHED_KERNEL,
+                        evidence_count: round.evidence_count,
+                        evidence_mask: round.evidence_mask,
+                        rounds: rounds,
+                        descent_call_span: |judg|::NO_SPAN,
+                        has_budget_limit: false,
+                        budget_kind: |judg|::BUDGET_NONE
+                    },
+                false ->
+                    match round.evidence_count == evidence_count {
+                        true ->
+                            match round.has_refused_descent {
+                                true ->
+                                    CitationScheduleResult {
+                                        status: SCHED_DESCENT,
+                                        evidence_count: round.evidence_count,
+                                        evidence_mask: round.evidence_mask,
+                                        rounds: rounds,
+                                        descent_call_span: round.descent_call_span,
+                                        has_budget_limit: round.descent_has_budget,
+                                        budget_kind: round.descent_budget_kind
+                                    },
+                                false ->
+                                    match round.has_exhausted {
+                                        true ->
+                                            CitationScheduleResult {
+                                                status: SCHED_BUDGET,
+                                                evidence_count: round.evidence_count,
+                                                evidence_mask: round.evidence_mask,
+                                                rounds: rounds,
+                                                descent_call_span: |judg|::NO_SPAN,
+                                                has_budget_limit: true,
+                                                budget_kind: round.exhausted_budget_kind
+                                            },
+                                        false ->
+                                            CitationScheduleResult {
+                                                status: SCHED_PREMISE,
+                                                evidence_count: round.evidence_count,
+                                                evidence_mask: round.evidence_mask,
+                                                rounds: rounds,
+                                                descent_call_span: |judg|::NO_SPAN,
+                                                has_budget_limit: false,
+                                                budget_kind: |judg|::BUDGET_NONE
+                                            }
+                                    }
+                            },
+                        false ->
+                            match round.next_waiting_count <= waiting.length && round.evidence_count <= evidence_out.length && rounds < 64u64 {
+                                true ->
+                                    schedule_rounds_step(
+                                        citations,
+                                        premises,
+                                        waiting,
+                                        round.next_waiting_count,
+                                        evidence_out,
+                                        round.evidence_count,
+                                        round.evidence_mask,
+                                        rounds + 1u64
+                                    ),
+                                false ->
+                                    CitationScheduleResult {
+                                        status: SCHED_BUDGET,
+                                        evidence_count: round.evidence_count,
+                                        evidence_mask: round.evidence_mask,
+                                        rounds: rounds,
+                                        descent_call_span: |judg|::NO_SPAN,
+                                        has_budget_limit: true,
+                                        budget_kind: |judg|::BUDGET_SEARCH_STEPS
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine schedule_citations(
+    citations: @[CitationSpec],
+    premises: @[PremiseOracleRow],
+    initial_evidence_mask: u64,
+    has_fuel_hypothesis: bool,
+    waiting_scratch: @mutable [u64],
+    evidence_out: @mutable [u64]
+) -> CitationScheduleResult
+    terminates?
+{
+    let init: InitCitationsState = init_citations_step(citations, 0u64, has_fuel_hypothesis, evidence_out, 0u64, initial_evidence_mask, waiting_scratch, 0u64);
+    match init.waiting_count <= waiting_scratch.length && init.evidence_count <= evidence_out.length {
+        true -> schedule_rounds_step(citations, premises, waiting_scratch, init.waiting_count, evidence_out, init.evidence_count, init.evidence_mask, 0u64),
+        false ->
+            CitationScheduleResult {
+                status: SCHED_KERNEL,
+                evidence_count: 0u64,
+                evidence_mask: initial_evidence_mask,
+                rounds: 0u64,
+                descent_call_span: |judg|::NO_SPAN,
+                has_budget_limit: false,
+                budget_kind: |judg|::BUDGET_NONE
+            }
+    }
+}

@@ -1,0 +1,199 @@
+use bounds_chain.omg as bc;
+
+public trait BoundedBoundsChainTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_relative_translation_and_preloop_gates()
+    satisfies BoundedBoundsChainTests::run
+    crashes? Trap
+{
+    let s_add: |bc|::ChainStep = |bc|::ChainStep {
+        op: |bc|::OP_ADD,
+        arg: 5i64,
+        is_sub: false,
+        no_wrap_proven: false
+    };
+    let s_sub: |bc|::ChainStep = |bc|::ChainStep {
+        op: |bc|::OP_SUB,
+        arg: 2i64,
+        is_sub: false,
+        no_wrap_proven: false
+    };
+    let s_mul_neg: |bc|::ChainStep = |bc|::ChainStep {
+        op: |bc|::OP_MUL,
+        arg: -3i64,
+        is_sub: false,
+        no_wrap_proven: false
+    };
+
+    assert_true(|bc|::relative_translation_route(true, s_add, s_sub, 2u64) == |bc|::REL_ROOT_LT_TARGET);
+    assert_true(|bc|::relative_translation_route(false, s_sub, s_sub, 2u64) == |bc|::REL_TARGET_LT_ROOT);
+    assert_true(|bc|::relative_translation_route(true, s_sub, s_sub, 2u64) == |bc|::REL_REJECTED);
+    assert_true(|bc|::relative_translation_route(true, s_add, s_mul_neg, 2u64) == |bc|::REL_REJECTED);
+
+    assert_true(|bc|::step_reverses_order(s_mul_neg));
+    assert_true(!|bc|::step_reverses_order(s_add));
+    assert_true(|bc|::parity_matches_goal(true, 1u64, false));
+    assert_true(!|bc|::parity_matches_goal(true, 1u64, true));
+    assert_true(|bc|::parity_matches_goal(true, 2u64, true));
+}
+
+public machine test_chain_step_propagation()
+    satisfies BoundedBoundsChainTests::run
+    crashes? Trap
+    terminates?
+{
+    let init: |bc|::ChainState = |bc|::ChainState { valid: true, val: 4i64, lower: true };
+    let after_mul: |bc|::ChainState = |bc|::eval_chain_step(
+        init,
+        |bc|::ChainStep {
+            op: |bc|::OP_MUL,
+            arg: -3i64,
+            is_sub: false,
+            no_wrap_proven: false
+        },
+        false,
+        true,
+        -128i64,
+        127i64
+    );
+    assert_true(after_mul.valid && after_mul.val == -12i64 && !after_mul.lower);
+
+    // Strict root rejects Mul immediately.
+    let strict_mul: |bc|::ChainState = |bc|::eval_chain_step(
+        init,
+        |bc|::ChainStep {
+            op: |bc|::OP_MUL,
+            arg: 2i64,
+            is_sub: false,
+            no_wrap_proven: false
+        },
+        true,
+        true,
+        -128i64,
+        127i64
+    );
+    assert_true(!strict_mul.valid);
+
+    // BitAnd / BitOr / Rem / Saturating / Wrapping / Shift steps.
+    let bit_and_hi: |bc|::ChainState = |bc|::eval_chain_step(
+        |bc|::ChainState { valid: true, val: 99i64, lower: false },
+        |bc|::ChainStep {
+            op: |bc|::OP_BIT_AND,
+            arg: 15i64,
+            is_sub: false,
+            no_wrap_proven: false
+        },
+        false,
+        false,
+        0i64,
+        255i64
+    );
+    assert_true(bit_and_hi.valid && bit_and_hi.val == 15i64);
+
+    let bit_or_hi: |bc|::ChainState = |bc|::eval_chain_step(
+        |bc|::ChainState { valid: true, val: 5i64, lower: false },
+        |bc|::ChainStep {
+            op: |bc|::OP_BIT_OR,
+            arg: 9i64,
+            is_sub: false,
+            no_wrap_proven: false
+        },
+        false,
+        false,
+        0i64,
+        255i64
+    );
+    assert_true(bit_or_hi.valid && bit_or_hi.val == 15i64);
+
+    let rem_signed_lo: |bc|::ChainState = |bc|::eval_chain_step(
+        |bc|::ChainState { valid: true, val: -50i64, lower: true },
+        |bc|::ChainStep {
+            op: |bc|::OP_REM,
+            arg: 7i64,
+            is_sub: false,
+            no_wrap_proven: false
+        },
+        false,
+        true,
+        -128i64,
+        127i64
+    );
+    assert_true(rem_signed_lo.valid && rem_signed_lo.val == -6i64);
+
+    let sat_sub_u: |bc|::ChainState = |bc|::eval_chain_step(
+        |bc|::ChainState { valid: true, val: 3i64, lower: true },
+        |bc|::ChainStep {
+            op: |bc|::OP_SAT_SUB_UNSIGNED,
+            arg: 10i64,
+            is_sub: false,
+            no_wrap_proven: false
+        },
+        false,
+        false,
+        0i64,
+        255i64
+    );
+    assert_true(sat_sub_u.valid && sat_sub_u.val == 0i64);
+
+    let wrap_back: |bc|::ChainState = |bc|::eval_chain_step(
+        |bc|::ChainState { valid: true, val: 100i64, lower: true },
+        |bc|::ChainStep {
+            op: |bc|::OP_WRAP_ADD_BACKWARD,
+            arg: 10i64,
+            is_sub: false,
+            no_wrap_proven: false
+        },
+        false,
+        false,
+        0i64,
+        255i64
+    );
+    assert_true(wrap_back.valid && wrap_back.val == 90i64);
+
+    let shr_neg: |bc|::ChainState = |bc|::eval_chain_step(
+        |bc|::ChainState { valid: true, val: -5i64, lower: true },
+        |bc|::ChainStep {
+            op: |bc|::OP_SHR,
+            arg: 1i64,
+            is_sub: false,
+            no_wrap_proven: false
+        },
+        false,
+        true,
+        -128i64,
+        127i64
+    );
+    assert_true(shr_neg.valid && shr_neg.val == -3i64);
+}
+
+public machine test_tail_conclusion_classification()
+    satisfies BoundedBoundsChainTests::run
+    crashes? Trap
+{
+    assert_true(|bc|::classify_chain_tail(10i64, 10i64, true, true, false, false) == |bc|::TAIL_EXACT);
+    assert_true(|bc|::classify_chain_tail(10i64, 5i64, true, true, false, false) == |bc|::TAIL_SAME_STRICT_TRANS);
+    assert_true(|bc|::classify_chain_tail(10i64, 12i64, true, true, false, false) == |bc|::TAIL_REJECTED);
+    assert_true(|bc|::classify_chain_tail(10i64, 9i64, true, true, false, true) == |bc|::TAIL_STRICT_FROM_NONSTRICT);
+    assert_true(|bc|::classify_chain_tail(10i64, 10i64, true, true, false, true) == |bc|::TAIL_REJECTED);
+    assert_true(|bc|::classify_chain_tail(10i64, 10i64, true, true, true, false) == |bc|::TAIL_NONSTRICT_FROM_STRICT_EXACT);
+    assert_true(|bc|::classify_chain_tail(10i64, 7i64, true, true, true, false) == |bc|::TAIL_NONSTRICT_FROM_STRICT_TRANS);
+    assert_true(|bc|::classify_chain_tail(10i64, 10i64, true, false, false, false) == |bc|::TAIL_REJECTED);
+}

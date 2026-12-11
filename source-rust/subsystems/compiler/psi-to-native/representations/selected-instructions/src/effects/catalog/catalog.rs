@@ -413,6 +413,7 @@ machine_semantic_kinds! {
     { fixed PackedFmaF32x8Reg },
     { fixed PackedSdotAddI8x32ToI32x8Reg },
     { fixed PackedUsdotAddU8I8x32ToI32x8Reg },
+    { fixed PackedAvxVnniDotAddU8I8x32Reg },
     { fixed PackedConvertF16x8ToF32x8Reg },
     { fixed PackedConvertF32x8ToF16x8Reg },
     { fixed PackedHsumF32x8ToF32Reg },
@@ -437,6 +438,9 @@ machine_semantic_kinds! {
     { fixed PackedMaxF32x8Reg },
     { fixed PackedConvertF32x8ToI32x8SaturatingReg },
     { fixed PackedConvertI32x8ToF32x8Reg },
+    { fixed PackedCmpGtI16x16Reg },
+    { fixed PackedAndNotU8x32Reg },
+    { fixed PackedAbsDiffI16x16Reg },
     { fixed PackedWidenU8x16ToI16x16Reg },
     { fixed PackedWidenI16x8ToI32x8Reg },
     { fixed PackedAddU8x32Reg },
@@ -461,6 +465,7 @@ machine_semantic_kinds! {
     { fixed PackedExtractLow128Of256Reg },
     { fixed PackedExtractHigh128Of256Reg },
     { fixed PackedBlendHalvesI256Reg },
+    { fixed PackedInsertHigh128Of256Reg },
     { fixed PackedWidenLowInLanesU8x32Reg },
     { fixed PackedWidenHighInLanesU8x32Reg },
     { fixed PackedMulI16x16Reg },
@@ -1100,6 +1105,7 @@ pub enum MachineAlternativeFamily {
     PackedFmaF32x8Reg,
     PackedSdotAddI8x32ToI32x8Reg,
     PackedUsdotAddU8I8x32ToI32x8Reg,
+    PackedAvxVnniDotAddU8I8x32Reg,
     PackedConvertF16x8ToF32x8Reg,
     PackedConvertF32x8ToF16x8Reg,
     PackedHsumF32x8ToF32Reg,
@@ -1124,6 +1130,9 @@ pub enum MachineAlternativeFamily {
     PackedMaxF32x8Reg,
     PackedConvertF32x8ToI32x8SaturatingReg,
     PackedConvertI32x8ToF32x8Reg,
+    PackedCmpGtI16x16Reg,
+    PackedAndNotU8x32Reg,
+    PackedAbsDiffI16x16Reg,
     PackedWidenU8x16ToI16x16Reg,
     PackedWidenI16x8ToI32x8Reg,
     PackedAddU8x32Reg,
@@ -1148,6 +1157,7 @@ pub enum MachineAlternativeFamily {
     PackedExtractLow128Of256Reg,
     PackedExtractHigh128Of256Reg,
     PackedBlendHalvesI256Reg,
+    PackedInsertHigh128Of256Reg,
     PackedWidenLowInLanesU8x32Reg,
     PackedWidenHighInLanesU8x32Reg,
     PackedMulI16x16Reg,
@@ -1751,6 +1761,7 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedExtractLow128Of256Reg => Self::PackedExtractLow128Of256Reg,
             MachineSemanticKind::PackedExtractHigh128Of256Reg => Self::PackedExtractHigh128Of256Reg,
             MachineSemanticKind::PackedBlendHalvesI256Reg => Self::PackedBlendHalvesI256Reg,
+            MachineSemanticKind::PackedInsertHigh128Of256Reg => Self::PackedInsertHigh128Of256Reg,
             MachineSemanticKind::PackedWidenLowInLanesU8x32Reg => {
                 Self::PackedWidenLowInLanesU8x32Reg
             }
@@ -1764,6 +1775,9 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedMulF32x8Reg => Self::PackedMulF32x8Reg,
             MachineSemanticKind::PackedFmaF32x8Reg => Self::PackedFmaF32x8Reg,
             MachineSemanticKind::PackedSdotAddI8x32ToI32x8Reg => Self::PackedSdotAddI8x32ToI32x8Reg,
+            MachineSemanticKind::PackedAvxVnniDotAddU8I8x32Reg => {
+                Self::PackedAvxVnniDotAddU8I8x32Reg
+            }
             MachineSemanticKind::PackedUsdotAddU8I8x32ToI32x8Reg => {
                 Self::PackedUsdotAddU8I8x32ToI32x8Reg
             }
@@ -1793,6 +1807,9 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
                 Self::PackedConvertF32x8ToI32x8SaturatingReg
             }
             MachineSemanticKind::PackedConvertI32x8ToF32x8Reg => Self::PackedConvertI32x8ToF32x8Reg,
+            MachineSemanticKind::PackedCmpGtI16x16Reg => Self::PackedCmpGtI16x16Reg,
+            MachineSemanticKind::PackedAndNotU8x32Reg => Self::PackedAndNotU8x32Reg,
+            MachineSemanticKind::PackedAbsDiffI16x16Reg => Self::PackedAbsDiffI16x16Reg,
             MachineSemanticKind::PackedWidenU8x16ToI16x16Reg => Self::PackedWidenU8x16ToI16x16Reg,
             MachineSemanticKind::PackedWidenI16x8ToI32x8Reg => Self::PackedWidenI16x8ToI32x8Reg,
             MachineSemanticKind::PackedAddU8x32Reg => Self::PackedAddU8x32Reg,

@@ -7686,6 +7686,573 @@ machine main() -> u8 { f(3u64) }
     )
 
 
+def readonly_call_match_and_guarded_multi_term_sum_cases():
+    pos_readonly_match = rb"""
+machine bit_for(tag: u8) -> u16
+    requires tag >= 1u8 && tag <= 9u8
+    terminates?
+{
+    1u16 << (tag - 1u8)
+}
+machine tag_class(tag: u8) -> u8
+    requires tag >= 1u8 && tag <= 9u8
+    terminates?
+{
+    match (tag & 1u8) == 1u8 { true -> 1u8, _ -> 0u8 }
+}
+machine count_cond(mask: u16, tag: u8, acc: u64) -> u64
+    requires tag >= 1u8 && tag <= 10u8
+    requires acc <= (tag - 1u8) as u64
+    ensures result <= 9u64
+    terminates?
+{
+    transition tag <= 9u8 {
+        true -> {
+            let next_acc: u64 = match (mask & bit_for(tag)) != 0u16 {
+                true -> acc + 1u64,
+                _ -> acc
+            };
+            count_cond(mask, tag + 1u8, next_acc)
+        },
+        _ -> acc
+    }
+}
+machine count_subj(tag: u8, acc: u64) -> u64
+    requires tag >= 1u8 && tag <= 10u8
+    requires acc <= (tag - 1u8) as u64
+    ensures result <= 9u64
+    terminates?
+{
+    transition tag <= 9u8 {
+        true -> {
+            let next_acc: u64 = match tag_class(tag) {
+                1u8 -> acc + 1u64,
+                _ -> acc
+            };
+            count_subj(tag + 1u8, next_acc)
+        },
+        _ -> acc
+    }
+}
+machine main() -> u8 terminates? {
+    let a: u64 = count_cond(0b10101u16, 1u8, 0u64);
+    let b: u64 = count_subj(1u8, 0u64);
+    match a == 3u64 && b == 5u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    pos_guarded_sums = rb"""
+machine take_narrow(v: u64) -> u64 requires v <= 1048576u64 terminates? { v }
+machine take_wide(v: u64) -> u64 requires v <= 5000000000u64 terminates? { v }
+machine check_narrow(pool: @[u8], s: u64, l: u64, acc: u64) -> u64
+    requires acc <= 1048576u64
+    terminates?
+{
+    match s <= 1048576u64 && l <= 65536u64 && s + l <= pool.length && acc + 8u64 + l <= 1048576u64 {
+        true -> {
+            let e: u64 = s + l;
+            match e > 0u64 {
+                true -> take_narrow(acc + 8u64 + l),
+                _ -> 0u64
+            }
+        },
+        _ -> 0u64
+    }
+}
+machine check_wide(acc: u64, l: u64) -> u64
+    requires acc <= 5000000000u64, l <= 1000000000u64
+    terminates?
+{
+    match acc + 8u64 + l <= 5000000000u64 {
+        true -> take_wide(acc + 8u64 + l),
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? {
+    let buf: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let n1: u64 = check_narrow(@buf[..], 1u64, 3u64, 100u64);
+    let n2: u64 = check_narrow(@buf[..], 1u64, 3u64, 1048570u64);
+    let w1: u64 = check_wide(4000000000u64, 999999992u64);
+    let w2: u64 = check_wide(4000000000u64, 999999993u64);
+    match n1 == 111u64 && n2 == 0u64 && w1 == 5000000000u64 && w2 == 0u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_mut_cond = rb"""
+machine bump(x: @mutable u64) -> u64 terminates? {
+    x = 100u64;
+    1u64
+}
+machine take_small(v: u64) -> u64 requires v <= 10u64 terminates? { v }
+machine bad() -> u64 terminates? {
+    mutable x: u64 = 5u64;
+    let r: u64 = match bump(@mutable x) > 0u64 {
+        true -> x,
+        _ -> 0u64
+    };
+    take_small(r)
+}
+machine main() -> u8 terminates? { (bad() & 255u64) as u8 }
+"""
+    neg_mut_subj = rb"""
+machine bump(x: @mutable u64) -> u64 terminates? {
+    x = 100u64;
+    1u64
+}
+machine take_small(v: u64) -> u64 requires v <= 10u64 terminates? { v }
+machine bad() -> u64 terminates? {
+    mutable x: u64 = 5u64;
+    let r: u64 = match bump(@mutable x) {
+        1u64 -> x,
+        _ -> 0u64
+    };
+    take_small(r)
+}
+machine main() -> u8 terminates? { (bad() & 255u64) as u8 }
+"""
+    neg_call_cond_true_fact = rb"""
+machine ro(x: u64) -> u64 terminates? { x & 1u64 }
+machine take_small(v: u64) -> u64 requires v <= 10u64 terminates? { v }
+machine bad(x: u64) -> u64 terminates? {
+    let r: u64 = match ro(x) == 0u64 && x <= 10u64 {
+        true -> x,
+        _ -> 0u64
+    };
+    take_small(r)
+}
+machine main() -> u8 terminates? { (bad(5u64) & 255u64) as u8 }
+"""
+    neg_call_cond_fallback_fact = rb"""
+machine ro(x: u64) -> u64 terminates? { x & 1u64 }
+machine take_small(v: u64) -> u64 requires v <= 10u64 terminates? { v }
+machine bad(x: u64) -> u64 terminates? {
+    let r: u64 = match ro(x) == 0u64 || x > 10u64 {
+        true -> 0u64,
+        _ -> x
+    };
+    take_small(r)
+}
+machine main() -> u8 terminates? { (bad(5u64) & 255u64) as u8 }
+"""
+    neg_sum_mutable_acc = rb"""
+machine take_cap(v: u64) -> u64 requires v <= 100u64 terminates? { v }
+machine bad(l: u64) -> u64 requires l <= 50u64 terminates? {
+    mutable acc: u64 = 10u64;
+    match acc + 8u64 + l <= 100u64 {
+        true -> {
+            acc = 90u64;
+            take_cap(acc + 8u64 + l)
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { (bad(20u64) & 255u64) as u8 }
+"""
+    neg_sum_off_by_one = rb"""
+machine take_cap(v: u64) -> u64 requires v <= 100u64 terminates? { v }
+machine bad(acc: u64, l: u64) -> u64 requires acc <= 100u64, l <= 50u64 terminates? {
+    match acc + 8u64 + l <= 101u64 {
+        true -> take_cap(acc + 8u64 + l),
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { (bad(10u64, 20u64) & 255u64) as u8 }
+"""
+    neg_wide_off_by_one = rb"""
+machine take_wide(v: u64) -> u64 requires v <= 5000000000u64 terminates? { v }
+machine bad(acc: u64, l: u64) -> u64 requires acc <= 5000000000u64, l <= 1000000000u64 terminates? {
+    match acc + 8u64 + l <= 5000000001u64 {
+        true -> take_wide(acc + 8u64 + l),
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { (bad(4000000000u64, 999999993u64) & 255u64) as u8 }
+"""
+    neg_wide_mutable_acc = rb"""
+machine take_wide(v: u64) -> u64 requires v <= 5000000000u64 terminates? { v }
+machine bad(l: u64) -> u64 requires l <= 1000000000u64 terminates? {
+    mutable acc: u64 = 10u64;
+    match acc + 8u64 + l <= 5000000000u64 {
+        true -> {
+            acc = 4999999990u64;
+            take_wide(acc + 8u64 + l)
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { (bad(100u64) & 255u64) as u8 }
+"""
+    return (
+        [
+            ("readonly-call-match-condition-and-subject",
+             encode([("app", 0)], [], [(0, pos_readonly_match)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("guarded-multi-term-sum-ceiling-narrow-and-wide",
+             encode([("app", 0)], [], [(0, pos_guarded_sums)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("readonly-match-mutating-call-condition-refused",
+             encode([("app", 0)], [], [(0, neg_mut_cond)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("readonly-match-mutating-call-subject-refused",
+             encode([("app", 0)], [], [(0, neg_mut_subj)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("readonly-match-call-condition-true-arm-fact-refused",
+             encode([("app", 0)], [], [(0, neg_call_cond_true_fact)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("readonly-match-call-condition-fallback-fact-refused",
+             encode([("app", 0)], [], [(0, neg_call_cond_fallback_fact)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("guarded-three-term-sum-mutable-acc-refused",
+             encode([("app", 0)], [], [(0, neg_sum_mutable_acc)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("guarded-three-term-sum-off-by-one-refused",
+             encode([("app", 0)], [], [(0, neg_sum_off_by_one)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("guarded-wide-three-term-sum-off-by-one-refused",
+             encode([("app", 0)], [], [(0, neg_wide_off_by_one)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("guarded-wide-three-term-sum-mutable-acc-refused",
+             encode([("app", 0)], [], [(0, neg_wide_mutable_acc)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
+def slice_len_floor_and_endpoint_origin_cases():
+    pos_sum_floor = rb"""
+machine get_cnt(x: u64) -> u64
+    ensures result <= 9u64
+    terminates?
+{
+    match x <= 9u64 { true -> x, _ -> 9u64 }
+}
+machine copy_head(out: @mutable [u8])
+    requires out.length >= 16u64
+    terminates?
+{
+    out[0u64] = 40u8;
+    out[15u64] = 2u8;
+}
+machine write_indirect(x: u64, out: @mutable [u8]) -> u64 terminates? {
+    let count: u64 = get_cnt(x);
+    let total: u64 = 16u64 + count;
+    match out.length >= total {
+        true -> {
+            copy_head(out);
+            total
+        },
+        _ -> 0u64
+    }
+}
+machine write_direct(x: u64, out: @mutable [u8]) -> u64 terminates? {
+    let count: u64 = get_cnt(x);
+    match out.length >= 16u64 + count {
+        true -> {
+            out[8u64] = 7u8;
+            16u64 + count
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? {
+    mutable b: [u8; 32];
+    let n1: u64 = write_indirect(3u64, @mutable b[..]);
+    let n2: u64 = write_direct(4u64, @mutable b[..]);
+    match n1 == 19u64 && n2 == 20u64 && b[0u64] == 40u8 && b[8u64] == 7u8 && b[15u64] == 2u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    pos_endpoint_origin = rb"""
+machine sum_first_last(x: @[u8]) -> u8 terminates? {
+    match x.length >= 2u64 {
+        true -> (x[0u64] +% x[x.length - 1u64]),
+        _ -> 0u8
+    }
+}
+machine slice_window(pool: @[u8], s: u64, l: u64) -> u8 terminates? {
+    match s <= 1048576u64 && l <= 65536u64 && s + l <= pool.length {
+        true -> {
+            let e: u64 = s + l;
+            sum_first_last(@pool[s..e])
+        },
+        _ -> 0u8
+    }
+}
+machine main() -> u8 terminates? {
+    let p: [u8; 5] = [10u8, 20u8, 5u8, 22u8, 99u8];
+    slice_window(@p[..], 1u64, 3u64)
+}
+"""
+    neg_mut_slice_param = rb"""
+machine bad(mutable out: @mutable [u8], short: @mutable [u8]) -> u8 terminates? {
+    match out.length >= 16u64 {
+        true -> {
+            out = short;
+            out[8u64]
+        },
+        _ -> 0u8
+    }
+}
+machine main() -> u8 terminates? {
+    mutable a: [u8; 16];
+    mutable b: [u8; 2];
+    bad(@mutable a[..], @mutable b[..])
+}
+"""
+    neg_rec_offset8 = rb"""
+data Pair { a: u64; b: u64; }
+machine clobber(r: @mutable Pair) terminates? { r.b = 0u64; }
+machine take_big(v: u64) -> u64 requires v >= 16u64 terminates? { v }
+machine bad(r: @mutable Pair) -> u64 terminates? {
+    match r.b >= 16u64 {
+        true -> {
+            clobber(r);
+            take_big(r.b)
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { mutable p: Pair; p.b = 20u64; (bad(@mutable p) & 255u64) as u8 }
+"""
+    neg_mut_total = rb"""
+machine copy_m(out: @mutable [u8]) requires out.length >= 16u64 terminates? { out[0u64] = 1u8; }
+machine bad(count: u64, out: @mutable [u8]) -> u64 requires count <= 10u64 terminates? {
+    mutable total: u64 = 16u64 + count;
+    total = 0u64;
+    match out.length >= total {
+        true -> { copy_m(out); 1u64 },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { mutable b: [u8; 2]; (bad(1u64, @mutable b[..]) & 255u64) as u8 }
+"""
+    neg_wrap_sum = rb"""
+machine copy_m(out: @mutable [u8]) requires out.length >= 16u64 terminates? { out[0u64] = 1u8; }
+machine bad(count: u64, out: @mutable [u8]) -> u64 terminates? {
+    let total: u64 = 16u64 +% count;
+    match out.length >= total {
+        true -> { copy_m(out); 1u64 },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { mutable b: [u8; 2]; (bad(1u64, @mutable b[..]) & 255u64) as u8 }
+"""
+    neg_sub_floor = rb"""
+machine copy_m(out: @mutable [u8]) requires out.length >= 16u64 terminates? { out[0u64] = 1u8; }
+machine bad(count: u64, out: @mutable [u8]) -> u64 requires count <= 16u64 terminates? {
+    let total: u64 = 16u64 - count;
+    match out.length >= total {
+        true -> { copy_m(out); 1u64 },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { mutable b: [u8; 2]; (bad(16u64, @mutable b[..]) & 255u64) as u8 }
+"""
+    neg_off_by_one_floor = rb"""
+machine copy_m(out: @mutable [u8]) requires out.length >= 16u64 terminates? { out[0u64] = 1u8; }
+machine bad(count: u64, out: @mutable [u8]) -> u64 requires count <= 10u64 terminates? {
+    let total: u64 = 15u64 + count;
+    match out.length >= total {
+        true -> { copy_m(out); 1u64 },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { mutable b: [u8; 15]; (bad(0u64, @mutable b[..]) & 255u64) as u8 }
+"""
+    neg_mut_endpoint = rb"""
+machine ok_slice(x: @[u8]) -> bool terminates? { x.length > 0u64 }
+machine bad(pool: @[u8], s: u64, l: u64) -> u64 terminates? {
+    match s <= 100u64 && l <= 100u64 && s + l <= pool.length {
+        true -> {
+            mutable e: u64 = s + l;
+            e = 999u64;
+            match ok_slice(@pool[s..e]) { true -> 1u64, _ -> 0u64 }
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { let p: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; (bad(@p[..], 1u64, 2u64) & 255u64) as u8 }
+"""
+    neg_mut_addend = rb"""
+machine ok_slice(x: @[u8]) -> bool terminates? { x.length > 0u64 }
+machine bad(pool: @[u8], l: u64) -> u64 requires l <= 10u64 terminates? {
+    mutable s: u64 = 100u64;
+    let e: u64 = s + l;
+    s = 0u64;
+    match s + l <= pool.length {
+        true -> match ok_slice(@pool[s..e]) { true -> 1u64, _ -> 0u64 },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { let p: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; (bad(@p[..], 2u64) & 255u64) as u8 }
+"""
+    neg_inclusive_strict_read = rb"""
+machine bad(pool: @[u8], s: u64, l: u64) -> u8 terminates? {
+    match s <= 100u64 && l <= 100u64 && s + l <= pool.length {
+        true -> {
+            let e: u64 = s + l;
+            pool[e]
+        },
+        _ -> 0u8
+    }
+}
+machine main() -> u8 terminates? { let p: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; bad(@p[..], 2u64, 2u64) }
+"""
+    return (
+        [
+            ("unsigned-sum-floor-slice-length-and-copy-call",
+             encode([("app", 0)], [], [(0, pos_sum_floor)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("slice-subrange-immutable-sum-local-endpoint",
+             encode([("app", 0)], [], [(0, pos_endpoint_origin)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("mutable-slice-param-rebound-length-refused",
+             encode([("app", 0)], [], [(0, neg_mut_slice_param)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("mutable-record-offset8-field-clobbered-refused",
+             encode([("app", 0)], [], [(0, neg_rec_offset8)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("mutable-total-clobbered-before-slice-floor-refused",
+             encode([("app", 0)], [], [(0, neg_mut_total)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("wrapping-sum-slice-floor-refused",
+             encode([("app", 0)], [], [(0, neg_wrap_sum)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("subtraction-slice-floor-refused",
+             encode([("app", 0)], [], [(0, neg_sub_floor)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("off-by-one-sum-slice-floor-refused",
+             encode([("app", 0)], [], [(0, neg_off_by_one_floor)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("mutable-subrange-endpoint-clobbered-refused",
+             encode([("app", 0)], [], [(0, neg_mut_endpoint)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("mutable-subrange-addend-clobbered-refused",
+             encode([("app", 0)], [], [(0, neg_mut_addend)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("inclusive-sum-local-for-strict-slice-read-refused",
+             encode([("app", 0)], [], [(0, neg_inclusive_strict_read)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
+def mut_slice_write_after_call_and_zero_length_array_cases():
+    pos_mut_slice_after_call = rb"""
+const VER: u32 = 42u32;
+machine to_le(v: u32) -> [u8; 4] { [(v & 255u32) as u8, 0u8, 0u8, 0u8] }
+machine get_cnt(x: u64) -> u64 ensures result <= 9u64 terminates? { match x <= 9u64 { true -> x, _ -> 9u64 } }
+machine copy_head(out: @mutable [u8]) requires out.length >= 16u64 terminates? { out[0u64] = 1u8; }
+machine encode(x: u64, out: @mutable [u8]) -> u64 terminates? {
+    let count: u64 = get_cnt(x);
+    let total: u64 = 16u64 + count;
+    match out.length >= total {
+        true -> {
+            copy_head(out);
+            let vb: [u8; 4] = to_le(VER);
+            out[8u64] = vb[0u64];
+            total
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? {
+    mutable b: [u8; 32];
+    let n: u64 = encode(3u64, @mutable b[..]);
+    match n == 19u64 && b[0u64] == 1u8 && b[8u64] == 42u8 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    pos_zero_arrays = rb"""
+const EMPTY_ARR: [u8; 0] = [];
+const EMPTY_STR: [u8; 0] = "";
+machine slice_len(s: @[u8]) -> u64 terminates? { s.length }
+machine main() -> u8 terminates? {
+    let loc: [u8; 0] = [];
+    let a: u64 = slice_len(@loc[..]);
+    let b: u64 = slice_len(@EMPTY_ARR[..]);
+    let c: u64 = slice_len(@EMPTY_STR[..]);
+    let d: u64 = slice_len(@loc as @[u8]);
+    match a == 0u64 && b == 0u64 && c == 0u64 && d == 0u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_loc_lit_idx = rb"""
+machine main() -> u8 terminates? {
+    let e: [u8; 0] = [];
+    e[0u64]
+}
+"""
+    neg_loc_dyn_idx = rb"""
+machine bad(i: u64) -> u8 terminates? {
+    let e: [u8; 0] = [];
+    match i == 0u64 { true -> e[i], _ -> 0u8 }
+}
+machine main() -> u8 terminates? { bad(0u64) }
+"""
+    neg_const_lit_idx = rb"""
+const E: [u8; 0] = [];
+machine main() -> u8 terminates? { E[0u64] }
+"""
+    neg_const_dyn_idx = rb"""
+const E: [u8; 0] = [];
+machine bad(i: u64) -> u8 terminates? {
+    match i == 0u64 { true -> E[i], _ -> 0u8 }
+}
+machine main() -> u8 terminates? { bad(0u64) }
+"""
+    neg_loc_oob_slice = rb"""
+machine take(s: @[u8]) -> u64 terminates? { s.length }
+machine main() -> u8 terminates? {
+    let e: [u8; 0] = [];
+    (take(@e[0u64..1u64]) & 255u64) as u8
+}
+"""
+    neg_const_oob_slice = rb"""
+const E: [u8; 0] = [];
+machine take(s: @[u8]) -> u64 terminates? { s.length }
+machine main() -> u8 terminates? { (take(@E[0u64..1u64]) & 255u64) as u8 }
+"""
+    neg_loc_dyn_slice = rb"""
+machine take(s: @[u8]) -> u64 terminates? { s.length }
+machine bad(n: u64) -> u64 terminates? {
+    let e: [u8; 0] = [];
+    take(@e[0u64..n])
+}
+machine main() -> u8 terminates? { (bad(1u64) & 255u64) as u8 }
+"""
+    neg_zero_nonempty = rb"""
+machine main() -> u8 terminates? { let e: [u8; 0] = [1u8]; 42u8 }
+"""
+    neg_nonempty_zero = rb"""
+machine main() -> u8 terminates? { let e: [u8; 1] = []; 42u8 }
+"""
+    neg_mut_write_exact = rb"""
+machine copy_m(out: @mutable [u8]) requires out.length >= 16u64 terminates? { out[0u64] = 1u8; }
+machine bad(out: @mutable [u8]) -> u64 terminates? {
+    match out.length >= 16u64 {
+        true -> { copy_m(out); out[16u64] = 1u8; 16u64 },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { mutable b: [u8; 16]; (bad(@mutable b[..]) & 255u64) as u8 }
+"""
+    return (
+        [
+            ("mutable-slice-write-after-call-under-sum-floor",
+             encode([("app", 0)], [], [(0, pos_mut_slice_after_call)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("zero-length-fixed-and-const-arrays-with-slices",
+             encode([("app", 0)], [], [(0, pos_zero_arrays)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("local-zero-array-literal-index-refused",
+             encode([("app", 0)], [], [(0, neg_loc_lit_idx)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("local-zero-array-dynamic-guarded-index-refused",
+             encode([("app", 0)], [], [(0, neg_loc_dyn_idx)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("const-zero-array-literal-index-refused",
+             encode([("app", 0)], [], [(0, neg_const_lit_idx)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("const-zero-array-dynamic-guarded-index-refused",
+             encode([("app", 0)], [], [(0, neg_const_dyn_idx)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("local-zero-array-oob-static-slice-refused",
+             encode([("app", 0)], [], [(0, neg_loc_oob_slice)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("const-zero-array-oob-static-slice-refused",
+             encode([("app", 0)], [], [(0, neg_const_oob_slice)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("local-zero-array-unproved-dynamic-slice-refused",
+             encode([("app", 0)], [], [(0, neg_loc_dyn_slice)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("zero-array-nonempty-literal-refused",
+             encode([("app", 0)], [], [(0, neg_zero_nonempty)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("nonempty-array-empty-literal-refused",
+             encode([("app", 0)], [], [(0, neg_nonempty_zero)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("mutable-slice-write-at-exact-length-after-call-refused",
+             encode([("app", 0)], [], [(0, neg_mut_write_exact)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -7854,4 +8421,13 @@ if __name__ == "__main__":
     sc_pr55_pos, sc_pr55_neg = shifted_cast_entry_match_binder_and_const_slice_cases()
     programs.extend(sc_pr55_pos)
     refusals.extend(sc_pr55_neg)
+    ro_pr56_pos, ro_pr56_neg = readonly_call_match_and_guarded_multi_term_sum_cases()
+    programs.extend(ro_pr56_pos)
+    refusals.extend(ro_pr56_neg)
+    sl_pr57_pos, sl_pr57_neg = slice_len_floor_and_endpoint_origin_cases()
+    programs.extend(sl_pr57_pos)
+    refusals.extend(sl_pr57_neg)
+    za_pr58_pos, za_pr58_neg = mut_slice_write_after_call_and_zero_length_array_cases()
+    programs.extend(za_pr58_pos)
+    refusals.extend(za_pr58_neg)
     run_cases(__doc__, programs, refusals)

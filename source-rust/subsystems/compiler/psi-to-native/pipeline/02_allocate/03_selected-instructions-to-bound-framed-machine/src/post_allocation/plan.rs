@@ -231,25 +231,61 @@ fn validate_roots(sources: &PlanSources<'_>) -> Result<(), PostAllocationMachine
     Ok(())
 }
 
-struct PreparedHomes<'homes> {
-    assignments: Vec<&'homes VirtualRegisterHome>,
+enum PreparedHomes<'homes> {
+    Borrowed(&'homes [VirtualRegisterHome]),
+    Sorted(Vec<&'homes VirtualRegisterHome>),
 }
 
 impl<'homes> PreparedHomes<'homes> {
     fn new(homes: &'homes FunctionRegisterHomes) -> Self {
-        let mut assignments = homes.assignments.iter().collect::<Vec<_>>();
-        assignments.sort_by_key(|home| home.virtual_register);
-        Self { assignments }
+        if homes
+            .assignments
+            .is_sorted_by_key(|home| home.virtual_register)
+        {
+            Self::Borrowed(&homes.assignments)
+        } else {
+            let mut assignments = homes.assignments.iter().collect::<Vec<_>>();
+            assignments.sort_by_key(|home| home.virtual_register);
+            Self::Sorted(assignments)
+        }
     }
 
     fn get(&self, register: VirtualRegisterId) -> Option<&'homes VirtualRegisterHome> {
-        let index = self
-            .assignments
-            .partition_point(|home| home.virtual_register < register);
-        self.assignments
-            .get(index)
-            .copied()
-            .filter(|home| home.virtual_register == register)
+        let dense = register.0 as usize;
+        match self {
+            Self::Borrowed(assignments) => {
+                if let Some(home) = assignments
+                    .get(dense)
+                    .filter(|home| home.virtual_register == register)
+                {
+                    return Some(home);
+                }
+                if let Some(prev) = dense.checked_sub(1)
+                    && let Some(home) = assignments
+                        .get(prev)
+                        .filter(|home| home.virtual_register == register)
+                {
+                    return Some(home);
+                }
+                let index = assignments.partition_point(|home| home.virtual_register < register);
+                assignments
+                    .get(index)
+                    .filter(|home| home.virtual_register == register)
+            }
+            Self::Sorted(assignments) => {
+                if let Some(&home) = assignments
+                    .get(dense)
+                    .filter(|home| home.virtual_register == register)
+                {
+                    return Some(home);
+                }
+                let index = assignments.partition_point(|home| home.virtual_register < register);
+                assignments
+                    .get(index)
+                    .copied()
+                    .filter(|home| home.virtual_register == register)
+            }
+        }
     }
 }
 
@@ -334,15 +370,13 @@ fn build_block(
             block: block_index,
         });
     }
-    let selected_instructions = selected_instructions(selected).collect::<Vec<_>>();
-    if effects.instructions.len() != selected_instructions.len() {
+    if effects.instructions.len() != selected.instructions.len() + 1 {
         return Err(PostAllocationMachineError::BlockMismatch {
             function: function_index,
             block: block_index,
         });
     }
-    let instructions = selected_instructions
-        .into_iter()
+    let instructions = selected_instructions(selected)
         .zip(&effects.instructions)
         .map(|(selected, effects)| {
             build_instruction(function_index, selected, effects, homes, physical)

@@ -1,0 +1,281 @@
+// 1:1 port of `storage/plain_affine/walk/walk.rs`:
+// Root tracking & copyable-fast-path decisions, storage-flow triggers,
+// successor-edge access narrowing validation, straight-line CFG detection,
+// and forward must-execute completion-effect propagation.
+
+public const ACCESS_SHARED: u64 = 0u64;
+public const ACCESS_MUTABLE: u64 = 1u64;
+public const ACCESS_OWNED: u64 = 2u64;
+
+public const SUCC_OK: u64 = 0u64;
+public const SUCC_ERR_ARITY: u64 = 1u64;
+public const SUCC_ERR_ACCESS_COVER: u64 = 2u64;
+public const SUCC_ERR_BORROW_CLAIMS_OWNED: u64 = 3u64;
+public const SUCC_ERR_PROJECTION_INACCESSIBLE: u64 = 4u64;
+
+public data RootTracking [copy] {
+    tracked: bool;
+    copyable_owned: bool;
+    needs_region: bool;
+}
+
+// 1:1 with root classification in `walk`.
+public machine classify_root_tracking(
+    owned: bool,
+    is_copyable: bool,
+    has_nominal_cleanup: bool,
+    contains_reference: bool,
+    has_restricted_required_multiplicity: bool,
+    no_code_affine_cleanup: bool,
+    descriptor_cleanup: bool,
+    observe_copyable: bool,
+    has_descriptor_release: bool,
+    has_explicit_retirement: bool,
+    is_block_param_borrowed_descriptor: bool
+) -> RootTracking {
+    let tracked: bool = !is_copyable || has_nominal_cleanup || contains_reference || has_restricted_required_multiplicity;
+    let copyable_owned: bool = owned && !tracked && is_copyable && no_code_affine_cleanup && descriptor_cleanup;
+    let descriptor_region: bool = owned && has_descriptor_release;
+    let retirement_region: bool = copyable_owned && has_explicit_retirement;
+    let borrowed_descriptor_header: bool = !owned && is_block_param_borrowed_descriptor;
+    let needs_region: bool = tracked || observe_copyable || descriptor_region || retirement_region || borrowed_descriptor_header;
+    RootTracking {
+        tracked: tracked,
+        copyable_owned: copyable_owned,
+        needs_region: needs_region
+    }
+}
+
+// 1:1 with `stops_without_claims` fast-path decision in `walk`.
+public machine should_stop_without_claims(
+    all_roots_none: bool,
+    has_borrowed_windows: bool,
+    has_claim_mode: bool
+) -> bool {
+    all_roots_none && !has_borrowed_windows && !has_claim_mode
+}
+
+// 1:1 with `needs_backing` and `keeps_borrowed_storage` in `walk`.
+public machine needs_reference_backing(
+    placed_transfers: bool,
+    has_referent_field_move: bool,
+    any_root_contains_reference: bool
+) -> bool {
+    placed_transfers || has_referent_field_move || any_root_contains_reference
+}
+
+public machine needs_storage_flow(
+    needs_backing: bool,
+    has_module: bool,
+    any_root_has_borrowed_storage: bool,
+    any_owned_affine_needs_ref_tracking: bool
+) -> bool {
+    let keeps_borrowed: bool = needs_backing || (has_module && any_root_has_borrowed_storage);
+    keeps_borrowed || (has_module && any_owned_affine_needs_ref_tracking)
+}
+
+// 1:1 with `terminal_psi::structural_access_covers`.
+public machine structural_access_covers(
+    actual: u64,
+    expected: u64
+) -> bool {
+    transition expected == ACCESS_SHARED {
+        true -> true,
+        false -> {
+            transition expected == ACCESS_MUTABLE {
+                true -> {
+                    actual == ACCESS_MUTABLE || actual == ACCESS_OWNED
+                },
+                false -> {
+                    actual == ACCESS_OWNED
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `validate_successor` access narrowing rules.
+public machine validate_successor_access(
+    arity_matches: bool,
+    arg_access: u64,
+    param_access: u64,
+    source_access: u64,
+    projection_accessible: bool
+) -> u64 {
+    transition !arity_matches {
+        true -> SUCC_ERR_ARITY,
+        false -> {
+            transition !structural_access_covers(arg_access, param_access) {
+                true -> SUCC_ERR_ACCESS_COVER,
+                false -> {
+                    transition param_access == ACCESS_OWNED {
+                        true -> SUCC_OK,
+                        false -> {
+                            transition arg_access == ACCESS_OWNED && source_access != ACCESS_OWNED {
+                                true -> SUCC_ERR_BORROW_CLAIMS_OWNED,
+                                false -> {
+                                    transition projection_accessible {
+                                        true -> SUCC_OK,
+                                        false -> SUCC_ERR_PROJECTION_INACCESSIBLE
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine select_bool(
+    cond: bool,
+    when_true: bool,
+    when_false: bool
+) -> bool {
+    transition cond {
+        true -> when_true,
+        false -> when_false
+    }
+}
+
+// 1:1 with `straight_line` single-pass CFG check in `walk`.
+machine check_straight_line_loop(
+    block_count: u64,
+    is_jump_to_next: [bool; 8],
+    has_no_succs: [bool; 8],
+    idx: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition rem == 0u64 || idx >= block_count || idx >= 8u64 {
+        true -> true,
+        false -> {
+            let is_last: bool = idx + 1u64 == block_count;
+            let ok: bool = select_bool(is_last, has_no_succs[idx], is_jump_to_next[idx]);
+            transition !ok {
+                true -> false,
+                false -> check_straight_line_loop(block_count, is_jump_to_next, has_no_succs, idx + 1u64, rem - 1u64)
+            }
+        }
+    }
+}
+
+public machine is_straight_line_cfg(
+    entry_is_first: bool,
+    has_block_params: bool,
+    block_count: u64,
+    is_jump_to_next: [bool; 8],
+    has_no_succs: [bool; 8]
+) -> bool {
+    entry_is_first && !has_block_params && block_count > 0u64 && check_straight_line_loop(block_count, is_jump_to_next, has_no_succs, 0u64, 8u64)
+}
+
+// 1:1 with `compute_must_execute_completion_effect` on a bounded 8-block CFG
+// encoded as adjacency bitmasks `succ_mask[b]` and effect bitmask `has_effect_mask`.
+machine reachable_step(
+    succ_mask: [u64; 8],
+    block_count: u64,
+    reach: u64,
+    idx: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition rem == 0u64 || idx >= block_count || idx >= 8u64 {
+        true -> reach,
+        false -> {
+            let bit: u64 = 1u64 << idx;
+            let add: u64 = select_u64((reach & bit) != 0u64, succ_mask[idx], 0u64);
+            reachable_step(succ_mask, block_count, reach | add, idx + 1u64, rem - 1u64)
+        }
+    }
+}
+
+machine select_u64(
+    cond: bool,
+    when_true: u64,
+    when_false: u64
+) -> u64 {
+    transition cond {
+        true -> when_true,
+        false -> when_false
+    }
+}
+
+machine reachable_fixpoint(
+    succ_mask: [u64; 8],
+    block_count: u64,
+    reach: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition rem == 0u64 {
+        true -> reach,
+        false -> {
+            let next: u64 = reachable_step(succ_mask, block_count, reach, 0u64, 8u64);
+            transition next == reach {
+                true -> reach,
+                false -> reachable_fixpoint(succ_mask, block_count, next, rem - 1u64)
+            }
+        }
+    }
+}
+
+machine clear_must_in_step(
+    succ_mask: [u64; 8],
+    block_count: u64,
+    reach: u64,
+    must_out: u64,
+    must_in: u64,
+    idx: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition rem == 0u64 || idx >= block_count || idx >= 8u64 {
+        true -> must_in,
+        false -> {
+            let bit: u64 = 1u64 << idx;
+            let leaks_false: bool = (reach & bit) != 0u64 && (must_out & bit) == 0u64;
+            let cleared: u64 = select_u64(leaks_false, must_in & (255u64 ^ (succ_mask[idx] & 255u64)), must_in);
+            clear_must_in_step(succ_mask, block_count, reach, must_out, cleared, idx + 1u64, rem - 1u64)
+        }
+    }
+}
+
+machine must_effect_fixpoint(
+    succ_mask: [u64; 8],
+    block_count: u64,
+    reach: u64,
+    has_effect_mask: u64,
+    must_in: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    let must_out: u64 = reach & (must_in | has_effect_mask);
+    transition rem == 0u64 {
+        true -> must_out,
+        false -> {
+            let next_in: u64 = clear_must_in_step(succ_mask, block_count, reach, must_out, must_in, 0u64, 8u64);
+            transition next_in == must_in {
+                true -> must_out,
+                false -> must_effect_fixpoint(succ_mask, block_count, reach, has_effect_mask, next_in, rem - 1u64)
+            }
+        }
+    }
+}
+
+public machine compute_must_execute_effect_mask(
+    succ_mask: [u64; 8],
+    block_count: u64,
+    entry_bit: u64,
+    has_effect_mask: u64
+) -> u64 {
+    let reach: u64 = reachable_fixpoint(succ_mask, block_count, entry_bit, 8u64);
+    let init_must_in: u64 = 255u64 ^ (entry_bit & 255u64);
+    must_effect_fixpoint(succ_mask, block_count, reach, has_effect_mask, init_must_in, 8u64)
+}

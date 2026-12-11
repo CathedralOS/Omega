@@ -1,0 +1,591 @@
+// 1:1 Omega port of `invocations/callable_values/{callable_values.rs, validation.rs}`:
+// - sorted SSA value table (`lookup_value`, `check_insert_value`)
+// - single-pass `find_primary_invocation` & sorted `resolve_bound_machine`
+// - `validate_sorted_bindings`, `validate_occurrence_header`, `validate_actual_telescope`
+// - cleanup-action prior-overlap resolution (`check_cleanup_input_overlap`)
+// - `callable_storage_contract` projection walker
+
+public const ERR_OK: u32 = 0u32;
+public const ERR_AMBIGUOUS_SSA: u32 = 1u32;
+public const ERR_MISSING_INVOCATION: u32 = 2u32;
+public const ERR_AMBIGUOUS_INVOCATION: u32 = 3u32;
+public const ERR_INVOCATION_ERROR: u32 = 4u32;
+public const ERR_NON_BOUNDARY_TARGET: u32 = 5u32;
+public const ERR_COMPETING_BODIES: u32 = 6u32;
+public const ERR_MISSING_BODY: u32 = 7u32;
+public const ERR_OCCURRENCE_MISMATCH: u32 = 8u32;
+public const ERR_ACTUALS_DISAGREE: u32 = 9u32;
+public const ERR_SCALAR_TYPE_MISMATCH: u32 = 10u32;
+public const ERR_STALE_CLEANUP_ORDINAL: u32 = 11u32;
+public const ERR_RETIRED_BY_CLEANUP: u32 = 12u32;
+
+public const DEF_CONSTRUCTED: u8 = 0u8;
+public const DEF_FORMAL: u8 = 1u8;
+public const DEF_INCOMING: u8 = 2u8;
+public const DEF_STORED: u8 = 3u8;
+public const DEF_INVOCATION: u8 = 4u8;
+public const DEF_OPAQUE: u8 = 5u8;
+
+public const TARGET_MACHINE: u8 = 0u8;
+public const TARGET_VALUE: u8 = 1u8;
+public const TARGET_OPAQUE: u8 = 2u8;
+
+public const SITE_PRIMARY: u8 = 0u8;
+public const SITE_CLEANUP: u8 = 1u8;
+
+public const ACTUAL_VALUE: u8 = 0u8;
+public const ACTUAL_CEILING: u8 = 1u8;
+
+public const CLEANUP_DISCARD: u8 = 0u8;
+public const CLEANUP_INVOKE_OWNED: u8 = 1u8;
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_CASE: u8 = 1u8;
+public const SEG_FIXED_INDEX: u8 = 2u8;
+public const SEG_ANY_ELEMENT: u8 = 3u8;
+public const SEG_REFERENT: u8 = 4u8;
+
+public const SHAPE_RECORD: u8 = 0u8;
+public const SHAPE_SUM: u8 = 1u8;
+public const SHAPE_FIXED_ARRAY: u8 = 2u8;
+public const SHAPE_ELEMENT_VIEW: u8 = 3u8;
+public const SHAPE_REFERENCE: u8 = 4u8;
+public const SHAPE_PRIMITIVE_CALLABLE: u8 = 5u8;
+public const SHAPE_PRIMITIVE_OTHER: u8 = 6u8;
+
+public data ValueRow [copy] {
+    value_id: u64;
+    scalar_type_id: u64;
+    def_kind: u8;
+}
+
+public data LookupResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+public machine lookup_value_row(
+    rows: @[ValueRow],
+    len: u64,
+    value_id: u64
+) -> LookupResult
+    requires len <= rows.length
+{
+    lookup_value_loop(rows, len, value_id, 0u64, len, 64u64)
+}
+
+machine lookup_value_loop(
+    rows: @[ValueRow],
+    len: u64,
+    value_id: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> LookupResult
+    requires len <= rows.length
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> LookupResult { found: false, index: lo },
+        false -> {
+            let mid: u64 = lo +% ((hi -% lo) / 2u64);
+            match mid < len && mid < rows.length {
+                true -> {
+                    let cur_id: u64 = rows[mid].value_id;
+                    match cur_id == value_id {
+                        true -> LookupResult { found: true, index: mid },
+                        false ->
+                            match cur_id < value_id {
+                                true -> lookup_value_loop(rows, len, value_id, mid +% 1u64, hi, fuel - 1u64),
+                                false -> lookup_value_loop(rows, len, value_id, lo, mid, fuel - 1u64)
+                            }
+                    }
+                },
+                false -> LookupResult { found: false, index: lo }
+            }
+        }
+    }
+}
+
+// Mirrors `CallableValueBody::insert_value` duplicate-definition policy.
+public machine check_insert_value(
+    rows: @[ValueRow],
+    len: u64,
+    value_id: u64,
+    scalar_type_id: u64,
+    entry_parameter: bool
+) -> u32
+    requires len <= rows.length
+{
+    let found: LookupResult = lookup_value_row(rows, len, value_id);
+    match found.found && found.index < len {
+        false -> ERR_OK,
+        true -> {
+            let prev: ValueRow = rows[found.index];
+            match entry_parameter && prev.scalar_type_id == scalar_type_id && prev.def_kind == DEF_FORMAL {
+                true -> ERR_OK,
+                false -> ERR_AMBIGUOUS_SSA
+            }
+        }
+    }
+}
+
+public data InvocationRow [copy] {
+    site_kind: u8;
+    position: u64;
+    is_err: bool;
+    err_code: u32;
+    has_boundary: bool;
+    boundary_id: u64;
+    target_kind: u8;
+    target_machine: u64;
+}
+
+public data PrimaryInvocationResult [copy] {
+    status: u32;
+    row_index: u64;
+}
+
+// Mirrors single-pass `CallableValueBody::primary_invocation`.
+public machine find_primary_invocation(
+    rows: @[InvocationRow],
+    position: u64
+) -> PrimaryInvocationResult {
+    find_primary_loop(rows, position, 0u64, false, 0u64, false)
+}
+
+machine find_primary_loop(
+    rows: @[InvocationRow],
+    position: u64,
+    idx: u64,
+    has_match: bool,
+    match_idx: u64,
+    ambiguous: bool
+) -> PrimaryInvocationResult
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    match idx >= rows.length {
+        true ->
+            match !has_match {
+                true -> PrimaryInvocationResult { status: ERR_MISSING_INVOCATION, row_index: 0u64 },
+                false ->
+                    match ambiguous {
+                        true -> PrimaryInvocationResult { status: ERR_AMBIGUOUS_INVOCATION, row_index: 0u64 },
+                        false -> PrimaryInvocationResult { status: ERR_OK, row_index: match_idx }
+                    }
+            },
+        false -> {
+            let row: InvocationRow = rows[idx];
+            match row.position == position && row.site_kind == SITE_PRIMARY {
+                true ->
+                    match row.is_err {
+                        true -> PrimaryInvocationResult { status: row.err_code, row_index: idx },
+                        false ->
+                            match has_match {
+                                true -> find_primary_loop(rows, position, idx + 1u64, true, match_idx, true),
+                                false -> find_primary_loop(rows, position, idx + 1u64, true, idx, ambiguous)
+                            }
+                    },
+                false -> find_primary_loop(rows, position, idx + 1u64, has_match, match_idx, ambiguous)
+            }
+        }
+    }
+}
+
+public data BoundaryBinding [copy] {
+    boundary_id: u64;
+    machine_id: u64;
+}
+
+public data BoundMachineResult [copy] {
+    status: u32;
+    is_bound: bool;
+    machine_id: u64;
+}
+
+machine lookup_binding_loop(
+    bindings: @[BoundaryBinding],
+    boundary_id: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> LookupResult
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> LookupResult { found: false, index: lo },
+        false -> {
+            let mid: u64 = lo +% ((hi -% lo) / 2u64);
+            match mid < bindings.length {
+                true ->
+                    match bindings[mid].boundary_id == boundary_id {
+                        true -> LookupResult { found: true, index: mid },
+                        false ->
+                            match bindings[mid].boundary_id < boundary_id {
+                                true -> lookup_binding_loop(bindings, boundary_id, mid +% 1u64, hi, fuel - 1u64),
+                                false -> lookup_binding_loop(bindings, boundary_id, lo, mid, fuel - 1u64)
+                            }
+                    },
+                false -> LookupResult { found: false, index: lo }
+            }
+        }
+    }
+}
+
+// Mirrors `bound_machine` in `callable_values.rs`.
+public machine resolve_bound_machine(
+    bindings: @[BoundaryBinding],
+    has_boundary: bool,
+    boundary_id: u64,
+    target_kind: u8
+) -> BoundMachineResult {
+    match !has_boundary {
+        true -> BoundMachineResult { status: ERR_OK, is_bound: false, machine_id: 0u64 },
+        false -> {
+            let found: LookupResult = lookup_binding_loop(bindings, boundary_id, 0u64, bindings.length, 64u64);
+            match found.found && found.index < bindings.length {
+                false -> BoundMachineResult { status: ERR_OK, is_bound: false, machine_id: 0u64 },
+                true ->
+                    match target_kind != TARGET_OPAQUE {
+                        true -> BoundMachineResult {
+                                status: ERR_NON_BOUNDARY_TARGET,
+                                is_bound: false,
+                                machine_id: 0u64
+                            },
+                        false -> BoundMachineResult {
+                                status: ERR_OK,
+                                is_bound: true,
+                                machine_id: bindings[found.index].machine_id
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine lookup_sorted_u64_loop(
+    values: @[u64],
+    target: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> false,
+        false -> {
+            let mid: u64 = lo +% ((hi -% lo) / 2u64);
+            match mid < values.length {
+                true ->
+                    match values[mid] == target {
+                        true -> true,
+                        false ->
+                            match values[mid] < target {
+                                true -> lookup_sorted_u64_loop(values, target, mid +% 1u64, hi, fuel - 1u64),
+                                false -> lookup_sorted_u64_loop(values, target, lo, mid, fuel - 1u64)
+                            }
+                    },
+                false -> false
+            }
+        }
+    }
+}
+
+// Mirrors `CallableValueView::checked_bindings` on sorted bindings.
+public machine validate_sorted_bindings(
+    bindings: @[BoundaryBinding],
+    body_ids: @[u64]
+) -> u32 {
+    validate_sorted_bindings_loop(bindings, body_ids, 0u64)
+}
+
+machine validate_sorted_bindings_loop(
+    bindings: @[BoundaryBinding],
+    body_ids: @[u64],
+    idx: u64
+) -> u32
+    requires idx <= bindings.length
+    terminates by bindings.length - idx
+{
+    match idx >= bindings.length {
+        true -> ERR_OK,
+        false -> {
+            let dup: bool = match idx > 0u64 {
+                true -> bindings[idx - 1u64].boundary_id == bindings[idx].boundary_id,
+                false -> false
+            };
+            match dup {
+                true -> ERR_COMPETING_BODIES,
+                false ->
+                    match lookup_sorted_u64_loop(body_ids, bindings[idx].machine_id, 0u64, body_ids.length, 64u64) {
+                        false -> ERR_MISSING_BODY,
+                        true -> validate_sorted_bindings_loop(bindings, body_ids, idx + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors cheap occurrence header checks in `CallableValueView::validate_occurrence`.
+public machine validate_occurrence_header(
+    invocation_op: u64,
+    site_op: u64,
+    structural_actual_types_len: u64,
+    structural_args_len: u64
+) -> u32 {
+    match invocation_op == site_op && structural_actual_types_len == structural_args_len {
+        true -> ERR_OK,
+        false -> ERR_OCCURRENCE_MISMATCH
+    }
+}
+
+public data StructuralParam [copy] {
+    type_id: u64;
+    access: u8;
+}
+
+// Mirrors `CallableValueView::validate_actuals`.
+public machine validate_actual_telescope(
+    actual_scalars: @[u64],
+    formal_scalars: @[u64],
+    actual_structurals: @[StructuralParam],
+    formal_structurals: @[StructuralParam],
+    stored_arg_types: @[u64]
+) -> u32 {
+    match actual_scalars.length != formal_scalars.length || actual_structurals.length != formal_structurals.length || stored_arg_types.length != actual_structurals.length {
+        true -> ERR_ACTUALS_DISAGREE,
+        false -> {
+            let s_err: u32 = check_structural_actuals_loop(actual_structurals, formal_structurals, stored_arg_types, 0u64);
+            match s_err != ERR_OK {
+                true -> s_err,
+                false -> check_scalar_actuals_loop(actual_scalars, formal_scalars, 0u64)
+            }
+        }
+    }
+}
+
+machine check_structural_actuals_loop(
+    actuals: @[StructuralParam],
+    formals: @[StructuralParam],
+    stored: @[u64],
+    idx: u64
+) -> u32
+    requires actuals.length == formals.length
+    requires stored.length == actuals.length
+    requires idx <= actuals.length
+    terminates by actuals.length - idx
+{
+    match idx >= actuals.length {
+        true -> ERR_OK,
+        false -> {
+            let a: StructuralParam = actuals[idx];
+            let f: StructuralParam = formals[idx];
+            let ok: bool = (a.type_id == f.type_id && a.access == f.access) || (stored[idx] != 0u64 && stored[idx] == a.type_id && a.access == f.access);
+            match ok {
+                true -> check_structural_actuals_loop(actuals, formals, stored, idx + 1u64),
+                false -> ERR_ACTUALS_DISAGREE
+            }
+        }
+    }
+}
+
+machine check_scalar_actuals_loop(
+    actuals: @[u64],
+    formals: @[u64],
+    idx: u64
+) -> u32
+    requires actuals.length == formals.length
+    requires idx <= actuals.length
+    terminates by actuals.length - idx
+{
+    match idx >= actuals.length {
+        true -> ERR_OK,
+        false ->
+            match actuals[idx] == formals[idx] {
+                true -> check_scalar_actuals_loop(actuals, formals, idx + 1u64),
+                false -> ERR_SCALAR_TYPE_MISMATCH
+            }
+    }
+}
+
+public data CleanupActionSpec [copy] {
+    kind: u8;
+    overlaps_input: bool;
+}
+
+public data CleanupInputResult [copy] {
+    status: u32;
+    actual_kind: u8;
+}
+
+// Mirrors `CallableValueView::input_actual` cleanup-action ordinal check and prior-action overlap loop.
+public machine check_cleanup_input_overlap(
+    actions: @[CleanupActionSpec],
+    ordinal: u64
+) -> CleanupInputResult {
+    match ordinal >= actions.length {
+        true -> CleanupInputResult { status: ERR_STALE_CLEANUP_ORDINAL, actual_kind: ACTUAL_VALUE },
+        false ->
+            match ordinal == 0u64 {
+                true -> CleanupInputResult { status: ERR_OK, actual_kind: ACTUAL_VALUE },
+                false -> check_cleanup_overlap_loop(actions, ordinal, 0u64)
+            }
+    }
+}
+
+machine check_cleanup_overlap_loop(
+    actions: @[CleanupActionSpec],
+    ordinal: u64,
+    idx: u64
+) -> CleanupInputResult
+    requires ordinal <= actions.length
+    requires idx <= ordinal
+    terminates by ordinal - idx
+{
+    match idx >= ordinal {
+        true -> CleanupInputResult { status: ERR_OK, actual_kind: ACTUAL_VALUE },
+        false ->
+            match actions[idx].overlaps_input {
+                true ->
+                    match actions[idx].kind == CLEANUP_INVOKE_OWNED {
+                        true -> CleanupInputResult { status: ERR_OK, actual_kind: ACTUAL_CEILING },
+                        false -> CleanupInputResult { status: ERR_RETIRED_BY_CLEANUP, actual_kind: ACTUAL_VALUE }
+                    },
+                false -> check_cleanup_overlap_loop(actions, ordinal, idx + 1u64)
+            }
+    }
+}
+
+public data StorageSegment [copy] {
+    kind: u8;
+    id_or_index: u64;
+}
+
+public data TypeDeclSpec [copy] {
+    type_id: u64;
+    shape: u8;
+    child_type_id: u64;
+    array_len: u64;
+    contract_id: u64;
+    field_id: u64;
+    field_is_scalar: bool;
+    field_erased: bool;
+}
+
+public data ContractLookup [copy] {
+    found: bool;
+    contract_id: u64;
+}
+
+machine find_type_decl(
+    types: @[TypeDeclSpec],
+    type_id: u64,
+    idx: u64
+) -> LookupResult
+    requires idx <= types.length
+    terminates by types.length - idx
+{
+    match idx >= types.length {
+        true -> LookupResult { found: false, index: 0u64 },
+        false ->
+            match types[idx].type_id == type_id {
+                true -> LookupResult { found: true, index: idx },
+                false -> find_type_decl(types, type_id, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `CallableValueView::callable_storage_contract` segment walk.
+public machine callable_storage_contract(
+    types: @[TypeDeclSpec],
+    root_type_id: u64,
+    segments: @[StorageSegment]
+) -> ContractLookup {
+    walk_storage_contract_loop(types, segments, 0u64, true, root_type_id, false, 0u64)
+}
+
+machine walk_storage_contract_loop(
+    types: @[TypeDeclSpec],
+    segments: @[StorageSegment],
+    idx: u64,
+    has_current: bool,
+    current_type_id: u64,
+    has_leaf: bool,
+    leaf_contract_id: u64
+) -> ContractLookup
+    requires idx <= segments.length
+    terminates by segments.length - idx
+{
+    match idx >= segments.length {
+        true ->
+            match has_leaf {
+                true -> ContractLookup {
+                        found: leaf_contract_id != 0u64,
+                        contract_id: leaf_contract_id
+                    },
+                false ->
+                    match has_current {
+                        false -> ContractLookup { found: false, contract_id: 0u64 },
+                        true -> {
+                            let found: LookupResult = find_type_decl(types, current_type_id, 0u64);
+                            match found.found && found.index < types.length {
+                                true ->
+                                    match types[found.index].shape == SHAPE_PRIMITIVE_CALLABLE {
+                                        true -> ContractLookup { found: true, contract_id: types[found.index].contract_id },
+                                        false -> ContractLookup { found: false, contract_id: 0u64 }
+                                    },
+                                false -> ContractLookup { found: false, contract_id: 0u64 }
+                            }
+                        }
+                    }
+            },
+        false ->
+            match has_leaf || !has_current {
+                true -> ContractLookup { found: false, contract_id: 0u64 },
+                false -> {
+                    let owner_res: LookupResult = find_type_decl(types, current_type_id, 0u64);
+                    match owner_res.found && owner_res.index < types.length {
+                        false -> ContractLookup { found: false, contract_id: 0u64 },
+                        true -> {
+                            let owner: TypeDeclSpec = types[owner_res.index];
+                            let seg: StorageSegment = segments[idx];
+                            match seg.kind == SEG_FIELD {
+                                true ->
+                                    match owner.shape == SHAPE_RECORD && owner.field_id == seg.id_or_index && !owner.field_erased {
+                                        false -> ContractLookup { found: false, contract_id: 0u64 },
+                                        true ->
+                                            match owner.field_is_scalar {
+                                                true -> walk_storage_contract_loop(types, segments, idx + 1u64, false, 0u64, true, owner.contract_id),
+                                                false -> walk_storage_contract_loop(types, segments, idx + 1u64, true, owner.child_type_id, false, 0u64)
+                                            }
+                                    },
+                                false ->
+                                    match seg.kind == SEG_FIXED_INDEX {
+                                        true ->
+                                            match owner.shape == SHAPE_FIXED_ARRAY && seg.id_or_index < owner.array_len {
+                                                true -> walk_storage_contract_loop(types, segments, idx + 1u64, true, owner.child_type_id, false, 0u64),
+                                                false -> ContractLookup { found: false, contract_id: 0u64 }
+                                            },
+                                        false ->
+                                            match seg.kind == SEG_ANY_ELEMENT {
+                                                true ->
+                                                    match owner.shape == SHAPE_FIXED_ARRAY || owner.shape == SHAPE_ELEMENT_VIEW {
+                                                        true -> walk_storage_contract_loop(types, segments, idx + 1u64, true, owner.child_type_id, false, 0u64),
+                                                        false -> ContractLookup { found: false, contract_id: 0u64 }
+                                                    },
+                                                false ->
+                                                    match seg.kind == SEG_REFERENT && owner.shape == SHAPE_REFERENCE {
+                                                        true -> walk_storage_contract_loop(types, segments, idx + 1u64, true, owner.child_type_id, false, 0u64),
+                                                        false -> ContractLookup { found: false, contract_id: 0u64 }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}

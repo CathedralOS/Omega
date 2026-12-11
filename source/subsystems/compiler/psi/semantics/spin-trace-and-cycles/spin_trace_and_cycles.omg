@@ -1,0 +1,747 @@
+// 1:1 Omega port of `storage/synchronization/spin/spin.rs`:
+// - 3-color iterative DFS `has_control_cycle` (dense-first slot indexing, direct terminator targets)
+// - `block_reaches` & `cycle_deferred_to_pending_provider`
+// - `AtomicOrigin` merge / root-sharing & `atomic_dependent_cycle_status` classification
+// - `single_cell_wait` & `forwarded_wait` trace outcome synthesis
+
+public const TERM_RETURN: u8 = 0u8;
+public const TERM_JUMP: u8 = 1u8;
+public const TERM_CONDITIONAL: u8 = 2u8;
+public const TERM_CASE: u8 = 3u8;
+
+public const COLOR_UNVISITED: u8 = 0u8;
+public const COLOR_ACTIVE: u8 = 1u8;
+public const COLOR_FINISHED: u8 = 2u8;
+
+public const CYCLE_NONE: u8 = 0u8;
+public const CYCLE_SHARED_PARAMS: u8 = 1u8;
+public const CYCLE_PRIVATE_OR_UNRESOLVED: u8 = 2u8;
+
+public const COMPLETION_RETURNS: u8 = 0u8;
+public const COMPLETION_RETRIES: u8 = 1u8;
+
+public const ACCESS_SHARED_BORROW: u8 = 0u8;
+public const ACCESS_MUTABLE_OR_OWNED: u8 = 1u8;
+
+public data BlockSpec [copy] {
+    block_id: u64;
+    term_kind: u8;
+    target_a: u64;
+    target_b: u64;
+    case_start: u64;
+    case_count: u64;
+    defers_to_pending_provider: bool;
+}
+
+public data DfsFrame [copy] {
+    slot: u64;
+    next_edge: u64;
+}
+
+public data LookupSlot [copy] {
+    found: bool;
+    slot: u64;
+}
+
+// Direct zero-alloc successor lookup matching `terminator_target_at` in Rust `spin.rs`.
+public machine terminator_target_at(
+    block: BlockSpec,
+    case_targets: @[u64],
+    edge_idx: u64
+) -> LookupSlot {
+    match block.term_kind == TERM_JUMP {
+        true ->
+            match edge_idx == 0u64 {
+                true -> LookupSlot { found: true, slot: block.target_a },
+                false -> LookupSlot { found: false, slot: 0u64 }
+            },
+        false ->
+            match block.term_kind == TERM_CONDITIONAL {
+                true ->
+                    match edge_idx == 0u64 {
+                        true -> LookupSlot { found: true, slot: block.target_a },
+                        false ->
+                            match edge_idx == 1u64 {
+                                true -> LookupSlot { found: true, slot: block.target_b },
+                                false -> LookupSlot { found: false, slot: 0u64 }
+                            }
+                    },
+                false ->
+                    match block.term_kind == TERM_CASE && edge_idx < block.case_count {
+                        true -> {
+                            let pos: u64 = block.case_start +% edge_idx;
+                            match pos < case_targets.length {
+                                true -> LookupSlot { found: true, slot: case_targets[pos] },
+                                false -> LookupSlot { found: false, slot: 0u64 }
+                            }
+                        },
+                        false -> LookupSlot { found: false, slot: 0u64 }
+                    }
+            }
+    }
+}
+
+public machine is_dense_blocks(
+    blocks: @[BlockSpec]
+) -> bool {
+    is_dense_blocks_loop(blocks, 0u64)
+}
+
+machine is_dense_blocks_loop(
+    blocks: @[BlockSpec],
+    idx: u64
+) -> bool
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    match idx >= blocks.length {
+        true -> true,
+        false ->
+            match blocks[idx].block_id == idx +% 1u64 {
+                true -> is_dense_blocks_loop(blocks, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+public machine resolve_block_slot(
+    blocks: @[BlockSpec],
+    dense: bool,
+    id: u64
+) -> LookupSlot {
+    match dense {
+        true ->
+            match id > 0u64 && id - 1u64 < blocks.length {
+                true -> LookupSlot { found: true, slot: id - 1u64 },
+                false -> LookupSlot { found: false, slot: 0u64 }
+            },
+        false -> resolve_block_slot_linear(blocks, id, 0u64)
+    }
+}
+
+machine resolve_block_slot_linear(
+    blocks: @[BlockSpec],
+    id: u64,
+    idx: u64
+) -> LookupSlot
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    match idx >= blocks.length {
+        true -> LookupSlot { found: false, slot: 0u64 },
+        false ->
+            match blocks[idx].block_id == id {
+                true -> LookupSlot { found: true, slot: idx },
+                false -> resolve_block_slot_linear(blocks, id, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `has_control_cycle`: 3-color iterative DFS over CFG with dense-first slot lookup.
+public machine has_control_cycle(
+    blocks: @[BlockSpec],
+    case_targets: @[u64],
+    colors: @mutable [u8],
+    stack: @mutable [DfsFrame]
+) -> bool
+    requires
+    blocks.length <= colors.length
+    requires
+    blocks.length <= stack.length
+{
+    match blocks.length == 0u64 {
+        true -> false,
+        false -> {
+            let dense: bool = is_dense_blocks(blocks);
+            clear_colors_loop(colors, blocks.length, 0u64);
+            let fuel: u64 = (blocks.length +% 1u64) *% (case_targets.length +% 4u64);
+            has_control_cycle_outer(blocks, case_targets, dense, colors, stack, 0u64, fuel)
+        }
+    }
+}
+
+machine clear_colors_loop(
+    colors: @mutable [u8],
+    len: u64,
+    idx: u64
+)
+    requires len <= colors.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> {
+        },
+        false -> {
+            colors[idx] = COLOR_UNVISITED;
+            clear_colors_loop(colors, len, idx + 1u64)
+        }
+    }
+}
+
+machine has_control_cycle_outer(
+    blocks: @[BlockSpec],
+    case_targets: @[u64],
+    dense: bool,
+    colors: @mutable [u8],
+    stack: @mutable [DfsFrame],
+    start: u64,
+    fuel: u64
+) -> bool
+    requires
+    blocks.length <= colors.length
+    requires
+    blocks.length <= stack.length
+    requires start <=
+    blocks.length
+    terminates by
+    blocks.length - start
+{
+    match start >= blocks.length {
+        true -> false,
+        false ->
+            match colors[start] != COLOR_UNVISITED {
+                true -> has_control_cycle_outer(blocks, case_targets, dense, colors, stack, start + 1u64, fuel),
+                false -> {
+                    colors[start] = COLOR_ACTIVE;
+                    stack[0u64] = DfsFrame { slot: start, next_edge: 0u64 };
+                    match dfs_cycle_loop(blocks, case_targets, dense, colors, stack, 1u64, fuel) {
+                        true -> true,
+                        false -> has_control_cycle_outer(blocks, case_targets, dense, colors, stack, start + 1u64, fuel)
+                    }
+                }
+            }
+    }
+}
+
+machine dfs_cycle_loop(
+    blocks: @[BlockSpec],
+    case_targets: @[u64],
+    dense: bool,
+    colors: @mutable [u8],
+    stack: @mutable [DfsFrame],
+    sp: u64,
+    fuel: u64
+) -> bool
+    requires
+    blocks.length <= colors.length
+    requires
+    blocks.length <= stack.length
+    requires sp <= stack.length
+    terminates by fuel
+{
+    match sp == 0u64 || fuel == 0u64 {
+        true -> false,
+        false -> {
+            let top_idx: u64 = sp - 1u64;
+            let frame: DfsFrame = stack[top_idx];
+            match frame.slot < blocks.length {
+                true -> {
+                    let target: LookupSlot = terminator_target_at(blocks[frame.slot], case_targets, frame.next_edge);
+                    match target.found {
+                        true -> {
+                            stack[top_idx] = DfsFrame { slot: frame.slot, next_edge: frame.next_edge +% 1u64 };
+                            let target_slot: LookupSlot = resolve_block_slot(blocks, dense, target.slot);
+                            match target_slot.found && target_slot.slot < blocks.length {
+                                true ->
+                                    match colors[target_slot.slot] == COLOR_ACTIVE {
+                                        true -> true,
+                                        false ->
+                                            match colors[target_slot.slot] == COLOR_UNVISITED && sp < stack.length {
+                                                true -> {
+                                                    colors[target_slot.slot] = COLOR_ACTIVE;
+                                                    stack[sp] = DfsFrame { slot: target_slot.slot, next_edge: 0u64 };
+                                                    dfs_cycle_loop(blocks, case_targets, dense, colors, stack, sp + 1u64, fuel - 1u64)
+                                                },
+                                                false -> dfs_cycle_loop(blocks, case_targets, dense, colors, stack, sp, fuel - 1u64)
+                                            }
+                                    },
+                                false -> dfs_cycle_loop(blocks, case_targets, dense, colors, stack, sp, fuel - 1u64)
+                            }
+                        },
+                        false -> {
+                            colors[frame.slot] = COLOR_FINISHED;
+                            dfs_cycle_loop(blocks, case_targets, dense, colors, stack, top_idx, fuel - 1u64)
+                        }
+                    }
+                },
+                false -> dfs_cycle_loop(blocks, case_targets, dense, colors, stack, top_idx, fuel - 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `block_reaches` and `cycle_deferred_to_pending_provider`.
+public machine block_reaches(
+    blocks: @[BlockSpec],
+    case_targets: @[u64],
+    start_id: u64,
+    goal_id: u64,
+    stop_on_pending_provider: bool,
+    visited: @mutable [bool],
+    worklist: @mutable [u64]
+) -> bool
+    requires
+    blocks.length <= visited.length
+    requires
+    blocks.length <= worklist.length
+{
+    match blocks.length == 0u64 {
+        true -> start_id == goal_id,
+        false -> {
+            let dense: bool = is_dense_blocks(blocks);
+            clear_bools_loop(visited, blocks.length, 0u64);
+            worklist[0u64] = start_id;
+            let fuel: u64 = (blocks.length +% 1u64) *% (case_targets.length +% 4u64);
+            reach_dfs_loop(blocks, case_targets, dense, goal_id, stop_on_pending_provider, visited, worklist, 1u64, fuel)
+        }
+    }
+}
+
+machine clear_bools_loop(
+    visited: @mutable [bool],
+    len: u64,
+    idx: u64
+)
+    requires len <= visited.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> {
+        },
+        false -> {
+            visited[idx] = false;
+            clear_bools_loop(visited, len, idx + 1u64)
+        }
+    }
+}
+
+machine push_successors_loop(
+    block: BlockSpec,
+    blocks: @[BlockSpec],
+    case_targets: @[u64],
+    dense: bool,
+    visited: @[bool],
+    worklist: @mutable [u64],
+    sp: u64,
+    edge_idx: u64,
+    max_edges: u64
+) -> u64
+    requires
+    blocks.length <= visited.length
+    requires sp <= worklist.length
+    requires edge_idx <= max_edges
+    ensures result <= worklist.length
+    terminates by max_edges - edge_idx
+{
+    match edge_idx >= max_edges {
+        true -> sp,
+        false -> {
+            let target: LookupSlot = terminator_target_at(block, case_targets, edge_idx);
+            match target.found {
+                true -> {
+                    let target_slot: LookupSlot = resolve_block_slot(blocks, dense, target.slot);
+                    let next_sp: u64 = match target_slot.found && target_slot.slot < blocks.length {
+                        true ->
+                            match !visited[target_slot.slot] && sp < worklist.length {
+                                true -> {
+                                    worklist[sp] = target.slot;
+                                    sp + 1u64
+                                },
+                                false -> sp
+                            },
+                        false ->
+                            match sp < worklist.length {
+                                true -> {
+                                    worklist[sp] = target.slot;
+                                    sp + 1u64
+                                },
+                                false -> sp
+                            }
+                    };
+                    push_successors_loop(block, blocks, case_targets, dense, visited, worklist, next_sp, edge_idx + 1u64, max_edges)
+                },
+                false -> sp
+            }
+        }
+    }
+}
+
+machine reach_dfs_loop(
+    blocks: @[BlockSpec],
+    case_targets: @[u64],
+    dense: bool,
+    goal_id: u64,
+    stop_on_pending_provider: bool,
+    visited: @mutable [bool],
+    worklist: @mutable [u64],
+    sp: u64,
+    fuel: u64
+) -> bool
+    requires
+    blocks.length <= visited.length
+    requires
+    blocks.length <= worklist.length
+    requires sp <= worklist.length
+    terminates by fuel
+{
+    match sp == 0u64 || fuel == 0u64 {
+        true -> false,
+        false -> {
+            let next_sp: u64 = sp - 1u64;
+            let current: u64 = worklist[next_sp];
+            match current == goal_id {
+                true -> true,
+                false -> {
+                    let slot: LookupSlot = resolve_block_slot(blocks, dense, current);
+                    match slot.found && slot.slot < blocks.length {
+                        true ->
+                            match visited[slot.slot] {
+                                true -> reach_dfs_loop(blocks, case_targets, dense, goal_id, stop_on_pending_provider, visited, worklist, next_sp, fuel - 1u64),
+                                false -> {
+                                    visited[slot.slot] = true;
+                                    let blk: BlockSpec = blocks[slot.slot];
+                                    match stop_on_pending_provider && blk.defers_to_pending_provider {
+                                        true ->
+                                            reach_dfs_loop(
+                                                blocks,
+                                                case_targets,
+                                                dense,
+                                                goal_id,
+                                                stop_on_pending_provider,
+                                                visited,
+                                                worklist,
+                                                next_sp,
+                                                fuel - 1u64
+                                            ),
+                                        false -> {
+                                            let max_edges: u64 = case_targets.length +% 2u64;
+                                            let pushed_sp: u64 = push_successors_loop(
+                                                blk,
+                                                blocks,
+                                                case_targets,
+                                                dense,
+                                                visited,
+                                                worklist,
+                                                next_sp,
+                                                0u64,
+                                                max_edges
+                                            );
+                                            reach_dfs_loop(
+                                                blocks,
+                                                case_targets,
+                                                dense,
+                                                goal_id,
+                                                stop_on_pending_provider,
+                                                visited,
+                                                worklist,
+                                                pushed_sp,
+                                                fuel - 1u64
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                        false -> reach_dfs_loop(blocks, case_targets, dense, goal_id, stop_on_pending_provider, visited, worklist, next_sp, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine cycle_deferred_to_pending_provider(
+    blocks: @[BlockSpec],
+    case_targets: @[u64],
+    start_id: u64,
+    goal_id: u64,
+    branch_root_mask: u64,
+    visited: @mutable [bool],
+    worklist: @mutable [u64]
+) -> bool
+    requires
+    blocks.length <= visited.length
+    requires
+    blocks.length <= worklist.length
+{
+    match branch_root_mask == 0u64 {
+        true -> false,
+        false -> !block_reaches(blocks, case_targets, start_id, goal_id, true, visited, worklist)
+    }
+}
+
+// Mirrors `AtomicOrigin` in `spin.rs`.
+public data OriginMask [copy] {
+    is_private: bool;
+    param_mask: u64;
+    root_mask: u64;
+}
+
+public data MergeResult [copy] {
+    origin: OriginMask;
+    changed: bool;
+}
+
+public machine merge_origin(
+    dst: OriginMask,
+    src: OriginMask
+) -> MergeResult {
+    let next_private: bool = dst.is_private || src.is_private;
+    let next_params: u64 = dst.param_mask | src.param_mask;
+    let next_roots: u64 = dst.root_mask | src.root_mask;
+    let changed: bool = (next_private != dst.is_private) || (next_params != dst.param_mask) || (next_roots != dst.root_mask);
+    MergeResult {
+        origin: OriginMask {
+            is_private: next_private,
+            param_mask: next_params,
+            root_mask: next_roots
+        },
+        changed: changed
+    }
+}
+
+public machine origin_shares_root(
+    left: OriginMask,
+    right: OriginMask
+) -> bool {
+    (left.root_mask & right.root_mask) != 0u64
+}
+
+public machine seed_formal_origin(
+    param_idx: u64,
+    access_kind: u8,
+    root_bit: u64
+) -> OriginMask {
+    match access_kind == ACCESS_SHARED_BORROW && param_idx < 64u64 {
+        true -> OriginMask {
+                is_private: false,
+                param_mask: 1u64 << param_idx,
+                root_mask: root_bit
+            },
+        false -> OriginMask { is_private: true, param_mask: 0u64, root_mask: root_bit }
+    }
+}
+
+public data TaintedBranchSpec [copy] {
+    block_slot: u64;
+    origin: OriginMask;
+}
+
+public data CycleStatusResult [copy] {
+    kind: u8;
+    shared_param_mask: u64;
+}
+
+// Mirrors phase 3 of `atomic_dependent_cycle_status` in `spin.rs`.
+public machine classify_atomic_cycles(
+    machine_terminates: bool,
+    blocks: @[BlockSpec],
+    case_targets: @[u64],
+    tainted_branches: @[TaintedBranchSpec],
+    visited: @mutable [bool],
+    worklist: @mutable [u64]
+) -> CycleStatusResult
+    requires
+    blocks.length <= visited.length
+    requires
+    blocks.length <= worklist.length
+{
+    match machine_terminates {
+        true -> CycleStatusResult { kind: CYCLE_NONE, shared_param_mask: 0u64 },
+        false -> classify_atomic_cycles_loop(blocks, case_targets, tainted_branches, visited, worklist, 0u64, 0u64)
+    }
+}
+
+data BranchCycleCheck [copy] {
+    has_cyclic_target: bool;
+    all_deferred: bool;
+}
+
+machine inspect_branch_targets_loop(
+    block: BlockSpec,
+    blocks: @[BlockSpec],
+    case_targets: @[u64],
+    branch_root_mask: u64,
+    visited: @mutable [bool],
+    worklist: @mutable [u64],
+    edge_idx: u64,
+    max_edges: u64,
+    has_cyclic: bool,
+    all_deferred: bool
+) -> BranchCycleCheck
+    requires
+    blocks.length <= visited.length
+    requires
+    blocks.length <= worklist.length
+    requires edge_idx <= max_edges
+    terminates by max_edges - edge_idx
+{
+    match edge_idx >= max_edges {
+        true -> BranchCycleCheck { has_cyclic_target: has_cyclic, all_deferred: all_deferred },
+        false -> {
+            let target: LookupSlot = terminator_target_at(block, case_targets, edge_idx);
+            match target.found {
+                true -> {
+                    let cyclic: bool = block_reaches(blocks, case_targets, target.slot, block.block_id, false, visited, worklist);
+                    match cyclic {
+                        true -> {
+                            let deferred: bool = cycle_deferred_to_pending_provider(
+                                blocks,
+                                case_targets,
+                                target.slot,
+                                block.block_id,
+                                branch_root_mask,
+                                visited,
+                                worklist
+                            );
+                            inspect_branch_targets_loop(
+                                block,
+                                blocks,
+                                case_targets,
+                                branch_root_mask,
+                                visited,
+                                worklist,
+                                edge_idx + 1u64,
+                                max_edges,
+                                true,
+                                all_deferred && deferred
+                            )
+                        },
+                        false ->
+                            inspect_branch_targets_loop(
+                                block,
+                                blocks,
+                                case_targets,
+                                branch_root_mask,
+                                visited,
+                                worklist,
+                                edge_idx + 1u64,
+                                max_edges,
+                                has_cyclic,
+                                all_deferred
+                            )
+                    }
+                },
+                false -> BranchCycleCheck { has_cyclic_target: has_cyclic, all_deferred: all_deferred }
+            }
+        }
+    }
+}
+
+machine classify_atomic_cycles_loop(
+    blocks: @[BlockSpec],
+    case_targets: @[u64],
+    tainted_branches: @[TaintedBranchSpec],
+    visited: @mutable [bool],
+    worklist: @mutable [u64],
+    idx: u64,
+    shared_mask: u64
+) -> CycleStatusResult
+    requires
+    blocks.length <= visited.length
+    requires
+    blocks.length <= worklist.length
+    requires idx <= tainted_branches.length
+    terminates by tainted_branches.length - idx
+{
+    match idx >= tainted_branches.length {
+        true ->
+            match shared_mask == 0u64 {
+                true -> CycleStatusResult { kind: CYCLE_NONE, shared_param_mask: 0u64 },
+                false -> CycleStatusResult { kind: CYCLE_SHARED_PARAMS, shared_param_mask: shared_mask }
+            },
+        false -> {
+            let tb: TaintedBranchSpec = tainted_branches[idx];
+            match tb.block_slot < blocks.length {
+                true -> {
+                    let max_edges: u64 = case_targets.length +% 2u64;
+                    let check: BranchCycleCheck = inspect_branch_targets_loop(
+                        blocks[tb.block_slot],
+                        blocks,
+                        case_targets,
+                        tb.origin.root_mask,
+                        visited,
+                        worklist,
+                        0u64,
+                        max_edges,
+                        false,
+                        true
+                    );
+                    match !check.has_cyclic_target || check.all_deferred {
+                        true -> classify_atomic_cycles_loop(blocks, case_targets, tainted_branches, visited, worklist, idx + 1u64, shared_mask),
+                        false ->
+                            match tb.origin.is_private || tb.origin.param_mask == 0u64 {
+                                true -> CycleStatusResult { kind: CYCLE_PRIVATE_OR_UNRESOLVED, shared_param_mask: 0u64 },
+                                false ->
+                                    classify_atomic_cycles_loop(
+                                        blocks,
+                                        case_targets,
+                                        tainted_branches,
+                                        visited,
+                                        worklist,
+                                        idx + 1u64,
+                                        shared_mask | tb.origin.param_mask
+                                    )
+                            }
+                    }
+                },
+                false -> classify_atomic_cycles_loop(blocks, case_targets, tainted_branches, visited, worklist, idx + 1u64, shared_mask)
+            }
+        }
+    }
+}
+
+public data TraceOutcome [copy] {
+    valid: bool;
+    has_forwarded: bool;
+    has_read: bool;
+    read_cell_id: u64;
+    single_attempt: bool;
+    has_tested: bool;
+    tested_id: u64;
+    completion: u8;
+}
+
+public data SingleCellWaitDecision [copy] {
+    derived: bool;
+    positive: bool;
+}
+
+// Mirrors `single_cell_wait` outcome synthesis in `spin.rs`.
+public machine synthesize_single_cell_wait(
+    equal_trace: TraceOutcome,
+    different_trace: TraceOutcome,
+    uncommitted_trace: TraceOutcome
+) -> SingleCellWaitDecision {
+    let basic_ok: bool = equal_trace.valid && different_trace.valid && !equal_trace.has_forwarded && !different_trace.has_forwarded && equal_trace.has_read
+        && different_trace.has_read && equal_trace.read_cell_id == different_trace.read_cell_id && equal_trace.single_attempt == different_trace.single_attempt
+        && equal_trace.has_tested && different_trace.has_tested && equal_trace.tested_id == different_trace.tested_id && equal_trace.completion != different_trace.completion;
+    match basic_ok {
+        false -> SingleCellWaitDecision { derived: false, positive: false },
+        true ->
+            match equal_trace.single_attempt {
+                false -> SingleCellWaitDecision {
+                        derived: true,
+                        positive: equal_trace.completion == COMPLETION_RETRIES
+                    },
+                true -> {
+                    let uncomm_ok: bool = uncommitted_trace.valid && equal_trace.completion == COMPLETION_RETURNS && uncommitted_trace.completion == COMPLETION_RETRIES
+                        && uncommitted_trace.has_read && uncommitted_trace.read_cell_id == equal_trace.read_cell_id && uncommitted_trace.single_attempt == equal_trace.single_attempt
+                        && uncommitted_trace.has_tested && uncommitted_trace.tested_id == equal_trace.tested_id && !uncommitted_trace.has_forwarded;
+                    SingleCellWaitDecision { derived: uncomm_ok, positive: false }
+                }
+            }
+    }
+}
+
+// Mirrors `forwarded_wait` acceptance rule in `spin.rs`.
+public machine accepts_forwarded_wait(
+    outcome: TraceOutcome
+) -> bool {
+    outcome.valid && outcome.completion == COMPLETION_RETURNS && !outcome.has_read && outcome.has_forwarded
+}

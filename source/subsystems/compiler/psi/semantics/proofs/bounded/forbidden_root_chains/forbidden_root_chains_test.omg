@@ -1,0 +1,108 @@
+use forbidden_root_chains.omg as frc;
+
+public trait BoundedForbiddenRootChainsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_solve_divisor_and_evidence_count()
+    satisfies BoundedForbiddenRootChainsTests::run
+    crashes? Trap
+    terminates?
+{
+    let lits_mask: [bool; 8] = [true, false, true, false, false, false, false, false];
+    assert_true(|frc|::expected_branch_evidence_len(lits_mask, 3u64) == 5u64);
+
+    // Forward divisor: (root * 2) + 4 = target.
+    // Reversed steps: [Add 4, Mul 2].
+    let rev_ops: [u64; 8] = [
+        |frc|::BIN_ADD,
+        |frc|::BIN_MUL,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let rev_lits: [i64; 8] = [4i64, 2i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64];
+
+    // Solve (root * 2) + 4 = 0 => root = -2.
+    let s0: |frc|::SolveResult = |frc|::solve_divisor_chain(rev_ops, rev_lits, 2u64, 0i64);
+    assert_true(s0.kind == |frc|::SOLVE_ROOT);
+    assert_true(s0.root_val == -2i64);
+
+    // Solve (root * 2) + 4 = -1 => 2*root = -5 => REFUTED (odd != even).
+    let sm1: |frc|::SolveResult = |frc|::solve_divisor_chain(rev_ops, rev_lits, 2u64, -1i64);
+    assert_true(sm1.kind == |frc|::SOLVE_REFUTED);
+}
+
+public machine test_eval_dividend_and_disjunct_3()
+    satisfies BoundedForbiddenRootChainsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Forward dividend: (root * 3) - 5 at root = 4 => 7.
+    let ops: [u64; 8] = [
+        |frc|::BIN_MUL,
+        |frc|::BIN_SUB,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let lits: [i64; 8] = [3i64, 5i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64];
+    let ev: |frc|::EvalResult = |frc|::eval_dividend_chain(ops, lits, 2u64, 4i64);
+    assert_true(ev.ok);
+    assert_true(ev.value == 7i64);
+
+    let d0: |frc|::Disjunct3Encoding = |frc|::encode_disjunct_3(0u64);
+    assert_true(d0.outer_tag == 0u64 && !d0.has_inner_tag);
+    let d1: |frc|::Disjunct3Encoding = |frc|::encode_disjunct_3(1u64);
+    assert_true(d1.outer_tag == 1u64 && d1.has_inner_tag && d1.inner_tag == 0u64);
+    let d2: |frc|::Disjunct3Encoding = |frc|::encode_disjunct_3(2u64);
+    assert_true(d2.outer_tag == 1u64 && d2.has_inner_tag && d2.inner_tag == 1u64);
+}
+
+public machine test_branch_classification_verdicts()
+    satisfies BoundedForbiddenRootChainsTests::run
+    crashes? Trap
+    terminates?
+{
+    let z_outside: |frc|::SolveResult = |frc|::SolveResult { kind: |frc|::SOLVE_ROOT, root_val: -2i64 };
+    let z_inside: |frc|::SolveResult = |frc|::SolveResult { kind: |frc|::SOLVE_ROOT, root_val: 1i64 };
+    let m1_refuted: |frc|::SolveResult = |frc|::SolveResult { kind: |frc|::SOLVE_REFUTED, root_val: 0i64 };
+    let m1_inside: |frc|::SolveResult = |frc|::SolveResult { kind: |frc|::SOLVE_ROOT, root_val: 2i64 };
+
+    // Zero root inside [0, 5] => REJECT.
+    assert_true(|frc|::classify_forbidden_root_branches(z_inside, m1_refuted, 0i64, 5i64, -128i64, 127i64, false, 0i64) == |frc|::VERDICT_REJECT);
+
+    // Zero outside [0, 5] and -1 refuted => SAFE_REFUTED_OR_OUTSIDE (lazy dividend lift skipped).
+    assert_true(|frc|::classify_forbidden_root_branches(z_outside, m1_refuted, 0i64, 5i64, -128i64, 127i64, false, 0i64) == |frc|::VERDICT_SAFE_REFUTED_OR_OUTSIDE);
+
+    // Zero outside, -1 inside, dividend = -127 (> MIN) => SAFE_DIVIDEND_ABOVE_MIN.
+    assert_true(|frc|::classify_forbidden_root_branches(z_outside, m1_inside, 0i64, 5i64, -128i64, 127i64, true, -127i64) == |frc|::VERDICT_SAFE_DIVIDEND_ABOVE_MIN);
+
+    // Zero outside, -1 inside, dividend = -128 (== MIN) => REJECT (signed overflow).
+    assert_true(|frc|::classify_forbidden_root_branches(z_outside, m1_inside, 0i64, 5i64, -128i64, 127i64, true, -128i64) == |frc|::VERDICT_REJECT);
+
+    // Zero outside, -1 inside, dividend = 200 (> MAX) => SAFE_CARRIER_CONTRADICTION.
+    assert_true(|frc|::classify_forbidden_root_branches(z_outside, m1_inside, 0i64, 5i64, -128i64, 127i64, true, 200i64) == |frc|::VERDICT_SAFE_CARRIER_CONTRADICTION);
+}

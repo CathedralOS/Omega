@@ -1,0 +1,377 @@
+// Stage 06 child-branch premise normalization inheritance.
+//
+// 1:1 port of `proofs/known/normalization.rs`:
+// A child proof context keeps the same axioms and appends one assumption
+// (whose conjuncts precede the shared axioms). `BranchPreparation` maps child
+// declaration slots back to parent slots, inherits shared proof caches, records
+// each simplified premise's equation dependencies in a flat array, and reuses
+// parent simplifications whenever the selected equations still match.
+
+public const INVALID_FACT: u64 = 18446744073709551615u64;
+
+public const INHERITED_NONE: u64 = 0u64;
+public const INHERITED_UNCHANGED: u64 = 1u64;
+public const INHERITED_DERIVED: u64 = 2u64;
+
+public data ResultRow [copy] {
+    present: bool;
+    eq_start: u64;
+    eq_end: u64;
+    result_fact: u64;
+}
+
+public data NormalizedPremisesMeta [copy] {
+    assumption_count: u64;
+    declared_count: u64;
+    eq_fact_len: u64;
+}
+
+// Abstract fact entry carrying its proposition identity and proof cache id.
+public data FactSlot [copy] {
+    prop_id: u64;
+    cache_id: u64;
+}
+
+public data InheritedOutcome [copy] {
+    kind: u64;
+    parent_result_fact: u64;
+    can_share_parent: bool;
+}
+
+// Map child declaration index back to parent declaration index (`INVALID_FACT` if none).
+public machine parent_declaration(
+    child: NormalizedPremisesMeta,
+    parent: NormalizedPremisesMeta,
+    index: u64
+) -> u64 {
+    match index >= child.declared_count {
+        true -> INVALID_FACT,
+        false ->
+            match index < child.assumption_count {
+                true ->
+                    match index < parent.assumption_count {
+                        true -> index,
+                        false -> INVALID_FACT
+                    },
+                false -> {
+                    let delta: u64 = index - child.assumption_count;
+                    match delta <= INVALID_FACT - parent.assumption_count {
+                        false -> INVALID_FACT,
+                        true -> {
+                            let old: u64 = parent.assumption_count + delta;
+                            match old < parent.declared_count {
+                                true -> old,
+                                false -> INVALID_FACT
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine init_result_rows(
+    rows: @mutable [ResultRow],
+    pos: u64,
+    len: u64
+)
+    requires len <= rows.length
+    requires pos <= len
+    terminates?
+{
+    match pos < len {
+        false -> {
+        },
+        true -> {
+            rows[pos] = ResultRow {
+                present: false,
+                eq_start: 0u64,
+                eq_end: 0u64,
+                result_fact: 0u64
+            };
+            init_result_rows(rows, pos + 1u64, len)
+        }
+    }
+}
+
+public machine begin_preparation(
+    assumptions: u64,
+    declared: u64,
+    rows: @mutable [ResultRow]
+) -> NormalizedPremisesMeta
+    requires declared <= rows.length
+    ensures result.eq_fact_len == 0u64
+    terminates?
+{
+    init_result_rows(rows, 0u64, declared);
+    NormalizedPremisesMeta {
+        assumption_count: assumptions,
+        declared_count: declared,
+        eq_fact_len: 0u64
+    }
+}
+
+machine inherit_declared_loop(
+    child_meta: NormalizedPremisesMeta,
+    parent_meta: NormalizedPremisesMeta,
+    parent_facts: @[FactSlot],
+    child_facts: @mutable [FactSlot],
+    pos: u64,
+    len: u64
+)
+    requires len <= child_facts.length
+    requires pos <= len
+    terminates?
+{
+    match pos < len {
+        false -> {
+        },
+        true -> {
+            let old: u64 = parent_declaration(child_meta, parent_meta, pos);
+            match old < parent_facts.length {
+                true -> {
+                    let pf: FactSlot = parent_facts[old];
+                    let cf: FactSlot = child_facts[pos];
+                    match pf.prop_id == cf.prop_id {
+                        true -> {
+                            child_facts[pos] = FactSlot { prop_id: cf.prop_id, cache_id: pf.cache_id };
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            inherit_declared_loop(child_meta, parent_meta, parent_facts, child_facts, pos + 1u64, len)
+        }
+    }
+}
+
+// Share parent proof caches for all declared child facts with identical proposition.
+public machine inherit_declared_proofs(
+    child_meta: NormalizedPremisesMeta,
+    parent_meta: NormalizedPremisesMeta,
+    parent_facts: @[FactSlot],
+    child_facts: @mutable [FactSlot],
+    child_fact_count: u64
+)
+    requires child_fact_count <= child_facts.length
+    terminates?
+{
+    inherit_declared_loop(child_meta, parent_meta, parent_facts, child_facts, 0u64, child_fact_count)
+}
+
+data MatchEqResult [copy] {
+    matched: bool;
+    all_shared: bool;
+}
+
+machine verify_selected_equations(
+    child_meta: NormalizedPremisesMeta,
+    parent_meta: NormalizedPremisesMeta,
+    parent_facts: @[FactSlot],
+    parent_eq_facts: @[u64],
+    eq_start: u64,
+    child_facts: @[FactSlot],
+    equations: @[u64],
+    selected: @[u64],
+    pos: u64,
+    len: u64,
+    all_shared: bool
+) -> MatchEqResult
+    requires eq_start <= parent_eq_facts.length
+    requires len <= parent_eq_facts.length - eq_start
+    requires len <= selected.length
+    requires pos <= len
+    terminates?
+{
+    match pos < len {
+        false -> MatchEqResult { matched: true, all_shared: all_shared },
+        true -> {
+            let old_eq: u64 = parent_eq_facts[eq_start + pos];
+            let sel_idx: u64 = selected[pos];
+            match sel_idx < equations.length {
+                false -> MatchEqResult { matched: false, all_shared: false },
+                true -> {
+                    let current: u64 = equations[sel_idx];
+                    match current < child_facts.length && old_eq < parent_facts.length {
+                        false -> MatchEqResult { matched: false, all_shared: false },
+                        true -> {
+                            let matches_decl: bool = parent_declaration(child_meta, parent_meta, current) == old_eq;
+                            let same_prop: bool = parent_facts[old_eq].prop_id == child_facts[current].prop_id;
+                            match matches_decl || same_prop {
+                                false -> MatchEqResult { matched: false, all_shared: false },
+                                true -> {
+                                    let shared_here: bool = child_facts[current].cache_id == parent_facts[old_eq].cache_id;
+                                    verify_selected_equations(
+                                        child_meta,
+                                        parent_meta,
+                                        parent_facts,
+                                        parent_eq_facts,
+                                        eq_start,
+                                        child_facts,
+                                        equations,
+                                        selected,
+                                        pos + 1u64,
+                                        len,
+                                        all_shared && shared_here
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Check if `index` can reuse the parent's normalization outcome (`BranchPreparation::inherited`).
+public machine check_inherited(
+    child_meta: NormalizedPremisesMeta,
+    parent_meta: NormalizedPremisesMeta,
+    parent_rows: @[ResultRow],
+    parent_eq_facts: @[u64],
+    parent_facts: @[FactSlot],
+    child_facts: @[FactSlot],
+    index: u64,
+    equations: @[u64],
+    selected: @[u64],
+    selected_len: u64
+) -> InheritedOutcome
+    requires selected_len <= selected.length
+    terminates?
+{
+    let old: u64 = parent_declaration(child_meta, parent_meta, index);
+    match old < parent_rows.length && old < parent_facts.length && index < child_facts.length {
+        false -> InheritedOutcome {
+                kind: INHERITED_NONE,
+                parent_result_fact: 0u64,
+                can_share_parent: false
+            },
+        true -> {
+            let row: ResultRow = parent_rows[old];
+            match row.present && row.eq_start <= row.eq_end && row.eq_end <= parent_eq_facts.length {
+                false -> InheritedOutcome {
+                        kind: INHERITED_NONE,
+                        parent_result_fact: 0u64,
+                        can_share_parent: false
+                    },
+                true -> {
+                    let prev_len: u64 = row.eq_end - row.eq_start;
+                    match prev_len != selected_len {
+                        true -> InheritedOutcome {
+                                kind: INHERITED_NONE,
+                                parent_result_fact: 0u64,
+                                can_share_parent: false
+                            },
+                        false -> {
+                            let root_shared: bool = child_facts[index].cache_id == parent_facts[old].cache_id;
+                            let eq_res: MatchEqResult = verify_selected_equations(
+                                child_meta,
+                                parent_meta,
+                                parent_facts,
+                                parent_eq_facts,
+                                row.eq_start,
+                                child_facts,
+                                equations,
+                                selected,
+                                0u64,
+                                selected_len,
+                                root_shared
+                            );
+                            match eq_res.matched {
+                                false -> InheritedOutcome {
+                                        kind: INHERITED_NONE,
+                                        parent_result_fact: 0u64,
+                                        can_share_parent: false
+                                    },
+                                true ->
+                                    match row.result_fact == old {
+                                        true -> InheritedOutcome {
+                                                kind: INHERITED_UNCHANGED,
+                                                parent_result_fact: old,
+                                                can_share_parent: eq_res.all_shared
+                                            },
+                                        false ->
+                                            InheritedOutcome {
+                                                kind: INHERITED_DERIVED,
+                                                parent_result_fact: row.result_fact,
+                                                can_share_parent: eq_res.all_shared
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_eq_facts(
+    equations: @[u64],
+    selected: @[u64],
+    pos: u64,
+    len: u64,
+    eq_facts: @mutable [u64],
+    written: u64
+) -> u64
+    requires len <= selected.length
+    requires pos <= len
+    requires written <= eq_facts.length
+    ensures result <= eq_facts.length
+    terminates?
+{
+    match pos < len {
+        false -> written,
+        true -> {
+            let sel_idx: u64 = selected[pos];
+            let next_w: u64 = match sel_idx < equations.length && written < eq_facts.length {
+                true -> {
+                    eq_facts[written] = equations[sel_idx];
+                    written + 1u64
+                },
+                false -> written
+            };
+            append_eq_facts(equations, selected, pos + 1u64, len, eq_facts, next_w)
+        }
+    }
+}
+
+// Record a normalized premise row and its selected equation facts (`BranchPreparation::record`).
+public machine record_normalized_row(
+    meta: NormalizedPremisesMeta,
+    rows: @mutable [ResultRow],
+    eq_facts: @mutable [u64],
+    index: u64,
+    result_fact: u64,
+    equations: @[u64],
+    selected: @[u64],
+    selected_len: u64
+) -> NormalizedPremisesMeta
+    requires meta.eq_fact_len <= eq_facts.length
+    requires selected_len <= selected.length
+    ensures result.eq_fact_len <= eq_facts.length
+    terminates?
+{
+    match index < meta.declared_count && index < rows.length {
+        false -> meta,
+        true -> {
+            let start: u64 = meta.eq_fact_len;
+            let end: u64 = append_eq_facts(equations, selected, 0u64, selected_len, eq_facts, start);
+            rows[index] = ResultRow {
+                present: true,
+                eq_start: start,
+                eq_end: end,
+                result_fact: result_fact
+            };
+            NormalizedPremisesMeta {
+                assumption_count: meta.assumption_count,
+                declared_count: meta.declared_count,
+                eq_fact_len: end
+            }
+        }
+    }
+}

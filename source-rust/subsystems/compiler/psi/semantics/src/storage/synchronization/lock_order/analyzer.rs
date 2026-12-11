@@ -126,17 +126,22 @@ impl ObservedSpinState {
                 actuals,
                 places,
             );
-            let bindings: Vec<_> = actuals
-                .iter()
-                .map(|arg| capture_argument_binding(places, arg))
-                .collect();
-            for (subject, predicate) in &summary.interrupt_wait_predicates {
-                if let Some(mapped) = substitute_in_bindings(subject, &bindings) {
-                    for resource in mapped.resources() {
-                        if let Some(formal) = resource.as_formal() {
-                            let entry = (formal.clone(), *predicate);
-                            if !self.callee_interrupt_wait_predicates.contains(&entry) {
-                                self.callee_interrupt_wait_predicates.push(entry);
+            if !summary.interrupt_wait_predicates.is_empty() {
+                let bindings: Vec<_> = actuals
+                    .iter()
+                    .map(|arg| capture_argument_binding(places, arg))
+                    .collect();
+                for (subject, predicate) in &summary.interrupt_wait_predicates {
+                    if let Some(mapped) = substitute_in_bindings(subject, &bindings) {
+                        for resource in mapped.resources() {
+                            if let Some(formal) = resource.as_formal()
+                                && !self
+                                    .callee_interrupt_wait_predicates
+                                    .iter()
+                                    .any(|(s, p)| s == formal && p == predicate)
+                            {
+                                self.callee_interrupt_wait_predicates
+                                    .push((formal.clone(), *predicate));
                             }
                         }
                     }
@@ -1962,14 +1967,13 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                                                 });
                                                 continue;
                                             };
-                                            let mapped = mapped_lock.clone();
                                             if let Some(existing) = remapped_stores
                                                 .iter_mut()
-                                                .find(|(r, _)| r == &mapped)
+                                                .find(|(r, _)| r == mapped_lock)
                                             {
                                                 existing.1 = *val;
                                             } else {
-                                                remapped_stores.push((mapped, *val));
+                                                remapped_stores.push((mapped_lock.clone(), *val));
                                             }
                                         }
                                     }
@@ -2036,8 +2040,11 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
 
         // Project formal-only facts into the published LockOrderSummary.
         let mut formal_acquires: Vec<LockSubject> = all_acquires
-            .iter()
-            .filter_map(|r| r.as_formal().cloned())
+            .into_iter()
+            .filter_map(|r| match r {
+                LockResource::Formal(subject) => Some(subject),
+                _ => None,
+            })
             .collect();
         formal_acquires.sort();
         formal_acquires.dedup();
@@ -2050,7 +2057,10 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let formal_stores: Vec<(LockSubject, Scalar)> = exit_stores
             .unwrap_or_default()
             .into_iter()
-            .filter_map(|(r, s)| Some((r.as_formal()?.clone(), s)))
+            .filter_map(|(r, s)| match r {
+                LockResource::Formal(subject) => Some((subject, s)),
+                _ => None,
+            })
             .collect();
 
         let mut formal_constraints: Vec<LockOrderEdge<LockSubject>> = all_constraints
@@ -2068,7 +2078,10 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
 
         let mut formal_unmasked: Vec<(LockSubject, MachineId, OperationId)> = all_unmasked
             .into_iter()
-            .filter_map(|(r, m, o)| Some((r.as_formal()?.clone(), m, o)))
+            .filter_map(|(r, m, o)| match r {
+                LockResource::Formal(subject) => Some((subject, m, o)),
+                _ => None,
+            })
             .collect();
         dedup_unmasked(&mut formal_unmasked);
 
@@ -2095,31 +2108,36 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         // AFTER `idx` in `rpo_order` yet can reach `idx` in the CFG (e.g. a loop
         // body after its loop exit in RPO), flattening in `rpo_order` would emit
         // `idx`'s `WriteSignal` before `b_wait`'s wait. Clear `guaranteed` there.
-        let mut rpo_pos = vec![usize::MAX; block_count];
-        for (pos, &idx) in rpo_order.iter().enumerate() {
-            rpo_pos[idx] = pos;
-        }
         let mut preceded_by_later_rpo_wait = vec![false; block_count];
-        for wait_idx in 0..block_count {
-            if !reachable[wait_idx] || !block_may_block[wait_idx] {
-                continue;
+        if block_may_block.iter().any(|&b| b) {
+            let mut rpo_pos = vec![usize::MAX; block_count];
+            for (pos, &idx) in rpo_order.iter().enumerate() {
+                rpo_pos[idx] = pos;
             }
-            let wait_pos = rpo_pos[wait_idx];
             let mut seen = vec![false; block_count];
-            let mut stack = vec![wait_idx];
-            seen[wait_idx] = true;
-            while let Some(u) = stack.pop() {
-                for edge in
-                    crate::control_graph::feasible_bindings(&machine.blocks[u], conditions[u])
-                {
-                    if let Some(&next) = block_indices.get(&edge.target)
-                        && !seen[next]
+            let mut stack = Vec::new();
+            for wait_idx in 0..block_count {
+                if !reachable[wait_idx] || !block_may_block[wait_idx] {
+                    continue;
+                }
+                let wait_pos = rpo_pos[wait_idx];
+                seen.fill(false);
+                stack.clear();
+                stack.push(wait_idx);
+                seen[wait_idx] = true;
+                while let Some(u) = stack.pop() {
+                    for edge in
+                        crate::control_graph::feasible_bindings(&machine.blocks[u], conditions[u])
                     {
-                        seen[next] = true;
-                        if rpo_pos[next] < wait_pos {
-                            preceded_by_later_rpo_wait[next] = true;
+                        if let Some(&next) = block_indices.get(&edge.target)
+                            && !seen[next]
+                        {
+                            seen[next] = true;
+                            if rpo_pos[next] < wait_pos {
+                                preceded_by_later_rpo_wait[next] = true;
+                            }
+                            stack.push(next);
                         }
-                        stack.push(next);
                     }
                 }
             }
@@ -2206,33 +2224,37 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 || unknown_call.is_some()
                 || nonformal_wait.is_some());
 
-        let block_may_crash_or_block: Vec<bool> = block_may_crash
-            .iter()
-            .zip(&block_may_block)
-            .map(|(&c, &b)| c || b)
-            .collect();
-        let must_execute_before_wait = must_execute_without_crash(
-            machine,
-            entry_idx,
-            &reachable,
-            &block_may_crash_or_block,
-            &conditions,
-            &block_indices,
-        );
-        let prepared_workers: Vec<PreparedWorker> = block_workers
-            .into_iter()
-            .enumerate()
-            .flat_map(|(idx, workers)| {
-                let block_guaranteed = reachable[idx] && must_execute_before_wait[idx];
-                workers.into_iter().map(move |mut worker| {
-                    worker.guaranteed &= block_guaranteed;
-                    if !worker.guaranteed {
-                        worker.initial_stores.clear();
-                    }
-                    worker
+        let prepared_workers: Vec<PreparedWorker> = if block_workers.iter().any(|w| !w.is_empty()) {
+            let block_may_crash_or_block: Vec<bool> = block_may_crash
+                .iter()
+                .zip(&block_may_block)
+                .map(|(&c, &b)| c || b)
+                .collect();
+            let must_execute_before_wait = must_execute_without_crash(
+                machine,
+                entry_idx,
+                &reachable,
+                &block_may_crash_or_block,
+                &conditions,
+                &block_indices,
+            );
+            block_workers
+                .into_iter()
+                .enumerate()
+                .flat_map(|(idx, workers)| {
+                    let block_guaranteed = reachable[idx] && must_execute_before_wait[idx];
+                    workers.into_iter().map(move |mut worker| {
+                        worker.guaranteed &= block_guaranteed;
+                        if !worker.guaranteed {
+                            worker.initial_stores.clear();
+                        }
+                        worker
+                    })
                 })
-            })
-            .collect();
+                .collect()
+        } else {
+            Vec::new()
+        };
         let prepares_workers = !prepared_workers.is_empty() || callee_prepares_workers;
         cycle_wait_formals.sort_unstable();
         cycle_wait_formals.dedup();
@@ -2240,11 +2262,16 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             .unwrap_or_default()
             .into_iter()
             .filter_map(|entry| {
-                let mutated = entry.mutated.as_formal()?.clone();
+                let LockResource::Formal(mutated) = entry.mutated else {
+                    return None;
+                };
                 let blocked_on = entry.blocked_on.map(|waits| {
                     waits
                         .into_iter()
-                        .filter_map(|w| w.as_formal().cloned())
+                        .filter_map(|w| match w {
+                            LockResource::Formal(subject) => Some(subject),
+                            _ => None,
+                        })
                         .collect()
                 });
                 Some(AsyncBackedField {
@@ -2256,7 +2283,10 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         let mut formal_guaranteed_writes: Vec<LockSubject> = exit_guaranteed_writes
             .unwrap_or_default()
             .into_iter()
-            .filter_map(|res| res.as_formal().cloned())
+            .filter_map(|res| match res {
+                LockResource::Formal(subject) => Some(subject),
+                _ => None,
+            })
             .collect();
         formal_guaranteed_writes.sort();
         formal_guaranteed_writes.dedup();
@@ -2264,7 +2294,10 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             exit_guaranteed_write_effects
                 .unwrap_or_default()
                 .into_iter()
-                .filter_map(|(res, eff)| res.as_formal().cloned().map(|s| (s, eff)))
+                .filter_map(|(res, eff)| match res {
+                    LockResource::Formal(subject) => Some((subject, eff)),
+                    _ => None,
+                })
                 .collect();
         formal_guaranteed_write_effects.sort();
         formal_guaranteed_write_effects.dedup();
@@ -2272,8 +2305,10 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             returned_case_preds
                 .into_iter()
                 .filter_map(|(case, pred_opt)| {
-                    let (res, predicate, consumed_to_zero) = pred_opt?;
-                    let subject = res.as_formal().cloned()?;
+                    let (LockResource::Formal(subject), predicate, consumed_to_zero) = pred_opt?
+                    else {
+                        return None;
+                    };
                     Some(ReturnedCasePredicate {
                         case,
                         subject,
@@ -2285,33 +2320,37 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
         formal_returned_case_predicates.sort();
         formal_returned_case_predicates.dedup();
         let own_cycle_wait = spin_cycle_failure.is_some() || own_shared_cycle;
-        let all_masked_edges: Vec<MaskedCfgEdge> = block_masked_edges
-            .into_iter()
-            .flatten()
-            .map(|(mut edge, subject)| {
-                if let Some(subj) = subject
-                    && non_zero_written_resources
-                        .iter()
-                        .any(|w| w.conflicts_with(&subj))
-                {
-                    edge.consumed_wake_edge = false;
-                }
-                edge
-            })
-            .collect();
-        let has_unmasked_cycle = own_cycle_wait
-            && masked_subgraph_is_acyclic(block_count, &reachable, &all_masked_edges);
+        let has_unmasked_cycle = own_cycle_wait && {
+            let all_masked_edges: Vec<MaskedCfgEdge> = block_masked_edges
+                .into_iter()
+                .flatten()
+                .map(|(mut edge, subject)| {
+                    if let Some(subj) = subject
+                        && non_zero_written_resources
+                            .iter()
+                            .any(|w| w.conflicts_with(&subj))
+                    {
+                        edge.consumed_wake_edge = false;
+                    }
+                    edge
+                })
+                .collect();
+            masked_subgraph_is_acyclic(block_count, &reachable, &all_masked_edges)
+        };
         if let Some(failure) = spin_cycle_failure {
             unresolved_binding.get_or_insert(failure);
         }
         let mut formal_interrupt_wait_predicates: Vec<(LockSubject, ValuePredicate)> =
             wait_predicates
                 .into_iter()
-                .filter_map(|(res, pred)| res.as_formal().cloned().map(|s| (s, pred)))
+                .filter_map(|(res, pred)| match res {
+                    LockResource::Formal(subject) => Some((subject, pred)),
+                    _ => None,
+                })
                 .collect();
-        for entry in &spin_state.callee_interrupt_wait_predicates {
-            if !formal_interrupt_wait_predicates.contains(entry) {
-                formal_interrupt_wait_predicates.push(entry.clone());
+        for entry in spin_state.callee_interrupt_wait_predicates {
+            if !formal_interrupt_wait_predicates.contains(&entry) {
+                formal_interrupt_wait_predicates.push(entry);
             }
         }
         formal_interrupt_wait_predicates.sort();
@@ -2337,13 +2376,13 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
                 }
             }
             if spin_state.has_callee_interrupt_wait {
-                if let Some(callee_waits) = &spin_state.callee_interrupt_wait_subjects {
+                if let Some(callee_waits) = spin_state.callee_interrupt_wait_subjects {
                     if callee_waits.is_empty() {
                         combined = None;
                     } else if let Some(dest) = combined.as_mut() {
                         for subject in callee_waits {
-                            if !dest.contains(subject) {
-                                dest.push(subject.clone());
+                            if !dest.contains(&subject) {
+                                dest.push(subject);
                             }
                         }
                     }
@@ -2410,7 +2449,6 @@ impl<'m, 'b, B: Fn(BoundaryMachineId) -> Option<SelectedCall>> Analyzer<'m, 'b, 
             spawns_async_callbacks,
         })
     }
-
 }
 
 mod calls_cleanup;

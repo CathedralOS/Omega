@@ -156,7 +156,7 @@ fn assert_omega_run_agrees_with_wasmtime(
     wt_cmd
         .env_clear()
         .current_dir(root)
-        .args(["run", "-W", "simd=y"]);
+        .args(["run", "-C", "cache=n", "-W", "simd=y"]);
     if target.starts_with("wasm64") {
         wt_cmd.args(["-W", "memory64=y"]);
     }
@@ -556,6 +556,7 @@ fn wasi_preview1_reads_indexed_arguments() {
 fn wasm32_wasi_console_args_clock_and_private_filesystem_agree() {
     let _wt = require_wasmtime();
     let build = r#"use main.omg as app;
+use fs_tests.omg;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;
@@ -1325,6 +1326,7 @@ public machine add_pair(a: i32, b: i32) -> i32 { a +% b }
 fn wasm32_wasi_p2_compare_tests_and_shared_library_component_wit() {
     let wt = require_wasmtime();
     let build = r#"use main.omg as app;
+use p2_tests.omg;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
 use {omega}/language/core/authority/process_authority.omg as proc_auth;

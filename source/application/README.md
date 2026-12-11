@@ -22,10 +22,10 @@ a selected scalar machine and its acyclic graph of direct calls. It also reads
 ordinary Package and SharedLibrary products containing scalar machines and no
 process entry, including empty packages. Each machine
 has one effect-free block with a return. Parameters and results may be
-booleans or unqualified fixed-width unsigned integers. Scalar operations include
-unsigned integer constants, wrapping addition, and integer equality. The two
-operands of an integer equality must have the same integer type and its result
-must be boolean. The reader binds each call's arguments and result to its callee's
+booleans or unqualified signed and unsigned integers with fixed widths from 1 to
+64 bits. Integer equality compares operands across widths and signs and returns
+a boolean. Wrapping addition preserves the common integer type of its operands.
+The inspector also reads signed and unsigned integer constants. The reader binds each call's arguments and result to its callee's
 checked declaration. It compares every executable call with its authored
 formation, scope call summary and unoptimized behavior record. All machine
 bodies must be reachable when an entry is selected. Without an entry, the

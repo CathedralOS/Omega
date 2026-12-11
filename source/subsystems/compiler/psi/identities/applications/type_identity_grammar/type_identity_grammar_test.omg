@@ -1,0 +1,111 @@
+use type_identity_grammar.omg as tig;
+
+public trait TypeIdentityGrammarTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_validation_and_single_pass_carrier()
+    satisfies TypeIdentityGrammarTests::run
+    crashes? Trap
+{
+    // Valid primitives, slices, arrays, nominals, constrained, and compiler-domain types.
+    require_true(|tig|::validate_source_type_description("unit").status == |tig|::ERR_OK);
+    require_true(|tig|::validate_source_type_description("named(name(u64))").status == |tig|::ERR_OK);
+    require_true(|tig|::validate_source_type_description("slice(array(named(name(u8)),literal(16)))").status == |tig|::ERR_OK);
+    require_true(|tig|::validate_source_type_description("nominal(toolchain-owner,path(core::Flag))").status == |tig|::ERR_OK);
+    require_true(|tig|::validate_source_type_description("constrained(constrained(named(name(u64)),arithmetic-domain(name(NonZero))),compiler-domain(family(omega-layout),grammar(utf8),schema(slice(named(name(u8))))))").status == |tig|::ERR_OK);
+
+    // Rejects unresolved owner, zero package digest, malformed syntax, and unexpected schema region.
+    require_true(|tig|::validate_source_type_description("nominal(unresolved-owner,path(Foo))").status == |tig|::ERR_UNADMITTED_INVALID);
+    require_true(|tig|::validate_source_type_description("nominal(package-owner(32:0000000000000000000000000000000000000000000000000000000000000000),path(Foo))").status == |tig|::ERR_MALFORMED);
+    require_true(|tig|::validate_source_type_description("ref(named(name(u64)),region(owner(schema),ordinal(0)))").status == |tig|::ERR_UNADMITTED_SCOPE);
+    require_true(|tig|::validate_source_type_description("named(name())").status == |tig|::ERR_MALFORMED);
+
+    // Single-pass carrier extraction peels nested `constrained(...)` layers.
+    let c_plain: |tig|::SpanResult = |tig|::source_type_carrier("slice(named(name(u8)))");
+    require_true(c_plain.status == |tig|::ERR_OK);
+    require_true(c_plain.start == 0u64);
+    require_true(c_plain.end == 22u64);
+
+    let desc: @[u8] = "constrained(constrained(ref(named(name(u64))),arithmetic-domain(name(Pos))),named-constraint(name(Aligned)))";
+    let c_nested: |tig|::SpanResult = |tig|::source_type_carrier(desc);
+    require_true(c_nested.status == |tig|::ERR_OK);
+    // "constrained(constrained(" is 24 bytes; "ref(named(name(u64)))" is 21 bytes (24..45).
+    require_true(c_nested.start == 24u64);
+    require_true(c_nested.end == 45u64);
+
+    // Compiler type atom span extraction.
+    let atom: |tig|::SpanResult = |tig|::compiler_type_atom_span("named(name(compiler-type\\(atom\\(u64\\)\\)))");
+    require_true(atom.status == |tig|::ERR_OK);
+    require_true(atom.start == 32u64);
+    require_true(atom.end == 35u64);
+    require_true(|tig|::compiler_type_atom_span("named(name(u64))").status == |tig|::ERR_MALFORMED);
+}
+
+public machine test_exact_owner_and_schema_region_erasure()
+    satisfies TypeIdentityGrammarTests::run
+    crashes? Trap
+{
+    // Exact owner projection strips `toolchain-source-owner(32:<hex>)` -> `toolchain-owner`.
+    let declared: @[u8] = "ref(nominal(toolchain-owner,path(std::Token)))";
+    let exact: @[u8] = "ref(nominal(toolchain-source-owner(32:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef),path(std::Token)))";
+    require_true(|tig|::exact_type_describes(declared, exact));
+    // Descriptive owner is NOT exact.
+    require_true(!|tig|::exact_type_describes(declared, declared));
+    // Fast-path mismatch without toolchain-source-owner.
+    require_true(!|tig|::exact_type_describes("named(name(u32))", "named(name(u64))"));
+    // Exact package owner matches itself.
+    let pkg: @[u8] = "nominal(package-owner(32:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789),path(app::Item))";
+    require_true(|tig|::exact_type_describes(pkg, pkg));
+
+    // Schema region erasure: zero-region fast path.
+    let r0: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count("named(name(u64))", "named(name(u64))", true, 0u32);
+    require_true(r0.matched && r0.count == 0u32);
+    let r0_miss: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count("named(name(u64))", "named(name(u32))", true, 0u32);
+    require_true(!r0_miss.matched);
+
+    // Nested references: outer ref gets ordinal 0, inner ref gets ordinal 1 (pushed post-order, sorted by owner_start!).
+    let r2: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
+        "ref(ref-mut(named(name(u64)),region(owner(schema),ordinal(1))),region(owner(schema),ordinal(0)))",
+        "ref(ref-mut(named(name(u64))))",
+        true,
+        0u32
+    );
+    require_true(r2.matched && r2.count == 2u32);
+
+    // Out-of-order ordinals fail sequential check when `has_first = true`, pass when `has_first = false`.
+    let r2_bad_seq: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
+        "ref(ref-mut(named(name(u64)),region(owner(schema),ordinal(0))),region(owner(schema),ordinal(1)))",
+        "ref(ref-mut(named(name(u64))))",
+        true,
+        0u32
+    );
+    require_true(!r2_bad_seq.matched);
+    let r2_any_seq: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count(
+        "ref(ref-mut(named(name(u64)),region(owner(schema),ordinal(0))),region(owner(schema),ordinal(1)))",
+        "ref(ref-mut(named(name(u64))))",
+        false,
+        0u32
+    );
+    require_true(r2_any_seq.matched && r2_any_seq.count == 2u32);
+
+    // Region-only `generic(name(Box),region(...))` erases to `named(name(Box))`!
+    let rg: |tig|::SchemaCountResult = |tig|::schema_carrier_region_count("generic(name(Box),region(owner(schema),ordinal(2)))", "named(name(Box))", true, 2u32);
+    require_true(rg.matched && rg.count == 1u32);
+}

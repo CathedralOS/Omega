@@ -1,4 +1,5 @@
 use super::*;
+use crate::bounded_denotation::vocabulary::fixed_magnitude;
 
 // ============================================================================
 // Binary numerals, literal ordering, discreteness, and numeral equations
@@ -105,34 +106,37 @@ impl Denotation {
 
     pub(super) fn adopt_numerals(
         &mut self,
-        pos: NumeralPositions,
+        numeral_positions: NumeralPositions,
     ) -> Result<(), BoundedDenotationError> {
-        let ctors = [
-            (NumeralCtor::Double, pos.double),
-            (NumeralCtor::Odd, pos.odd),
-            (NumeralCtor::Negate, pos.negate),
+        let constructors = [
+            (NumeralCtor::Double, numeral_positions.double),
+            (NumeralCtor::Odd, numeral_positions.odd),
+            (NumeralCtor::Negate, numeral_positions.negate),
         ];
-        self.tables.numeral_zero = Some(pos.zero);
-        for (c, p) in ctors {
-            self.tables.numeral_ctors[c.slot()] = Some(p);
+        self.tables.numeral_zero = Some(numeral_positions.zero);
+        for (constructor, position) in constructors {
+            self.tables.numeral_ctors[constructor.slot()] = Some(position);
         }
         let _ = self.math_literal(BigInt::zero())?;
-        let (int, base) = (self.integer_constant()?, pos.zero as usize);
-        let mut vals: Vec<Option<BigInt>> =
-            vec![None; self.declarations.len().saturating_sub(base)];
-        if let Some(first) = vals.first_mut() {
+        let (integer_type, zero_position) =
+            (self.integer_constant()?, numeral_positions.zero as usize);
+        let mut numeral_values: Vec<Option<BigInt>> =
+            vec![None; self.declarations.len().saturating_sub(zero_position)];
+        if let Some(first) = numeral_values.first_mut() {
             *first = Some(BigInt::zero());
         }
         let one = BigInt::from_u64(1);
-        for index in pos.negate as usize + 1..self.declarations.len() {
-            let Ok(decl_pos) = u32::try_from(index) else {
+        for declaration_index in numeral_positions.negate as usize + 1..self.declarations.len() {
+            let Ok(declaration_position) = u32::try_from(declaration_index) else {
                 break;
             };
-            let decl = &self.declarations[index];
-            let Some(body) = decl.body else {
+            let declaration = &self.declarations[declaration_index];
+            let Some(body) = declaration.body else {
                 continue;
             };
-            if decl.level_arity != 0 || !self.arena.structurally_equal(decl.ty, int) {
+            if declaration.level_arity != 0
+                || !self.arena.structurally_equal(declaration.ty, integer_type)
+            {
                 continue;
             }
             let Term::Apply { function, argument } = self.arena.get(body) else {
@@ -140,48 +144,53 @@ impl Denotation {
             };
             let (
                 Term::Constant {
-                    declaration: f,
-                    levels: fl,
+                    declaration: constructor_position,
+                    levels: constructor_levels,
                 },
                 Term::Constant {
-                    declaration: pre,
-                    levels: pl,
+                    declaration: prefix_position,
+                    levels: prefix_levels,
                 },
             ) = (self.arena.get(function), self.arena.get(argument))
             else {
                 continue;
             };
-            if !fl.is_empty() || !pl.is_empty() {
+            if !constructor_levels.is_empty() || !prefix_levels.is_empty() {
                 continue;
             }
-            let Some(&(ctor, _)) = ctors.iter().find(|&&(_, p)| p == f) else {
+            let Some(&(constructor, _)) = constructors
+                .iter()
+                .find(|&&(_, position)| position == constructor_position)
+            else {
                 continue;
             };
-            let Some(pv) = (pre as usize)
-                .checked_sub(base)
-                .and_then(|o| vals.get(o))
+            let Some(prefix_value) = (prefix_position as usize)
+                .checked_sub(zero_position)
+                .and_then(|prefix_index| numeral_values.get(prefix_index))
                 .and_then(Option::as_ref)
             else {
                 continue;
             };
-            let positive = !pv.is_negative() && !pv.is_zero();
-            let val = match ctor {
-                NumeralCtor::Double if positive => Some(pv.add(pv)),
-                NumeralCtor::Odd if !pv.is_negative() => Some(pv.add(pv).add(&one)),
-                NumeralCtor::Negate if positive => Some(pv.negate()),
+            let positive = !prefix_value.is_negative() && !prefix_value.is_zero();
+            let decoded_numeral = match constructor {
+                NumeralCtor::Double if positive => Some(prefix_value.add(prefix_value)),
+                NumeralCtor::Odd if !prefix_value.is_negative() => {
+                    Some(prefix_value.add(prefix_value).add(&one))
+                }
+                NumeralCtor::Negate if positive => Some(prefix_value.negate()),
                 _ => None,
             };
             self.tables
                 .numeral_prefixes
-                .entry((ctor, pre))
-                .or_insert(decl_pos);
-            if let Some(val) = val {
-                vals[index - base] = Some(val.clone());
-                self.record_closed_math_value(decl_pos, val.clone());
+                .entry((constructor, prefix_position))
+                .or_insert(declaration_position);
+            if let Some(numeral_value) = decoded_numeral {
+                numeral_values[declaration_index - zero_position] = Some(numeral_value.clone());
+                self.record_closed_math_value(declaration_position, numeral_value.clone());
                 self.tables
                     .math_terms
-                    .entry(MathTermKey::Closed(val))
-                    .or_insert(decl_pos);
+                    .entry(MathTermKey::Closed(numeral_value))
+                    .or_insert(declaration_position);
             }
         }
         Ok(())
@@ -309,6 +318,25 @@ impl Denotation {
         hi: &BigInt,
     ) -> Result<(TermHandle, TermHandle, TermHandle), BoundedDenotationError> {
         debug_assert!(!lo.is_negative() && lo < hi);
+        if let (Some((_, lo_u128)), Some((_, hi_u128))) = (fixed_magnitude(lo), fixed_magnitude(hi))
+        {
+            return self.positive_order_applied(lo_u128, hi_u128);
+        }
+        let two = BigInt::from_u64(2);
+        self.positive_order_big_applied_with_two(lo, hi, &two)
+    }
+
+    fn positive_order_big_applied_with_two(
+        &mut self,
+        lo: &BigInt,
+        hi: &BigInt,
+        two: &BigInt,
+    ) -> Result<(TermHandle, TermHandle, TermHandle), BoundedDenotationError> {
+        debug_assert!(!lo.is_negative() && lo < hi);
+        if let (Some((_, lo_u128)), Some((_, hi_u128))) = (fixed_magnitude(lo), fixed_magnitude(hi))
+        {
+            return self.positive_order_applied(lo_u128, hi_u128);
+        }
         if lo.is_zero() {
             let zero = self.binary_term(false, 0)?;
             let (hi_app, ev) = self.zero_less_than_positive_bits(magnitude_bits(hi))?;
@@ -316,9 +344,8 @@ impl Denotation {
         }
         let dbl_fn = self.numeral_ctor_term(NumeralCtor::Double)?;
         let odd_fn = self.numeral_ctor_term(NumeralCtor::Odd)?;
-        let two = BigInt::from_u64(2);
-        let (lo_half, lo_rem) = lo.div_rem(&two).expect("divide by 2");
-        let (hi_half, hi_rem) = hi.div_rem(&two).expect("divide by 2");
+        let (lo_half, lo_rem) = lo.div_rem(two).expect("divide by 2");
+        let (hi_half, hi_rem) = hi.div_rem(two).expect("divide by 2");
         let lo_odd_bit = !lo_rem.is_zero();
         let hi_odd_bit = !hi_rem.is_zero();
         if lo_half == hi_half {
@@ -328,7 +355,7 @@ impl Denotation {
             let ev = self.law(CoreLaw::EvenBeforeOdd, &[lh])?;
             return Ok((dbl, odd, ev));
         }
-        let (lh, hh, pre) = self.positive_order_big_applied(&lo_half, &hi_half)?;
+        let (lh, hh, pre) = self.positive_order_big_applied_with_two(&lo_half, &hi_half, two)?;
         let lo_odd = self.app(odd_fn, lh);
         let hi_even = self.app(dbl_fn, hh);
         let mut ev = self.law(CoreLaw::OddBeforeNextEven, &[lh, hh, pre])?;
@@ -560,15 +587,26 @@ impl Denotation {
         hi: IntegerValue,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         let ((nl, lm), (nu, um)) = (integer_parts(lo), integer_parts(hi));
-        let (lt, ut) = (self.binary_term(nl, lm)?, self.binary_term(nu, um)?);
-        if unbounded_integer(lo) == unbounded_integer(hi) {
-            return self.le_refl(lt).map(Some);
+        let lo_neg = nl && lm != 0;
+        let hi_neg = nu && um != 0;
+        let ord = match (lo_neg, hi_neg) {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            (true, true) => um.cmp(&lm),
+            (false, false) => lm.cmp(&um),
+        };
+        match ord {
+            std::cmp::Ordering::Greater => Ok(None),
+            std::cmp::Ordering::Equal => {
+                let lt = self.binary_term(nl, lm)?;
+                self.le_refl(lt).map(Some)
+            }
+            std::cmp::Ordering::Less => {
+                let (lt, ut) = (self.binary_term(nl, lm)?, self.binary_term(nu, um)?);
+                let s = self.literal_order(lo, hi)?;
+                self.le_of_lt(lt, ut, s).map(Some)
+            }
         }
-        if unbounded_integer(lo) >= unbounded_integer(hi) {
-            return Ok(None);
-        }
-        let s = self.literal_order(lo, hi)?;
-        self.le_of_lt(lt, ut, s).map(Some)
     }
 
     pub(super) fn discreteness_evidence(
@@ -841,16 +879,6 @@ impl Denotation {
         );
         // Each branch binds its case's hypothesis as variable 0.
         let (hyp, held) = (self.var(0), shift(&mut self.arena, strict, 0, 1));
-        let Some(m2_m1) =
-            self.integer_le_numeral(IntegerValue::Signed(-2), IntegerValue::Signed(-1))?
-        else {
-            return Ok(None);
-        };
-        let (m2_z, m1_z, z_one) = (
-            self.literal_order(IntegerValue::Signed(-2), IntegerValue::Signed(0))?,
-            self.literal_order(IntegerValue::Signed(-1), IntegerValue::Signed(0))?,
-            self.literal_order(IntegerValue::Unsigned(0), IntegerValue::Unsigned(1))?,
-        );
         // `held` is `d < 0` or `0 < d`; `at` replaces `d` by a literal in it.
         let at = |s: &mut Self, value: TermHandle| -> Result<TermHandle, BoundedDenotationError> {
             if negative {
@@ -860,9 +888,15 @@ impl Denotation {
             }
         };
         let m2_body = if negative {
+            let Some(m2_m1) =
+                self.integer_le_numeral(IntegerValue::Signed(-2), IntegerValue::Signed(-1))?
+            else {
+                return Ok(None);
+            };
             self.ord_trans(false, false, d, m2, m1, hyp, m2_m1)?
         } else {
             // `0 < d <= -2 < 0`.
+            let m2_z = self.literal_order(IntegerValue::Signed(-2), IntegerValue::Signed(0))?;
             let below = self.ord_trans(true, false, z, d, m2, held, hyp)?;
             let loop_ = self.ord_trans(true, true, z, m2, z, below, m2_z)?;
             let e = self.irreflexive(z, loop_)?;
@@ -872,6 +906,7 @@ impl Denotation {
             self.le_of_eq(d, m1, hyp)?
         } else {
             // `0 < -1 < 0`.
+            let m1_z = self.literal_order(IntegerValue::Signed(-1), IntegerValue::Signed(0))?;
             let below = at(self, m1)?;
             let loop_ = self.ord_trans(true, true, z, m1, z, below, m1_z)?;
             let e = self.irreflexive(z, loop_)?;
@@ -884,6 +919,7 @@ impl Denotation {
         };
         let one_body = if negative {
             // `1 <= d < 0 < 1`.
+            let z_one = self.literal_order(IntegerValue::Unsigned(0), IntegerValue::Unsigned(1))?;
             let below = self.ord_trans(false, true, one, d, z, hyp, held)?;
             let loop_ = self.ord_trans(true, true, one, z, one, below, z_one)?;
             let e = self.irreflexive(one, loop_)?;
@@ -970,10 +1006,18 @@ impl Denotation {
         rt: TermHandle,
         qt: TermHandle,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        let Some((exact, _)) = unbounded_integer(divd).div_rem(&unbounded_integer(divr)) else {
+        let ((dn, dm), (rn, rm), (qn, qm)) = (
+            integer_parts(divd),
+            integer_parts(divr),
+            integer_parts(quot),
+        );
+        if rm == 0 {
             return Ok(None);
-        };
-        if exact != unbounded_integer(quot) {
+        }
+        let exact_mag = dm / rm;
+        let exact_neg = (dn ^ rn) && exact_mag != 0;
+        let quot_neg = qn && qm != 0;
+        if exact_neg != quot_neg || exact_mag != qm {
             return Ok(None);
         }
         let p = self.interned_keyed(

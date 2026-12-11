@@ -1,0 +1,3816 @@
+// Stage 06 premise-order difference-constraint graph solver.
+//
+// 1:1 port of `proofs/prove/ordering/premise_order/{premise_order.rs, offset.rs}`
+// upgraded to flat two-pass CSR adjacency lists (`out_offsets`/`out_edges`,
+// `in_offsets`/`in_edges`) and flat arena step storage with zero heap churn.
+//
+// Node 0 is `SUBJECT_ZERO` (all literal endpoints are offsets from zero).
+// Nodes 1..node_count are computational integer value subjects with carrier
+// bounds (`I8..I64`, `U8..U32` exact in i64, plus `U64` lower bound 0).
+
+public const SUBJECT_ZERO: u64 = 0u64;
+public const INVALID_INDEX: u64 = 18446744073709551615u64;
+
+public const I64_MIN_VAL: i64 = -9223372036854775807i64 - 1i64;
+public const I64_MAX_VAL: i64 = 9223372036854775807i64;
+
+// Integer carrier tags for carrier min/max bounds.
+public const CARRIER_NONE: u64 = 0u64;
+public const CARRIER_I8: u64 = 1u64;
+public const CARRIER_I16: u64 = 2u64;
+public const CARRIER_I32: u64 = 3u64;
+public const CARRIER_I64: u64 = 4u64;
+public const CARRIER_U8: u64 = 5u64;
+public const CARRIER_U16: u64 = 6u64;
+public const CARRIER_U32: u64 = 7u64;
+public const CARRIER_U64: u64 = 8u64;
+
+// Relation tags matching `offset::Relation`.
+public const REL_EQUAL: u64 = 0u64;
+public const REL_LESS_OR_EQUAL: u64 = 1u64;
+public const REL_LESS_THAN: u64 = 2u64;
+
+// Premise kind tags matching `premise_order::Premise`.
+public const PREMISE_FACT: u64 = 0u64;
+public const PREMISE_CARRIER_LOWER: u64 = 1u64;
+public const PREMISE_CARRIER_UPPER: u64 = 2u64;
+
+// Forward/backward/meet-at-zero outcome tags.
+public const SEARCH_UNREACHABLE: u64 = 0u64;
+public const SEARCH_PATH: u64 = 1u64;
+public const SEARCH_CYCLE: u64 = 2u64;
+public const SEARCH_NEEDS_OFFSETS: u64 = 3u64;
+public const SEARCH_OVERFLOW: u64 = 4u64;
+
+public data OptI64 [copy] {
+    present: bool;
+    value: i64;
+}
+
+public data Endpoint [copy] {
+    subject: u64;
+    offset: i64;
+}
+
+public data OrderEdge [copy] {
+    left: Endpoint;
+    right: Endpoint;
+    relation: u64;
+    fact_index: u64;
+}
+
+public data DirEdge [copy] {
+    neighbor: u64;
+    weight: i64;
+    fact_index: u64;
+    reverse: bool;
+    ordinary: bool;
+}
+
+public data Step [copy] {
+    premise_kind: u64;
+    fact_or_subject: u64;
+    reverse: bool;
+    from: u64;
+    parent: u64;
+}
+
+public data FrontierEntry [copy] {
+    subject: u64;
+    distance: i64;
+    parent: u64;
+}
+
+public data SearchResult [copy] {
+    kind: u64;
+    step_count: u64;
+    distance: i64;
+    zero_present: bool;
+    zero_distance: i64;
+    zero_step_count: u64;
+}
+
+public data OrderGraphMeta [copy] {
+    node_count: u64;
+    out_edge_count: u64;
+    in_edge_count: u64;
+    positive_start_count: u64;
+    active_subject_count: u64;
+}
+
+data RelaxState [copy] {
+    status: u64;
+    hit_or_cycle_index: u64;
+    hit_or_cycle_end: u64;
+    hit_distance: i64;
+    reached: u64;
+    step_count: u64;
+    next_len: u64;
+    zero_present: bool;
+    zero_distance: i64;
+    zero_index: u64;
+}
+
+public machine checked_add_i64(
+    a: i64,
+    b: i64
+) -> OptI64 {
+    match b >= 0i64 {
+        true ->
+            match a <= I64_MAX_VAL - b {
+                true -> OptI64 { present: true, value: a + b },
+                false -> OptI64 { present: false, value: 0i64 }
+            },
+        false ->
+            match a >= I64_MIN_VAL - b {
+                true -> OptI64 { present: true, value: a + b },
+                false -> OptI64 { present: false, value: 0i64 }
+            }
+    }
+}
+
+public machine checked_sub_i64(
+    a: i64,
+    b: i64
+) -> OptI64 {
+    match b >= 0i64 {
+        true ->
+            match a >= I64_MIN_VAL + b {
+                true -> OptI64 { present: true, value: a - b },
+                false -> OptI64 { present: false, value: 0i64 }
+            },
+        false ->
+            match a <= I64_MAX_VAL + b {
+                true -> OptI64 { present: true, value: a - b },
+                false -> OptI64 { present: false, value: 0i64 }
+            }
+    }
+}
+
+public machine checked_neg_i64(
+    a: i64
+) -> OptI64 {
+    match a > I64_MIN_VAL {
+        true -> OptI64 { present: true, value: 0i64 - a },
+        false -> OptI64 { present: false, value: 0i64 }
+    }
+}
+
+// Direct edge weight for `min(carrier) <= subject` (`Zero -> subject`, weight `+min`).
+public machine carrier_lower_weight(
+    carrier: u64
+) -> OptI64 {
+    match carrier == CARRIER_I8 {
+        true -> OptI64 { present: true, value: -128i64 },
+        false ->
+            match carrier == CARRIER_I16 {
+                true -> OptI64 { present: true, value: -32768i64 },
+                false ->
+                    match carrier == CARRIER_I32 {
+                        true -> OptI64 { present: true, value: -2147483648i64 },
+                        false ->
+                            match carrier == CARRIER_I64 {
+                                true -> OptI64 { present: true, value: I64_MIN_VAL },
+                                false ->
+                                    match carrier == CARRIER_U8 {
+                                        true -> OptI64 { present: true, value: 0i64 },
+                                        false ->
+                                            match carrier == CARRIER_U16 {
+                                                true -> OptI64 { present: true, value: 0i64 },
+                                                false ->
+                                                    match carrier == CARRIER_U32 {
+                                                        true -> OptI64 { present: true, value: 0i64 },
+                                                        false ->
+                                                            match carrier == CARRIER_U64 {
+                                                                true -> OptI64 { present: true, value: 0i64 },
+                                                                false -> OptI64 { present: false, value: 0i64 }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Direct edge weight for `subject <= max(carrier)` (`subject -> Zero`, weight `-max`).
+public machine carrier_upper_weight(
+    carrier: u64
+) -> OptI64 {
+    match carrier == CARRIER_I8 {
+        true -> OptI64 { present: true, value: -127i64 },
+        false ->
+            match carrier == CARRIER_I16 {
+                true -> OptI64 { present: true, value: -32767i64 },
+                false ->
+                    match carrier == CARRIER_I32 {
+                        true -> OptI64 { present: true, value: -2147483647i64 },
+                        false ->
+                            match carrier == CARRIER_I64 {
+                                true -> OptI64 { present: true, value: -9223372036854775807i64 },
+                                false ->
+                                    match carrier == CARRIER_U8 {
+                                        true -> OptI64 { present: true, value: -255i64 },
+                                        false ->
+                                            match carrier == CARRIER_U16 {
+                                                true -> OptI64 { present: true, value: -65535i64 },
+                                                false ->
+                                                    match carrier == CARRIER_U32 {
+                                                        true -> OptI64 { present: true, value: -4294967295i64 },
+                                                        false -> OptI64 { present: false, value: 0i64 }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Required weight `left.offset - right.offset + (1 if LessThan else 0)`.
+public machine edge_required(
+    edge: OrderEdge
+) -> OptI64 {
+    let delta: OptI64 = checked_sub_i64(edge.left.offset, edge.right.offset);
+    match delta.present {
+        false -> OptI64 { present: false, value: 0i64 },
+        true ->
+            match edge.relation == REL_LESS_THAN {
+                true -> checked_add_i64(delta.value, 1i64),
+                false -> delta
+            }
+    }
+}
+
+public machine edge_is_ordinary(
+    edge: OrderEdge
+) -> bool {
+    match edge.left.offset == 0i64 {
+        true -> edge.right.offset == 0i64,
+        false -> false
+    }
+}
+
+public machine edge_positive_start(
+    edge: OrderEdge
+) -> u64 {
+    let req: OptI64 = edge_required(edge);
+    match req.present {
+        false -> INVALID_INDEX,
+        true ->
+            match req.value > 0i64 {
+                true -> edge.left.subject,
+                false ->
+                    match req.value < 0i64 {
+                        true ->
+                            match edge.relation == REL_EQUAL {
+                                true -> edge.right.subject,
+                                false -> INVALID_INDEX
+                            },
+                        false -> INVALID_INDEX
+                    }
+            }
+    }
+}
+
+machine zero_u64_slice(
+    buf: @mutable [u64],
+    pos: u64,
+    len: u64
+)
+    requires len <= buf.length
+    requires pos <= len
+    terminates?
+{
+    match pos < len {
+        false -> {
+        },
+        true -> {
+            buf[pos] = 0u64;
+            zero_u64_slice(buf, pos + 1u64, len)
+        }
+    }
+}
+
+machine zero_bool_slice(
+    buf: @mutable [bool],
+    pos: u64,
+    len: u64
+)
+    requires len <= buf.length
+    requires pos <= len
+    terminates?
+{
+    match pos < len {
+        false -> {
+        },
+        true -> {
+            buf[pos] = false;
+            zero_bool_slice(buf, pos + 1u64, len)
+        }
+    }
+}
+
+machine fill_u64_slice(
+    buf: @mutable [u64],
+    pos: u64,
+    len: u64,
+    val: u64
+)
+    requires len <= buf.length
+    requires pos <= len
+    terminates?
+{
+    match pos < len {
+        false -> {
+        },
+        true -> {
+            buf[pos] = val;
+            fill_u64_slice(buf, pos + 1u64, len, val)
+        }
+    }
+}
+
+machine count_csr_degrees(
+    edges: @[OrderEdge],
+    edge_count: u64,
+    pos: u64,
+    node_count: u64,
+    out_counts: @mutable [u64],
+    in_counts: @mutable [u64],
+    pos_starts: @mutable [u64],
+    pos_start_count: u64
+) -> u64
+    requires edge_count <= edges.length
+    requires edge_count <= 4611686018427387903u64
+    requires pos <= edge_count
+    requires node_count <= out_counts.length
+    requires node_count <= in_counts.length
+    requires pos_start_count <= pos_starts.length
+    ensures result <= pos_starts.length
+    terminates?
+{
+    match pos < edge_count {
+        false -> pos_start_count,
+        true -> {
+            let e: OrderEdge = edges[pos];
+            let req: OptI64 = edge_required(e);
+            mutable next_ps: u64 = pos_start_count;
+            match req.present {
+                false -> {
+                },
+                true -> {
+                    let l: u64 = e.left.subject;
+                    let r: u64 = e.right.subject;
+                    match l < node_count {
+                        true ->
+                            match r < node_count {
+                                true -> {
+                                    match out_counts[l] < edge_count + edge_count {
+                                        true -> {
+                                            out_counts[l] = out_counts[l] + 1u64;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    match r != SUBJECT_ZERO {
+                                        true ->
+                                            match in_counts[r] < edge_count + edge_count {
+                                                true -> {
+                                                    in_counts[r] = in_counts[r] + 1u64;
+                                                },
+                                                false -> {
+                                                }
+                                            },
+                                        false -> {
+                                        }
+                                    };
+                                    let pstart: u64 = edge_positive_start(e);
+                                    match pstart != INVALID_INDEX {
+                                        true ->
+                                            match next_ps < pos_starts.length {
+                                                true -> {
+                                                    pos_starts[next_ps] = pstart;
+                                                    next_ps = next_ps + 1u64;
+                                                },
+                                                false -> {
+                                                }
+                                            },
+                                        false -> {
+                                        }
+                                    };
+                                    match e.relation == REL_EQUAL {
+                                        true -> {
+                                            let neg: OptI64 = checked_neg_i64(req.value);
+                                            match neg.present {
+                                                true -> {
+                                                    match out_counts[r] < edge_count + edge_count {
+                                                        true -> {
+                                                            out_counts[r] = out_counts[r] + 1u64;
+                                                        },
+                                                        false -> {
+                                                        }
+                                                    };
+                                                    match l != SUBJECT_ZERO {
+                                                        true ->
+                                                            match in_counts[l] < edge_count + edge_count {
+                                                                true -> {
+                                                                    in_counts[l] = in_counts[l] + 1u64;
+                                                                },
+                                                                false -> {
+                                                                }
+                                                            },
+                                                        false -> {
+                                                        }
+                                                    }
+                                                },
+                                                false -> {
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                        }
+                                    }
+                                },
+                                false -> {
+                                }
+                            },
+                        false -> {
+                        }
+                    }
+                }
+            };
+            let ps_checked: u64 = next_ps;
+            match ps_checked <= pos_starts.length {
+                true -> count_csr_degrees(edges, edge_count, pos + 1u64, node_count, out_counts, in_counts, pos_starts, ps_checked),
+                false -> pos_start_count
+            }
+        }
+    }
+}
+
+machine prefix_sum_offsets(
+    counts: @mutable [u64],
+    offsets: @mutable [u64],
+    pos: u64,
+    node_count: u64,
+    running: u64,
+    max_total: u64
+) -> u64
+    requires node_count <= counts.length
+    requires node_count < offsets.length
+    requires pos <= node_count
+    requires running <= max_total
+    terminates?
+{
+    match pos < node_count {
+        false -> {
+            offsets[node_count] = running;
+            running
+        },
+        true -> {
+            let c: u64 = counts[pos];
+            offsets[pos] = running;
+            counts[pos] = running;
+            let next_run: u64 = match c <= max_total - running {
+                true -> running + c,
+                false -> max_total
+            };
+            prefix_sum_offsets(counts, offsets, pos + 1u64, node_count, next_run, max_total)
+        }
+    }
+}
+
+machine scatter_csr_edges(
+    edges: @[OrderEdge],
+    edge_count: u64,
+    pos: u64,
+    node_count: u64,
+    out_write: @mutable [u64],
+    out_edges: @mutable [DirEdge],
+    in_write: @mutable [u64],
+    in_edges: @mutable [DirEdge]
+)
+    requires edge_count <= edges.length
+    requires pos <= edge_count
+    requires node_count <= out_write.length
+    requires node_count <= in_write.length
+    terminates?
+{
+    match pos < edge_count {
+        false -> {
+        },
+        true -> {
+            let e: OrderEdge = edges[pos];
+            let req: OptI64 = edge_required(e);
+            match req.present {
+                false -> {
+                },
+                true -> {
+                    let l: u64 = e.left.subject;
+                    let r: u64 = e.right.subject;
+                    let ord: bool = edge_is_ordinary(e);
+                    match l < node_count {
+                        true ->
+                            match r < node_count {
+                                true -> {
+                                    let ow: u64 = out_write[l];
+                                    match ow < out_edges.length {
+                                        true -> {
+                                            out_edges[ow] = DirEdge {
+                                                neighbor: r,
+                                                weight: req.value,
+                                                fact_index: e.fact_index,
+                                                reverse: false,
+                                                ordinary: ord
+                                            };
+                                            out_write[l] = ow + 1u64;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    match r != SUBJECT_ZERO {
+                                        true -> {
+                                            let iw: u64 = in_write[r];
+                                            match iw < in_edges.length {
+                                                true -> {
+                                                    in_edges[iw] = DirEdge {
+                                                        neighbor: l,
+                                                        weight: req.value,
+                                                        fact_index: e.fact_index,
+                                                        reverse: false,
+                                                        ordinary: ord
+                                                    };
+                                                    in_write[r] = iw + 1u64;
+                                                },
+                                                false -> {
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    match e.relation == REL_EQUAL {
+                                        true -> {
+                                            let neg: OptI64 = checked_neg_i64(req.value);
+                                            match neg.present {
+                                                true -> {
+                                                    let ow2: u64 = out_write[r];
+                                                    match ow2 < out_edges.length {
+                                                        true -> {
+                                                            out_edges[ow2] = DirEdge {
+                                                                neighbor: l,
+                                                                weight: neg.value,
+                                                                fact_index: e.fact_index,
+                                                                reverse: true,
+                                                                ordinary: ord
+                                                            };
+                                                            out_write[r] = ow2 + 1u64;
+                                                        },
+                                                        false -> {
+                                                        }
+                                                    };
+                                                    match l != SUBJECT_ZERO {
+                                                        true -> {
+                                                            let iw2: u64 = in_write[l];
+                                                            match iw2 < in_edges.length {
+                                                                true -> {
+                                                                    in_edges[iw2] = DirEdge {
+                                                                        neighbor: r,
+                                                                        weight: neg.value,
+                                                                        fact_index: e.fact_index,
+                                                                        reverse: true,
+                                                                        ordinary: ord
+                                                                    };
+                                                                    in_write[l] = iw2 + 1u64;
+                                                                },
+                                                                false -> {
+                                                                }
+                                                            }
+                                                        },
+                                                        false -> {
+                                                        }
+                                                    }
+                                                },
+                                                false -> {
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                        }
+                                    }
+                                },
+                                false -> {
+                                }
+                            },
+                        false -> {
+                        }
+                    }
+                }
+            };
+            scatter_csr_edges(edges, edge_count, pos + 1u64, node_count, out_write, out_edges, in_write, in_edges)
+        }
+    }
+}
+
+machine collect_active_subjects(
+    carriers: @[u64],
+    node_count: u64,
+    pos: u64,
+    active_out: @mutable [u64],
+    count: u64
+) -> u64
+    requires node_count <= carriers.length
+    requires pos <= node_count
+    requires count <= active_out.length
+    ensures result <= active_out.length
+    terminates?
+{
+    match pos < node_count {
+        false -> count,
+        true -> {
+            let next_count: u64 = match pos != SUBJECT_ZERO {
+                true ->
+                    match carriers[pos] != CARRIER_NONE {
+                        true ->
+                            match count < active_out.length {
+                                true -> {
+                                    active_out[count] = pos;
+                                    count + 1u64
+                                },
+                                false -> count
+                            },
+                        false -> count
+                    },
+                false -> count
+            };
+            collect_active_subjects(carriers, node_count, pos + 1u64, active_out, next_count)
+        }
+    }
+}
+
+// Build flat two-pass CSR `OrderGraph` from raw `OrderEdge` list and carrier array.
+public machine build_order_graph(
+    edges: @[OrderEdge],
+    edge_count: u64,
+    carriers: @[u64],
+    node_count: u64,
+    out_counts: @mutable [u64],
+    in_counts: @mutable [u64],
+    out_offsets: @mutable [u64],
+    out_edges: @mutable [DirEdge],
+    in_offsets: @mutable [u64],
+    in_edges: @mutable [DirEdge],
+    pos_starts: @mutable [u64],
+    active_subjects: @mutable [u64]
+) -> OrderGraphMeta
+    requires edge_count <= edges.length
+    requires edge_count <= 4611686018427387903u64
+    requires node_count <= carriers.length
+    requires node_count <= out_counts.length
+    requires node_count <= in_counts.length
+    requires node_count < out_offsets.length
+    requires node_count < in_offsets.length
+    ensures result.positive_start_count <= pos_starts.length
+    ensures result.active_subject_count <= active_subjects.length
+    terminates?
+{
+    zero_u64_slice(out_counts, 0u64, node_count);
+    zero_u64_slice(in_counts, 0u64, node_count);
+    let ps_count: u64 = count_csr_degrees(edges, edge_count, 0u64, node_count, out_counts, in_counts, pos_starts, 0u64);
+    let out_total: u64 = prefix_sum_offsets(out_counts, out_offsets, 0u64, node_count, 0u64, out_edges.length);
+    let in_total: u64 = prefix_sum_offsets(in_counts, in_offsets, 0u64, node_count, 0u64, in_edges.length);
+    scatter_csr_edges(edges, edge_count, 0u64, node_count, out_counts, out_edges, in_counts, in_edges);
+    let active_count: u64 = collect_active_subjects(carriers, node_count, 0u64, active_subjects, 0u64);
+    OrderGraphMeta {
+        node_count: node_count,
+        out_edge_count: out_total,
+        in_edge_count: in_total,
+        positive_start_count: ps_count,
+        active_subject_count: active_count
+    }
+}
+
+machine collect_parent_chain(
+    steps: @[Step],
+    step_count: u64,
+    cur: u64,
+    out_steps: @mutable [Step],
+    written: u64,
+    fuel: u64
+) -> u64
+    requires step_count <= steps.length
+    requires written <= out_steps.length
+    terminates?
+{
+    match fuel == 0u64 {
+        true -> written,
+        false ->
+            match cur < step_count {
+                false -> written,
+                true ->
+                    match written < out_steps.length {
+                        false -> written,
+                        true -> {
+                            let s: Step = steps[cur];
+                            out_steps[written] = s;
+                            match s.parent == INVALID_INDEX {
+                                true -> written + 1u64,
+                                false -> collect_parent_chain(steps, step_count, s.parent, out_steps, written + 1u64, fuel - 1u64)
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine reverse_steps(
+    buf: @mutable [Step],
+    lo: u64,
+    hi: u64
+)
+    requires hi <= buf.length
+    requires lo <= hi
+    terminates?
+{
+    match lo < hi {
+        false -> {
+        },
+        true ->
+            match lo + 1u64 < hi {
+                false -> {
+                },
+                true -> {
+                    let right: u64 = hi - 1u64;
+                    let tmp: Step = buf[lo];
+                    buf[lo] = buf[right];
+                    buf[right] = tmp;
+                    reverse_steps(buf, lo + 1u64, right)
+                }
+            }
+    }
+}
+
+public machine extract_forward_path(
+    steps: @[Step],
+    step_count: u64,
+    index: u64,
+    out_steps: @mutable [Step]
+) -> u64
+    requires step_count <= steps.length
+    terminates?
+{
+    let cap: u64 = out_steps.length;
+    let n: u64 = collect_parent_chain(steps, step_count, index, out_steps, 0u64, cap);
+    match n <= out_steps.length {
+        true -> {
+            reverse_steps(out_steps, 0u64, n);
+            n
+        },
+        false -> n
+    }
+}
+
+public machine extract_backward_path(
+    steps: @[Step],
+    step_count: u64,
+    index: u64,
+    out_steps: @mutable [Step]
+) -> u64
+    requires step_count <= steps.length
+    terminates?
+{
+    let cap: u64 = out_steps.length;
+    collect_parent_chain(steps, step_count, index, out_steps, 0u64, cap)
+}
+
+machine shift_steps_down(
+    buf: @mutable [Step],
+    src: u64,
+    dst: u64,
+    len: u64
+)
+    requires src <= buf.length
+    requires dst <= src
+    terminates?
+{
+    match len == 0u64 {
+        true -> {
+        },
+        false ->
+            match src < buf.length {
+                false -> {
+                },
+                true -> {
+                    buf[dst] = buf[src];
+                    shift_steps_down(buf, src + 1u64, dst + 1u64, len - 1u64)
+                }
+            }
+    }
+}
+
+machine find_cycle_slice(
+    out_steps: @mutable [Step],
+    n: u64,
+    end_subject: u64,
+    first_pos: @mutable [u64],
+    node_count: u64,
+    pos: u64
+) -> u64
+    requires n <= out_steps.length
+    requires node_count <= first_pos.length
+    requires pos <= n
+    terminates?
+{
+    let subj: u64 = match pos < n {
+        true -> out_steps[pos].from,
+        false -> end_subject
+    };
+    match subj < node_count {
+        false -> n,
+        true -> {
+            let prev: u64 = first_pos[subj];
+            match prev != INVALID_INDEX {
+                true ->
+                    match prev < pos {
+                        true -> {
+                            let cycle_len: u64 = pos - prev;
+                            shift_steps_down(out_steps, prev, 0u64, cycle_len);
+                            cycle_len
+                        },
+                        false -> n
+                    },
+                false -> {
+                    first_pos[subj] = pos;
+                    match pos < n {
+                        true -> find_cycle_slice(out_steps, n, end_subject, first_pos, node_count, pos + 1u64),
+                        false -> n
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine extract_cycle(
+    steps: @[Step],
+    step_count: u64,
+    index: u64,
+    end_subject: u64,
+    is_backward: bool,
+    out_steps: @mutable [Step],
+    first_pos: @mutable [u64],
+    node_count: u64
+) -> u64
+    requires step_count <= steps.length
+    requires node_count <= first_pos.length
+    terminates?
+{
+    let n: u64 = match is_backward {
+        true -> extract_backward_path(steps, step_count, index, out_steps),
+        false -> extract_forward_path(steps, step_count, index, out_steps)
+    };
+    fill_u64_slice(first_pos, 0u64, node_count, INVALID_INDEX);
+    match n <= out_steps.length {
+        true -> find_cycle_slice(out_steps, n, end_subject, first_pos, node_count, 0u64),
+        false -> n
+    }
+}
+
+machine push_next_frontier(
+    next_frontier: @mutable [FrontierEntry],
+    next_len: u64,
+    next_slot: @mutable [u64],
+    node_count: u64,
+    subject: u64,
+    distance: i64,
+    parent: u64
+) -> u64
+    requires node_count <= next_slot.length
+    requires next_len <= next_frontier.length
+    ensures result <= next_frontier.length
+{
+    match subject < node_count {
+        false -> next_len,
+        true -> {
+            let slot: u64 = next_slot[subject];
+            match slot < next_len {
+                true -> {
+                    next_frontier[slot] = FrontierEntry { subject: subject, distance: distance, parent: parent };
+                    next_len
+                },
+                false ->
+                    match next_len < next_frontier.length {
+                        true -> {
+                            next_slot[subject] = next_len;
+                            next_frontier[next_len] = FrontierEntry { subject: subject, distance: distance, parent: parent };
+                            next_len + 1u64
+                        },
+                        false -> next_len
+                    }
+            }
+        }
+    }
+}
+
+machine clear_next_slots(
+    next_frontier: @[FrontierEntry],
+    next_len: u64,
+    pos: u64,
+    next_slot: @mutable [u64],
+    node_count: u64
+)
+    requires next_len <= next_frontier.length
+    requires pos <= next_len
+    requires node_count <= next_slot.length
+    terminates?
+{
+    match pos < next_len {
+        false -> {
+        },
+        true -> {
+            let s: u64 = next_frontier[pos].subject;
+            match s < next_slot.length {
+                true -> {
+                    next_slot[s] = INVALID_INDEX;
+                },
+                false -> {
+                }
+            };
+            clear_next_slots(next_frontier, next_len, pos + 1u64, next_slot, node_count)
+        }
+    }
+}
+
+machine copy_frontier(
+    src: @[FrontierEntry],
+    dst: @mutable [FrontierEntry],
+    pos: u64,
+    len: u64
+)
+    requires len <= src.length
+    requires len <= dst.length
+    requires pos <= len
+    terminates?
+{
+    match pos < len {
+        false -> {
+        },
+        true -> {
+            dst[pos] = src[pos];
+            copy_frontier(src, dst, pos + 1u64, len)
+        }
+    }
+}
+
+machine relax_forward_edges(
+    out_edges: @[DirEdge],
+    edge_pos: u64,
+    edge_end: u64,
+    at: u64,
+    at_dist: i64,
+    at_parent: u64,
+    has_target: bool,
+    target_subject: u64,
+    target_min: i64,
+    ordinary_only: bool,
+    depth: u64,
+    node_count: u64,
+    has_best: @mutable [bool],
+    best_dist: @mutable [i64],
+    steps: @mutable [Step],
+    next_frontier: @mutable [FrontierEntry],
+    next_slot: @mutable [u64],
+    st: RelaxState
+) -> RelaxState
+    requires edge_end <= out_edges.length
+    requires edge_pos <= edge_end
+    requires node_count <= has_best.length
+    requires node_count <= best_dist.length
+    requires node_count <= next_slot.length
+    requires st.step_count <= steps.length
+    requires st.next_len <= next_frontier.length
+    terminates?
+{
+    match edge_pos < edge_end {
+        false -> st,
+        true -> {
+            let e: DirEdge = out_edges[edge_pos];
+            let needs_off: bool = match ordinary_only {
+                true -> !e.ordinary,
+                false -> false
+            };
+            match needs_off {
+                true ->
+                    RelaxState {
+                        status: SEARCH_NEEDS_OFFSETS,
+                        hit_or_cycle_index: INVALID_INDEX,
+                        hit_or_cycle_end: INVALID_INDEX,
+                        hit_distance: 0i64,
+                        reached: st.reached,
+                        step_count: st.step_count,
+                        next_len: st.next_len,
+                        zero_present: st.zero_present,
+                        zero_distance: st.zero_distance,
+                        zero_index: st.zero_index
+                    },
+                false -> {
+                    let sum: OptI64 = checked_add_i64(at_dist, e.weight);
+                    match sum.present {
+                        false ->
+                            RelaxState {
+                                status: SEARCH_OVERFLOW,
+                                hit_or_cycle_index: INVALID_INDEX,
+                                hit_or_cycle_end: INVALID_INDEX,
+                                hit_distance: 0i64,
+                                reached: st.reached,
+                                step_count: st.step_count,
+                                next_len: st.next_len,
+                                zero_present: st.zero_present,
+                                zero_distance: st.zero_distance,
+                                zero_index: st.zero_index
+                            },
+                        true -> {
+                            let dist: i64 = match ordinary_only {
+                                true ->
+                                    match sum.value > 1i64 {
+                                        true -> 1i64,
+                                        false -> sum.value
+                                    },
+                                false -> sum.value
+                            };
+                            let nb: u64 = e.neighbor;
+                            match nb < node_count {
+                                false ->
+                                    relax_forward_edges(
+                                        out_edges,
+                                        edge_pos + 1u64,
+                                        edge_end,
+                                        at,
+                                        at_dist,
+                                        at_parent,
+                                        has_target,
+                                        target_subject,
+                                        target_min,
+                                        ordinary_only,
+                                        depth,
+                                        node_count,
+                                        has_best,
+                                        best_dist,
+                                        steps,
+                                        next_frontier,
+                                        next_slot,
+                                        st
+                                    ),
+                                true -> {
+                                    let prior_exists: bool = has_best[nb];
+                                    let improved: bool = match prior_exists {
+                                        false -> true,
+                                        true -> dist > best_dist[nb]
+                                    };
+                                    match improved {
+                                        false ->
+                                            relax_forward_edges(
+                                                out_edges,
+                                                edge_pos + 1u64,
+                                                edge_end,
+                                                at,
+                                                at_dist,
+                                                at_parent,
+                                                has_target,
+                                                target_subject,
+                                                target_min,
+                                                ordinary_only,
+                                                depth,
+                                                node_count,
+                                                has_best,
+                                                best_dist,
+                                                steps,
+                                                next_frontier,
+                                                next_slot,
+                                                st
+                                            ),
+                                        true ->
+                                            match st.step_count < steps.length {
+                                                false ->
+                                                    RelaxState {
+                                                        status: SEARCH_OVERFLOW,
+                                                        hit_or_cycle_index: INVALID_INDEX,
+                                                        hit_or_cycle_end: INVALID_INDEX,
+                                                        hit_distance: 0i64,
+                                                        reached: st.reached,
+                                                        step_count: st.step_count,
+                                                        next_len: st.next_len,
+                                                        zero_present: st.zero_present,
+                                                        zero_distance: st.zero_distance,
+                                                        zero_index: st.zero_index
+                                                    },
+                                                true -> {
+                                                    let new_reached: u64 = match prior_exists {
+                                                        true -> st.reached,
+                                                        false ->
+                                                            match st.reached < node_count {
+                                                                true -> st.reached + 1u64,
+                                                                false -> st.reached
+                                                            }
+                                                    };
+                                                    has_best[nb] = true;
+                                                    best_dist[nb] = dist;
+                                                    let idx: u64 = st.step_count;
+                                                    steps[idx] = Step {
+                                                        premise_kind: PREMISE_FACT,
+                                                        fact_or_subject: e.fact_index,
+                                                        reverse: e.reverse,
+                                                        from: at,
+                                                        parent: at_parent
+                                                    };
+                                                    let next_step_count: u64 = idx + 1u64;
+                                                    let hit: bool = match has_target {
+                                                        true ->
+                                                            match nb == target_subject {
+                                                                true -> dist >= target_min,
+                                                                false -> false
+                                                            },
+                                                        false -> false
+                                                    };
+                                                    match hit {
+                                                        true ->
+                                                            RelaxState {
+                                                                status: SEARCH_PATH,
+                                                                hit_or_cycle_index: idx,
+                                                                hit_or_cycle_end: nb,
+                                                                hit_distance: dist,
+                                                                reached: new_reached,
+                                                                step_count: next_step_count,
+                                                                next_len: st.next_len,
+                                                                zero_present: st.zero_present,
+                                                                zero_distance: st.zero_distance,
+                                                                zero_index: st.zero_index
+                                                            },
+                                                        false ->
+                                                            match nb == SUBJECT_ZERO {
+                                                                true ->
+                                                                    relax_forward_edges(
+                                                                        out_edges,
+                                                                        edge_pos + 1u64,
+                                                                        edge_end,
+                                                                        at,
+                                                                        at_dist,
+                                                                        at_parent,
+                                                                        has_target,
+                                                                        target_subject,
+                                                                        target_min,
+                                                                        ordinary_only,
+                                                                        depth,
+                                                                        node_count,
+                                                                        has_best,
+                                                                        best_dist,
+                                                                        steps,
+                                                                        next_frontier,
+                                                                        next_slot,
+                                                                        RelaxState {
+                                                                            status: SEARCH_UNREACHABLE,
+                                                                            hit_or_cycle_index: INVALID_INDEX,
+                                                                            hit_or_cycle_end: INVALID_INDEX,
+                                                                            hit_distance: 0i64,
+                                                                            reached: new_reached,
+                                                                            step_count: next_step_count,
+                                                                            next_len: st.next_len,
+                                                                            zero_present: true,
+                                                                            zero_distance: dist,
+                                                                            zero_index: idx
+                                                                        }
+                                                                    ),
+                                                                false -> {
+                                                                    let is_cycle: bool = match ordinary_only {
+                                                                        true -> false,
+                                                                        false -> depth >= new_reached
+                                                                    };
+                                                                    match is_cycle {
+                                                                        true ->
+                                                                            RelaxState {
+                                                                                status: SEARCH_CYCLE,
+                                                                                hit_or_cycle_index: idx,
+                                                                                hit_or_cycle_end: nb,
+                                                                                hit_distance: dist,
+                                                                                reached: new_reached,
+                                                                                step_count: next_step_count,
+                                                                                next_len: st.next_len,
+                                                                                zero_present: st.zero_present,
+                                                                                zero_distance: st.zero_distance,
+                                                                                zero_index: st.zero_index
+                                                                            },
+                                                                        false -> {
+                                                                            let nl: u64 = push_next_frontier(
+                                                                                next_frontier,
+                                                                                st.next_len,
+                                                                                next_slot,
+                                                                                node_count,
+                                                                                nb,
+                                                                                dist,
+                                                                                idx
+                                                                            );
+                                                                            relax_forward_edges(
+                                                                                out_edges,
+                                                                                edge_pos + 1u64,
+                                                                                edge_end,
+                                                                                at,
+                                                                                at_dist,
+                                                                                at_parent,
+                                                                                has_target,
+                                                                                target_subject,
+                                                                                target_min,
+                                                                                ordinary_only,
+                                                                                depth,
+                                                                                node_count,
+                                                                                has_best,
+                                                                                best_dist,
+                                                                                steps,
+                                                                                next_frontier,
+                                                                                next_slot,
+                                                                                RelaxState {
+                                                                                    status: SEARCH_UNREACHABLE,
+                                                                                    hit_or_cycle_index: INVALID_INDEX,
+                                                                                    hit_or_cycle_end: INVALID_INDEX,
+                                                                                    hit_distance: 0i64,
+                                                                                    reached: new_reached,
+                                                                                    step_count: next_step_count,
+                                                                                    next_len: nl,
+                                                                                    zero_present: st.zero_present,
+                                                                                    zero_distance: st.zero_distance,
+                                                                                    zero_index: st.zero_index
+                                                                                }
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine expand_forward_frontier(
+    out_offsets: @[u64],
+    out_edges: @[DirEdge],
+    carriers: @[u64],
+    node_count: u64,
+    frontier: @[FrontierEntry],
+    frontier_pos: u64,
+    frontier_len: u64,
+    has_target: bool,
+    target_subject: u64,
+    target_min: i64,
+    ordinary_only: bool,
+    with_carriers: bool,
+    depth: u64,
+    has_best: @mutable [bool],
+    best_dist: @mutable [i64],
+    steps: @mutable [Step],
+    next_frontier: @mutable [FrontierEntry],
+    next_slot: @mutable [u64],
+    st: RelaxState
+) -> RelaxState
+    requires node_count < out_offsets.length
+    requires node_count <= carriers.length
+    requires node_count <= has_best.length
+    requires node_count <= best_dist.length
+    requires node_count <= next_slot.length
+    requires frontier_len <= frontier.length
+    requires frontier_pos <= frontier_len
+    requires st.step_count <= steps.length
+    requires st.next_len <= next_frontier.length
+    terminates?
+{
+    match frontier_pos < frontier_len {
+        false -> st,
+        true -> {
+            let entry: FrontierEntry = frontier[frontier_pos];
+            let at: u64 = entry.subject;
+            match at == SUBJECT_ZERO {
+                true ->
+                    expand_forward_frontier(
+                        out_offsets,
+                        out_edges,
+                        carriers,
+                        node_count,
+                        frontier,
+                        frontier_pos + 1u64,
+                        frontier_len,
+                        has_target,
+                        target_subject,
+                        target_min,
+                        ordinary_only,
+                        with_carriers,
+                        depth,
+                        has_best,
+                        best_dist,
+                        steps,
+                        next_frontier,
+                        next_slot,
+                        st
+                    ),
+                false ->
+                    match at < node_count {
+                        false ->
+                            expand_forward_frontier(
+                                out_offsets,
+                                out_edges,
+                                carriers,
+                                node_count,
+                                frontier,
+                                frontier_pos + 1u64,
+                                frontier_len,
+                                has_target,
+                                target_subject,
+                                target_min,
+                                ordinary_only,
+                                with_carriers,
+                                depth,
+                                has_best,
+                                best_dist,
+                                steps,
+                                next_frontier,
+                                next_slot,
+                                st
+                            ),
+                        true -> {
+                            let e_start: u64 = out_offsets[at];
+                            let e_end: u64 = out_offsets[at + 1u64];
+                            let st1: RelaxState = match e_start <= e_end {
+                                true ->
+                                    match e_end <= out_edges.length {
+                                        true ->
+                                            relax_forward_edges(
+                                                out_edges,
+                                                e_start,
+                                                e_end,
+                                                at,
+                                                entry.distance,
+                                                entry.parent,
+                                                has_target,
+                                                target_subject,
+                                                target_min,
+                                                ordinary_only,
+                                                depth,
+                                                node_count,
+                                                has_best,
+                                                best_dist,
+                                                steps,
+                                                next_frontier,
+                                                next_slot,
+                                                st
+                                            ),
+                                        false -> st
+                                    },
+                                false -> st
+                            };
+                            match st1.status != SEARCH_UNREACHABLE {
+                                true -> st1,
+                                false -> {
+                                    mutable st2: RelaxState = st1;
+                                    match with_carriers {
+                                        true -> {
+                                            let cw: OptI64 = carrier_upper_weight(carriers[at]);
+                                            match cw.present {
+                                                true -> {
+                                                    let csum: OptI64 = checked_add_i64(entry.distance, cw.value);
+                                                    match csum.present {
+                                                        true -> {
+                                                            let z_prior: bool = has_best[SUBJECT_ZERO];
+                                                            let z_imp: bool = match z_prior {
+                                                                false -> true,
+                                                                true -> csum.value > best_dist[SUBJECT_ZERO]
+                                                            };
+                                                            match z_imp {
+                                                                true ->
+                                                                    match st2.step_count < steps.length {
+                                                                        true -> {
+                                                                            let nr: u64 = match z_prior {
+                                                                                true -> st2.reached,
+                                                                                false ->
+                                                                                    match st2.reached < node_count {
+                                                                                        true -> st2.reached + 1u64,
+                                                                                        false -> st2.reached
+                                                                                    }
+                                                                            };
+                                                                            has_best[SUBJECT_ZERO] = true;
+                                                                            best_dist[SUBJECT_ZERO] = csum.value;
+                                                                            let zidx: u64 = st2.step_count;
+                                                                            steps[zidx] = Step {
+                                                                                premise_kind: PREMISE_CARRIER_UPPER,
+                                                                                fact_or_subject: at,
+                                                                                reverse: false,
+                                                                                from: at,
+                                                                                parent: entry.parent
+                                                                            };
+                                                                            let zhit: bool = match has_target {
+                                                                                true ->
+                                                                                    match target_subject == SUBJECT_ZERO {
+                                                                                        true -> csum.value >= target_min,
+                                                                                        false -> false
+                                                                                    },
+                                                                                false -> false
+                                                                            };
+                                                                            st2 = RelaxState {
+                                                                                status: match zhit {
+                                                                                    true -> SEARCH_PATH,
+                                                                                    false -> SEARCH_UNREACHABLE
+                                                                                },
+                                                                                hit_or_cycle_index: zidx,
+                                                                                hit_or_cycle_end: SUBJECT_ZERO,
+                                                                                hit_distance: csum.value,
+                                                                                reached: nr,
+                                                                                step_count: zidx + 1u64,
+                                                                                next_len: st2.next_len,
+                                                                                zero_present: true,
+                                                                                zero_distance: csum.value,
+                                                                                zero_index: zidx
+                                                                            };
+                                                                        },
+                                                                        false -> {
+                                                                        }
+                                                                    },
+                                                                false -> {
+                                                                }
+                                                            }
+                                                        },
+                                                        false -> {
+                                                        }
+                                                    }
+                                                },
+                                                false -> {
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    match st2.status != SEARCH_UNREACHABLE {
+                                        true -> st2,
+                                        false ->
+                                            match st2.step_count <= steps.length {
+                                                true ->
+                                                    match st2.next_len <= next_frontier.length {
+                                                        true ->
+                                                            expand_forward_frontier(
+                                                                out_offsets,
+                                                                out_edges,
+                                                                carriers,
+                                                                node_count,
+                                                                frontier,
+                                                                frontier_pos + 1u64,
+                                                                frontier_len,
+                                                                has_target,
+                                                                target_subject,
+                                                                target_min,
+                                                                ordinary_only,
+                                                                with_carriers,
+                                                                depth,
+                                                                has_best,
+                                                                best_dist,
+                                                                steps,
+                                                                next_frontier,
+                                                                next_slot,
+                                                                st2
+                                                            ),
+                                                        false -> st2
+                                                    },
+                                                false -> st2
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine forward_rounds(
+    out_offsets: @[u64],
+    out_edges: @[DirEdge],
+    carriers: @[u64],
+    node_count: u64,
+    has_target: bool,
+    target_subject: u64,
+    target_min: i64,
+    ordinary_only: bool,
+    with_carriers: bool,
+    depth: u64,
+    frontier_len: u64,
+    frontier: @mutable [FrontierEntry],
+    next_frontier: @mutable [FrontierEntry],
+    next_slot: @mutable [u64],
+    has_best: @mutable [bool],
+    best_dist: @mutable [i64],
+    steps: @mutable [Step],
+    st: RelaxState,
+    fuel: u64
+) -> RelaxState
+    requires node_count < out_offsets.length
+    requires node_count <= carriers.length
+    requires node_count <= has_best.length
+    requires node_count <= best_dist.length
+    requires node_count <= next_slot.length
+    requires frontier_len <= frontier.length
+    requires frontier.length == next_frontier.length
+    requires st.step_count <= steps.length
+    terminates?
+{
+    match fuel == 0u64 {
+        true -> st,
+        false ->
+            match frontier_len == 0u64 {
+                true -> st,
+                false -> {
+                    let next_depth: u64 = match depth < 18446744073709551614u64 {
+                        true -> depth + 1u64,
+                        false -> depth
+                    };
+                    let round_in: RelaxState = RelaxState {
+                        status: SEARCH_UNREACHABLE,
+                        hit_or_cycle_index: INVALID_INDEX,
+                        hit_or_cycle_end: INVALID_INDEX,
+                        hit_distance: 0i64,
+                        reached: st.reached,
+                        step_count: st.step_count,
+                        next_len: 0u64,
+                        zero_present: st.zero_present,
+                        zero_distance: st.zero_distance,
+                        zero_index: st.zero_index
+                    };
+                    let res: RelaxState = expand_forward_frontier(
+                        out_offsets,
+                        out_edges,
+                        carriers,
+                        node_count,
+                        frontier,
+                        0u64,
+                        frontier_len,
+                        has_target,
+                        target_subject,
+                        target_min,
+                        ordinary_only,
+                        with_carriers,
+                        next_depth,
+                        has_best,
+                        best_dist,
+                        steps,
+                        next_frontier,
+                        next_slot,
+                        round_in
+                    );
+                    match res.next_len <= next_frontier.length {
+                        true -> {
+                            clear_next_slots(next_frontier, res.next_len, 0u64, next_slot, node_count)
+                        },
+                        false -> {
+                        }
+                    };
+                    match res.status != SEARCH_UNREACHABLE {
+                        true -> res,
+                        false ->
+                            match res.next_len <= frontier.length {
+                                true ->
+                                    match res.step_count <= steps.length {
+                                        true -> {
+                                            copy_frontier(next_frontier, frontier, 0u64, res.next_len);
+                                            forward_rounds(
+                                                out_offsets,
+                                                out_edges,
+                                                carriers,
+                                                node_count,
+                                                has_target,
+                                                target_subject,
+                                                target_min,
+                                                ordinary_only,
+                                                with_carriers,
+                                                next_depth,
+                                                res.next_len,
+                                                frontier,
+                                                next_frontier,
+                                                next_slot,
+                                                has_best,
+                                                best_dist,
+                                                steps,
+                                                res,
+                                                fuel - 1u64
+                                            )
+                                        },
+                                        false -> res
+                                    },
+                                false -> res
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine forward_search(
+    out_offsets: @[u64],
+    out_edges: @[DirEdge],
+    carriers: @[u64],
+    node_count: u64,
+    start: u64,
+    has_target: bool,
+    target_subject: u64,
+    target_min: i64,
+    ordinary_only: bool,
+    with_carriers: bool,
+    frontier: @mutable [FrontierEntry],
+    next_frontier: @mutable [FrontierEntry],
+    next_slot: @mutable [u64],
+    has_best: @mutable [bool],
+    best_dist: @mutable [i64],
+    steps: @mutable [Step],
+    out_steps: @mutable [Step],
+    cycle_scratch: @mutable [u64]
+) -> SearchResult
+    requires node_count < out_offsets.length
+    requires node_count <= carriers.length
+    requires node_count <= has_best.length
+    requires node_count <= best_dist.length
+    requires node_count <= next_slot.length
+    requires node_count <= cycle_scratch.length
+    requires frontier.length == next_frontier.length
+    requires frontier.length >= 1u64
+    terminates?
+{
+    match start >= node_count {
+        true -> SearchResult {
+                kind: SEARCH_UNREACHABLE,
+                step_count: 0u64,
+                distance: 0i64,
+                zero_present: false,
+                zero_distance: 0i64,
+                zero_step_count: 0u64
+            },
+        false -> {
+            let start_empty: bool = out_offsets[start] == out_offsets[start + 1u64];
+            let skip: bool = match with_carriers {
+                true -> false,
+                false -> start_empty
+            };
+            match skip {
+                true ->
+                    SearchResult {
+                        kind: SEARCH_UNREACHABLE,
+                        step_count: 0u64,
+                        distance: 0i64,
+                        zero_present: false,
+                        zero_distance: 0i64,
+                        zero_step_count: 0u64
+                    },
+                false -> {
+                    zero_bool_slice(has_best, 0u64, node_count);
+                    fill_u64_slice(next_slot, 0u64, node_count, INVALID_INDEX);
+                    has_best[start] = true;
+                    best_dist[start] = 0i64;
+                    frontier[0u64] = FrontierEntry { subject: start, distance: 0i64, parent: INVALID_INDEX };
+                    let init: RelaxState = RelaxState {
+                        status: SEARCH_UNREACHABLE,
+                        hit_or_cycle_index: INVALID_INDEX,
+                        hit_or_cycle_end: INVALID_INDEX,
+                        hit_distance: 0i64,
+                        reached: 1u64,
+                        step_count: 0u64,
+                        next_len: 0u64,
+                        zero_present: false,
+                        zero_distance: 0i64,
+                        zero_index: INVALID_INDEX
+                    };
+                    let fuel: u64 = match node_count < 18446744073709551613u64 {
+                        true -> node_count + 2u64,
+                        false -> node_count
+                    };
+                    let res: RelaxState = forward_rounds(
+                        out_offsets,
+                        out_edges,
+                        carriers,
+                        node_count,
+                        has_target,
+                        target_subject,
+                        target_min,
+                        ordinary_only,
+                        with_carriers,
+                        0u64,
+                        1u64,
+                        frontier,
+                        next_frontier,
+                        next_slot,
+                        has_best,
+                        best_dist,
+                        steps,
+                        init,
+                        fuel
+                    );
+                    match res.step_count <= steps.length {
+                        false ->
+                            SearchResult {
+                                kind: SEARCH_OVERFLOW,
+                                step_count: 0u64,
+                                distance: 0i64,
+                                zero_present: false,
+                                zero_distance: 0i64,
+                                zero_step_count: 0u64
+                            },
+                        true ->
+                            match res.status == SEARCH_PATH {
+                                true -> {
+                                    let n: u64 = extract_forward_path(steps, res.step_count, res.hit_or_cycle_index, out_steps);
+                                    SearchResult {
+                                        kind: SEARCH_PATH,
+                                        step_count: n,
+                                        distance: res.hit_distance,
+                                        zero_present: false,
+                                        zero_distance: 0i64,
+                                        zero_step_count: 0u64
+                                    }
+                                },
+                                false ->
+                                    match res.status == SEARCH_CYCLE {
+                                        true -> {
+                                            let n: u64 = extract_cycle(
+                                                steps,
+                                                res.step_count,
+                                                res.hit_or_cycle_index,
+                                                res.hit_or_cycle_end,
+                                                false,
+                                                out_steps,
+                                                cycle_scratch,
+                                                node_count
+                                            );
+                                            SearchResult {
+                                                kind: SEARCH_CYCLE,
+                                                step_count: n,
+                                                distance: res.hit_distance,
+                                                zero_present: false,
+                                                zero_distance: 0i64,
+                                                zero_step_count: 0u64
+                                            }
+                                        },
+                                        false ->
+                                            match res.status == SEARCH_NEEDS_OFFSETS {
+                                                true ->
+                                                    SearchResult {
+                                                        kind: SEARCH_NEEDS_OFFSETS,
+                                                        step_count: 0u64,
+                                                        distance: 0i64,
+                                                        zero_present: false,
+                                                        zero_distance: 0i64,
+                                                        zero_step_count: 0u64
+                                                    },
+                                                false ->
+                                                    match res.zero_present {
+                                                        true -> {
+                                                            let zn: u64 = extract_forward_path(steps, res.step_count, res.zero_index, out_steps);
+                                                            SearchResult {
+                                                                kind: SEARCH_UNREACHABLE,
+                                                                step_count: 0u64,
+                                                                distance: 0i64,
+                                                                zero_present: true,
+                                                                zero_distance: res.zero_distance,
+                                                                zero_step_count: zn
+                                                            }
+                                                        },
+                                                        false ->
+                                                            SearchResult {
+                                                                kind: res.status,
+                                                                step_count: 0u64,
+                                                                distance: 0i64,
+                                                                zero_present: false,
+                                                                zero_distance: 0i64,
+                                                                zero_step_count: 0u64
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine relax_backward_edges(
+    in_edges: @[DirEdge],
+    edge_pos: u64,
+    edge_end: u64,
+    at_dist: i64,
+    at_parent: u64,
+    depth: u64,
+    node_count: u64,
+    has_best: @mutable [bool],
+    best_dist: @mutable [i64],
+    steps: @mutable [Step],
+    next_frontier: @mutable [FrontierEntry],
+    next_slot: @mutable [u64],
+    st: RelaxState
+) -> RelaxState
+    requires edge_end <= in_edges.length
+    requires edge_pos <= edge_end
+    requires node_count <= has_best.length
+    requires node_count <= best_dist.length
+    requires node_count <= next_slot.length
+    requires st.step_count <= steps.length
+    requires st.next_len <= next_frontier.length
+    terminates?
+{
+    match edge_pos < edge_end {
+        false -> st,
+        true -> {
+            let e: DirEdge = in_edges[edge_pos];
+            let sum: OptI64 = checked_add_i64(at_dist, e.weight);
+            match sum.present {
+                false ->
+                    RelaxState {
+                        status: SEARCH_OVERFLOW,
+                        hit_or_cycle_index: INVALID_INDEX,
+                        hit_or_cycle_end: INVALID_INDEX,
+                        hit_distance: 0i64,
+                        reached: st.reached,
+                        step_count: st.step_count,
+                        next_len: st.next_len,
+                        zero_present: st.zero_present,
+                        zero_distance: st.zero_distance,
+                        zero_index: st.zero_index
+                    },
+                true -> {
+                    let dist: i64 = sum.value;
+                    let nb: u64 = e.neighbor;
+                    match nb < node_count {
+                        false ->
+                            relax_backward_edges(
+                                in_edges,
+                                edge_pos + 1u64,
+                                edge_end,
+                                at_dist,
+                                at_parent,
+                                depth,
+                                node_count,
+                                has_best,
+                                best_dist,
+                                steps,
+                                next_frontier,
+                                next_slot,
+                                st
+                            ),
+                        true -> {
+                            let prior: bool = has_best[nb];
+                            let imp: bool = match prior {
+                                false -> true,
+                                true -> dist > best_dist[nb]
+                            };
+                            match imp {
+                                false ->
+                                    relax_backward_edges(
+                                        in_edges,
+                                        edge_pos + 1u64,
+                                        edge_end,
+                                        at_dist,
+                                        at_parent,
+                                        depth,
+                                        node_count,
+                                        has_best,
+                                        best_dist,
+                                        steps,
+                                        next_frontier,
+                                        next_slot,
+                                        st
+                                    ),
+                                true ->
+                                    match st.step_count < steps.length {
+                                        false ->
+                                            RelaxState {
+                                                status: SEARCH_OVERFLOW,
+                                                hit_or_cycle_index: INVALID_INDEX,
+                                                hit_or_cycle_end: INVALID_INDEX,
+                                                hit_distance: 0i64,
+                                                reached: st.reached,
+                                                step_count: st.step_count,
+                                                next_len: st.next_len,
+                                                zero_present: st.zero_present,
+                                                zero_distance: st.zero_distance,
+                                                zero_index: st.zero_index
+                                            },
+                                        true -> {
+                                            let nr: u64 = match prior {
+                                                true -> st.reached,
+                                                false ->
+                                                    match st.reached < node_count {
+                                                        true -> st.reached + 1u64,
+                                                        false -> st.reached
+                                                    }
+                                            };
+                                            has_best[nb] = true;
+                                            best_dist[nb] = dist;
+                                            let idx: u64 = st.step_count;
+                                            steps[idx] = Step {
+                                                premise_kind: PREMISE_FACT,
+                                                fact_or_subject: e.fact_index,
+                                                reverse: e.reverse,
+                                                from: nb,
+                                                parent: at_parent
+                                            };
+                                            let nsc: u64 = idx + 1u64;
+                                            match nb == SUBJECT_ZERO {
+                                                true ->
+                                                    relax_backward_edges(
+                                                        in_edges,
+                                                        edge_pos + 1u64,
+                                                        edge_end,
+                                                        at_dist,
+                                                        at_parent,
+                                                        depth,
+                                                        node_count,
+                                                        has_best,
+                                                        best_dist,
+                                                        steps,
+                                                        next_frontier,
+                                                        next_slot,
+                                                        RelaxState {
+                                                            status: SEARCH_UNREACHABLE,
+                                                            hit_or_cycle_index: INVALID_INDEX,
+                                                            hit_or_cycle_end: INVALID_INDEX,
+                                                            hit_distance: 0i64,
+                                                            reached: nr,
+                                                            step_count: nsc,
+                                                            next_len: st.next_len,
+                                                            zero_present: true,
+                                                            zero_distance: dist,
+                                                            zero_index: idx
+                                                        }
+                                                    ),
+                                                false ->
+                                                    match depth >= nr {
+                                                        true ->
+                                                            RelaxState {
+                                                                status: SEARCH_CYCLE,
+                                                                hit_or_cycle_index: idx,
+                                                                hit_or_cycle_end: nb,
+                                                                hit_distance: dist,
+                                                                reached: nr,
+                                                                step_count: nsc,
+                                                                next_len: st.next_len,
+                                                                zero_present: st.zero_present,
+                                                                zero_distance: st.zero_distance,
+                                                                zero_index: st.zero_index
+                                                            },
+                                                        false -> {
+                                                            let nl: u64 = push_next_frontier(next_frontier, st.next_len, next_slot, node_count, nb, dist, idx);
+                                                            relax_backward_edges(
+                                                                in_edges,
+                                                                edge_pos + 1u64,
+                                                                edge_end,
+                                                                at_dist,
+                                                                at_parent,
+                                                                depth,
+                                                                node_count,
+                                                                has_best,
+                                                                best_dist,
+                                                                steps,
+                                                                next_frontier,
+                                                                next_slot,
+                                                                RelaxState {
+                                                                    status: SEARCH_UNREACHABLE,
+                                                                    hit_or_cycle_index: INVALID_INDEX,
+                                                                    hit_or_cycle_end: INVALID_INDEX,
+                                                                    hit_distance: 0i64,
+                                                                    reached: nr,
+                                                                    step_count: nsc,
+                                                                    next_len: nl,
+                                                                    zero_present: st.zero_present,
+                                                                    zero_distance: st.zero_distance,
+                                                                    zero_index: st.zero_index
+                                                                }
+                                                            )
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine expand_backward_frontier(
+    in_offsets: @[u64],
+    in_edges: @[DirEdge],
+    carriers: @[u64],
+    node_count: u64,
+    frontier: @[FrontierEntry],
+    frontier_pos: u64,
+    frontier_len: u64,
+    with_carriers: bool,
+    depth: u64,
+    has_best: @mutable [bool],
+    best_dist: @mutable [i64],
+    steps: @mutable [Step],
+    next_frontier: @mutable [FrontierEntry],
+    next_slot: @mutable [u64],
+    st: RelaxState
+) -> RelaxState
+    requires node_count < in_offsets.length
+    requires node_count <= carriers.length
+    requires node_count <= has_best.length
+    requires node_count <= best_dist.length
+    requires node_count <= next_slot.length
+    requires frontier_len <= frontier.length
+    requires frontier_pos <= frontier_len
+    requires st.step_count <= steps.length
+    requires st.next_len <= next_frontier.length
+    terminates?
+{
+    match frontier_pos < frontier_len {
+        false -> st,
+        true -> {
+            let entry: FrontierEntry = frontier[frontier_pos];
+            let at: u64 = entry.subject;
+            match at == SUBJECT_ZERO {
+                true ->
+                    expand_backward_frontier(
+                        in_offsets,
+                        in_edges,
+                        carriers,
+                        node_count,
+                        frontier,
+                        frontier_pos + 1u64,
+                        frontier_len,
+                        with_carriers,
+                        depth,
+                        has_best,
+                        best_dist,
+                        steps,
+                        next_frontier,
+                        next_slot,
+                        st
+                    ),
+                false ->
+                    match at < node_count {
+                        false ->
+                            expand_backward_frontier(
+                                in_offsets,
+                                in_edges,
+                                carriers,
+                                node_count,
+                                frontier,
+                                frontier_pos + 1u64,
+                                frontier_len,
+                                with_carriers,
+                                depth,
+                                has_best,
+                                best_dist,
+                                steps,
+                                next_frontier,
+                                next_slot,
+                                st
+                            ),
+                        true -> {
+                            let e_start: u64 = in_offsets[at];
+                            let e_end: u64 = in_offsets[at + 1u64];
+                            let st1: RelaxState = match e_start <= e_end {
+                                true ->
+                                    match e_end <= in_edges.length {
+                                        true ->
+                                            relax_backward_edges(
+                                                in_edges,
+                                                e_start,
+                                                e_end,
+                                                entry.distance,
+                                                entry.parent,
+                                                depth,
+                                                node_count,
+                                                has_best,
+                                                best_dist,
+                                                steps,
+                                                next_frontier,
+                                                next_slot,
+                                                st
+                                            ),
+                                        false -> st
+                                    },
+                                false -> st
+                            };
+                            match st1.status != SEARCH_UNREACHABLE {
+                                true -> st1,
+                                false -> {
+                                    let st2: RelaxState = match with_carriers {
+                                        true -> {
+                                            let cw: OptI64 = carrier_lower_weight(carriers[at]);
+                                            match cw.present {
+                                                true -> {
+                                                    let csum: OptI64 = checked_add_i64(entry.distance, cw.value);
+                                                    match csum.present {
+                                                        true -> {
+                                                            let zp: bool = has_best[SUBJECT_ZERO];
+                                                            let zimp: bool = match zp {
+                                                                false -> true,
+                                                                true -> csum.value > best_dist[SUBJECT_ZERO]
+                                                            };
+                                                            match zimp {
+                                                                true ->
+                                                                    match st1.step_count < steps.length {
+                                                                        true -> {
+                                                                            let nr: u64 = match zp {
+                                                                                true -> st1.reached,
+                                                                                false ->
+                                                                                    match st1.reached < node_count {
+                                                                                        true -> st1.reached + 1u64,
+                                                                                        false -> st1.reached
+                                                                                    }
+                                                                            };
+                                                                            has_best[SUBJECT_ZERO] = true;
+                                                                            best_dist[SUBJECT_ZERO] = csum.value;
+                                                                            let zidx: u64 = st1.step_count;
+                                                                            steps[zidx] = Step {
+                                                                                premise_kind: PREMISE_CARRIER_LOWER,
+                                                                                fact_or_subject: at,
+                                                                                reverse: false,
+                                                                                from: SUBJECT_ZERO,
+                                                                                parent: entry.parent
+                                                                            };
+                                                                            RelaxState {
+                                                                                status: SEARCH_UNREACHABLE,
+                                                                                hit_or_cycle_index: INVALID_INDEX,
+                                                                                hit_or_cycle_end: INVALID_INDEX,
+                                                                                hit_distance: 0i64,
+                                                                                reached: nr,
+                                                                                step_count: zidx + 1u64,
+                                                                                next_len: st1.next_len,
+                                                                                zero_present: true,
+                                                                                zero_distance: csum.value,
+                                                                                zero_index: zidx
+                                                                            }
+                                                                        },
+                                                                        false -> st1
+                                                                    },
+                                                                false -> st1
+                                                            }
+                                                        },
+                                                        false -> st1
+                                                    }
+                                                },
+                                                false -> st1
+                                            }
+                                        },
+                                        false -> st1
+                                    };
+                                    match st2.step_count <= steps.length {
+                                        true ->
+                                            match st2.next_len <= next_frontier.length {
+                                                true ->
+                                                    expand_backward_frontier(
+                                                        in_offsets,
+                                                        in_edges,
+                                                        carriers,
+                                                        node_count,
+                                                        frontier,
+                                                        frontier_pos + 1u64,
+                                                        frontier_len,
+                                                        with_carriers,
+                                                        depth,
+                                                        has_best,
+                                                        best_dist,
+                                                        steps,
+                                                        next_frontier,
+                                                        next_slot,
+                                                        st2
+                                                    ),
+                                                false -> st2
+                                            },
+                                        false -> st2
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine backward_rounds(
+    in_offsets: @[u64],
+    in_edges: @[DirEdge],
+    carriers: @[u64],
+    node_count: u64,
+    with_carriers: bool,
+    depth: u64,
+    frontier_len: u64,
+    frontier: @mutable [FrontierEntry],
+    next_frontier: @mutable [FrontierEntry],
+    next_slot: @mutable [u64],
+    has_best: @mutable [bool],
+    best_dist: @mutable [i64],
+    steps: @mutable [Step],
+    st: RelaxState,
+    fuel: u64
+) -> RelaxState
+    requires node_count < in_offsets.length
+    requires node_count <= carriers.length
+    requires node_count <= has_best.length
+    requires node_count <= best_dist.length
+    requires node_count <= next_slot.length
+    requires frontier_len <= frontier.length
+    requires frontier.length == next_frontier.length
+    requires st.step_count <= steps.length
+    terminates?
+{
+    match fuel == 0u64 {
+        true -> st,
+        false ->
+            match frontier_len == 0u64 {
+                true -> st,
+                false -> {
+                    let next_depth: u64 = match depth < 18446744073709551614u64 {
+                        true -> depth + 1u64,
+                        false -> depth
+                    };
+                    let round_in: RelaxState = RelaxState {
+                        status: SEARCH_UNREACHABLE,
+                        hit_or_cycle_index: INVALID_INDEX,
+                        hit_or_cycle_end: INVALID_INDEX,
+                        hit_distance: 0i64,
+                        reached: st.reached,
+                        step_count: st.step_count,
+                        next_len: 0u64,
+                        zero_present: st.zero_present,
+                        zero_distance: st.zero_distance,
+                        zero_index: st.zero_index
+                    };
+                    let res: RelaxState = expand_backward_frontier(
+                        in_offsets,
+                        in_edges,
+                        carriers,
+                        node_count,
+                        frontier,
+                        0u64,
+                        frontier_len,
+                        with_carriers,
+                        next_depth,
+                        has_best,
+                        best_dist,
+                        steps,
+                        next_frontier,
+                        next_slot,
+                        round_in
+                    );
+                    match res.next_len <= next_frontier.length {
+                        true -> {
+                            clear_next_slots(next_frontier, res.next_len, 0u64, next_slot, node_count)
+                        },
+                        false -> {
+                        }
+                    };
+                    match res.status != SEARCH_UNREACHABLE {
+                        true -> res,
+                        false ->
+                            match res.next_len <= frontier.length {
+                                true ->
+                                    match res.step_count <= steps.length {
+                                        true -> {
+                                            copy_frontier(next_frontier, frontier, 0u64, res.next_len);
+                                            backward_rounds(
+                                                in_offsets,
+                                                in_edges,
+                                                carriers,
+                                                node_count,
+                                                with_carriers,
+                                                next_depth,
+                                                res.next_len,
+                                                frontier,
+                                                next_frontier,
+                                                next_slot,
+                                                has_best,
+                                                best_dist,
+                                                steps,
+                                                res,
+                                                fuel - 1u64
+                                            )
+                                        },
+                                        false -> res
+                                    },
+                                false -> res
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine backward_search(
+    in_offsets: @[u64],
+    in_edges: @[DirEdge],
+    carriers: @[u64],
+    node_count: u64,
+    target: u64,
+    with_carriers: bool,
+    frontier: @mutable [FrontierEntry],
+    next_frontier: @mutable [FrontierEntry],
+    next_slot: @mutable [u64],
+    has_best: @mutable [bool],
+    best_dist: @mutable [i64],
+    steps: @mutable [Step],
+    out_steps: @mutable [Step],
+    cycle_scratch: @mutable [u64]
+) -> SearchResult
+    requires node_count < in_offsets.length
+    requires node_count <= carriers.length
+    requires node_count <= has_best.length
+    requires node_count <= best_dist.length
+    requires node_count <= next_slot.length
+    requires node_count <= cycle_scratch.length
+    requires frontier.length == next_frontier.length
+    requires frontier.length >= 1u64
+    terminates?
+{
+    match target >= node_count {
+        true -> SearchResult {
+                kind: SEARCH_UNREACHABLE,
+                step_count: 0u64,
+                distance: 0i64,
+                zero_present: false,
+                zero_distance: 0i64,
+                zero_step_count: 0u64
+            },
+        false -> {
+            let empty_in: bool = in_offsets[target] == in_offsets[target + 1u64];
+            let skip: bool = match with_carriers {
+                true -> false,
+                false -> empty_in
+            };
+            match skip {
+                true ->
+                    SearchResult {
+                        kind: SEARCH_UNREACHABLE,
+                        step_count: 0u64,
+                        distance: 0i64,
+                        zero_present: false,
+                        zero_distance: 0i64,
+                        zero_step_count: 0u64
+                    },
+                false -> {
+                    zero_bool_slice(has_best, 0u64, node_count);
+                    fill_u64_slice(next_slot, 0u64, node_count, INVALID_INDEX);
+                    has_best[target] = true;
+                    best_dist[target] = 0i64;
+                    frontier[0u64] = FrontierEntry { subject: target, distance: 0i64, parent: INVALID_INDEX };
+                    let init: RelaxState = RelaxState {
+                        status: SEARCH_UNREACHABLE,
+                        hit_or_cycle_index: INVALID_INDEX,
+                        hit_or_cycle_end: INVALID_INDEX,
+                        hit_distance: 0i64,
+                        reached: 1u64,
+                        step_count: 0u64,
+                        next_len: 0u64,
+                        zero_present: false,
+                        zero_distance: 0i64,
+                        zero_index: INVALID_INDEX
+                    };
+                    let fuel: u64 = match node_count < 18446744073709551613u64 {
+                        true -> node_count + 2u64,
+                        false -> node_count
+                    };
+                    let res: RelaxState = backward_rounds(
+                        in_offsets,
+                        in_edges,
+                        carriers,
+                        node_count,
+                        with_carriers,
+                        0u64,
+                        1u64,
+                        frontier,
+                        next_frontier,
+                        next_slot,
+                        has_best,
+                        best_dist,
+                        steps,
+                        init,
+                        fuel
+                    );
+                    match res.step_count <= steps.length {
+                        false ->
+                            SearchResult {
+                                kind: SEARCH_OVERFLOW,
+                                step_count: 0u64,
+                                distance: 0i64,
+                                zero_present: false,
+                                zero_distance: 0i64,
+                                zero_step_count: 0u64
+                            },
+                        true ->
+                            match res.status == SEARCH_CYCLE {
+                                true -> {
+                                    let n: u64 = extract_cycle(
+                                        steps,
+                                        res.step_count,
+                                        res.hit_or_cycle_index,
+                                        target,
+                                        true,
+                                        out_steps,
+                                        cycle_scratch,
+                                        node_count
+                                    );
+                                    SearchResult {
+                                        kind: SEARCH_CYCLE,
+                                        step_count: n,
+                                        distance: res.hit_distance,
+                                        zero_present: false,
+                                        zero_distance: 0i64,
+                                        zero_step_count: 0u64
+                                    }
+                                },
+                                false ->
+                                    match res.zero_present {
+                                        true -> {
+                                            let zn: u64 = extract_backward_path(steps, res.step_count, res.zero_index, out_steps);
+                                            SearchResult {
+                                                kind: SEARCH_UNREACHABLE,
+                                                step_count: 0u64,
+                                                distance: 0i64,
+                                                zero_present: true,
+                                                zero_distance: res.zero_distance,
+                                                zero_step_count: zn
+                                            }
+                                        },
+                                        false ->
+                                            SearchResult {
+                                                kind: res.status,
+                                                step_count: 0u64,
+                                                distance: 0i64,
+                                                zero_present: false,
+                                                zero_distance: 0i64,
+                                                zero_step_count: 0u64
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_steps(
+    dst: @mutable [Step],
+    dst_offset: u64,
+    src: @[Step],
+    pos: u64,
+    len: u64
+)
+    requires len <= src.length
+    requires pos <= len
+    requires dst_offset <= dst.length
+    requires len <= dst.length - dst_offset
+    terminates?
+{
+    match pos < len {
+        false -> {
+        },
+        true -> {
+            dst[dst_offset + pos] = src[pos];
+            append_steps(dst, dst_offset, src, pos + 1u64, len)
+        }
+    }
+}
+
+// Meet-at-zero bidirectional search matching `Prover::meet_at_zero_search`.
+public machine meet_at_zero_search(
+    out_offsets: @[u64],
+    out_edges: @[DirEdge],
+    in_offsets: @[u64],
+    in_edges: @[DirEdge],
+    carriers: @[u64],
+    node_count: u64,
+    goal: OrderEdge,
+    with_carriers: bool,
+    frontier: @mutable [FrontierEntry],
+    next_frontier: @mutable [FrontierEntry],
+    next_slot: @mutable [u64],
+    has_best: @mutable [bool],
+    best_dist: @mutable [i64],
+    steps: @mutable [Step],
+    out_steps: @mutable [Step],
+    back_steps: @mutable [Step],
+    cycle_scratch: @mutable [u64]
+) -> SearchResult
+    requires node_count < out_offsets.length
+    requires node_count < in_offsets.length
+    requires node_count <= carriers.length
+    requires node_count <= has_best.length
+    requires node_count <= best_dist.length
+    requires node_count <= next_slot.length
+    requires node_count <= cycle_scratch.length
+    requires frontier.length == next_frontier.length
+    requires frontier.length >= 1u64
+    terminates?
+{
+    let req: OptI64 = edge_required(goal);
+    match req.present {
+        false -> SearchResult {
+                kind: SEARCH_OVERFLOW,
+                step_count: 0u64,
+                distance: 0i64,
+                zero_present: false,
+                zero_distance: 0i64,
+                zero_step_count: 0u64
+            },
+        true -> {
+            let from: u64 = goal.left.subject;
+            let to: u64 = goal.right.subject;
+            let required: i64 = req.value;
+            match from == SUBJECT_ZERO {
+                true ->
+                    match to == SUBJECT_ZERO {
+                        true ->
+                            SearchResult {
+                                kind: SEARCH_UNREACHABLE,
+                                step_count: 0u64,
+                                distance: 0i64,
+                                zero_present: false,
+                                zero_distance: 0i64,
+                                zero_step_count: 0u64
+                            },
+                        false -> {
+                            let b: SearchResult = backward_search(
+                                in_offsets,
+                                in_edges,
+                                carriers,
+                                node_count,
+                                to,
+                                with_carriers,
+                                frontier,
+                                next_frontier,
+                                next_slot,
+                                has_best,
+                                best_dist,
+                                steps,
+                                out_steps,
+                                cycle_scratch
+                            );
+                            match b.kind == SEARCH_CYCLE {
+                                true -> b,
+                                false ->
+                                    match b.zero_present {
+                                        true ->
+                                            match b.zero_distance >= required {
+                                                true ->
+                                                    SearchResult {
+                                                        kind: SEARCH_PATH,
+                                                        step_count: b.zero_step_count,
+                                                        distance: b.zero_distance,
+                                                        zero_present: true,
+                                                        zero_distance: b.zero_distance,
+                                                        zero_step_count: b.zero_step_count
+                                                    },
+                                                false ->
+                                                    SearchResult {
+                                                        kind: SEARCH_UNREACHABLE,
+                                                        step_count: 0u64,
+                                                        distance: 0i64,
+                                                        zero_present: false,
+                                                        zero_distance: 0i64,
+                                                        zero_step_count: 0u64
+                                                    }
+                                            },
+                                        false ->
+                                            SearchResult {
+                                                kind: SEARCH_UNREACHABLE,
+                                                step_count: 0u64,
+                                                distance: 0i64,
+                                                zero_present: false,
+                                                zero_distance: 0i64,
+                                                zero_step_count: 0u64
+                                            }
+                                    }
+                            }
+                        }
+                    },
+                false ->
+                    match to == SUBJECT_ZERO {
+                        true -> {
+                            let f: SearchResult = forward_search(
+                                out_offsets,
+                                out_edges,
+                                carriers,
+                                node_count,
+                                from,
+                                true,
+                                SUBJECT_ZERO,
+                                required,
+                                false,
+                                with_carriers,
+                                frontier,
+                                next_frontier,
+                                next_slot,
+                                has_best,
+                                best_dist,
+                                steps,
+                                out_steps,
+                                cycle_scratch
+                            );
+                            match f.kind == SEARCH_PATH {
+                                true -> f,
+                                false ->
+                                    match f.kind == SEARCH_CYCLE {
+                                        true -> f,
+                                        false ->
+                                            match f.zero_present {
+                                                true ->
+                                                    match f.zero_distance >= required {
+                                                        true ->
+                                                            SearchResult {
+                                                                kind: SEARCH_PATH,
+                                                                step_count: f.zero_step_count,
+                                                                distance: f.zero_distance,
+                                                                zero_present: true,
+                                                                zero_distance: f.zero_distance,
+                                                                zero_step_count: f.zero_step_count
+                                                            },
+                                                        false ->
+                                                            SearchResult {
+                                                                kind: SEARCH_UNREACHABLE,
+                                                                step_count: 0u64,
+                                                                distance: 0i64,
+                                                                zero_present: false,
+                                                                zero_distance: 0i64,
+                                                                zero_step_count: 0u64
+                                                            }
+                                                    },
+                                                false ->
+                                                    SearchResult {
+                                                        kind: SEARCH_UNREACHABLE,
+                                                        step_count: 0u64,
+                                                        distance: 0i64,
+                                                        zero_present: false,
+                                                        zero_distance: 0i64,
+                                                        zero_step_count: 0u64
+                                                    }
+                                            }
+                                    }
+                            }
+                        },
+                        false -> {
+                            let ord_first: bool = match with_carriers {
+                                true -> false,
+                                false -> edge_is_ordinary(goal)
+                            };
+                            let f1: SearchResult = forward_search(
+                                out_offsets,
+                                out_edges,
+                                carriers,
+                                node_count,
+                                from,
+                                true,
+                                to,
+                                required,
+                                ord_first,
+                                with_carriers,
+                                frontier,
+                                next_frontier,
+                                next_slot,
+                                has_best,
+                                best_dist,
+                                steps,
+                                out_steps,
+                                cycle_scratch
+                            );
+                            let f: SearchResult = match f1.kind == SEARCH_NEEDS_OFFSETS {
+                                true ->
+                                    forward_search(
+                                        out_offsets,
+                                        out_edges,
+                                        carriers,
+                                        node_count,
+                                        from,
+                                        true,
+                                        to,
+                                        required,
+                                        false,
+                                        with_carriers,
+                                        frontier,
+                                        next_frontier,
+                                        next_slot,
+                                        has_best,
+                                        best_dist,
+                                        steps,
+                                        out_steps,
+                                        cycle_scratch
+                                    ),
+                                false -> f1
+                            };
+                            match f.kind == SEARCH_PATH {
+                                true -> f,
+                                false ->
+                                    match f.kind == SEARCH_CYCLE {
+                                        true -> f,
+                                        false ->
+                                            match f.zero_present {
+                                                false ->
+                                                    SearchResult {
+                                                        kind: SEARCH_UNREACHABLE,
+                                                        step_count: 0u64,
+                                                        distance: 0i64,
+                                                        zero_present: false,
+                                                        zero_distance: 0i64,
+                                                        zero_step_count: 0u64
+                                                    },
+                                                true -> {
+                                                    let b: SearchResult = backward_search(
+                                                        in_offsets,
+                                                        in_edges,
+                                                        carriers,
+                                                        node_count,
+                                                        to,
+                                                        with_carriers,
+                                                        frontier,
+                                                        next_frontier,
+                                                        next_slot,
+                                                        has_best,
+                                                        best_dist,
+                                                        steps,
+                                                        back_steps,
+                                                        cycle_scratch
+                                                    );
+                                                    match b.kind == SEARCH_CYCLE {
+                                                        true -> {
+                                                            match b.step_count <= back_steps.length {
+                                                                true ->
+                                                                    match b.step_count <= out_steps.length {
+                                                                        true -> {
+                                                                            append_steps(out_steps, 0u64, back_steps, 0u64, b.step_count)
+                                                                        },
+                                                                        false -> {
+                                                                        }
+                                                                    },
+                                                                false -> {
+                                                                }
+                                                            };
+                                                            b
+                                                        },
+                                                        false ->
+                                                            match b.zero_present {
+                                                                false ->
+                                                                    SearchResult {
+                                                                        kind: SEARCH_UNREACHABLE,
+                                                                        step_count: 0u64,
+                                                                        distance: 0i64,
+                                                                        zero_present: false,
+                                                                        zero_distance: 0i64,
+                                                                        zero_step_count: 0u64
+                                                                    },
+                                                                true -> {
+                                                                    let combined: OptI64 = checked_add_i64(f.zero_distance, b.zero_distance);
+                                                                    match combined.present {
+                                                                        false ->
+                                                                            SearchResult {
+                                                                                kind: SEARCH_OVERFLOW,
+                                                                                step_count: 0u64,
+                                                                                distance: 0i64,
+                                                                                zero_present: false,
+                                                                                zero_distance: 0i64,
+                                                                                zero_step_count: 0u64
+                                                                            },
+                                                                        true ->
+                                                                            match combined.value >= required {
+                                                                                false ->
+                                                                                    SearchResult {
+                                                                                        kind: SEARCH_UNREACHABLE,
+                                                                                        step_count: 0u64,
+                                                                                        distance: 0i64,
+                                                                                        zero_present: false,
+                                                                                        zero_distance: 0i64,
+                                                                                        zero_step_count: 0u64
+                                                                                    },
+                                                                                true ->
+                                                                                    match f.zero_step_count <= out_steps.length {
+                                                                                        true ->
+                                                                                            match b.zero_step_count <= back_steps.length {
+                                                                                                true ->
+                                                                                                    match b.zero_step_count <= out_steps.length - f.zero_step_count {
+                                                                                                        true -> {
+                                                                                                            append_steps(
+                                                                                                                out_steps,
+                                                                                                                f.zero_step_count,
+                                                                                                                back_steps,
+                                                                                                                0u64,
+                                                                                                                b.zero_step_count
+                                                                                                            );
+                                                                                                            SearchResult {
+                                                                                                                kind: SEARCH_PATH,
+                                                                                                                step_count: f.zero_step_count + b.zero_step_count,
+                                                                                                                distance: combined.value,
+                                                                                                                zero_present: true,
+                                                                                                                zero_distance: combined.value,
+                                                                                                                zero_step_count: f.zero_step_count + b.zero_step_count
+                                                                                                            }
+                                                                                                        },
+                                                                                                        false ->
+                                                                                                            SearchResult {
+                                                                                                                kind: SEARCH_OVERFLOW,
+                                                                                                                step_count: 0u64,
+                                                                                                                distance: 0i64,
+                                                                                                                zero_present: false,
+                                                                                                                zero_distance: 0i64,
+                                                                                                                zero_step_count: 0u64
+                                                                                                            }
+                                                                                                    },
+                                                                                                false ->
+                                                                                                    SearchResult {
+                                                                                                        kind: SEARCH_OVERFLOW,
+                                                                                                        step_count: 0u64,
+                                                                                                        distance: 0i64,
+                                                                                                        zero_present: false,
+                                                                                                        zero_distance: 0i64,
+                                                                                                        zero_step_count: 0u64
+                                                                                                    }
+                                                                                            },
+                                                                                        false ->
+                                                                                            SearchResult {
+                                                                                                kind: SEARCH_OVERFLOW,
+                                                                                                step_count: 0u64,
+                                                                                                distance: 0i64,
+                                                                                                zero_present: false,
+                                                                                                zero_distance: 0i64,
+                                                                                                zero_step_count: 0u64
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine seed_positive_starts(
+    pos_starts: @[u64],
+    pos_start_count: u64,
+    pos: u64,
+    node_count: u64,
+    has_best: @mutable [bool],
+    best_dist: @mutable [i64],
+    frontier: @mutable [FrontierEntry],
+    frontier_len: u64
+) -> u64
+    requires pos_start_count <= pos_starts.length
+    requires pos <= pos_start_count
+    requires node_count <= has_best.length
+    requires node_count <= best_dist.length
+    requires frontier_len <= frontier.length
+    terminates?
+{
+    match pos < pos_start_count {
+        false -> frontier_len,
+        true -> {
+            let s: u64 = pos_starts[pos];
+            let next_len: u64 = match s < node_count {
+                true ->
+                    match s < has_best.length {
+                        true ->
+                            match s < best_dist.length {
+                                true ->
+                                    match has_best[s] {
+                                        false ->
+                                            match frontier_len < frontier.length {
+                                                true -> {
+                                                    has_best[s] = true;
+                                                    best_dist[s] = 0i64;
+                                                    frontier[frontier_len] = FrontierEntry { subject: s, distance: 0i64, parent: INVALID_INDEX };
+                                                    frontier_len + 1u64
+                                                },
+                                                false -> frontier_len
+                                            },
+                                        true -> frontier_len
+                                    },
+                                false -> frontier_len
+                            },
+                        false -> frontier_len
+                    },
+                false -> frontier_len
+            };
+            seed_positive_starts(pos_starts, pos_start_count, pos + 1u64, node_count, has_best, best_dist, frontier, next_len)
+        }
+    }
+}
+
+machine relax_contradiction_edges(
+    out_edges: @[DirEdge],
+    edge_pos: u64,
+    edge_end: u64,
+    at: u64,
+    at_dist: i64,
+    at_parent: u64,
+    depth: u64,
+    node_count: u64,
+    has_best: @mutable [bool],
+    best_dist: @mutable [i64],
+    steps: @mutable [Step],
+    next_frontier: @mutable [FrontierEntry],
+    next_slot: @mutable [u64],
+    st: RelaxState
+) -> RelaxState
+    requires edge_end <= out_edges.length
+    requires edge_pos <= edge_end
+    requires node_count <= has_best.length
+    requires node_count <= best_dist.length
+    requires node_count <= next_slot.length
+    requires st.step_count <= steps.length
+    requires st.next_len <= next_frontier.length
+    terminates?
+{
+    match edge_pos < edge_end {
+        false -> st,
+        true -> {
+            let e: DirEdge = out_edges[edge_pos];
+            let sum: OptI64 = checked_add_i64(at_dist, e.weight);
+            match sum.present {
+                false ->
+                    relax_contradiction_edges(
+                        out_edges,
+                        edge_pos + 1u64,
+                        edge_end,
+                        at,
+                        at_dist,
+                        at_parent,
+                        depth,
+                        node_count,
+                        has_best,
+                        best_dist,
+                        steps,
+                        next_frontier,
+                        next_slot,
+                        st
+                    ),
+                true -> {
+                    let nb: u64 = e.neighbor;
+                    match nb < node_count {
+                        false ->
+                            relax_contradiction_edges(
+                                out_edges,
+                                edge_pos + 1u64,
+                                edge_end,
+                                at,
+                                at_dist,
+                                at_parent,
+                                depth,
+                                node_count,
+                                has_best,
+                                best_dist,
+                                steps,
+                                next_frontier,
+                                next_slot,
+                                st
+                            ),
+                        true -> {
+                            let prior: bool = has_best[nb];
+                            let imp: bool = match prior {
+                                false -> true,
+                                true -> sum.value > best_dist[nb]
+                            };
+                            match imp {
+                                false ->
+                                    relax_contradiction_edges(
+                                        out_edges,
+                                        edge_pos + 1u64,
+                                        edge_end,
+                                        at,
+                                        at_dist,
+                                        at_parent,
+                                        depth,
+                                        node_count,
+                                        has_best,
+                                        best_dist,
+                                        steps,
+                                        next_frontier,
+                                        next_slot,
+                                        st
+                                    ),
+                                true ->
+                                    match st.step_count < steps.length {
+                                        false ->
+                                            RelaxState {
+                                                status: SEARCH_OVERFLOW,
+                                                hit_or_cycle_index: INVALID_INDEX,
+                                                hit_or_cycle_end: INVALID_INDEX,
+                                                hit_distance: 0i64,
+                                                reached: st.reached,
+                                                step_count: st.step_count,
+                                                next_len: st.next_len,
+                                                zero_present: false,
+                                                zero_distance: 0i64,
+                                                zero_index: INVALID_INDEX
+                                            },
+                                        true -> {
+                                            let nr: u64 = match prior {
+                                                true -> st.reached,
+                                                false ->
+                                                    match st.reached < node_count {
+                                                        true -> st.reached + 1u64,
+                                                        false -> st.reached
+                                                    }
+                                            };
+                                            has_best[nb] = true;
+                                            best_dist[nb] = sum.value;
+                                            let idx: u64 = st.step_count;
+                                            steps[idx] = Step {
+                                                premise_kind: PREMISE_FACT,
+                                                fact_or_subject: e.fact_index,
+                                                reverse: e.reverse,
+                                                from: at,
+                                                parent: at_parent
+                                            };
+                                            let nsc: u64 = idx + 1u64;
+                                            match depth >= nr {
+                                                true ->
+                                                    RelaxState {
+                                                        status: SEARCH_CYCLE,
+                                                        hit_or_cycle_index: idx,
+                                                        hit_or_cycle_end: nb,
+                                                        hit_distance: sum.value,
+                                                        reached: nr,
+                                                        step_count: nsc,
+                                                        next_len: st.next_len,
+                                                        zero_present: false,
+                                                        zero_distance: 0i64,
+                                                        zero_index: INVALID_INDEX
+                                                    },
+                                                false -> {
+                                                    let nl: u64 = push_next_frontier(next_frontier, st.next_len, next_slot, node_count, nb, sum.value, idx);
+                                                    relax_contradiction_edges(
+                                                        out_edges,
+                                                        edge_pos + 1u64,
+                                                        edge_end,
+                                                        at,
+                                                        at_dist,
+                                                        at_parent,
+                                                        depth,
+                                                        node_count,
+                                                        has_best,
+                                                        best_dist,
+                                                        steps,
+                                                        next_frontier,
+                                                        next_slot,
+                                                        RelaxState {
+                                                            status: SEARCH_UNREACHABLE,
+                                                            hit_or_cycle_index: INVALID_INDEX,
+                                                            hit_or_cycle_end: INVALID_INDEX,
+                                                            hit_distance: 0i64,
+                                                            reached: nr,
+                                                            step_count: nsc,
+                                                            next_len: nl,
+                                                            zero_present: false,
+                                                            zero_distance: 0i64,
+                                                            zero_index: INVALID_INDEX
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine relax_zero_carriers(
+    active_subjects: @[u64],
+    active_count: u64,
+    pos: u64,
+    carriers: @[u64],
+    at_dist: i64,
+    at_parent: u64,
+    depth: u64,
+    node_count: u64,
+    has_best: @mutable [bool],
+    best_dist: @mutable [i64],
+    steps: @mutable [Step],
+    next_frontier: @mutable [FrontierEntry],
+    next_slot: @mutable [u64],
+    st: RelaxState
+) -> RelaxState
+    requires active_count <= active_subjects.length
+    requires pos <= active_count
+    requires node_count <= carriers.length
+    requires node_count <= has_best.length
+    requires node_count <= best_dist.length
+    requires node_count <= next_slot.length
+    requires st.step_count <= steps.length
+    requires st.next_len <= next_frontier.length
+    terminates?
+{
+    match pos < active_count {
+        false -> st,
+        true -> {
+            let subj: u64 = active_subjects[pos];
+            match subj < node_count && subj < carriers.length && subj < has_best.length && subj < best_dist.length {
+                false ->
+                    relax_zero_carriers(
+                        active_subjects,
+                        active_count,
+                        pos + 1u64,
+                        carriers,
+                        at_dist,
+                        at_parent,
+                        depth,
+                        node_count,
+                        has_best,
+                        best_dist,
+                        steps,
+                        next_frontier,
+                        next_slot,
+                        st
+                    ),
+                true -> {
+                    let cw: OptI64 = carrier_lower_weight(carriers[subj]);
+                    match cw.present {
+                        false ->
+                            relax_zero_carriers(
+                                active_subjects,
+                                active_count,
+                                pos + 1u64,
+                                carriers,
+                                at_dist,
+                                at_parent,
+                                depth,
+                                node_count,
+                                has_best,
+                                best_dist,
+                                steps,
+                                next_frontier,
+                                next_slot,
+                                st
+                            ),
+                        true -> {
+                            let sum: OptI64 = checked_add_i64(at_dist, cw.value);
+                            match sum.present {
+                                false ->
+                                    relax_zero_carriers(
+                                        active_subjects,
+                                        active_count,
+                                        pos + 1u64,
+                                        carriers,
+                                        at_dist,
+                                        at_parent,
+                                        depth,
+                                        node_count,
+                                        has_best,
+                                        best_dist,
+                                        steps,
+                                        next_frontier,
+                                        next_slot,
+                                        st
+                                    ),
+                                true -> {
+                                    let prior: bool = has_best[subj];
+                                    let imp: bool = match prior {
+                                        false -> true,
+                                        true -> sum.value > best_dist[subj]
+                                    };
+                                    match imp {
+                                        false ->
+                                            relax_zero_carriers(
+                                                active_subjects,
+                                                active_count,
+                                                pos + 1u64,
+                                                carriers,
+                                                at_dist,
+                                                at_parent,
+                                                depth,
+                                                node_count,
+                                                has_best,
+                                                best_dist,
+                                                steps,
+                                                next_frontier,
+                                                next_slot,
+                                                st
+                                            ),
+                                        true ->
+                                            match st.step_count < steps.length {
+                                                false ->
+                                                    RelaxState {
+                                                        status: SEARCH_OVERFLOW,
+                                                        hit_or_cycle_index: INVALID_INDEX,
+                                                        hit_or_cycle_end: INVALID_INDEX,
+                                                        hit_distance: 0i64,
+                                                        reached: st.reached,
+                                                        step_count: st.step_count,
+                                                        next_len: st.next_len,
+                                                        zero_present: false,
+                                                        zero_distance: 0i64,
+                                                        zero_index: INVALID_INDEX
+                                                    },
+                                                true -> {
+                                                    let nr: u64 = match prior {
+                                                        true -> st.reached,
+                                                        false ->
+                                                            match st.reached < node_count {
+                                                                true -> st.reached + 1u64,
+                                                                false -> st.reached
+                                                            }
+                                                    };
+                                                    has_best[subj] = true;
+                                                    best_dist[subj] = sum.value;
+                                                    let idx: u64 = st.step_count;
+                                                    steps[idx] = Step {
+                                                        premise_kind: PREMISE_CARRIER_LOWER,
+                                                        fact_or_subject: subj,
+                                                        reverse: false,
+                                                        from: SUBJECT_ZERO,
+                                                        parent: at_parent
+                                                    };
+                                                    let nsc: u64 = idx + 1u64;
+                                                    match depth >= nr {
+                                                        true ->
+                                                            RelaxState {
+                                                                status: SEARCH_CYCLE,
+                                                                hit_or_cycle_index: idx,
+                                                                hit_or_cycle_end: subj,
+                                                                hit_distance: sum.value,
+                                                                reached: nr,
+                                                                step_count: nsc,
+                                                                next_len: st.next_len,
+                                                                zero_present: false,
+                                                                zero_distance: 0i64,
+                                                                zero_index: INVALID_INDEX
+                                                            },
+                                                        false -> {
+                                                            let nl: u64 = push_next_frontier(
+                                                                next_frontier,
+                                                                st.next_len,
+                                                                next_slot,
+                                                                node_count,
+                                                                subj,
+                                                                sum.value,
+                                                                idx
+                                                            );
+                                                            relax_zero_carriers(
+                                                                active_subjects,
+                                                                active_count,
+                                                                pos + 1u64,
+                                                                carriers,
+                                                                at_dist,
+                                                                at_parent,
+                                                                depth,
+                                                                node_count,
+                                                                has_best,
+                                                                best_dist,
+                                                                steps,
+                                                                next_frontier,
+                                                                next_slot,
+                                                                RelaxState {
+                                                                    status: SEARCH_UNREACHABLE,
+                                                                    hit_or_cycle_index: INVALID_INDEX,
+                                                                    hit_or_cycle_end: INVALID_INDEX,
+                                                                    hit_distance: 0i64,
+                                                                    reached: nr,
+                                                                    step_count: nsc,
+                                                                    next_len: nl,
+                                                                    zero_present: false,
+                                                                    zero_distance: 0i64,
+                                                                    zero_index: INVALID_INDEX
+                                                                }
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine expand_contradiction_frontier(
+    out_offsets: @[u64],
+    out_edges: @[DirEdge],
+    carriers: @[u64],
+    active_subjects: @[u64],
+    active_count: u64,
+    node_count: u64,
+    frontier: @[FrontierEntry],
+    frontier_pos: u64,
+    frontier_len: u64,
+    depth: u64,
+    has_best: @mutable [bool],
+    best_dist: @mutable [i64],
+    steps: @mutable [Step],
+    next_frontier: @mutable [FrontierEntry],
+    next_slot: @mutable [u64],
+    st: RelaxState
+) -> RelaxState
+    requires node_count < out_offsets.length
+    requires node_count <= carriers.length
+    requires active_count <= active_subjects.length
+    requires node_count <= has_best.length
+    requires node_count <= best_dist.length
+    requires node_count <= next_slot.length
+    requires frontier_len <= frontier.length
+    requires frontier_pos <= frontier_len
+    requires st.step_count <= steps.length
+    requires st.next_len <= next_frontier.length
+    terminates?
+{
+    match frontier_pos < frontier_len {
+        false -> st,
+        true -> {
+            let entry: FrontierEntry = frontier[frontier_pos];
+            let at: u64 = entry.subject;
+            match at < node_count {
+                false ->
+                    expand_contradiction_frontier(
+                        out_offsets,
+                        out_edges,
+                        carriers,
+                        active_subjects,
+                        active_count,
+                        node_count,
+                        frontier,
+                        frontier_pos + 1u64,
+                        frontier_len,
+                        depth,
+                        has_best,
+                        best_dist,
+                        steps,
+                        next_frontier,
+                        next_slot,
+                        st
+                    ),
+                true -> {
+                    let e_start: u64 = out_offsets[at];
+                    let e_end: u64 = out_offsets[at + 1u64];
+                    let st1: RelaxState = match e_start <= e_end {
+                        true ->
+                            match e_end <= out_edges.length {
+                                true ->
+                                    relax_contradiction_edges(
+                                        out_edges,
+                                        e_start,
+                                        e_end,
+                                        at,
+                                        entry.distance,
+                                        entry.parent,
+                                        depth,
+                                        node_count,
+                                        has_best,
+                                        best_dist,
+                                        steps,
+                                        next_frontier,
+                                        next_slot,
+                                        st
+                                    ),
+                                false -> st
+                            },
+                        false -> st
+                    };
+                    match st1.status != SEARCH_UNREACHABLE {
+                        true -> st1,
+                        false -> {
+                            mutable st2: RelaxState = st1;
+                            match at == SUBJECT_ZERO {
+                                true ->
+                                    match st2.step_count <= steps.length {
+                                        true ->
+                                            match st2.next_len <= next_frontier.length {
+                                                true -> {
+                                                    st2 = relax_zero_carriers(
+                                                        active_subjects,
+                                                        active_count,
+                                                        0u64,
+                                                        carriers,
+                                                        entry.distance,
+                                                        entry.parent,
+                                                        depth,
+                                                        node_count,
+                                                        has_best,
+                                                        best_dist,
+                                                        steps,
+                                                        next_frontier,
+                                                        next_slot,
+                                                        st2
+                                                    );
+                                                },
+                                                false -> {
+                                                }
+                                            },
+                                        false -> {
+                                        }
+                                    },
+                                false -> {
+                                    let cw: OptI64 = carrier_upper_weight(carriers[at]);
+                                    match cw.present {
+                                        true -> {
+                                            let sum: OptI64 = checked_add_i64(entry.distance, cw.value);
+                                            match sum.present {
+                                                true -> {
+                                                    let zp: bool = has_best[SUBJECT_ZERO];
+                                                    let zimp: bool = match zp {
+                                                        false -> true,
+                                                        true -> sum.value > best_dist[SUBJECT_ZERO]
+                                                    };
+                                                    match zimp {
+                                                        true ->
+                                                            match st2.step_count < steps.length {
+                                                                true -> {
+                                                                    let nr: u64 = match zp {
+                                                                        true -> st2.reached,
+                                                                        false ->
+                                                                            match st2.reached < node_count {
+                                                                                true -> st2.reached + 1u64,
+                                                                                false -> st2.reached
+                                                                            }
+                                                                    };
+                                                                    has_best[SUBJECT_ZERO] = true;
+                                                                    best_dist[SUBJECT_ZERO] = sum.value;
+                                                                    let zidx: u64 = st2.step_count;
+                                                                    steps[zidx] = Step {
+                                                                        premise_kind: PREMISE_CARRIER_UPPER,
+                                                                        fact_or_subject: at,
+                                                                        reverse: false,
+                                                                        from: at,
+                                                                        parent: entry.parent
+                                                                    };
+                                                                    let nsc: u64 = zidx + 1u64;
+                                                                    match depth >= nr {
+                                                                        true -> {
+                                                                            st2 = RelaxState {
+                                                                                status: SEARCH_CYCLE,
+                                                                                hit_or_cycle_index: zidx,
+                                                                                hit_or_cycle_end: SUBJECT_ZERO,
+                                                                                hit_distance: sum.value,
+                                                                                reached: nr,
+                                                                                step_count: nsc,
+                                                                                next_len: st2.next_len,
+                                                                                zero_present: false,
+                                                                                zero_distance: 0i64,
+                                                                                zero_index: INVALID_INDEX
+                                                                            };
+                                                                        },
+                                                                        false ->
+                                                                            match st2.next_len <= next_frontier.length {
+                                                                                true -> {
+                                                                                    let nl: u64 = push_next_frontier(
+                                                                                        next_frontier,
+                                                                                        st2.next_len,
+                                                                                        next_slot,
+                                                                                        node_count,
+                                                                                        SUBJECT_ZERO,
+                                                                                        sum.value,
+                                                                                        zidx
+                                                                                    );
+                                                                                    st2 = RelaxState {
+                                                                                        status: SEARCH_UNREACHABLE,
+                                                                                        hit_or_cycle_index: INVALID_INDEX,
+                                                                                        hit_or_cycle_end: INVALID_INDEX,
+                                                                                        hit_distance: 0i64,
+                                                                                        reached: nr,
+                                                                                        step_count: nsc,
+                                                                                        next_len: nl,
+                                                                                        zero_present: false,
+                                                                                        zero_distance: 0i64,
+                                                                                        zero_index: INVALID_INDEX
+                                                                                    };
+                                                                                },
+                                                                                false -> {
+                                                                                }
+                                                                            }
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                }
+                                                            },
+                                                        false -> {
+                                                        }
+                                                    }
+                                                },
+                                                false -> {
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                        }
+                                    }
+                                }
+                            };
+                            match st2.status != SEARCH_UNREACHABLE {
+                                true -> st2,
+                                false ->
+                                    match st2.step_count <= steps.length {
+                                        true ->
+                                            match st2.next_len <= next_frontier.length {
+                                                true ->
+                                                    expand_contradiction_frontier(
+                                                        out_offsets,
+                                                        out_edges,
+                                                        carriers,
+                                                        active_subjects,
+                                                        active_count,
+                                                        node_count,
+                                                        frontier,
+                                                        frontier_pos + 1u64,
+                                                        frontier_len,
+                                                        depth,
+                                                        has_best,
+                                                        best_dist,
+                                                        steps,
+                                                        next_frontier,
+                                                        next_slot,
+                                                        st2
+                                                    ),
+                                                false -> st2
+                                            },
+                                        false -> st2
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine contradiction_rounds(
+    out_offsets: @[u64],
+    out_edges: @[DirEdge],
+    carriers: @[u64],
+    active_subjects: @[u64],
+    active_count: u64,
+    node_count: u64,
+    depth: u64,
+    frontier_len: u64,
+    frontier: @mutable [FrontierEntry],
+    next_frontier: @mutable [FrontierEntry],
+    next_slot: @mutable [u64],
+    has_best: @mutable [bool],
+    best_dist: @mutable [i64],
+    steps: @mutable [Step],
+    st: RelaxState,
+    fuel: u64
+) -> RelaxState
+    requires node_count < out_offsets.length
+    requires node_count <= carriers.length
+    requires active_count <= active_subjects.length
+    requires node_count <= has_best.length
+    requires node_count <= best_dist.length
+    requires node_count <= next_slot.length
+    requires frontier_len <= frontier.length
+    requires frontier.length == next_frontier.length
+    requires st.step_count <= steps.length
+    terminates?
+{
+    match fuel == 0u64 {
+        true -> st,
+        false ->
+            match frontier_len == 0u64 {
+                true -> st,
+                false -> {
+                    let next_depth: u64 = match depth < 18446744073709551614u64 {
+                        true -> depth + 1u64,
+                        false -> depth
+                    };
+                    let round_in: RelaxState = RelaxState {
+                        status: SEARCH_UNREACHABLE,
+                        hit_or_cycle_index: INVALID_INDEX,
+                        hit_or_cycle_end: INVALID_INDEX,
+                        hit_distance: 0i64,
+                        reached: st.reached,
+                        step_count: st.step_count,
+                        next_len: 0u64,
+                        zero_present: false,
+                        zero_distance: 0i64,
+                        zero_index: INVALID_INDEX
+                    };
+                    let res: RelaxState = expand_contradiction_frontier(
+                        out_offsets,
+                        out_edges,
+                        carriers,
+                        active_subjects,
+                        active_count,
+                        node_count,
+                        frontier,
+                        0u64,
+                        frontier_len,
+                        next_depth,
+                        has_best,
+                        best_dist,
+                        steps,
+                        next_frontier,
+                        next_slot,
+                        round_in
+                    );
+                    match res.next_len <= next_frontier.length {
+                        true -> {
+                            clear_next_slots(next_frontier, res.next_len, 0u64, next_slot, node_count)
+                        },
+                        false -> {
+                        }
+                    };
+                    match res.status != SEARCH_UNREACHABLE {
+                        true -> res,
+                        false ->
+                            match res.next_len <= frontier.length {
+                                true ->
+                                    match res.step_count <= steps.length {
+                                        true -> {
+                                            copy_frontier(next_frontier, frontier, 0u64, res.next_len);
+                                            contradiction_rounds(
+                                                out_offsets,
+                                                out_edges,
+                                                carriers,
+                                                active_subjects,
+                                                active_count,
+                                                node_count,
+                                                next_depth,
+                                                res.next_len,
+                                                frontier,
+                                                next_frontier,
+                                                next_slot,
+                                                has_best,
+                                                best_dist,
+                                                steps,
+                                                res,
+                                                fuel - 1u64
+                                            )
+                                        },
+                                        false -> res
+                                    },
+                                false -> res
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine contradiction_search(
+    out_offsets: @[u64],
+    out_edges: @[DirEdge],
+    carriers: @[u64],
+    pos_starts: @[u64],
+    pos_start_count: u64,
+    active_subjects: @[u64],
+    active_count: u64,
+    node_count: u64,
+    frontier: @mutable [FrontierEntry],
+    next_frontier: @mutable [FrontierEntry],
+    next_slot: @mutable [u64],
+    has_best: @mutable [bool],
+    best_dist: @mutable [i64],
+    steps: @mutable [Step],
+    out_steps: @mutable [Step],
+    cycle_scratch: @mutable [u64]
+) -> SearchResult
+    requires node_count < out_offsets.length
+    requires node_count <= carriers.length
+    requires pos_start_count <= pos_starts.length
+    requires active_count <= active_subjects.length
+    requires node_count <= has_best.length
+    requires node_count <= best_dist.length
+    requires node_count <= next_slot.length
+    requires node_count <= cycle_scratch.length
+    requires frontier.length == next_frontier.length
+    terminates?
+{
+    match pos_start_count == 0u64 {
+        true -> SearchResult {
+                kind: SEARCH_UNREACHABLE,
+                step_count: 0u64,
+                distance: 0i64,
+                zero_present: false,
+                zero_distance: 0i64,
+                zero_step_count: 0u64
+            },
+        false -> {
+            zero_bool_slice(has_best, 0u64, node_count);
+            fill_u64_slice(next_slot, 0u64, node_count, INVALID_INDEX);
+            let seeded: u64 = seed_positive_starts(pos_starts, pos_start_count, 0u64, node_count, has_best, best_dist, frontier, 0u64);
+            let init: RelaxState = RelaxState {
+                status: SEARCH_UNREACHABLE,
+                hit_or_cycle_index: INVALID_INDEX,
+                hit_or_cycle_end: INVALID_INDEX,
+                hit_distance: 0i64,
+                reached: seeded,
+                step_count: 0u64,
+                next_len: 0u64,
+                zero_present: false,
+                zero_distance: 0i64,
+                zero_index: INVALID_INDEX
+            };
+            let fuel: u64 = match node_count < 18446744073709551613u64 {
+                true -> node_count + 2u64,
+                false -> node_count
+            };
+            match seeded <= frontier.length {
+                false ->
+                    SearchResult {
+                        kind: SEARCH_OVERFLOW,
+                        step_count: 0u64,
+                        distance: 0i64,
+                        zero_present: false,
+                        zero_distance: 0i64,
+                        zero_step_count: 0u64
+                    },
+                true -> {
+                    let res: RelaxState = contradiction_rounds(
+                        out_offsets,
+                        out_edges,
+                        carriers,
+                        active_subjects,
+                        active_count,
+                        node_count,
+                        0u64,
+                        seeded,
+                        frontier,
+                        next_frontier,
+                        next_slot,
+                        has_best,
+                        best_dist,
+                        steps,
+                        init,
+                        fuel
+                    );
+                    match res.step_count <= steps.length {
+                        false ->
+                            SearchResult {
+                                kind: SEARCH_OVERFLOW,
+                                step_count: 0u64,
+                                distance: 0i64,
+                                zero_present: false,
+                                zero_distance: 0i64,
+                                zero_step_count: 0u64
+                            },
+                        true ->
+                            match res.status == SEARCH_CYCLE {
+                                true -> {
+                                    let n: u64 = extract_cycle(
+                                        steps,
+                                        res.step_count,
+                                        res.hit_or_cycle_index,
+                                        res.hit_or_cycle_end,
+                                        false,
+                                        out_steps,
+                                        cycle_scratch,
+                                        node_count
+                                    );
+                                    SearchResult {
+                                        kind: SEARCH_CYCLE,
+                                        step_count: n,
+                                        distance: res.hit_distance,
+                                        zero_present: false,
+                                        zero_distance: 0i64,
+                                        zero_step_count: 0u64
+                                    }
+                                },
+                                false ->
+                                    SearchResult {
+                                        kind: SEARCH_UNREACHABLE,
+                                        step_count: 0u64,
+                                        distance: 0i64,
+                                        zero_present: false,
+                                        zero_distance: 0i64,
+                                        zero_step_count: 0u64
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

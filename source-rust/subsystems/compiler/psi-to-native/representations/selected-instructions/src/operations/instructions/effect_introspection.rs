@@ -458,8 +458,9 @@ impl SelectedInstructionKind {
             | Self::PackedSubF32x8Reg
             | Self::PackedMulF32x8Reg
             | Self::PackedFmaF32x8Reg
-            | Self::PackedSdotAddI8x32ToI32x8Reg
+            | Self::PackedSdotAddI8x32ToI32x8Reg { .. }
             | Self::PackedUsdotAddU8I8x32ToI32x8Reg
+            | Self::PackedAvxVnniDotAddU8I8x32Reg
             | Self::PackedConvertF16x8ToF32x8Reg
             | Self::PackedConvertF32x8ToF16x8Reg
             | Self::PackedHsumF32x8ToF32Reg
@@ -484,6 +485,9 @@ impl SelectedInstructionKind {
             | Self::PackedMaxF32x8Reg
             | Self::PackedConvertF32x8ToI32x8SaturatingReg
             | Self::PackedConvertI32x8ToF32x8Reg
+            | Self::PackedCmpGtI16x16Reg
+            | Self::PackedAndNotU8x32Reg
+            | Self::PackedAbsDiffI16x16Reg
             | Self::PackedWidenU8x16ToI16x16Reg
             | Self::PackedWidenI16x8ToI32x8Reg
             | Self::PackedAddU8x32Reg
@@ -504,6 +508,7 @@ impl SelectedInstructionKind {
             | Self::PackedUnpackHighQuadwordsI16x16Reg
             | Self::PackedNarrowPairInLanesI16x16ToU8x32Reg
             | Self::PackedBlendHalvesI256Reg
+            | Self::PackedInsertHigh128Of256Reg
             | Self::PackedExtractLow128Of256Reg
             | Self::PackedExtractHigh128Of256Reg
             | Self::PackedWidenLowInLanesU8x32Reg
@@ -1408,8 +1413,9 @@ impl SelectedInstructionKind {
             | Self::PackedSubF32x8Reg
             | Self::PackedMulF32x8Reg
             | Self::PackedFmaF32x8Reg
-            | Self::PackedSdotAddI8x32ToI32x8Reg
+            | Self::PackedSdotAddI8x32ToI32x8Reg { .. }
             | Self::PackedUsdotAddU8I8x32ToI32x8Reg
+            | Self::PackedAvxVnniDotAddU8I8x32Reg
             | Self::PackedConvertF16x8ToF32x8Reg
             | Self::PackedConvertF32x8ToF16x8Reg
             | Self::PackedHsumF32x8ToF32Reg
@@ -1434,6 +1440,9 @@ impl SelectedInstructionKind {
             | Self::PackedMaxF32x8Reg
             | Self::PackedConvertF32x8ToI32x8SaturatingReg
             | Self::PackedConvertI32x8ToF32x8Reg
+            | Self::PackedCmpGtI16x16Reg
+            | Self::PackedAndNotU8x32Reg
+            | Self::PackedAbsDiffI16x16Reg
             | Self::PackedWidenU8x16ToI16x16Reg
             | Self::PackedWidenI16x8ToI32x8Reg
             | Self::PackedAddU8x32Reg
@@ -1454,6 +1463,7 @@ impl SelectedInstructionKind {
             | Self::PackedUnpackHighQuadwordsI16x16Reg
             | Self::PackedNarrowPairInLanesI16x16ToU8x32Reg
             | Self::PackedBlendHalvesI256Reg
+            | Self::PackedInsertHigh128Of256Reg
             | Self::PackedExtractLow128Of256Reg
             | Self::PackedExtractHigh128Of256Reg
             | Self::PackedWidenLowInLanesU8x32Reg

@@ -1,0 +1,2524 @@
+/*
+psi/semantics/proofs/bounded/elaboration_driver/elaboration_driver.omg:
+1:1 Omega port of the iterative `Elaboration` driver (`Scope`, `PartialNode`,
+inline `ChildEvidence`, `Case`/`CaseParts`, `disjunction_intro`, `drive`, and
+`finish_regular` dispatch) from
+`source-rust/subsystems/compiler/psi/semantics/proofs/bounded/bounded_denotation/elaboration.rs`.
+
+Includes winning zero-allocation designs:
+- Inline 3-slot `ChildEvidence` buffer on `PartialNode` (no heap allocation for
+  0..=3 child proof nodes).
+- Closed-form `(leading_ones, trailing_zero)` tag plan in `disjunction_intro`
+  with pre-interned `TwoZero`/`TwoOne` handles (zero tag-stack allocation).
+- Direct swapped-endpoint check in `EqualitySymmetry` (zero proposition cloning).
+- Upfront arity and conjunct-conclusion validation in `ConjunctionIntroduction`.
+*/
+
+public const MAX_ELABORATION_STEPS: u64 = 4096u64;
+public const INVALID_NODE: u32 = 4294967295u32;
+public const INVALID_TERM: u32 = 4294967295u32;
+
+public const PROP_ATOM: u8 = 0u8;
+public const PROP_EQUAL: u8 = 1u8;
+public const PROP_IMPLICATION: u8 = 2u8;
+public const PROP_CONJUNCTION: u8 = 3u8;
+public const PROP_DISJUNCTION: u8 = 4u8;
+
+public const RULE_ASSUMPTION: u8 = 0u8;
+public const RULE_SEMANTIC_AXIOM: u8 = 1u8;
+public const RULE_PRIMITIVE: u8 = 2u8;
+public const RULE_CONJUNCTION_INTRO: u8 = 3u8;
+public const RULE_CONJUNCTION_ELIM: u8 = 4u8;
+public const RULE_DISJUNCTION_INTRO: u8 = 5u8;
+public const RULE_DISJUNCTION_ELIM: u8 = 6u8;
+public const RULE_IMPLICATION_INTRO: u8 = 7u8;
+public const RULE_IMPLICATION_ELIM: u8 = 8u8;
+public const RULE_EQUALITY_SYMMETRY: u8 = 9u8;
+public const RULE_EQUALITY_TRANSITIVITY: u8 = 10u8;
+
+public const TERM_VAR: u8 = 0u8;
+public const TERM_TWO_ZERO: u8 = 1u8;
+public const TERM_TWO_ONE: u8 = 2u8;
+public const TERM_PAIR: u8 = 3u8;
+public const TERM_FST: u8 = 4u8;
+public const TERM_SND: u8 = 5u8;
+public const TERM_LAM: u8 = 6u8;
+public const TERM_APP: u8 = 7u8;
+public const TERM_ASCRIBE: u8 = 8u8;
+public const TERM_TAGGED_SUM_ELIM: u8 = 9u8;
+public const TERM_PRIMITIVE: u8 = 10u8;
+public const TERM_SYM: u8 = 11u8;
+public const TERM_TRANS: u8 = 12u8;
+public const TERM_SHIFT: u8 = 13u8;
+
+public const ELAB_OK: u8 = 0u8;
+public const ELAB_ERR_DEPTH_LIMIT: u8 = 1u8;
+public const ELAB_ERR_UNKNOWN_ASSUMPTION: u8 = 2u8;
+public const ELAB_ERR_ASSUMPTION_MISMATCH: u8 = 3u8;
+public const ELAB_ERR_UNKNOWN_AXIOM: u8 = 4u8;
+public const ELAB_ERR_AXIOM_MISMATCH: u8 = 5u8;
+public const ELAB_ERR_RULE_CONCLUSION_MISMATCH: u8 = 6u8;
+public const ELAB_ERR_RULE_PREMISE_MISMATCH: u8 = 7u8;
+public const ELAB_ERR_CONJUNCTION_ARITY: u8 = 8u8;
+public const ELAB_ERR_CONJUNCT_MISMATCH: u8 = 9u8;
+public const ELAB_ERR_UNKNOWN_CONJUNCT: u8 = 10u8;
+public const ELAB_ERR_DISJUNCTION_ARITY: u8 = 11u8;
+public const ELAB_ERR_DISJUNCT_MISMATCH: u8 = 12u8;
+public const ELAB_ERR_UNKNOWN_DISJUNCT: u8 = 13u8;
+public const ELAB_ERR_DISJUNCTION_BRANCH_MISMATCH: u8 = 14u8;
+public const ELAB_ERR_IMPLICATION_PREMISE_MISMATCH: u8 = 15u8;
+public const ELAB_ERR_IMPLICATION_CONCLUSION_MISMATCH: u8 = 16u8;
+public const ELAB_ERR_EQUALITY_MISMATCH: u8 = 17u8;
+public const ELAB_ERR_POOL_OVERFLOW: u8 = 18u8;
+
+public const FRAME_CHILDREN: u8 = 0u8;
+public const FRAME_IMP: u8 = 1u8;
+public const FRAME_DISJ: u8 = 2u8;
+public const FRAME_DISJ_DONE: u8 = 3u8;
+public const FRAME_CASE_ZERO: u8 = 4u8;
+public const FRAME_CASE_ONE: u8 = 5u8;
+
+public data PropDesc [copy] {
+    kind: u8;
+    lhs: u32;
+    rhs: u32;
+    slice_start: u32;
+    slice_len: u32;
+}
+
+public data ProofNodeDesc [copy] {
+    rule: u8;
+    conclusion: u32;
+    index_param: u32;
+    child0: u32;
+    child1: u32;
+    child2: u32;
+    child_slice_start: u32;
+    child_slice_len: u32;
+}
+
+public data TermNode [copy] {
+    kind: u8;
+    a: u32;
+    b: u32;
+    c: u32;
+}
+
+public data ScopeSnapshot [copy] {
+    depth: u32;
+    roster_len: u32;
+    positions_len: u32;
+    scope_id: u64;
+}
+
+public data DisjunctionTagPlan [copy] {
+    valid: bool;
+    leading_ones: u32;
+    trailing_zero: bool;
+}
+
+public data PendingFrame [copy] {
+    kind: u8;
+    proof_id: u32;
+    child_cursor: u32;
+    child_total: u32;
+    ev0: u32;
+    ev1: u32;
+    ev2: u32;
+    uses_local: bool;
+    scope: ScopeSnapshot;
+    case_prop_start: u32;
+    case_branch_start: u32;
+    case_len: u32;
+    scrutinee: u32;
+    conclusion_ty: u32;
+    first_ty: u32;
+    rest_ty: u32;
+    zero_term: u32;
+    nested: bool;
+}
+
+public data ScopedCacheRow [copy] {
+    valid: bool;
+    scope_id: u64;
+    node_id: u32;
+    term_id: u32;
+    uses_local: bool;
+}
+
+public data AmbientCacheRow [copy] {
+    valid: bool;
+    node_id: u32;
+    depth: u32;
+    term_id: u32;
+}
+
+public data ElaborationOutcome [copy] {
+    status: u8;
+    root_term: u32;
+    steps: u64;
+    term_count: u32;
+    ambient_hits: u32;
+    exact_hits: u32;
+    final_depth: u32;
+    final_roster_len: u32;
+}
+
+public machine plan_disjunction_intro_tags(
+    arity: u32,
+    index: u32
+) -> DisjunctionTagPlan
+    reaches none
+{
+    match arity < 2u32 || index >= arity {
+        true -> DisjunctionTagPlan { valid: false, leading_ones: 0u32, trailing_zero: false },
+        _ ->
+            match index == 0u32 {
+                true -> DisjunctionTagPlan { valid: true, leading_ones: 0u32, trailing_zero: true },
+                _ ->
+                    match index + 1u32 < arity {
+                        true -> DisjunctionTagPlan { valid: true, leading_ones: index, trailing_zero: true },
+                        _ -> DisjunctionTagPlan {
+                                valid: true,
+                                leading_ones: arity - 1u32,
+                                trailing_zero: false
+                            }
+                    }
+            }
+    }
+}
+
+machine push_prop_pairs(
+    prop_lists: @[u32],
+    a_start: u32,
+    b_start: u32,
+    len: u32,
+    offset: u32,
+    stack_a: @mutable [u32],
+    stack_b: @mutable [u32],
+    top: u32
+) -> u32
+    requires offset <= len
+    reaches none
+    terminates by len - offset
+{
+    match offset >= len {
+        true -> top,
+        _ -> {
+            let ia: u64 = (a_start as u64) + (offset as u64);
+            let ib: u64 = (b_start as u64) + (offset as u64);
+            match ia >= prop_lists.length || ib >= prop_lists.length || (top as u64) >= stack_a.length || (top as u64) >= stack_b.length || top >= INVALID_TERM {
+                true -> INVALID_TERM,
+                _ -> {
+                    stack_a[top as u64] = prop_lists[ia];
+                    stack_b[top as u64] = prop_lists[ib];
+                    push_prop_pairs(prop_lists, a_start, b_start, len, offset + 1u32, stack_a, stack_b, top + 1u32)
+                }
+            }
+        }
+    }
+}
+
+machine props_equal_loop(
+    props: @[PropDesc],
+    prop_lists: @[u32],
+    stack_a: @mutable [u32],
+    stack_b: @mutable [u32],
+    top: u32,
+    fuel: u32
+) -> bool
+    reaches none
+    terminates by fuel
+{
+    match top == 0u32 {
+        true -> true,
+        _ ->
+            match fuel == 0u32 {
+                true -> false,
+                _ -> {
+                    let next_top: u32 = top - 1u32;
+                    match (next_top as u64) >= stack_a.length || (next_top as u64) >= stack_b.length {
+                        true -> false,
+                        _ -> {
+                            let a: u32 = stack_a[next_top as u64];
+                            let b: u32 = stack_b[next_top as u64];
+                            match a == b {
+                                true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, fuel - 1u32),
+                                _ -> {
+                                    let a_idx: u64 = a as u64;
+                                    let b_idx: u64 = b as u64;
+                                    match a_idx >= props.length || b_idx >= props.length {
+                                        true -> false,
+                                        _ -> {
+                                            let pa: PropDesc = props[a_idx];
+                                            let pb: PropDesc = props[b_idx];
+                                            match pa.kind != pb.kind {
+                                                true -> false,
+                                                _ ->
+                                                    match pa.kind {
+                                                        0u8 ->
+                                                            match pa.lhs == pb.lhs {
+                                                                true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, fuel - 1u32),
+                                                                _ -> false
+                                                            },
+                                                        1u8 ->
+                                                            match pa.lhs == pb.lhs && pa.rhs == pb.rhs {
+                                                                true -> props_equal_loop(props, prop_lists, stack_a, stack_b, next_top, fuel - 1u32),
+                                                                _ -> false
+                                                            },
+                                                        2u8 -> {
+                                                            let t0: u64 = next_top as u64;
+                                                            let t1: u64 = t0 + 1u64;
+                                                            match t1 >= stack_a.length || t1 >= stack_b.length || next_top > 65536u32 {
+                                                                true -> false,
+                                                                _ -> {
+                                                                    stack_a[t0] = pa.lhs;
+                                                                    stack_b[t0] = pb.lhs;
+                                                                    stack_a[t1] = pa.rhs;
+                                                                    stack_b[t1] = pb.rhs;
+                                                                    props_equal_loop(props, prop_lists, stack_a, stack_b, next_top + 2u32, fuel - 1u32)
+                                                                }
+                                                            }
+                                                        },
+                                                        _ ->
+                                                            match pa.slice_len != pb.slice_len {
+                                                                true -> false,
+                                                                _ -> {
+                                                                    let pushed: u32 = push_prop_pairs(
+                                                                        prop_lists,
+                                                                        pa.slice_start,
+                                                                        pb.slice_start,
+                                                                        pa.slice_len,
+                                                                        0u32,
+                                                                        stack_a,
+                                                                        stack_b,
+                                                                        next_top
+                                                                    );
+                                                                    match pushed == INVALID_TERM {
+                                                                        true -> false,
+                                                                        _ -> props_equal_loop(props, prop_lists, stack_a, stack_b, pushed, fuel - 1u32)
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine props_equal(
+    props: @[PropDesc],
+    prop_lists: @[u32],
+    a: u32,
+    b: u32
+) -> bool
+    reaches none
+{
+    match a == b {
+        true -> true,
+        _ -> {
+            mutable stack_a: [u32; 16];
+            mutable stack_b: [u32; 16];
+            stack_a[0u64] = a;
+            stack_b[0u64] = b;
+            props_equal_loop(props, prop_lists, @mutable stack_a[..], @mutable stack_b[..], 1u32, 64u32)
+        }
+    }
+}
+
+public machine check_equality_symmetry_conclusion(
+    props: @[PropDesc],
+    premise_prop_id: u32,
+    goal_prop_id: u32
+) -> u8
+    reaches none
+{
+    let p_idx: u64 = premise_prop_id as u64;
+    let g_idx: u64 = goal_prop_id as u64;
+    match p_idx >= props.length || g_idx >= props.length {
+        true -> ELAB_ERR_RULE_PREMISE_MISMATCH,
+        _ -> {
+            let prem: PropDesc = props[p_idx];
+            let goal: PropDesc = props[g_idx];
+            match prem.kind != PROP_EQUAL {
+                true -> ELAB_ERR_RULE_PREMISE_MISMATCH,
+                _ ->
+                    match goal.kind == PROP_EQUAL && goal.lhs == prem.rhs && goal.rhs == prem.lhs {
+                        true -> ELAB_OK,
+                        _ -> ELAB_ERR_EQUALITY_MISMATCH
+                    }
+            }
+        }
+    }
+}
+
+public machine de_bruijn_variable_index(
+    depth: u32,
+    position: u32
+) -> u32
+    requires depth > position
+    reaches none
+{
+    depth - 1u32 - position
+}
+
+machine alloc_term(
+    terms: @mutable [TermNode],
+    term_count: @mutable [u32],
+    node: TermNode
+) -> u32
+    requires term_count.length >= 1u64
+    reaches none
+{
+    let idx: u32 = term_count[0u64];
+    let idx_u64: u64 = idx as u64;
+    match idx_u64 >= terms.length || idx >= INVALID_TERM {
+        true -> INVALID_TERM,
+        _ -> {
+            terms[idx_u64] = node;
+            term_count[0u64] = idx + 1u32;
+            idx
+        }
+    }
+}
+
+machine wrap_two_ones(
+    terms: @mutable [TermNode],
+    term_count: @mutable [u32],
+    two_one_term: u32,
+    inner: u32,
+    remaining: u32
+) -> u32
+    requires term_count.length >= 1u64
+    reaches none
+    terminates by remaining
+{
+    match remaining == 0u32 {
+        true -> inner,
+        _ -> {
+            let next: u32 = alloc_term(terms, term_count, TermNode { kind: TERM_PAIR, a: two_one_term, b: inner, c: 0u32 });
+            match next == INVALID_TERM {
+                true -> INVALID_TERM,
+                _ -> wrap_two_ones(terms, term_count, two_one_term, next, remaining - 1u32)
+            }
+        }
+    }
+}
+
+public machine build_disjunction_intro_term(
+    terms: @mutable [TermNode],
+    term_count: @mutable [u32],
+    two_zero_term: u32,
+    two_one_term: u32,
+    arity: u32,
+    index: u32,
+    inner: u32
+) -> u32
+    requires term_count.length >= 1u64
+    reaches none
+{
+    let plan: DisjunctionTagPlan = plan_disjunction_intro_tags(arity, index);
+    match !plan.valid {
+        true -> INVALID_TERM,
+        _ -> {
+            let base: u32 = match plan.trailing_zero {
+                true -> alloc_term(terms, term_count, TermNode { kind: TERM_PAIR, a: two_zero_term, b: inner, c: 0u32 }),
+                _ -> inner
+            };
+            match base == INVALID_TERM {
+                true -> INVALID_TERM,
+                _ -> wrap_two_ones(terms, term_count, two_one_term, base, plan.leading_ones)
+            }
+        }
+    }
+}
+
+machine project_snd_loop(
+    terms: @mutable [TermNode],
+    term_count: @mutable [u32],
+    current: u32,
+    remaining: u32
+) -> u32
+    requires term_count.length >= 1u64
+    reaches none
+    terminates by remaining
+{
+    match remaining == 0u32 {
+        true -> current,
+        _ -> {
+            let next: u32 = alloc_term(terms, term_count, TermNode { kind: TERM_SND, a: current, b: 0u32, c: 0u32 });
+            match next == INVALID_TERM {
+                true -> INVALID_TERM,
+                _ -> project_snd_loop(terms, term_count, next, remaining - 1u32)
+            }
+        }
+    }
+}
+
+public machine build_conjunction_elim_term(
+    terms: @mutable [TermNode],
+    term_count: @mutable [u32],
+    pair_term: u32,
+    arity: u32,
+    conjunct: u32
+) -> u32
+    requires term_count.length >= 1u64
+    reaches none
+{
+    match arity == 0u32 || conjunct >= arity {
+        true -> INVALID_TERM,
+        _ -> {
+            let last: u32 = arity - 1u32;
+            let snd_steps: u32 = match conjunct < last {
+                true -> conjunct,
+                _ -> last
+            };
+            let after_snd: u32 = project_snd_loop(terms, term_count, pair_term, snd_steps);
+            match after_snd == INVALID_TERM {
+                true -> INVALID_TERM,
+                _ ->
+                    match conjunct < last {
+                        true -> alloc_term(terms, term_count, TermNode { kind: TERM_FST, a: after_snd, b: 0u32, c: 0u32 }),
+                        _ -> after_snd
+                    }
+            }
+        }
+    }
+}
+
+machine lookup_scoped_cache(
+    scoped: @[ScopedCacheRow],
+    scoped_len: u32,
+    scope_id: u64,
+    node_id: u32,
+    idx: u32
+) -> u32
+    requires idx <= scoped_len
+    reaches none
+    terminates by scoped_len - idx
+{
+    match idx >= scoped_len || (idx as u64) >= scoped.length {
+        true -> INVALID_TERM,
+        _ -> {
+            let row: ScopedCacheRow = scoped[idx as u64];
+            match row.valid && row.scope_id == scope_id && row.node_id == node_id {
+                true -> idx,
+                _ -> lookup_scoped_cache(scoped, scoped_len, scope_id, node_id, idx + 1u32)
+            }
+        }
+    }
+}
+
+machine lookup_ambient_cache(
+    ambient: @[AmbientCacheRow],
+    ambient_len: u32,
+    node_id: u32,
+    idx: u32
+) -> u32
+    requires idx <= ambient_len
+    reaches none
+    terminates by ambient_len - idx
+{
+    match idx >= ambient_len || (idx as u64) >= ambient.length {
+        true -> INVALID_TERM,
+        _ -> {
+            let row: AmbientCacheRow = ambient[idx as u64];
+            match row.valid && row.node_id == node_id {
+                true -> idx,
+                _ -> lookup_ambient_cache(ambient, ambient_len, node_id, idx + 1u32)
+            }
+        }
+    }
+}
+
+machine insert_scoped_cache(
+    scoped: @mutable [ScopedCacheRow],
+    scoped_len: @mutable [u32],
+    scope_id: u64,
+    node_id: u32,
+    term_id: u32,
+    uses_local: bool
+)
+    requires scoped_len.length >= 1u64
+    reaches none
+{
+    let count: u32 = scoped_len[0u64];
+    let existing: u32 = lookup_scoped_cache(scoped, count, scope_id, node_id, 0u32);
+    match existing != INVALID_TERM && (existing as u64) < scoped.length {
+        true -> {
+            scoped[existing as u64] = ScopedCacheRow {
+                valid: true,
+                scope_id: scope_id,
+                node_id: node_id,
+                term_id: term_id,
+                uses_local: uses_local
+            };
+        },
+        _ ->
+            match (count as u64) < scoped.length && count < INVALID_TERM {
+                true -> {
+                    scoped[count as u64] = ScopedCacheRow {
+                        valid: true,
+                        scope_id: scope_id,
+                        node_id: node_id,
+                        term_id: term_id,
+                        uses_local: uses_local
+                    };
+                    scoped_len[0u64] = count + 1u32;
+                },
+                _ -> {
+                }
+            }
+    }
+}
+
+machine record_elaborated_cache(
+    scoped: @mutable [ScopedCacheRow],
+    scoped_len: @mutable [u32],
+    ambient: @mutable [AmbientCacheRow],
+    ambient_len: @mutable [u32],
+    scope_id: u64,
+    node_id: u32,
+    depth: u32,
+    term_id: u32,
+    uses_local: bool
+)
+    requires scoped_len.length >= 1u64 && ambient_len.length >= 1u64
+    reaches none
+{
+    insert_scoped_cache(scoped, scoped_len, scope_id, node_id, term_id, uses_local);
+    match uses_local {
+        true -> {
+        },
+        _ -> {
+            let count: u32 = ambient_len[0u64];
+            let existing: u32 = lookup_ambient_cache(ambient, count, node_id, 0u32);
+            match existing != INVALID_TERM && (existing as u64) < ambient.length {
+                true -> {
+                    let row: AmbientCacheRow = ambient[existing as u64];
+                    match depth < row.depth {
+                        true -> {
+                            ambient[existing as u64] = AmbientCacheRow {
+                                valid: true,
+                                node_id: node_id,
+                                depth: depth,
+                                term_id: term_id
+                            };
+                        },
+                        _ -> {
+                        }
+                    }
+                },
+                _ ->
+                    match (count as u64) < ambient.length && count < INVALID_TERM {
+                        true -> {
+                            ambient[count as u64] = AmbientCacheRow {
+                                valid: true,
+                                node_id: node_id,
+                                depth: depth,
+                                term_id: term_id
+                            };
+                            ambient_len[0u64] = count + 1u32;
+                        },
+                        _ -> {
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine regular_child_count(
+    node: ProofNodeDesc
+) -> u32
+    reaches none
+{
+    match node.rule {
+        0u8 -> 0u32,
+        1u8 -> 0u32,
+        2u8 -> 0u32,
+        3u8 -> node.child_slice_len,
+        4u8 -> 1u32,
+        5u8 -> 1u32,
+        8u8 -> 2u32,
+        9u8 -> 1u32,
+        10u8 -> 2u32,
+        _ -> 0u32
+    }
+}
+
+machine regular_child_at(
+    node: ProofNodeDesc,
+    child_lists: @[u32],
+    cursor: u32
+) -> u32
+    reaches none
+{
+    match node.rule == RULE_CONJUNCTION_INTRO {
+        true -> {
+            let idx: u64 = (node.child_slice_start as u64) + (cursor as u64);
+            match idx < child_lists.length {
+                true -> child_lists[idx],
+                _ -> INVALID_NODE
+            }
+        },
+        _ ->
+            match cursor {
+                0u32 -> node.child0,
+                1u32 -> node.child1,
+                _ -> node.child2
+            }
+    }
+}
+
+machine check_conjunct_conclusions(
+    props: @[PropDesc],
+    prop_lists: @[u32],
+    nodes: @[ProofNodeDesc],
+    child_lists: @[u32],
+    child_start: u32,
+    exp_start: u32,
+    len: u32,
+    offset: u32
+) -> bool
+    requires offset <= len
+    reaches none
+    terminates by len - offset
+{
+    match offset >= len {
+        true -> true,
+        _ -> {
+            let ci: u64 = (child_start as u64) + (offset as u64);
+            let ei: u64 = (exp_start as u64) + (offset as u64);
+            match ci >= child_lists.length || ei >= prop_lists.length {
+                true -> false,
+                _ -> {
+                    let child_id: u64 = child_lists[ci] as u64;
+                    match child_id >= nodes.length {
+                        true -> false,
+                        _ ->
+                            match props_equal(props, prop_lists, nodes[child_id].conclusion, prop_lists[ei]) {
+                                true -> check_conjunct_conclusions(props, prop_lists, nodes, child_lists, child_start, exp_start, len, offset + 1u32),
+                                _ -> false
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_disjunction_branches(
+    props: @[PropDesc],
+    prop_lists: @[u32],
+    nodes: @[ProofNodeDesc],
+    child_lists: @[u32],
+    branch_start: u32,
+    branch_len: u32,
+    goal_prop: u32,
+    offset: u32
+) -> bool
+    requires offset <= branch_len
+    reaches none
+    terminates by branch_len - offset
+{
+    match offset >= branch_len {
+        true -> true,
+        _ -> {
+            let bi: u64 = (branch_start as u64) + (offset as u64);
+            match bi >= child_lists.length {
+                true -> false,
+                _ -> {
+                    let branch_id: u64 = child_lists[bi] as u64;
+                    match branch_id >= nodes.length {
+                        true -> false,
+                        _ ->
+                            match props_equal(props, prop_lists, nodes[branch_id].conclusion, goal_prop) {
+                                true -> check_disjunction_branches(props, prop_lists, nodes, child_lists, branch_start, branch_len, goal_prop, offset + 1u32),
+                                _ -> false
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finish_regular_node(
+    props: @[PropDesc],
+    prop_lists: @[u32],
+    nodes: @[ProofNodeDesc],
+    child_lists: @[u32],
+    ambient_assumptions: @[u32],
+    axioms: @[u32],
+    local_roster: @[u32],
+    local_roster_len: u32,
+    local_positions: @[u32],
+    depth: u32,
+    two_zero_term: u32,
+    two_one_term: u32,
+    terms: @mutable [TermNode],
+    term_count: @mutable [u32],
+    node: ProofNodeDesc,
+    ev0: u32,
+    ev1: u32,
+    ev2: u32,
+    out_term: @mutable [u32]
+) -> u8
+    requires term_count.length >= 1u64 && out_term.length >= 1u64 && ambient_assumptions.length <= 65536u64 && axioms.length <= 65536u64
+    reaches none
+{
+    match node.rule {
+        2u8 -> {
+            let t: u32 = alloc_term(terms, term_count, TermNode { kind: TERM_PRIMITIVE, a: node.conclusion, b: node.index_param, c: 0u32 });
+            match t == INVALID_TERM {
+                true -> ELAB_ERR_POOL_OVERFLOW,
+                _ -> {
+                    out_term[0u64] = t;
+                    ELAB_OK
+                }
+            }
+        },
+        0u8 -> {
+            let ambient_len: u32 = ambient_assumptions.length as u32;
+            let idx: u32 = node.index_param;
+            match idx < ambient_len {
+                true -> {
+                    let expected: u32 = ambient_assumptions[idx as u64];
+                    match !props_equal(props, prop_lists, expected, node.conclusion) {
+                        true -> ELAB_ERR_ASSUMPTION_MISMATCH,
+                        _ ->
+                            match depth <= idx {
+                                true -> ELAB_ERR_DEPTH_LIMIT,
+                                _ -> {
+                                    let t: u32 = alloc_term(
+                                        terms,
+                                        term_count,
+                                        TermNode {
+                                            kind: TERM_VAR,
+                                            a: de_bruijn_variable_index(depth, idx),
+                                            b: 0u32,
+                                            c: 0u32
+                                        }
+                                    );
+                                    match t == INVALID_TERM {
+                                        true -> ELAB_ERR_POOL_OVERFLOW,
+                                        _ -> {
+                                            out_term[0u64] = t;
+                                            ELAB_OK
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                },
+                _ -> {
+                    let local_idx: u32 = idx - ambient_len;
+                    match local_idx >= local_roster_len || (local_idx as u64) >= local_roster.length || (local_idx as u64) >= local_positions.length {
+                        true -> ELAB_ERR_UNKNOWN_ASSUMPTION,
+                        _ -> {
+                            let expected: u32 = local_roster[local_idx as u64];
+                            match !props_equal(props, prop_lists, expected, node.conclusion) {
+                                true -> ELAB_ERR_ASSUMPTION_MISMATCH,
+                                _ -> {
+                                    let pos: u32 = local_positions[local_idx as u64];
+                                    match depth <= pos {
+                                        true -> ELAB_ERR_DEPTH_LIMIT,
+                                        _ -> {
+                                            let t: u32 = alloc_term(
+                                                terms,
+                                                term_count,
+                                                TermNode {
+                                                    kind: TERM_VAR,
+                                                    a: de_bruijn_variable_index(depth, pos),
+                                                    b: 0u32,
+                                                    c: 0u32
+                                                }
+                                            );
+                                            match t == INVALID_TERM {
+                                                true -> ELAB_ERR_POOL_OVERFLOW,
+                                                _ -> {
+                                                    out_term[0u64] = t;
+                                                    ELAB_OK
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        1u8 -> {
+            let idx: u32 = node.index_param;
+            match (idx as u64) >= axioms.length || idx > 65536u32 {
+                true -> ELAB_ERR_UNKNOWN_AXIOM,
+                _ -> {
+                    let ax: u32 = axioms[idx as u64];
+                    match !props_equal(props, prop_lists, ax, node.conclusion) {
+                        true -> ELAB_ERR_AXIOM_MISMATCH,
+                        _ -> {
+                            let pos: u32 = (ambient_assumptions.length as u32) + idx;
+                            match depth <= pos {
+                                true -> ELAB_ERR_DEPTH_LIMIT,
+                                _ -> {
+                                    let t: u32 = alloc_term(
+                                        terms,
+                                        term_count,
+                                        TermNode {
+                                            kind: TERM_VAR,
+                                            a: de_bruijn_variable_index(depth, pos),
+                                            b: 0u32,
+                                            c: 0u32
+                                        }
+                                    );
+                                    match t == INVALID_TERM {
+                                        true -> ELAB_ERR_POOL_OVERFLOW,
+                                        _ -> {
+                                            out_term[0u64] = t;
+                                            ELAB_OK
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        3u8 -> {
+            let c_idx: u64 = node.conclusion as u64;
+            match c_idx >= props.length {
+                true -> ELAB_ERR_RULE_CONCLUSION_MISMATCH,
+                _ -> {
+                    let goal: PropDesc = props[c_idx];
+                    match goal.kind != PROP_CONJUNCTION {
+                        true -> ELAB_ERR_RULE_CONCLUSION_MISMATCH,
+                        _ ->
+                            match node.child_slice_len != goal.slice_len {
+                                true -> ELAB_ERR_CONJUNCTION_ARITY,
+                                _ ->
+                                    match !check_conjunct_conclusions(
+                                            props,
+                                            prop_lists,
+                                            nodes,
+                                            child_lists,
+                                            node.child_slice_start,
+                                            goal.slice_start,
+                                            goal.slice_len,
+                                            0u32
+                                        ) {
+                                        true -> ELAB_ERR_CONJUNCT_MISMATCH,
+                                        _ ->
+                                            match node.child_slice_len {
+                                                2u32 -> {
+                                                    let t: u32 = alloc_term(terms, term_count, TermNode { kind: TERM_PAIR, a: ev0, b: ev1, c: 0u32 });
+                                                    match t == INVALID_TERM {
+                                                        true -> ELAB_ERR_POOL_OVERFLOW,
+                                                        _ -> {
+                                                            out_term[0u64] = t;
+                                                            ELAB_OK
+                                                        }
+                                                    }
+                                                },
+                                                3u32 -> {
+                                                    let tail: u32 = alloc_term(terms, term_count, TermNode { kind: TERM_PAIR, a: ev1, b: ev2, c: 0u32 });
+                                                    match tail == INVALID_TERM {
+                                                        true -> ELAB_ERR_POOL_OVERFLOW,
+                                                        _ -> {
+                                                            let head: u32 = alloc_term(
+                                                                terms,
+                                                                term_count,
+                                                                TermNode { kind: TERM_PAIR, a: ev0, b: tail, c: 0u32 }
+                                                            );
+                                                            match head == INVALID_TERM {
+                                                                true -> ELAB_ERR_POOL_OVERFLOW,
+                                                                _ -> {
+                                                                    out_term[0u64] = head;
+                                                                    ELAB_OK
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                _ -> ELAB_ERR_CONJUNCTION_ARITY
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        },
+        4u8 -> {
+            let child_idx: u64 = node.child0 as u64;
+            match child_idx >= nodes.length {
+                true -> ELAB_ERR_RULE_PREMISE_MISMATCH,
+                _ -> {
+                    let prem_prop_idx: u64 = nodes[child_idx].conclusion as u64;
+                    match prem_prop_idx >= props.length {
+                        true -> ELAB_ERR_RULE_PREMISE_MISMATCH,
+                        _ -> {
+                            let prem: PropDesc = props[prem_prop_idx];
+                            match prem.kind != PROP_CONJUNCTION {
+                                true -> ELAB_ERR_RULE_PREMISE_MISMATCH,
+                                _ ->
+                                    match node.index_param >= prem.slice_len {
+                                        true -> ELAB_ERR_UNKNOWN_CONJUNCT,
+                                        _ -> {
+                                            let sel_idx: u64 = (prem.slice_start as u64) + (node.index_param as u64);
+                                            match sel_idx >= prop_lists.length {
+                                                true -> ELAB_ERR_UNKNOWN_CONJUNCT,
+                                                _ ->
+                                                    match !props_equal(props, prop_lists, prop_lists[sel_idx], node.conclusion) {
+                                                        true -> ELAB_ERR_CONJUNCT_MISMATCH,
+                                                        _ -> {
+                                                            let t: u32 = build_conjunction_elim_term(terms, term_count, ev0, prem.slice_len, node.index_param);
+                                                            match t == INVALID_TERM {
+                                                                true -> ELAB_ERR_POOL_OVERFLOW,
+                                                                _ -> {
+                                                                    out_term[0u64] = t;
+                                                                    ELAB_OK
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        5u8 -> {
+            let c_idx: u64 = node.conclusion as u64;
+            let child_idx: u64 = node.child0 as u64;
+            match c_idx >= props.length || child_idx >= nodes.length {
+                true -> ELAB_ERR_RULE_CONCLUSION_MISMATCH,
+                _ -> {
+                    let goal: PropDesc = props[c_idx];
+                    match goal.kind != PROP_DISJUNCTION {
+                        true -> ELAB_ERR_RULE_CONCLUSION_MISMATCH,
+                        _ ->
+                            match node.index_param >= goal.slice_len {
+                                true -> ELAB_ERR_UNKNOWN_DISJUNCT,
+                                _ -> {
+                                    let d_idx: u64 = (goal.slice_start as u64) + (node.index_param as u64);
+                                    match d_idx >= prop_lists.length {
+                                        true -> ELAB_ERR_UNKNOWN_DISJUNCT,
+                                        _ ->
+                                            match !props_equal(props, prop_lists, prop_lists[d_idx], nodes[child_idx].conclusion) {
+                                                true -> ELAB_ERR_DISJUNCT_MISMATCH,
+                                                _ -> {
+                                                    let pair: u32 = build_disjunction_intro_term(
+                                                        terms,
+                                                        term_count,
+                                                        two_zero_term,
+                                                        two_one_term,
+                                                        goal.slice_len,
+                                                        node.index_param,
+                                                        ev0
+                                                    );
+                                                    match pair == INVALID_TERM {
+                                                        true -> ELAB_ERR_POOL_OVERFLOW,
+                                                        _ -> {
+                                                            let asc: u32 = alloc_term(
+                                                                terms,
+                                                                term_count,
+                                                                TermNode { kind: TERM_ASCRIBE, a: node.conclusion, b: pair, c: 0u32 }
+                                                            );
+                                                            match asc == INVALID_TERM {
+                                                                true -> ELAB_ERR_POOL_OVERFLOW,
+                                                                _ -> {
+                                                                    out_term[0u64] = asc;
+                                                                    ELAB_OK
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        },
+        8u8 -> {
+            let imp_idx: u64 = node.child0 as u64;
+            let prem_idx: u64 = node.child1 as u64;
+            match imp_idx >= nodes.length || prem_idx >= nodes.length {
+                true -> ELAB_ERR_RULE_PREMISE_MISMATCH,
+                _ -> {
+                    let imp_prop_idx: u64 = nodes[imp_idx].conclusion as u64;
+                    match imp_prop_idx >= props.length {
+                        true -> ELAB_ERR_RULE_PREMISE_MISMATCH,
+                        _ -> {
+                            let imp_prop: PropDesc = props[imp_prop_idx];
+                            match imp_prop.kind != PROP_IMPLICATION {
+                                true -> ELAB_ERR_RULE_PREMISE_MISMATCH,
+                                _ ->
+                                    match !props_equal(props, prop_lists, nodes[prem_idx].conclusion, imp_prop.lhs) {
+                                        true -> ELAB_ERR_IMPLICATION_PREMISE_MISMATCH,
+                                        _ ->
+                                            match !props_equal(props, prop_lists, node.conclusion, imp_prop.rhs) {
+                                                true -> ELAB_ERR_IMPLICATION_CONCLUSION_MISMATCH,
+                                                _ -> {
+                                                    let app: u32 = alloc_term(terms, term_count, TermNode { kind: TERM_APP, a: ev0, b: ev1, c: 0u32 });
+                                                    match app == INVALID_TERM {
+                                                        true -> ELAB_ERR_POOL_OVERFLOW,
+                                                        _ -> {
+                                                            out_term[0u64] = app;
+                                                            ELAB_OK
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        9u8 -> {
+            let eq_idx: u64 = node.child0 as u64;
+            match eq_idx >= nodes.length {
+                true -> ELAB_ERR_RULE_PREMISE_MISMATCH,
+                _ -> {
+                    let st: u8 = check_equality_symmetry_conclusion(props, nodes[eq_idx].conclusion, node.conclusion);
+                    match st != ELAB_OK {
+                        true -> st,
+                        _ -> {
+                            let sym: u32 = alloc_term(terms, term_count, TermNode { kind: TERM_SYM, a: ev0, b: node.conclusion, c: 0u32 });
+                            match sym == INVALID_TERM {
+                                true -> ELAB_ERR_POOL_OVERFLOW,
+                                _ -> {
+                                    out_term[0u64] = sym;
+                                    ELAB_OK
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        10u8 -> {
+            let a_idx: u64 = node.child0 as u64;
+            let b_idx: u64 = node.child1 as u64;
+            match a_idx >= nodes.length || b_idx >= nodes.length {
+                true -> ELAB_ERR_RULE_PREMISE_MISMATCH,
+                _ -> {
+                    let pa_idx: u64 = nodes[a_idx].conclusion as u64;
+                    let pb_idx: u64 = nodes[b_idx].conclusion as u64;
+                    let g_idx: u64 = node.conclusion as u64;
+                    match pa_idx >= props.length || pb_idx >= props.length || g_idx >= props.length {
+                        true -> ELAB_ERR_RULE_PREMISE_MISMATCH,
+                        _ -> {
+                            let pa: PropDesc = props[pa_idx];
+                            let pb: PropDesc = props[pb_idx];
+                            let pg: PropDesc = props[g_idx];
+                            match pa.kind != PROP_EQUAL || pb.kind != PROP_EQUAL {
+                                true -> ELAB_ERR_RULE_PREMISE_MISMATCH,
+                                _ ->
+                                    match pg.kind == PROP_EQUAL && pa.rhs == pb.lhs && pg.lhs == pa.lhs && pg.rhs == pb.rhs {
+                                        true -> {
+                                            let tr: u32 = alloc_term(terms, term_count, TermNode { kind: TERM_TRANS, a: ev0, b: ev1, c: node.conclusion });
+                                            match tr == INVALID_TERM {
+                                                true -> ELAB_ERR_POOL_OVERFLOW,
+                                                _ -> {
+                                                    out_term[0u64] = tr;
+                                                    ELAB_OK
+                                                }
+                                            }
+                                        },
+                                        _ -> ELAB_ERR_EQUALITY_MISMATCH
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> ELAB_ERR_RULE_CONCLUSION_MISMATCH
+    }
+}
+
+machine fail_outcome(
+    status: u8,
+    steps: u64,
+    term_count: u32,
+    ambient_hits: u32,
+    exact_hits: u32,
+    depth: u32,
+    roster_len: u32
+) -> ElaborationOutcome
+    reaches none
+{
+    ElaborationOutcome {
+        status: status,
+        root_term: INVALID_TERM,
+        steps: steps,
+        term_count: term_count,
+        ambient_hits: ambient_hits,
+        exact_hits: exact_hits,
+        final_depth: depth,
+        final_roster_len: roster_len
+    }
+}
+
+machine drive_loop(
+    props: @[PropDesc],
+    prop_lists: @[u32],
+    nodes: @[ProofNodeDesc],
+    child_lists: @[u32],
+    ambient_assumptions: @[u32],
+    axioms: @[u32],
+    two_zero_term: u32,
+    two_one_term: u32,
+    terms: @mutable [TermNode],
+    term_count: @mutable [u32],
+    pending: @mutable [PendingFrame],
+    local_roster: @mutable [u32],
+    local_positions: @mutable [u32],
+    scoped_cache: @mutable [ScopedCacheRow],
+    scoped_len: @mutable [u32],
+    ambient_cache: @mutable [AmbientCacheRow],
+    ambient_len: @mutable [u32],
+    out_term: @mutable [u32],
+    cur_is_case: bool,
+    cur_node_id: u32,
+    cur_case_prop_start: u32,
+    cur_case_branch_start: u32,
+    cur_case_len: u32,
+    cur_case_scrutinee: u32,
+    cur_case_conclusion: u32,
+    pending_len: u32,
+    depth: u32,
+    roster_len: u32,
+    positions_len: u32,
+    scope_id: u64,
+    next_scope: u64,
+    steps: u64,
+    ambient_hits: u32,
+    exact_hits: u32
+) -> ElaborationOutcome
+    requires term_count.length >= 1u64
+        && scoped_len.length >= 1u64
+        && ambient_len.length >= 1u64
+        && out_term.length >= 1u64
+        && ambient_assumptions.length <= 65536u64
+        && axioms.length <= 65536u64
+    reaches none
+    terminates?
+{
+    match cur_is_case {
+        true -> {
+            match cur_case_len < 2u32 || (cur_case_prop_start as u64) >= prop_lists.length || (cur_case_branch_start as u64) >= child_lists.length
+                    || (pending_len as u64) >= pending.length || (roster_len as u64) >= local_roster.length || (positions_len as u64) >= local_positions.length
+                    || pending_len >= INVALID_TERM || depth >= INVALID_TERM || roster_len >= INVALID_TERM || positions_len >= INVALID_TERM {
+                true -> fail_outcome(ELAB_ERR_POOL_OVERFLOW, steps, term_count[0u64], ambient_hits, exact_hits, depth, roster_len),
+                _ -> {
+                    let first_prop: u32 = prop_lists[cur_case_prop_start as u64];
+                    let branch0: u32 = child_lists[cur_case_branch_start as u64];
+                    let sc: ScopeSnapshot = ScopeSnapshot {
+                        depth: depth,
+                        roster_len: roster_len,
+                        positions_len: positions_len,
+                        scope_id: scope_id
+                    };
+                    local_roster[roster_len as u64] = first_prop;
+                    local_positions[positions_len as u64] = depth;
+                    pending[pending_len as u64] = PendingFrame {
+                        kind: FRAME_CASE_ZERO,
+                        proof_id: INVALID_NODE,
+                        child_cursor: 0u32,
+                        child_total: 0u32,
+                        ev0: INVALID_TERM,
+                        ev1: INVALID_TERM,
+                        ev2: INVALID_TERM,
+                        uses_local: false,
+                        scope: sc,
+                        case_prop_start: cur_case_prop_start,
+                        case_branch_start: cur_case_branch_start,
+                        case_len: cur_case_len,
+                        scrutinee: cur_case_scrutinee,
+                        conclusion_ty: cur_case_conclusion,
+                        first_ty: first_prop,
+                        rest_ty: 0u32,
+                        zero_term: INVALID_TERM,
+                        nested: false
+                    };
+                    drive_loop(
+                        props,
+                        prop_lists,
+                        nodes,
+                        child_lists,
+                        ambient_assumptions,
+                        axioms,
+                        two_zero_term,
+                        two_one_term,
+                        terms,
+                        term_count,
+                        pending,
+                        local_roster,
+                        local_positions,
+                        scoped_cache,
+                        scoped_len,
+                        ambient_cache,
+                        ambient_len,
+                        out_term,
+                        false,
+                        branch0,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        pending_len + 1u32,
+                        depth + 1u32,
+                        roster_len + 1u32,
+                        positions_len + 1u32,
+                        next_scope,
+                        next_scope +% 1u64,
+                        steps,
+                        ambient_hits,
+                        exact_hits
+                    )
+                }
+            }
+        },
+        _ -> {
+            match steps >= MAX_ELABORATION_STEPS {
+                true -> fail_outcome(ELAB_ERR_DEPTH_LIMIT, steps, term_count[0u64], ambient_hits, exact_hits, depth, roster_len),
+                _ -> {
+                    let next_steps: u64 = steps + 1u64;
+                    let s_hit: u32 = lookup_scoped_cache(scoped_cache, scoped_len[0u64], scope_id, cur_node_id, 0u32);
+                    match s_hit != INVALID_TERM && (s_hit as u64) < scoped_cache.length {
+                        true -> {
+                            let row: ScopedCacheRow = scoped_cache[s_hit as u64];
+                            unwind_loop(
+                                props,
+                                prop_lists,
+                                nodes,
+                                child_lists,
+                                ambient_assumptions,
+                                axioms,
+                                two_zero_term,
+                                two_one_term,
+                                terms,
+                                term_count,
+                                pending,
+                                local_roster,
+                                local_positions,
+                                scoped_cache,
+                                scoped_len,
+                                ambient_cache,
+                                ambient_len,
+                                out_term,
+                                row.term_id,
+                                row.uses_local,
+                                pending_len,
+                                depth,
+                                roster_len,
+                                positions_len,
+                                scope_id,
+                                next_scope,
+                                next_steps,
+                                ambient_hits,
+                                exact_hits +% 1u32
+                            )
+                        },
+                        _ -> {
+                            let a_hit: u32 = lookup_ambient_cache(ambient_cache, ambient_len[0u64], cur_node_id, 0u32);
+                            let a_valid: bool = a_hit != INVALID_TERM && (a_hit as u64) < ambient_cache.length;
+                            let a_row: AmbientCacheRow = match a_valid {
+                                true -> ambient_cache[a_hit as u64],
+                                _ -> AmbientCacheRow { valid: false, node_id: 0u32, depth: 0u32, term_id: 0u32 }
+                            };
+                            match a_valid && depth >= a_row.depth {
+                                true -> {
+                                    let shift_amt: u32 = depth - a_row.depth;
+                                    let shifted: u32 = match shift_amt == 0u32 {
+                                        true -> a_row.term_id,
+                                        _ -> alloc_term(terms, term_count, TermNode { kind: TERM_SHIFT, a: a_row.term_id, b: shift_amt, c: 0u32 })
+                                    };
+                                    match shifted == INVALID_TERM {
+                                        true -> fail_outcome(ELAB_ERR_POOL_OVERFLOW, next_steps, term_count[0u64], ambient_hits, exact_hits, depth, roster_len),
+                                        _ -> {
+                                            insert_scoped_cache(scoped_cache, scoped_len, scope_id, cur_node_id, shifted, false);
+                                            unwind_loop(
+                                                props,
+                                                prop_lists,
+                                                nodes,
+                                                child_lists,
+                                                ambient_assumptions,
+                                                axioms,
+                                                two_zero_term,
+                                                two_one_term,
+                                                terms,
+                                                term_count,
+                                                pending,
+                                                local_roster,
+                                                local_positions,
+                                                scoped_cache,
+                                                scoped_len,
+                                                ambient_cache,
+                                                ambient_len,
+                                                out_term,
+                                                shifted,
+                                                false,
+                                                pending_len,
+                                                depth,
+                                                roster_len,
+                                                positions_len,
+                                                scope_id,
+                                                next_scope,
+                                                next_steps,
+                                                ambient_hits +% 1u32,
+                                                exact_hits
+                                            )
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    match (cur_node_id as u64) >= nodes.length {
+                                        true ->
+                                            fail_outcome(
+                                                ELAB_ERR_RULE_PREMISE_MISMATCH,
+                                                next_steps,
+                                                term_count[0u64],
+                                                ambient_hits,
+                                                exact_hits,
+                                                depth,
+                                                roster_len
+                                            ),
+                                        _ -> {
+                                            let p: ProofNodeDesc = nodes[cur_node_id as u64];
+                                            match p.rule {
+                                                7u8 -> {
+                                                    let c_idx: u64 = p.conclusion as u64;
+                                                    match c_idx >= props.length || props[c_idx].kind != PROP_IMPLICATION {
+                                                        true ->
+                                                            fail_outcome(
+                                                                ELAB_ERR_RULE_CONCLUSION_MISMATCH,
+                                                                next_steps,
+                                                                term_count[0u64],
+                                                                ambient_hits,
+                                                                exact_hits,
+                                                                depth,
+                                                                roster_len
+                                                            ),
+                                                        _ ->
+                                                            match (pending_len as u64) >= pending.length || (roster_len as u64) >= local_roster.length
+                                                                    || (positions_len as u64) >= local_positions.length || pending_len >= INVALID_TERM
+                                                                    || depth >= INVALID_TERM || roster_len >= INVALID_TERM || positions_len >= INVALID_TERM {
+                                                                true ->
+                                                                    fail_outcome(
+                                                                        ELAB_ERR_POOL_OVERFLOW,
+                                                                        next_steps,
+                                                                        term_count[0u64],
+                                                                        ambient_hits,
+                                                                        exact_hits,
+                                                                        depth,
+                                                                        roster_len
+                                                                    ),
+                                                                _ -> {
+                                                                    let prem_prop: u32 = props[c_idx].lhs;
+                                                                    let sc: ScopeSnapshot = ScopeSnapshot {
+                                                                        depth: depth,
+                                                                        roster_len: roster_len,
+                                                                        positions_len: positions_len,
+                                                                        scope_id: scope_id
+                                                                    };
+                                                                    local_roster[roster_len as u64] = prem_prop;
+                                                                    local_positions[positions_len as u64] = depth;
+                                                                    pending[pending_len as u64] = PendingFrame {
+                                                                        kind: FRAME_IMP,
+                                                                        proof_id: cur_node_id,
+                                                                        child_cursor: 0u32,
+                                                                        child_total: 0u32,
+                                                                        ev0: prem_prop,
+                                                                        ev1: INVALID_TERM,
+                                                                        ev2: INVALID_TERM,
+                                                                        uses_local: false,
+                                                                        scope: sc,
+                                                                        case_prop_start: 0u32,
+                                                                        case_branch_start: 0u32,
+                                                                        case_len: 0u32,
+                                                                        scrutinee: 0u32,
+                                                                        conclusion_ty: 0u32,
+                                                                        first_ty: 0u32,
+                                                                        rest_ty: 0u32,
+                                                                        zero_term: 0u32,
+                                                                        nested: false
+                                                                    };
+                                                                    drive_loop(
+                                                                        props,
+                                                                        prop_lists,
+                                                                        nodes,
+                                                                        child_lists,
+                                                                        ambient_assumptions,
+                                                                        axioms,
+                                                                        two_zero_term,
+                                                                        two_one_term,
+                                                                        terms,
+                                                                        term_count,
+                                                                        pending,
+                                                                        local_roster,
+                                                                        local_positions,
+                                                                        scoped_cache,
+                                                                        scoped_len,
+                                                                        ambient_cache,
+                                                                        ambient_len,
+                                                                        out_term,
+                                                                        false,
+                                                                        p.child0,
+                                                                        0u32,
+                                                                        0u32,
+                                                                        0u32,
+                                                                        0u32,
+                                                                        0u32,
+                                                                        pending_len + 1u32,
+                                                                        depth + 1u32,
+                                                                        roster_len + 1u32,
+                                                                        positions_len + 1u32,
+                                                                        next_scope,
+                                                                        next_scope +% 1u64,
+                                                                        next_steps,
+                                                                        ambient_hits,
+                                                                        exact_hits
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                                },
+                                                6u8 -> {
+                                                    match (pending_len as u64) >= pending.length || pending_len >= INVALID_TERM {
+                                                        true ->
+                                                            fail_outcome(
+                                                                ELAB_ERR_POOL_OVERFLOW,
+                                                                next_steps,
+                                                                term_count[0u64],
+                                                                ambient_hits,
+                                                                exact_hits,
+                                                                depth,
+                                                                roster_len
+                                                            ),
+                                                        _ -> {
+                                                            let sc: ScopeSnapshot = ScopeSnapshot {
+                                                                depth: depth,
+                                                                roster_len: roster_len,
+                                                                positions_len: positions_len,
+                                                                scope_id: scope_id
+                                                            };
+                                                            pending[pending_len as u64] = PendingFrame {
+                                                                kind: FRAME_DISJ,
+                                                                proof_id: cur_node_id,
+                                                                child_cursor: 0u32,
+                                                                child_total: 0u32,
+                                                                ev0: INVALID_TERM,
+                                                                ev1: INVALID_TERM,
+                                                                ev2: INVALID_TERM,
+                                                                uses_local: false,
+                                                                scope: sc,
+                                                                case_prop_start: 0u32,
+                                                                case_branch_start: p.child_slice_start,
+                                                                case_len: p.child_slice_len,
+                                                                scrutinee: 0u32,
+                                                                conclusion_ty: p.conclusion,
+                                                                first_ty: 0u32,
+                                                                rest_ty: 0u32,
+                                                                zero_term: 0u32,
+                                                                nested: false
+                                                            };
+                                                            drive_loop(
+                                                                props,
+                                                                prop_lists,
+                                                                nodes,
+                                                                child_lists,
+                                                                ambient_assumptions,
+                                                                axioms,
+                                                                two_zero_term,
+                                                                two_one_term,
+                                                                terms,
+                                                                term_count,
+                                                                pending,
+                                                                local_roster,
+                                                                local_positions,
+                                                                scoped_cache,
+                                                                scoped_len,
+                                                                ambient_cache,
+                                                                ambient_len,
+                                                                out_term,
+                                                                false,
+                                                                p.child0,
+                                                                0u32,
+                                                                0u32,
+                                                                0u32,
+                                                                0u32,
+                                                                0u32,
+                                                                pending_len + 1u32,
+                                                                depth,
+                                                                roster_len,
+                                                                positions_len,
+                                                                scope_id,
+                                                                next_scope,
+                                                                next_steps,
+                                                                ambient_hits,
+                                                                exact_hits
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                                _ -> {
+                                                    let total_children: u32 = regular_child_count(p);
+                                                    match total_children == 0u32 {
+                                                        true -> {
+                                                            let st: u8 = finish_regular_node(
+                                                                props,
+                                                                prop_lists,
+                                                                nodes,
+                                                                child_lists,
+                                                                ambient_assumptions,
+                                                                axioms,
+                                                                local_roster,
+                                                                roster_len,
+                                                                local_positions,
+                                                                depth,
+                                                                two_zero_term,
+                                                                two_one_term,
+                                                                terms,
+                                                                term_count,
+                                                                p,
+                                                                INVALID_TERM,
+                                                                INVALID_TERM,
+                                                                INVALID_TERM,
+                                                                out_term
+                                                            );
+                                                            match st != ELAB_OK {
+                                                                true ->
+                                                                    fail_outcome(st, next_steps, term_count[0u64], ambient_hits, exact_hits, depth, roster_len),
+                                                                _ -> {
+                                                                    let t: u32 = out_term[0u64];
+                                                                    let uses_local: bool = p.rule == RULE_ASSUMPTION && p.index_param >= (ambient_assumptions.length as u32);
+                                                                    record_elaborated_cache(
+                                                                        scoped_cache,
+                                                                        scoped_len,
+                                                                        ambient_cache,
+                                                                        ambient_len,
+                                                                        scope_id,
+                                                                        cur_node_id,
+                                                                        depth,
+                                                                        t,
+                                                                        uses_local
+                                                                    );
+                                                                    unwind_loop(
+                                                                        props,
+                                                                        prop_lists,
+                                                                        nodes,
+                                                                        child_lists,
+                                                                        ambient_assumptions,
+                                                                        axioms,
+                                                                        two_zero_term,
+                                                                        two_one_term,
+                                                                        terms,
+                                                                        term_count,
+                                                                        pending,
+                                                                        local_roster,
+                                                                        local_positions,
+                                                                        scoped_cache,
+                                                                        scoped_len,
+                                                                        ambient_cache,
+                                                                        ambient_len,
+                                                                        out_term,
+                                                                        t,
+                                                                        uses_local,
+                                                                        pending_len,
+                                                                        depth,
+                                                                        roster_len,
+                                                                        positions_len,
+                                                                        scope_id,
+                                                                        next_scope,
+                                                                        next_steps,
+                                                                        ambient_hits,
+                                                                        exact_hits
+                                                                    )
+                                                                }
+                                                            }
+                                                        },
+                                                        _ ->
+                                                            match (pending_len as u64) >= pending.length || pending_len >= INVALID_TERM {
+                                                                true ->
+                                                                    fail_outcome(
+                                                                        ELAB_ERR_POOL_OVERFLOW,
+                                                                        next_steps,
+                                                                        term_count[0u64],
+                                                                        ambient_hits,
+                                                                        exact_hits,
+                                                                        depth,
+                                                                        roster_len
+                                                                    ),
+                                                                _ -> {
+                                                                    let first_child: u32 = regular_child_at(p, child_lists, 0u32);
+                                                                    let sc: ScopeSnapshot = ScopeSnapshot {
+                                                                        depth: depth,
+                                                                        roster_len: roster_len,
+                                                                        positions_len: positions_len,
+                                                                        scope_id: scope_id
+                                                                    };
+                                                                    pending[pending_len as u64] = PendingFrame {
+                                                                        kind: FRAME_CHILDREN,
+                                                                        proof_id: cur_node_id,
+                                                                        child_cursor: 0u32,
+                                                                        child_total: total_children,
+                                                                        ev0: INVALID_TERM,
+                                                                        ev1: INVALID_TERM,
+                                                                        ev2: INVALID_TERM,
+                                                                        uses_local: false,
+                                                                        scope: sc,
+                                                                        case_prop_start: 0u32,
+                                                                        case_branch_start: 0u32,
+                                                                        case_len: 0u32,
+                                                                        scrutinee: 0u32,
+                                                                        conclusion_ty: 0u32,
+                                                                        first_ty: 0u32,
+                                                                        rest_ty: 0u32,
+                                                                        zero_term: 0u32,
+                                                                        nested: false
+                                                                    };
+                                                                    drive_loop(
+                                                                        props,
+                                                                        prop_lists,
+                                                                        nodes,
+                                                                        child_lists,
+                                                                        ambient_assumptions,
+                                                                        axioms,
+                                                                        two_zero_term,
+                                                                        two_one_term,
+                                                                        terms,
+                                                                        term_count,
+                                                                        pending,
+                                                                        local_roster,
+                                                                        local_positions,
+                                                                        scoped_cache,
+                                                                        scoped_len,
+                                                                        ambient_cache,
+                                                                        ambient_len,
+                                                                        out_term,
+                                                                        false,
+                                                                        first_child,
+                                                                        0u32,
+                                                                        0u32,
+                                                                        0u32,
+                                                                        0u32,
+                                                                        0u32,
+                                                                        pending_len + 1u32,
+                                                                        depth,
+                                                                        roster_len,
+                                                                        positions_len,
+                                                                        scope_id,
+                                                                        next_scope,
+                                                                        next_steps,
+                                                                        ambient_hits,
+                                                                        exact_hits
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine unwind_loop(
+    props: @[PropDesc],
+    prop_lists: @[u32],
+    nodes: @[ProofNodeDesc],
+    child_lists: @[u32],
+    ambient_assumptions: @[u32],
+    axioms: @[u32],
+    two_zero_term: u32,
+    two_one_term: u32,
+    terms: @mutable [TermNode],
+    term_count: @mutable [u32],
+    pending: @mutable [PendingFrame],
+    local_roster: @mutable [u32],
+    local_positions: @mutable [u32],
+    scoped_cache: @mutable [ScopedCacheRow],
+    scoped_len: @mutable [u32],
+    ambient_cache: @mutable [AmbientCacheRow],
+    ambient_len: @mutable [u32],
+    out_term: @mutable [u32],
+    val: u32,
+    val_uses_local: bool,
+    pending_len: u32,
+    depth: u32,
+    roster_len: u32,
+    positions_len: u32,
+    scope_id: u64,
+    next_scope: u64,
+    steps: u64,
+    ambient_hits: u32,
+    exact_hits: u32
+) -> ElaborationOutcome
+    requires term_count.length >= 1u64
+        && scoped_len.length >= 1u64
+        && ambient_len.length >= 1u64
+        && out_term.length >= 1u64
+        && ambient_assumptions.length <= 65536u64
+        && axioms.length <= 65536u64
+    reaches none
+    terminates?
+{
+    match pending_len == 0u32 {
+        true ->
+            ElaborationOutcome {
+                status: ELAB_OK,
+                root_term: val,
+                steps: steps,
+                term_count: term_count[0u64],
+                ambient_hits: ambient_hits,
+                exact_hits: exact_hits,
+                final_depth: depth,
+                final_roster_len: roster_len
+            },
+        _ -> {
+            let top_idx: u32 = pending_len - 1u32;
+            match (top_idx as u64) >= pending.length {
+                true -> fail_outcome(ELAB_ERR_POOL_OVERFLOW, steps, term_count[0u64], ambient_hits, exact_hits, depth, roster_len),
+                _ -> {
+                    let frame: PendingFrame = pending[top_idx as u64];
+                    match frame.kind {
+                        0u8 -> {
+                            match (frame.proof_id as u64) >= nodes.length || frame.child_cursor >= INVALID_TERM {
+                                true -> fail_outcome(ELAB_ERR_POOL_OVERFLOW, steps, term_count[0u64], ambient_hits, exact_hits, depth, roster_len),
+                                _ -> {
+                                    let ev0: u32 = match frame.child_cursor == 0u32 {
+                                        true -> val,
+                                        _ -> frame.ev0
+                                    };
+                                    let ev1: u32 = match frame.child_cursor == 1u32 {
+                                        true -> val,
+                                        _ -> frame.ev1
+                                    };
+                                    let ev2: u32 = match frame.child_cursor == 2u32 {
+                                        true -> val,
+                                        _ -> frame.ev2
+                                    };
+                                    let combined_local: bool = frame.uses_local || val_uses_local;
+                                    let next_cursor: u32 = frame.child_cursor + 1u32;
+                                    let p: ProofNodeDesc = nodes[frame.proof_id as u64];
+                                    match next_cursor < frame.child_total {
+                                        true -> {
+                                            let next_child: u32 = regular_child_at(p, child_lists, next_cursor);
+                                            pending[top_idx as u64] = PendingFrame {
+                                                kind: FRAME_CHILDREN,
+                                                proof_id: frame.proof_id,
+                                                child_cursor: next_cursor,
+                                                child_total: frame.child_total,
+                                                ev0: ev0,
+                                                ev1: ev1,
+                                                ev2: ev2,
+                                                uses_local: combined_local,
+                                                scope: frame.scope,
+                                                case_prop_start: 0u32,
+                                                case_branch_start: 0u32,
+                                                case_len: 0u32,
+                                                scrutinee: 0u32,
+                                                conclusion_ty: 0u32,
+                                                first_ty: 0u32,
+                                                rest_ty: 0u32,
+                                                zero_term: 0u32,
+                                                nested: false
+                                            };
+                                            drive_loop(
+                                                props,
+                                                prop_lists,
+                                                nodes,
+                                                child_lists,
+                                                ambient_assumptions,
+                                                axioms,
+                                                two_zero_term,
+                                                two_one_term,
+                                                terms,
+                                                term_count,
+                                                pending,
+                                                local_roster,
+                                                local_positions,
+                                                scoped_cache,
+                                                scoped_len,
+                                                ambient_cache,
+                                                ambient_len,
+                                                out_term,
+                                                false,
+                                                next_child,
+                                                0u32,
+                                                0u32,
+                                                0u32,
+                                                0u32,
+                                                0u32,
+                                                pending_len,
+                                                depth,
+                                                roster_len,
+                                                positions_len,
+                                                scope_id,
+                                                next_scope,
+                                                steps,
+                                                ambient_hits,
+                                                exact_hits
+                                            )
+                                        },
+                                        _ -> {
+                                            let st: u8 = finish_regular_node(
+                                                props,
+                                                prop_lists,
+                                                nodes,
+                                                child_lists,
+                                                ambient_assumptions,
+                                                axioms,
+                                                local_roster,
+                                                roster_len,
+                                                local_positions,
+                                                depth,
+                                                two_zero_term,
+                                                two_one_term,
+                                                terms,
+                                                term_count,
+                                                p,
+                                                ev0,
+                                                ev1,
+                                                ev2,
+                                                out_term
+                                            );
+                                            match st != ELAB_OK {
+                                                true -> fail_outcome(st, steps, term_count[0u64], ambient_hits, exact_hits, depth, roster_len),
+                                                _ -> {
+                                                    let done_term: u32 = out_term[0u64];
+                                                    record_elaborated_cache(
+                                                        scoped_cache,
+                                                        scoped_len,
+                                                        ambient_cache,
+                                                        ambient_len,
+                                                        scope_id,
+                                                        frame.proof_id,
+                                                        depth,
+                                                        done_term,
+                                                        combined_local
+                                                    );
+                                                    unwind_loop(
+                                                        props,
+                                                        prop_lists,
+                                                        nodes,
+                                                        child_lists,
+                                                        ambient_assumptions,
+                                                        axioms,
+                                                        two_zero_term,
+                                                        two_one_term,
+                                                        terms,
+                                                        term_count,
+                                                        pending,
+                                                        local_roster,
+                                                        local_positions,
+                                                        scoped_cache,
+                                                        scoped_len,
+                                                        ambient_cache,
+                                                        ambient_len,
+                                                        out_term,
+                                                        done_term,
+                                                        combined_local,
+                                                        top_idx,
+                                                        depth,
+                                                        roster_len,
+                                                        positions_len,
+                                                        scope_id,
+                                                        next_scope,
+                                                        steps,
+                                                        ambient_hits,
+                                                        exact_hits
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        1u8 -> {
+                            let restored_depth: u32 = frame.scope.depth;
+                            let restored_roster: u32 = frame.scope.roster_len;
+                            let restored_pos: u32 = frame.scope.positions_len;
+                            let restored_scope: u64 = frame.scope.scope_id;
+                            match (frame.proof_id as u64) >= nodes.length {
+                                true -> fail_outcome(ELAB_ERR_POOL_OVERFLOW, steps, term_count[0u64], ambient_hits, exact_hits, restored_depth, restored_roster),
+                                _ -> {
+                                    let p: ProofNodeDesc = nodes[frame.proof_id as u64];
+                                    match (p.child0 as u64) >= nodes.length || (p.conclusion as u64) >= props.length {
+                                        true ->
+                                            fail_outcome(
+                                                ELAB_ERR_POOL_OVERFLOW,
+                                                steps,
+                                                term_count[0u64],
+                                                ambient_hits,
+                                                exact_hits,
+                                                restored_depth,
+                                                restored_roster
+                                            ),
+                                        _ -> {
+                                            let body: ProofNodeDesc = nodes[p.child0 as u64];
+                                            let goal: PropDesc = props[p.conclusion as u64];
+                                            match !props_equal(props, prop_lists, body.conclusion, goal.rhs) {
+                                                true ->
+                                                    fail_outcome(
+                                                        ELAB_ERR_IMPLICATION_CONCLUSION_MISMATCH,
+                                                        steps,
+                                                        term_count[0u64],
+                                                        ambient_hits,
+                                                        exact_hits,
+                                                        restored_depth,
+                                                        restored_roster
+                                                    ),
+                                                _ -> {
+                                                    let lam: u32 = alloc_term(terms, term_count, TermNode { kind: TERM_LAM, a: frame.ev0, b: val, c: 0u32 });
+                                                    match lam == INVALID_TERM {
+                                                        true ->
+                                                            fail_outcome(
+                                                                ELAB_ERR_POOL_OVERFLOW,
+                                                                steps,
+                                                                term_count[0u64],
+                                                                ambient_hits,
+                                                                exact_hits,
+                                                                restored_depth,
+                                                                restored_roster
+                                                            ),
+                                                        _ -> {
+                                                            insert_scoped_cache(scoped_cache, scoped_len, restored_scope, frame.proof_id, lam, true);
+                                                            unwind_loop(
+                                                                props,
+                                                                prop_lists,
+                                                                nodes,
+                                                                child_lists,
+                                                                ambient_assumptions,
+                                                                axioms,
+                                                                two_zero_term,
+                                                                two_one_term,
+                                                                terms,
+                                                                term_count,
+                                                                pending,
+                                                                local_roster,
+                                                                local_positions,
+                                                                scoped_cache,
+                                                                scoped_len,
+                                                                ambient_cache,
+                                                                ambient_len,
+                                                                out_term,
+                                                                lam,
+                                                                true,
+                                                                top_idx,
+                                                                restored_depth,
+                                                                restored_roster,
+                                                                restored_pos,
+                                                                restored_scope,
+                                                                next_scope,
+                                                                steps,
+                                                                ambient_hits,
+                                                                exact_hits
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        2u8 -> {
+                            match (frame.proof_id as u64) >= nodes.length {
+                                true -> fail_outcome(ELAB_ERR_POOL_OVERFLOW, steps, term_count[0u64], ambient_hits, exact_hits, depth, roster_len),
+                                _ -> {
+                                    let p: ProofNodeDesc = nodes[frame.proof_id as u64];
+                                    match (p.child0 as u64) >= nodes.length {
+                                        true -> fail_outcome(ELAB_ERR_POOL_OVERFLOW, steps, term_count[0u64], ambient_hits, exact_hits, depth, roster_len),
+                                        _ -> {
+                                            let disj_node: ProofNodeDesc = nodes[p.child0 as u64];
+                                            match (disj_node.conclusion as u64) >= props.length {
+                                                true ->
+                                                    fail_outcome(ELAB_ERR_POOL_OVERFLOW, steps, term_count[0u64], ambient_hits, exact_hits, depth, roster_len),
+                                                _ -> {
+                                                    let disj_prop: PropDesc = props[disj_node.conclusion as u64];
+                                                    match disj_prop.kind != PROP_DISJUNCTION {
+                                                        true ->
+                                                            fail_outcome(
+                                                                ELAB_ERR_RULE_PREMISE_MISMATCH,
+                                                                steps,
+                                                                term_count[0u64],
+                                                                ambient_hits,
+                                                                exact_hits,
+                                                                depth,
+                                                                roster_len
+                                                            ),
+                                                        _ ->
+                                                            match frame.case_len != disj_prop.slice_len || disj_prop.slice_len < 2u32 {
+                                                                true ->
+                                                                    fail_outcome(
+                                                                        ELAB_ERR_DISJUNCTION_ARITY,
+                                                                        steps,
+                                                                        term_count[0u64],
+                                                                        ambient_hits,
+                                                                        exact_hits,
+                                                                        depth,
+                                                                        roster_len
+                                                                    ),
+                                                                _ -> {
+                                                                    pending[top_idx as u64] = PendingFrame {
+                                                                        kind: FRAME_DISJ_DONE,
+                                                                        proof_id: frame.proof_id,
+                                                                        child_cursor: 0u32,
+                                                                        child_total: 0u32,
+                                                                        ev0: INVALID_TERM,
+                                                                        ev1: INVALID_TERM,
+                                                                        ev2: INVALID_TERM,
+                                                                        uses_local: false,
+                                                                        scope: frame.scope,
+                                                                        case_prop_start: disj_prop.slice_start,
+                                                                        case_branch_start: frame.case_branch_start,
+                                                                        case_len: frame.case_len,
+                                                                        scrutinee: val,
+                                                                        conclusion_ty: p.conclusion,
+                                                                        first_ty: 0u32,
+                                                                        rest_ty: 0u32,
+                                                                        zero_term: 0u32,
+                                                                        nested: false
+                                                                    };
+                                                                    drive_loop(
+                                                                        props,
+                                                                        prop_lists,
+                                                                        nodes,
+                                                                        child_lists,
+                                                                        ambient_assumptions,
+                                                                        axioms,
+                                                                        two_zero_term,
+                                                                        two_one_term,
+                                                                        terms,
+                                                                        term_count,
+                                                                        pending,
+                                                                        local_roster,
+                                                                        local_positions,
+                                                                        scoped_cache,
+                                                                        scoped_len,
+                                                                        ambient_cache,
+                                                                        ambient_len,
+                                                                        out_term,
+                                                                        true,
+                                                                        INVALID_NODE,
+                                                                        disj_prop.slice_start,
+                                                                        frame.case_branch_start,
+                                                                        frame.case_len,
+                                                                        val,
+                                                                        p.conclusion,
+                                                                        pending_len,
+                                                                        depth,
+                                                                        roster_len,
+                                                                        positions_len,
+                                                                        scope_id,
+                                                                        next_scope,
+                                                                        steps,
+                                                                        ambient_hits,
+                                                                        exact_hits
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        3u8 -> {
+                            match (frame.proof_id as u64) >= nodes.length {
+                                true -> fail_outcome(ELAB_ERR_POOL_OVERFLOW, steps, term_count[0u64], ambient_hits, exact_hits, depth, roster_len),
+                                _ -> {
+                                    let p: ProofNodeDesc = nodes[frame.proof_id as u64];
+                                    match !check_disjunction_branches(
+                                            props,
+                                            prop_lists,
+                                            nodes,
+                                            child_lists,
+                                            frame.case_branch_start,
+                                            frame.case_len,
+                                            p.conclusion,
+                                            0u32
+                                        ) {
+                                        true ->
+                                            fail_outcome(
+                                                ELAB_ERR_DISJUNCTION_BRANCH_MISMATCH,
+                                                steps,
+                                                term_count[0u64],
+                                                ambient_hits,
+                                                exact_hits,
+                                                depth,
+                                                roster_len
+                                            ),
+                                        _ -> {
+                                            insert_scoped_cache(scoped_cache, scoped_len, scope_id, frame.proof_id, val, true);
+                                            unwind_loop(
+                                                props,
+                                                prop_lists,
+                                                nodes,
+                                                child_lists,
+                                                ambient_assumptions,
+                                                axioms,
+                                                two_zero_term,
+                                                two_one_term,
+                                                terms,
+                                                term_count,
+                                                pending,
+                                                local_roster,
+                                                local_positions,
+                                                scoped_cache,
+                                                scoped_len,
+                                                ambient_cache,
+                                                ambient_len,
+                                                out_term,
+                                                val,
+                                                true,
+                                                top_idx,
+                                                depth,
+                                                roster_len,
+                                                positions_len,
+                                                scope_id,
+                                                next_scope,
+                                                steps,
+                                                ambient_hits,
+                                                exact_hits
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        4u8 -> {
+                            let restored_depth: u32 = frame.scope.depth;
+                            let restored_roster: u32 = frame.scope.roster_len;
+                            let restored_pos: u32 = frame.scope.positions_len;
+                            let restored_scope: u64 = frame.scope.scope_id;
+                            let zero_lam: u32 = alloc_term(terms, term_count, TermNode { kind: TERM_LAM, a: frame.first_ty, b: val, c: 0u32 });
+                            match zero_lam == INVALID_TERM || restored_depth >= INVALID_TERM || restored_roster >= INVALID_TERM || restored_pos >= INVALID_TERM {
+                                true -> fail_outcome(ELAB_ERR_POOL_OVERFLOW, steps, term_count[0u64], ambient_hits, exact_hits, restored_depth, restored_roster),
+                                _ ->
+                                    match frame.case_len == 2u32 {
+                                        true -> {
+                                            let p1_idx: u64 = (frame.case_prop_start as u64) + 1u64;
+                                            let b1_idx: u64 = (frame.case_branch_start as u64) + 1u64;
+                                            match p1_idx >= prop_lists.length || b1_idx >= child_lists.length || (restored_roster as u64) >= local_roster.length
+                                                    || (restored_pos as u64) >= local_positions.length {
+                                                true ->
+                                                    fail_outcome(
+                                                        ELAB_ERR_POOL_OVERFLOW,
+                                                        steps,
+                                                        term_count[0u64],
+                                                        ambient_hits,
+                                                        exact_hits,
+                                                        restored_depth,
+                                                        restored_roster
+                                                    ),
+                                                _ -> {
+                                                    let second_prop: u32 = prop_lists[p1_idx];
+                                                    let branch1: u32 = child_lists[b1_idx];
+                                                    let sc1: ScopeSnapshot = ScopeSnapshot {
+                                                        depth: restored_depth,
+                                                        roster_len: restored_roster,
+                                                        positions_len: restored_pos,
+                                                        scope_id: restored_scope
+                                                    };
+                                                    local_roster[restored_roster as u64] = second_prop;
+                                                    local_positions[restored_pos as u64] = restored_depth;
+                                                    pending[top_idx as u64] = PendingFrame {
+                                                        kind: FRAME_CASE_ONE,
+                                                        proof_id: INVALID_NODE,
+                                                        child_cursor: 0u32,
+                                                        child_total: 0u32,
+                                                        ev0: INVALID_TERM,
+                                                        ev1: INVALID_TERM,
+                                                        ev2: INVALID_TERM,
+                                                        uses_local: false,
+                                                        scope: sc1,
+                                                        case_prop_start: frame.case_prop_start,
+                                                        case_branch_start: frame.case_branch_start,
+                                                        case_len: frame.case_len,
+                                                        scrutinee: frame.scrutinee,
+                                                        conclusion_ty: frame.conclusion_ty,
+                                                        first_ty: frame.first_ty,
+                                                        rest_ty: second_prop,
+                                                        zero_term: zero_lam,
+                                                        nested: false
+                                                    };
+                                                    drive_loop(
+                                                        props,
+                                                        prop_lists,
+                                                        nodes,
+                                                        child_lists,
+                                                        ambient_assumptions,
+                                                        axioms,
+                                                        two_zero_term,
+                                                        two_one_term,
+                                                        terms,
+                                                        term_count,
+                                                        pending,
+                                                        local_roster,
+                                                        local_positions,
+                                                        scoped_cache,
+                                                        scoped_len,
+                                                        ambient_cache,
+                                                        ambient_len,
+                                                        out_term,
+                                                        false,
+                                                        branch1,
+                                                        0u32,
+                                                        0u32,
+                                                        0u32,
+                                                        0u32,
+                                                        0u32,
+                                                        pending_len,
+                                                        restored_depth + 1u32,
+                                                        restored_roster + 1u32,
+                                                        restored_pos + 1u32,
+                                                        next_scope,
+                                                        next_scope +% 1u64,
+                                                        steps,
+                                                        ambient_hits,
+                                                        exact_hits
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        _ -> {
+                                            let bound_var: u32 = alloc_term(terms, term_count, TermNode { kind: TERM_VAR, a: 0u32, b: 0u32, c: 0u32 });
+                                            match bound_var == INVALID_TERM || frame.case_prop_start >= INVALID_TERM || frame.case_branch_start >= INVALID_TERM
+                                                    || frame.case_len < 2u32 {
+                                                true ->
+                                                    fail_outcome(
+                                                        ELAB_ERR_POOL_OVERFLOW,
+                                                        steps,
+                                                        term_count[0u64],
+                                                        ambient_hits,
+                                                        exact_hits,
+                                                        restored_depth,
+                                                        restored_roster
+                                                    ),
+                                                _ -> {
+                                                    let sc1: ScopeSnapshot = ScopeSnapshot {
+                                                        depth: restored_depth,
+                                                        roster_len: restored_roster,
+                                                        positions_len: restored_pos,
+                                                        scope_id: restored_scope
+                                                    };
+                                                    pending[top_idx as u64] = PendingFrame {
+                                                        kind: FRAME_CASE_ONE,
+                                                        proof_id: INVALID_NODE,
+                                                        child_cursor: 0u32,
+                                                        child_total: 0u32,
+                                                        ev0: INVALID_TERM,
+                                                        ev1: INVALID_TERM,
+                                                        ev2: INVALID_TERM,
+                                                        uses_local: false,
+                                                        scope: sc1,
+                                                        case_prop_start: frame.case_prop_start,
+                                                        case_branch_start: frame.case_branch_start,
+                                                        case_len: frame.case_len,
+                                                        scrutinee: frame.scrutinee,
+                                                        conclusion_ty: frame.conclusion_ty,
+                                                        first_ty: frame.first_ty,
+                                                        rest_ty: frame.case_prop_start + 1u32,
+                                                        zero_term: zero_lam,
+                                                        nested: true
+                                                    };
+                                                    drive_loop(
+                                                        props,
+                                                        prop_lists,
+                                                        nodes,
+                                                        child_lists,
+                                                        ambient_assumptions,
+                                                        axioms,
+                                                        two_zero_term,
+                                                        two_one_term,
+                                                        terms,
+                                                        term_count,
+                                                        pending,
+                                                        local_roster,
+                                                        local_positions,
+                                                        scoped_cache,
+                                                        scoped_len,
+                                                        ambient_cache,
+                                                        ambient_len,
+                                                        out_term,
+                                                        true,
+                                                        INVALID_NODE,
+                                                        frame.case_prop_start + 1u32,
+                                                        frame.case_branch_start + 1u32,
+                                                        frame.case_len - 1u32,
+                                                        bound_var,
+                                                        frame.conclusion_ty,
+                                                        pending_len,
+                                                        restored_depth + 1u32,
+                                                        restored_roster,
+                                                        restored_pos,
+                                                        next_scope,
+                                                        next_scope +% 1u64,
+                                                        steps,
+                                                        ambient_hits,
+                                                        exact_hits
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        },
+                        5u8 -> {
+                            let restored_depth: u32 = frame.scope.depth;
+                            let restored_roster: u32 = frame.scope.roster_len;
+                            let restored_pos: u32 = frame.scope.positions_len;
+                            let restored_scope: u64 = frame.scope.scope_id;
+                            let one_lam: u32 = alloc_term(terms, term_count, TermNode { kind: TERM_LAM, a: frame.rest_ty, b: val, c: 0u32 });
+                            let tag: u32 = alloc_term(terms, term_count, TermNode { kind: TERM_FST, a: frame.scrutinee, b: 0u32, c: 0u32 });
+                            let payload: u32 = alloc_term(terms, term_count, TermNode { kind: TERM_SND, a: frame.scrutinee, b: 0u32, c: 0u32 });
+                            let elim: u32 = alloc_term(terms, term_count, TermNode { kind: TERM_TAGGED_SUM_ELIM, a: tag, b: frame.zero_term, c: one_lam });
+                            match one_lam == INVALID_TERM || tag == INVALID_TERM || payload == INVALID_TERM || elim == INVALID_TERM {
+                                true -> fail_outcome(ELAB_ERR_POOL_OVERFLOW, steps, term_count[0u64], ambient_hits, exact_hits, restored_depth, restored_roster),
+                                _ ->
+                                    unwind_loop(
+                                        props,
+                                        prop_lists,
+                                        nodes,
+                                        child_lists,
+                                        ambient_assumptions,
+                                        axioms,
+                                        two_zero_term,
+                                        two_one_term,
+                                        terms,
+                                        term_count,
+                                        pending,
+                                        local_roster,
+                                        local_positions,
+                                        scoped_cache,
+                                        scoped_len,
+                                        ambient_cache,
+                                        ambient_len,
+                                        out_term,
+                                        elim,
+                                        true,
+                                        top_idx,
+                                        restored_depth,
+                                        restored_roster,
+                                        restored_pos,
+                                        restored_scope,
+                                        next_scope,
+                                        steps,
+                                        ambient_hits,
+                                        exact_hits
+                                    )
+                            }
+                        },
+                        _ -> fail_outcome(ELAB_ERR_RULE_CONCLUSION_MISMATCH, steps, term_count[0u64], ambient_hits, exact_hits, depth, roster_len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine elaborate_proof_dag(
+    props: @[PropDesc],
+    prop_lists: @[u32],
+    nodes: @[ProofNodeDesc],
+    child_lists: @[u32],
+    ambient_assumptions: @[u32],
+    axioms: @[u32],
+    root_node: u32,
+    terms: @mutable [TermNode],
+    pending: @mutable [PendingFrame],
+    local_roster: @mutable [u32],
+    local_positions: @mutable [u32],
+    scoped_cache: @mutable [ScopedCacheRow],
+    ambient_cache: @mutable [AmbientCacheRow]
+) -> ElaborationOutcome
+    reaches none
+    terminates?
+{
+    match ambient_assumptions.length > 65536u64 || axioms.length > 65536u64 {
+        true -> fail_outcome(ELAB_ERR_DEPTH_LIMIT, 0u64, 0u32, 0u32, 0u32, 0u32, 0u32),
+        _ -> {
+            mutable term_count: [u32; 1] = [0u32];
+            mutable scoped_len: [u32; 1] = [0u32];
+            mutable ambient_len: [u32; 1] = [0u32];
+            mutable out_term: [u32; 1] = [INVALID_TERM];
+            let two_zero: u32 = alloc_term(terms, @mutable term_count[..], TermNode { kind: TERM_TWO_ZERO, a: 0u32, b: 0u32, c: 0u32 });
+            let two_one: u32 = alloc_term(terms, @mutable term_count[..], TermNode { kind: TERM_TWO_ONE, a: 0u32, b: 0u32, c: 0u32 });
+            let init_depth: u32 = (ambient_assumptions.length as u32) + (axioms.length as u32);
+            match two_zero == INVALID_TERM || two_one == INVALID_TERM {
+                true -> fail_outcome(ELAB_ERR_POOL_OVERFLOW, 0u64, 0u32, 0u32, 0u32, init_depth, 0u32),
+                _ ->
+                    drive_loop(
+                        props,
+                        prop_lists,
+                        nodes,
+                        child_lists,
+                        ambient_assumptions,
+                        axioms,
+                        two_zero,
+                        two_one,
+                        terms,
+                        @mutable term_count[..],
+                        pending,
+                        local_roster,
+                        local_positions,
+                        scoped_cache,
+                        @mutable scoped_len[..],
+                        ambient_cache,
+                        @mutable ambient_len[..],
+                        @mutable out_term[..],
+                        false,
+                        root_node,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        0u32,
+                        init_depth,
+                        0u32,
+                        0u32,
+                        0u64,
+                        1u64,
+                        0u64,
+                        0u32,
+                        0u32
+                    )
+            }
+        }
+    }
+}

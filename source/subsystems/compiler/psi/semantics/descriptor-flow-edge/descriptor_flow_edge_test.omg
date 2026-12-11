@@ -1,0 +1,139 @@
+use descriptor_flow_edge.omg as dfe;
+
+public trait DescriptorFlowEdgeTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_step_replace_inputs_and_transport_plan()
+    satisfies DescriptorFlowEdgeTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable inputs: [|dfe|::FlowInputRow; 4] = [
+        |dfe|::FlowInputRow {
+            has_observed: true,
+            observed_loc: 10u64,
+            has_access: false,
+            access_op: 0u64
+        },
+        |dfe|::FlowInputRow {
+            has_observed: true,
+            observed_loc: 20u64,
+            has_access: true,
+            access_op: 77u64
+        },
+        |dfe|::FlowInputRow {
+            has_observed: false,
+            observed_loc: 0u64,
+            has_access: false,
+            access_op: 0u64
+        },
+        |dfe|::FlowInputRow {
+            has_observed: false,
+            observed_loc: 0u64,
+            has_access: false,
+            access_op: 0u64
+        }
+    ];
+    let repls: [u64; 2] = [30u64, 40u64];
+    let n: u64 = |dfe|::replace_step_value_inputs(@mutable inputs[..], 2u64, @repls[..]);
+    assert_true(n == 3u64);
+    assert_true(!inputs[0u64].has_observed && inputs[0u64].has_access && inputs[0u64].access_op == 77u64);
+    assert_true(inputs[1u64].has_observed && inputs[1u64].observed_loc == 30u64);
+    assert_true(inputs[2u64].has_observed && inputs[2u64].observed_loc == 40u64);
+
+    // Plain fallthrough vs binding-less definition edge vs full binding edge.
+    let plain: |dfe|::EdgeShape = |dfe|::EdgeShape {
+        borrowed_header_ends_len: 0u64,
+        parameters_len: 0u64,
+        definitions_len: 0u64,
+        effects_len: 0u64,
+        bindings_len: 0u64
+    };
+    let p_plain: |dfe|::TransportPlan = |dfe|::plan_edge_transport(plain, false);
+    assert_true(p_plain.fast_fallthrough && !p_plain.runs_captured_bindings);
+
+    let defs_only: |dfe|::EdgeShape = |dfe|::EdgeShape {
+        borrowed_header_ends_len: 1u64,
+        parameters_len: 0u64,
+        definitions_len: 2u64,
+        effects_len: 0u64,
+        bindings_len: 0u64
+    };
+    let p_defs: |dfe|::TransportPlan = |dfe|::plan_edge_transport(defs_only, false);
+    assert_true(!p_defs.fast_fallthrough && !p_defs.needs_definition_merge && !p_defs.runs_cleanup_effects && !p_defs.runs_captured_bindings && !p_defs.runs_borrowed_authority);
+
+    let with_bindings: |dfe|::EdgeShape = |dfe|::EdgeShape {
+        borrowed_header_ends_len: 0u64,
+        parameters_len: 1u64,
+        definitions_len: 1u64,
+        effects_len: 1u64,
+        bindings_len: 1u64
+    };
+    let p_full: |dfe|::TransportPlan = |dfe|::plan_edge_transport(with_bindings, false);
+    assert_true(p_full.needs_definition_merge && p_full.runs_cleanup_effects && p_full.runs_captured_bindings && p_full.runs_borrowed_authority);
+    let p_inval: |dfe|::TransportPlan = |dfe|::plan_edge_transport(with_bindings, true);
+    assert_true(!p_inval.runs_borrowed_authority);
+}
+
+public machine test_borrowed_authority_and_edge_forwarding()
+    satisfies DescriptorFlowEdgeTests::run
+    crashes? Trap
+    terminates?
+{
+    let src: |dfe|::LocKey = |dfe|::LocKey { root: 10u64, path_len: 0u64, prefix_hash: 0u64 };
+    let param_loc: |dfe|::LocKey = |dfe|::LocKey { root: 99u64, path_len: 0u64, prefix_hash: 0u64 };
+    let ref_child: |dfe|::LocKey = |dfe|::LocKey { root: 10u64, path_len: 1u64, prefix_hash: 5u64 };
+
+    let b_shared: |dfe|::FlowBindingSpec = |dfe|::FlowBindingSpec {
+        access: |dfe|::ACCESS_SHARED,
+        source_access: |dfe|::ACCESS_SHARED,
+        has_exact_source: true,
+        source_root: 10u64,
+        source_prefix_len: 0u64,
+        source_prefix_hash: 0u64,
+        parameter_loc: param_loc,
+        exact_source_loc: ref_child
+    };
+    assert_true(|dfe|::binding_is_authority_derivation(b_shared));
+    assert_true(|dfe|::binding_confers_borrowed_authority(b_shared, src));
+
+    let ended: [u64; 1] = [10u64];
+    assert_true(|dfe|::ends_address(src, @ended[..]));
+    assert_true(!|dfe|::ends_address(ref_child, @ended[..]));
+
+    // Forwarding with ended header drops `src` itself but still forwards borrowed authority to `param_loc`.
+    let edge: |dfe|::EdgeShape = |dfe|::EdgeShape {
+        borrowed_header_ends_len: 1u64,
+        parameters_len: 0u64,
+        definitions_len: 0u64,
+        effects_len: 0u64,
+        bindings_len: 1u64
+    };
+    let empty_killed: [|dfe|::LocKey; 0] = [];
+    let bindings: [|dfe|::FlowBindingSpec; 1] = [b_shared];
+    mutable out: [|dfe|::LocKey; 4] = [src, src, src, src];
+    let count_auth: u64 = |dfe|::collect_edge_forward(src, edge, @ended[..], @empty_killed[..], @bindings[..], true, @mutable out[..]);
+    assert_true(count_auth == 1u64 && |dfe|::loc_eq(out[0u64], param_loc));
+
+    // Non-authority forward does not add borrowed_authority.
+    let count_val: u64 = |dfe|::collect_edge_forward(src, edge, @ended[..], @empty_killed[..], @bindings[..], false, @mutable out[..]);
+    assert_true(count_val == 0u64);
+}

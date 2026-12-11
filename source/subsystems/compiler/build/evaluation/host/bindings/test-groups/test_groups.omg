@@ -1,0 +1,186 @@
+// Build host test-group engine configuration decoding and sorted target upsert.
+// Mirrors `source-rust/subsystems/compiler/build/evaluation/host/bindings/test_groups.rs` 1:1.
+
+public const ENGINE_POLICY_IF_AVAILABLE: u8 = 0u8;
+public const ENGINE_POLICY_REQUIRED: u8 = 1u8;
+public const ENGINE_POLICY_DISABLED: u8 = 2u8;
+
+public const ENGINE_KIND_PSI: u8 = 0u8;
+public const ENGINE_KIND_NATIVE: u8 = 1u8;
+
+public const ENGINE_CONFIG_OK: u8 = 0u8;
+public const ENGINE_CONFIG_UNKNOWN_TARGET: u8 = 1u8;
+public const ENGINE_CONFIG_UNKNOWN_POLICY: u8 = 2u8;
+public const ENGINE_CONFIG_UNKNOWN_ENGINE: u8 = 3u8;
+
+public data DecodedEngineConfig [copy] {
+    status: u8;
+    target_code: u64;
+    is_native: bool;
+    policy: u8;
+}
+
+public data TestTargetEngineRow [copy] {
+    target_code: u64;
+    psi_policy: u8;
+    native_policy: u8;
+}
+
+public data UpsertEngineResult [copy] {
+    updated_count: u64;
+    inserted_new: bool;
+}
+
+public machine decode_test_engine_config(
+    target_code: u64,
+    target_is_known: bool,
+    engine_code: u64,
+    policy_code: u64
+) -> DecodedEngineConfig {
+    match !target_is_known {
+        true -> DecodedEngineConfig {
+                status: ENGINE_CONFIG_UNKNOWN_TARGET,
+                target_code: 0u64,
+                is_native: false,
+                policy: ENGINE_POLICY_IF_AVAILABLE
+            },
+        false ->
+            match policy_code > 2u64 {
+                true -> DecodedEngineConfig {
+                        status: ENGINE_CONFIG_UNKNOWN_POLICY,
+                        target_code: 0u64,
+                        is_native: false,
+                        policy: ENGINE_POLICY_IF_AVAILABLE
+                    },
+                false ->
+                    match engine_code > 1u64 {
+                        true ->
+                            DecodedEngineConfig {
+                                status: ENGINE_CONFIG_UNKNOWN_ENGINE,
+                                target_code: 0u64,
+                                is_native: false,
+                                policy: ENGINE_POLICY_IF_AVAILABLE
+                            },
+                        false -> {
+                            let decoded_policy: u8 = match policy_code == 0u64 {
+                                true -> ENGINE_POLICY_IF_AVAILABLE,
+                                false ->
+                                    match policy_code == 1u64 {
+                                        true -> ENGINE_POLICY_REQUIRED,
+                                        false -> ENGINE_POLICY_DISABLED
+                                    }
+                            };
+                            DecodedEngineConfig {
+                                status: ENGINE_CONFIG_OK,
+                                target_code: target_code,
+                                is_native: engine_code == 1u64,
+                                policy: decoded_policy
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine lower_bound_engine_row(
+    rows: @[TestTargetEngineRow],
+    row_count: u64,
+    low_index: u64,
+    high_index: u64,
+    target_code: u64,
+    remaining_steps: u64
+) -> u64
+    requires row_count <= rows.length
+    requires high_index <= row_count
+    requires low_index <= high_index
+    ensures result <= row_count
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || low_index >= high_index {
+        true -> low_index,
+        false -> {
+            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+            let row: TestTargetEngineRow = rows[middle_index];
+            match row.target_code < target_code {
+                true -> lower_bound_engine_row(rows, row_count, middle_index + 1u64, high_index, target_code, remaining_steps - 1u64),
+                false -> lower_bound_engine_row(rows, row_count, low_index, middle_index, target_code, remaining_steps - 1u64)
+            }
+        }
+    }
+}
+
+machine shift_engine_rows_right(
+    rows: @mutable [TestTargetEngineRow],
+    insert_index: u64,
+    cursor_index: u64
+)
+    requires cursor_index < rows.length
+    requires insert_index <= cursor_index
+    terminates by cursor_index - insert_index
+{
+    match cursor_index > insert_index {
+        true -> {
+            rows[cursor_index] = rows[cursor_index - 1u64];
+            shift_engine_rows_right(rows, insert_index, cursor_index - 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine apply_engine_policy(
+    row: TestTargetEngineRow,
+    is_native: bool,
+    policy: u8
+) -> TestTargetEngineRow {
+    match is_native {
+        true -> TestTargetEngineRow {
+                target_code: row.target_code,
+                psi_policy: row.psi_policy,
+                native_policy: policy
+            },
+        false -> TestTargetEngineRow {
+                target_code: row.target_code,
+                psi_policy: policy,
+                native_policy: row.native_policy
+            }
+    }
+}
+
+public machine upsert_test_target_engine(
+    rows: @mutable [TestTargetEngineRow],
+    row_count: u64,
+    target_code: u64,
+    is_native: bool,
+    policy: u8
+) -> UpsertEngineResult
+    requires row_count < rows.length
+    ensures result.updated_count <= rows.length
+{
+    let position_index: u64 = lower_bound_engine_row(rows, row_count, 0u64, row_count, target_code, 64u64);
+    let default_row: TestTargetEngineRow = TestTargetEngineRow {
+        target_code: target_code,
+        psi_policy: ENGINE_POLICY_IF_AVAILABLE,
+        native_policy: ENGINE_POLICY_IF_AVAILABLE
+    };
+    match position_index < row_count {
+        true -> {
+            let existing: TestTargetEngineRow = rows[position_index];
+            match existing.target_code == target_code {
+                true -> {
+                    rows[position_index] = apply_engine_policy(existing, is_native, policy);
+                    UpsertEngineResult { updated_count: row_count, inserted_new: false }
+                },
+                false -> {
+                    shift_engine_rows_right(rows, position_index, row_count);
+                    rows[position_index] = apply_engine_policy(default_row, is_native, policy);
+                    UpsertEngineResult { updated_count: row_count + 1u64, inserted_new: true }
+                }
+            }
+        },
+        false -> {
+            rows[row_count] = apply_engine_policy(default_row, is_native, policy);
+            UpsertEngineResult { updated_count: row_count + 1u64, inserted_new: true }
+        }
+    }
+}

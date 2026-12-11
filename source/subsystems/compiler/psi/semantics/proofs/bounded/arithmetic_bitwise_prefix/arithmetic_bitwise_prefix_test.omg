@@ -1,0 +1,83 @@
+use arithmetic_bitwise_prefix.omg as abp;
+
+public trait BoundedArithmeticBitwisePrefixTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_common_bit_split_and_input_gating()
+    satisfies BoundedArithmeticBitwisePrefixTests::run
+    crashes? Trap
+    terminates?
+{
+    // a = 0b11010 (5 bits), b = 0b101 (3 bits) => common = 3, ta = 0b11 (3), tb = 0.
+    let s1: |abp|::CommonBitSplit = |abp|::compute_common_bit_split(26u64, 5u64);
+    assert_true(s1.common_bits == 3u64);
+    assert_true(s1.ta == 3u64);
+    assert_true(s1.tb == 0u64);
+
+    // Equal bit-length: a = 0b1010 (4 bits), b = 0b1100 (4 bits) => common = 4, ta = 0, tb = 0.
+    let s2: |abp|::CommonBitSplit = |abp|::compute_common_bit_split(10u64, 12u64);
+    assert_true(s2.common_bits == 4u64);
+    assert_true(s2.ta == 0u64);
+    assert_true(s2.tb == 0u64);
+
+    assert_true(|abp|::validate_bitwise_prefix_inputs(7i64, true, false, true, 16i64, 31i64));
+    assert_true(!|abp|::validate_bitwise_prefix_inputs(-1i64, true, false, true, 16i64, 31i64));
+    assert_true(!|abp|::validate_bitwise_prefix_inputs(7i64, true, true, true, 16i64, 31i64));
+    assert_true(!|abp|::validate_bitwise_prefix_inputs(7i64, true, false, false, 16i64, 31i64));
+    assert_true(!|abp|::validate_bitwise_prefix_inputs(7i64, true, false, true, 32i64, 16i64));
+}
+
+public machine test_bitwise_and_prefix_image_bounds()
+    satisfies BoundedArithmeticBitwisePrefixTests::run
+    crashes? Trap
+    terminates?
+{
+    // x in [0x30, 0x3F] (prefix = 0x30, k = 4, low_mask = 0x0F), m = 0x1A:
+    // hi_res = 3 & 1 = 1 => hi_shifted = 0x10; m_lo = 0x0A.
+    // lower bound = 0x10, upper bound = 0x1A.
+    let lo: |abp|::BitwiseImageBound = |abp|::derive_bitwise_prefix_image(true, true, 48u64, 63u64, 26u64);
+    assert_true(!lo.used_direct_or_fast_path);
+    assert_true(lo.endpoint == 16u64);
+
+    let hi: |abp|::BitwiseImageBound = |abp|::derive_bitwise_prefix_image(true, false, 48u64, 63u64, 26u64);
+    assert_true(!hi.used_direct_or_fast_path);
+    assert_true(hi.endpoint == 26u64);
+}
+
+public machine test_bitwise_or_prefix_image_and_fast_path()
+    satisfies BoundedArithmeticBitwisePrefixTests::run
+    crashes? Trap
+    terminates?
+{
+    // x in [0x35, 0x3F] (prefix = 0x30, k = 4, low_mask = 0x0F), m = 0x03:
+    // prefix | m = 0x33 <= 0x35 => direct OR lower fast path yields lower = 0x35 (53).
+    let fast_lo: |abp|::BitwiseImageBound = |abp|::derive_bitwise_prefix_image(false, true, 53u64, 63u64, 3u64);
+    assert_true(fast_lo.used_direct_or_fast_path);
+    assert_true(fast_lo.endpoint == 53u64);
+
+    // m = 0x1A: prefix | m = 0x3A > 0x35 => split-prefix lower = 0x3A (58), upper = 0x3F (63).
+    let split_lo: |abp|::BitwiseImageBound = |abp|::derive_bitwise_prefix_image(false, true, 53u64, 63u64, 26u64);
+    assert_true(!split_lo.used_direct_or_fast_path);
+    assert_true(split_lo.endpoint == 58u64);
+
+    let split_hi: |abp|::BitwiseImageBound = |abp|::derive_bitwise_prefix_image(false, false, 53u64, 63u64, 26u64);
+    assert_true(!split_hi.used_direct_or_fast_path);
+    assert_true(split_hi.endpoint == 63u64);
+}

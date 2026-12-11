@@ -773,7 +773,8 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedMulHighRoundScaleI16x8Reg => {
                 return self.rows.packed_mul_high_round_scale_i16x8_reg;
             }
-            MachineSemanticKind::PackedMulHighRoundScaleI16x16Reg => {
+            MachineSemanticKind::PackedMulHighRoundScaleI16x16Reg
+            | MachineSemanticKind::PackedAbsDiffI16x16Reg => {
                 return self.rows.packed_mul_high_round_scale_i16x16_reg;
             }
             MachineSemanticKind::PackedAddU64x2Reg => return self.rows.packed_add_u64x2_reg,
@@ -887,6 +888,9 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedSdotAddI8x32ToI32x8Reg => {
                 return self.rows.packed_sdot_add_i8x32_to_i32x8_reg;
             }
+            MachineSemanticKind::PackedAvxVnniDotAddU8I8x32Reg => {
+                return self.rows.packed_avx_vnni_dot_add_u8_i8x32_reg;
+            }
             MachineSemanticKind::PackedUsdotAddU8I8x32ToI32x8Reg => {
                 return self.rows.packed_usdot_add_u8_i8x32_to_i32x8_reg;
             }
@@ -908,6 +912,8 @@ impl SelectedConstraintKeys {
             | MachineSemanticKind::PackedPermuteVarI32x8Reg
             | MachineSemanticKind::PackedMinI16x16Reg
             | MachineSemanticKind::PackedMaxI16x16Reg
+            | MachineSemanticKind::PackedCmpGtI16x16Reg
+            | MachineSemanticKind::PackedAndNotU8x32Reg
             | MachineSemanticKind::PackedSubI32x8Reg
             | MachineSemanticKind::PackedMulI32x8Reg
             | MachineSemanticKind::PackedPackI32x8ToI16x16Reg
@@ -940,6 +946,9 @@ impl SelectedConstraintKeys {
             }
             MachineSemanticKind::PackedConvertF32x8ToI32x8SaturatingReg => {
                 return self.rows.packed_unary_256_clobber_ymm0_3_reg;
+            }
+            MachineSemanticKind::PackedInsertHigh128Of256Reg => {
+                return self.rows.packed_insert_high_128_of_256_reg;
             }
             MachineSemanticKind::PackedSraI16x16Reg
             | MachineSemanticKind::PackedSraI32x8Reg

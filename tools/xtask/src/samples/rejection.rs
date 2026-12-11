@@ -36,26 +36,26 @@ impl Site {
     }
 
     pub(super) fn judge(&self, project: &SampleProject, diagnostics: &str) -> Result<(), String> {
-        let full = project.directory.join(&self.file);
+        let expected_path = project.directory.join(&self.file);
         // Windows strips the verbatim prefix when it renders a diagnostic.
         #[cfg(windows)]
-        let full = {
-            let text = full.to_string_lossy();
+        let expected_path = {
+            let text = expected_path.to_string_lossy();
             if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
                 PathBuf::from(format!(r"\\{share}"))
             } else if let Some(path) = text.strip_prefix(r"\\?\") {
                 PathBuf::from(path)
             } else {
-                full
+                expected_path
             }
         };
-        let coordinates = format!(":{}:{}", self.line, self.column);
-        let at_site = |position: &str| {
+        let expected_coordinates = format!(":{}:{}", self.line, self.column);
+        let matches_expected_site = |position: &str| {
             position
-                .strip_suffix(&coordinates)
-                .is_some_and(|path| Path::new(path) == full)
+                .strip_suffix(&expected_coordinates)
+                .is_some_and(|path| Path::new(path) == expected_path)
         };
-        let relative = format!("{}:{}:{}", self.file.display(), self.line, self.column);
+        let relative_site = format!("{}:{}:{}", self.file.display(), self.line, self.column);
         let lines: Vec<_> = diagnostics.lines().map(str::trim).collect();
         let blocks = lines.chunk_by(|_, next| {
             !["error:", "warning:", "note:"]
@@ -68,18 +68,18 @@ impl Site {
             };
             // The gate passes the project path to the CLI. Its full path
             // distinguishes imported files with the same basename.
-            let located = error
+            let error_at_expected_site = error
                 .match_indices(": ")
-                .any(|(end, _)| at_site(&error[..end]))
+                .any(|(end, _)| matches_expected_site(&error[..end]))
                 || block[1..].iter().any(|line| {
                     let location = line.strip_prefix("at ").or_else(|| {
                         line.strip_prefix("in package `")?
                             .split_once("`, ")
                             .map(|(_, path)| path)
                     });
-                    location.is_some_and(at_site)
+                    location.is_some_and(matches_expected_site)
                 });
-            if located {
+            if error_at_expected_site {
                 let reason = block
                     .iter()
                     .filter_map(|line| rejection_message(line))
@@ -91,7 +91,7 @@ impl Site {
             }
         }
         Err(format!(
-            "missing expected rejection at {relative} in: {diagnostics}"
+            "missing expected rejection at {relative_site} in: {diagnostics}"
         ))
     }
 }

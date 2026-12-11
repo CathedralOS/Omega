@@ -1235,8 +1235,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedSubF32x8Reg => MachineSemanticKind::PackedSubF32x8Reg,
         SelectedInstructionKind::PackedMulF32x8Reg => MachineSemanticKind::PackedMulF32x8Reg,
         SelectedInstructionKind::PackedFmaF32x8Reg => MachineSemanticKind::PackedFmaF32x8Reg,
-        SelectedInstructionKind::PackedSdotAddI8x32ToI32x8Reg => MachineSemanticKind::PackedSdotAddI8x32ToI32x8Reg,
+        SelectedInstructionKind::PackedSdotAddI8x32ToI32x8Reg { .. } => MachineSemanticKind::PackedSdotAddI8x32ToI32x8Reg,
         SelectedInstructionKind::PackedUsdotAddU8I8x32ToI32x8Reg => MachineSemanticKind::PackedUsdotAddU8I8x32ToI32x8Reg,
+        SelectedInstructionKind::PackedAvxVnniDotAddU8I8x32Reg => MachineSemanticKind::PackedAvxVnniDotAddU8I8x32Reg,
         SelectedInstructionKind::PackedConvertF16x8ToF32x8Reg => MachineSemanticKind::PackedConvertF16x8ToF32x8Reg,
         SelectedInstructionKind::PackedConvertF32x8ToF16x8Reg => MachineSemanticKind::PackedConvertF32x8ToF16x8Reg,
         SelectedInstructionKind::PackedHsumF32x8ToF32Reg => {
@@ -1268,6 +1269,11 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         }
         SelectedInstructionKind::PackedMinI16x16Reg => MachineSemanticKind::PackedMinI16x16Reg,
         SelectedInstructionKind::PackedMaxI16x16Reg => MachineSemanticKind::PackedMaxI16x16Reg,
+        SelectedInstructionKind::PackedCmpGtI16x16Reg => MachineSemanticKind::PackedCmpGtI16x16Reg,
+        SelectedInstructionKind::PackedAndNotU8x32Reg => MachineSemanticKind::PackedAndNotU8x32Reg,
+        SelectedInstructionKind::PackedAbsDiffI16x16Reg => {
+            MachineSemanticKind::PackedAbsDiffI16x16Reg
+        }
         SelectedInstructionKind::PackedSllI16x16Reg { .. } => {
             MachineSemanticKind::PackedSllI16x16Reg
         }
@@ -1320,6 +1326,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         }
         SelectedInstructionKind::PackedBlendHalvesI256Reg => {
             MachineSemanticKind::PackedBlendHalvesI256Reg
+        }
+        SelectedInstructionKind::PackedInsertHigh128Of256Reg => {
+            MachineSemanticKind::PackedInsertHigh128Of256Reg
         }
         SelectedInstructionKind::PackedWidenLowInLanesU8x32Reg => {
             MachineSemanticKind::PackedWidenLowInLanesU8x32Reg

@@ -1,4 +1,4 @@
-// Locate single-block unsigned scalar declarations and their direct call sites. Declarations
+// Locate single-block scalar declarations and their direct call sites. Declarations
 // carrying effects, dependencies, structural types, proofs or specialized
 // callables belong to other module shapes.
 use {wire}/cursor.omg;
@@ -309,8 +309,9 @@ machine scalar_identity(
     terminates?
 {
     let boolean: [u8; 42] = "named(name(compiler-type\\(atom\\(bool\\)\\)))";
-    let width: u16 = unsigned_width(text);
+    let width: u16 = integer_width(text);
     transition {
+        width != 0 && text.length > 32 && text[32] == 105 -> |body|::signed_type(width),
         width != 0 -> |body|::unsigned_type(width),
         text.length == boolean.length && piece(text, 0, @boolean[..], 0) -> |body|::boolean_type(),
         _ -> |body|::unknown_type()
@@ -379,7 +380,10 @@ machine widths(
             let row: ReadScalarIdentity = read_scalar_identity(bytes, rr);
             transition row.ok {
                 true -> {
-                    out[i] = row.scalar_type.width;
+                    out[i] = match row.scalar_type.signed {
+                        true -> 0,
+                        _ -> row.scalar_type.width
+                    };
                     widths(bytes, rr, count, out, i + 1)
                 },
                 _ -> false
@@ -388,16 +392,17 @@ machine widths(
     }
 }
 
-machine unsigned_width(
+machine integer_width(
     text: @[u8]
 ) -> u16
     terminates?
 {
-    let prefix: [u8; 33] = "named(name(compiler-type\\(atom\\(u";
+    let prefix: [u8; 32] = "named(name(compiler-type\\(atom\\(";
     let suffix: [u8; 6] = "\\)\\)))";
     transition {
         text.length != 40 && text.length != 41 -> 0,
         !piece(text, 0, @prefix[..], 0) || !piece(text, text.length - 6, @suffix[..], 0) -> 0,
+        text[32] != 105 && text[32] != 117 -> 0,
         text[33] < 49 || text[33] > 57 -> 0,
         text.length == 40 -> ((text[33] - 48) as u16),
         text[34] < 48 || text[34] > 57 -> 0,

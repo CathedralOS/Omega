@@ -98,3 +98,7 @@ oracle are unchanged. The entry wrapper and each implementation check a tag
 Linux x86-64 native and Terminal Psi agreement for the positive and source
 rejection for the twin; the other hosted targets keep their authored rows,
 unexecuted here.
+
+## Fields with concrete generic arguments
+
+The `generic_fields` application puts a `Heap<u32>` and a `Heap<u64>` in the same record, each followed by a `u64`. The heaps occupy 72 and 136 bytes respectively, so the postcondition on `size_of::<State>()` establishes a total of 224 bytes. The `invalid_generic_fields` twin claims 16 bytes, which would account for only the two scalar fields.

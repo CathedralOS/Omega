@@ -1,0 +1,8 @@
+use descriptor_live_positions_test.omg as live_position_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_descriptor_live_positions" };
+    _ = builder.tests.group::<|live_position_tests|::PsiSemanticsDescriptorLivePositionsTests::run>();
+}

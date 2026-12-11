@@ -8,38 +8,38 @@
 #[macro_export]
 macro_rules! tagged_vocabulary {
     (
-        $count:literal;
-        $(#[$meta:meta])*
-        $vis:vis enum $name:ident {
-            $($variant:ident = $tag:literal),+ $(,)?
+        $variant_count:literal;
+        $(#[$enum_attribute:meta])*
+        $visibility:vis enum $enum_name:ident {
+            $($variant:ident = $wire_tag:literal),+ $(,)?
         }
     ) => {
-        $(#[$meta])*
+        $(#[$enum_attribute])*
         #[repr(u8)]
-        $vis enum $name {
-            $($variant = $tag),+
+        $visibility enum $enum_name {
+            $($variant = $wire_tag),+
         }
 
-        impl $name {
-            pub const ALL: [Self; $count] = [$(Self::$variant),+];
+        impl $enum_name {
+            pub const ALL: [Self; $variant_count] = [$(Self::$variant),+];
         }
     };
     (
-        $count:literal;
-        $(#[$meta:meta])*
-        $vis:vis enum $name:ident {
-            $($variant:ident = $tag:literal => $label:literal),+ $(,)?
+        $variant_count:literal;
+        $(#[$enum_attribute:meta])*
+        $visibility:vis enum $enum_name:ident {
+            $($variant:ident = $wire_tag:literal => $label:literal),+ $(,)?
         }
     ) => {
         $crate::tagged_vocabulary! {
-            $count;
-            $(#[$meta])*
-            $vis enum $name {
-                $($variant = $tag),+
+            $variant_count;
+            $(#[$enum_attribute])*
+            $visibility enum $enum_name {
+                $($variant = $wire_tag),+
             }
         }
 
-        impl $name {
+        impl $enum_name {
             pub const fn name(self) -> &'static str {
                 match self {
                     $(Self::$variant => $label),+
@@ -51,13 +51,13 @@ macro_rules! tagged_vocabulary {
 
 #[macro_export]
 macro_rules! tag_from_all {
-    ($name:ty, $error:ty => $unknown:path) => {
-        impl $name {
+    ($enum_name:ty, $error:ty => $unknown_tag_error:path) => {
+        impl $enum_name {
             fn from_tag(tag: u8) -> Result<Self, $error> {
                 Self::ALL
                     .into_iter()
                     .find(|variant| *variant as u8 == tag)
-                    .ok_or($unknown(tag))
+                    .ok_or($unknown_tag_error(tag))
             }
         }
     };

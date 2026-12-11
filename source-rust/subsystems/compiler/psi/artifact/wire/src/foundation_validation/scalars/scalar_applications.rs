@@ -22,6 +22,7 @@ pub(crate) fn validate(
         else {
             return malformed("proof scope callable association is absent");
         };
+        let scope_decl = scope.declaration(*declaration);
         let emitted = match callable {
             TargetMachineCallable::Machine(body) => module
                 .machine(*body)
@@ -39,17 +40,13 @@ pub(crate) fn validate(
                 if boundary.declaration.is_none()
                     && boundary.kind == terminal_psi::BoundaryRequirementKind::Operator
                 {
-                    validate_operator_association(
-                        module,
-                        boundary,
-                        scope.declaration(*declaration),
-                    )?;
+                    validate_operator_association(module, boundary, scope_decl)?;
                 }
                 boundary.declaration.as_ref().map(|row| &row.source)
             }
         };
         if let Some(emitted) = emitted
-            && !matches!(scope.declaration(*declaration), Some(terminal_psi::ProofScopeDeclaration::Callable(retained)) if retained == emitted)
+            && !matches!(scope_decl, Some(terminal_psi::ProofScopeDeclaration::Callable(retained)) if retained == emitted)
         {
             return malformed("proof scope callable differs from its emitted declaration");
         }
@@ -150,13 +147,22 @@ pub(crate) fn validate(
     for condition in conditions.predicates() {
         validate_subject(module, &condition.subject)?;
     }
-    let mut pending: Vec<_> = scope
-        .pending_evaluation_conditions
-        .iter()
-        .map(|(_, owner)| *owner)
-        .collect();
-    pending.sort_unstable();
-    pending.dedup();
+    let mut pending: Vec<_> = if module.machines.is_empty() {
+        Vec::new()
+    } else {
+        scope
+            .pending_evaluation_conditions
+            .iter()
+            .map(|(_, owner)| *owner)
+            .collect()
+    };
+    if pending.len() > 1 {
+        if !pending.is_sorted() {
+            pending.sort_unstable();
+        }
+        pending.dedup();
+    }
+    let has_scalar_app_decls = !module.scalars.scalar_applications.declarations().is_empty();
     for machine in &module.machines {
         for (_, expected) in terminal_semantics::layout_call_conditions_in(analyses, machine)
             .map_err(CodecError::MalformedStructuralFoundation)?
@@ -164,14 +170,18 @@ pub(crate) fn validate(
             let ScalarConditionSubject::Declaration(owner) = expected.subject else {
                 return malformed("layout call condition has no exact declaration owner");
             };
-            if pending.binary_search(&owner).is_err()
-                || conditions
-                    .predicates()
-                    .iter()
-                    .filter(|condition| **condition == expected)
-                    .count()
-                    != 1
-            {
+            let mut matched = 0usize;
+            if pending.binary_search(&owner).is_ok() {
+                for condition in conditions.predicates() {
+                    if *condition == expected {
+                        matched += 1;
+                        if matched > 1 {
+                            break;
+                        }
+                    }
+                }
+            }
+            if matched != 1 {
                 return malformed(
                     "layout call requirement lost its exact pending target condition",
                 );
@@ -189,7 +199,7 @@ pub(crate) fn validate(
                 return malformed("array literal lost its exact pending target extent condition");
             }
         }
-        if !module.scalars.scalar_applications.declarations().is_empty() {
+        if has_scalar_app_decls {
             let types = terminal_semantics::SortedValueTypes::new(
                 super::super::proof_values(machine)
                     .map(|value| (value.id, value.scalar_type))
@@ -201,7 +211,7 @@ pub(crate) fn validate(
             for expected in terminal_semantics::target_scalar_ranges_in(analyses, machine, &types)
                 .map_err(CodecError::MalformedStructuralFoundation)?
             {
-                if !pending.contains(&expected.owner)
+                if pending.binary_search(&expected.owner).is_err()
                     || !conditions
                         .ranges()
                         .iter()
@@ -277,16 +287,29 @@ fn validate_operator_association(
     {
         return malformed("proof scope operator differs from its emitted requirement");
     }
+    let demands = &module.interfaces.boundary_application_demands;
+    if demands.is_empty() {
+        return Ok(());
+    }
+    let demands_sorted = demands
+        .windows(2)
+        .all(|pair| pair[0].terminal_operation() < pair[1].terminal_operation());
     for operation in module.operations() {
         if !matches!(operation.kind, terminal_psi::OperationKind::BoundaryCall { boundary: called, .. } if called == boundary.id)
         {
             continue;
         }
-        if let Some(demand) = module
-            .interfaces
-            .boundary_application_demands
-            .iter()
-            .find(|demand| demand.terminal_operation() == operation.id)
+        let demand = if demands_sorted {
+            demands
+                .binary_search_by_key(&operation.id, |demand| demand.terminal_operation())
+                .ok()
+                .map(|index| &demands[index])
+        } else {
+            demands
+                .iter()
+                .find(|demand| demand.terminal_operation() == operation.id)
+        };
+        if let Some(demand) = demand
             && demand.requirement() != requirement
         {
             return malformed("proof scope operator differs from its application demand");

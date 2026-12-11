@@ -1,0 +1,371 @@
+// 1:1 Omega port of `invocations/callable_values/terminal/terminal.rs`:
+// - `validate_declared_implementations` (`check_declared_implementations`)
+// - `collect_reached_boundary_calls` (`boundary_call_reach_in`)
+// - `classify_invocation_op` & `classify_scalar_definition` (`project_callable_values`)
+// - `resolve_unique_stored_read` (`stored_callable_definition`)
+// - `validate_owned_cleanup_match` (`project_owned_cleanup_invocation`)
+// - `lookup_flow_position` (`flow_of` sorted partition-point lookup)
+
+public const TARGET_NONE: u8 = 0u8;
+public const TARGET_MACHINE: u8 = 1u8;
+public const TARGET_VALUE: u8 = 2u8;
+public const TARGET_OPAQUE: u8 = 3u8;
+
+public const REACH_CALLABLE: u8 = 0u8;
+public const REACH_OPAQUE: u8 = 1u8;
+public const REACH_MACHINE: u8 = 2u8;
+
+public const DEF_CONSTRUCTED: u8 = 0u8;
+public const DEF_OPENED_STORED: u8 = 1u8;
+public const DEF_STORED_ELEM_VIEW: u8 = 2u8;
+public const DEF_INVOCATION: u8 = 3u8;
+public const DEF_OPAQUE: u8 = 4u8;
+public const DEF_STORED: u8 = 5u8;
+public const DEF_UNSUPPORTED: u8 = 6u8;
+
+public const OP_CALL: u8 = 0u8;
+public const OP_CALL_UNIT: u8 = 1u8;
+public const OP_CALL_STRUCTURAL: u8 = 2u8;
+public const OP_CALL_MACHINE: u8 = 3u8;
+public const OP_BOUNDARY_CALL: u8 = 4u8;
+public const OP_SELECT_MACHINE: u8 = 5u8;
+public const OP_PRIMITIVE_SCALAR_READ: u8 = 6u8;
+public const OP_ELEMENT_VIEW_READ: u8 = 7u8;
+public const OP_OTHER: u8 = 8u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_BORROW: u8 = 1u8;
+
+public const ERR_OK: u32 = 0u32;
+public const ERR_ABSENT_BINDING: u32 = 1u32;
+public const ERR_ABSENT_BOUNDARY: u32 = 2u32;
+public const ERR_ABSENT_CEILING_CONTRACT: u32 = 3u32;
+public const ERR_UNRESOLVED_CEILING_DEMAND: u32 = 4u32;
+public const ERR_OPAQUE_NO_BOUNDARY: u32 = 5u32;
+public const ERR_CLEANUP_MISMATCH: u32 = 6u32;
+
+public data ImplBindingSpec [copy] {
+    boundary_present: bool;
+    machine_present: bool;
+}
+
+public data ReachedInvocationSpec [copy] {
+    has_boundary: bool;
+    boundary_id: u64;
+    boundary_declared: bool;
+    target_kind: u8;
+    ceiling_contract_present: bool;
+    ceiling_has_invocations: bool;
+}
+
+public data BoundaryReachResult [copy] {
+    status: u32;
+    boundary_count: u64;
+}
+
+public data FlowPositionEntry [copy] {
+    machine_id: u64;
+    flow_pos: u64;
+}
+
+public data StoredReadRow [copy] {
+    value_id: u64;
+    location_id: u64;
+}
+
+public data LookupResult [copy] {
+    found: bool;
+    value: u64;
+}
+
+public data CleanupMatchSpec [copy] {
+    retained_callee_matches: bool;
+    retained_scalar_empty: bool;
+    arg_count_matches: bool;
+    all_args_match: bool;
+    actual_count: u64;
+    actual_type_matches: bool;
+    actual_access: u8;
+}
+
+machine check_impls_loop(
+    bindings: @[ImplBindingSpec],
+    idx: u64
+) -> u32
+    requires idx <= bindings.length
+    terminates by bindings.length - idx
+{
+    match idx < bindings.length {
+        false -> ERR_OK,
+        true -> {
+            let b: ImplBindingSpec = bindings[idx];
+            match b.boundary_present && b.machine_present {
+                true -> check_impls_loop(bindings, idx + 1u64),
+                false -> ERR_ABSENT_BINDING
+            }
+        }
+    }
+}
+
+public machine validate_declared_implementations(
+    bindings: @[ImplBindingSpec]
+) -> u32 {
+    check_impls_loop(bindings, 0u64)
+}
+
+machine contains_u64_loop(
+    buf: @[u64],
+    len: u64,
+    needle: u64,
+    idx: u64
+) -> bool
+    requires len <= buf.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> false,
+        true ->
+            match buf[idx] == needle {
+                true -> true,
+                false -> contains_u64_loop(buf, len, needle, idx + 1u64)
+            }
+    }
+}
+
+machine bubble_insert_u64_loop(
+    buf: @mutable [u64],
+    pos: u64
+)
+    requires pos < buf.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+        },
+        false -> {
+            let prev: u64 = buf[pos - 1u64];
+            let cur: u64 = buf[pos];
+            match cur < prev {
+                false -> {
+                },
+                true -> {
+                    buf[pos - 1u64] = cur;
+                    buf[pos] = prev;
+                    bubble_insert_u64_loop(buf, pos - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine collect_boundaries_loop(
+    invocations: @[ReachedInvocationSpec],
+    idx: u64,
+    out_boundaries: @mutable [u64],
+    out_len: u64
+) -> BoundaryReachResult
+    requires idx <= invocations.length
+    requires out_len <= out_boundaries.length
+    terminates by invocations.length - idx
+{
+    match idx < invocations.length {
+        false -> BoundaryReachResult { status: ERR_OK, boundary_count: out_len },
+        true -> {
+            let r: ReachedInvocationSpec = invocations[idx];
+            match r.has_boundary && !r.boundary_declared {
+                true -> BoundaryReachResult { status: ERR_ABSENT_BOUNDARY, boundary_count: out_len },
+                false -> {
+                    let target_err: u32 = match r.target_kind {
+                        0u8 ->
+                            match !r.ceiling_contract_present {
+                                true -> ERR_ABSENT_CEILING_CONTRACT,
+                                false ->
+                                    match r.ceiling_has_invocations {
+                                        true -> ERR_UNRESOLVED_CEILING_DEMAND,
+                                        false -> ERR_OK
+                                    }
+                            },
+                        1u8 ->
+                            match !r.has_boundary {
+                                true -> ERR_OPAQUE_NO_BOUNDARY,
+                                false -> ERR_OK
+                            },
+                        _ -> ERR_OK
+                    };
+                    match target_err == ERR_OK {
+                        false -> BoundaryReachResult { status: target_err, boundary_count: out_len },
+                        true -> {
+                            let next_len: u64 = match r.has_boundary && !contains_u64_loop(@out_boundaries[..], out_len, r.boundary_id, 0u64)
+                                    && out_len < out_boundaries.length {
+                                true -> {
+                                    out_boundaries[out_len] = r.boundary_id;
+                                    bubble_insert_u64_loop(out_boundaries, out_len);
+                                    out_len + 1u64
+                                },
+                                false -> out_len
+                            };
+                            collect_boundaries_loop(invocations, idx + 1u64, out_boundaries, next_len)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine collect_reached_boundary_calls(
+    invocations: @[ReachedInvocationSpec],
+    out_boundaries: @mutable [u64]
+) -> BoundaryReachResult {
+    collect_boundaries_loop(invocations, 0u64, out_boundaries, 0u64)
+}
+
+public machine classify_invocation_op(
+    op_kind: u8
+) -> u8 {
+    match op_kind {
+        0u8 -> TARGET_MACHINE,
+        1u8 -> TARGET_MACHINE,
+        2u8 -> TARGET_MACHINE,
+        3u8 -> TARGET_VALUE,
+        4u8 -> TARGET_OPAQUE,
+        _ -> TARGET_NONE
+    }
+}
+
+public machine classify_scalar_definition(
+    op_kind: u8,
+    has_projected_package_field: bool,
+    result_is_callable_scalar: bool,
+    has_primary_invocation: bool,
+    has_unique_stored_read: bool
+) -> u8 {
+    match op_kind {
+        5u8 -> DEF_CONSTRUCTED,
+        6u8 ->
+            match has_projected_package_field {
+                true -> DEF_OPENED_STORED,
+                false ->
+                    match has_primary_invocation {
+                        true -> DEF_INVOCATION,
+                        false ->
+                            match has_unique_stored_read {
+                                true -> DEF_STORED,
+                                false -> DEF_UNSUPPORTED
+                            }
+                    }
+            },
+        7u8 ->
+            match result_is_callable_scalar {
+                true -> DEF_STORED_ELEM_VIEW,
+                false ->
+                    match has_primary_invocation {
+                        true -> DEF_INVOCATION,
+                        false ->
+                            match has_unique_stored_read {
+                                true -> DEF_STORED,
+                                false -> DEF_UNSUPPORTED
+                            }
+                    }
+            },
+        4u8 ->
+            match has_primary_invocation {
+                true -> DEF_INVOCATION,
+                false -> DEF_OPAQUE
+            },
+        _ ->
+            match has_primary_invocation {
+                true -> DEF_INVOCATION,
+                false ->
+                    match has_unique_stored_read {
+                        true -> DEF_STORED,
+                        false -> DEF_UNSUPPORTED
+                    }
+            }
+    }
+}
+
+machine unique_stored_read_loop(
+    reads: @[StoredReadRow],
+    wanted_value: u64,
+    idx: u64,
+    found_count: u64,
+    found_loc: u64
+) -> LookupResult
+    requires idx <= reads.length
+    requires found_count <= 1u64
+    terminates by reads.length - idx
+{
+    match idx < reads.length {
+        false -> LookupResult { found: found_count == 1u64, value: found_loc },
+        true -> {
+            let r: StoredReadRow = reads[idx];
+            match r.value_id == wanted_value {
+                false -> unique_stored_read_loop(reads, wanted_value, idx + 1u64, found_count, found_loc),
+                true ->
+                    match found_count == 0u64 {
+                        true -> unique_stored_read_loop(reads, wanted_value, idx + 1u64, 1u64, r.location_id),
+                        false -> LookupResult { found: false, value: 0u64 }
+                    }
+            }
+        }
+    }
+}
+
+public machine resolve_unique_stored_read(
+    reads: @[StoredReadRow],
+    wanted_value: u64
+) -> LookupResult {
+    unique_stored_read_loop(reads, wanted_value, 0u64, 0u64, 0u64)
+}
+
+public machine validate_owned_cleanup_match(
+    c: CleanupMatchSpec
+) -> u32 {
+    match c.retained_callee_matches && c.retained_scalar_empty && c.arg_count_matches && c.all_args_match && c.actual_count == 1u64 && c.actual_type_matches
+            && c.actual_access == ACCESS_OWNED {
+        true -> ERR_OK,
+        false -> ERR_CLEANUP_MISMATCH
+    }
+}
+
+machine lower_bound_flow_loop(
+    entries: @[FlowPositionEntry],
+    machine_id: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo +% ((hi -% lo) / 2u64);
+            match mid < entries.length {
+                false -> lo,
+                true ->
+                    match entries[mid].machine_id < machine_id {
+                        true -> lower_bound_flow_loop(entries, machine_id, mid +% 1u64, hi, fuel - 1u64),
+                        false -> lower_bound_flow_loop(entries, machine_id, lo, mid, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine lookup_flow_position(
+    sorted_entries: @[FlowPositionEntry],
+    machine_id: u64
+) -> LookupResult {
+    let pos: u64 = lower_bound_flow_loop(sorted_entries, machine_id, 0u64, sorted_entries.length, 64u64);
+    match pos < sorted_entries.length {
+        false -> LookupResult { found: false, value: 0u64 },
+        true ->
+            match sorted_entries[pos].machine_id == machine_id {
+                true -> LookupResult { found: true, value: sorted_entries[pos].flow_pos },
+                false -> LookupResult { found: false, value: 0u64 }
+            }
+    }
+}

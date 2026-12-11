@@ -134,18 +134,52 @@ def check_integer_equality(producer, receiver, root, run, inspected, republish):
     bool_formal = only(payload, struct.pack("<QBQ", 2, 1, 0))
     right = only(payload, struct.pack("<QBBHQ", 3, 2, 2, 64, 0))
     u1 = struct.pack("<BBH", 2, 2, 1)
+    # The constant still fits in u32. Equality compares mathematical integer
+    # values across carriers and has no common-width requirement.
+    mixed = root / "checked-equal-mixed-width.psi"
+    mixed.write_bytes(republish(raw, payload[:right + 10] + struct.pack("<H", 32) + payload[right + 12:]))
+    if inspected(receiver, mixed) != inspected(producer, mixed):
+        raise AssertionError("mixed-width comparison differs from Rust")
+
+    for name, machine in (
+        ("cross-width", "eq(a: u32, b: u64) -> bool { a == b }"),
+        ("cross-sign", "eq(a: i32, b: u64) -> bool { a == b }"),
+        ("unsigned-signed", "eq(a: u1, b: i16) -> bool { a == b }"),
+        ("negative-constant", "eq(a: u64) -> bool { a == -1i32 }"),
+        ("signed-minimum", "eq(a: u64) -> bool { a == -9223372036854775808i64 }"),
+        ("one-bit-add", "sum(a: u1, b: u1) -> u1 { a +% b }"),
+        ("boolean", "identity(a: bool) -> bool { a }"),
+    ):
+        authored = root / f"checked-scalar-{name}"
+        authored.mkdir()
+        (authored / "main.omg").write_text(f"public machine {machine}\n")
+        (authored / "build.omg").write_text(f"machine build(builder: @mutable BuildPlan) {{ {PACKAGE} }}\n")
+        path = authored / "published.psi"
+        run(producer, authored, ["--emit-psi", path, "--target", "linux_x86_64", "build.omg"], 0)
+        if inspected(receiver, path) != inspected(producer, path):
+            raise AssertionError(f"{name} report differs from Rust")
+        if name == "negative-constant" and receiver != producer:
+            published = path.read_bytes()
+            terminal = published[35:35 + struct.unpack_from("<Q", published, 10)[0]]
+            literal = only(terminal, bytes([1, 1]) + bytes([255]) * 16)
+            for label, value in (("below-i32", -(2**31) - 1), ("above-i64", 2**64)):
+                changed = (terminal[:literal + 2] + value.to_bytes(16, "little", signed=True)
+                           + terminal[literal + 18:])
+                invalid = root / f"checked-equal-{label}.psi"
+                invalid.write_bytes(republish(published, changed))
+                inspected(receiver, invalid, expected=1)
+
     mutations = {
         "comparison-result-is-integer": (bool_result + 8, 1, u1),
         "formal-result-is-integer": (bool_formal + 8, 1, u1),
-        "second-operand-has-other-width": (right + 10, 2, struct.pack("<H", 32)),
         "missing-comparison-operand": (equal + 9, 8, struct.pack("<Q", 99)),
         "integer-add-has-boolean-result": (equal, 1, bytes([3])),
     }
     for name, (at, size, replacement) in mutations.items():
         path = root / f"checked-equal-{name}.psi"
         path.write_bytes(republish(raw, payload[:at] + replacement + payload[at + size:]))
-        # The current Rust inspector checks the returned scalar type. It can
-        # reopen the other disagreements in operation operands and results.
+        # Older Rust producers can reopen malformed operations when the
+        # returned value still agrees with the enclosing signature.
         rust_exit = 1 if name in ("comparison-result-is-integer", "formal-result-is-integer") else None
         inspected(producer, path, expected=rust_exit)
         if receiver != producer:

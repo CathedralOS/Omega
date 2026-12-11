@@ -163,3 +163,22 @@ fn boundary_sources_and_scratch_slots_cannot_be_substituted() {
         Err("byte output source or scratch substitution")
     );
 }
+
+#[test]
+fn duplicate_blocks_and_empty_settlements_preserve_lookup_contract() {
+    let mut empty = fixture();
+    empty.boundary_settlements.clear();
+    assert_eq!(capture_function(&empty), Ok(Vec::new()));
+
+    let mut duplicated = fixture();
+    let duplicate = duplicated.blocks[0].clone();
+    duplicated.blocks.push(duplicate);
+    assert_eq!(
+        capture_function(&duplicated),
+        Err("settlement has duplicate blocks")
+    );
+
+    let mut missing = fixture();
+    missing.boundary_settlements[0].block = SelectedBlockId(9);
+    assert_eq!(capture_function(&missing), Err("settlement has no block"));
+}

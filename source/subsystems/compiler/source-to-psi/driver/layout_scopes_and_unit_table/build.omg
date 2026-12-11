@@ -1,0 +1,8 @@
+use layout_scopes_and_unit_table_test.omg as scope_unit_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_layout_scopes_and_unit_table" };
+    _ = builder.tests.group::<|scope_unit_tests|::CompilerDriverLayoutScopesAndUnitTableTests::run>();
+}

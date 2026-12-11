@@ -1,0 +1,333 @@
+use lock_order_orchestration.omg as loo;
+
+public trait LockOrderOrchestrationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_execution_order_gate_and_worker_composition()
+    satisfies LockOrderOrchestrationTests::run
+    crashes? Trap
+    terminates?
+{
+    let no_fail: |loo|::Failure = |loo|::failure_none();
+    let summary_clean: |loo|::ExecutionOrderSummary = |loo|::ExecutionOrderSummary {
+        unresolved_binding: no_fail,
+        has_cycle_wait_formals: false,
+        has_unknown_while_holding: false,
+        unknown_while_holding_machine: 0u64,
+        unknown_while_holding_op: 0u64,
+        has_unknown_call: false,
+        unknown_call_machine: 0u64,
+        unknown_call_op: 0u64,
+        entry_machine: 10u64,
+        entry_first_op: 1u64
+    };
+
+    // Closed-interface entry with self-loop checking and protocol events.
+    let closed_gate: |loo|::ExecutionGateDecision = |loo|::evaluate_execution_order_gate(
+        |loo|::ExecutionOrderFlags {
+            check_entry_self_loops: true,
+            check_entry_protocols: true,
+            open_interface: false,
+            serial: false,
+            has_prepared_workers: false,
+            prepares_workers: false,
+            spawns_async_callbacks: false
+        },
+        summary_clean,
+        true
+    );
+    assert_true(closed_gate.failure.kind == |loo|::FAILURE_NONE);
+    assert_true(closed_gate.check_constraints);
+    assert_true(closed_gate.check_protocols);
+    assert_true(!closed_gate.filter_formal_events);
+
+    // Closed-interface rejects cycle_wait_formals when strict gate fires; open-interface permits them.
+    let summary_cycle_wait: |loo|::ExecutionOrderSummary = |loo|::ExecutionOrderSummary {
+        unresolved_binding: no_fail,
+        has_cycle_wait_formals: true,
+        has_unknown_while_holding: false,
+        unknown_while_holding_machine: 0u64,
+        unknown_while_holding_op: 0u64,
+        has_unknown_call: false,
+        unknown_call_machine: 0u64,
+        unknown_call_op: 0u64,
+        entry_machine: 10u64,
+        entry_first_op: 7u64
+    };
+    let reject_cycle_wait: |loo|::ExecutionGateDecision = |loo|::evaluate_execution_order_gate(
+        |loo|::ExecutionOrderFlags {
+            check_entry_self_loops: true,
+            check_entry_protocols: false,
+            open_interface: false,
+            serial: false,
+            has_prepared_workers: false,
+            prepares_workers: false,
+            spawns_async_callbacks: false
+        },
+        summary_cycle_wait,
+        false
+    );
+    assert_true(reject_cycle_wait.failure.kind == |loo|::FAILURE_UNPROVED);
+    assert_true(reject_cycle_wait.failure.operation_id == 7u64);
+
+    let open_allows_cycle_wait: |loo|::ExecutionGateDecision = |loo|::evaluate_execution_order_gate(
+        |loo|::ExecutionOrderFlags {
+            check_entry_self_loops: true,
+            check_entry_protocols: true,
+            open_interface: true,
+            serial: false,
+            has_prepared_workers: false,
+            prepares_workers: false,
+            spawns_async_callbacks: false
+        },
+        summary_cycle_wait,
+        true
+    );
+    assert_true(open_allows_cycle_wait.failure.kind == |loo|::FAILURE_NONE);
+    assert_true(open_allows_cycle_wait.filter_formal_events);
+
+    // Open-interface non-formal protocol event filtering count.
+    let events: [|loo|::ProtoEvent; 3] = [
+        |loo|::ProtoEvent {
+            kind: |loo|::EVENT_ACQUIRE_LOCK,
+            subject: |loo|::LockKey { kind: |loo|::SUBJECT_FORMAL, root_id: 0u64, field_id: 1u64 },
+            cond: |loo|::SpinCond { kind: |loo|::COND_EQUAL, target: 1u64 },
+            write_value: 0u64,
+            machine_id: 1u64,
+            operation_id: 1u64
+        },
+        |loo|::ProtoEvent {
+            kind: |loo|::EVENT_WRITE_SIGNAL,
+            subject: |loo|::LockKey { kind: |loo|::SUBJECT_LOCAL, root_id: 5u64, field_id: 0u64 },
+            cond: |loo|::SpinCond { kind: |loo|::COND_EQUAL, target: 0u64 },
+            write_value: 1u64,
+            machine_id: 1u64,
+            operation_id: 2u64
+        },
+        |loo|::ProtoEvent {
+            kind: |loo|::EVENT_WAIT_SIGNAL,
+            subject: |loo|::LockKey { kind: |loo|::SUBJECT_LOCAL, root_id: 6u64, field_id: 0u64 },
+            cond: |loo|::SpinCond { kind: |loo|::COND_EQUAL, target: 0u64 },
+            write_value: 0u64,
+            machine_id: 1u64,
+            operation_id: 3u64
+        }
+    ];
+    assert_true(|loo|::count_non_formal_events(@events[..]) == 2u64);
+
+    // Initial store intersection across top-level workers.
+    mutable common_stores: [|loo|::InitialStore; 2] = [
+        |loo|::InitialStore {
+            lock: |loo|::LockKey { kind: |loo|::SUBJECT_LOCAL, root_id: 1u64, field_id: 0u64 },
+            value: 1u64
+        },
+        |loo|::InitialStore {
+            lock: |loo|::LockKey { kind: |loo|::SUBJECT_LOCAL, root_id: 2u64, field_id: 0u64 },
+            value: 0u64
+        }
+    ];
+    let other_stores: [|loo|::InitialStore; 2] = [
+        |loo|::InitialStore {
+            lock: |loo|::LockKey { kind: |loo|::SUBJECT_LOCAL, root_id: 2u64, field_id: 0u64 },
+            value: 0u64
+        },
+        |loo|::InitialStore {
+            lock: |loo|::LockKey { kind: |loo|::SUBJECT_LOCAL, root_id: 1u64, field_id: 0u64 },
+            value: 99u64
+        }
+    ];
+    let kept: u64 = |loo|::intersect_initial_stores(@mutable common_stores[..], 2u64, @other_stores[..]);
+    assert_true(kept == 1u64);
+    assert_true(common_stores[0u64].lock.root_id == 2u64);
+
+    // Worker fail-closed checks: holds_on_return reports Deadlock, nested bound checks work.
+    let leak_worker: |loo|::WorkerCheckState = |loo|::WorkerCheckState {
+        summarized: true,
+        unresolved_binding: no_fail,
+        has_cycle_wait_formals: false,
+        has_self_loop: false,
+        self_loop_machine: 0u64,
+        self_loop_op: 0u64,
+        holds_on_return: true,
+        first_acquire_machine: 22u64,
+        first_acquire_op: 44u64,
+        has_nonformal_wait: false,
+        nonformal_wait_machine: 0u64,
+        nonformal_wait_op: 0u64,
+        has_unknown_call: false,
+        unknown_call_machine: 0u64,
+        unknown_call_op: 0u64,
+        has_unknown_while_holding: false,
+        unknown_while_holding_machine: 0u64,
+        unknown_while_holding_op: 0u64,
+        entry_machine: 22u64,
+        entry_first_op: 1u64,
+        prep_machine: 10u64,
+        prep_op: 3u64
+    };
+    let leak_fail: |loo|::Failure = |loo|::check_worker_gates(leak_worker);
+    assert_true(leak_fail.kind == |loo|::FAILURE_DEADLOCK);
+    assert_true(leak_fail.operation_id == 44u64);
+    assert_true(|loo|::nested_worker_admissible(1023u64, false));
+    assert_true(!|loo|::nested_worker_admissible(1024u64, false));
+    assert_true(!|loo|::nested_worker_admissible(4u64, true));
+}
+
+public machine test_interrupt_preemption_and_concurrent_lock_order()
+    satisfies LockOrderOrchestrationTests::run
+    crashes? Trap
+    terminates?
+{
+    let no_fail: |loo|::Failure = |loo|::failure_none();
+    let lock_a: |loo|::LockKey = |loo|::LockKey { kind: |loo|::SUBJECT_FORMAL, root_id: 0u64, field_id: 1u64 };
+    let lock_b: |loo|::LockKey = |loo|::LockKey { kind: |loo|::SUBJECT_FORMAL, root_id: 0u64, field_id: 2u64 };
+    let lock_p1: |loo|::LockKey = |loo|::LockKey { kind: |loo|::SUBJECT_FORMAL, root_id: 1u64, field_id: 1u64 };
+    let empty_edge: |loo|::OrderEdge = |loo|::OrderEdge {
+        before: lock_a,
+        after: lock_a,
+        machine_id: 0u64,
+        operation_id: 0u64
+    };
+
+    // 1. Clean preemption: work holds A unmasked, handler acquires B -> exports A < B into shared @Context edges.
+    let work_held: [|loo|::HeldLockSite; 1] = [|loo|::HeldLockSite { lock: lock_a, machine_id: 10u64, operation_id: 5u64 }];
+    let handler_acq_b: [|loo|::LockKey; 1] = [lock_b];
+    let work_edges_p1: [|loo|::OrderEdge; 1] = [|loo|::OrderEdge { before: lock_p1, after: lock_b, machine_id: 10u64, operation_id: 6u64 }];
+    let empty_edges: [|loo|::OrderEdge; 0] = [];
+    let empty_events: [|loo|::ProtoEvent; 0] = [];
+    mutable combined_buf: [|loo|::OrderEdge; 8] = [
+        empty_edge,
+        empty_edge,
+        empty_edge,
+        empty_edge,
+        empty_edge,
+        empty_edge,
+        empty_edge,
+        empty_edge
+    ];
+    mutable shared_buf: [|loo|::OrderEdge; 8] = [
+        empty_edge,
+        empty_edge,
+        empty_edge,
+        empty_edge,
+        empty_edge,
+        empty_edge,
+        empty_edge,
+        empty_edge
+    ];
+    mutable reached_buf: [bool; 8] = [false, false, false, false, false, false, false, false];
+    let ok_res: |loo|::PreemptionResult = |loo|::collect_interrupt_preemption(
+        no_fail,
+        no_fail,
+        @work_edges_p1[..],
+        @empty_edges[..],
+        @work_held[..],
+        @handler_acq_b[..],
+        @empty_events[..],
+        @empty_events[..],
+        false,
+        0u64,
+        0u64,
+        @mutable combined_buf[..],
+        @mutable reached_buf[..],
+        @mutable shared_buf[..],
+        0u64
+    );
+    assert_true(ok_res.failure.kind == |loo|::FAILURE_NONE);
+    assert_true(ok_res.shared_edge_count == 1u64);
+    assert_true(|loo|::lock_key_conflicts(shared_buf[0u64].before, lock_a));
+    assert_true(|loo|::lock_key_conflicts(shared_buf[0u64].after, lock_b));
+
+    // 2. Single-CPU preemption deadlock: work holds A unmasked while handler also acquires A.
+    let handler_acq_a: [|loo|::LockKey; 1] = [lock_a];
+    let dead_res: |loo|::PreemptionResult = |loo|::collect_interrupt_preemption(
+        no_fail,
+        no_fail,
+        @empty_edges[..],
+        @empty_edges[..],
+        @work_held[..],
+        @handler_acq_a[..],
+        @empty_events[..],
+        @empty_events[..],
+        false,
+        0u64,
+        0u64,
+        @mutable combined_buf[..],
+        @mutable reached_buf[..],
+        @mutable shared_buf[..],
+        0u64
+    );
+    assert_true(dead_res.failure.kind == |loo|::FAILURE_DEADLOCK);
+    assert_true(dead_res.failure.operation_id == 5u64);
+
+    // 3. Cross-context blocking write: work writes blocking value 1 on lock_b while handler spins on lock_b == 1.
+    let work_write_events: [|loo|::ProtoEvent; 1] = [|loo|::ProtoEvent { kind: |loo|::EVENT_WRITE_SIGNAL, subject: lock_b, cond: |loo|::SpinCond { kind: |loo|::COND_EQUAL, target: 0u64 }, write_value: 1u64, machine_id: 10u64, operation_id: 8u64 }];
+    let handler_wait_events: [|loo|::ProtoEvent; 1] = [|loo|::ProtoEvent { kind: |loo|::EVENT_WAIT_SIGNAL, subject: lock_b, cond: |loo|::SpinCond { kind: |loo|::COND_EQUAL, target: 1u64 }, write_value: 0u64, machine_id: 20u64, operation_id: 9u64 }];
+    let empty_held: [|loo|::HeldLockSite; 0] = [];
+    let empty_acq: [|loo|::LockKey; 0] = [];
+    let bw_res: |loo|::PreemptionResult = |loo|::collect_interrupt_preemption(
+        no_fail,
+        no_fail,
+        @empty_edges[..],
+        @empty_edges[..],
+        @empty_held[..],
+        @empty_acq[..],
+        @work_write_events[..],
+        @handler_wait_events[..],
+        false,
+        0u64,
+        0u64,
+        @mutable combined_buf[..],
+        @mutable reached_buf[..],
+        @mutable shared_buf[..],
+        0u64
+    );
+    assert_true(bw_res.failure.kind == |loo|::FAILURE_UNPROVED);
+    assert_true(bw_res.failure.machine_id == 20u64);
+    assert_true(bw_res.failure.operation_id == 9u64);
+
+    // 4. Concurrent lock-order cycle across two participants via actual binding substitution.
+    let actual_a: |loo|::ActualBinding = |loo|::ActualBinding {
+        present: true,
+        key: |loo|::LockKey { kind: |loo|::SUBJECT_LOCAL, root_id: 100u64, field_id: 0u64 }
+    };
+    let actual_b: |loo|::ActualBinding = |loo|::ActualBinding {
+        present: true,
+        key: |loo|::LockKey { kind: |loo|::SUBJECT_LOCAL, root_id: 200u64, field_id: 0u64 }
+    };
+    let p1_actuals: [|loo|::ActualBinding; 2] = [actual_a, actual_b];
+    let p2_actuals: [|loo|::ActualBinding; 2] = [actual_b, actual_a];
+    let formal_0_before_1: [|loo|::OrderEdge; 1] = [|loo|::OrderEdge { before: |loo|::LockKey { kind: |loo|::SUBJECT_FORMAL, root_id: 0u64, field_id: 0u64 }, after: |loo|::LockKey { kind: |loo|::SUBJECT_FORMAL, root_id: 1u64, field_id: 0u64 }, machine_id: 30u64, operation_id: 11u64 }];
+    let b1: |loo|::PreemptionResult = |loo|::bind_participant_constraints(@mutable combined_buf[..], 0u64, @formal_0_before_1[..], @p1_actuals[..]);
+    assert_true(b1.failure.kind == |loo|::FAILURE_NONE);
+    let b1_len: u64 = match b1.shared_edge_count <= 8u64 {
+        true -> b1.shared_edge_count,
+        false -> 8u64
+    };
+    let b2: |loo|::PreemptionResult = |loo|::bind_participant_constraints(@mutable combined_buf[..], b1_len, @formal_0_before_1[..], @p2_actuals[..]);
+    assert_true(b2.failure.kind == |loo|::FAILURE_NONE);
+    let b2_len: u64 = match b2.shared_edge_count <= 8u64 {
+        true -> b2.shared_edge_count,
+        false -> 8u64
+    };
+    let cyc_fail: |loo|::Failure = |loo|::find_order_cycle(@combined_buf[..], b2_len, @mutable reached_buf[..]);
+    assert_true(cyc_fail.kind == |loo|::FAILURE_LOCK_ORDER_CYCLE);
+}

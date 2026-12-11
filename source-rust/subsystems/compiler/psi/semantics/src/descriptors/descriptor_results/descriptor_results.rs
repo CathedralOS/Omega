@@ -505,18 +505,23 @@ impl<K, V> IntoIterator for FlatIdMap<K, V> {
 impl<K: Ord, V> FromIterator<(K, V)> for FlatIdMap<K, V> {
     fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> Self {
         let mut rows = iter.into_iter().collect::<Vec<_>>();
+        if rows.len() <= 1 {
+            return Self(rows);
+        }
         rows.sort_by(|(left, _), (right, _)| left.cmp(right));
-        let mut deduped: Vec<(K, V)> = Vec::with_capacity(rows.len());
-        for (key, value) in rows {
-            if let Some(last) = deduped.last_mut()
-                && last.0 == key
-            {
-                last.1 = value;
+        let mut write = 0usize;
+        for read in 1..rows.len() {
+            if rows[write].0 == rows[read].0 {
+                rows.swap(write, read);
             } else {
-                deduped.push((key, value));
+                write += 1;
+                if write != read {
+                    rows.swap(write, read);
+                }
             }
         }
-        Self(deduped)
+        rows.truncate(write + 1);
+        Self(rows)
     }
 }
 
@@ -599,6 +604,9 @@ impl DescriptorMachine {
     /// Both Psi and native operations can present blocks out of value order.
     /// A repeated definition cannot establish the ordinal of a captured index.
     pub fn finish_index_literals(mut self) -> Option<Self> {
+        if self.unsigned_index_literals.len() <= 1 {
+            return Some(self);
+        }
         self.unsigned_index_literals
             .sort_unstable_by_key(|&(id, _)| id);
         self.unsigned_index_literals
@@ -697,7 +705,11 @@ impl DescriptorMachine {
             let is_normal_exit = self.normal_exits.contains(&position);
             let mut exit_edge = None;
             let mut large_successor_edges: Option<Vec<semantic_vocabulary::EdgeId>> = None;
-            if step.successors.len() <= 8 {
+            if is_normal_exit {
+                if !step.successors.is_empty() {
+                    return None;
+                }
+            } else if step.successors.len() <= 8 {
                 for (index, edge) in step.successors.iter().enumerate() {
                     if let Some(edge_id) = edge.edge
                         && step.successors[..index]
@@ -1241,9 +1253,11 @@ impl DescriptorResultSlot {
     }
 
     pub(crate) fn canonicalize(slots: &mut [Self]) -> Option<()> {
-        slots.sort_unstable_by(|left, right| left.path.cmp(&right.path));
-        if slots.windows(2).any(|rows| rows[0].path == rows[1].path) {
-            return None;
+        if slots.len() > 1 {
+            slots.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+            if slots.windows(2).any(|rows| rows[0].path == rows[1].path) {
+                return None;
+            }
         }
         for slot in slots {
             for origin in &mut slot.origins {
@@ -1263,14 +1277,25 @@ impl DescriptorResultSlot {
     ) -> Option<&'slots Self> {
         // Machine result accounts are ordered once by their owner. Query
         // the longest recorded prefix instead of rescanning every sibling.
-        for length in (0..=path.len()).rev() {
-            if let Ok(index) =
-                slots.binary_search_by(|slot| slot.path.as_slice().cmp(&path[..length]))
-            {
-                return slots.get(index);
+        match slots {
+            [] => None,
+            [slot] => path.starts_with(slot.path.as_slice()).then_some(slot),
+            _ => {
+                let upper = slots.partition_point(|slot| slot.path.as_slice() <= path);
+                let search = &slots[..upper];
+                if search.is_empty() {
+                    return None;
+                }
+                for length in (0..=path.len()).rev() {
+                    if let Ok(index) =
+                        search.binary_search_by(|slot| slot.path.as_slice().cmp(&path[..length]))
+                    {
+                        return search.get(index);
+                    }
+                }
+                None
             }
         }
-        None
     }
 
     pub(crate) fn origins_at(

@@ -1,0 +1,428 @@
+// Verification suite for Stage 06 mathematical signature carrier prefixes,
+// failure/verdict partitioning, operand license collection, and multi-round
+// citation premise scheduling.
+
+use judgment.omg as judg;
+use citations.omg as cit;
+
+public trait LawsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_carrier_prefixes_and_mutual_inductives()
+    satisfies LawsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Signature layout:
+    // 0: plain Data (non-inductive -> prefix_end = 1)
+    // 1: Other (helper declaration)
+    // 2: Mutual Inductive member 0 (num_mutual=2, mutual_index=0, num_constructors=3 -> base=2, end=9)
+    // 3: Mutual Inductive member 1 (num_mutual=2, mutual_index=1, num_constructors=3 -> base=2, end=9)
+    // 4..8: constructors + eliminators (Other)
+    // 9: Quotient (non-inductive -> prefix_end = 10)
+    // 10: Record (non-inductive -> prefix_end = 11)
+    let entries: [|judg|::SignatureEntrySpec; 11] = [
+        |judg|::SignatureEntrySpec { entry_kind: |judg|::ENTRY_DATA, type_identity_id: 100u64 },
+        |judg|::SignatureEntrySpec { entry_kind: |judg|::ENTRY_OTHER, type_identity_id: 0u64 },
+        |judg|::SignatureEntrySpec { entry_kind: |judg|::ENTRY_DATA, type_identity_id: 200u64 },
+        |judg|::SignatureEntrySpec { entry_kind: |judg|::ENTRY_DATA, type_identity_id: 201u64 },
+        |judg|::SignatureEntrySpec { entry_kind: |judg|::ENTRY_OTHER, type_identity_id: 0u64 },
+        |judg|::SignatureEntrySpec { entry_kind: |judg|::ENTRY_OTHER, type_identity_id: 0u64 },
+        |judg|::SignatureEntrySpec { entry_kind: |judg|::ENTRY_OTHER, type_identity_id: 0u64 },
+        |judg|::SignatureEntrySpec { entry_kind: |judg|::ENTRY_OTHER, type_identity_id: 0u64 },
+        |judg|::SignatureEntrySpec { entry_kind: |judg|::ENTRY_OTHER, type_identity_id: 0u64 },
+        |judg|::SignatureEntrySpec { entry_kind: |judg|::ENTRY_QUOTIENT, type_identity_id: 300u64 },
+        |judg|::SignatureEntrySpec { entry_kind: |judg|::ENTRY_RECORD, type_identity_id: 400u64 }
+    ];
+    let other_decl: |judg|::DeclarationSpec = |judg|::DeclarationSpec {
+        decl_kind: |judg|::DECL_OTHER,
+        num_mutual: 0u64,
+        mutual_index: 0u64,
+        num_constructors: 0u64,
+        is_pi: false
+    };
+    let decls: [|judg|::DeclarationSpec; 11] = [
+        other_decl,
+        other_decl,
+        |judg|::DeclarationSpec {
+            decl_kind: |judg|::DECL_INDUCTIVE,
+            num_mutual: 2u64,
+            mutual_index: 0u64,
+            num_constructors: 3u64,
+            is_pi: false
+        },
+        |judg|::DeclarationSpec {
+            decl_kind: |judg|::DECL_INDUCTIVE,
+            num_mutual: 2u64,
+            mutual_index: 1u64,
+            num_constructors: 3u64,
+            is_pi: false
+        },
+        other_decl,
+        other_decl,
+        other_decl,
+        other_decl,
+        other_decl,
+        other_decl,
+        other_decl
+    ];
+    mutable out: [|judg|::DataCarrierPrefix; 6];
+    let res: |judg|::CarrierPrefixResult = |judg|::compute_carrier_prefixes(@entries[..], @decls[..], @mutable out[..]);
+    assert_true(res.ok);
+    assert_true(res.count == 5u64);
+    assert_true(out[0u64].type_identity_id == 100u64);
+    assert_true(out[0u64].prefix_end == 1u64);
+    assert_true(out[1u64].type_identity_id == 200u64);
+    assert_true(out[1u64].prefix_end == 9u64);
+    assert_true(out[2u64].type_identity_id == 201u64);
+    assert_true(out[2u64].prefix_end == 9u64);
+    assert_true(out[3u64].type_identity_id == 300u64);
+    assert_true(out[3u64].prefix_end == 10u64);
+    assert_true(out[4u64].type_identity_id == 400u64);
+    assert_true(out[4u64].prefix_end == 11u64);
+    assert_true(|judg|::signature_step_budget(11u64, 1000u64) == 12000u64);
+}
+
+public machine test_failure_classification_and_verdict_theorems()
+    satisfies LawsTests::run
+    crashes? Trap
+    terminates?
+{
+    let f_descent_budget: |judg|::LawFailure = |judg|::uncited_to_failure(
+        |judg|::UNCITED_DESCENT,
+        true,
+        1u64,
+        |judg|::SEARCH_ERR_NO_PROOF,
+        |judg|::BUDGET_INDEX_EXPANSION,
+        777u64,
+        true
+    );
+    assert_true(f_descent_budget.cause == |judg|::CAUSE_INDEX_EXPANSION_EXHAUSTED);
+    assert_true(f_descent_budget.has_call);
+    assert_true(f_descent_budget.call_span == 777u64);
+    assert_true(|judg|::refusal_kind_for_cause(f_descent_budget.cause) == |judg|::REFUSAL_INCOMPLETE_LAW_PROOF);
+
+    let f_case_no_proof: |judg|::LawFailure = |judg|::failure_from_search_error(true, 1u64, |judg|::SEARCH_ERR_NO_PROOF, |judg|::BUDGET_NONE);
+    assert_true(f_case_no_proof.cause == |judg|::CAUSE_NO_DERIVATION);
+    assert_true(|judg|::refusal_kind_for_cause(f_case_no_proof.cause) == |judg|::REFUSAL_UNPROVED_LAW);
+
+    let case_sites: [|judg|::LawCaseSite; 3] = [
+        |judg|::LawCaseSite { has_source: true, source_span: 500u64 },
+        |judg|::LawCaseSite { has_source: true, source_span: 501u64 },
+        |judg|::LawCaseSite { has_source: false, source_span: |judg|::NO_SPAN }
+    ];
+    let ok_failure: |judg|::LawFailure = |judg|::LawFailure {
+        has_case: false,
+        case_index: 0u64,
+        cause: |judg|::CAUSE_NO_DERIVATION,
+        has_call: false,
+        call_span: |judg|::NO_SPAN
+    };
+    let laws: [|judg|::LawOutcomeInput; 4] = [
+        |judg|::LawOutcomeInput {
+            statement_row: 1u64,
+            proof_kind: |judg|::LAW_PROOF_ASSUMED,
+            has_source: true,
+            source_span: 10u64,
+            case_site_start: 0u64,
+            case_site_len: 0u64,
+            outcome: |judg|::OUTCOME_FAILED,
+            has_theorem: false,
+            theorem_symbol: |judg|::NO_THEOREM,
+            failure: f_case_no_proof
+        },
+        |judg|::LawOutcomeInput {
+            statement_row: 2u64,
+            proof_kind: |judg|::LAW_PROOF_DIRECT,
+            has_source: true,
+            source_span: 20u64,
+            case_site_start: 0u64,
+            case_site_len: 0u64,
+            outcome: |judg|::OUTCOME_PROVED,
+            has_theorem: true,
+            theorem_symbol: 9001u64,
+            failure: ok_failure
+        },
+        |judg|::LawOutcomeInput {
+            statement_row: 3u64,
+            proof_kind: |judg|::LAW_PROOF_CASES,
+            has_source: true,
+            source_span: 30u64,
+            case_site_start: 0u64,
+            case_site_len: 3u64,
+            outcome: |judg|::OUTCOME_FAILED,
+            has_theorem: false,
+            theorem_symbol: |judg|::NO_THEOREM,
+            failure: f_case_no_proof
+        },
+        |judg|::LawOutcomeInput {
+            statement_row: 4u64,
+            proof_kind: |judg|::LAW_PROOF_CASES,
+            has_source: true,
+            source_span: 40u64,
+            case_site_start: 0u64,
+            case_site_len: 3u64,
+            outcome: |judg|::OUTCOME_FAILED,
+            has_theorem: false,
+            theorem_symbol: |judg|::NO_THEOREM,
+            failure: f_descent_budget
+        }
+    ];
+    mutable theorems: [u64; 4];
+    mutable unproved: [|judg|::UnprovedLawRecord; 4];
+    let summary: |judg|::LawVerdictSummary = |judg|::partition_law_judgments(@laws[..], @case_sites[..], @mutable theorems[..], @mutable unproved[..]);
+    assert_true(!summary.ok);
+    assert_true(summary.proved_count == 1u64);
+    assert_true(summary.theorem_count == 1u64);
+    assert_true(theorems[0u64] == 9001u64);
+    assert_true(summary.unproved_count == 2u64);
+    assert_true(unproved[0u64].statement_row == 3u64);
+    assert_true(unproved[0u64].site_span == 501u64);
+    assert_true(unproved[0u64].refusal_kind == |judg|::REFUSAL_UNPROVED_LAW);
+    assert_true(!unproved[0u64].is_descent_refusal);
+    assert_true(unproved[1u64].statement_row == 4u64);
+    assert_true(unproved[1u64].site_span == 777u64);
+    assert_true(unproved[1u64].refusal_kind == |judg|::REFUSAL_INCOMPLETE_LAW_PROOF);
+    assert_true(unproved[1u64].is_descent_refusal);
+}
+
+public machine test_operand_licenses_first_wins_and_filtering()
+    satisfies LawsTests::run
+    crashes? Trap
+    terminates?
+{
+    let pi_decl: |judg|::DeclarationSpec = |judg|::DeclarationSpec {
+        decl_kind: |judg|::DECL_OTHER,
+        num_mutual: 0u64,
+        mutual_index: 0u64,
+        num_constructors: 0u64,
+        is_pi: true
+    };
+    let non_pi_decl: |judg|::DeclarationSpec = |judg|::DeclarationSpec {
+        decl_kind: |judg|::DECL_OTHER,
+        num_mutual: 0u64,
+        mutual_index: 0u64,
+        num_constructors: 0u64,
+        is_pi: false
+    };
+    let decls: [|judg|::DeclarationSpec; 8] = [
+        pi_decl,
+        non_pi_decl,
+        pi_decl,
+        pi_decl,
+        pi_decl,
+        pi_decl,
+        pi_decl,
+        pi_decl
+    ];
+    let grants: [|cit|::OperandLicenseGrant; 7] = [
+        |cit|::OperandLicenseGrant {
+            statement: 0u64,
+            operation: 2u64,
+            carrier_decl: 10u64,
+            law_kind: |cit|::OPERAND_LAW_COMMUTES,
+            over_op: 0u64,
+            from_left: false,
+            product_first: false,
+            left_nested_first: false
+        },
+        |cit|::OperandLicenseGrant {
+            statement: 1u64,
+            operation: 2u64,
+            carrier_decl: 10u64,
+            law_kind: |cit|::OPERAND_LAW_ASSOCIATES,
+            over_op: 0u64,
+            from_left: false,
+            product_first: false,
+            left_nested_first: false
+        },
+        |cit|::OperandLicenseGrant {
+            statement: 2u64,
+            operation: 2u64,
+            carrier_decl: 10u64,
+            law_kind: |cit|::OPERAND_LAW_COMMUTES,
+            over_op: 0u64,
+            from_left: false,
+            product_first: false,
+            left_nested_first: false
+        },
+        |cit|::OperandLicenseGrant {
+            statement: 3u64,
+            operation: 2u64,
+            carrier_decl: 10u64,
+            law_kind: |cit|::OPERAND_LAW_ASSOCIATES,
+            over_op: 0u64,
+            from_left: false,
+            product_first: false,
+            left_nested_first: true
+        },
+        |cit|::OperandLicenseGrant {
+            statement: 4u64,
+            operation: 3u64,
+            carrier_decl: 10u64,
+            law_kind: |cit|::OPERAND_LAW_DISTRIBUTES,
+            over_op: 2u64,
+            from_left: true,
+            product_first: true,
+            left_nested_first: false
+        },
+        |cit|::OperandLicenseGrant {
+            statement: 5u64,
+            operation: 3u64,
+            carrier_decl: 10u64,
+            law_kind: |cit|::OPERAND_LAW_DISTRIBUTES,
+            over_op: 2u64,
+            from_left: true,
+            product_first: false,
+            left_nested_first: false
+        },
+        |cit|::OperandLicenseGrant {
+            statement: 6u64,
+            operation: 3u64,
+            carrier_decl: 10u64,
+            law_kind: |cit|::OPERAND_LAW_DISTRIBUTES,
+            over_op: 2u64,
+            from_left: false,
+            product_first: true,
+            left_nested_first: false
+        }
+    ];
+    mutable op_slots: [u64; 8];
+    mutable licenses: [|cit|::LicenseEntry; 4];
+    mutable dists: [|cit|::DistributionEntry; 4];
+    let res: |cit|::LicenseCollectionResult = |cit|::collect_operand_licenses(
+        @decls[..],
+        @grants[..],
+        6u64,
+        @mutable op_slots[..],
+        @mutable licenses[..],
+        @mutable dists[..]
+    );
+    assert_true(res.license_count == 1u64);
+    assert_true(licenses[0u64].operation == 2u64);
+    assert_true(licenses[0u64].has_commutes);
+    assert_true(licenses[0u64].commutes_stmt == 0u64);
+    assert_true(licenses[0u64].has_associates);
+    assert_true(licenses[0u64].associates_stmt == 3u64);
+    assert_true(licenses[0u64].left_nested_first);
+    assert_true(res.distribution_count == 1u64);
+    assert_true(dists[0u64].law_stmt == 4u64);
+    assert_true(dists[0u64].product_first);
+}
+
+public machine test_citation_scheduler_order_independence_and_precedence()
+    satisfies LawsTests::run
+    crashes? Trap
+    terminates?
+{
+    let cits_a: [|cit|::CitationSpec; 4] = [
+        |cit|::CitationSpec {
+            evidence_kind: |cit|::EVIDENCE_STATEMENT,
+            evidence_id: 3u64,
+            premise_start: 0u64,
+            premise_len: 1u64,
+            has_descent: false,
+            descent_call_span: |judg|::NO_SPAN
+        },
+        |cit|::CitationSpec {
+            evidence_kind: |cit|::EVIDENCE_STATEMENT,
+            evidence_id: 2u64,
+            premise_start: 1u64,
+            premise_len: 1u64,
+            has_descent: false,
+            descent_call_span: |judg|::NO_SPAN
+        },
+        |cit|::CitationSpec {
+            evidence_kind: |cit|::EVIDENCE_STATEMENT,
+            evidence_id: 1u64,
+            premise_start: 0u64,
+            premise_len: 0u64,
+            has_descent: false,
+            descent_call_span: |judg|::NO_SPAN
+        },
+        |cit|::CitationSpec {
+            evidence_kind: |cit|::EVIDENCE_FUEL,
+            evidence_id: 4u64,
+            premise_start: 0u64,
+            premise_len: 0u64,
+            has_descent: false,
+            descent_call_span: |judg|::NO_SPAN
+        }
+    ];
+    let prems_a: [|cit|::PremiseOracleRow; 2] = [
+        |cit|::PremiseOracleRow {
+            required_evidence_mask: 4u64,
+            fallback_status: |cit|::PROVE_NO_PROOF
+        },
+        |cit|::PremiseOracleRow {
+            required_evidence_mask: 2u64,
+            fallback_status: |cit|::PROVE_NO_PROOF
+        }
+    ];
+    mutable waiting: [u64; 4];
+    mutable evidence: [u64; 4];
+    let res_a: |cit|::CitationScheduleResult = |cit|::schedule_citations(@cits_a[..], @prems_a[..], 0u64, false, @mutable waiting[..], @mutable evidence[..]);
+    assert_true(res_a.status == |cit|::SCHED_OK);
+    assert_true(res_a.evidence_count == 3u64);
+    assert_true(res_a.evidence_mask == 14u64);
+    assert_true(res_a.rounds == 2u64);
+    assert_true(evidence[0u64] == 1u64);
+    assert_true(evidence[1u64] == 2u64);
+    assert_true(evidence[2u64] == 3u64);
+
+    let cits_b: [|cit|::CitationSpec; 2] = [
+        |cit|::CitationSpec {
+            evidence_kind: |cit|::EVIDENCE_STATEMENT,
+            evidence_id: 5u64,
+            premise_start: 0u64,
+            premise_len: 1u64,
+            has_descent: false,
+            descent_call_span: |judg|::NO_SPAN
+        },
+        |cit|::CitationSpec {
+            evidence_kind: |cit|::EVIDENCE_HYPOTHESIS,
+            evidence_id: 6u64,
+            premise_start: 1u64,
+            premise_len: 1u64,
+            has_descent: true,
+            descent_call_span: 888u64
+        }
+    ];
+    let prems_b: [|cit|::PremiseOracleRow; 2] = [
+        |cit|::PremiseOracleRow {
+            required_evidence_mask: 1024u64,
+            fallback_status: |cit|::PROVE_BUDGET_SEARCH
+        },
+        |cit|::PremiseOracleRow {
+            required_evidence_mask: 2048u64,
+            fallback_status: |cit|::PROVE_NO_PROOF
+        }
+    ];
+    let res_b: |cit|::CitationScheduleResult = |cit|::schedule_citations(@cits_b[..], @prems_b[..], 0u64, true, @mutable waiting[..], @mutable evidence[..]);
+    assert_true(res_b.status == |cit|::SCHED_DESCENT);
+    assert_true(res_b.descent_call_span == 888u64);
+    assert_true(!res_b.has_budget_limit);
+
+    let cits_c: [|cit|::CitationSpec; 1] = [cits_b[0u64]];
+    let res_c: |cit|::CitationScheduleResult = |cit|::schedule_citations(@cits_c[..], @prems_b[..], 0u64, true, @mutable waiting[..], @mutable evidence[..]);
+    assert_true(res_c.status == |cit|::SCHED_BUDGET);
+    assert_true(res_c.budget_kind == |judg|::BUDGET_SEARCH_STEPS);
+}

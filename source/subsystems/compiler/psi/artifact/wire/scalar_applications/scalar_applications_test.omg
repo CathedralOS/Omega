@@ -1,0 +1,129 @@
+use scalar_applications.omg as sa;
+
+public trait ScalarApplicationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_catalog_subjects_and_observations()
+    satisfies ScalarApplicationsTests::run
+    crashes? Trap
+{
+    let apps_ok: [|sa|::ScalarAppSpec; 2] = [
+        |sa|::ScalarAppSpec {
+            kind: |sa|::APP_LAYOUT_OBS,
+            subject_known: true,
+            semantics_version: |sa|::LAYOUT_SEMANTICS_VERSION,
+            is_fixed_u64: true,
+            is_integer: true,
+            entry_machine_id: 0u64,
+            entry_is_machine: false,
+            entry_zero_args: false,
+            entry_result_matches: false
+        },
+        |sa|::ScalarAppSpec {
+            kind: |sa|::APP_EVALUATE,
+            subject_known: false,
+            semantics_version: 0u32,
+            is_fixed_u64: true,
+            is_integer: true,
+            entry_machine_id: 7u64,
+            entry_is_machine: true,
+            entry_zero_args: true,
+            entry_result_matches: true
+        }
+    ];
+    require_true(|sa|::validate_scalar_application_catalog(@apps_ok[..]) == |sa|::ERR_OK);
+
+    let apps_bad_ver: [|sa|::ScalarAppSpec; 1] = [|sa|::ScalarAppSpec { kind: |sa|::APP_LAYOUT_OBS, subject_known: true, semantics_version: 99u32, is_fixed_u64: true, is_integer: true, entry_machine_id: 0u64, entry_is_machine: false, entry_zero_args: false, entry_result_matches: false }];
+    require_true(|sa|::validate_scalar_application_catalog(@apps_bad_ver[..]) == |sa|::ERR_LAYOUT_VERSION);
+
+    let subjects_ok: [|sa|::ConditionSubjectSpec; 2] = [
+        |sa|::ConditionSubjectSpec { kind: |sa|::SUBJ_MODULE, id: 0u64, present: false },
+        |sa|::ConditionSubjectSpec { kind: |sa|::SUBJ_DECLARATION, id: 1u64, present: true }
+    ];
+    let obs_ok: [|sa|::RangeObsSpec; 3] = [
+        |sa|::RangeObsSpec {
+            kind: |sa|::OBS_LITERAL,
+            app_idx: 0u64,
+            machine_id: 0u64,
+            is_integer: true,
+            occurrence_matches: false
+        },
+        |sa|::RangeObsSpec {
+            kind: |sa|::OBS_APPLICATION,
+            app_idx: 0u64,
+            machine_id: 0u64,
+            is_integer: true,
+            occurrence_matches: false
+        },
+        |sa|::RangeObsSpec {
+            kind: |sa|::OBS_ENTRY_RESULT,
+            app_idx: 1u64,
+            machine_id: 7u64,
+            is_integer: true,
+            occurrence_matches: true
+        }
+    ];
+    let obs_wrong_machine: [|sa|::RangeObsSpec; 1] = [|sa|::RangeObsSpec { kind: |sa|::OBS_ENTRY_RESULT, app_idx: 1u64, machine_id: 8u64, is_integer: true, occurrence_matches: true }];
+    require_true(|sa|::validate_subjects_and_observations(@subjects_ok[..], @apps_ok[..], @obs_ok[..]) == |sa|::ERR_OK);
+    require_true(|sa|::validate_subjects_and_observations(@subjects_ok[..], @apps_ok[..], @obs_wrong_machine[..]) == |sa|::ERR_OBS_ENTRY_MISMATCH);
+}
+
+public machine test_pending_conditions_ranges_and_operator_demands()
+    satisfies ScalarApplicationsTests::run
+    crashes? Trap
+{
+    let pending_raw: [u64; 3] = [20u64, 5u64, 20u64];
+    mutable scratch: [u64; 4];
+    let preds: [u64; 2] = [100u64, 200u64];
+    let preds_dup: [u64; 2] = [100u64, 100u64];
+    let ranges: [u64; 1] = [300u64];
+    let lc: [|sa|::ExpectedPredicateSpec; 1] = [|sa|::ExpectedPredicateSpec { is_decl_subject: true, owner_id: 5u64, predicate_hash: 100u64 }];
+    let ae: [|sa|::ExpectedPredicateSpec; 1] = [|sa|::ExpectedPredicateSpec { is_decl_subject: true, owner_id: 20u64, predicate_hash: 200u64 }];
+    let tr_ok: [|sa|::ExpectedRangeSpec; 1] = [|sa|::ExpectedRangeSpec { owner_id: 20u64, range_hash: 300u64 }];
+    let tr_missing_owner: [|sa|::ExpectedRangeSpec; 1] = [|sa|::ExpectedRangeSpec { owner_id: 99u64, range_hash: 300u64 }];
+    require_true(|sa|::validate_pending_conditions_and_ranges(@pending_raw[..], @mutable scratch[..], @preds[..], @ranges[..], @lc[..], @ae[..], @tr_ok[..]) == |sa|::ERR_OK);
+    // Duplicate predicate fails layout call uniqueness check (count == 2 != 1).
+    require_true(|sa|::validate_pending_conditions_and_ranges(@pending_raw[..], @mutable scratch[..], @preds_dup[..], @ranges[..], @lc[..], @ae[..], @tr_ok[..]) == |sa|::ERR_PENDING_LAYOUT_CALL);
+    // Target range with non-pending owner fails binary search.
+    require_true(|sa|::validate_pending_conditions_and_ranges(
+        @pending_raw[..],
+        @mutable scratch[..],
+        @preds[..],
+        @ranges[..],
+        @lc[..],
+        @ae[..],
+        @tr_missing_owner[..]
+    ) == |sa|::ERR_PENDING_TARGET_RANGE);
+
+    // Operator association: fast path on empty demands & binary search on sorted demands.
+    let ops: [|sa|::BoundaryCallOpSpec; 2] = [
+        |sa|::BoundaryCallOpSpec { op_id: 10u64, boundary_id: 3u64 },
+        |sa|::BoundaryCallOpSpec { op_id: 20u64, boundary_id: 4u64 }
+    ];
+    let demands_ok: [|sa|::BoundaryDemandSpec; 2] = [
+        |sa|::BoundaryDemandSpec { op_id: 10u64, requirement_hash: 555u64 },
+        |sa|::BoundaryDemandSpec { op_id: 20u64, requirement_hash: 999u64 }
+    ];
+    let demands_bad: [|sa|::BoundaryDemandSpec; 1] = [|sa|::BoundaryDemandSpec { op_id: 10u64, requirement_hash: 777u64 }];
+    let no_demands: [|sa|::BoundaryDemandSpec; 0] = [];
+    require_true(|sa|::validate_operator_association(true, true, true, 3u64, 555u64, @ops[..], @no_demands[..]) == |sa|::ERR_OK);
+    require_true(|sa|::validate_operator_association(true, true, true, 3u64, 555u64, @ops[..], @demands_ok[..]) == |sa|::ERR_OK);
+    require_true(|sa|::validate_operator_association(true, true, true, 3u64, 555u64, @ops[..], @demands_bad[..]) == |sa|::ERR_OPERATOR_DEMAND);
+}

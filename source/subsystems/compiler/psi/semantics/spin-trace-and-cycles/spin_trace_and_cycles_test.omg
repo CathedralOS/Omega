@@ -1,0 +1,256 @@
+use spin_trace_and_cycles.omg as stc;
+
+public trait SpinTraceAndCyclesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_control_cycles_reachability_and_atomic_classification()
+    satisfies SpinTraceAndCyclesTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Acyclic DAG with reverse-numbered block IDs (3 -> 1 -> 2): NOT a cycle.
+    let dag_blocks: [|stc|::BlockSpec; 3] = [
+        |stc|::BlockSpec {
+            block_id: 3u64,
+            term_kind: |stc|::TERM_JUMP,
+            target_a: 1u64,
+            target_b: 0u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            defers_to_pending_provider: false
+        },
+        |stc|::BlockSpec {
+            block_id: 1u64,
+            term_kind: |stc|::TERM_JUMP,
+            target_a: 2u64,
+            target_b: 0u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            defers_to_pending_provider: false
+        },
+        |stc|::BlockSpec {
+            block_id: 2u64,
+            term_kind: |stc|::TERM_RETURN,
+            target_a: 0u64,
+            target_b: 0u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            defers_to_pending_provider: false
+        }
+    ];
+    let empty_cases: [u64; 0] = [];
+    mutable colors: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    mutable stack: [|stc|::DfsFrame; 4] = [
+        |stc|::DfsFrame { slot: 0u64, next_edge: 0u64 },
+        |stc|::DfsFrame { slot: 0u64, next_edge: 0u64 },
+        |stc|::DfsFrame { slot: 0u64, next_edge: 0u64 },
+        |stc|::DfsFrame { slot: 0u64, next_edge: 0u64 }
+    ];
+    assert_true(!|stc|::is_dense_blocks(@dag_blocks[..]));
+    assert_true(!|stc|::has_control_cycle(@dag_blocks[..], @empty_cases[..], @mutable colors[..], @mutable stack[..]));
+
+    // 2. Dense 1..=3 spin loop: 1 -> (2, 3), 2 -> 1 (backedge), 3 -> return.
+    let loop_blocks: [|stc|::BlockSpec; 3] = [
+        |stc|::BlockSpec {
+            block_id: 1u64,
+            term_kind: |stc|::TERM_CONDITIONAL,
+            target_a: 2u64,
+            target_b: 3u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            defers_to_pending_provider: false
+        },
+        |stc|::BlockSpec {
+            block_id: 2u64,
+            term_kind: |stc|::TERM_JUMP,
+            target_a: 1u64,
+            target_b: 0u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            defers_to_pending_provider: false
+        },
+        |stc|::BlockSpec {
+            block_id: 3u64,
+            term_kind: |stc|::TERM_RETURN,
+            target_a: 0u64,
+            target_b: 0u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            defers_to_pending_provider: false
+        }
+    ];
+    assert_true(|stc|::is_dense_blocks(@loop_blocks[..]));
+    assert_true(|stc|::has_control_cycle(@loop_blocks[..], @empty_cases[..], @mutable colors[..], @mutable stack[..]));
+
+    mutable visited: [bool; 4] = [false, false, false, false];
+    mutable worklist: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    assert_true(|stc|::block_reaches(@loop_blocks[..], @empty_cases[..], 2u64, 1u64, false, @mutable visited[..], @mutable worklist[..]));
+    assert_true(!|stc|::block_reaches(@loop_blocks[..], @empty_cases[..], 3u64, 1u64, false, @mutable visited[..], @mutable worklist[..]));
+
+    // 3. Atomic cycle classification: shared SharedBorrow param 1 vs private vs PendingProvider deferral.
+    let shared_origin: |stc|::OriginMask = |stc|::seed_formal_origin(1u64, |stc|::ACCESS_SHARED_BORROW, 4u64);
+    let branches_shared: [|stc|::TaintedBranchSpec; 1] = [|stc|::TaintedBranchSpec { block_slot: 0u64, origin: shared_origin }];
+    let st_term: |stc|::CycleStatusResult = |stc|::classify_atomic_cycles(
+        true,
+        @loop_blocks[..],
+        @empty_cases[..],
+        @branches_shared[..],
+        @mutable visited[..],
+        @mutable worklist[..]
+    );
+    assert_true(st_term.kind == |stc|::CYCLE_NONE);
+
+    let st_shared: |stc|::CycleStatusResult = |stc|::classify_atomic_cycles(
+        false,
+        @loop_blocks[..],
+        @empty_cases[..],
+        @branches_shared[..],
+        @mutable visited[..],
+        @mutable worklist[..]
+    );
+    assert_true(st_shared.kind == |stc|::CYCLE_SHARED_PARAMS);
+    assert_true(st_shared.shared_param_mask == 2u64);
+
+    // Deferral via PendingProvider on block 2 suppresses the cycle.
+    let deferred_blocks: [|stc|::BlockSpec; 3] = [
+        |stc|::BlockSpec {
+            block_id: 1u64,
+            term_kind: |stc|::TERM_CONDITIONAL,
+            target_a: 2u64,
+            target_b: 3u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            defers_to_pending_provider: false
+        },
+        |stc|::BlockSpec {
+            block_id: 2u64,
+            term_kind: |stc|::TERM_JUMP,
+            target_a: 1u64,
+            target_b: 0u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            defers_to_pending_provider: true
+        },
+        |stc|::BlockSpec {
+            block_id: 3u64,
+            term_kind: |stc|::TERM_RETURN,
+            target_a: 0u64,
+            target_b: 0u64,
+            case_start: 0u64,
+            case_count: 0u64,
+            defers_to_pending_provider: false
+        }
+    ];
+    let st_deferred: |stc|::CycleStatusResult = |stc|::classify_atomic_cycles(
+        false,
+        @deferred_blocks[..],
+        @empty_cases[..],
+        @branches_shared[..],
+        @mutable visited[..],
+        @mutable worklist[..]
+    );
+    assert_true(st_deferred.kind == |stc|::CYCLE_NONE);
+
+    // Private origin classifies as CYCLE_PRIVATE_OR_UNRESOLVED.
+    let priv_origin: |stc|::OriginMask = |stc|::seed_formal_origin(0u64, |stc|::ACCESS_MUTABLE_OR_OWNED, 1u64);
+    let merged: |stc|::MergeResult = |stc|::merge_origin(shared_origin, priv_origin);
+    assert_true(merged.changed);
+    assert_true(merged.origin.is_private);
+    assert_true(|stc|::origin_shares_root(merged.origin, shared_origin));
+    let branches_priv: [|stc|::TaintedBranchSpec; 1] = [|stc|::TaintedBranchSpec { block_slot: 0u64, origin: merged.origin }];
+    let st_priv: |stc|::CycleStatusResult = |stc|::classify_atomic_cycles(
+        false,
+        @loop_blocks[..],
+        @empty_cases[..],
+        @branches_priv[..],
+        @mutable visited[..],
+        @mutable worklist[..]
+    );
+    assert_true(st_priv.kind == |stc|::CYCLE_PRIVATE_OR_UNRESOLVED);
+}
+
+public machine test_single_cell_and_forwarded_wait_synthesis()
+    satisfies SpinTraceAndCyclesTests::run
+    crashes? Trap
+    terminates?
+{
+    let eq_ret: |stc|::TraceOutcome = |stc|::TraceOutcome {
+        valid: true,
+        has_forwarded: false,
+        has_read: true,
+        read_cell_id: 7u64,
+        single_attempt: true,
+        has_tested: true,
+        tested_id: 11u64,
+        completion: |stc|::COMPLETION_RETURNS
+    };
+    let diff_retry: |stc|::TraceOutcome = |stc|::TraceOutcome {
+        valid: true,
+        has_forwarded: false,
+        has_read: true,
+        read_cell_id: 7u64,
+        single_attempt: true,
+        has_tested: true,
+        tested_id: 11u64,
+        completion: |stc|::COMPLETION_RETRIES
+    };
+    let uncomm_retry: |stc|::TraceOutcome = |stc|::TraceOutcome {
+        valid: true,
+        has_forwarded: false,
+        has_read: true,
+        read_cell_id: 7u64,
+        single_attempt: true,
+        has_tested: true,
+        tested_id: 11u64,
+        completion: |stc|::COMPLETION_RETRIES
+    };
+    let cas_ok: |stc|::SingleCellWaitDecision = |stc|::synthesize_single_cell_wait(eq_ret, diff_retry, uncomm_retry);
+    assert_true(cas_ok.derived);
+    assert_true(!cas_ok.positive);
+
+    // If uncommitted does not retry, single_attempt CAS wait is rejected.
+    let uncomm_bad: |stc|::TraceOutcome = |stc|::TraceOutcome {
+        valid: true,
+        has_forwarded: false,
+        has_read: true,
+        read_cell_id: 7u64,
+        single_attempt: true,
+        has_tested: true,
+        tested_id: 11u64,
+        completion: |stc|::COMPLETION_RETURNS
+    };
+    let cas_bad: |stc|::SingleCellWaitDecision = |stc|::synthesize_single_cell_wait(eq_ret, diff_retry, uncomm_bad);
+    assert_true(!cas_bad.derived);
+
+    // Forwarded wait requires returning without reading an atomic cell.
+    let fwd_ok: |stc|::TraceOutcome = |stc|::TraceOutcome {
+        valid: true,
+        has_forwarded: true,
+        has_read: false,
+        read_cell_id: 0u64,
+        single_attempt: false,
+        has_tested: false,
+        tested_id: 0u64,
+        completion: |stc|::COMPLETION_RETURNS
+    };
+    assert_true(|stc|::accepts_forwarded_wait(fwd_ok));
+    assert_true(!|stc|::accepts_forwarded_wait(eq_ret));
+}

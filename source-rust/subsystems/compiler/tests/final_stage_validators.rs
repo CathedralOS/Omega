@@ -39,6 +39,7 @@ fn final_native_image_passes_checks_and_runtime_admission_obeys_applicability() 
         application: Default::default(),
         optimizations: &settings,
         behavior_exclusions: &[],
+        x86_features: target::X86FeatureSet::EMPTY,
         x86_scalar_fma_provider: None,
     };
     let program = || Program::Psi {
@@ -151,6 +152,7 @@ fn saved_psi_verifies_custody_runs_validators_and_executes_on_linux_x86_64() {
                     application: Default::default(),
                     optimizations: &settings,
                     behavior_exclusions: &[],
+                    x86_features: target::X86FeatureSet::EMPTY,
                     x86_scalar_fma_provider: None,
                 },
             },
@@ -186,6 +188,7 @@ fn saved_psi_verifies_custody_runs_validators_and_executes_on_linux_x86_64() {
                     application: Default::default(),
                     optimizations: &settings,
                     behavior_exclusions: &[],
+                    x86_features: target::X86FeatureSet::EMPTY,
                     x86_scalar_fma_provider: None,
                 },
             },
@@ -226,6 +229,7 @@ fn saved_psi_verifies_custody_runs_validators_and_executes_on_linux_x86_64() {
                     application: Default::default(),
                     optimizations: &settings,
                     behavior_exclusions: &[],
+                    x86_features: target::X86FeatureSet::EMPTY,
                     x86_scalar_fma_provider: None,
                 },
             },

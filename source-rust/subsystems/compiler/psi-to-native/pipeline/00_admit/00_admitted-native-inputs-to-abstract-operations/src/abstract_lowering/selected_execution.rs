@@ -18,6 +18,7 @@ pub(crate) fn lower_native_callable(
     let selection = crate::abstract_lowering::NativeExecutionSelection::checked(
         &checked_scope,
         &proposal.providers().selection,
+        proposal.providers().x86_features,
         scalar_applications,
     );
     let scope = crate::abstract_lowering::selected_input::NativeScopePreparation::prepare(
@@ -62,6 +63,7 @@ pub fn lower_native_execution(
     let selection = crate::abstract_lowering::NativeExecutionSelection::checked(
         checked,
         &proposal.providers().selection,
+        proposal.providers().x86_features,
         scalar_applications,
     );
     let scope = crate::abstract_lowering::selected_input::NativeScopePreparation::prepare(

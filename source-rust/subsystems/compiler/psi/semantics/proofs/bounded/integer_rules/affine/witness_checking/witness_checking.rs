@@ -279,79 +279,65 @@ pub fn check_integer_affine_witness_with_premise(
     if let Some(form) = super::bitwise_prefix::check_direct_witness(context, witness)? {
         return Ok(form);
     }
-    if let Some(form) = check_correlated_add_witness(context, semantic_axioms, witness)? {
+    if let Some(form) = check_correlated_witness(context, semantic_axioms, witness)? {
         return Ok(form);
     }
-    if let Some(form) = check_correlated_subtract_witness(context, semantic_axioms, witness)? {
-        return Ok(form);
-    }
-    if let Some(form) = check_correlated_multiply_witness(context, semantic_axioms, witness)? {
-        return Ok(form);
-    }
-    if witness.definition_axioms.is_empty()
-        && witness.literal_axioms.is_empty()
-        && let ScalarTerm::ExactIntegerRemainder {
+    if witness.definition_axioms.is_empty() && witness.literal_axioms.is_empty() {
+        if let ScalarTerm::ExactIntegerRemainder {
             scalar_type,
             left,
             right,
         } = &witness.target
-        && scalar_type.is_computational()
-        && matches!(witness.root, ScalarTerm::Value { .. })
-        && left.as_ref() == &witness.root
-        && matches!(right.as_ref(), ScalarTerm::Integer { .. })
-        && let Some((divisor, _)) = signed_literal(right, *scalar_type, None)
-        && (scalar_type.sign() == IntegerSign::Unsigned || divisor != -1)
-    {
-        context
-            .validate(&Proposition::Equal(
-                witness.root.clone(),
-                witness.target.clone(),
-            ))
-            .map_err(IntegerAffineWitnessError::MalformedProposition)?;
-        if divisor == 0 {
-            return Err(IntegerAffineWitnessError::ZeroDivisionLiteral);
+            && scalar_type.is_computational()
+            && matches!(witness.root, ScalarTerm::Value { .. })
+            && left.as_ref() == &witness.root
+            && matches!(right.as_ref(), ScalarTerm::Integer { .. })
+            && let Some((divisor, _)) = signed_literal(right, *scalar_type, None)
+            && (scalar_type.sign() == IntegerSign::Unsigned || divisor != -1)
+        {
+            context
+                .validate(&Proposition::Equal(
+                    witness.root.clone(),
+                    witness.target.clone(),
+                ))
+                .map_err(IntegerAffineWitnessError::MalformedProposition)?;
+            if divisor == 0 {
+                return Err(IntegerAffineWitnessError::ZeroDivisionLiteral);
+            }
+            return Ok(CheckedIntegerAffineForm {
+                root: witness.root.clone(),
+                target: witness.target.clone(),
+                integer_type: *scalar_type,
+                coefficient: 1,
+                offset: 0,
+                endpoint_steps: vec![CheckedIntegerEndpointStep::Remainder(divisor)],
+            });
         }
-        return Ok(CheckedIntegerAffineForm {
-            root: witness.root.clone(),
-            target: witness.target.clone(),
-            integer_type: *scalar_type,
-            coefficient: 1,
-            offset: 0,
-            endpoint_steps: vec![CheckedIntegerEndpointStep::Remainder(divisor)],
-        });
-    }
-    if witness.definition_axioms.is_empty()
-        && witness.literal_axioms.is_empty()
-        && let ScalarTerm::ExactIntegerSubtract {
+        if let ScalarTerm::ExactIntegerSubtract {
             scalar_type,
             left,
             right,
         } = &witness.target
-        && scalar_type.is_computational()
-        && scalar_type.sign() == IntegerSign::Unsigned
-        && right.as_ref() == &witness.root
-        && left.as_ref() != right.as_ref()
-        && direct_math_leaf(left, *scalar_type).is_some()
-        && direct_math_leaf(right, *scalar_type).is_some()
-    {
-        return Ok(CheckedIntegerAffineForm {
-            root: witness.root.clone(),
-            target: witness.target.clone(),
-            integer_type: *scalar_type,
-            coefficient: 1,
-            offset: 0,
-            endpoint_steps: vec![CheckedIntegerEndpointStep::CorrelatedUnsignedSubtract],
-        });
-    }
-    if witness.definition_axioms.is_empty()
-        && witness.literal_axioms.is_empty()
-        && let Some(integer_type) = identity_ring_target(&witness.target, &witness.root)
-    {
-        return Ok(trivial_affine_form(witness, integer_type));
-    }
-    if witness.definition_axioms.is_empty()
-        && witness.literal_axioms.is_empty()
-        && let ScalarTerm::ExactIntegerShiftLeft {
+            && scalar_type.is_computational()
+            && scalar_type.sign() == IntegerSign::Unsigned
+            && right.as_ref() == &witness.root
+            && left.as_ref() != right.as_ref()
+            && direct_math_leaf(left, *scalar_type).is_some()
+            && direct_math_leaf(right, *scalar_type).is_some()
+        {
+            return Ok(CheckedIntegerAffineForm {
+                root: witness.root.clone(),
+                target: witness.target.clone(),
+                integer_type: *scalar_type,
+                coefficient: 1,
+                offset: 0,
+                endpoint_steps: vec![CheckedIntegerEndpointStep::CorrelatedUnsignedSubtract],
+            });
+        }
+        if let Some(integer_type) = identity_ring_target(&witness.target, &witness.root) {
+            return Ok(trivial_affine_form(witness, integer_type));
+        }
+        if let ScalarTerm::ExactIntegerShiftLeft {
             value_type,
             count_type,
             value,
@@ -363,11 +349,12 @@ pub fn check_integer_affine_witness_with_premise(
             value,
             ..
         } = &witness.target
-        && value.as_ref() == &witness.root
-        && value_type.carrier() == IntegerCarrier::Fixed
-        && count_type.carrier() == IntegerCarrier::Fixed
-    {
-        return Ok(trivial_affine_form(witness, *value_type));
+            && value.as_ref() == &witness.root
+            && value_type.carrier() == IntegerCarrier::Fixed
+            && count_type.carrier() == IntegerCarrier::Fixed
+        {
+            return Ok(trivial_affine_form(witness, *value_type));
+        }
     }
     if !matches!(witness.root, ScalarTerm::Value { .. }) {
         return Err(IntegerAffineWitnessError::RootNotValue);
@@ -381,10 +368,22 @@ pub fn check_integer_affine_witness_with_premise(
     if witness.target.scalar_type() != ScalarType::Integer(integer_type) {
         return Err(IntegerAffineWitnessError::TargetTypeMismatch);
     }
-    if witness.definition_axioms.is_empty()
-        && apply_expression_target(&witness.target, &witness.root, integer_type, 1, 0).is_none()
-    {
-        return Err(IntegerAffineWitnessError::EmptyDefinitionChain);
+    if witness.definition_axioms.is_empty() {
+        let expression_step =
+            apply_expression_target(&witness.target, &witness.root, integer_type, 1, 0)
+                .ok_or(IntegerAffineWitnessError::EmptyDefinitionChain)?;
+        if !witness.literal_axioms.is_empty() {
+            return Err(IntegerAffineWitnessError::LiteralAxiomCountMismatch);
+        }
+        let (coefficient, offset, endpoint_step) = expression_step?;
+        return Ok(CheckedIntegerAffineForm {
+            root: witness.root.clone(),
+            target: witness.target.clone(),
+            integer_type,
+            coefficient,
+            offset,
+            endpoint_steps: vec![endpoint_step],
+        });
     }
     if witness.literal_axioms.len() != witness.definition_axioms.len() {
         return Err(IntegerAffineWitnessError::LiteralAxiomCountMismatch);
@@ -413,58 +412,17 @@ pub fn check_integer_affine_witness_with_premise(
         let landed = literal_index
             .map(|literal_index| landed_integer(context, semantic_axioms, index, literal_index))
             .transpose()?;
-        let mut matched = None;
-        for candidate in [
-            both_orientations(left, right, |first, second| {
-                apply_definition(
-                    first,
-                    second,
-                    current,
-                    integer_type,
-                    coefficient,
-                    offset,
-                    landed.as_ref(),
-                )
-            }),
-            both_orientations(left, right, |first, second| {
-                apply_shift_definition(first, second, current, integer_type, landed.as_ref(), index)
-            }),
-            both_orientations(left, right, |first, second| {
-                apply_wrapping_add_inverse(
-                    first,
-                    second,
-                    current,
-                    integer_type,
-                    coefficient,
-                    offset,
-                    landed.as_ref(),
-                    index,
-                )
-            }),
-            both_orientations(left, right, |first, second| {
-                apply_exact_add_inverse(
-                    first,
-                    second,
-                    current,
-                    integer_type,
-                    coefficient,
-                    offset,
-                    landed.as_ref(),
-                    index,
-                )
-            }),
-        ]
-        .into_iter()
-        .flatten()
-        .flatten()
-        {
-            if matched.is_some() {
-                return Err(IntegerAffineWitnessError::AmbiguousDefinition(index));
-            }
-            matched = Some(candidate);
-        }
         let (next, next_coefficient, next_offset, used_landing, endpoint_step) =
-            matched.ok_or(IntegerAffineWitnessError::DefinitionShapeMismatch(index))??;
+            match_definition_equality(
+                left,
+                right,
+                current,
+                integer_type,
+                coefficient,
+                offset,
+                landed.as_ref(),
+                index,
+            )?;
         if landed.is_some() != used_landing {
             return Err(IntegerAffineWitnessError::UnusedLiteralAxiom(index));
         }

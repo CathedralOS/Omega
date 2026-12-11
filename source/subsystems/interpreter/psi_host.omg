@@ -42,6 +42,7 @@ public const CHK_HOST_LIMIT: u8 = 217;
 public const CHK_HOST_FS_ESCAPE: u8 = 218;
 public const CHK_HOST_FS_NOT_FOUND: u8 = 219;
 public const CHK_HOST_ALLOC_FAIL: u8 = 220;
+public const CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE: u8 = 221;
 
 // --- IEEE-754 5-Case Classification ---
 
@@ -1455,6 +1456,428 @@ public machine psi_host_default_run_config(
     }
 }
 
+// A native provider's result can be an inline scalar, an owned guest record,
+// or a returned borrow whose address has already been checked by the service.
+data HostResultStorage {
+    owned_bytes: u64;
+    guest_borrow: bool;
+}
+
+machine reserve_host_record(
+    module: @|pw_cod|::PsiModule,
+    state: @mutable |pw_cod|::PsiExecState,
+    frame_index: u64,
+    operation_index: u64,
+    byte_count: u64,
+    result_address: @mutable u64,
+    result_storage: @mutable HostResultStorage
+) -> u8
+    requires frame_index < |pw_cod|::PSI_MAX_FRAMES, operation_index < |pw_cod|::PSI_MAX_OPS
+    terminates?
+{
+    let result_type: u16 = module.op_res_ty[operation_index];
+    let first_byte: u64 = state.frame_mem_end[frame_index] as u64;
+    transition {
+        !|psi|::is_data_type(result_type) || |pw_cod|::is_boundary_stub_m(module, result_type) || module.op_dst[operation_index] == 0 || byte_count == 0 || |pw_cod|::type_byte_size_m(module, result_type) != byte_count ->
+            CHK_HOST_DENIED,
+        first_byte < 64 || first_byte > |pw_cod|::PSI_MAX_MEM || byte_count > |pw_cod|::PSI_MAX_MEM - first_byte -> CHK_HOST_LIMIT,
+        _ -> {
+            state.frame_mem_end[frame_index] = (first_byte + byte_count) as u32;
+            $result_address = first_byte;
+            result_storage.owned_bytes = byte_count;
+            CHK_HOST_OK
+        }
+    }
+}
+
+// Commit bytes already validated against the adapter's checked result
+// application. These are guest representation bytes, never host addresses.
+public machine complete_native_provider_result(
+    module: @|pw_cod|::PsiModule,
+    state: @mutable |pw_cod|::PsiExecState,
+    request: |pw_cod|::PsiHostStep,
+    request_step: u64,
+    result_bytes: @[u8]
+) -> u8
+    terminates?
+{
+    transition pending_provider_request(module, state, request, request_step) && request.frame < |pw_cod|::PSI_MAX_FRAMES && request.oidx < |pw_cod|::PSI_MAX_OPS {
+        true -> {
+            let status: u8 = write_provider_result(module, state, request.frame, request.oidx, result_bytes);
+            let program_counter: u64 = state.frame_pc[request.frame];
+            match status == CHK_HOST_OK && program_counter < |pw_cod|::PSI_MAX_OPS {
+                true -> {
+                    state.frame_pc[request.frame] = program_counter + 1;
+                    state.pending_native_provider_step = 0;
+                },
+                _ -> {
+                }
+            };
+            status
+        },
+        _ -> CHK_HOST_DENIED
+    }
+}
+
+machine pending_provider_request(
+    module: @|pw_cod|::PsiModule,
+    state: @|pw_cod|::PsiExecState,
+    request: |pw_cod|::PsiHostStep,
+    request_step: u64
+) -> bool
+    terminates?
+{
+    let frame_index: u64 = request.frame;
+    let operation_index: u64 = request.oidx;
+    transition request.status == |pw_cod|::PSI_STEP_NATIVE_PROVIDER && !module.build_invocation && module.has_native_provider_calls && request_step != 0
+            && request_step == state.steps && request_step == state.pending_native_provider_step && frame_index < |pw_cod|::PSI_MAX_FRAMES && state.frame_depth == frame_index + 1
+            && operation_index > 0 && operation_index <= module.op_count && operation_index < |pw_cod|::PSI_MAX_OPS {
+        true -> {
+            let block_index: u64 = state.frame_blk[frame_index];
+            let program_counter: u64 = state.frame_pc[frame_index];
+            let operation_tag: u8 = module.op_tag[operation_index];
+            let is_call: bool = operation_tag == |pw_cod|::P_OP_CALL || operation_tag == |pw_cod|::P_OP_CALL_UNIT || operation_tag == |pw_cod|::P_OP_BOUND_CALL;
+            is_call && request.cid > 0 && request.cid == (module.op_native_provider_import[operation_index] as u64) && block_index > 0 && block_index < |pw_cod|::PSI_MAX_BLKS
+                && program_counter < |pw_cod|::PSI_MAX_OPS && program_counter < module.blk_op_count[block_index] && module.blk_first_op[block_index] <= operation_index
+                && program_counter == operation_index - module.blk_first_op[block_index]
+        },
+        _ -> false
+    }
+}
+
+public const PROVIDER_ARGUMENT_SCALAR: u8 = 1;
+public const PROVIDER_ARGUMENT_AGGREGATE: u8 = 2;
+public const PROVIDER_ARGUMENT_BORROW: u8 = 3;
+
+public data ProviderArgument {
+    status: u8;
+    guest_address: u64;
+}
+
+// The host supplies the argument class and exact extent from the checked
+// calling application. Values are copied into staging, while a borrow reports
+// its original guest home so the worker can preserve that storage's identity.
+public machine read_native_provider_argument(
+    module: @|pw_cod|::PsiModule,
+    state: @|pw_cod|::PsiExecState,
+    request: |pw_cod|::PsiHostStep,
+    request_step: u64,
+    argument_index: u64,
+    argument_class: u8,
+    byte_count: u64,
+    staged_bytes: @mutable [u8]
+) -> ProviderArgument
+    terminates?
+{
+    let refused: ProviderArgument = ProviderArgument { status: CHK_HOST_DENIED, guest_address: 0 };
+    transition pending_provider_request(module, state, request, request_step) && request.frame < |pw_cod|::PSI_MAX_FRAMES && request.oidx < |pw_cod|::PSI_MAX_OPS
+            && byte_count > 0 && byte_count <= |pw_cod|::PSI_MAX_MEM {
+        true -> {
+            let first_argument: u64 = module.op_arg1[request.oidx];
+            transition argument_index < |pw_cod|::PSI_MAX_CALL_ARGS && argument_index < module.op_imm[request.oidx] && first_argument > 0 && first_argument < |pw_cod|::PSI_MAX_CALL_ARGS
+                    && argument_index < |pw_cod|::PSI_MAX_CALL_ARGS - first_argument && first_argument + argument_index <= module.call_arg_count {
+                true -> read_provider_value(state, request.frame, module.call_args[first_argument + argument_index], argument_class, byte_count, staged_bytes),
+                _ -> refused
+            }
+        },
+        _ -> refused
+    }
+}
+
+// The worker supplies its invocation identity and the checked registration
+// occurrence. Validate the argument again before reserving a retained home.
+public machine retain_native_provider_argument(
+    module: @|pw_cod|::PsiModule,
+    state: @mutable |pw_cod|::PsiExecState,
+    request: |pw_cod|::PsiHostStep,
+    request_step: u64,
+    argument_index: u64,
+    byte_count: u64,
+    provider_instance: u64,
+    occurrence: u64
+) -> ProviderArgument
+    terminates?
+{
+    mutable unused_staging: [u8; 1];
+    let argument: ProviderArgument = read_native_provider_argument(
+        module,
+        state,
+        request,
+        request_step,
+        argument_index,
+        PROVIDER_ARGUMENT_BORROW,
+        byte_count,
+        @mutable unused_staging[..]
+    );
+    let home_count: u64 = state.retained_provider_home_count;
+    transition {
+        argument.status != CHK_HOST_OK -> argument,
+        provider_instance == 0 || occurrence == 0 || find_retained_provider_home(state, provider_instance, occurrence, argument.guest_address, 0) < |pw_cod|::PSI_MAX_RETAINED_PROVIDER_HOMES ->
+            ProviderArgument { status: CHK_HOST_DENIED, guest_address: 0 },
+        home_count >= |pw_cod|::PSI_MAX_RETAINED_PROVIDER_HOMES -> ProviderArgument { status: CHK_HOST_LIMIT, guest_address: 0 },
+        _ -> {
+            let owner_frame: u64 = find_borrow_owner(state, argument.guest_address, byte_count, 0);
+            transition owner_frame < |pw_cod|::PSI_MAX_FRAMES {
+                true -> {
+                    state.retained_provider_homes[home_count] = |pw_cod|::RetainedProviderHome {
+                        provider_instance: provider_instance,
+                        occurrence: occurrence,
+                        guest_address: argument.guest_address,
+                        byte_count: byte_count,
+                        owner_frame: owner_frame
+                    };
+                    state.retained_provider_home_count = home_count + 1;
+                    argument
+                },
+                _ -> ProviderArgument { status: CHK_HOST_DENIED, guest_address: 0 }
+            }
+        }
+    }
+}
+
+// Call after the worker confirms release for this exact provider occurrence.
+public machine release_native_provider_home(
+    state: @mutable |pw_cod|::PsiExecState,
+    provider_instance: u64,
+    occurrence: u64,
+    guest_address: u64
+) -> bool
+    terminates?
+{
+    let home_index: u64 = find_retained_provider_home(state, provider_instance, occurrence, guest_address, 0);
+    let home_count: u64 = state.retained_provider_home_count;
+    transition home_count > 0 && home_count <= |pw_cod|::PSI_MAX_RETAINED_PROVIDER_HOMES && home_index < home_count {
+        true -> {
+            state.retained_provider_homes[home_index] = state.retained_provider_homes[home_count - 1];
+            state.retained_provider_home_count = home_count - 1;
+            true
+        },
+        _ -> false
+    }
+}
+
+machine find_retained_provider_home(
+    state: @|pw_cod|::PsiExecState,
+    provider_instance: u64,
+    occurrence: u64,
+    guest_address: u64,
+    home_index: u64
+) -> u64
+    terminates?
+{
+    transition home_index < state.retained_provider_home_count && home_index < |pw_cod|::PSI_MAX_RETAINED_PROVIDER_HOMES {
+        true -> {
+            let home: |pw_cod|::RetainedProviderHome = state.retained_provider_homes[home_index];
+            match home.provider_instance == provider_instance && home.occurrence == occurrence && home.guest_address == guest_address {
+                true -> home_index,
+                _ -> find_retained_provider_home(state, provider_instance, occurrence, guest_address, home_index + 1)
+            }
+        },
+        _ -> |pw_cod|::PSI_MAX_RETAINED_PROVIDER_HOMES
+    }
+}
+
+machine find_borrow_owner(
+    state: @|pw_cod|::PsiExecState,
+    guest_address: u64,
+    byte_count: u64,
+    frame_index: u64
+) -> u64
+    terminates?
+{
+    transition frame_index < state.frame_depth && frame_index < |pw_cod|::PSI_MAX_FRAMES {
+        true -> {
+            let places: |pw_cod|::FrameWindow = state.frame_places[frame_index];
+            match places.base < |pw_cod|::PSI_MAX_SLOTS && places.count <= |pw_cod|::PSI_MAX_SLOTS - places.base && has_live_borrow_extent(
+                    state,
+                    guest_address,
+                    byte_count,
+                    places.base,
+                    places.base + places.count
+                ) {
+                true -> frame_index,
+                _ -> find_borrow_owner(state, guest_address, byte_count, frame_index + 1)
+            }
+        },
+        _ -> |pw_cod|::PSI_MAX_FRAMES
+    }
+}
+
+machine read_provider_value(
+    state: @|pw_cod|::PsiExecState,
+    frame_index: u64,
+    value_id: u64,
+    argument_class: u8,
+    byte_count: u64,
+    staged_bytes: @mutable [u8]
+) -> ProviderArgument
+    requires frame_index < |pw_cod|::PSI_MAX_FRAMES, byte_count > 0, byte_count <= |pw_cod|::PSI_MAX_MEM
+    terminates?
+{
+    let refused: ProviderArgument = ProviderArgument { status: CHK_HOST_DENIED, guest_address: 0 };
+    let available: bool = value_id > 0 && |pw_cod|::slot(state.frame_values[frame_index], value_id, |pw_cod|::PSI_MAX_SLOTS) < |pw_cod|::PSI_MAX_SLOTS;
+    let pointer_kind: u8 = |pw_cod|::get_val_ptr(state, frame_index, value_id);
+    let aggregate_kind: u8 = |pw_cod|::get_val_agg(state, frame_index, value_id);
+    let bits: u64 = |pw_cod|::get_val(state, frame_index, value_id);
+    let active_end: u64 = state.frame_mem_end[frame_index] as u64;
+    transition {
+        !available -> refused,
+        argument_class == PROVIDER_ARGUMENT_SCALAR && pointer_kind == 0 && aggregate_kind == 0 && byte_count <= 8 && byte_count <= staged_bytes.length -> {
+            let observed_width: u64 = |pw_cod|::value_width(state, frame_index, value_id) as u64;
+            transition observed_width == 0 || observed_width == byte_count {
+                true -> {
+                    stage_provider_scalar(bits, staged_bytes, byte_count, 0);
+                    ProviderArgument { status: CHK_HOST_OK, guest_address: 0 }
+                },
+                _ -> refused
+            }
+        },
+        bits < 64 || bits > active_end || byte_count > active_end - bits -> refused,
+        argument_class == PROVIDER_ARGUMENT_AGGREGATE && pointer_kind == 0 && aggregate_kind != 0 && |pw_cod|::get_val_agg_size(state, frame_index, value_id) == byte_count && byte_count <= staged_bytes.length -> {
+            let copied: u64 = |pw_cod|::psi_read_exec_mem(state, bits, byte_count, staged_bytes);
+            match copied == byte_count {
+                true -> ProviderArgument { status: CHK_HOST_OK, guest_address: 0 },
+                _ -> refused
+            }
+        },
+        argument_class == PROVIDER_ARGUMENT_BORROW && pointer_kind == 1 && aggregate_kind == 0 -> {
+            let places: |pw_cod|::FrameWindow = state.frame_places[frame_index];
+            match places.base <= |pw_cod|::PSI_MAX_SLOTS && places.count <= |pw_cod|::PSI_MAX_SLOTS - places.base && has_live_borrow_extent(
+                    state,
+                    bits,
+                    byte_count,
+                    0,
+                    places.base + places.count
+                ) {
+                true -> ProviderArgument { status: CHK_HOST_OK, guest_address: bits },
+                _ -> refused
+            }
+        },
+        _ -> refused
+    }
+}
+
+machine has_live_borrow_extent(
+    state: @|pw_cod|::PsiExecState,
+    borrow_address: u64,
+    borrow_extent: u64,
+    place_index: u64,
+    place_end: u64
+) -> bool
+    terminates?
+{
+    transition place_index < place_end && place_index < |pw_cod|::PSI_MAX_SLOTS {
+        true -> {
+            let place_address: u64 = state.place_offs[place_index] as u64;
+            let place_extent: u64 = state.place_sizes[place_index] as u64;
+            transition {
+                place_address >= 64 && borrow_address >= place_address && borrow_address - place_address <= place_extent && borrow_extent <= place_extent - (borrow_address - place_address) ->
+                    true,
+                _ -> has_live_borrow_extent(state, borrow_address, borrow_extent, place_index + 1, place_end)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine stage_provider_scalar(
+    bits: u64,
+    staged_bytes: @mutable [u8],
+    byte_count: u64,
+    byte_index: u64
+)
+    terminates?
+{
+    transition byte_index < byte_count && byte_index < 8 && byte_index < staged_bytes.length {
+        true -> {
+            staged_bytes[byte_index] = ((bits >>(byte_index * 8)) & 255) as u8;
+            stage_provider_scalar(bits, staged_bytes, byte_count, byte_index + 1)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine write_provider_result(
+    module: @|pw_cod|::PsiModule,
+    state: @mutable |pw_cod|::PsiExecState,
+    frame_index: u64,
+    operation_index: u64,
+    result_bytes: @[u8]
+) -> u8
+    requires frame_index < |pw_cod|::PSI_MAX_FRAMES, operation_index < |pw_cod|::PSI_MAX_OPS
+    terminates?
+{
+    let destination: u64 = module.op_dst[operation_index];
+    let result_type: u16 = module.op_res_ty[operation_index];
+    let scalar_width: u64 = |psi|::scalar_byte_size(result_type);
+    let scalar_result: bool = |psi|::int_bit_width(result_type) > 0 || |psi|::is_float_type(result_type);
+    let destination_slot: u64 = |pw_cod|::slot(state.frame_values[frame_index], destination, |pw_cod|::PSI_MAX_SLOTS);
+    transition {
+        destination == 0 && result_type == |psi|::TY_UNIT && result_bytes.length == 0 -> CHK_HOST_OK,
+        destination == 0 || destination_slot >= |pw_cod|::PSI_MAX_SLOTS -> CHK_HOST_DENIED,
+        scalar_result && scalar_width > 0 && scalar_width <= 8 && scalar_width == result_bytes.length -> {
+            let result_bits: u64 = read_provider_scalar(result_bytes, 0, 0);
+            match result_type == |psi|::TY_BOOL && result_bits > 1 {
+                true -> CHK_HOST_DENIED,
+                _ -> {
+                    state.result_width = |pw_cod|::atomic_width(result_type);
+                    |pw_cod|::set_val(state, frame_index, destination, |pw_cod|::mask_carrier(result_type, result_bits));
+                    CHK_HOST_OK
+                }
+            }
+        },
+        |psi|::is_data_type(result_type) -> {
+            mutable guest_address: u64 = 0;
+            mutable storage: HostResultStorage;
+            let reserved: u8 = reserve_host_record(module, state, frame_index, operation_index, result_bytes.length, @mutable guest_address, @mutable storage);
+            transition reserved == CHK_HOST_OK {
+                true -> {
+                    copy_provider_result(state, result_bytes, guest_address, 0);
+                    state.result_width = 0;
+                    |pw_cod|::set_val(state, frame_index, destination, guest_address);
+                    |pw_cod|::set_val_agg(state, frame_index, destination, 1);
+                    |pw_cod|::set_val_agg_size(state, frame_index, destination, storage.owned_bytes);
+                    CHK_HOST_OK
+                },
+                _ -> reserved
+            }
+        },
+        _ -> CHK_HOST_DENIED
+    }
+}
+
+machine read_provider_scalar(
+    result_bytes: @[u8],
+    byte_index: u64,
+    accumulated: u64
+) -> u64
+    terminates?
+{
+    transition byte_index < result_bytes.length && byte_index < 8 {
+        true -> read_provider_scalar(result_bytes, byte_index + 1, accumulated | ((result_bytes[byte_index] as u64) << (byte_index * 8))),
+        _ -> accumulated
+    }
+}
+
+machine copy_provider_result(
+    state: @mutable |pw_cod|::PsiExecState,
+    result_bytes: @[u8],
+    guest_address: u64,
+    byte_index: u64
+)
+    terminates?
+{
+    transition guest_address < |pw_cod|::PSI_MAX_MEM && byte_index < result_bytes.length && byte_index < |pw_cod|::PSI_MAX_MEM - guest_address {
+        true -> {
+            |pw_cod|::mem_write_le(state, guest_address + byte_index, 1, result_bytes[byte_index] as u64);
+            copy_provider_result(state, result_bytes, guest_address, byte_index + 1)
+        },
+        _ -> {
+        }
+    }
+}
+
 machine dispatch_host_svc_call(
     m: @|pw_cod|::PsiModule,
     st: @mutable |pw_cod|::PsiExecState,
@@ -1464,6 +1887,7 @@ machine dispatch_host_svc_call(
     oidx: u64,
     cid: u64,
     out_rval: @mutable u64,
+    result_storage: @mutable HostResultStorage,
     out_exited: @mutable bool,
     out_exit_code: @mutable u64
 ) -> u8
@@ -1501,10 +1925,10 @@ machine dispatch_host_svc_call(
         2022 -> svc_foreign_write(st, env, a0, a1, a2, out_rval),
         2023 -> svc_foreign_setmode(a0, a1, out_rval),
         2024 -> svc_foreign_toupper(a0, out_rval),
-        2025 -> svc_foreign_inet_makeaddr(m, st, f, oidx, a0, a1, out_rval),
+        2025 -> svc_foreign_inet_makeaddr(m, st, f, oidx, a0, a1, out_rval, result_storage),
         2026 -> svc_foreign_inet_lnaof(m, st, f, oidx, a0, out_rval),
-        |pw_cod|::HOST_SVC_FOREIGN_LLDIV -> svc_foreign_lldiv(m, st, f, oidx, a0, a1, out_rval),
-        |pw_cod|::HOST_SVC_FOREIGN_MEMSET -> svc_foreign_memset(m, st, f, oidx, a0, a1, a2, out_rval),
+        |pw_cod|::HOST_SVC_FOREIGN_LLDIV -> svc_foreign_lldiv(m, st, f, oidx, a0, a1, out_rval, result_storage),
+        |pw_cod|::HOST_SVC_FOREIGN_MEMSET -> svc_foreign_memset(m, st, f, oidx, a0, a1, a2, out_rval, result_storage),
         _ -> CHK_HOST_DENIED
     }
 
@@ -1516,7 +1940,8 @@ machine dispatch_host_svc_call(
         addr: u64,
         byte: u64,
         count: u64,
-        out_rval: @mutable u64
+        out_rval: @mutable u64,
+        result_storage: @mutable HostResultStorage
     ) -> u8
         terminates?
     {
@@ -1528,9 +1953,10 @@ machine dispatch_host_svc_call(
                         let source: u64 = m.call_args[first];
                         let last: |pw_cod|::FrameWindow = st.frame_places[f];
                         transition {
-                            |pw_cod|::get_val_ptr(st, f, source) == 1 && last.base <= |pw_cod|::PSI_MAX_SLOTS && last.count <= |pw_cod|::PSI_MAX_SLOTS - last.base && has_exact_backing(st, addr, count, 0, last.base + last.count) -> {
+                            |pw_cod|::get_val_ptr(st, f, source) == 1 && last.base <= |pw_cod|::PSI_MAX_SLOTS && last.count <= |pw_cod|::PSI_MAX_SLOTS - last.base && has_live_borrow_extent(st, addr, m.op_memset_extent[oidx] as u64, 0, last.base + last.count) -> {
                                 memset_bytes(st, addr, count, byte & 255);
                                 $out_rval = addr;
+                                result_storage.guest_borrow = true;
                                 CHK_HOST_OK
                             },
                             _ -> CHK_HOST_DENIED
@@ -1540,22 +1966,6 @@ machine dispatch_host_svc_call(
                 }
             },
             _ -> CHK_HOST_DENIED
-        }
-    }
-
-    machine has_exact_backing(
-        st: @|pw_cod|::PsiExecState,
-        addr: u64,
-        count: u64,
-        i: u64,
-        end: u64
-    ) -> bool
-        terminates?
-    {
-        transition {
-            i >= end || i >= |pw_cod|::PSI_MAX_SLOTS -> false,
-            (st.place_offs[i] as u64) == addr && count <= (st.place_sizes[i] as u64) -> true,
-            _ -> has_exact_backing(st, addr, count, i + 1, end)
         }
     }
 
@@ -1584,14 +1994,15 @@ machine dispatch_host_svc_call(
         oidx: u64,
         numerator: u64,
         denominator: u64,
-        out_rval: @mutable u64
+        out_rval: @mutable u64,
+        result_storage: @mutable HostResultStorage
     ) -> u8
         terminates?
     {
         transition {
             f >= |pw_cod|::PSI_MAX_FRAMES || oidx >= |pw_cod|::PSI_MAX_OPS || denominator == 0 -> CHK_HOST_DENIED,
             numerator == 9223372036854775808u64 && denominator == 18446744073709551615u64 -> CHK_HOST_DENIED,
-            _ -> write_division(m, st, f, oidx, numerator, denominator, out_rval)
+            _ -> write_division(m, st, f, oidx, numerator, denominator, out_rval, result_storage)
         }
         machine write_division(
             m: @|pw_cod|::PsiModule,
@@ -1600,30 +2011,37 @@ machine dispatch_host_svc_call(
             oidx: u64,
             numerator: u64,
             denominator: u64,
-            out_rval: @mutable u64
+            out_rval: @mutable u64,
+            result_storage: @mutable HostResultStorage
         ) -> u8
             requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS
             terminates?
         {
-            let next: u64 = st.frame_mem_end[f] as u64;
-            let ty: u16 = m.op_res_ty[oidx];
             let left_negative: bool = (numerator >> 63) != 0;
             let right_negative: bool = (denominator >> 63) != 0;
             let left: u64 = signed_bits(left_negative, numerator);
             let right: u64 = signed_bits(right_negative, denominator);
-            transition {
-                right == 0 || m.op_imm[oidx] != 2 || m.op_dst[oidx] == 0 || !|psi|::is_data_type(ty) || |pw_cod|::type_byte_size_m(m, ty) != 16 ->
-                    CHK_HOST_DENIED,
-                next > |pw_cod|::PSI_MAX_MEM - 16 -> CHK_HOST_LIMIT,
-                _ -> {
-                    let quotient: u64 = signed_bits(left_negative != right_negative, left / right);
-                    let remainder: u64 = signed_bits(left_negative, left % right);
-                    |pw_cod|::mem_write_le(st, next, 8, quotient);
-                    |pw_cod|::mem_write_le(st, next + 8, 8, remainder);
-                    st.frame_mem_end[f] = (next + 16) as u32;
-                    $out_rval = next;
-                    CHK_HOST_OK
-                }
+            transition right > 0 && m.op_imm[oidx] == 2 {
+                true -> {
+                    let reserved: u8 = reserve_host_record(m, st, f, oidx, 16, out_rval, result_storage);
+                    transition reserved == CHK_HOST_OK {
+                        true -> {
+                            let record_address: u64 = $out_rval;
+                            let quotient: u64 = signed_bits(left_negative != right_negative, left / right);
+                            let remainder: u64 = signed_bits(left_negative, left % right);
+                            match record_address <= |pw_cod|::PSI_MAX_MEM - 16 {
+                                true -> {
+                                    |pw_cod|::mem_write_le(st, record_address, 8, quotient);
+                                    |pw_cod|::mem_write_le(st, record_address + 8, 8, remainder);
+                                    CHK_HOST_OK
+                                },
+                                _ -> CHK_HOST_LIMIT
+                            }
+                        },
+                        _ -> reserved
+                    }
+                },
+                _ -> CHK_HOST_DENIED
             }
         }
         machine signed_bits(
@@ -1738,7 +2156,8 @@ machine dispatch_host_svc_call(
         oidx: u64,
         net: u64,
         host: u64,
-        out_rval: @mutable u64
+        out_rval: @mutable u64,
+        result_storage: @mutable HostResultStorage
     ) -> u8
         terminates?
     {
@@ -1754,7 +2173,7 @@ machine dispatch_host_svc_call(
         transition {
             f >= |pw_cod|::PSI_MAX_FRAMES || oidx >= |pw_cod|::PSI_MAX_OPS -> CHK_HOST_DENIED,
             |psi|::is_data_type(m.op_res_ty[oidx]) && !|pw_cod|::is_boundary_stub_m(m, m.op_res_ty[oidx]) ->
-                write_address_record(m, st, f, oidx, address, out_rval),
+                write_address_record(m, st, f, oidx, address, out_rval, result_storage),
             _ -> {
                 $out_rval = address;
                 CHK_HOST_OK
@@ -1766,21 +2185,23 @@ machine dispatch_host_svc_call(
             f: u64,
             oidx: u64,
             address: u64,
-            out_rval: @mutable u64
+            out_rval: @mutable u64,
+            result_storage: @mutable HostResultStorage
         ) -> u8
             requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS
             terminates?
         {
-            let next: u64 = st.frame_mem_end[f] as u64;
-            transition {
-                m.op_imm[oidx] != 2 || m.op_dst[oidx] == 0 || |pw_cod|::type_byte_size_m(m, m.op_res_ty[oidx]) != 4 -> CHK_HOST_DENIED,
-                next > |pw_cod|::PSI_MAX_MEM - 4 -> CHK_HOST_LIMIT,
-                _ -> {
-                    |pw_cod|::mem_write_le(st, next, 4, address);
-                    st.frame_mem_end[f] = (next + 4) as u32;
-                    $out_rval = next;
-                    CHK_HOST_OK
-                }
+            transition m.op_imm[oidx] == 2 {
+                true -> {
+                    let reserved: u8 = reserve_host_record(m, st, f, oidx, 4, out_rval, result_storage);
+                    match reserved == CHK_HOST_OK {
+                        true -> |pw_cod|::mem_write_le(st, $out_rval, 4, address),
+                        _ -> {
+                        }
+                    };
+                    reserved
+                },
+                _ -> CHK_HOST_DENIED
             }
         }
     }
@@ -2269,7 +2690,17 @@ public machine psi_run_module_with_host(
         let s: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(m, st);
         transition s.status {
             0 -> step_loop(m, ram_slot, host_calls, st, mem, env),
-            10 -> handle_host(m, ram_slot, host_calls, s.frame, s.oidx, s.cid, st, mem, env),
+            |pw_cod|::PSI_STEP_HOST_CALL -> handle_host(m, ram_slot, host_calls, s.frame, s.oidx, s.cid, st, mem, env),
+            |pw_cod|::PSI_STEP_NATIVE_PROVIDER ->
+                PsiHostRunResult {
+                    outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                    exit_code: 0,
+                    steps_used: st.steps,
+                    host_calls: host_calls,
+                    host_err: CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE,
+                    entry_ram_slot: ram_slot,
+                    exited_via_host: false
+                },
             _ ->
                 PsiHostRunResult {
                     outcome: s.status,
@@ -2297,9 +2728,10 @@ public machine psi_run_module_with_host(
         terminates?
     {
         mutable rval: u64 = 0;
+        mutable result_storage: HostResultStorage;
         mutable exited: bool = false;
         mutable exit_code: u64 = 0;
-        let rc: u8 = dispatch_host_svc_call(m, st, mem, env, f, oidx, cid, @mutable rval, @mutable exited, @mutable exit_code);
+        let rc: u8 = dispatch_host_svc_call(m, st, mem, env, f, oidx, cid, @mutable rval, @mutable result_storage, @mutable exited, @mutable exit_code);
         let next_hc: u64 = match host_calls < 1000000000 {
             true -> host_calls + 1,
             _ -> host_calls
@@ -2330,17 +2762,12 @@ public machine psi_run_module_with_host(
                     true -> {
                         st.result_width = |pw_cod|::atomic_width(m.op_res_ty[oidx]);
                         |psi_wire|::psi_host_write_ret(m, st, f, oidx, rval);
-                        match cid == |pw_cod|::HOST_SVC_FOREIGN_MEMSET {
+                        match result_storage.guest_borrow {
                             true -> |pw_cod|::set_val_ptr(st, f, m.op_dst[oidx], 1),
                             _ -> {
                             }
                         };
-                        let size: u64 = match {
-                            cid == |pw_cod|::HOST_SVC_FOREIGN_LLDIV -> 16,
-                            cid == |pw_cod|::HOST_SVC_FOREIGN_INET_MAKEADDR && |psi|::is_data_type(m.op_res_ty[oidx]) && !|pw_cod|::is_boundary_stub_m(m, m.op_res_ty[oidx]) ->
-                                4,
-                            _ -> 0
-                        };
+                        let size: u64 = result_storage.owned_bytes;
                         match size > 0 {
                             true -> {
                                 let dst: u64 = m.op_dst[oidx];

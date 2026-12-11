@@ -1,0 +1,76 @@
+use callable_values_terminal.omg as cvt;
+
+public trait CallableValuesTerminalTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_reached_invocation_row_validation()
+    satisfies CallableValuesTerminalTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|cvt|::validate_reached_invocation_row(true, false, |cvt|::REACH_TARGET_OPAQUE, false, false, false) == |cvt|::REACH_ROW_ERR_MISSING_BOUNDARY);
+    assert_true(|cvt|::validate_reached_invocation_row(false, false, |cvt|::REACH_TARGET_OPAQUE, false, false, false) == |cvt|::REACH_ROW_ERR_OPAQUE_NO_BOUNDARY);
+    assert_true(|cvt|::validate_reached_invocation_row(true, true, |cvt|::REACH_TARGET_OPAQUE, false, false, false) == |cvt|::REACH_ROW_OK);
+
+    assert_true(|cvt|::validate_reached_invocation_row(false, false, |cvt|::REACH_TARGET_CALLABLE, true, false, false) == |cvt|::REACH_ROW_ERR_MISSING_CONTRACT);
+    assert_true(|cvt|::validate_reached_invocation_row(false, false, |cvt|::REACH_TARGET_CALLABLE, true, true, true) == |cvt|::REACH_ROW_ERR_NONEMPTY_ENVELOPE);
+    assert_true(|cvt|::validate_reached_invocation_row(false, false, |cvt|::REACH_TARGET_CALLABLE, true, true, false) == |cvt|::REACH_ROW_OK);
+}
+
+public machine test_operation_invocation_classification()
+    satisfies CallableValuesTerminalTests::run
+    crashes? Trap
+    terminates?
+{
+    let call_s: |cvt|::InvocationShape = |cvt|::classify_operation_invocation(|cvt|::OP_CALL);
+    assert_true(call_s.target_kind == |cvt|::INV_TARGET_MACHINE && call_s.has_scalars && !call_s.has_structurals);
+
+    let call_st: |cvt|::InvocationShape = |cvt|::classify_operation_invocation(|cvt|::OP_CALL_STRUCTURAL);
+    assert_true(call_st.target_kind == |cvt|::INV_TARGET_MACHINE && !call_st.has_scalars && call_st.has_structurals);
+
+    let call_m: |cvt|::InvocationShape = |cvt|::classify_operation_invocation(|cvt|::OP_CALL_MACHINE);
+    assert_true(call_m.target_kind == |cvt|::INV_TARGET_VALUE && call_m.has_scalars && call_m.has_structurals);
+
+    let bcall: |cvt|::InvocationShape = |cvt|::classify_operation_invocation(|cvt|::OP_BOUNDARY_CALL);
+    assert_true(bcall.target_kind == |cvt|::INV_TARGET_OPAQUE && bcall.carries_boundary);
+
+    let other: |cvt|::InvocationShape = |cvt|::classify_operation_invocation(|cvt|::OP_OTHER);
+    assert_true(other.target_kind == |cvt|::INV_TARGET_NONE);
+}
+
+public machine test_scalar_def_and_cleanup_verification()
+    satisfies CallableValuesTerminalTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|cvt|::classify_scalar_callable_def(|cvt|::DEF_OP_SELECT_MACHINE, false, true, false, 0u64) == |cvt|::CALLABLE_DEF_CONSTRUCTED);
+    assert_true(|cvt|::classify_scalar_callable_def(|cvt|::DEF_OP_PRIMITIVE_READ, true, true, false, 0u64) == |cvt|::CALLABLE_DEF_OPENED_STORED);
+    assert_true(|cvt|::classify_scalar_callable_def(|cvt|::DEF_OP_ELEMENT_VIEW_READ, false, true, false, 0u64) == |cvt|::CALLABLE_DEF_ELEMENT_STORED);
+    assert_true(|cvt|::classify_scalar_callable_def(|cvt|::DEF_OP_OTHER, false, true, true, 0u64) == |cvt|::CALLABLE_DEF_INVOCATION);
+    assert_true(|cvt|::classify_scalar_callable_def(|cvt|::DEF_OP_BOUNDARY_CALL, false, true, false, 0u64) == |cvt|::CALLABLE_DEF_OPAQUE);
+    // Stored definition requires exactly 1 matching payload read; 0 or 2+ returns Unsupported.
+    assert_true(|cvt|::classify_scalar_callable_def(|cvt|::DEF_OP_OTHER, false, true, false, 1u64) == |cvt|::CALLABLE_DEF_STORED);
+    assert_true(|cvt|::classify_scalar_callable_def(|cvt|::DEF_OP_OTHER, false, true, false, 2u64) == |cvt|::CALLABLE_DEF_UNSUPPORTED);
+
+    assert_true(|cvt|::verify_retained_cleanup_call(true, true, true, true, true));
+    assert_true(!|cvt|::verify_retained_cleanup_call(true, true, false, true, true));
+    assert_true(!|cvt|::verify_retained_cleanup_call(false, true, true, true, true));
+}

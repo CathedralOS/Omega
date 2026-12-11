@@ -1,0 +1,188 @@
+use loan_choices.omg;
+
+public trait PsiSemanticsDescriptorLoanChoicesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_returned_loan_family_bitmask_and_overflow_validation()
+    satisfies PsiSemanticsDescriptorLoanChoicesTests::run
+    crashes? Trap
+{
+    mutable overflow_sources: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    // Valid complete family with 3 distinct sources (including one >= 64 overflow source).
+    let valid_family: [|loan_choices|::ReturnedOriginCandidate; 3] = [
+        |loan_choices|::ReturnedOriginCandidate {
+            obligation_id: 10u64,
+            leaf_id: 7u64,
+            alternatives: 3u64,
+            source_index: 0u64
+        },
+        |loan_choices|::ReturnedOriginCandidate {
+            obligation_id: 11u64,
+            leaf_id: 7u64,
+            alternatives: 3u64,
+            source_index: 2u64
+        },
+        |loan_choices|::ReturnedOriginCandidate {
+            obligation_id: 12u64,
+            leaf_id: 7u64,
+            alternatives: 3u64,
+            source_index: 70u64
+        }
+    ];
+    require_true(|loan_choices|::validate_returned_loan_family(@valid_family[..], @mutable overflow_sources[..]));
+
+    // Duplicate inline bitmask source is refused.
+    let duplicate_inline: [|loan_choices|::ReturnedOriginCandidate; 2] = [
+        |loan_choices|::ReturnedOriginCandidate {
+            obligation_id: 10u64,
+            leaf_id: 7u64,
+            alternatives: 2u64,
+            source_index: 5u64
+        },
+        |loan_choices|::ReturnedOriginCandidate {
+            obligation_id: 11u64,
+            leaf_id: 7u64,
+            alternatives: 2u64,
+            source_index: 5u64
+        }
+    ];
+    require_true(!|loan_choices|::validate_returned_loan_family(@duplicate_inline[..], @mutable overflow_sources[..]));
+
+    // Duplicate overflow source (>= 64) is refused.
+    let duplicate_overflow: [|loan_choices|::ReturnedOriginCandidate; 2] = [
+        |loan_choices|::ReturnedOriginCandidate {
+            obligation_id: 10u64,
+            leaf_id: 7u64,
+            alternatives: 2u64,
+            source_index: 90u64
+        },
+        |loan_choices|::ReturnedOriginCandidate {
+            obligation_id: 11u64,
+            leaf_id: 7u64,
+            alternatives: 2u64,
+            source_index: 90u64
+        }
+    ];
+    require_true(!|loan_choices|::validate_returned_loan_family(@duplicate_overflow[..], @mutable overflow_sources[..]));
+
+    // Leaf mismatch or incomplete count is refused.
+    let leaf_mismatch: [|loan_choices|::ReturnedOriginCandidate; 2] = [
+        |loan_choices|::ReturnedOriginCandidate {
+            obligation_id: 10u64,
+            leaf_id: 7u64,
+            alternatives: 2u64,
+            source_index: 0u64
+        },
+        |loan_choices|::ReturnedOriginCandidate {
+            obligation_id: 11u64,
+            leaf_id: 8u64,
+            alternatives: 2u64,
+            source_index: 1u64
+        }
+    ];
+    require_true(!|loan_choices|::validate_returned_loan_family(@leaf_mismatch[..], @mutable overflow_sources[..]));
+
+    let incomplete_family: [|loan_choices|::ReturnedOriginCandidate; 1] = [|loan_choices|::ReturnedOriginCandidate { obligation_id: 10u64, leaf_id: 7u64, alternatives: 2u64, source_index: 0u64 }];
+    require_true(!|loan_choices|::validate_returned_loan_family(@incomplete_family[..], @mutable overflow_sources[..]));
+}
+
+public machine test_element_loans_normalization_and_predecessor_selection()
+    satisfies PsiSemanticsDescriptorLoanChoicesTests::run
+    crashes? Trap
+{
+    mutable loans: [u64; 6] = [42u64, 7u64, 19u64, 7u64, 42u64, 3u64];
+    let unique_count: u64 = |loan_choices|::normalize_element_loans(@mutable loans[..]);
+    require_true(unique_count == 4u64);
+    require_true(loans[0u64] == 3u64 && loans[1u64] == 7u64 && loans[2u64] == 19u64 && loans[3u64] == 42u64);
+
+    // Single authorized leaf resolution rule.
+    require_true(|loan_choices|::can_resolve_as_single_authorized_leaf(1u64, true, true));
+    require_true(!|loan_choices|::can_resolve_as_single_authorized_leaf(2u64, true, true));
+    require_true(!|loan_choices|::can_resolve_as_single_authorized_leaf(1u64, false, true));
+    require_true(!|loan_choices|::can_resolve_as_single_authorized_leaf(1u64, true, false));
+
+    // Predecessor candidate matching: unique, missing, and ambiguous.
+    let source_ids: [u64; 3] = [100u64, 200u64, 300u64];
+    let reaches_unique: [bool; 3] = [false, true, false];
+    let reaches_none: [bool; 3] = [false, false, false];
+    let reaches_ambiguous: [bool; 3] = [true, false, true];
+
+    let unique_match: |loan_choices|::PredecessorCandidateMatch = |loan_choices|::select_unique_predecessor_source(@source_ids[..], @reaches_unique[..]);
+    let none_match: |loan_choices|::PredecessorCandidateMatch = |loan_choices|::select_unique_predecessor_source(@source_ids[..], @reaches_none[..]);
+    let ambiguous_match: |loan_choices|::PredecessorCandidateMatch = |loan_choices|::select_unique_predecessor_source(@source_ids[..], @reaches_ambiguous[..]);
+
+    require_true(unique_match.status == |loan_choices|::PREDECESSOR_MATCH_UNIQUE && unique_match.matched_source_id == 200u64);
+    require_true(none_match.status == |loan_choices|::PREDECESSOR_MATCH_NONE);
+    require_true(ambiguous_match.status == |loan_choices|::PREDECESSOR_MATCH_AMBIGUOUS);
+}
+
+public machine test_inductive_grounding_accepts_rooted_loops_and_rejects_cycles()
+    satisfies PsiSemanticsDescriptorLoanChoicesTests::run
+    crashes? Trap
+{
+    // Grounded loop: node 0 is Loan (base), node 1 is Arrivals(0, 2), node 2 is Arrivals(1).
+    let grounded_nodes: [|loan_choices|::LoanChoiceNode; 3] = [
+        |loan_choices|::LoanChoiceNode {
+            node_kind: |loan_choices|::NODE_KIND_LOAN,
+            arrival_start: 0u64,
+            arrival_count: 0u64
+        },
+        |loan_choices|::LoanChoiceNode {
+            node_kind: |loan_choices|::NODE_KIND_ARRIVALS,
+            arrival_start: 0u64,
+            arrival_count: 2u64
+        },
+        |loan_choices|::LoanChoiceNode {
+            node_kind: |loan_choices|::NODE_KIND_ARRIVALS,
+            arrival_start: 2u64,
+            arrival_count: 1u64
+        }
+    ];
+    let grounded_edges: [u64; 3] = [0u64, 2u64, 1u64];
+    mutable grounded_flags: [bool; 3] = [false, false, false];
+    require_true(|loan_choices|::verify_inductive_grounding(@grounded_nodes[..], @grounded_edges[..], @mutable grounded_flags[..]));
+
+    // Isolated self-supporting cycle: node 0 is Loan (base), but nodes 1 <-> 2 only point to each other.
+    let ungrounded_nodes: [|loan_choices|::LoanChoiceNode; 3] = [
+        |loan_choices|::LoanChoiceNode {
+            node_kind: |loan_choices|::NODE_KIND_INCOMING,
+            arrival_start: 0u64,
+            arrival_count: 0u64
+        },
+        |loan_choices|::LoanChoiceNode {
+            node_kind: |loan_choices|::NODE_KIND_ARRIVALS,
+            arrival_start: 0u64,
+            arrival_count: 1u64
+        },
+        |loan_choices|::LoanChoiceNode {
+            node_kind: |loan_choices|::NODE_KIND_ARRIVALS,
+            arrival_start: 1u64,
+            arrival_count: 1u64
+        }
+    ];
+    let cycle_edges: [u64; 2] = [2u64, 1u64];
+    mutable cycle_flags: [bool; 3] = [false, false, false];
+    require_true(!|loan_choices|::verify_inductive_grounding(@ungrounded_nodes[..], @cycle_edges[..], @mutable cycle_flags[..]));
+}

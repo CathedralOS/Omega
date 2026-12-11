@@ -55,6 +55,10 @@ pub fn stored_view_field_presentation<'types>(
     if argument.access != StructuralAccess::SharedBorrow
         || expected.access != StructuralAccess::SharedBorrow
         || !expected.projected_qualifications.is_empty()
+        || !matches!(
+            argument.path.last(),
+            Some(terminal_psi::StructuralPathSegment::Field(_))
+        )
         || !types.clone().any(|declaration| {
             declaration.id == expected.structural_type
                 && declaration.shape.is_shared_readable_byte_view()
@@ -81,25 +85,45 @@ fn inline_byte_field_capacity<'types>(
         || expected.access != access
         || !expected.qualifications.is_empty()
         || !expected.projected_qualifications.is_empty()
-        || !types.clone().any(|declaration| {
-            declaration.id == expected.structural_type
-                && matches!(
-                    declaration.shape,
-                    StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. })
-                )
-        })
     {
         return None;
     }
     if access == StructuralAccess::SharedBorrow && argument.path.is_empty() {
-        return types
-            .clone()
-            .find_map(|declaration| match declaration.shape {
-                StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned {
-                    capacity,
-                }) if declaration.id == root_type => Some(capacity),
-                _ => None,
-            });
+        let mut expected_ok = false;
+        let mut capacity = None;
+        for declaration in types {
+            if declaration.id == expected.structural_type
+                && matches!(
+                    declaration.shape,
+                    StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. })
+                )
+            {
+                expected_ok = true;
+            }
+            if declaration.id == root_type
+                && let StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned {
+                    capacity: cap,
+                }) = declaration.shape
+            {
+                capacity = Some(cap);
+            }
+            if expected_ok && capacity.is_some() {
+                return capacity;
+            }
+        }
+        return None;
+    }
+    if !matches!(
+        argument.path.last(),
+        Some(terminal_psi::StructuralPathSegment::Field(_))
+    ) || !types.clone().any(|declaration| {
+        declaration.id == expected.structural_type
+            && matches!(
+                declaration.shape,
+                StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. })
+            )
+    }) {
+        return None;
     }
     let field = runtime_structural_field(types, root_type, &argument.path)?;
     if access != StructuralAccess::SharedBorrow && !field.field_type.byte_predicates().is_empty() {

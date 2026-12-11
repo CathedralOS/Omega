@@ -1,0 +1,8 @@
+use private_cells_storage_location_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "private_cells_storage_location" };
+    _ = builder.tests.group::<|test|::PrivateCellsStorageLocationTests::run>();
+}

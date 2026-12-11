@@ -1,0 +1,190 @@
+// 1:1 port of `bounded_denotation/arithmetic/numerals.rs`:
+// Zero-allocation signed-magnitude ordering, exact truncating quotient
+// verification, binary numeral adoption decoding, positive-order bit-level
+// step counting, and binary pow2 halving plans.
+
+public const CMP_LT: u64 = 0u64;
+public const CMP_EQ: u64 = 1u64;
+public const CMP_GT: u64 = 2u64;
+
+public const CTOR_DOUBLE: u64 = 0u64;
+public const CTOR_ODD: u64 = 1u64;
+public const CTOR_NEGATE: u64 = 2u64;
+
+public data AdoptedNumeralResult [copy] {
+    valid: bool;
+    value: i64;
+}
+
+public data Pow2Plan [copy] {
+    squarings: u64;
+    odd_doubles: u64;
+}
+
+// 1:1 with zero-BigInt `numerals.rs::integer_le_numeral` signed-magnitude comparison.
+public machine cmp_signed_mag(
+    lo_neg: bool,
+    lo_mag: u64,
+    hi_neg: bool,
+    hi_mag: u64
+) -> u64 {
+    let ln: bool = lo_neg && lo_mag != 0u64;
+    let hn: bool = hi_neg && hi_mag != 0u64;
+    transition ln && !hn {
+        true -> CMP_LT,
+        false -> {
+            transition !ln && hn {
+                true -> CMP_GT,
+                false -> {
+                    transition ln && hn {
+                        true -> {
+                            transition hi_mag < lo_mag {
+                                true -> CMP_LT,
+                                false -> {
+                                    transition hi_mag == lo_mag {
+                                        true -> CMP_EQ,
+                                        false -> CMP_GT
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition lo_mag < hi_mag {
+                                true -> CMP_LT,
+                                false -> {
+                                    transition lo_mag == hi_mag {
+                                        true -> CMP_EQ,
+                                        false -> CMP_GT
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with zero-BigInt `numerals.rs::numeral_quotient` sign/magnitude verification.
+public machine verify_trunc_quotient_mag(
+    dn: bool,
+    dm: u64,
+    rn: bool,
+    rm: u64,
+    qn: bool,
+    qm: u64
+) -> bool {
+    transition rm == 0u64 {
+        true -> false,
+        false -> {
+            let exact_mag: u64 = dm / rm;
+            let exact_neg: bool = (dn != rn) && exact_mag != 0u64;
+            let quot_neg: bool = qn && qm != 0u64;
+            exact_neg == quot_neg && exact_mag == qm
+        }
+    }
+}
+
+// 1:1 with `numerals.rs::adopt_numerals` Double/Odd/Negate decoding.
+public machine decode_adopted_numeral_step(
+    ctor: u64,
+    prefix_val: i64
+) -> AdoptedNumeralResult {
+    transition prefix_val < -1000000i64 || prefix_val > 1000000i64 {
+        true -> AdoptedNumeralResult { valid: false, value: 0i64 },
+        false -> {
+            let positive: bool = prefix_val > 0i64;
+            transition ctor == CTOR_DOUBLE {
+                true -> {
+                    transition positive {
+                        true -> AdoptedNumeralResult { valid: true, value: prefix_val + prefix_val },
+                        false -> AdoptedNumeralResult { valid: false, value: 0i64 }
+                    }
+                },
+                false -> {
+                    transition ctor == CTOR_ODD {
+                        true -> {
+                            transition prefix_val >= 0i64 {
+                                true -> AdoptedNumeralResult { valid: true, value: (prefix_val + prefix_val) + 1i64 },
+                                false -> AdoptedNumeralResult { valid: false, value: 0i64 }
+                            }
+                        },
+                        false -> {
+                            transition ctor == CTOR_NEGATE && positive {
+                                true -> AdoptedNumeralResult { valid: true, value: 0i64 - prefix_val },
+                                false -> AdoptedNumeralResult { valid: false, value: 0i64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `numerals.rs::positive_order_applied` recursive halving depth for `lo < hi`.
+machine pos_order_depth_loop(
+    lo: u64,
+    hi: u64,
+    acc: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition rem == 0u64 || lo >= hi {
+        true -> acc,
+        false -> {
+            transition lo == 0u64 || (lo >> 1u64) == (hi >> 1u64) {
+                true -> {
+                    (acc & 127u64) + 1u64
+                },
+                false -> pos_order_depth_loop(lo >> 1u64, hi >> 1u64, (acc & 127u64) + 1u64, rem - 1u64)
+            }
+        }
+    }
+}
+
+public machine positive_order_halving_depth(
+    lo: u64,
+    hi: u64
+) -> u64 {
+    pos_order_depth_loop(lo, hi, 0u64, 64u64)
+}
+
+// 1:1 with `numerals.rs::pow2_binary_literal_eq` binary squaring & odd-double plan.
+machine pow2_plan_loop(
+    exp: u64,
+    squarings: u64,
+    odd_doubles: u64,
+    rem: u64
+) -> Pow2Plan
+    terminates by rem
+{
+    transition rem == 0u64 || exp <= 1u64 {
+        true -> Pow2Plan { squarings: squarings, odd_doubles: odd_doubles },
+        false -> {
+            let next_sq: u64 = (squarings & 127u64) + 1u64;
+            let is_odd: bool = (exp & 1u64) != 0u64;
+            let next_odd: u64 = select_u64(is_odd, (odd_doubles & 127u64) + 1u64, odd_doubles);
+            pow2_plan_loop(exp >> 1u64, next_sq, next_odd, rem - 1u64)
+        }
+    }
+}
+
+machine select_u64(
+    cond: bool,
+    when_true: u64,
+    when_false: u64
+) -> u64 {
+    transition cond {
+        true -> when_true,
+        false -> when_false
+    }
+}
+
+public machine plan_pow2_binary_steps(
+    exp: u64
+) -> Pow2Plan {
+    pow2_plan_loop(exp, 0u64, 0u64, 64u64)
+}

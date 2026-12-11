@@ -201,7 +201,12 @@ pub(super) fn walk(
     let mut descriptor_releases = IdSet::new();
     // Track explicit retirements per edge since a copyable home may exist on only one branch.
     let mut explicit_retirements = IdSet::new();
+    let mut has_eliminate_empty = false;
     for block in &machine.blocks {
+        has_eliminate_empty |= matches!(
+            block.terminator,
+            terminal_psi::Terminator::EliminateEmpty { .. }
+        );
         for (edge, actions) in block.terminator.cleanup_rosters() {
             for action in actions {
                 if let terminal_psi::TerminalAffineCleanupAction::RetireHome(place) = action {
@@ -221,20 +226,37 @@ pub(super) fn walk(
     }
     let mut has_borrowed_windows = false;
     let mut has_partial_construction = false;
+    let mut placed_transfers = false;
+    let mut has_referent_field_move = false;
+    let mut decomposes = false;
     for operation in machine.operations() {
+        if !placed_transfers
+            && let Some(module) = module
+            && placed::needs_custody(module, operation)
+        {
+            placed_transfers = true;
+        }
         if let terminal_psi::OperationKind::ReleaseReference { source, .. } = operation.kind {
             descriptor_releases.insert(source);
         }
-        if let terminal_psi::OperationKind::EstablishRecord { fields }
-        | terminal_psi::OperationKind::EstablishStructuralCase { fields, .. } = &operation.kind
+        if !has_partial_construction
+            && let terminal_psi::OperationKind::EstablishRecord { fields }
+            | terminal_psi::OperationKind::EstablishStructuralCase { fields, .. } =
+                &operation.kind
         {
-            has_partial_construction |= fields
+            has_partial_construction = fields
                 .iter()
                 .any(|f| f.value == terminal_psi::RecordFieldValue::Uninitialized);
         }
-        has_borrowed_windows |= matches!(
+        if let terminal_psi::OperationKind::MoveStructuralField { path, .. } = &operation.kind {
+            has_borrowed_windows = true;
+            if !has_referent_field_move && path.contains(&StructuralPathSegment::Referent) {
+                has_referent_field_move = true;
+            }
+        }
+        decomposes |= matches!(
             operation.kind,
-            terminal_psi::OperationKind::MoveStructuralField { .. }
+            terminal_psi::OperationKind::DecomposeStructuralValue { .. }
         );
         if let Some(result) = operation.result.as_structural() {
             if !result.qualifications.is_empty()
@@ -347,19 +369,7 @@ pub(super) fn walk(
     .map_err(Error::malformed)?;
     // Track copyable storage for empty-domain reads, partial init, and placed transfers
     // without turning copies into affine moves.
-    let placed_transfers = module.is_some_and(|module| {
-        machine
-            .operations()
-            .any(|operation| placed::needs_custody(module, operation))
-    });
-    let observe_copyable = has_partial_construction
-        || placed_transfers
-        || machine.blocks.iter().any(|block| {
-            matches!(
-                block.terminator,
-                terminal_psi::Terminator::EliminateEmpty { .. }
-            )
-        });
+    let observe_copyable = has_partial_construction || placed_transfers || has_eliminate_empty;
     let mut roots = Vec::with_capacity(machine.structural_places.len());
     let mut copyable_owned_roots = IdSet::new();
     for place in &machine.structural_places {
@@ -603,24 +613,12 @@ pub(super) fn walk(
         return Err(Error::malformed("entry block is outside the machine"));
     }
     let needs_backing = placed_transfers
+        || has_referent_field_move
         || roots
             .iter()
             .flatten()
-            .any(|root| type_index.contains_reference(root.structural_type))
-        || machine.operations().any(|operation| {
-            matches!(
-                &operation.kind,
-                terminal_psi::OperationKind::MoveStructuralField { path, .. }
-                    if path.contains(&StructuralPathSegment::Referent)
-            )
-        });
+            .any(|root| type_index.contains_reference(root.structural_type));
     // Active sum cases govern payload cleanup without references; type-wide cleanup skips flow.
-    let decomposes = machine.operations().any(|operation| {
-        matches!(
-            operation.kind,
-            terminal_psi::OperationKind::DecomposeStructuralValue { .. }
-        )
-    });
     let keeps_borrowed_storage = needs_backing
         || module.is_some()
             && roots
@@ -681,12 +679,18 @@ pub(super) fn walk(
             None,
         )
     };
-    let mut graphed_machines = reference_graph
-        .iter()
-        .map(|graph| graph.id)
-        .filter(|id| *id != machine.id)
-        .collect::<Vec<_>>();
-    graphed_machines.sort_unstable();
+    let mut graphed_machines = if reference_graph.is_empty() {
+        Vec::new()
+    } else {
+        reference_graph
+            .iter()
+            .map(|graph| graph.id)
+            .filter(|id| *id != machine.id)
+            .collect::<Vec<_>>()
+    };
+    if !graphed_machines.is_sorted() {
+        graphed_machines.sort_unstable();
+    }
     let backing = if keeps_borrowed_storage {
         let references = references.as_mut().ok_or(Error::malformed(
             "reference backing lost its storage analysis",
@@ -759,6 +763,7 @@ pub(super) fn walk(
             }
         }
     }
+    let roots_len = roots.len();
     let mut analysis = Analysis {
         placed_transfers,
         resolving_formations: Vec::new(),
@@ -772,7 +777,7 @@ pub(super) fn walk(
         lent_window_roots,
         borrowed_headers,
         unavailable: Vec::new(),
-        unavailable_roots: Vec::new(),
+        unavailable_roots: vec![None; roots_len],
         stores: Vec::new(),
         verify_stores: bound_output,
         references,
@@ -828,7 +833,7 @@ pub(super) fn walk(
         let state = entering[slot]
             .clone()
             .ok_or(Error::malformed("block has no incoming frontier"))?;
-        analysis.unavailable_roots = vec![None; analysis.roots.len()];
+        analysis.unavailable_roots.fill(None);
         // Do not enforce `bound_output` (the supplied cleanup action bound)
         // during `FindJoins`: before all predecessors have met at a join, an
         // unconverged frontier can temporarily keep a place live that is
@@ -858,7 +863,7 @@ pub(super) fn walk(
     }
     analysis.unavailable.clear();
     analysis.reference_ends.clear();
-    analysis.unavailable_roots = vec![None; analysis.roots.len()];
+    analysis.unavailable_roots.fill(None);
     let mut cleanup = Vec::new();
     let mut borrowed_header_ends = Vec::new();
     for block in &machine.blocks {
@@ -909,9 +914,18 @@ pub(super) fn walk(
             );
         }
     }
-    cleanup.sort_by_key(|(edge, _)| *edge);
-    borrowed_header_ends.sort_unstable();
-    analysis.stores.sort_by_key(|(operation, _)| *operation);
+    if !cleanup.is_sorted_by_key(|(edge, _)| *edge) {
+        cleanup.sort_by_key(|(edge, _)| *edge);
+    }
+    if !borrowed_header_ends.is_sorted() {
+        borrowed_header_ends.sort_unstable();
+    }
+    if !analysis
+        .stores
+        .is_sorted_by_key(|(operation, _)| *operation)
+    {
+        analysis.stores.sort_by_key(|(operation, _)| *operation);
+    }
     Ok(Walked {
         plan: Plan {
             affine_roots,
@@ -1072,20 +1086,21 @@ fn compute_must_execute_completion_effect(
     let mut must_out: Vec<bool> = (0..count)
         .map(|b| reachable[b] && (must_in[b] || has_effect[b]))
         .collect();
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for b in 0..count {
-            if !reachable[b] {
-                continue;
-            }
-            for &s in &succs[b] {
-                if !must_out[b] && must_in[s] {
-                    must_in[s] = false;
-                    let next_out = has_effect[s];
-                    if must_out[s] != next_out {
-                        must_out[s] = next_out;
-                        changed = true;
+    worklist.clear();
+    for b in 0..count {
+        if reachable[b] && !must_out[b] {
+            worklist.push_back(b);
+        }
+    }
+    while let Some(b) = worklist.pop_front() {
+        for &s in &succs[b] {
+            if must_in[s] {
+                must_in[s] = false;
+                let next_out = has_effect[s];
+                if must_out[s] != next_out {
+                    must_out[s] = next_out;
+                    if !next_out {
+                        worklist.push_back(s);
                     }
                 }
             }

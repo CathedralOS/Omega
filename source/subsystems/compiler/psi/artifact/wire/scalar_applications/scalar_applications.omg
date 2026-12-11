@@ -1,0 +1,606 @@
+// Pure Omega port of PSI wire scalar-application foundation validation:
+// scalar application catalog checks (LayoutObservation / Evaluate),
+// condition subject & range observation validation, pending evaluation condition
+// & target-range matching via sorted deduped owner lookup, and operator association checks.
+// Mirrors:
+//   - `source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/scalars/scalar_applications.rs`
+
+public const ERR_OK: u32 = 0u32;
+public const ERR_APP_MISSING: u32 = 1u32;
+public const ERR_LAYOUT_UNKNOWN_SUBJECT: u32 = 2u32;
+public const ERR_LAYOUT_VERSION: u32 = 3u32;
+public const ERR_LAYOUT_CARRIER: u32 = 4u32;
+public const ERR_EVAL_SIGNATURE: u32 = 5u32;
+public const ERR_SUBJECT_MISSING: u32 = 6u32;
+public const ERR_COMPLETION_APP: u32 = 7u32;
+public const ERR_OBS_MISSING: u32 = 8u32;
+public const ERR_OBS_APP_CARRIER: u32 = 9u32;
+public const ERR_OBS_ENTRY_EVAL: u32 = 10u32;
+public const ERR_OBS_ENTRY_MISMATCH: u32 = 11u32;
+public const ERR_OBS_ENTRY_OCCURRENCE: u32 = 12u32;
+public const ERR_PENDING_LAYOUT_CALL: u32 = 13u32;
+public const ERR_PENDING_ARRAY_EXTENT: u32 = 14u32;
+public const ERR_PENDING_TARGET_RANGE: u32 = 15u32;
+public const ERR_OPERATOR_DECL: u32 = 16u32;
+public const ERR_OPERATOR_DEMAND: u32 = 17u32;
+public const ERR_CAPACITY: u32 = 18u32;
+
+public const APP_MISSING: u32 = 0u32;
+public const APP_LAYOUT_OBS: u32 = 1u32;
+public const APP_EVALUATE: u32 = 2u32;
+
+public const SUBJ_MODULE: u32 = 0u32;
+public const SUBJ_DECLARATION: u32 = 1u32;
+public const SUBJ_APPLICATION: u32 = 2u32;
+
+public const OBS_MISSING: u32 = 0u32;
+public const OBS_LITERAL: u32 = 1u32;
+public const OBS_APPLICATION: u32 = 2u32;
+public const OBS_ENTRY_RESULT: u32 = 3u32;
+
+public const LAYOUT_SEMANTICS_VERSION: u32 = 1u32;
+
+public data ScalarAppSpec [copy] {
+    kind: u32;
+    subject_known: bool;
+    semantics_version: u32;
+    is_fixed_u64: bool;
+    is_integer: bool;
+    entry_machine_id: u64;
+    entry_is_machine: bool;
+    entry_zero_args: bool;
+    entry_result_matches: bool;
+}
+
+public data ConditionSubjectSpec [copy] {
+    kind: u32;
+    id: u64;
+    present: bool;
+}
+
+public data RangeObsSpec [copy] {
+    kind: u32;
+    app_idx: u64;
+    machine_id: u64;
+    is_integer: bool;
+    occurrence_matches: bool;
+}
+
+public data ExpectedPredicateSpec [copy] {
+    is_decl_subject: bool;
+    owner_id: u64;
+    predicate_hash: u64;
+}
+
+public data ExpectedRangeSpec [copy] {
+    owner_id: u64;
+    range_hash: u64;
+}
+
+public data BoundaryCallOpSpec [copy] {
+    op_id: u64;
+    boundary_id: u64;
+}
+
+public data BoundaryDemandSpec [copy] {
+    op_id: u64;
+    requirement_hash: u64;
+}
+
+machine contains_u64_sorted(
+    sorted: @[u64],
+    len: u64,
+    needle: u64
+) -> bool
+    requires len <= sorted.length
+{
+    bsearch(sorted, len, needle, 0u64, len, 64u64)
+
+    machine bsearch(
+        sorted: @[u64],
+        len: u64,
+        needle: u64,
+        lo: u64,
+        hi: u64,
+        fuel: u64
+    ) -> bool
+        requires len <= sorted.length
+        terminates by fuel
+    {
+        match fuel == 0u64 || lo >= hi {
+            true -> false,
+            false -> {
+                let mid: u64 = lo +% ((hi -% lo) / 2u64);
+                match mid >= len || mid >= sorted.length {
+                    true -> false,
+                    false -> {
+                        let cur: u64 = sorted[mid];
+                        match cur == needle {
+                            true -> true,
+                            false ->
+                                match cur < needle {
+                                    true -> bsearch(sorted, len, needle, mid +% 1u64, hi, fuel - 1u64),
+                                    false -> bsearch(sorted, len, needle, lo, mid, fuel - 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `scalar_applications::validate` catalog validation loop.
+public machine validate_scalar_application_catalog(
+    apps: @[ScalarAppSpec]
+) -> u32 {
+    walk(apps, 0u64)
+
+    machine walk(
+        apps: @[ScalarAppSpec],
+        idx: u64
+    ) -> u32
+        requires idx <= apps.length
+        terminates by apps.length - idx
+    {
+        match idx >= apps.length {
+            true -> ERR_OK,
+            false -> {
+                let a: ScalarAppSpec = apps[idx];
+                match a.kind == APP_MISSING {
+                    true -> ERR_APP_MISSING,
+                    false ->
+                        match a.kind == APP_LAYOUT_OBS {
+                            true ->
+                                match !a.subject_known {
+                                    true -> ERR_LAYOUT_UNKNOWN_SUBJECT,
+                                    false ->
+                                        match a.semantics_version != LAYOUT_SEMANTICS_VERSION {
+                                            true -> ERR_LAYOUT_VERSION,
+                                            false ->
+                                                match !a.is_fixed_u64 {
+                                                    true -> ERR_LAYOUT_CARRIER,
+                                                    false -> walk(apps, idx + 1u64)
+                                                }
+                                        }
+                                },
+                            false ->
+                                match !a.entry_zero_args || !a.entry_result_matches {
+                                    true -> ERR_EVAL_SIGNATURE,
+                                    false -> walk(apps, idx + 1u64)
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `scalar_applications::validate` condition subjects & range observations.
+public machine validate_subjects_and_observations(
+    subjects: @[ConditionSubjectSpec],
+    apps: @[ScalarAppSpec],
+    observations: @[RangeObsSpec]
+) -> u32 {
+    let s_err: u32 = check_subjects(subjects, 0u64);
+    match s_err != ERR_OK {
+        true -> s_err,
+        false -> check_obs(apps, observations, 0u64)
+    }
+
+    machine check_subjects(
+        subjects: @[ConditionSubjectSpec],
+        idx: u64
+    ) -> u32
+        requires idx <= subjects.length
+        terminates by subjects.length - idx
+    {
+        match idx >= subjects.length {
+            true -> ERR_OK,
+            false -> {
+                let s: ConditionSubjectSpec = subjects[idx];
+                match s.kind != SUBJ_MODULE && !s.present {
+                    true -> ERR_SUBJECT_MISSING,
+                    false -> check_subjects(subjects, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_obs(
+        apps: @[ScalarAppSpec],
+        obs: @[RangeObsSpec],
+        idx: u64
+    ) -> u32
+        requires idx <= obs.length
+        terminates by obs.length - idx
+    {
+        match idx >= obs.length {
+            true -> ERR_OK,
+            false -> {
+                let o: RangeObsSpec = obs[idx];
+                match o.kind == OBS_MISSING {
+                    true -> ERR_OBS_MISSING,
+                    false ->
+                        match o.kind == OBS_LITERAL {
+                            true -> check_obs(apps, obs, idx + 1u64),
+                            false ->
+                                match o.kind == OBS_APPLICATION {
+                                    true ->
+                                        match o.app_idx >= apps.length || !apps[o.app_idx].is_integer {
+                                            true -> ERR_OBS_APP_CARRIER,
+                                            false -> check_obs(apps, obs, idx + 1u64)
+                                        },
+                                    false ->
+                                        // OBS_ENTRY_RESULT
+                                        match o.app_idx >= apps.length {
+                                            true -> ERR_OBS_ENTRY_EVAL,
+                                            false -> {
+                                                let a: ScalarAppSpec = apps[o.app_idx];
+                                                match a.kind != APP_EVALUATE || !a.entry_is_machine {
+                                                    true -> ERR_OBS_ENTRY_EVAL,
+                                                    false ->
+                                                        match a.entry_machine_id != o.machine_id || !o.is_integer {
+                                                            true -> ERR_OBS_ENTRY_MISMATCH,
+                                                            false ->
+                                                                match !o.occurrence_matches {
+                                                                    true -> ERR_OBS_ENTRY_OCCURRENCE,
+                                                                    false -> check_obs(apps, obs, idx + 1u64)
+                                                                }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `scalar_applications::validate` pending-owner sorting/deduping & binary-search
+// verification for layout call conditions, array-extent literal conditions, and target scalar ranges.
+public machine validate_pending_conditions_and_ranges(
+    pending_raw: @[u64],
+    scratch_pending: @mutable [u64],
+    predicate_hashes: @[u64],
+    range_hashes: @[u64],
+    layout_calls: @[ExpectedPredicateSpec],
+    array_extents: @[ExpectedPredicateSpec],
+    target_ranges: @[ExpectedRangeSpec]
+) -> u32 {
+    match pending_raw.length > scratch_pending.length {
+        true -> ERR_CAPACITY,
+        false -> {
+            let p_len: u64 = match pending_raw.length == 0u64 {
+                true -> 0u64,
+                false -> {
+                    copy_u64s(pending_raw, scratch_pending, 0u64);
+                    sort_u64s(scratch_pending, pending_raw.length);
+                    dedup_u64s(scratch_pending, pending_raw.length, 1u64, 1u64)
+                }
+            };
+            let lc_err: u32 = check_layout_calls(scratch_pending, p_len, predicate_hashes, layout_calls, 0u64);
+            match lc_err != ERR_OK {
+                true -> lc_err,
+                false -> {
+                    let ae_err: u32 = check_array_extents(scratch_pending, p_len, predicate_hashes, array_extents, 0u64);
+                    match ae_err != ERR_OK {
+                        true -> ae_err,
+                        false -> check_target_ranges(scratch_pending, p_len, range_hashes, target_ranges, 0u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_u64s(
+        src: @[u64],
+        dst: @mutable [u64],
+        idx: u64
+    )
+        requires src.length <= dst.length
+        requires idx <= src.length
+        terminates by src.length - idx
+    {
+        match idx >= src.length {
+            true -> {
+            },
+            false -> {
+                dst[idx] = src[idx];
+                copy_u64s(src, dst, idx + 1u64)
+            }
+        }
+    }
+
+    machine sort_u64s(
+        buf: @mutable [u64],
+        len: u64
+    )
+        requires len <= buf.length
+    {
+        match len <= 1u64 {
+            true -> {
+            },
+            false -> outer(buf, len, 1u64)
+        }
+
+        machine outer(
+            buf: @mutable [u64],
+            len: u64,
+            i: u64
+        )
+            requires len <= buf.length
+            requires i <= len
+            terminates by len - i
+        {
+            match i >= len {
+                true -> {
+                },
+                false -> {
+                    let key: u64 = buf[i];
+                    shift_down(buf, key, i);
+                    outer(buf, len, i + 1u64)
+                }
+            }
+        }
+
+        machine shift_down(
+            buf: @mutable [u64],
+            key: u64,
+            j: u64
+        )
+            requires j < buf.length
+            terminates by j
+        {
+            match j == 0u64 {
+                true -> {
+                    buf[0u64] = key;
+                },
+                false -> {
+                    let prev: u64 = buf[j - 1u64];
+                    match prev > key {
+                        true -> {
+                            buf[j] = prev;
+                            shift_down(buf, key, j - 1u64)
+                        },
+                        false -> {
+                            buf[j] = key;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine dedup_u64s(
+        buf: @mutable [u64],
+        len: u64,
+        read_idx: u64,
+        write_idx: u64
+    ) -> u64
+        requires len <= buf.length
+        requires len >= 1u64
+        requires read_idx <= len
+        requires write_idx >= 1u64
+        requires write_idx <= read_idx
+        ensures result <= len
+        terminates by len - read_idx
+    {
+        match read_idx >= len {
+            true -> write_idx,
+            false -> {
+                let cur: u64 = buf[read_idx];
+                match cur == buf[write_idx - 1u64] {
+                    true -> dedup_u64s(buf, len, read_idx + 1u64, write_idx),
+                    false -> {
+                        buf[write_idx] = cur;
+                        dedup_u64s(buf, len, read_idx + 1u64, write_idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    // Early-exit match counter (stops immediately if >1 match is seen).
+    machine has_unique_hash(
+        hashes: @[u64],
+        needle: u64,
+        idx: u64,
+        found: u64
+    ) -> bool
+        requires idx <= hashes.length
+        terminates by hashes.length - idx
+    {
+        match idx >= hashes.length {
+            true -> found == 1u64,
+            false ->
+                match hashes[idx] == needle {
+                    true ->
+                        match found >= 1u64 {
+                            true -> false,
+                            false -> has_unique_hash(hashes, needle, idx + 1u64, 1u64)
+                        },
+                    false -> has_unique_hash(hashes, needle, idx + 1u64, found)
+                }
+        }
+    }
+
+    machine contains_hash(
+        hashes: @[u64],
+        needle: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= hashes.length
+        terminates by hashes.length - idx
+    {
+        match idx >= hashes.length {
+            true -> false,
+            false ->
+                match hashes[idx] == needle {
+                    true -> true,
+                    false -> contains_hash(hashes, needle, idx + 1u64)
+                }
+        }
+    }
+
+    machine check_layout_calls(
+        pending: @[u64],
+        p_len: u64,
+        preds: @[u64],
+        calls: @[ExpectedPredicateSpec],
+        idx: u64
+    ) -> u32
+        requires p_len <= pending.length
+        requires idx <= calls.length
+        terminates by calls.length - idx
+    {
+        match idx >= calls.length {
+            true -> ERR_OK,
+            false -> {
+                let c: ExpectedPredicateSpec = calls[idx];
+                match !c.is_decl_subject || !contains_u64_sorted(pending, p_len, c.owner_id) || !has_unique_hash(preds, c.predicate_hash, 0u64, 0u64) {
+                    true -> ERR_PENDING_LAYOUT_CALL,
+                    false -> check_layout_calls(pending, p_len, preds, calls, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_array_extents(
+        pending: @[u64],
+        p_len: u64,
+        preds: @[u64],
+        extents: @[ExpectedPredicateSpec],
+        idx: u64
+    ) -> u32
+        requires p_len <= pending.length
+        requires idx <= extents.length
+        terminates by extents.length - idx
+    {
+        match idx >= extents.length {
+            true -> ERR_OK,
+            false -> {
+                let e: ExpectedPredicateSpec = extents[idx];
+                match !e.is_decl_subject || !contains_u64_sorted(pending, p_len, e.owner_id) || !contains_hash(preds, e.predicate_hash, 0u64) {
+                    true -> ERR_PENDING_ARRAY_EXTENT,
+                    false -> check_array_extents(pending, p_len, preds, extents, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_target_ranges(
+        pending: @[u64],
+        p_len: u64,
+        ranges: @[u64],
+        expected: @[ExpectedRangeSpec],
+        idx: u64
+    ) -> u32
+        requires p_len <= pending.length
+        requires idx <= expected.length
+        terminates by expected.length - idx
+    {
+        match idx >= expected.length {
+            true -> ERR_OK,
+            false -> {
+                let r: ExpectedRangeSpec = expected[idx];
+                match !contains_u64_sorted(pending, p_len, r.owner_id) || !contains_hash(ranges, r.range_hash, 0u64) {
+                    true -> ERR_PENDING_TARGET_RANGE,
+                    false -> check_target_ranges(pending, p_len, ranges, expected, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `validate_operator_association`: fast-path skips operations scan when `demands` is empty,
+// and uses binary search on `demands` when sorted by `op_id`.
+public machine validate_operator_association(
+    has_operator_decl: bool,
+    owner_matches: bool,
+    overload_matches: bool,
+    boundary_id: u64,
+    expected_req_hash: u64,
+    ops: @[BoundaryCallOpSpec],
+    sorted_demands: @[BoundaryDemandSpec]
+) -> u32 {
+    match !has_operator_decl || !owner_matches || !overload_matches {
+        true -> ERR_OPERATOR_DECL,
+        false ->
+            match sorted_demands.length == 0u64 {
+                true -> ERR_OK,
+                false -> walk_ops(boundary_id, expected_req_hash, ops, sorted_demands, 0u64)
+            }
+    }
+
+    machine find_demand(
+        demands: @[BoundaryDemandSpec],
+        op_id: u64
+    ) -> u64
+        ensures result <= demands.length
+    {
+        bsearch(demands, op_id, 0u64, demands.length, 64u64)
+
+        machine bsearch(
+            demands: @[BoundaryDemandSpec],
+            op_id: u64,
+            lo: u64,
+            hi: u64,
+            fuel: u64
+        ) -> u64
+            ensures result <= demands.length
+            terminates by fuel
+        {
+            match fuel == 0u64 || lo >= hi {
+                true -> demands.length,
+                false -> {
+                    let mid: u64 = lo +% ((hi -% lo) / 2u64);
+                    match mid >= demands.length {
+                        true -> demands.length,
+                        false -> {
+                            let cur: u64 = demands[mid].op_id;
+                            match cur == op_id {
+                                true -> mid,
+                                false ->
+                                    match cur < op_id {
+                                        true -> bsearch(demands, op_id, mid +% 1u64, hi, fuel - 1u64),
+                                        false -> bsearch(demands, op_id, lo, mid, fuel - 1u64)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_ops(
+        boundary_id: u64,
+        expected_req_hash: u64,
+        ops: @[BoundaryCallOpSpec],
+        demands: @[BoundaryDemandSpec],
+        idx: u64
+    ) -> u32
+        requires idx <= ops.length
+        terminates by ops.length - idx
+    {
+        match idx >= ops.length {
+            true -> ERR_OK,
+            false -> {
+                let op: BoundaryCallOpSpec = ops[idx];
+                match op.boundary_id != boundary_id {
+                    true -> walk_ops(boundary_id, expected_req_hash, ops, demands, idx + 1u64),
+                    false -> {
+                        let slot: u64 = find_demand(demands, op.op_id);
+                        match slot < demands.length && demands[slot].requirement_hash != expected_req_hash {
+                            true -> ERR_OPERATOR_DEMAND,
+                            false -> walk_ops(boundary_id, expected_req_hash, ops, demands, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -389,8 +389,9 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedSubF32x8Reg
         | SelectedInstructionKind::PackedMulF32x8Reg
         | SelectedInstructionKind::PackedFmaF32x8Reg
-        | SelectedInstructionKind::PackedSdotAddI8x32ToI32x8Reg
+        | SelectedInstructionKind::PackedSdotAddI8x32ToI32x8Reg { .. }
         | SelectedInstructionKind::PackedUsdotAddU8I8x32ToI32x8Reg
+        | SelectedInstructionKind::PackedAvxVnniDotAddU8I8x32Reg
         | SelectedInstructionKind::PackedConvertF16x8ToF32x8Reg
         | SelectedInstructionKind::PackedConvertF32x8ToF16x8Reg
         | SelectedInstructionKind::PackedHsumF32x8ToF32Reg
@@ -415,6 +416,9 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedMaxF32x8Reg
         | SelectedInstructionKind::PackedConvertF32x8ToI32x8SaturatingReg
         | SelectedInstructionKind::PackedConvertI32x8ToF32x8Reg
+        | SelectedInstructionKind::PackedCmpGtI16x16Reg
+        | SelectedInstructionKind::PackedAndNotU8x32Reg
+        | SelectedInstructionKind::PackedAbsDiffI16x16Reg
         | SelectedInstructionKind::PackedWidenU8x16ToI16x16Reg
         | SelectedInstructionKind::PackedWidenI16x8ToI32x8Reg
         | SelectedInstructionKind::PackedAddU8x32Reg
@@ -435,6 +439,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedUnpackHighQuadwordsI16x16Reg
         | SelectedInstructionKind::PackedNarrowPairInLanesI16x16ToU8x32Reg
         | SelectedInstructionKind::PackedBlendHalvesI256Reg
+        | SelectedInstructionKind::PackedInsertHigh128Of256Reg
         | SelectedInstructionKind::PackedExtractLow128Of256Reg
         | SelectedInstructionKind::PackedExtractHigh128Of256Reg
         | SelectedInstructionKind::PackedWidenLowInLanesU8x32Reg

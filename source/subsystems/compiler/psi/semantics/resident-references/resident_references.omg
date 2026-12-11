@@ -1,0 +1,213 @@
+/*
+psi/semantics/resident-references/resident_references.omg:
+1:1 Omega port of resident reference owner geometry and placement plan validation from
+`source-rust/subsystems/compiler/psi/semantics/src/references/resident_references.rs`:
+- Fail-fast linear record owner geometry validation (`validate_resident_owner_fields`),
+- Shared/mutable borrow access admission without escalation (`resident_access_admitted`),
+- Distinct granted/resident source-owner domain verification,
+- Unique retained access-view plan selection for the referent carrier (`select_unique_access_view_plan`).
+*/
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const FIELD_SCALAR_OTHER: u8 = 0u8;
+public const FIELD_SCALAR_ADDRESS: u8 = 1u8;
+public const FIELD_SCALAR_UNSIGNED_64: u8 = 2u8;
+
+public const RESIDENT_STATUS_OK: u8 = 0u8;
+public const RESIDENT_STATUS_NOT_RECORD: u8 = 1u8;
+public const RESIDENT_STATUS_LOST_LINEAR_OR_DISTINCT_FIELDS: u8 = 2u8;
+public const RESIDENT_STATUS_INVALID_FIELD_TYPES: u8 = 3u8;
+public const RESIDENT_STATUS_NOT_REFERENCE_RESULT: u8 = 4u8;
+public const RESIDENT_STATUS_ACCESS_ESCALATION: u8 = 5u8;
+public const RESIDENT_STATUS_INVALID_DOMAIN_ROLES: u8 = 6u8;
+public const RESIDENT_STATUS_PLAN_NOT_UNIQUE: u8 = 7u8;
+
+public data ResidentFieldSpec [copy] {
+    field_id: u64;
+    is_erased: bool;
+    scalar_kind: u8;
+}
+
+public data PlanSelectionOutcome [copy] {
+    found_unique: bool;
+    plan_index: u64;
+}
+
+public data ResidentPlanValidationOutcome [copy] {
+    status: u8;
+    plan_index: u64;
+}
+
+// Both source and requested access must be SharedBorrow or MutableBorrow, and
+// requested access cannot escalate SharedBorrow to MutableBorrow.
+public machine resident_access_admitted(
+    source_access: u8,
+    requested_access: u8
+) -> bool
+    reaches none
+{
+    let source_is_borrow: bool = source_access == ACCESS_SHARED_BORROW || source_access == ACCESS_MUTABLE_BORROW;
+    let requested_is_borrow: bool = requested_access == ACCESS_SHARED_BORROW || requested_access == ACCESS_MUTABLE_BORROW;
+    let admitted: bool = requested_access == ACCESS_SHARED_BORROW || source_access == ACCESS_MUTABLE_BORROW;
+    source_is_borrow && requested_is_borrow && admitted
+}
+
+// Validate resident owner record fields fail-fast (1:1 port of
+// `validate_resident_owner_fields` in `resident_references.rs`).
+public machine validate_resident_owner_fields(
+    is_record: bool,
+    owns_linear_claim: bool,
+    base_field_id: u64,
+    length_field_id: u64,
+    fields: @[ResidentFieldSpec]
+) -> u8
+    reaches none
+{
+    match !is_record {
+        true -> RESIDENT_STATUS_NOT_RECORD,
+        _ ->
+            match !owns_linear_claim || base_field_id == length_field_id {
+                true -> RESIDENT_STATUS_LOST_LINEAR_OR_DISTINCT_FIELDS,
+                _ -> walk_fields(fields, base_field_id, length_field_id, 0u64, false, false)
+            }
+    }
+
+    machine walk_fields(
+        fields: @[ResidentFieldSpec],
+        base_field_id: u64,
+        length_field_id: u64,
+        field_index: u64,
+        found_base: bool,
+        found_length: bool
+    ) -> u8
+        reaches none
+        requires field_index <= fields.length
+        terminates by fields.length - field_index
+    {
+        transition field_index < fields.length {
+            false -> RESIDENT_STATUS_INVALID_FIELD_TYPES,
+            true -> {
+                let field: ResidentFieldSpec = fields[field_index];
+                match field.is_erased {
+                    true -> walk_fields(fields, base_field_id, length_field_id, field_index + 1u64, found_base, found_length),
+                    _ ->
+                        match field.field_id == base_field_id && !found_base {
+                            true ->
+                                match field.scalar_kind == FIELD_SCALAR_ADDRESS {
+                                    false -> RESIDENT_STATUS_INVALID_FIELD_TYPES,
+                                    _ ->
+                                        match found_length {
+                                            true -> RESIDENT_STATUS_OK,
+                                            _ -> walk_fields(fields, base_field_id, length_field_id, field_index + 1u64, true, found_length)
+                                        }
+                                },
+                            _ ->
+                                match field.field_id == length_field_id && !found_length {
+                                    true ->
+                                        match field.scalar_kind == FIELD_SCALAR_UNSIGNED_64 {
+                                            false -> RESIDENT_STATUS_INVALID_FIELD_TYPES,
+                                            _ ->
+                                                match found_base {
+                                                    true -> RESIDENT_STATUS_OK,
+                                                    _ -> walk_fields(fields, base_field_id, length_field_id, field_index + 1u64, found_base, true)
+                                                }
+                                        },
+                                    _ -> walk_fields(fields, base_field_id, length_field_id, field_index + 1u64, found_base, found_length)
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Select the single access-view plan matching `referent_type_id`, failing
+// closed on zero or multiple matches (1:1 port of lines 43-51 in `resident_references.rs`).
+public machine select_unique_access_view_plan(
+    plan_carriers: @[u64],
+    referent_type_id: u64
+) -> PlanSelectionOutcome
+    reaches none
+{
+    walk(plan_carriers, referent_type_id, 0u64, false, 0u64)
+
+    machine walk(
+        plan_carriers: @[u64],
+        referent_type_id: u64,
+        plan_index: u64,
+        has_match: bool,
+        matched_plan_index: u64
+    ) -> PlanSelectionOutcome
+        reaches none
+        requires plan_index <= plan_carriers.length
+        terminates by plan_carriers.length - plan_index
+    {
+        transition plan_index < plan_carriers.length {
+            false -> PlanSelectionOutcome { found_unique: has_match, plan_index: matched_plan_index },
+            true ->
+                match plan_carriers[plan_index] == referent_type_id {
+                    false -> walk(plan_carriers, referent_type_id, plan_index + 1u64, has_match, matched_plan_index),
+                    _ ->
+                        match has_match {
+                            true -> PlanSelectionOutcome { found_unique: false, plan_index: 0u64 },
+                            _ -> walk(plan_carriers, referent_type_id, plan_index + 1u64, true, plan_index)
+                        }
+                }
+        }
+    }
+}
+
+// Full resident-reference plan validation (1:1 port of `resident_reference_plan`).
+public machine validate_resident_reference_plan(
+    owner_geometry_status: u8,
+    result_is_reference: bool,
+    source_access: u8,
+    requested_access: u8,
+    source_type_id: u64,
+    granted_domain_id: u64,
+    resident_domain_id: u64,
+    granted_domain_present: bool,
+    granted_domain_carrier: u64,
+    resident_domain_present: bool,
+    resident_domain_carrier: u64,
+    referent_type_id: u64,
+    plan_carriers: @[u64]
+) -> ResidentPlanValidationOutcome
+    reaches none
+{
+    match owner_geometry_status != RESIDENT_STATUS_OK {
+        true -> ResidentPlanValidationOutcome { status: owner_geometry_status, plan_index: 0u64 },
+        _ ->
+            match !result_is_reference {
+                true -> ResidentPlanValidationOutcome {
+                        status: RESIDENT_STATUS_NOT_REFERENCE_RESULT,
+                        plan_index: 0u64
+                    },
+                _ ->
+                    match !resident_access_admitted(source_access, requested_access) {
+                        true -> ResidentPlanValidationOutcome { status: RESIDENT_STATUS_ACCESS_ESCALATION, plan_index: 0u64 },
+                        _ -> {
+                            let roles_valid: bool = granted_domain_id != resident_domain_id && granted_domain_present && granted_domain_carrier == source_type_id
+                                && resident_domain_present && resident_domain_carrier == source_type_id;
+                            match !roles_valid {
+                                true -> ResidentPlanValidationOutcome {
+                                        status: RESIDENT_STATUS_INVALID_DOMAIN_ROLES,
+                                        plan_index: 0u64
+                                    },
+                                _ -> {
+                                    let selected: PlanSelectionOutcome = select_unique_access_view_plan(plan_carriers, referent_type_id);
+                                    match selected.found_unique {
+                                        true -> ResidentPlanValidationOutcome { status: RESIDENT_STATUS_OK, plan_index: selected.plan_index },
+                                        _ -> ResidentPlanValidationOutcome { status: RESIDENT_STATUS_PLAN_NOT_UNIQUE, plan_index: 0u64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}

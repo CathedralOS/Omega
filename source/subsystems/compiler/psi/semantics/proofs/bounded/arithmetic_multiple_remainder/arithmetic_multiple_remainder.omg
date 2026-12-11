@@ -1,0 +1,206 @@
+// 1:1 port of `bounded_denotation/arithmetic/multiple_remainder.rs`:
+// KnownDivisible table, sorted monomial/polynomial divisibility factoring,
+// disjunctive factor elimination, and numeral ring fast-path routing.
+
+public const NEG_ROUTE_ZERO: u64 = 1u64;
+public const NEG_ROUTE_BUDGET_POS_REFL: u64 = 2u64;
+public const NEG_ROUTE_BUDGET_NEG_NEG: u64 = 3u64;
+public const NEG_ROUTE_SUB_FROM_ZERO: u64 = 4u64;
+
+public const ADD_ROUTE_ZERO_LEFT: u64 = 1u64;
+public const ADD_ROUTE_ZERO_RIGHT: u64 = 2u64;
+public const ADD_ROUTE_CANCEL_ZERO: u64 = 3u64;
+public const ADD_ROUTE_BINARY_EVAL: u64 = 4u64;
+
+public const MUL_ROUTE_ZERO_LEFT: u64 = 1u64;
+public const MUL_ROUTE_ZERO_RIGHT: u64 = 2u64;
+public const MUL_ROUTE_ONE_LEFT: u64 = 3u64;
+public const MUL_ROUTE_ONE_RIGHT: u64 = 4u64;
+public const MUL_ROUTE_BINARY_EVAL: u64 = 5u64;
+
+public const NO_VAR: u64 = 64u64;
+
+// Compact polynomial term: up to 2 sorted variables (or NO_VAR) and a coefficient.
+public data PolyTerm [copy] {
+    v0: u64;
+    v1: u64;
+    coeff: i64;
+}
+
+public data SortedPair [copy] {
+    first: u64;
+    second: u64;
+}
+
+machine clamp_add_i64(
+    a: i64,
+    b: i64
+) -> i64 {
+    transition a >= -1000000i64 && a <= 1000000i64 && b >= -1000000i64 && b <= 1000000i64 {
+        true -> {
+            a + b
+        },
+        false -> 0i64
+    }
+}
+
+machine var_bit(
+    var_id: u64
+) -> u64 {
+    transition var_id < 63u64 {
+        true -> {
+            1u64 << var_id
+        },
+        false -> 0u64
+    }
+}
+
+public machine known_divisible_insert(
+    mask: u64,
+    var_id: u64
+) -> u64 {
+    mask | var_bit(var_id)
+}
+
+public machine known_divisible_contains(
+    mask: u64,
+    var_id: u64
+) -> bool {
+    (mask & var_bit(var_id)) != 0u64
+}
+
+public machine sort_monomial_pair(
+    a: u64,
+    b: u64
+) -> SortedPair {
+    transition a <= b {
+        true -> SortedPair { first: a, second: b },
+        false -> SortedPair { first: b, second: a }
+    }
+}
+
+public machine coeff_divisible_by(
+    coeff: i64,
+    divisor: i64
+) -> bool {
+    transition divisor >= -1000000i64 && divisor <= 1000000i64 && divisor != 0i64 && coeff >= -1000000i64 && coeff <= 1000000i64 {
+        true -> {
+            (coeff % divisor) == 0i64
+        },
+        false -> false
+    }
+}
+
+public machine term_is_multiple(
+    term: PolyTerm,
+    divisor: i64,
+    known_mask: u64
+) -> bool {
+    transition term.coeff == 0i64 {
+        true -> true,
+        false -> {
+            transition coeff_divisible_by(term.coeff, divisor) {
+                true -> true,
+                false -> {
+                    let v0_ok: bool = term.v0 < NO_VAR && known_divisible_contains(known_mask, term.v0);
+                    let v1_ok: bool = term.v1 < NO_VAR && known_divisible_contains(known_mask, term.v1);
+                    v0_ok || v1_ok
+                }
+            }
+        }
+    }
+}
+
+public machine poly3_is_multiple(
+    t0: PolyTerm,
+    t1: PolyTerm,
+    t2: PolyTerm,
+    divisor: i64,
+    known_mask: u64
+) -> bool {
+    term_is_multiple(t0, divisor, known_mask) && term_is_multiple(t1, divisor, known_mask) && term_is_multiple(t2, divisor, known_mask)
+}
+
+public machine discharge_factor_disjunction(
+    t0: PolyTerm,
+    t1: PolyTerm,
+    t2: PolyTerm,
+    divisor: i64,
+    base_known_mask: u64,
+    disj_var0: u64,
+    disj_var1: u64
+) -> bool {
+    transition divisor == 0i64 {
+        true -> false,
+        false -> {
+            let branch0: bool = poly3_is_multiple(t0, t1, t2, divisor, known_divisible_insert(base_known_mask, disj_var0));
+            let branch1: bool = poly3_is_multiple(t0, t1, t2, divisor, known_divisible_insert(base_known_mask, disj_var1));
+            branch0 && branch1
+        }
+    }
+}
+
+public machine numeral_neg_route(
+    c: i64,
+    admits_budget: bool
+) -> u64 {
+    transition c == 0i64 {
+        true -> NEG_ROUTE_ZERO,
+        false -> {
+            transition admits_budget {
+                true -> {
+                    transition c > 0i64 {
+                        true -> NEG_ROUTE_BUDGET_POS_REFL,
+                        false -> NEG_ROUTE_BUDGET_NEG_NEG
+                    }
+                },
+                false -> NEG_ROUTE_SUB_FROM_ZERO
+            }
+        }
+    }
+}
+
+public machine numeral_add_route(
+    a: i64,
+    b: i64
+) -> u64 {
+    transition a == 0i64 {
+        true -> ADD_ROUTE_ZERO_LEFT,
+        false -> {
+            transition b == 0i64 {
+                true -> ADD_ROUTE_ZERO_RIGHT,
+                false -> {
+                    transition clamp_add_i64(a, b) == 0i64 {
+                        true -> ADD_ROUTE_CANCEL_ZERO,
+                        false -> ADD_ROUTE_BINARY_EVAL
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine numeral_mul_route(
+    a: i64,
+    b: i64
+) -> u64 {
+    transition a == 0i64 {
+        true -> MUL_ROUTE_ZERO_LEFT,
+        false -> {
+            transition b == 0i64 {
+                true -> MUL_ROUTE_ZERO_RIGHT,
+                false -> {
+                    transition a == 1i64 {
+                        true -> MUL_ROUTE_ONE_LEFT,
+                        false -> {
+                            transition b == 1i64 {
+                                true -> MUL_ROUTE_ONE_RIGHT,
+                                false -> MUL_ROUTE_BINARY_EVAL
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

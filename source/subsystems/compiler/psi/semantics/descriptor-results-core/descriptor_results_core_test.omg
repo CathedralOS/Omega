@@ -1,0 +1,102 @@
+use descriptor_results_core.omg as drc;
+
+public trait DescriptorResultsCoreTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_access_flat_map_and_owner_validation()
+    satisfies DescriptorResultsCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. descriptor_value_access_decl rules.
+    assert_true(|drc|::descriptor_value_access_decl(|drc|::SHAPE_ELEMENT_VIEW, |drc|::ACCESS_NONE, |drc|::MULT_COPYABLE) == |drc|::ACCESS_SHARED);
+    assert_true(|drc|::descriptor_value_access_decl(|drc|::SHAPE_ELEMENT_VIEW, |drc|::ACCESS_NONE, |drc|::MULT_AFFINE) == |drc|::ACCESS_MUTABLE);
+    assert_true(|drc|::descriptor_value_access_decl(|drc|::SHAPE_ELEMENT_VIEW, |drc|::ACCESS_MUTABLE, |drc|::MULT_COPYABLE) == |drc|::ACCESS_NONE);
+    assert_true(|drc|::descriptor_value_access_decl(|drc|::SHAPE_ELEMENT_VIEW, |drc|::ACCESS_SHARED, |drc|::MULT_LINEAR) == |drc|::ACCESS_NONE);
+    assert_true(|drc|::is_shared_descriptor_shape(|drc|::SHAPE_BORROWED_BYTE_VIEW, |drc|::ACCESS_NONE));
+    assert_true(!|drc|::is_shared_descriptor_shape(|drc|::SHAPE_BORROWED_BYTE_VIEW, |drc|::ACCESS_MUTABLE));
+
+    // 2. FlatIdMap in-place last-wins dedup + binary search.
+    mutable entries: [|drc|::FlatEntry; 5] = [
+        |drc|::FlatEntry { key: 10u64, value: 1u64 },
+        |drc|::FlatEntry { key: 10u64, value: 2u64 },
+        |drc|::FlatEntry { key: 20u64, value: 3u64 },
+        |drc|::FlatEntry { key: 30u64, value: 4u64 },
+        |drc|::FlatEntry { key: 30u64, value: 5u64 }
+    ];
+    let dedup_len: u64 = |drc|::flat_map_dedup_last_in_place(@mutable entries[..], 5u64);
+    assert_true(dedup_len == 3u64);
+    assert_true(entries[0u64].key == 10u64 && entries[0u64].value == 2u64);
+    assert_true(entries[1u64].key == 20u64 && entries[1u64].value == 3u64);
+    assert_true(entries[2u64].key == 30u64 && entries[2u64].value == 5u64);
+    let hit: |drc|::LookupResult = |drc|::flat_map_lookup(@entries[..], dedup_len, 20u64);
+    assert_true(hit.found && hit.index == 1u64);
+
+    // 3. Invocation owner insertion & step validation.
+    let op_row: |drc|::InvocationOwnerRow = |drc|::InvocationOwnerRow { kind: |drc|::OWNER_OPERATION, edge_id: 0u64, ordinal: 1u64 };
+    let cl_1: |drc|::InvocationOwnerRow = |drc|::InvocationOwnerRow { kind: |drc|::OWNER_CLEANUP, edge_id: 5u64, ordinal: 0u64 };
+    let cl_2: |drc|::InvocationOwnerRow = |drc|::InvocationOwnerRow { kind: |drc|::OWNER_CLEANUP, edge_id: 5u64, ordinal: 1u64 };
+    let existing_op: [|drc|::InvocationOwnerRow; 1] = [op_row];
+    let existing_cl: [|drc|::InvocationOwnerRow; 1] = [cl_1];
+    assert_true(!|drc|::can_insert_owner(@existing_op[..], cl_1));
+    assert_true(|drc|::can_insert_owner(@existing_cl[..], cl_2));
+    assert_true(!|drc|::can_insert_owner(@existing_cl[..], cl_1));
+
+    let cleanups: [|drc|::InvocationOwnerRow; 2] = [cl_1, cl_2];
+    let empty_succs: [u64; 0] = [];
+    let succs_ok: [u64; 2] = [5u64, 6u64];
+    let succs_dup: [u64; 2] = [5u64, 5u64];
+    assert_true(|drc|::validate_step_invocation_owners(@cleanups[..], true, @empty_succs[..]));
+    assert_true(!|drc|::validate_step_invocation_owners(@cleanups[..], true, @succs_ok[..]));
+    assert_true(|drc|::validate_step_invocation_owners(@cleanups[..], false, @succs_ok[..]));
+    assert_true(!|drc|::validate_step_invocation_owners(@cleanups[..], false, @succs_dup[..]));
+}
+
+public machine test_result_slot_longest_prefix_and_independent_storage()
+    satisfies DescriptorResultsCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    // Pool holds: [1] at 0..1, [1, 2] at 1..3, [1, 3] at 3..5, query [1, 2, 9] at 5..8, query [1, 4] at 8..10.
+    let pool: [u64; 10] = [1u64, 1u64, 2u64, 1u64, 3u64, 1u64, 2u64, 9u64, 1u64, 4u64];
+    let slots: [|drc|::SlotPathSpan; 3] = [
+        |drc|::SlotPathSpan { start: 0u64, len: 1u64 },
+        |drc|::SlotPathSpan { start: 1u64, len: 2u64 },
+        |drc|::SlotPathSpan { start: 3u64, len: 2u64 }
+    ];
+    // [1, 2, 9] matches longest prefix [1, 2] (slot 1).
+    let r1: |drc|::LookupResult = |drc|::match_result_slot_prefix(@slots[..], @pool[..], 5u64, 3u64);
+    assert_true(r1.found && r1.index == 1u64);
+    // [1, 4] falls back to shorter prefix [1] (slot 0).
+    let r2: |drc|::LookupResult = |drc|::match_result_slot_prefix(@slots[..], @pool[..], 8u64, 2u64);
+    assert_true(r2.found && r2.index == 0u64);
+
+    // Single-slot fast path.
+    let one_slot: [|drc|::SlotPathSpan; 1] = [|drc|::SlotPathSpan { start: 1u64, len: 2u64 }];
+    let r_one_hit: |drc|::LookupResult = |drc|::match_result_slot_prefix(@one_slot[..], @pool[..], 5u64, 3u64);
+    assert_true(r_one_hit.found && r_one_hit.index == 0u64);
+    let r_one_miss: |drc|::LookupResult = |drc|::match_result_slot_prefix(@one_slot[..], @pool[..], 8u64, 2u64);
+    assert_true(!r_one_miss.found);
+
+    assert_true(|drc|::definition_has_independent_storage(|drc|::DEF_LOCAL, |drc|::ACCESS_SHARED));
+    assert_true(|drc|::definition_has_independent_storage(|drc|::DEF_PARAMETER, |drc|::ACCESS_OWNED));
+    assert_true(!|drc|::definition_has_independent_storage(|drc|::DEF_PARAMETER, |drc|::ACCESS_MUTABLE));
+}

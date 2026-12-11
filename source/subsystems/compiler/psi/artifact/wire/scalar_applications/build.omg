@@ -1,0 +1,8 @@
+use scalar_applications_test.omg as satest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_scalar_applications" };
+    _ = builder.tests.group::<|satest|::ScalarApplicationsTests::run>();
+}

@@ -1,0 +1,173 @@
+use live_positions.omg;
+
+public trait PsiSemanticsDescriptorLivePositionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_occurrence_interning_stamping_and_dead_tail_cutoff()
+    satisfies PsiSemanticsDescriptorLivePositionsTests::run
+    crashes? Trap
+{
+    let empty_key: u64 = |live_positions|::OCCURRENCE_EMPTY_KEY;
+    mutable occurrence_keys: [u64; 8] = [
+        empty_key,
+        empty_key,
+        empty_key,
+        empty_key,
+        empty_key,
+        empty_key,
+        empty_key,
+        empty_key
+    ];
+    mutable occurrence_values: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+
+    let first_insert: |live_positions|::OccurrenceInternOutcome = |live_positions|::intern_occurrence(
+        @mutable occurrence_keys[..],
+        @mutable occurrence_values[..],
+        0u64,
+        10u32,
+        2u32
+    );
+    require_true(first_insert.found_or_inserted && first_insert.inserted && first_insert.occurrence_id == 0u32 && first_insert.next_occurrence_count == 1u64);
+
+    let second_insert: |live_positions|::OccurrenceInternOutcome = |live_positions|::intern_occurrence(
+        @mutable occurrence_keys[..],
+        @mutable occurrence_values[..],
+        first_insert.next_occurrence_count,
+        11u32,
+        2u32
+    );
+    require_true(second_insert.found_or_inserted && second_insert.inserted && second_insert.occurrence_id == 1u32 && second_insert.next_occurrence_count == 2u64);
+
+    // Re-interning the first (position, location) pair hits without incrementing count.
+    let duplicate_hit: |live_positions|::OccurrenceInternOutcome = |live_positions|::intern_occurrence(
+        @mutable occurrence_keys[..],
+        @mutable occurrence_values[..],
+        second_insert.next_occurrence_count,
+        10u32,
+        2u32
+    );
+    require_true(duplicate_hit.found_or_inserted && !duplicate_hit.inserted && duplicate_hit.occurrence_id == 0u32 && duplicate_hit.next_occurrence_count == 2u64);
+
+    // Generational live-position stamping marks once per stamp and resets on next stamp.
+    mutable live_position_stamp: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable touched_positions: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+
+    let stamp_first: |live_positions|::StampOutcome = |live_positions|::mark_live_stamped(
+        @mutable live_position_stamp[..],
+        @mutable touched_positions[..],
+        0u64,
+        1u32,
+        2u32
+    );
+    let stamp_repeat: |live_positions|::StampOutcome = |live_positions|::mark_live_stamped(
+        @mutable live_position_stamp[..],
+        @mutable touched_positions[..],
+        stamp_first.next_touched_count,
+        1u32,
+        2u32
+    );
+    let stamp_next_generation: |live_positions|::StampOutcome = |live_positions|::mark_live_stamped(
+        @mutable live_position_stamp[..],
+        @mutable touched_positions[..],
+        0u64,
+        2u32,
+        2u32
+    );
+    require_true(stamp_first.newly_marked && stamp_first.next_touched_count == 1u64);
+    require_true(!stamp_repeat.newly_marked && stamp_repeat.next_touched_count == 1u64);
+    require_true(stamp_next_generation.newly_marked && stamp_next_generation.next_touched_count == 1u64);
+
+    // Dead-tail cutoff checks 1-based place IDs and block/ordinal bounds.
+    let stop_present: [bool; 3] = [true, false, true];
+    let stop_blocks: [u32; 3] = [4u32, 0u32, 9u32];
+    let stop_ordinals: [u32; 3] = [5u32, 0u32, 2u32];
+    require_true(!|live_positions|::dead_tail_stops_after(@stop_present[..], @stop_blocks[..], @stop_ordinals[..], 0u32, 4u32, 5u32));
+    require_true(!|live_positions|::dead_tail_stops_after(@stop_present[..], @stop_blocks[..], @stop_ordinals[..], 1u32, 4u32, 4u32));
+    require_true(|live_positions|::dead_tail_stops_after(@stop_present[..], @stop_blocks[..], @stop_ordinals[..], 1u32, 4u32, 5u32));
+    require_true(!|live_positions|::dead_tail_stops_after(@stop_present[..], @stop_blocks[..], @stop_ordinals[..], 2u32, 0u32, 0u32));
+    require_true(|live_positions|::dead_tail_stops_after(@stop_present[..], @stop_blocks[..], @stop_ordinals[..], 3u32, 9u32, 10u32));
+}
+
+public machine test_backward_observation_and_forward_escape_propagation()
+    satisfies PsiSemanticsDescriptorLivePositionsTests::run
+    crashes? Trap
+{
+    let none_edge: u32 = |live_positions|::EMPTY_PREDECESSOR_EDGE;
+
+    // 4 occurrences at positions [0, 1, 2, 3].
+    // Intrusive predecessor chains:
+    //   occ 2 -> pred occ 1 (edge 0), pred occ 0 (edge 1)
+    //   occ 1 -> pred occ 0 (edge 2), pred occ 2 (edge 3, cycle!)
+    //   occ 3 is unobserved.
+    let occurrence_positions: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
+    let predecessor_head: [u32; 4] = [none_edge, 2u32, 0u32, none_edge];
+    let predecessor_source: [u32; 4] = [1u32, 0u32, 0u32, 2u32];
+    let predecessor_next: [u32; 4] = [1u32, none_edge, 3u32, none_edge];
+
+    mutable observed: [bool; 4] = [false, false, false, false];
+    mutable observation_worklist: [u32; 8] = [2u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable live_position_stamp: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable touched_live_positions: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+
+    let after_backward_count: u64 = |live_positions|::propagate_observations_backward(
+        @occurrence_positions[..],
+        @predecessor_head[..],
+        @predecessor_source[..],
+        @predecessor_next[..],
+        @mutable observed[..],
+        @mutable observation_worklist[..],
+        1u64,
+        @mutable live_position_stamp[..],
+        @mutable touched_live_positions[..],
+        0u64,
+        7u32
+    );
+    require_true(after_backward_count == 3u64);
+    require_true(observed[0u64] && observed[1u64] && observed[2u64] && !observed[3u64]);
+    require_true(live_position_stamp[0u64] == 7u32 && live_position_stamp[1u64] == 7u32 && live_position_stamp[2u64] == 7u32);
+    require_true(live_position_stamp[3u64] == 0u32 && live_position_stamp[4u64] == 0u32);
+
+    // Forward escape propagation from position 2 -> position 3 -> position 4 (with invalid sentinel).
+    let successor_starts: [u64; 5] = [0u64, 0u64, 0u64, 2u64, 3u64];
+    let successor_counts: [u64; 5] = [0u64, 0u64, 2u64, 1u64, 0u64];
+    let successor_targets: [u32; 3] = [3u32, |live_positions|::INVALID_TARGET_POSITION, 4u32];
+    mutable escaped_position_stamp: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable escaped_worklist: [u32; 8] = [2u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+
+    let escape_outcome: |live_positions|::EscapePropagationOutcome = |live_positions|::propagate_escapes_forward(
+        @successor_starts[..],
+        @successor_counts[..],
+        @successor_targets[..],
+        @mutable escaped_position_stamp[..],
+        @mutable escaped_worklist[..],
+        1u64,
+        @mutable live_position_stamp[..],
+        @mutable touched_live_positions[..],
+        after_backward_count,
+        7u32
+    );
+    require_true(escape_outcome.has_escape && escape_outcome.next_touched_live_count == 5u64);
+    require_true(escaped_position_stamp[2u64] == 7u32 && escaped_position_stamp[3u64] == 7u32 && escaped_position_stamp[4u64] == 7u32);
+    require_true(live_position_stamp[3u64] == 7u32 && live_position_stamp[4u64] == 7u32);
+}

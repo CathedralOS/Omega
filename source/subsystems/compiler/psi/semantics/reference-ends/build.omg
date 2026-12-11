@@ -1,0 +1,8 @@
+use reference_ends_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "reference_ends" };
+    _ = builder.tests.group::<|test|::ReferenceEndsTests::run>();
+}

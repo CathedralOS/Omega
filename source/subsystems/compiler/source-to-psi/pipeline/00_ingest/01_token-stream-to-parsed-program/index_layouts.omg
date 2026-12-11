@@ -5,6 +5,8 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use representations/mono.omg;
+use representations/mono_core.omg as mcor;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg as icor;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_types.omg as ityp;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_contracts.omg as icon;
@@ -616,6 +618,21 @@ public machine scan_param_list(
     }
 }
 
+// A deferred field can be retried after later declarations have been indexed.
+// Keep the allocation boundaries from before its speculative specialization.
+data FieldLayoutCheckpoint [copy] {
+    declarations: u64;
+    members: u64;
+    variants: u64;
+    types: u64;
+    qualified_types: u64;
+    domains: u64;
+    applied_layouts: u64;
+    layout_plans: u16;
+    layout_entries: u16;
+    has_atomic_types: bool;
+}
+
 public machine resolve_field_tid(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -936,10 +953,115 @@ public machine resolve_field_tid(
     ) -> u16
         terminates?
     {
-        let bty: u16 = |ityp|::resolve_base_tid(src, prog, start, len, max_did);
+        let indexed: u16 = |ityp|::resolve_base_tid(src, prog, start, len, max_did);
+        let bty: u16 = concrete_field_type(src, prog, indexed, start, len);
         transition bty > 0 && st.depth <= 8 {
             true -> unwrap_loop(src, prog, bty, st.depth, max_did, st),
             _ -> 0
+        }
+    }
+    machine concrete_field_type(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        indexed: u16,
+        start: u64,
+        len: u64
+    ) -> u16
+        terminates?
+    {
+        let type_index: u64 = indexed as u64;
+        let declaration: u64 = match type_index > 0 && type_index < |arena|::MAX_TYPES {
+            true -> {
+                let ty: |ptab|::TypeEntry = prog.types[type_index];
+                match ty.kind == |arena|::TYK_RECORD || ty.kind == |arena|::TYK_SUM {
+                    true -> ty.decl_id,
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        };
+        let is_template: bool = match declaration > 0 && declaration <= prog.decl_count && declaration < |arena|::MAX_DECLS {
+            true -> (prog.decls[declaration].flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0,
+            _ -> false
+        };
+        transition is_template {
+            true -> specialize_field(src, prog, declaration, start, len),
+            _ -> indexed
+        }
+    }
+    machine specialize_field(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        template: u64,
+        start: u64,
+        len: u64
+    ) -> u16
+        terminates?
+    {
+        mutable specializations: |mcor|::MonoTable;
+        |mono|::reset_mono(@mutable specializations);
+        let empty: |mcor|::TypeSubst = |mono|::empty_subst();
+        let before: FieldLayoutCheckpoint = FieldLayoutCheckpoint {
+            declarations: prog.decl_count,
+            members: prog.member_count,
+            variants: prog.variant_count,
+            types: prog.type_count,
+            qualified_types: prog.qual_type_count,
+            domains: prog.domain_count,
+            applied_layouts: prog.applied_data_layout_count,
+            layout_plans: prog.layout_plans.plan_count,
+            layout_entries: prog.layout_plans.entry_count,
+            has_atomic_types: prog.has_atomic_types
+        };
+        let owner_file: u64 = prog.mods.active_fid;
+        let resolved: |mcor|::ResolvedType = |mono|::resolve_type_mono(src, prog, @mutable specializations, start, len, @empty, 0);
+        prog.mods.active_fid = owner_file;
+        let retained: bool = resolved.ok && |psi|::is_data_type(resolved.type_id) && |mcor|::retain_applied_data_layouts(prog, @specializations);
+        let row: u64 = match retained {
+            true -> |mcor|::indexed_data_layout(prog, |psi|::data_decl_id(resolved.type_id)),
+            _ -> 0
+        };
+        transition row > 0 && row < |arena|::MAX_TYPES && prog.applied_data_layouts[row].template == template {
+            true -> prog.applied_data_layouts[row].type_index,
+            _ -> discard_field_layout(prog, before)
+        }
+    }
+    machine discard_field_layout(
+        prog: @mutable |pops|::ProgramArena,
+        before: FieldLayoutCheckpoint
+    ) -> u16
+        terminates?
+    {
+        clear_policy_arguments(@mutable prog.layout_plans, (before.layout_plans as u64) + 1);
+        prog.layout_plans.plan_count = before.layout_plans;
+        prog.layout_plans.entry_count = before.layout_entries;
+        prog.applied_data_layout_count = before.applied_layouts;
+        prog.qual_type_count = before.qualified_types;
+        prog.domain_count = before.domains;
+        prog.type_count = before.types;
+        prog.variant_count = before.variants;
+        prog.member_count = before.members;
+        prog.decl_count = before.declarations;
+        prog.has_atomic_types = before.has_atomic_types;
+        0
+    }
+    // The plan allocator initializes every required field. Its optional
+    // policy arguments use zero for a newly allocated built-in policy.
+    machine clear_policy_arguments(
+        plans: @mutable |ptab|::LayoutPlanTable,
+        i: u64
+    )
+        terminates?
+    {
+        transition i <= (plans.plan_count as u64) && i < 64 {
+            true -> {
+                plans.plan_policy_arg_s[i] = 0;
+                plans.plan_policy_arg_l[i] = 0;
+                plans.plan_policy_hash[i] = 0;
+                clear_policy_arguments(plans, i + 1)
+            },
+            _ -> {
+            }
         }
     }
     machine unwrap_loop(
@@ -3034,11 +3156,17 @@ public machine resolve_one_decl_ref(
             _ -> s0
         };
         let col: u64 = find_colon2_top(src, s, e);
-        let sp: |icor|::NameArgsSpan = match col > s {
-            true -> |icor|::split_name_and_args(src, s, col - s),
+        let sp: |icor|::NameArgsSpan = match col > s && col >= s0 {
+            true -> |icor|::split_name_and_args(src, s0, col - s0),
             _ -> |icor|::NameArgsSpan { name_s: 0, name_l: 0, args_s: 0, args_l: 0 }
         };
-        let tdid: u64 = |ityp|::lookup_trait_or_boundary(src, prog, sp.name_s, sp.name_l);
+        // The qualifier belongs to this machine's source file. Keep it in the
+        // owner span so another file's same-spelling trait cannot supply the edge.
+        let tdid: u64 = match {
+            has_p && has_cc && prog.decls[i].file_id > 0 -> |icor|::lookup_trait_or_boundary_in_file(src, prog, prog.decls[i].file_id, sp.name_s, sp.name_l),
+            has_p -> 0,
+            _ -> |ityp|::lookup_trait_or_boundary(src, prog, sp.name_s, sp.name_l)
+        };
         let op_s: u64 = match col < e && col <= 18446744073709551600u64 && e - col > 2 {
             true -> col + 2,
             _ -> s
@@ -3057,7 +3185,7 @@ public machine resolve_one_decl_ref(
         };
         transition {
             req_did > 0 -> write_edge(prog, i, req_did),
-            (has_cc && tdid == 0 && col < e && op_l > 0) || stream_mode -> true,
+            stream_mode -> true,
             _ -> |arena|::fail_program(prog, s0)
         }
     }

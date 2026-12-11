@@ -74,10 +74,10 @@ pub(super) fn subject_violations(subject: &str, allowed: &BTreeSet<String>) -> V
             list.join(", ")
         )];
     }
-    let len = subject.chars().count();
-    if len > SUBJECT_LIMIT {
+    let subject_character_count = subject.chars().count();
+    if subject_character_count > SUBJECT_LIMIT {
         return vec![format!(
-            "title is {len} characters; the limit is {SUBJECT_LIMIT}"
+            "title is {subject_character_count} characters; the limit is {SUBJECT_LIMIT}"
         )];
     }
     Vec::new()

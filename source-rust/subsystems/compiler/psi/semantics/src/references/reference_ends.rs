@@ -681,11 +681,22 @@ fn validate_call_owners(
         let body = machine
             .block(&block)
             .ok_or("reference call mapping lost its source block")?;
-        let mut owners = Vec::new();
-        for call in calls.iter().flatten() {
-            match owners.binary_search(&call.owner) {
-                Ok(_) => return Err("reference call mapping repeats one executable owner".into()),
-                Err(pos) => owners.insert(pos, call.owner),
+        let Some(calls) = calls else {
+            continue;
+        };
+        let mut owners = if calls.len() > 1 {
+            Vec::with_capacity(calls.len())
+        } else {
+            Vec::new()
+        };
+        for call in calls {
+            if calls.len() > 1 {
+                match owners.binary_search(&call.owner) {
+                    Ok(_) => {
+                        return Err("reference call mapping repeats one executable owner".into());
+                    }
+                    Err(pos) => owners.insert(pos, call.owner),
+                }
             }
             match call.owner {
                 DescriptorInvocationOwner::Operation(operation) => {
@@ -850,6 +861,7 @@ fn required_contents(
 
 struct BlockGraphCycles {
     is_acyclic: bool,
+    dense: bool,
     ids: Vec<BlockId>,
     /// True when the block can reach itself in the block graph (part of a loop).
     in_cycle: Vec<bool>,
@@ -858,19 +870,48 @@ struct BlockGraphCycles {
     unsafe_block: Vec<bool>,
 }
 
+impl BlockGraphCycles {
+    fn slot_of(&self, id: BlockId) -> Option<usize> {
+        if self.dense {
+            let idx = usize::try_from(id.get().checked_sub(1)?).ok()?;
+            (idx < self.in_cycle.len()).then_some(idx)
+        } else {
+            self.ids.binary_search(&id).ok()
+        }
+    }
+}
+
 fn analyze_block_graph(
     machine: &terminal_psi::TerminalMachine,
     flow: &BTreeMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
 ) -> BlockGraphCycles {
-    let mut ids: Vec<BlockId> = machine.blocks.iter().map(|b| b.id).collect();
-    ids.sort_unstable();
-    let count = ids.len();
+    let count = machine.blocks.len();
+    let dense = machine
+        .blocks
+        .iter()
+        .enumerate()
+        .all(|(slot, b)| b.id.get() == (slot as u64) + 1);
+    let ids = if dense {
+        Vec::new()
+    } else {
+        let mut sorted: Vec<BlockId> = machine.blocks.iter().map(|b| b.id).collect();
+        sorted.sort_unstable();
+        sorted
+    };
+    let slot_of = |id: BlockId| -> Option<usize> {
+        if dense {
+            let idx = usize::try_from(id.get().checked_sub(1)?).ok()?;
+            (idx < count).then_some(idx)
+        } else {
+            ids.binary_search(&id).ok()
+        }
+    };
     let mut adj: Vec<Vec<usize>> = vec![Vec::new(); count];
     let mut self_loop = vec![false; count];
     let mut unsafe_block = vec![false; count];
     let mut all_known = true;
     for (&(src_blk, src_ord), step) in flow {
-        let Ok(u) = ids.binary_search(&src_blk) else {
+        let Some(u) = slot_of(src_blk) else {
             all_known = false;
             continue;
         };
@@ -882,7 +923,7 @@ fn analyze_block_graph(
                 }
                 continue;
             }
-            let Ok(v) = ids.binary_search(&edge.target.0) else {
+            let Some(v) = slot_of(edge.target.0) else {
                 all_known = false;
                 continue;
             };
@@ -930,18 +971,18 @@ fn analyze_block_graph(
                 if let Some(&(parent, _)) = dfs.last() {
                     lowlink[parent] = lowlink[parent].min(lowlink[u]);
                 }
-                if lowlink[u] == index_of[u] {
-                    let mut scc = Vec::new();
-                    while let Some(w) = tarjan_stack.pop() {
-                        on_stack[w] = false;
-                        scc.push(w);
-                        if w == u {
-                            break;
-                        }
-                    }
-                    if scc.len() > 1 {
-                        for w in scc {
+                if lowlink[u] == index_of[u]
+                    && let Some(first) = tarjan_stack.pop()
+                {
+                    on_stack[first] = false;
+                    if first != u {
+                        in_cycle[first] = true;
+                        while let Some(w) = tarjan_stack.pop() {
+                            on_stack[w] = false;
                             in_cycle[w] = true;
+                            if w == u {
+                                break;
+                            }
                         }
                     }
                 }
@@ -951,6 +992,7 @@ fn analyze_block_graph(
     let is_acyclic = all_known && !in_cycle.iter().any(|&c| c);
     BlockGraphCycles {
         is_acyclic,
+        dense,
         ids,
         in_cycle,
         unsafe_block,
@@ -965,11 +1007,12 @@ pub fn dead_tail_cutoff(
     flow: &BTreeMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
     predecessors: &FlowPredecessors<'_>,
 ) -> DeadTailCutoff {
-    build_dead_tail_cutoff(module, machine, flow, predecessors, &[])
+    build_dead_tail_cutoff(module, None, machine, flow, predecessors, &[])
 }
 
 fn build_dead_tail_cutoff(
     module: &TerminalModule,
+    type_index: Option<&StructuralTypeIndex<'_>>,
     machine: &terminal_psi::TerminalMachine,
     flow: &BTreeMap<DescriptorPosition, crate::descriptor_lifetimes::DescriptorFlowStep>,
     predecessors: &FlowPredecessors<'_>,
@@ -1047,10 +1090,14 @@ fn build_dead_tail_cutoff(
             if (operation.declared_invocation().is_some()
                 || operation.kind.callable_invocation().is_some())
                 && operation.result.as_structural().is_some_and(|result| {
-                    terminal_psi::structural_type_has_borrowed_storage_by(
-                        |id| module.structural_type(id),
-                        result.structural_type,
-                    )
+                    if let Some(index) = type_index {
+                        index.has_borrowed_storage(result.structural_type)
+                    } else {
+                        terminal_psi::structural_type_has_borrowed_storage_by(
+                            |id| module.structural_type(id),
+                            result.structural_type,
+                        )
+                    }
                 })
             {
                 for arg in operation.kind.structural_arguments() {
@@ -1137,77 +1184,82 @@ fn build_dead_tail_cutoff(
     // remaining places, walk backward from the latest uses first. A marked
     // source already has its largest reachable use, even on a derivation cycle.
     let place_count = touches.len();
-    let mut offsets = vec![0usize; place_count + 1];
-    for &(_, destination) in &derived_pairs {
-        offsets[destination.get() as usize] += 1;
-    }
-    for i in 1..offsets.len() {
-        offsets[i] += offsets[i - 1];
-    }
-    let mut cursors = offsets[..place_count].to_vec();
-    let mut sources = vec![0usize; derived_pairs.len()];
-    let mut has_derivation = vec![false; place_count];
-    for (source, destination) in derived_pairs {
-        let src = (source.get() - 1) as usize;
-        let dst = (destination.get() - 1) as usize;
-        has_derivation[src] = true;
-        has_derivation[dst] = true;
-        sources[cursors[dst]] = src;
-        cursors[dst] += 1;
-        if touches[src].block != touches[dst].block {
-            touches[src].escapes_block = true;
-            touches[src].ineligible = true;
+    let has_derivation = if derived_pairs.is_empty() {
+        Vec::new()
+    } else {
+        let mut offsets = vec![0usize; place_count + 1];
+        for &(_, destination) in &derived_pairs {
+            offsets[destination.get() as usize] += 1;
         }
-    }
-    let mut pending: Vec<_> = (0..place_count)
-        .filter(|&i| touches[i].escapes_block)
-        .collect();
-    while let Some(dst) = pending.pop() {
-        for &src in &sources[offsets[dst]..offsets[dst + 1]] {
-            if !touches[src].escapes_block {
+        for i in 1..offsets.len() {
+            offsets[i] += offsets[i - 1];
+        }
+        let mut cursors = offsets[..place_count].to_vec();
+        let mut sources = vec![0usize; derived_pairs.len()];
+        let mut has_derivation = vec![false; place_count];
+        for (source, destination) in derived_pairs {
+            let src = (source.get() - 1) as usize;
+            let dst = (destination.get() - 1) as usize;
+            has_derivation[src] = true;
+            has_derivation[dst] = true;
+            sources[cursors[dst]] = src;
+            cursors[dst] += 1;
+            if touches[src].block != touches[dst].block {
                 touches[src].escapes_block = true;
                 touches[src].ineligible = true;
-                pending.push(src);
             }
         }
-    }
-
-    // Within a block ordinals are dense. Bound the bucket allocation by
-    // the actual flow size even when supplied an independently built graph.
-    let max = touches.iter().map(|t| t.last_ordinal).max().unwrap_or(0) as usize;
-    let mut latest_first: Vec<usize> = Vec::with_capacity(place_count);
-    if max <= flow.len().saturating_add(machine.operations().count()) {
-        let mut heads = vec![None; max + 1];
-        let mut next = vec![None; place_count];
-        for (i, touch) in touches.iter().enumerate() {
-            next[i] = heads[touch.last_ordinal as usize].replace(i);
-        }
-        for mut head in heads.into_iter().rev() {
-            while let Some(i) = head {
-                latest_first.push(i);
-                head = next[i];
-            }
-        }
-    } else {
-        latest_first.extend(0..place_count);
-        latest_first.sort_unstable_by_key(|&i| std::cmp::Reverse(touches[i].last_ordinal));
-    }
-    let mut settled = vec![false; place_count];
-    for seed in latest_first {
-        if touches[seed].escapes_block || std::mem::replace(&mut settled[seed], true) {
-            continue;
-        }
-        let last = touches[seed].last_ordinal;
-        pending.push(seed);
+        let mut pending: Vec<_> = (0..place_count)
+            .filter(|&i| touches[i].escapes_block)
+            .collect();
         while let Some(dst) = pending.pop() {
             for &src in &sources[offsets[dst]..offsets[dst + 1]] {
-                if !touches[src].escapes_block && !std::mem::replace(&mut settled[src], true) {
-                    touches[src].last_ordinal = last;
+                if !touches[src].escapes_block {
+                    touches[src].escapes_block = true;
+                    touches[src].ineligible = true;
                     pending.push(src);
                 }
             }
         }
-    }
+
+        // Within a block ordinals are dense. Bound the bucket allocation by
+        // the actual flow size even when supplied an independently built graph.
+        let max = touches.iter().map(|t| t.last_ordinal).max().unwrap_or(0) as usize;
+        let mut latest_first: Vec<usize> = Vec::with_capacity(place_count);
+        if max <= flow.len().saturating_add(machine.operations().count()) {
+            let mut heads = vec![None; max + 1];
+            let mut next = vec![None; place_count];
+            for (i, touch) in touches.iter().enumerate() {
+                next[i] = heads[touch.last_ordinal as usize].replace(i);
+            }
+            for mut head in heads.into_iter().rev() {
+                while let Some(i) = head {
+                    latest_first.push(i);
+                    head = next[i];
+                }
+            }
+        } else {
+            latest_first.extend(0..place_count);
+            latest_first.sort_unstable_by_key(|&i| std::cmp::Reverse(touches[i].last_ordinal));
+        }
+        let mut settled = vec![false; place_count];
+        for seed in latest_first {
+            if touches[seed].escapes_block || std::mem::replace(&mut settled[seed], true) {
+                continue;
+            }
+            let last = touches[seed].last_ordinal;
+            pending.push(seed);
+            while let Some(dst) = pending.pop() {
+                for &src in &sources[offsets[dst]..offsets[dst + 1]] {
+                    if !touches[src].escapes_block && !std::mem::replace(&mut settled[src], true) {
+                        touches[src].last_ordinal = last;
+                        pending.push(src);
+                    }
+                }
+            }
+        }
+        has_derivation
+    };
     let stops: Vec<Option<DescriptorPosition>> = touches
         .iter()
         .enumerate()
@@ -1216,12 +1268,12 @@ fn build_dead_tail_cutoff(
                 return None;
             }
             let block = entry.block?;
-            let block_idx = graph.ids.binary_search(&block).ok()?;
+            let block_idx = graph.slot_of(block)?;
             if graph.unsafe_block[block_idx] {
                 return None;
             }
             if graph.in_cycle[block_idx] {
-                if has_derivation[i] {
+                if has_derivation.get(i).copied().unwrap_or(false) {
                     return None;
                 }
                 let def_ord = entry.first_whole_def?;
@@ -1269,7 +1321,14 @@ fn machine_candidates(
             .any(|(_, required)| required.contains(name))
     };
     let predecessors = FlowPredecessors::new(flow);
-    let cutoff = build_dead_tail_cutoff(module, machine, flow, &predecessors, &contents);
+    let cutoff = build_dead_tail_cutoff(
+        module,
+        Some(type_index),
+        machine,
+        flow,
+        &predecessors,
+        &contents,
+    );
     let index_symmetry = FixedIndexSymmetry::collect(flow, &contents);
     let mut grouped_by_type: Vec<(
         semantic_vocabulary::StructuralTypeId,
@@ -2132,7 +2191,21 @@ fn machine_candidates(
                 }),
             ));
         }
+        if selected.is_empty() {
+            continue;
+        }
         // `locations` is strictly ascending, so `selected` is already sorted by `DescriptorLocation`.
+        let at_deps = dependencies
+            .get(at, &predecessors)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        if at_deps.is_empty() {
+            candidates
+                .entry(at)
+                .or_default()
+                .extend(selected.into_iter().filter_map(|(_, candidate)| candidate));
+            continue;
+        }
         let find_selected = |selected: &[(DescriptorLocation, Option<Candidate>)],
                              target: &DescriptorLocation|
          -> Option<usize> {
@@ -2145,24 +2218,18 @@ fn machine_candidates(
         // child surviving at `at` is not itself being released here (for
         // example, a child whose sum case is not established at a join, or a
         // retained call loan without direct must-authorization).
-        let at_deps = dependencies
-            .get(at, &predecessors)
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
-        if !at_deps.is_empty() {
-            loop {
-                let mut removed = false;
-                for (child, parent) in at_deps {
-                    if let Some(parent_idx) = find_selected(&selected, parent)
-                        && find_selected(&selected, child).is_none()
-                    {
-                        selected[parent_idx].1 = None;
-                        removed = true;
-                    }
+        loop {
+            let mut removed = false;
+            for (child, parent) in at_deps {
+                if let Some(parent_idx) = find_selected(&selected, parent)
+                    && find_selected(&selected, child).is_none()
+                {
+                    selected[parent_idx].1 = None;
+                    removed = true;
                 }
-                if !removed {
-                    break;
-                }
+            }
+            if !removed {
+                break;
             }
         }
         // End descriptors that borrow another carrier's storage before
@@ -2272,6 +2339,9 @@ fn propagate_live_dependencies(
     deps: &[(DescriptorLocation, DescriptorLocation)],
     live_at: &mut Vec<DescriptorLocation>,
 ) {
+    if live_at.is_empty() {
+        return;
+    }
     let mut pending = live_at.clone();
     while let Some(child) = pending.pop() {
         let start = deps.partition_point(|(source, _)| *source < child);

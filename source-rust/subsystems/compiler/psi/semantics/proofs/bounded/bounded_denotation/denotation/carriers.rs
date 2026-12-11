@@ -1,8 +1,10 @@
 use super::*;
 
 impl Denotation {
-
-    pub(in crate::bounded_denotation) fn carrier(&mut self, ty: ScalarType) -> Result<TermHandle, BoundedDenotationError> {
+    pub(in crate::bounded_denotation) fn carrier(
+        &mut self,
+        ty: ScalarType,
+    ) -> Result<TermHandle, BoundedDenotationError> {
         if ty == ScalarType::Boolean {
             return Ok(self.two);
         }
@@ -131,9 +133,9 @@ impl Denotation {
             IeeeFloatFormat::Binary32 => semantic_vocabulary::IeeeFloatValue::Binary32(0),
             IeeeFloatFormat::Binary64 => semantic_vocabulary::IeeeFloatValue::Binary64(0),
         });
-        let reqs = semantic_vocabulary::float_integer_preconditions(dummy, carrier)
+        let preconditions = semantic_vocabulary::float_integer_preconditions(dummy, carrier)
             .map_err(|_| BoundedDenotationError::Unsupported("float integer preconditions"))?;
-        if reqs.len() != 3 {
+        if preconditions.len() != 3 {
             return Err(BoundedDenotationError::Unsupported(
                 "expected three float-to-integer preconditions",
             ));
@@ -149,7 +151,7 @@ impl Denotation {
                 left: lower_lit,
                 ..
             },
-        ) = (&reqs[1], &reqs[2])
+        ) = (&preconditions[1], &preconditions[2])
         else {
             return Err(BoundedDenotationError::Unsupported(
                 "unexpected float-to-integer precondition shape",
@@ -223,17 +225,19 @@ impl Denotation {
             let carrier = semantic_vocabulary::fixed_integer_type(*target).map_err(|_| {
                 BoundedDenotationError::Unsupported("float integer conversion carrier")
             })?;
-            let reqs = semantic_vocabulary::float_integer_preconditions(source.clone(), carrier)
-                .map_err(|_| {
-                    BoundedDenotationError::Unsupported("float integer conversion preconditions")
-                })?;
-            let idx =
-                reqs.iter()
-                    .position(|r| r == goal)
-                    .ok_or(BoundedDenotationError::Unsupported(
-                        "float integer conversion goal not in preconditions",
-                    ))?;
-            return Ok(match idx {
+            let preconditions = semantic_vocabulary::float_integer_preconditions(
+                source.clone(),
+                carrier,
+            )
+            .map_err(|_| {
+                BoundedDenotationError::Unsupported("float integer conversion preconditions")
+            })?;
+            let precondition_index = preconditions.iter().position(|r| r == goal).ok_or(
+                BoundedDenotationError::Unsupported(
+                    "float integer conversion goal not in preconditions",
+                ),
+            )?;
+            return Ok(match precondition_index {
                 0 => self.fst(prem_ev),
                 1 => {
                     let s1 = self.snd(prem_ev);
@@ -278,6 +282,16 @@ impl Denotation {
         if q == 0 {
             return Err(BoundedDenotationError::Unsupported(
                 "float integer conversion transport cannot transport across zero",
+            ));
+        }
+        let goal_valid = match goal {
+            Proposition::IeeeFloatIntegerExact { source, .. } => source == subject,
+            Proposition::ScalarIeeeFloatComparison { format: gfmt, .. } => gfmt == format,
+            _ => false,
+        };
+        if !goal_valid {
+            return Err(BoundedDenotationError::Unsupported(
+                "float integer conversion transport goal mismatch",
             ));
         }
 
@@ -364,20 +378,23 @@ impl Denotation {
 
     pub(in crate::bounded_denotation) fn content_carrier(
         &mut self,
-        alg: &ContentAlgebra,
+        algebra: &ContentAlgebra,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        if let Some(&c) = self.tables.content_carriers.get(alg) {
-            return Ok(c);
+        if let Some(&carrier_term) = self.tables.content_carriers.get(algebra) {
+            return Ok(carrier_term);
         }
-        let p = self.interned_keyed(
+        let parameter_declaration_index = self.interned_keyed(
             |s| &mut s.tables.content_parameters,
-            alg.parameter.clone(),
+            algebra.parameter.clone(),
             |s| Ok(s.type_zero),
         )?;
-        let param = self.constant(p);
-        let c = self.content_carrier_at(alg.kind, param, Level::Constant(0))?;
-        self.tables.content_carriers.insert(alg.clone(), c);
-        Ok(c)
+        let parameter_term = self.constant(parameter_declaration_index);
+        let carrier_term =
+            self.content_carrier_at(algebra.kind, parameter_term, Level::Constant(0))?;
+        self.tables
+            .content_carriers
+            .insert(algebra.clone(), carrier_term);
+        Ok(carrier_term)
     }
 
     pub(in crate::bounded_denotation) fn content_carrier_at(
@@ -505,7 +522,8 @@ impl Denotation {
         subject: &ScalarTerm,
         value: TermHandle,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        let mut arguments = vec![value];
+        let mut arguments = [value; 3];
+        let mut arg_len = 1usize;
         for (index, endpoint) in round_trip_endpoints(ty)?.into_iter().enumerate() {
             let Some(endpoint) = endpoint else {
                 continue;
@@ -538,9 +556,10 @@ impl Denotation {
                 }
                 _ => return Ok(None),
             };
-            arguments.push(evidence);
+            arguments[arg_len] = evidence;
+            arg_len += 1;
         }
-        self.law(CoreLaw::IntegerValueRoundTrip(ty), &arguments)
+        self.law(CoreLaw::IntegerValueRoundTrip(ty), &arguments[..arg_len])
             .map(Some)
     }
 
@@ -705,6 +724,12 @@ impl Denotation {
         else {
             return Ok(None);
         };
+        if !path
+            .iter()
+            .any(|step| matches!(step, semantic_vocabulary::ScalarReadProjection::Index(_)))
+        {
+            return Ok(None);
+        }
         let mut shape = Vec::with_capacity(path.len());
         let mut indices = Vec::new();
         for step in path {
@@ -721,14 +746,11 @@ impl Denotation {
                 semantic_vocabulary::ScalarReadProjection::Alignment => {
                     shape.push(IndexedReadStep::Alignment);
                 }
-                semantic_vocabulary::ScalarReadProjection::Index(idx) => {
+                semantic_vocabulary::ScalarReadProjection::Index(index_term) => {
                     shape.push(IndexedReadStep::Index);
-                    indices.push(idx);
+                    indices.push(index_term);
                 }
             }
-        }
-        if indices.is_empty() {
-            return Ok(None);
         }
         let mut args = Vec::with_capacity(indices.len());
         for idx in indices {
@@ -828,7 +850,8 @@ impl Denotation {
                         let count_t = self.math_term(count)?;
                         let pow = self.pow2_term(count_t)?;
                         if is_compositional_closed(value)
-                            && eval_closed_math(value)? == Some(BigInt::from_u64(1))
+                            && eval_closed_math(value)?
+                                .is_some_and(|v| !v.is_negative() && v.bit_length() == 1)
                         {
                             return Ok(pow);
                         }
@@ -922,7 +945,7 @@ impl Denotation {
             // any scalar expression containing an opaque bitwise, division, or
             // remainder subterm compositional so equality transport rewrites
             // its operands by kernel `IdElim`.
-            let mut val = if !contains_opaque_integer_op(cur)
+            let mut constructed_term = if !contains_opaque_integer_op(cur)
                 && let Some((_, value)) = cur.integer_big()
             {
                 self.math_literal(value)?
@@ -931,10 +954,10 @@ impl Denotation {
                     ScalarTerm::Value {
                         id,
                         scalar_type: ScalarType::Integer(src),
-                    } => self.math_term(&IntegerMathTerm::MathValue {
+                    } => self.intern_math_term(MathTermKey::Open(IntegerMathTerm::MathValue {
                         source_type: *src,
                         value: *id,
-                    })?,
+                    }))?,
                     ScalarTerm::ExactIntegerAdd { left, right, .. } => {
                         pending.push(Pending::Left(Some(BinaryOp::Add), None, right));
                         cur = left;
@@ -1137,137 +1160,149 @@ impl Denotation {
             loop {
                 match pending.pop() {
                     Some(Pending::Unary(op)) => {
-                        val = self.apply_integer_operation(op, val, None)?
+                        constructed_term =
+                            self.apply_integer_operation(op, constructed_term, None)?
                     }
                     Some(Pending::Left(b, p, r)) => {
-                        pending.push(Pending::Right(b, p, val));
+                        pending.push(Pending::Right(b, p, constructed_term));
                         cur = r;
                         continue 'enter;
                     }
                     Some(Pending::LeftClampSub(r)) => {
-                        pending.push(Pending::RightClampSub(val));
+                        pending.push(Pending::RightClampSub(constructed_term));
                         cur = r;
                         continue 'enter;
                     }
                     Some(Pending::LeftClampRange(op, ty, r)) => {
-                        pending.push(Pending::RightClampRange(op, ty, val));
+                        pending.push(Pending::RightClampRange(op, ty, constructed_term));
                         cur = r;
                         continue 'enter;
                     }
                     Some(Pending::LeftWrapRange(op, ty, r)) => {
-                        pending.push(Pending::RightWrapRange(op, ty, val));
+                        pending.push(Pending::RightWrapRange(op, ty, constructed_term));
                         cur = r;
                         continue 'enter;
                     }
                     Some(Pending::LeftQuot(r)) => {
-                        pending.push(Pending::RightQuot(val));
+                        pending.push(Pending::RightQuot(constructed_term));
                         cur = r;
                         continue 'enter;
                     }
                     Some(Pending::LeftWrapQuot(ty, r)) => {
-                        pending.push(Pending::RightWrapQuot(ty, val));
+                        pending.push(Pending::RightWrapQuot(ty, constructed_term));
                         cur = r;
                         continue 'enter;
                     }
                     Some(Pending::LeftClampQuot(ty, r)) => {
-                        pending.push(Pending::RightClampQuot(ty, val));
+                        pending.push(Pending::RightClampQuot(ty, constructed_term));
                         cur = r;
                         continue 'enter;
                     }
                     Some(Pending::LeftRem(r)) => {
-                        pending.push(Pending::RightRem(val));
+                        pending.push(Pending::RightRem(constructed_term));
                         cur = r;
                         continue 'enter;
                     }
                     Some(Pending::LeftBitAnd(r)) => {
-                        pending.push(Pending::RightBitAnd(val));
+                        pending.push(Pending::RightBitAnd(constructed_term));
                         cur = r;
                         continue 'enter;
                     }
                     Some(Pending::LeftBitOr(r)) => {
-                        pending.push(Pending::RightBitOr(val));
+                        pending.push(Pending::RightBitOr(constructed_term));
                         cur = r;
                         continue 'enter;
                     }
                     Some(Pending::LeftExactShl(r)) => {
-                        pending.push(Pending::RightExactShl(val));
+                        pending.push(Pending::RightExactShl(constructed_term));
                         cur = r;
                         continue 'enter;
                     }
                     Some(Pending::LeftExactShr(r)) => {
-                        pending.push(Pending::RightExactShr(val));
+                        pending.push(Pending::RightExactShr(constructed_term));
                         cur = r;
                         continue 'enter;
                     }
                     Some(Pending::LeftWrapShl(ty, r)) => {
-                        pending.push(Pending::RightWrapShl(ty, val));
+                        pending.push(Pending::RightWrapShl(ty, constructed_term));
                         cur = r;
                         continue 'enter;
                     }
                     Some(Pending::LeftWrapShr(ty, r)) => {
-                        pending.push(Pending::RightWrapShr(ty, val));
+                        pending.push(Pending::RightWrapShr(ty, constructed_term));
                         cur = r;
                         continue 'enter;
                     }
-                    Some(Pending::Right(Some(b), None, l)) => val = self.binary_terms(b, l, val)?,
+                    Some(Pending::Right(Some(b), None, l)) => {
+                        constructed_term = self.binary_terms(b, l, constructed_term)?
+                    }
                     Some(Pending::Right(None, Some(p), l)) => {
-                        val = self.apply_integer_operation(p, l, Some(val))?
+                        constructed_term =
+                            self.apply_integer_operation(p, l, Some(constructed_term))?
                     }
                     Some(Pending::RightClampSub(l)) => {
-                        let diff = self.binary_terms(BinaryOp::Sub, l, val)?;
-                        val = self.clamp_nonneg_term(diff)?;
+                        let diff = self.binary_terms(BinaryOp::Sub, l, constructed_term)?;
+                        constructed_term = self.clamp_nonneg_term(diff)?;
                     }
                     Some(Pending::RightClampRange(op, ty, l)) => {
-                        let raw = self.binary_terms(op, l, val)?;
+                        let raw = self.binary_terms(op, l, constructed_term)?;
                         let lo = ty.minimum_big().expect("fixed-width minimum");
                         let hi = ty.maximum_big().expect("fixed-width maximum");
                         let lo_t = self.math_literal(lo)?;
                         let hi_t = self.math_literal(hi)?;
-                        val = self.clamp_range_term(lo_t, hi_t, raw)?;
+                        constructed_term = self.clamp_range_term(lo_t, hi_t, raw)?;
                     }
                     Some(Pending::RightWrapRange(op, ty, l)) => {
-                        let raw = self.binary_terms(op, l, val)?;
+                        let raw = self.binary_terms(op, l, constructed_term)?;
                         let lo = ty.minimum_big().expect("fixed-width minimum");
                         let hi = ty.maximum_big().expect("fixed-width maximum");
                         let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
                         let lo_t = self.math_literal(lo)?;
                         let mod_t = self.math_literal(modulus)?;
-                        val = self.wrap_range_term(lo_t, mod_t, raw)?;
+                        constructed_term = self.wrap_range_term(lo_t, mod_t, raw)?;
                     }
                     Some(Pending::RightWrapQuot(ty, l)) => {
-                        let raw = self.int_quot_terms(l, val)?;
+                        let raw = self.int_quot_terms(l, constructed_term)?;
                         let lo = ty.minimum_big().expect("fixed-width minimum");
                         let hi = ty.maximum_big().expect("fixed-width maximum");
                         let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
                         let lo_t = self.math_literal(lo)?;
                         let mod_t = self.math_literal(modulus)?;
-                        val = self.wrap_range_term(lo_t, mod_t, raw)?;
+                        constructed_term = self.wrap_range_term(lo_t, mod_t, raw)?;
                     }
                     Some(Pending::RightClampQuot(ty, l)) => {
-                        let raw = self.int_quot_terms(l, val)?;
+                        let raw = self.int_quot_terms(l, constructed_term)?;
                         let lo = ty.minimum_big().expect("fixed-width minimum");
                         let hi = ty.maximum_big().expect("fixed-width maximum");
                         let lo_t = self.math_literal(lo)?;
                         let hi_t = self.math_literal(hi)?;
-                        val = self.clamp_range_term(lo_t, hi_t, raw)?;
+                        constructed_term = self.clamp_range_term(lo_t, hi_t, raw)?;
                     }
-                    Some(Pending::RightQuot(l)) => val = self.int_quot_terms(l, val)?,
-                    Some(Pending::RightRem(l)) => val = self.int_rem_terms(l, val)?,
-                    Some(Pending::RightBitAnd(l)) => val = self.int_and_terms(l, val)?,
-                    Some(Pending::RightBitOr(l)) => val = self.int_or_terms(l, val)?,
+                    Some(Pending::RightQuot(l)) => {
+                        constructed_term = self.int_quot_terms(l, constructed_term)?
+                    }
+                    Some(Pending::RightRem(l)) => {
+                        constructed_term = self.int_rem_terms(l, constructed_term)?
+                    }
+                    Some(Pending::RightBitAnd(l)) => {
+                        constructed_term = self.int_and_terms(l, constructed_term)?
+                    }
+                    Some(Pending::RightBitOr(l)) => {
+                        constructed_term = self.int_or_terms(l, constructed_term)?
+                    }
                     Some(Pending::RightExactShl(l)) => {
-                        let pow = self.pow2_term(val)?;
-                        val = self.binary_terms(BinaryOp::Mul, l, pow)?;
+                        let pow = self.pow2_term(constructed_term)?;
+                        constructed_term = self.binary_terms(BinaryOp::Mul, l, pow)?;
                     }
                     Some(Pending::RightExactShr(l)) => {
-                        let pow = self.pow2_term(val)?;
-                        val = self.floor_div_term(l, pow)?;
+                        let pow = self.pow2_term(constructed_term)?;
+                        constructed_term = self.floor_div_term(l, pow)?;
                     }
                     Some(Pending::RightWrapShl(ty, l)) => {
                         let bits = ty.bits().expect("fixed-width bits");
-                        let zero_t = self.math_literal(BigInt::from(0u64))?;
+                        let zero_t = self.math_literal(BigInt::zero())?;
                         let width_t = self.math_literal(BigInt::from(u64::from(bits)))?;
-                        let masked = self.wrap_range_term(zero_t, width_t, val)?;
+                        let masked = self.wrap_range_term(zero_t, width_t, constructed_term)?;
                         let pow = self.pow2_term(masked)?;
                         let raw = self.binary_terms(BinaryOp::Mul, l, pow)?;
                         let lo = ty.minimum_big().expect("fixed-width minimum");
@@ -1275,18 +1310,18 @@ impl Denotation {
                         let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
                         let lo_t = self.math_literal(lo)?;
                         let mod_t = self.math_literal(modulus)?;
-                        val = self.wrap_range_term(lo_t, mod_t, raw)?;
+                        constructed_term = self.wrap_range_term(lo_t, mod_t, raw)?;
                     }
                     Some(Pending::RightWrapShr(ty, l)) => {
                         let bits = ty.bits().expect("fixed-width bits");
-                        let zero_t = self.math_literal(BigInt::from(0u64))?;
+                        let zero_t = self.math_literal(BigInt::zero())?;
                         let width_t = self.math_literal(BigInt::from(u64::from(bits)))?;
-                        let masked = self.wrap_range_term(zero_t, width_t, val)?;
+                        let masked = self.wrap_range_term(zero_t, width_t, constructed_term)?;
                         let pow = self.pow2_term(masked)?;
-                        val = self.floor_div_term(l, pow)?;
+                        constructed_term = self.floor_div_term(l, pow)?;
                     }
                     Some(Pending::Right(..)) => unreachable!(),
-                    None => return Ok(val),
+                    None => return Ok(constructed_term),
                 }
             }
         }
@@ -1451,6 +1486,13 @@ impl Denotation {
         &mut self,
         identity: &semantic_vocabulary::ClauseIdentity,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        if !identity
+            .values
+            .iter()
+            .any(|v| matches!(v.operand, semantic_vocabulary::ClauseOperand::Scalar(_)))
+        {
+            return Ok(None);
+        }
         let mut skeleton_values = Vec::with_capacity(identity.values.len());
         let mut carriers = Vec::new();
         let mut args = Vec::new();
@@ -1466,9 +1508,6 @@ impl Denotation {
             } else {
                 skeleton_values.push((value.carrier, Some(value.operand.clone())));
             }
-        }
-        if args.is_empty() {
-            return Ok(None);
         }
         let key = DeclarationIdentityKey {
             values: skeleton_values,
@@ -1491,7 +1530,10 @@ impl Denotation {
         Ok(Some(self.arena.apply_arguments(head, &args)))
     }
 
-    pub(in crate::bounded_denotation) fn conjunction_terms(&mut self, mut ms: Vec<TermHandle>) -> TermHandle {
+    pub(in crate::bounded_denotation) fn conjunction_terms(
+        &mut self,
+        mut ms: Vec<TermHandle>,
+    ) -> TermHandle {
         let mut tail = ms.pop().expect("arity >= 2");
         while let Some(d) = ms.pop() {
             tail = self.sigma(d, tail);
@@ -1515,7 +1557,10 @@ impl Denotation {
         Ok(self.disjunction_terms(terms))
     }
 
-    pub(in crate::bounded_denotation) fn disjunction_terms(&mut self, mut ms: Vec<TermHandle>) -> TermHandle {
+    pub(in crate::bounded_denotation) fn disjunction_terms(
+        &mut self,
+        mut ms: Vec<TermHandle>,
+    ) -> TermHandle {
         let mut tail = ms.pop().expect("arity >= 2");
         while let Some(f) = ms.pop() {
             tail = self.tagged_sum(f, tail);
@@ -1605,15 +1650,23 @@ impl Denotation {
         lower: bool,
         ity: &IntegerType,
     ) -> Result<(ScalarTerm, TermHandle), BoundedDenotationError> {
-        let v = if lower {
-            ity.minimum_big()
+        let ep = if let Some(val) = if lower {
+            ity.minimum_value()
         } else {
-            ity.maximum_big()
-        }
-        .ok_or(BoundedDenotationError::Unsupported(
-            "the requested integer endpoint is not a known literal",
-        ))?;
-        let ep = ScalarTerm::integer_literal(*ity, v).expect("carrier endpoint is representable");
+            ity.maximum_value()
+        } {
+            ScalarTerm::integer(*ity, val).expect("carrier endpoint is representable")
+        } else {
+            let v = if lower {
+                ity.minimum_big()
+            } else {
+                ity.maximum_big()
+            }
+            .ok_or(BoundedDenotationError::Unsupported(
+                "the requested integer endpoint is not a known literal",
+            ))?;
+            ScalarTerm::integer_literal(*ity, v).expect("carrier endpoint is representable")
+        };
         let p = self.interned_keyed(
             |s| &mut s.tables.carrier_bounds,
             (op.clone(), lower),
@@ -1630,9 +1683,9 @@ impl Denotation {
     }
 }
 
-fn contains_opaque_integer_op(term: &ScalarTerm) -> bool {
-    let mut stack = vec![term];
-    while let Some(cur) = stack.pop() {
+fn contains_opaque_integer_op(mut cur: &ScalarTerm) -> bool {
+    let mut stack: Vec<&ScalarTerm> = Vec::new();
+    loop {
         match cur {
             ScalarTerm::IntegerBitwiseAnd { .. }
             | ScalarTerm::IntegerBitwiseOr { .. }
@@ -1645,13 +1698,17 @@ fn contains_opaque_integer_op(term: &ScalarTerm) -> bool {
             | ScalarTerm::WrappingIntegerRemainder { .. }
             | ScalarTerm::SaturatingIntegerRemainder { .. } => return true,
             ScalarTerm::IntegerWiden { operand, .. }
-            | ScalarTerm::IntegerExactCast { operand, .. } => stack.push(operand),
+            | ScalarTerm::IntegerExactCast { operand, .. } => {
+                cur = operand;
+                continue;
+            }
             ScalarTerm::WrappingIntegerShiftLeft { value, count, .. }
             | ScalarTerm::WrappingIntegerShiftRight { value, count, .. }
             | ScalarTerm::ExactIntegerShiftLeft { value, count, .. }
             | ScalarTerm::ExactIntegerShiftRight { value, count, .. } => {
-                stack.push(value);
                 stack.push(count);
+                cur = value;
+                continue;
             }
             ScalarTerm::ExactIntegerAdd { left, right, .. }
             | ScalarTerm::ExactIntegerSubtract { left, right, .. }
@@ -1662,11 +1719,15 @@ fn contains_opaque_integer_op(term: &ScalarTerm) -> bool {
             | ScalarTerm::SaturatingIntegerSubtract { left, right, .. }
             | ScalarTerm::WrappingIntegerMultiply { left, right, .. }
             | ScalarTerm::SaturatingIntegerMultiply { left, right, .. } => {
-                stack.push(left);
                 stack.push(right);
+                cur = left;
+                continue;
             }
             _ => {}
         }
+        let Some(next) = stack.pop() else {
+            return false;
+        };
+        cur = next;
     }
-    false
 }

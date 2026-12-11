@@ -198,33 +198,27 @@ pub(super) fn intersect_async_backed(
         }
         Some(existing) => {
             let mut changed = false;
-            let mut next = Vec::with_capacity(existing.len());
-            for entry in existing.iter() {
+            existing.retain_mut(|entry| {
                 let Some(inc) = incoming.iter().find(|e| e.mutated == entry.mutated) else {
                     changed = true;
-                    continue;
+                    return false;
                 };
-                let merged_blocked = match (&entry.blocked_on, &inc.blocked_on) {
-                    (None, None) => None,
-                    (None, Some(w)) | (Some(w), None) => Some(w.clone()),
-                    (Some(a), Some(b)) => Some(
-                        a.iter()
-                            .filter(|w| b.contains(w))
-                            .cloned()
-                            .collect::<Vec<_>>(),
-                    ),
-                };
-                if merged_blocked != entry.blocked_on {
-                    changed = true;
+                match (&mut entry.blocked_on, &inc.blocked_on) {
+                    (None, None) | (Some(_), None) => {}
+                    (None, Some(w)) => {
+                        entry.blocked_on = Some(w.clone());
+                        changed = true;
+                    }
+                    (Some(a), Some(b)) => {
+                        let before = a.len();
+                        a.retain(|w| b.contains(w));
+                        if a.len() != before {
+                            changed = true;
+                        }
+                    }
                 }
-                next.push(AsyncBackedField {
-                    mutated: entry.mutated.clone(),
-                    blocked_on: merged_blocked,
-                });
-            }
-            if changed {
-                *existing = next;
-            }
+                true
+            });
             changed
         }
     }
@@ -249,7 +243,7 @@ pub(super) fn record_async_worker_mutations(
                     .extended(&mutation.path)
                     .unwrap_or_else(|| resource.clone());
                 let blocked_on = mutation.blocked_on.as_ref().map(|wait_paths| {
-                    let mut waits = Vec::new();
+                    let mut waits = Vec::with_capacity(wait_paths.len());
                     for wp in wait_paths {
                         let wait_res = resource.extended(wp).unwrap_or_else(|| resource.clone());
                         if !waits.contains(&wait_res) {
@@ -277,8 +271,15 @@ pub(super) fn record_async_worker_subjects(
         let Some(binding) = capture_argument_binding(places, arg) else {
             continue;
         };
-        let mapped_waits = entry.blocked_on.as_ref().map(|waits| {
-            let mut resolved = Vec::new();
+        let Some(targets) = binding.targets_at(&[]) else {
+            continue;
+        };
+        let resources = targets.resources();
+        if resources.is_empty() {
+            continue;
+        }
+        let mut mapped_waits = entry.blocked_on.as_ref().map(|waits| {
+            let mut resolved = Vec::with_capacity(waits.len());
             for w in waits {
                 let Some(w_arg) = actuals.get(w.parameter) else {
                     continue;
@@ -297,13 +298,17 @@ pub(super) fn record_async_worker_subjects(
             }
             resolved
         });
-        if let Some(targets) = binding.targets_at(&[]) {
-            for resource in targets.resources() {
-                let mutated = resource
-                    .extended(&entry.mutated.path)
-                    .unwrap_or_else(|| resource.clone());
-                insert_async_backed(async_backed, mutated, mapped_waits.clone());
-            }
+        let last = resources.len() - 1;
+        for (idx, resource) in resources.iter().enumerate() {
+            let mutated = resource
+                .extended(&entry.mutated.path)
+                .unwrap_or_else(|| resource.clone());
+            let waits = if idx == last {
+                mapped_waits.take()
+            } else {
+                mapped_waits.clone()
+            };
+            insert_async_backed(async_backed, mutated, waits);
         }
     }
 }
@@ -359,26 +364,33 @@ pub(super) fn propagate_cycle_wait_formals(
             });
             continue;
         };
-        // Collect exact observed field paths on `param_idx` when known; fall
+        // Check exact observed field paths on `param_idx` when known; fall
         // back to the parameter root only when the callee has no field list.
-        let param_paths: Vec<&[terminal_psi::StructuralPathSegment]> = callee_observed
-            .map(|obs| {
-                obs.iter()
-                    .filter(|s| s.parameter == param_idx)
-                    .map(|s| s.path.as_slice())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let has_param_paths =
+            callee_observed.is_some_and(|obs| obs.iter().any(|s| s.parameter == param_idx));
         let mut unbacked = false;
         for resource in targets.resources() {
             let check_backed = |res: &LockResource| -> bool {
-                if param_paths.is_empty() {
+                if !has_param_paths {
                     resource_is_async_backed(res, async_backed, guaranteed_writes)
                 } else {
-                    param_paths.iter().all(|suffix| {
-                        let projected = res.extended(suffix).unwrap_or_else(|| res.clone());
-                        resource_is_async_backed(&projected, async_backed, guaranteed_writes)
-                    })
+                    callee_observed
+                        .unwrap()
+                        .iter()
+                        .filter(|s| s.parameter == param_idx)
+                        .all(|s| {
+                            if s.path.is_empty() {
+                                resource_is_async_backed(res, async_backed, guaranteed_writes)
+                            } else {
+                                let projected =
+                                    res.extended(&s.path).unwrap_or_else(|| res.clone());
+                                resource_is_async_backed(
+                                    &projected,
+                                    async_backed,
+                                    guaranteed_writes,
+                                )
+                            }
+                        })
                 }
             };
             match resource {

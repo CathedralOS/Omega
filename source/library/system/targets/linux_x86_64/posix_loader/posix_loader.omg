@@ -1,0 +1,93 @@
+// Worker-side ELF loading. The sponsor admits the image before the worker
+// opens it. Image handles remain live until the isolated worker exits.
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/memory/unsafe.omg as authority;
+
+boundary trait PosixLoader {
+    machine open_image(
+        path: @[u8; 512],
+        flags: i32
+    ) -> u64
+        reaches |authority|::ForeignCodeExecution;
+    machine find_symbol(
+        image_handle: u64,
+        symbol: @[u8; 512]
+    ) -> u64
+        reaches |authority|::ForeignCodeExecution;
+    machine find_versioned_symbol(
+        image_handle: u64,
+        symbol: @[u8; 512],
+        version: @[u8; 512]
+    ) -> u64
+        reaches |authority|::ForeignCodeExecution;
+}
+
+public data LoadedProviderImage [copy] {
+    handle: u64;
+}
+
+// The worker is given an absolute, admitted image path by its sponsor.
+public machine open_provider_image(
+    path: @[u8]
+) -> LoadedProviderImage
+    reaches |authority|::ForeignCodeExecution
+    terminates?
+{
+    mutable terminated_path: [u8; 512];
+    transition path.length > 0 && path[0] == 47 && terminated_name(path, @mutable terminated_path) {
+        true -> LoadedProviderImage { handle: PosixLoader::open_image(@terminated_path, 2) },
+        _ -> LoadedProviderImage { handle: 0 }
+    }
+}
+
+// A null handle must never select the process-global symbol table. A null
+// result denotes a failed lookup and cannot be invoked by a worker.
+public machine provider_symbol(
+    image: LoadedProviderImage,
+    symbol: @[u8],
+    version: @[u8]
+) -> u64
+    reaches |authority|::ForeignCodeExecution
+    terminates?
+{
+    mutable terminated_symbol: [u8; 512];
+    mutable terminated_version: [u8; 512];
+    transition {
+        image.handle == 0 || !terminated_name(symbol, @mutable terminated_symbol) -> 0,
+        version.length == 0 -> PosixLoader::find_symbol(image.handle, @terminated_symbol),
+        terminated_name(version, @mutable terminated_version) -> PosixLoader::find_versioned_symbol(image.handle, @terminated_symbol, @terminated_version),
+        _ -> 0
+    }
+}
+
+machine terminated_name(
+    name: @[u8],
+    buffer: @mutable [u8; 512]
+) -> bool
+    terminates?
+{
+    transition name.length > 0 && name.length < 512 && |bytes|::no_nul(name) {
+        true -> copy_name(name, buffer, 0),
+        _ -> false
+    }
+
+    machine copy_name(
+        name: @[u8],
+        buffer: @mutable [u8; 512],
+        byte_index: u64
+    ) -> bool
+        requires name.length < 512, byte_index <= name.length
+        terminates?
+    {
+        transition byte_index < name.length {
+            true -> {
+                buffer[byte_index] = name[byte_index];
+                copy_name(name, buffer, byte_index + 1)
+            },
+            _ -> {
+                buffer[byte_index] = 0;
+                true
+            }
+        }
+    }
+}

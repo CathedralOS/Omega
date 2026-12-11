@@ -74,8 +74,15 @@ pub(super) fn licenses(
     granted: &[OperandLicense],
     law: &Law,
 ) -> (Vec<License>, Vec<Distribution>) {
-    let mut found: Vec<(u32, License)> = Vec::new();
-    let mut distributions: Vec<(u32, u32, bool, Distribution)> = Vec::new();
+    let mut found: Vec<License> = Vec::new();
+    let mut license_ops: Vec<u32> = Vec::new();
+    let mut op_slots: Vec<u32> = if granted.len() > 8 && declarations.len() < u32::MAX as usize {
+        vec![u32::MAX; declarations.len()]
+    } else {
+        Vec::new()
+    };
+    let mut distributions: Vec<Distribution> = Vec::new();
+    let mut dist_keys: Vec<(u32, u32, bool)> = Vec::new();
     for grant in granted
         .iter()
         .filter(|grant| grant.statement < law.statement)
@@ -94,48 +101,47 @@ pub(super) fn licenses(
         } = grant.law
         {
             // The first law stated for each pair of operations and side.
-            if !distributions
-                .iter()
-                .any(|known| (known.0, known.1, known.2) == (grant.operation, over, from_left))
-            {
+            let key = (grant.operation, over, from_left);
+            if !dist_keys.contains(&key) {
                 let outer = constant(arena, grant.operation);
                 let inner = constant(arena, over);
-                distributions.push((
-                    grant.operation,
-                    over,
+                dist_keys.push(key);
+                distributions.push(Distribution {
+                    outer,
+                    inner,
+                    carrier,
+                    law: proved,
                     from_left,
-                    Distribution {
-                        outer,
-                        inner,
-                        carrier,
-                        law: proved,
-                        from_left,
-                        product_first,
-                    },
-                ));
+                    product_first,
+                });
             }
             continue;
         }
-        let at = match found
-            .iter()
-            .position(|(operation, _)| *operation == grant.operation)
-        {
+        let existing = if let Some(&slot) = op_slots.get(grant.operation as usize) {
+            (slot != u32::MAX).then_some(slot as usize)
+        } else {
+            license_ops.iter().position(|&op| op == grant.operation)
+        };
+        let at = match existing {
             Some(at) => at,
             None => {
+                let index = found.len();
                 let operation = constant(arena, grant.operation);
-                found.push((
-                    grant.operation,
-                    License {
-                        operation,
-                        carrier,
-                        associates: None,
-                        commutes: None,
-                    },
-                ));
-                found.len() - 1
+                found.push(License {
+                    operation,
+                    carrier,
+                    associates: None,
+                    commutes: None,
+                });
+                if let Some(slot) = op_slots.get_mut(grant.operation as usize) {
+                    *slot = index as u32;
+                } else {
+                    license_ops.push(grant.operation);
+                }
+                index
             }
         };
-        let license = &mut found[at].1;
+        let license = &mut found[at];
         match grant.law {
             OperandLaw::Commutes => {
                 license.commutes.get_or_insert(proved);
@@ -148,10 +154,7 @@ pub(super) fn licenses(
             OperandLaw::Distributes { .. } => {}
         }
     }
-    (
-        found.into_iter().map(|(_, license)| license).collect(),
-        distributions.into_iter().map(|(.., law)| law).collect(),
-    )
+    (found, distributions)
 }
 
 /// What a case of a law may cite, as kernel terms of that case's context.

@@ -97,6 +97,7 @@ fn checked_private_entry_recipe_cannot_rebind_target() {
             terminal_psi::TargetMachineCallable::Machine(entry),
             std::slice::from_ref(&recipe),
             &NativeExecutionSelection {
+                x86_features: target::X86FeatureSet::EMPTY,
                 scope: None,
                 scalar_applications: None,
                 providers: &[],

@@ -50,15 +50,14 @@ impl BuildRecheck {
     pub(super) fn owed_by(product: &PlannedProduct) -> Option<(Self, Arc<()>)> {
         let evaluated = &product.evaluated;
         let constants = &evaluated.constants;
-        let reads_non_toolchain_constant = constants.read.iter().any(|read| {
-            read.declaration
-                .as_ref()
-                .is_none_or(|decl| !decl.source().origin.is_toolchain())
-        });
-        if evaluated.subject_validation != BuildSubjectValidation::NeedsOwnerCheck
-            && !reads_non_toolchain_constant
-            && !constants.folded_under_providers
-        {
+        let needs_recheck = evaluated.subject_validation == BuildSubjectValidation::NeedsOwnerCheck
+            || constants.folded_under_providers
+            || constants.read.iter().any(|read| {
+                read.declaration
+                    .as_ref()
+                    .is_none_or(|decl| !decl.source().origin.is_toolchain())
+            });
+        if !needs_recheck {
             return None;
         }
         let token = Arc::new(());
@@ -219,7 +218,7 @@ impl RecheckSlot {
 
 /// A Build recheck that may still be running. [`Self::join`] waits for it,
 /// running it on the calling thread if no worker has started it.
-pub(super) struct PendingRecheck(Arc<RecheckSlot>);
+pub(super) struct PendingRecheck(Option<Arc<RecheckSlot>>);
 
 impl PendingRecheck {
     fn start(job: impl FnOnce() -> CheckedBuildRecheck + Send + 'static) -> Self {
@@ -233,16 +232,23 @@ impl PendingRecheck {
             let shared = Arc::clone(&slot);
             worker_budget::spawn(move || shared.run_if_waiting());
         }
-        Self(slot)
+        Self(Some(slot))
     }
 
     /// The recheck's result. A panic inside the check resumes here.
-    fn join(self) -> Option<CheckedBuildRecheck> {
-        self.0.run_if_waiting();
-        let mut state = self.0.state();
+    fn join(mut self) -> Option<CheckedBuildRecheck> {
+        let slot = self.0.take()?;
+        let mut state = slot.state();
+        if matches!(*state, RecheckState::Waiting(_)) {
+            let job = match std::mem::replace(&mut *state, RecheckState::Spent) {
+                RecheckState::Waiting(job) => job,
+                _ => unreachable!("matched Waiting state"),
+            };
+            drop(state);
+            return Some(job());
+        }
         while matches!(*state, RecheckState::Running) {
-            state = self
-                .0
+            state = slot
                 .finished
                 .wait(state)
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -262,7 +268,10 @@ impl Drop for PendingRecheck {
     /// A recheck whose Product was abandoned is not started; one already
     /// running finishes on its worker and its result is discarded.
     fn drop(&mut self) {
-        let mut state = self.0.state();
+        let Some(slot) = self.0.take() else {
+            return;
+        };
+        let mut state = slot.state();
         if matches!(*state, RecheckState::Waiting(_)) {
             *state = RecheckState::Spent;
         }

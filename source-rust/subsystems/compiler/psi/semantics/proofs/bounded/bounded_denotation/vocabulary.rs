@@ -402,11 +402,10 @@ pub(super) fn fixed_magnitude(value: &BigInt) -> Option<(bool, u128)> {
     if value.bit_length() > u128::BITS as usize {
         return None;
     }
-    let (hi, lo) = value.abs().div_rem(&BigInt::from_u128(1_u128 << 64))?;
-    Some((
-        value.is_negative(),
-        (u128::from(hi.to_u64()?) << 64) | u128::from(lo.to_u64()?),
-    ))
+    let words = value.magnitude_words();
+    let lo = words.first().copied().unwrap_or(0);
+    let hi = words.get(1).copied().unwrap_or(0);
+    Some((value.is_negative(), (u128::from(hi) << 64) | u128::from(lo)))
 }
 
 pub(super) fn integer_value_of(value: &BigInt) -> Option<IntegerValue> {
@@ -515,22 +514,29 @@ pub(super) fn affine_root_premise(
 }
 
 pub(super) fn affine_carrier_endpoint_equality<'a>(
-    ity: IntegerType,
+    integer_type: IntegerType,
     lower: bool,
     endpoint: &'a ScalarTerm,
-    defs: &'a [(Proposition, TermHandle)],
+    premises: &'a [(Proposition, TermHandle)],
 ) -> Option<(Option<(TermHandle, &'a Proposition)>, ScalarTerm)> {
-    let val = if lower {
-        ity.minimum_value()
+    let endpoint_value = if lower {
+        integer_type.minimum_value()
     } else {
-        ity.maximum_value()
+        integer_type.maximum_value()
     }?;
-    let lit = ScalarTerm::integer(ity, val).expect("carrier endpoint is representable");
-    if endpoint.integer_value() == Some((ity, val)) {
-        return Some((None, lit));
+    if endpoint.integer_value() == Some((integer_type, endpoint_value)) {
+        let endpoint_literal = ScalarTerm::integer(integer_type, endpoint_value)
+            .expect("carrier endpoint is representable");
+        return Some((None, endpoint_literal));
     }
-    let (other, ev, prop) = affine_equality_for(defs, endpoint)?;
-    (other == &lit).then_some((Some((ev, prop)), lit))
+    let (other_endpoint, equality_proof, equality_proposition) =
+        affine_equality_for(premises, endpoint)?;
+    let endpoint_literal = ScalarTerm::integer(integer_type, endpoint_value)
+        .expect("carrier endpoint is representable");
+    (other_endpoint == &endpoint_literal).then_some((
+        Some((equality_proof, equality_proposition)),
+        endpoint_literal,
+    ))
 }
 
 pub(super) fn eval_closed_math(

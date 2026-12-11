@@ -1,0 +1,168 @@
+// Build ProgramLaunch pre-entry admission rules.
+// Mirrors `source-rust/subsystems/compiler/build/evaluation/host/programs/admission.rs` 1:1.
+
+public const PROGRAM_ACTION_OTHER: u8 = 0u8;
+public const PROGRAM_ACTION_LAUNCH: u8 = 1u8;
+public const PROGRAM_ACTION_DELEGATE: u8 = 2u8;
+
+public const PROGRAM_ADMISSION_OK: u8 = 0u8;
+public const PROGRAM_ADMISSION_LAUNCH_WITHOUT_PERMISSION: u8 = 1u8;
+public const PROGRAM_ADMISSION_INCONSISTENT_RESULT_SHAPE: u8 = 2u8;
+public const PROGRAM_ADMISSION_BINDING_NEEDS_CEILING: u8 = 3u8;
+public const PROGRAM_ADMISSION_MISSING_SUPERVISOR: u8 = 4u8;
+
+public data ProgramCallSummary [copy] {
+    is_imported: bool;
+    action: u8;
+    result_shape_identity: u64;
+}
+
+public data ProgramAdmissionResult [copy] {
+    status: u8;
+    reaches_launch: bool;
+    delegates_programs: bool;
+    has_result_shape: bool;
+    result_shape_identity: u64;
+}
+
+machine scan_program_calls(
+    calls: @[ProgramCallSummary],
+    call_count: u64,
+    call_index: u64,
+    allow_program_launch: bool,
+    reaches_launch: bool,
+    delegates_programs: bool,
+    has_result_shape: bool,
+    result_shape_identity: u64
+) -> ProgramAdmissionResult
+    requires call_count <= calls.length
+    requires call_index <= call_count
+    terminates by call_count - call_index
+{
+    match call_index < call_count {
+        true -> {
+            let call: ProgramCallSummary = calls[call_index];
+            match !call.is_imported {
+                true ->
+                    scan_program_calls(
+                        calls,
+                        call_count,
+                        call_index + 1u64,
+                        allow_program_launch,
+                        reaches_launch,
+                        delegates_programs,
+                        has_result_shape,
+                        result_shape_identity
+                    ),
+                false ->
+                    match call.action == PROGRAM_ACTION_LAUNCH {
+                        true ->
+                            match allow_program_launch {
+                                false ->
+                                    ProgramAdmissionResult {
+                                        status: PROGRAM_ADMISSION_LAUNCH_WITHOUT_PERMISSION,
+                                        reaches_launch: true,
+                                        delegates_programs: delegates_programs,
+                                        has_result_shape: has_result_shape,
+                                        result_shape_identity: result_shape_identity
+                                    },
+                                true ->
+                                    match has_result_shape && result_shape_identity != call.result_shape_identity {
+                                        true ->
+                                            ProgramAdmissionResult {
+                                                status: PROGRAM_ADMISSION_INCONSISTENT_RESULT_SHAPE,
+                                                reaches_launch: true,
+                                                delegates_programs: delegates_programs,
+                                                has_result_shape: true,
+                                                result_shape_identity: result_shape_identity
+                                            },
+                                        false ->
+                                            scan_program_calls(
+                                                calls,
+                                                call_count,
+                                                call_index + 1u64,
+                                                allow_program_launch,
+                                                true,
+                                                delegates_programs,
+                                                true,
+                                                call.result_shape_identity
+                                            )
+                                    }
+                            },
+                        false ->
+                            match call.action == PROGRAM_ACTION_DELEGATE {
+                                true ->
+                                    scan_program_calls(
+                                        calls,
+                                        call_count,
+                                        call_index + 1u64,
+                                        allow_program_launch,
+                                        reaches_launch,
+                                        true,
+                                        has_result_shape,
+                                        result_shape_identity
+                                    ),
+                                false ->
+                                    scan_program_calls(
+                                        calls,
+                                        call_count,
+                                        call_index + 1u64,
+                                        allow_program_launch,
+                                        reaches_launch,
+                                        delegates_programs,
+                                        has_result_shape,
+                                        result_shape_identity
+                                    )
+                            }
+                    }
+            }
+        },
+        false ->
+            ProgramAdmissionResult {
+                status: PROGRAM_ADMISSION_OK,
+                reaches_launch: reaches_launch,
+                delegates_programs: delegates_programs,
+                has_result_shape: has_result_shape,
+                result_shape_identity: result_shape_identity
+            }
+    }
+}
+
+public machine admit_program_installation(
+    calls: @[ProgramCallSummary],
+    call_count: u64,
+    allow_program_launch: bool,
+    binding_count: u64,
+    table_count: u64,
+    has_supervisor_worker: bool
+) -> ProgramAdmissionResult
+    requires call_count <= calls.length
+{
+    let scanned: ProgramAdmissionResult = scan_program_calls(calls, call_count, 0u64, allow_program_launch, false, false, false, 0u64);
+    match scanned.status != PROGRAM_ADMISSION_OK {
+        true -> scanned,
+        false ->
+            match (binding_count > 0u64 || table_count > 0u64) && !allow_program_launch {
+                true ->
+                    ProgramAdmissionResult {
+                        status: PROGRAM_ADMISSION_BINDING_NEEDS_CEILING,
+                        reaches_launch: scanned.reaches_launch,
+                        delegates_programs: scanned.delegates_programs,
+                        has_result_shape: scanned.has_result_shape,
+                        result_shape_identity: scanned.result_shape_identity
+                    },
+                false ->
+                    match (binding_count > 0u64 || table_count > 0u64) && !has_supervisor_worker {
+                        true ->
+                            ProgramAdmissionResult {
+                                status: PROGRAM_ADMISSION_MISSING_SUPERVISOR,
+                                reaches_launch: scanned.reaches_launch,
+                                delegates_programs: scanned.delegates_programs,
+                                has_result_shape: scanned.has_result_shape,
+                                result_shape_identity: scanned.result_shape_identity
+                            },
+                        false -> scanned
+                    }
+            }
+    }
+}

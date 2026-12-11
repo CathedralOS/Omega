@@ -371,15 +371,12 @@ impl Denotation {
             return Ok(self.bw_app1(decl, at));
         }
 
-        let mut a_bits = Vec::new();
-        let mut b_bits = Vec::new();
-        let (mut ta, mut tb) = (a, b);
-        while ta > 0 && tb > 0 {
-            a_bits.push((ta, (ta & 1) != 0));
-            b_bits.push((tb, (tb & 1) != 0));
-            ta >>= 1;
-            tb >>= 1;
-        }
+        let common_bits = (u128::BITS - a.leading_zeros()).min(u128::BITS - b.leading_zeros());
+        let (ta, tb) = if common_bits == u128::BITS {
+            (0, 0)
+        } else {
+            (a >> common_bits, b >> common_bits)
+        };
         let zero = self.binary_term(false, 0)?;
         let dbl = self.constant(core.int_double);
         let odd = self.constant(core.int_odd);
@@ -405,7 +402,9 @@ impl Denotation {
             self.bw_app1(decl, a_hi_t)
         };
 
-        for ((_, a_odd), (_, b_odd)) in a_bits.into_iter().rev().zip(b_bits.into_iter().rev()) {
+        for shift in (0..common_bits).rev() {
+            let a_odd = ((a >> shift) & 1) != 0;
+            let b_odd = ((b >> shift) & 1) != 0;
             let res_odd = if is_and {
                 a_odd && b_odd
             } else {
@@ -476,10 +475,19 @@ impl Denotation {
         defs: &[(Proposition, TermHandle)],
         goal: &Proposition,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        let (core, order, _, pow2, bw_ops, bw_laws) = self.integer_bitwise_laws()?;
-        let int = self.constant(core.int);
-        let zero = self.binary_term(false, 0)?;
-        let one = self.constant(core.int_one);
+        let scalar_i128 = |term: &ScalarTerm, expected: IntegerType| -> Option<i128> {
+            if let Some((ty, val)) = term.integer_value() {
+                if ty != expected {
+                    return None;
+                }
+                return match val {
+                    IntegerValue::Signed(v) => Some(v),
+                    IntegerValue::Unsigned(v) => i128::try_from(v).ok(),
+                };
+            }
+            let (ty, big) = term.integer_big()?;
+            (ty == expected).then(|| big.to_i128()).flatten()
+        };
 
         // 1. Extract operation (`&` or `|`), sibling literal/value, commutation, and definition equalities.
         let (integer_type, is_and, commuted, sibling, def_eq_info, lit_defs) =
@@ -557,12 +565,7 @@ impl Denotation {
                 _ => return Ok(None),
             };
 
-        let (m_val, sibling_eq) = if let Some((ty, big)) = sibling.integer_big()
-            && ty == integer_type
-        {
-            let Some(m) = big.to_i128() else {
-                return Ok(None);
-            };
+        let (m_val, lit_info) = if let Some(m) = scalar_i128(sibling, integer_type) {
             (m, None)
         } else if let Some((lit_prop, lit_ev, lit_term)) = lit_defs.iter().find_map(|(p, ev)| {
             let Proposition::Equal(l, r) = p else {
@@ -576,20 +579,10 @@ impl Denotation {
                 None
             }
         }) {
-            let Some((ty, big)) = lit_term.integer_big() else {
+            let Some(m) = scalar_i128(lit_term, integer_type) else {
                 return Ok(None);
             };
-            if ty != integer_type {
-                return Ok(None);
-            }
-            let Some(m) = big.to_i128() else {
-                return Ok(None);
-            };
-            let sib_t = self.fixed_scalar_term(sibling)?;
-            let lit_t = self.fixed_scalar_term(lit_term)?;
-            let eq_ty = self.denote(lit_prop)?;
-            let oriented = self.bw_orient_eq(eq_ty, sib_t, lit_t, lit_ev)?;
-            (m, Some((sib_t, oriented)))
+            (m, Some((lit_prop, lit_ev, lit_term)))
         } else {
             return Ok(None);
         };
@@ -615,11 +608,7 @@ impl Denotation {
             } else {
                 return None;
             };
-            let (ty, big) = ep.integer_big()?;
-            if ty != integer_type {
-                return None;
-            }
-            Some((is_lower, big.to_i128()?))
+            Some((is_lower, scalar_i128(ep, integer_type)?))
         };
         let (Some((mapped_is_lower, mapped_ep)), Some((other_is_lower, other_ep))) =
             (parse_bound(mapped), parse_bound(other))
@@ -629,17 +618,6 @@ impl Denotation {
         if mapped_is_lower == other_is_lower {
             return Ok(None);
         }
-        let mapped_ev = self.fst(root_ev);
-        let other_ev = self.snd(root_ev);
-        let (lower, upper, lower_ev, upper_ev) = if mapped_is_lower {
-            (mapped_ep, other_ep, mapped_ev, other_ev)
-        } else {
-            (other_ep, mapped_ep, other_ev, mapped_ev)
-        };
-        if lower < 0 || upper < lower {
-            return Ok(None);
-        }
-
         let goal_is_lower = match goal {
             Proposition::LessOrEqual(_, r) if r == &witness.target => true,
             Proposition::LessOrEqual(l, _) if l == &witness.target => false,
@@ -648,6 +626,36 @@ impl Denotation {
         if goal_is_lower != mapped_is_lower {
             return Ok(None);
         }
+        let (lower, upper) = if mapped_is_lower {
+            (mapped_ep, other_ep)
+        } else {
+            (other_ep, mapped_ep)
+        };
+        if lower < 0 || upper < lower {
+            return Ok(None);
+        }
+
+        let (core, order, _, pow2, bw_ops, bw_laws) = self.integer_bitwise_laws()?;
+        let int = self.constant(core.int);
+        let zero = self.binary_term(false, 0)?;
+        let one = self.constant(core.int_one);
+
+        let sibling_eq = if let Some((lit_prop, lit_ev, lit_term)) = lit_info {
+            let sib_t = self.fixed_scalar_term(sibling)?;
+            let lit_t = self.fixed_scalar_term(lit_term)?;
+            let eq_ty = self.denote(lit_prop)?;
+            let oriented = self.bw_orient_eq(eq_ty, sib_t, lit_t, lit_ev)?;
+            Some((sib_t, oriented))
+        } else {
+            None
+        };
+        let mapped_ev = self.fst(root_ev);
+        let other_ev = self.snd(root_ev);
+        let (lower_ev, upper_ev) = if mapped_is_lower {
+            (mapped_ev, other_ev)
+        } else {
+            (other_ev, mapped_ev)
+        };
 
         // 3. Compute shared prefix parameters.
         let k = (128 - (lower ^ upper).leading_zeros()) as usize;
