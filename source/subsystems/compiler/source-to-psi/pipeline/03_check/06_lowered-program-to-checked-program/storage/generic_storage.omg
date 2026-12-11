@@ -1,0 +1,379 @@
+// Stage 06 (`06_lowered-program-to-checked-program`) generic type-parameter storage validation.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/storage/generic_storage.rs`.
+//
+// Adopts an O(N) single-scan fast path when `generic_storage_count == 0` (avoiding
+// scratch allocation and sorting), guarded sorting on `> 1`, and O(1) dense type probes
+// before binary search.
+
+public const GENERIC_STORAGE_OK: u64 = 0u64;
+public const GENERIC_STORAGE_UNORDERED_TYPES: u64 = 1u64;
+public const GENERIC_STORAGE_DUP_CARRIER: u64 = 2u64;
+public const GENERIC_STORAGE_BAD_BINDER: u64 = 3u64;
+public const GENERIC_STORAGE_LOST_CARRIER: u64 = 4u64;
+public const GENERIC_STORAGE_CHANGED_BOUND: u64 = 5u64;
+public const GENERIC_STORAGE_UNCOVERED_TYPE_PARAM: u64 = 6u64;
+
+public data StructuralTypeMeta [copy] {
+    id: u64;
+    is_type_parameter: bool;
+    identity: u64;
+    declaration_identity: u64;
+    multiplicity: u64;
+    owns_linear_claim: bool;
+    no_code_affine_cleanup: bool;
+    descriptor_cleanup: bool;
+    has_nominal_cleanup: bool;
+    has_quotient_carrier: bool;
+    has_scalar_restriction: bool;
+    has_requires: bool;
+}
+
+public data GenericStorageSource [copy] {
+    storage: u64;
+    parameter_valid: bool;
+    parameter_id: u64;
+    ordinal: u64;
+    identity: u64;
+    multiplicity: u64;
+}
+
+machine types_strictly_ordered_loop(
+    types: @[StructuralTypeMeta],
+    count: u64,
+    index: u64
+) -> bool
+    requires count <= types.length
+    requires index <= count
+    terminates by count - index
+{
+    match count == 0u64 {
+        true -> true,
+        false ->
+            match index < count - 1u64 {
+                false -> true,
+                true ->
+                    match types[index].id >= types[index + 1u64].id {
+                        true -> false,
+                        false -> types_strictly_ordered_loop(types, count, index + 1u64)
+                    }
+            }
+    }
+}
+
+machine any_type_parameter_loop(
+    types: @[StructuralTypeMeta],
+    count: u64,
+    index: u64
+) -> bool
+    requires count <= types.length
+    requires index <= count
+    terminates by count - index
+{
+    match index < count {
+        false -> false,
+        true ->
+            match types[index].is_type_parameter {
+                true -> true,
+                false -> any_type_parameter_loop(types, count, index + 1u64)
+            }
+    }
+}
+
+machine collect_carriers_loop(
+    sources: @[GenericStorageSource],
+    count: u64,
+    index: u64,
+    scratch: @mutable [u64]
+)
+    requires count <= sources.length
+    requires count <= scratch.length
+    requires index <= count
+    terminates by count - index
+{
+    match index < count {
+        false -> {
+        },
+        true -> {
+            scratch[index] = sources[index].storage;
+            collect_carriers_loop(sources, count, index + 1u64, scratch)
+        }
+    }
+}
+
+machine insert_sorted_u64_loop(
+    buf: @mutable [u64],
+    key: u64,
+    pos: u64
+)
+    requires pos < buf.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            buf[0u64] = key;
+        },
+        false -> {
+            let prev: u64 = buf[pos - 1u64];
+            match prev > key {
+                true -> {
+                    buf[pos] = prev;
+                    insert_sorted_u64_loop(buf, key, pos - 1u64)
+                },
+                false -> {
+                    buf[pos] = key;
+                }
+            }
+        }
+    }
+}
+
+machine sort_u64_loop(
+    buf: @mutable [u64],
+    count: u64,
+    index: u64
+)
+    requires count <= buf.length
+    requires index <= count
+    terminates by count - index
+{
+    match index < count {
+        false -> {
+        },
+        true -> {
+            let key: u64 = buf[index];
+            insert_sorted_u64_loop(buf, key, index);
+            sort_u64_loop(buf, count, index + 1u64)
+        }
+    }
+}
+
+machine has_dup_u64_loop(
+    sorted: @[u64],
+    count: u64,
+    index: u64
+) -> bool
+    requires count <= sorted.length
+    requires index <= count
+    terminates by count - index
+{
+    match count == 0u64 {
+        true -> false,
+        false ->
+            match index < count - 1u64 {
+                false -> false,
+                true ->
+                    match sorted[index] == sorted[index + 1u64] {
+                        true -> true,
+                        false -> has_dup_u64_loop(sorted, count, index + 1u64)
+                    }
+            }
+    }
+}
+
+machine binary_search_u64_loop(
+    sorted: @[u64],
+    lo: u64,
+    hi: u64,
+    target: u64,
+    fuel: u64
+) -> bool
+    requires lo <= hi
+    requires hi <= sorted.length
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let value: u64 = sorted[mid];
+            match value == target {
+                true -> true,
+                false ->
+                    match value < target {
+                        true -> binary_search_u64_loop(sorted, mid + 1u64, hi, target, fuel - 1u64),
+                        false -> binary_search_u64_loop(sorted, lo, mid, target, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine find_type_bsearch_loop(
+    types: @[StructuralTypeMeta],
+    lo: u64,
+    hi: u64,
+    target_id: u64,
+    fuel: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= types.length
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> types.length,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let value: u64 = types[mid].id;
+            match value == target_id {
+                true -> mid,
+                false ->
+                    match value < target_id {
+                        true -> find_type_bsearch_loop(types, mid + 1u64, hi, target_id, fuel - 1u64),
+                        false -> find_type_bsearch_loop(types, lo, mid, target_id, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+// O(1) dense probe at `target_id - 1` before binary search.
+machine find_type_meta(
+    types: @[StructuralTypeMeta],
+    type_count: u64,
+    target_id: u64
+) -> u64
+    requires type_count <= types.length
+{
+    let dense_hit: bool = match target_id > 0u64 && target_id <= type_count {
+        true -> types[target_id - 1u64].id == target_id,
+        false -> false
+    };
+    match dense_hit {
+        true -> target_id - 1u64,
+        false -> {
+            let found: u64 = find_type_bsearch_loop(types, 0u64, type_count, target_id, 64u64);
+            match found < type_count {
+                true -> found,
+                false -> type_count
+            }
+        }
+    }
+}
+
+machine check_generic_sources_loop(
+    sources: @[GenericStorageSource],
+    source_count: u64,
+    generic_binders: @[u64],
+    binder_count: u64,
+    types: @[StructuralTypeMeta],
+    type_count: u64,
+    index: u64
+) -> u64
+    requires source_count <= sources.length
+    requires binder_count <= generic_binders.length
+    requires type_count <= types.length
+    requires index <= source_count
+    terminates by source_count - index
+{
+    match index < source_count {
+        false -> GENERIC_STORAGE_OK,
+        true -> {
+            let src: GenericStorageSource = sources[index];
+            let binder_ok: bool = match src.parameter_valid && src.ordinal < binder_count {
+                true -> generic_binders[src.ordinal] == src.parameter_id,
+                false -> false
+            };
+            match binder_ok {
+                false -> GENERIC_STORAGE_BAD_BINDER,
+                true -> {
+                    let slot: u64 = find_type_meta(types, type_count, src.storage);
+                    match slot < type_count {
+                        false -> GENERIC_STORAGE_LOST_CARRIER,
+                        true -> {
+                            let row: StructuralTypeMeta = types[slot];
+                            let bound_broken: bool = !row.is_type_parameter || src.identity == 0u64 || row.identity != src.identity || row.declaration_identity != row.identity
+                                || row.multiplicity != src.multiplicity || row.owns_linear_claim || row.no_code_affine_cleanup || row.descriptor_cleanup
+                                || row.has_nominal_cleanup || row.has_quotient_carrier || row.has_scalar_restriction || row.has_requires;
+                            match bound_broken {
+                                true -> GENERIC_STORAGE_CHANGED_BOUND,
+                                false -> check_generic_sources_loop(sources, source_count, generic_binders, binder_count, types, type_count, index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_all_type_params_covered_loop(
+    types: @[StructuralTypeMeta],
+    type_count: u64,
+    sorted_declared: @[u64],
+    declared_count: u64,
+    index: u64
+) -> bool
+    requires type_count <= types.length
+    requires declared_count <= sorted_declared.length
+    requires index <= type_count
+    terminates by type_count - index
+{
+    match index < type_count {
+        false -> true,
+        true -> {
+            let row: StructuralTypeMeta = types[index];
+            let covered: bool = match row.is_type_parameter {
+                false -> true,
+                true -> binary_search_u64_loop(sorted_declared, 0u64, declared_count, row.id, 64u64)
+            };
+            match covered {
+                false -> false,
+                true -> check_all_type_params_covered_loop(types, type_count, sorted_declared, declared_count, index + 1u64)
+            }
+        }
+    }
+}
+
+// Validate generic type-parameter storage carriers and invariants.
+// Mirrors `generic_storage::declared` with a zero-scratch fast path when
+// `source_count == 0` and dense O(1) type lookup probes.
+public machine validate_generic_storage(
+    types: @[StructuralTypeMeta],
+    type_count: u64,
+    sources: @[GenericStorageSource],
+    source_count: u64,
+    generic_binders: @[u64],
+    binder_count: u64,
+    scratch_declared: @mutable [u64]
+) -> u64
+    requires type_count <= types.length
+    requires source_count <= sources.length
+    requires source_count <= scratch_declared.length
+    requires binder_count <= generic_binders.length
+{
+    match types_strictly_ordered_loop(types, type_count, 0u64) {
+        false -> GENERIC_STORAGE_UNORDERED_TYPES,
+        true ->
+            match source_count == 0u64 {
+                true ->
+                    match any_type_parameter_loop(types, type_count, 0u64) {
+                        true -> GENERIC_STORAGE_UNCOVERED_TYPE_PARAM,
+                        false -> GENERIC_STORAGE_OK
+                    },
+                false -> {
+                    collect_carriers_loop(sources, source_count, 0u64, scratch_declared);
+                    match source_count > 1u64 {
+                        true -> {
+                            sort_u64_loop(scratch_declared, source_count, 1u64);
+                        },
+                        false -> {
+                        }
+                    };
+                    match has_dup_u64_loop(scratch_declared, source_count, 0u64) {
+                        true -> GENERIC_STORAGE_DUP_CARRIER,
+                        false -> {
+                            let src_status: u64 = check_generic_sources_loop(sources, source_count, generic_binders, binder_count, types, type_count, 0u64);
+                            match src_status != GENERIC_STORAGE_OK {
+                                true -> src_status,
+                                false ->
+                                    match check_all_type_params_covered_loop(types, type_count, scratch_declared, source_count, 0u64) {
+                                        true -> GENERIC_STORAGE_OK,
+                                        false -> GENERIC_STORAGE_UNCOVERED_TYPE_PARAM
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
