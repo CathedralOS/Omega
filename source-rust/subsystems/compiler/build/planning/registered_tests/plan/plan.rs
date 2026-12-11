@@ -37,6 +37,22 @@ pub(super) struct CohortKey {
     run_psi: bool,
 }
 
+impl CohortKey {
+    pub(super) fn matches_root(
+        &self,
+        root: &TestRoot,
+        target: TargetProfile,
+        request: TestExecution,
+    ) -> bool {
+        let (_, compile_native, run_psi) = PlannedTest::engines_for(root, target, request);
+        self.private_filesystem == root.inputs.private_filesystem
+            && self.compile_native == compile_native
+            && self.run_psi == run_psi
+            && self.finite_input == super::standard_input(&root.inputs, target).is_some()
+            && self.providers == root.providers
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Engines {
     pub(super) psi: Destination,
@@ -691,5 +707,43 @@ impl PlannedTest {
             .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
         };
         (vec![row], psi_dur, native_dur)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn destination_run_escalates_unavailable_when_required() {
+        let required_unavailable = Destination {
+            policy: TestEnginePolicy::Required,
+            unavailable: Some("cross target"),
+        };
+        assert!(!required_unavailable.scheduled());
+        assert!(matches!(
+            required_unavailable.run(|| unreachable!("unavailable engine must not run")),
+            Err(EngineError::Incomplete(message)) if message.contains("cross target")
+        ));
+
+        let optional_unavailable = Destination {
+            policy: TestEnginePolicy::IfAvailable,
+            unavailable: Some("cross target"),
+        };
+        assert!(!optional_unavailable.scheduled());
+        assert!(matches!(
+            optional_unavailable.run(|| unreachable!("unavailable engine must not run")),
+            Err(EngineError::Unavailable(message)) if message == "cross target"
+        ));
+
+        let disabled = Destination {
+            policy: TestEnginePolicy::Disabled,
+            unavailable: None,
+        };
+        assert!(!disabled.scheduled());
+        assert!(matches!(
+            disabled.run(|| unreachable!("disabled engine must not run")),
+            Err(EngineError::Unavailable(message)) if message.contains("disabled")
+        ));
     }
 }

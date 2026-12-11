@@ -239,7 +239,7 @@ fn collect_wasi_private_filesystem<'a>(
     working: &Path,
     expected_paths: impl Iterator<Item = &'a Vec<u8>>,
 ) -> Result<Vec<Option<Vec<u8>>>, EngineError> {
-    let mut observed = Vec::new();
+    let mut observed = Vec::with_capacity(expected_paths.size_hint().0);
     for relative_bytes in expected_paths {
         let (relative, clean) = validate_private_relative_path(relative_bytes)?;
         let path = working.join(clean);
@@ -320,18 +320,24 @@ fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
             .any(|window| window == needle)
 }
 
+const MAX_WASM_COMPONENT_SCAN_DEPTH: usize = 32;
+
 /// Inspect a core Wasm binary (or component containing core modules) for a shared memory (`flags & 0x02`).
 pub fn wasm_uses_shared_memory(bytes: &[u8]) -> bool {
+    wasm_uses_shared_memory_bounded(bytes, MAX_WASM_COMPONENT_SCAN_DEPTH)
+}
+
+fn wasm_uses_shared_memory_bounded(bytes: &[u8], remaining_depth: usize) -> bool {
     if bytes.starts_with(b"\0asm\x01\0\0\0") {
         return core_module_uses_shared_memory(&bytes[8..]);
     }
-    if bytes.starts_with(b"\0asm\x0d\0\x01\0") {
-        return component_uses_shared_memory(&bytes[8..]);
+    if remaining_depth > 0 && bytes.starts_with(b"\0asm\x0d\0\x01\0") {
+        return component_uses_shared_memory(&bytes[8..], remaining_depth - 1);
     }
     false
 }
 
-fn component_uses_shared_memory(mut rest: &[u8]) -> bool {
+fn component_uses_shared_memory(mut rest: &[u8], remaining_depth: usize) -> bool {
     while !rest.is_empty() {
         let (&id, after_id) = match rest.split_first() {
             Some(pair) => pair,
@@ -345,7 +351,7 @@ fn component_uses_shared_memory(mut rest: &[u8]) -> bool {
             break;
         };
         rest = &payload_start[len..];
-        if id == 1 && wasm_uses_shared_memory(payload) {
+        if id == 1 && wasm_uses_shared_memory_bounded(payload, remaining_depth) {
             return true;
         }
     }
@@ -358,6 +364,12 @@ fn core_module_uses_shared_memory(mut rest: &[u8]) -> bool {
             Some(pair) => pair,
             None => break,
         };
+        // Standard core Wasm sections appear in strictly increasing section ID
+        // order (custom section 0 may appear anywhere), so once we pass section
+        // 5 (Memory), neither Import (2) nor Memory (5) can appear again.
+        if id > 5 {
+            break;
+        }
         let Some((len, payload_start)) = read_leb_u32(after_id) else {
             break;
         };
@@ -467,6 +479,9 @@ fn read_leb_u64(mut bytes: &[u8]) -> Option<(u64, &[u8])> {
     loop {
         let (&byte, rest) = bytes.split_first()?;
         bytes = rest;
+        if shift == 63 && (byte & 0x7e) != 0 {
+            return None;
+        }
         result |= u64::from(byte & 0x7f).checked_shl(shift)?;
         if (byte & 0x80) == 0 {
             return Some((result, bytes));
@@ -556,6 +571,35 @@ mod tests {
             0x05, 0x04, 0x01, 0x07, 0x01, 0x10,
         ];
         assert!(wasm_uses_shared_memory(&shared64));
+
+        // Core module importing a shared memory in section 2, wrapped in a component (section 1)
+        let imported_shared = [
+            0x00, b'a', b's', b'm', 0x01, 0x00, 0x00, 0x00, // core header
+            0x02, 0x09, 0x01, // import section, 9 bytes, 1 import
+            0x01, b'e', 0x01, b'm', // module "e", field "m"
+            0x02, 0x03, 0x01, 0x04, // memory import, flags=0x03 (shared+max), min=1, max=4
+        ];
+        assert!(wasm_uses_shared_memory(&imported_shared));
+        let mut component = vec![
+            0x00,
+            b'a',
+            b's',
+            b'm',
+            0x0d,
+            0x00,
+            0x01,
+            0x00, // component header
+            0x01,
+            imported_shared.len() as u8, // core module section
+        ];
+        component.extend_from_slice(&imported_shared);
+        assert!(wasm_uses_shared_memory(&component));
+
+        // LEB128 u64 boundary: accepts u64::MAX, rejects overflow on the 10th byte
+        let max_u64_leb = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01];
+        assert_eq!(read_leb_u64(&max_u64_leb), Some((u64::MAX, &[][..])));
+        let overflow_u64_leb = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02];
+        assert_eq!(read_leb_u64(&overflow_u64_leb), None);
     }
 
     #[test]
