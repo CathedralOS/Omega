@@ -1,0 +1,8 @@
+use native_entry_bridge_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "entry_planning_native_entry_bridge" };
+    _ = builder.tests.group::<|test|::NativeEntryBridgeTests::run>();
+}

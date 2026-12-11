@@ -1,0 +1,405 @@
+use protocol.omg as pr;
+use native_entry_bridge.omg as neb;
+
+public data Trap {}
+
+public trait NativeEntryBridgeTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine last_op_kind(
+    ops: @[|neb|::BridgeOpRow],
+    op_count: u64
+) -> u64
+    crashes? Trap
+{
+    match op_count >= 1u64 && op_count <= ops.length {
+        true -> ops[op_count - 1u64].op_kind,
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_placement(
+) -> |pr|::ValuePlacementSpec {
+    |pr|::ValuePlacementSpec {
+        class_kind: |pr|::CLASS_INTEGER,
+        byte_size: 8u32,
+        alignment: 8u16,
+        is_indirect: false,
+        has_copy_offset: false,
+        copy_offset: 0u32,
+        reg_mask: 0u64,
+        has_stack_piece: false,
+        max_stack_end: 0u32,
+        primary_reg: 0u64,
+        pointer_in_reg: false,
+        pointer_reg: 0u64,
+        pointer_stack_offset: 0u32
+    }
+}
+
+machine empty_state(
+    arch: u64
+) -> |pr|::InboundStateSpec {
+    |pr|::InboundStateSpec {
+        initial_arch: arch,
+        saved_state: 0u16,
+        restored_state: 0u16,
+        interrupted_state: 0u16,
+        permitted_transitive_use: 0u16,
+        stack_kind: |pr|::STACK_DEDICATED,
+        preemption: |pr|::PREEMPT_MASKED
+    }
+}
+
+public machine test_ordinary_call_return_bridge_x64_and_aarch64()
+    satisfies NativeEntryBridgeTests::run
+    crashes? Trap
+    terminates?
+{
+    let src_p0: |pr|::ValuePlacementSpec = |pr|::ValuePlacementSpec {
+        class_kind: |pr|::CLASS_INTEGER,
+        byte_size: 8u32,
+        alignment: 8u16,
+        is_indirect: false,
+        has_copy_offset: false,
+        copy_offset: 0u32,
+        reg_mask: |pr|::reg_bit(|pr|::REG_X86_RDI),
+        has_stack_piece: false,
+        max_stack_end: 0u32,
+        primary_reg: |pr|::REG_X86_RDI,
+        pointer_in_reg: false,
+        pointer_reg: 0u64,
+        pointer_stack_offset: 0u32
+    };
+    let dst_p0: |pr|::ValuePlacementSpec = |pr|::ValuePlacementSpec {
+        class_kind: |pr|::CLASS_BORROWED_SCALAR,
+        byte_size: 8u32,
+        alignment: 8u16,
+        is_indirect: false,
+        has_copy_offset: false,
+        copy_offset: 0u32,
+        reg_mask: |pr|::reg_bit(|pr|::REG_X86_RCX),
+        has_stack_piece: false,
+        max_stack_end: 0u32,
+        primary_reg: |pr|::REG_X86_RCX,
+        pointer_in_reg: false,
+        pointer_reg: 0u64,
+        pointer_stack_offset: 0u32
+    };
+    let internal_params: [|pr|::ValuePlacementSpec; 1] = [dst_p0];
+    let inbound_params: [|pr|::ValuePlacementSpec; 1] = [src_p0];
+    let joins: [|neb|::ParameterJoinSpec; 1] = [|neb|::ParameterJoinSpec { inbound_ordinal: 0u32, scalar_codec: 7u64 }];
+    let x64_req: |neb|::NativeEntryBridgeRequestSpec = |neb|::NativeEntryBridgeRequestSpec {
+        arch: |pr|::ARCH_X86_64,
+        internal_arch: |pr|::ARCH_X86_64,
+        inbound_arch: |pr|::ARCH_X86_64,
+        internal_control: |pr|::CTRL_CALL_RETURN,
+        inbound_control: |pr|::CTRL_CALL_RETURN,
+        internal_stack_align: 16u16,
+        inbound_stack_align: 16u16,
+        internal_shadow_bytes: 0u16,
+        internal_has_callbacks: false,
+        inbound_has_callbacks: false,
+        internal_ordinary_clobbers: |pr|::reg_bit(|pr|::REG_X86_RBX) | |pr|::reg_bit(|pr|::REG_X86_R10),
+        inbound_ordinary_clobbers: |pr|::reg_bit(|pr|::REG_X86_R10) | |pr|::reg_bit(|pr|::REG_X86_R11) | |pr|::reg_bit(|pr|::REG_X86_RCX),
+        has_result: false,
+        internal_has_result: false,
+        inbound_has_result: false,
+        internal_result: empty_placement(),
+        inbound_result: empty_placement(),
+        inbound_state: empty_state(|pr|::ARCH_X86_64),
+        body_footprint: |pr|::BodyFootprintSpec {
+            present: false,
+            registers_mask: 0u64,
+            machine_state: 0u16,
+            clobbered_state: 0u16
+        },
+        stack_commit_granule: 4096u64
+    };
+    mutable ops: [|neb|::BridgeOpRow; 64];
+    let res: |neb|::BridgePlanResult = |neb|::plan_native_entry_bridge(x64_req, @internal_params[..], @inbound_params[..], @joins[..], 1u64, @mutable ops[..]);
+    assert_true(res.status == |pr|::NEB_OK);
+    assert_true(res.scratch == |pr|::REG_X86_R10);
+    assert_true(res.preserved_count == 1u64);
+    assert_true(res.frame_bytes == 40u32);
+    assert_true(ops[0u64].op_kind == |pr|::OP_FRAME_PROLOGUE);
+    assert_true(last_op_kind(@ops[..], res.op_count) == |pr|::OP_RETURN);
+
+    let a64_req: |neb|::NativeEntryBridgeRequestSpec = |neb|::NativeEntryBridgeRequestSpec {
+        arch: |pr|::ARCH_AARCH64,
+        internal_arch: |pr|::ARCH_AARCH64,
+        inbound_arch: |pr|::ARCH_AARCH64,
+        internal_control: |pr|::CTRL_CALL_RETURN,
+        inbound_control: |pr|::CTRL_CALL_RETURN,
+        internal_stack_align: 16u16,
+        inbound_stack_align: 16u16,
+        internal_shadow_bytes: 0u16,
+        internal_has_callbacks: false,
+        inbound_has_callbacks: false,
+        internal_ordinary_clobbers: |pr|::reg_bit(9u64),
+        inbound_ordinary_clobbers: |pr|::reg_bit(16u64) | |pr|::reg_bit(17u64) | |pr|::reg_bit(9u64),
+        has_result: true,
+        internal_has_result: true,
+        inbound_has_result: true,
+        internal_result: empty_placement(),
+        inbound_result: empty_placement(),
+        inbound_state: empty_state(|pr|::ARCH_AARCH64),
+        body_footprint: |pr|::BodyFootprintSpec {
+            present: false,
+            registers_mask: 0u64,
+            machine_state: 0u16,
+            clobbered_state: 0u16
+        },
+        stack_commit_granule: 4096u64
+    };
+    let a64_res: |neb|::BridgePlanResult = |neb|::plan_native_entry_bridge(
+        a64_req,
+        @internal_params[..],
+        @inbound_params[..],
+        @joins[..],
+        0u64,
+        @mutable ops[..]
+    );
+    assert_true(a64_res.status == |pr|::NEB_OK);
+    assert_true(a64_res.scratch == 16u64);
+    assert_true(a64_res.address_scratch == 17u64);
+    assert_true(ops[1u64].reg_id == |pr|::REG_A64_X30);
+    assert_true(a64_res.frame_bytes == 16u32);
+
+    let dup_joins: [|neb|::ParameterJoinSpec; 2] = [
+        |neb|::ParameterJoinSpec { inbound_ordinal: 0u32, scalar_codec: 0u64 },
+        |neb|::ParameterJoinSpec { inbound_ordinal: 0u32, scalar_codec: 0u64 }
+    ];
+    let two_p: [|pr|::ValuePlacementSpec; 2] = [empty_placement(), empty_placement()];
+    assert_true(|neb|::plan_native_entry_bridge(x64_req, @two_p[..], @two_p[..], @dup_joins[..], 2u64, @mutable ops[..]).status == |pr|::NEB_INVALID_PARAMETER_JOIN);
+}
+
+public machine test_interrupt_return_protocol_and_vector_rejection()
+    satisfies NativeEntryBridgeTests::run
+    crashes? Trap
+    terminates?
+{
+    let good_state: |pr|::InboundStateSpec = |pr|::InboundStateSpec {
+        initial_arch: |pr|::ARCH_X86_64,
+        saved_state: |pr|::ST_INTERRUPT_RESTORED,
+        restored_state: |pr|::ST_INTERRUPT_RESTORED,
+        interrupted_state: |pr|::ST_INTERRUPT_RESTORED | |pr|::ST_VECTOR,
+        permitted_transitive_use: |pr|::ST_INTERRUPT_RESTORED,
+        stack_kind: |pr|::STACK_DEDICATED,
+        preemption: |pr|::PREEMPT_MASKED
+    };
+    let good_fp: |pr|::BodyFootprintSpec = |pr|::BodyFootprintSpec {
+        present: true,
+        registers_mask: |pr|::reg_bit(|pr|::REG_X86_RAX),
+        machine_state: |pr|::ST_GPRS | |pr|::ST_FLAGS,
+        clobbered_state: |pr|::ST_GPRS | |pr|::ST_FLAGS
+    };
+    let proto: |pr|::EntryProtocolResult = |pr|::select_entry_protocol(|pr|::ARCH_X86_64, |pr|::CTRL_INTERRUPT_RETURN, 16u16, false, good_state, 0u64, good_fp);
+    assert_true(proto.status == |pr|::NEB_OK);
+    assert_true(proto.incoming_argument_bias == 40u32);
+    assert_true(proto.frame_alignment_padding == 8u32);
+    assert_true(proto.before_body_op == |pr|::OP_CLEAR_DIRECTION);
+    assert_true(proto.return_op == |pr|::OP_INTERRUPT_RETURN);
+    assert_true(proto.preserved_registers_mask == |pr|::X86_SAVED_GPRS_MASK);
+
+    let gpr_only_clob: u64 = |pr|::checked_body_clobbers(|pr|::reg_bit(|pr|::REG_X86_RAX) | |pr|::reg_bit(32u64), good_fp);
+    assert_true(gpr_only_clob == |pr|::reg_bit(|pr|::REG_X86_RAX));
+
+    let missing_fp: |pr|::BodyFootprintSpec = |pr|::BodyFootprintSpec {
+        present: false,
+        registers_mask: 0u64,
+        machine_state: 0u16,
+        clobbered_state: 0u16
+    };
+    assert_true(|pr|::select_entry_protocol(|pr|::ARCH_X86_64, |pr|::CTRL_INTERRUPT_RETURN, 16u16, false, good_state, 0u64, missing_fp).status == |pr|::NEB_MISSING_INTERRUPT_FOOTPRINT);
+    assert_true(|pr|::select_entry_protocol(|pr|::ARCH_AARCH64, |pr|::CTRL_INTERRUPT_RETURN, 16u16, false, good_state, 0u64, good_fp).status == |pr|::NEB_UNSUPPORTED_ENTRY_CONTROL);
+}
+
+public machine test_installed_interrupt_bridge_21_word_arrival_frame()
+    satisfies NativeEntryBridgeTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|pr|::arrival_frame_saved_offset(0u64) == 112u32);
+    assert_true(|pr|::arrival_frame_saved_offset(1u64) == 88u32);
+    assert_true(|pr|::arrival_frame_saved_offset(6u64) == 80u32);
+    assert_true(|pr|::arrival_frame_saved_offset(14u64) == 0u32);
+
+    let req: |neb|::NativeEntryBridgeRequestSpec = |neb|::NativeEntryBridgeRequestSpec {
+        arch: |pr|::ARCH_X86_64,
+        internal_arch: |pr|::ARCH_X86_64,
+        inbound_arch: |pr|::ARCH_X86_64,
+        internal_control: |pr|::CTRL_CALL_RETURN,
+        inbound_control: |pr|::CTRL_INTERRUPT_RETURN,
+        internal_stack_align: 16u16,
+        inbound_stack_align: 16u16,
+        internal_shadow_bytes: 0u16,
+        internal_has_callbacks: false,
+        inbound_has_callbacks: false,
+        internal_ordinary_clobbers: 0u64,
+        inbound_ordinary_clobbers: 0u64,
+        has_result: false,
+        internal_has_result: false,
+        inbound_has_result: false,
+        internal_result: empty_placement(),
+        inbound_result: empty_placement(),
+        inbound_state: |pr|::InboundStateSpec {
+            initial_arch: |pr|::ARCH_X86_64,
+            saved_state: |pr|::ST_INTERRUPT_RESTORED,
+            restored_state: |pr|::ST_INTERRUPT_RESTORED,
+            interrupted_state: |pr|::ST_INTERRUPT_RESTORED,
+            permitted_transitive_use: |pr|::ST_INTERRUPT_RESTORED,
+            stack_kind: |pr|::STACK_DEDICATED,
+            preemption: |pr|::PREEMPT_MASKED
+        },
+        body_footprint: |pr|::BodyFootprintSpec {
+            present: true,
+            registers_mask: |pr|::reg_bit(|pr|::REG_X86_RAX),
+            machine_state: |pr|::ST_GPRS | |pr|::ST_FLAGS,
+            clobbered_state: |pr|::ST_GPRS | |pr|::ST_FLAGS
+        },
+        stack_commit_granule: 4096u64
+    };
+    let plan: |neb|::InstalledInterruptPlanSpec = |neb|::InstalledInterruptPlanSpec {
+        canonical_geometry: true,
+        protocol_kind: |pr|::PROTO_ACTIVE,
+        frame_kind: |pr|::FRAME_NO_ERROR_CODE,
+        hardware_frame_bytes: 40u32,
+        root_slot_from_top: 56u32,
+        saved_register_bytes: 120u32,
+        anchor_gate_byte_offset: 0u32,
+        table_bytes: 4096u32
+    };
+    let ack_place: |pr|::ValuePlacementSpec = |pr|::ValuePlacementSpec {
+        class_kind: |pr|::CLASS_INTEGER_AGG,
+        byte_size: |pr|::ACK_BYTES,
+        alignment: |pr|::ACK_ALIGNMENT,
+        is_indirect: false,
+        has_copy_offset: false,
+        copy_offset: 0u32,
+        reg_mask: |pr|::reg_bit(|pr|::REG_X86_RDI),
+        has_stack_piece: false,
+        max_stack_end: 0u32,
+        primary_reg: |pr|::REG_X86_RDI,
+        pointer_in_reg: false,
+        pointer_reg: 0u64,
+        pointer_stack_offset: 0u32
+    };
+    let join: |neb|::ParameterJoinSpec = |neb|::ParameterJoinSpec { inbound_ordinal: 0u32, scalar_codec: 0u64 };
+    mutable ops: [|neb|::BridgeOpRow; 96];
+    let res: |neb|::BridgePlanResult = |neb|::plan_installed_interrupt_entry_bridge(req, plan, ack_place, ack_place, join, 1u64, @mutable ops[..]);
+    assert_true(res.status == |pr|::NEB_OK);
+    assert_true(res.local_bytes == 224u32);
+    assert_true(res.frame_bytes == 400u32);
+    assert_true(res.preserved_count == 15u64);
+    assert_true(ops[0u64].op_kind == |pr|::OP_X86_ADJUST_STACK);
+    assert_true(ops[0u64].size_or_val == 16u32);
+    assert_true(last_op_kind(@ops[..], res.op_count) == |pr|::OP_INTERRUPT_RETURN);
+}
+
+public machine test_installed_fatal_context_bridge_and_guards()
+    satisfies NativeEntryBridgeTests::run
+    crashes? Trap
+    terminates?
+{
+    let req: |neb|::NativeEntryBridgeRequestSpec = |neb|::NativeEntryBridgeRequestSpec {
+        arch: |pr|::ARCH_X86_64,
+        internal_arch: |pr|::ARCH_X86_64,
+        inbound_arch: |pr|::ARCH_X86_64,
+        internal_control: |pr|::CTRL_CALL_RETURN,
+        inbound_control: |pr|::CTRL_INTERRUPT_RETURN,
+        internal_stack_align: 16u16,
+        inbound_stack_align: 16u16,
+        internal_shadow_bytes: 0u16,
+        internal_has_callbacks: false,
+        inbound_has_callbacks: false,
+        internal_ordinary_clobbers: 0u64,
+        inbound_ordinary_clobbers: 0u64,
+        has_result: false,
+        internal_has_result: false,
+        inbound_has_result: false,
+        internal_result: empty_placement(),
+        inbound_result: empty_placement(),
+        inbound_state: |pr|::InboundStateSpec {
+            initial_arch: |pr|::ARCH_X86_64,
+            saved_state: 0u16,
+            restored_state: 0u16,
+            interrupted_state: 0u16,
+            permitted_transitive_use: |pr|::ST_GPRS | |pr|::ST_FLAGS,
+            stack_kind: |pr|::STACK_INTERRUPTED,
+            preemption: |pr|::PREEMPT_MASKED
+        },
+        body_footprint: |pr|::BodyFootprintSpec {
+            present: true,
+            registers_mask: |pr|::reg_bit(|pr|::REG_X86_RAX),
+            machine_state: |pr|::ST_GPRS | |pr|::ST_FLAGS,
+            clobbered_state: |pr|::ST_GPRS | |pr|::ST_FLAGS
+        },
+        stack_commit_granule: 4096u64
+    };
+    let fatal_plan: |neb|::InstalledInterruptPlanSpec = |neb|::InstalledInterruptPlanSpec {
+        canonical_geometry: true,
+        protocol_kind: |pr|::PROTO_FATAL,
+        frame_kind: |pr|::FRAME_OPAQUE_FATAL,
+        hardware_frame_bytes: 48u32,
+        root_slot_from_top: 0u32,
+        saved_register_bytes: 120u32,
+        anchor_gate_byte_offset: 512u32,
+        table_bytes: 4096u32
+    };
+    let src: |pr|::ValuePlacementSpec = empty_placement();
+    let dst: |pr|::ValuePlacementSpec = |pr|::ValuePlacementSpec {
+        class_kind: |pr|::CLASS_BORROWED,
+        byte_size: 8u32,
+        alignment: 8u16,
+        is_indirect: false,
+        has_copy_offset: false,
+        copy_offset: 0u32,
+        reg_mask: |pr|::reg_bit(|pr|::REG_X86_RDI),
+        has_stack_piece: false,
+        max_stack_end: 0u32,
+        primary_reg: |pr|::REG_X86_RDI,
+        pointer_in_reg: false,
+        pointer_reg: 0u64,
+        pointer_stack_offset: 0u32
+    };
+    let join: |neb|::ParameterJoinSpec = |neb|::ParameterJoinSpec { inbound_ordinal: 0u32, scalar_codec: 0u64 };
+    mutable ops: [|neb|::BridgeOpRow; 64];
+    let res: |neb|::BridgePlanResult = |neb|::plan_installed_interrupt_entry_bridge(req, fatal_plan, src, dst, join, 1u64, @mutable ops[..]);
+    assert_true(res.status == |pr|::NEB_OK);
+    assert_true(res.scratch == |pr|::REG_X86_RAX);
+    assert_true(res.address_scratch == |pr|::REG_X86_RDX);
+    assert_true(res.local_bytes == 64u32);
+    assert_true(res.frame_bytes == 262u32);
+    assert_true(last_op_kind(@ops[..], res.op_count) == |pr|::OP_X86_STOP);
+
+    let bad_state: |pr|::InboundStateSpec = |pr|::InboundStateSpec {
+        initial_arch: |pr|::ARCH_X86_64,
+        saved_state: 0u16,
+        restored_state: 0u16,
+        interrupted_state: |pr|::ST_GPRS,
+        permitted_transitive_use: |pr|::ST_GPRS,
+        stack_kind: |pr|::STACK_INTERRUPTED,
+        preemption: |pr|::PREEMPT_MASKED
+    };
+    assert_true(|pr|::validate_fatal_entry_protocol(16u16, false, bad_state, req.body_footprint) == |pr|::NEB_UNSUPPORTED_FATAL_PRESERVATION);
+}
