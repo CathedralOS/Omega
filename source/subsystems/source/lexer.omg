@@ -1866,16 +1866,15 @@ public machine lex_slice(
     ts: @mutable TokenStream
 ) -> bool {
     reset_tokens(ts);
-    next_tok(src, 0, src.length, ts)
+    next_tok(src, 0, ts)
 
     machine next_tok(
         src: @[u8],
         idx: u64,
-        rem: u64,
         ts: @mutable TokenStream
     ) -> bool
-        requires idx <= src.length, rem == src.length - idx
-        terminates by rem
+        requires idx <= src.length
+        terminates by src.length - idx
     {
         transition idx < src.length {
             true -> {
@@ -1884,33 +1883,21 @@ public machine lex_slice(
                 transition st.status {
                     0u8 -> {
                         let count: u64 = ts.count;
-                        transition count < 4095 && st.start <= end_pos && end_pos > idx && end_pos <= src.length {
+                        transition count < 4095 && st.start <= end_pos && end_pos <= src.length && src.length - end_pos < src.length - idx {
                             true -> {
-                                let next_rem: u64 = src.length - end_pos;
-                                transition next_rem < rem {
-                                    true -> {
-                                        let next: u64 = count + 1;
-                                        ts.tokens[next].kind = st.kind;
-                                        ts.tokens[next].start = st.start;
-                                        ts.tokens[next].len = end_pos - st.start;
-                                        ts.count = next;
-                                        next_tok(src, end_pos, next_rem, ts)
-                                    },
-                                    _ -> fail_at(ts, st.start)
-                                }
+                                let next: u64 = count + 1;
+                                ts.tokens[next].kind = st.kind;
+                                ts.tokens[next].start = st.start;
+                                ts.tokens[next].len = end_pos - st.start;
+                                ts.count = next;
+                                next_tok(src, end_pos, ts)
                             },
                             _ -> fail_at(ts, st.start)
                         }
                     },
                     1u8 -> {
-                        transition end_pos > idx && end_pos <= src.length {
-                            true -> {
-                                let next_rem: u64 = src.length - end_pos;
-                                transition next_rem < rem {
-                                    true -> next_tok(src, end_pos, next_rem, ts),
-                                    _ -> finish_ok(ts)
-                                }
-                            },
+                        transition end_pos <= src.length && src.length - end_pos < src.length - idx {
+                            true -> next_tok(src, end_pos, ts),
                             _ -> finish_ok(ts)
                         }
                     },
@@ -1973,7 +1960,7 @@ public machine lex_slice(
             cls == 7 -> scan_multi_punct(src, idx),
             cls == 1 -> start_int(src, idx, ts),
             cls == 6 -> check_slash(src, idx),
-            cls == 4 -> scan_string(src, idx, idx + 1, src.length - (idx + 1)),
+            cls == 4 -> scan_string(src, idx, idx + 1),
             cls == 5 -> scan_tick_start(src, idx, idx + 1),
             _ -> fail_step(idx)
         }
@@ -2461,11 +2448,10 @@ public machine lex_slice(
     machine scan_string(
         src: @[u8],
         start: u64,
-        idx: u64,
-        rem: u64
+        idx: u64
     ) -> LexStep
-        requires start <= idx, idx <= src.length, rem == src.length - idx
-        terminates by rem
+        requires start <= idx, idx <= src.length
+        terminates by src.length - idx
     {
         let p: u64 = str_simd_find_special(src, idx);
         transition p >= idx && p < src.length {
@@ -2481,9 +2467,8 @@ public machine lex_slice(
                                 transition {
                                     eb == 34 || eb == 92 || eb == 110 || eb == 114 || eb == 116 || eb == 48 -> {
                                         let next_idx: u64 = esc_pos + 1;
-                                        let next_rem: u64 = src.length - next_idx;
-                                        transition next_rem < rem {
-                                            true -> scan_string(src, start, next_idx, next_rem),
+                                        transition next_idx <= src.length && src.length - next_idx < src.length - idx {
+                                            true -> scan_string(src, start, next_idx),
                                             _ -> fail_step(start)
                                         }
                                     },
@@ -2493,9 +2478,8 @@ public machine lex_slice(
                                                 transition is_hex_digit(src[esc_pos + 1]) && is_hex_digit(src[esc_pos + 2]) {
                                                     true -> {
                                                         let next_idx: u64 = esc_pos + 3;
-                                                        let next_rem: u64 = src.length - next_idx;
-                                                        transition next_rem < rem {
-                                                            true -> scan_string(src, start, next_idx, next_rem),
+                                                        transition next_idx <= src.length && src.length - next_idx < src.length - idx {
+                                                            true -> scan_string(src, start, next_idx),
                                                             _ -> fail_step(start)
                                                         }
                                                     },
@@ -2514,9 +2498,8 @@ public machine lex_slice(
                     b == 10 || b == 0 -> fail_step(p),
                     _ -> {
                         let next_idx: u64 = p + 1;
-                        let next_rem: u64 = src.length - next_idx;
-                        transition next_rem < rem {
-                            true -> scan_string(src, start, next_idx, next_rem),
+                        transition next_idx <= src.length && src.length - next_idx < src.length - idx {
+                            true -> scan_string(src, start, next_idx),
                             _ -> fail_step(start)
                         }
                     }
@@ -2822,16 +2805,15 @@ public machine lex_slice_small(
     ts.count = 0;
     ts.err_pos = 0;
     ts.ok = false;
-    next_tok(src, 0, src.length, ts)
+    next_tok(src, 0, ts)
 
     machine next_tok(
         src: @[u8],
         idx: u64,
-        rem: u64,
         ts: @mutable SmallTokenStream
     ) -> bool
-        requires idx <= src.length, rem == src.length - idx
-        terminates by rem
+        requires idx <= src.length
+        terminates by src.length - idx
     {
         transition idx < src.length {
             true -> {
@@ -2839,33 +2821,21 @@ public machine lex_slice_small(
                 let end_pos: u64 = st.end;
                 transition st.status {
                     0u8 -> {
-                        transition ts.count < 127 && st.start <= end_pos && end_pos > idx && end_pos <= src.length {
+                        transition ts.count < 127 && st.start <= end_pos && end_pos <= src.length && src.length - end_pos < src.length - idx {
                             true -> {
-                                let next_rem: u64 = src.length - end_pos;
-                                transition next_rem < rem {
-                                    true -> {
-                                        let next: u64 = ts.count + 1;
-                                        ts.tokens[next].kind = st.kind;
-                                        ts.tokens[next].start = st.start;
-                                        ts.tokens[next].len = end_pos - st.start;
-                                        ts.count = next;
-                                        next_tok(src, end_pos, next_rem, ts)
-                                    },
-                                    _ -> fail_at(ts, st.start)
-                                }
+                                let next: u64 = ts.count + 1;
+                                ts.tokens[next].kind = st.kind;
+                                ts.tokens[next].start = st.start;
+                                ts.tokens[next].len = end_pos - st.start;
+                                ts.count = next;
+                                next_tok(src, end_pos, ts)
                             },
                             _ -> fail_at(ts, st.start)
                         }
                     },
                     1u8 -> {
-                        transition end_pos > idx && end_pos <= src.length {
-                            true -> {
-                                let next_rem: u64 = src.length - end_pos;
-                                transition next_rem < rem {
-                                    true -> next_tok(src, end_pos, next_rem, ts),
-                                    _ -> finish_ok(ts)
-                                }
-                            },
+                        transition end_pos <= src.length && src.length - end_pos < src.length - idx {
+                            true -> next_tok(src, end_pos, ts),
                             _ -> finish_ok(ts)
                         }
                     },
