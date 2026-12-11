@@ -1,0 +1,8 @@
+use equality_transport_test.omg as ettest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_bounded_equality_transport" };
+    _ = builder.tests.group::<|ettest|::EqualityTransportTests::run>();
+}

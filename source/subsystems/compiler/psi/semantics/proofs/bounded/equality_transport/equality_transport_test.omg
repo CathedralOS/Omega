@@ -1,0 +1,208 @@
+use equality_transport.omg as et;
+
+public trait EqualityTransportTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_simplify_two_expr_and_pick_split_atom()
+    satisfies EqualityTransportTests::run
+    crashes? Trap
+{
+    mutable a: |et|::TransportArena;
+    |et|::arena_init(@mutable a);
+    let tz: u32 = a.two_zero;
+    let t1: u32 = a.two_one;
+
+    let x: u32 = |et|::arena_intern(@mutable a, |et|::TermRow { kind: |et|::TK_ATOM, carrier: |et|::CARRIER_TWO, a: 10u32, b: 0u32, c: 0u32, int_val: 0i64 });
+    let y: u32 = |et|::arena_intern(@mutable a, |et|::TermRow { kind: |et|::TK_ATOM, carrier: |et|::CARRIER_TWO, a: 20u32, b: 0u32, c: 0u32, int_val: 0i64 });
+
+    // bool_eq(two_zero, x) -> not(x); bool_eq(two_one, x) -> x
+    let eq_zero_x: u32 = |et|::arena_intern(
+        @mutable a,
+        |et|::TermRow {
+            kind: |et|::TK_BOOL_EQ,
+            carrier: |et|::CARRIER_TWO,
+            a: tz,
+            b: x,
+            c: 0u32,
+            int_val: 0i64
+        }
+    );
+    let eq_one_x: u32 = |et|::arena_intern(
+        @mutable a,
+        |et|::TermRow {
+            kind: |et|::TK_BOOL_EQ,
+            carrier: |et|::CARRIER_TWO,
+            a: t1,
+            b: x,
+            c: 0u32,
+            int_val: 0i64
+        }
+    );
+    let not_x: u32 = |et|::mk_not(@mutable a, x);
+
+    require_true(|et|::simplify_two_expr(@mutable a, eq_zero_x) == not_x);
+    require_true(|et|::simplify_two_expr(@mutable a, eq_one_x) == x);
+    require_true(|et|::two_not_inner(@a, not_x) == x);
+
+    // CaseTwo(two_zero, x, y) -> x; CaseTwo(two_one, x, y) -> y
+    let case_z: u32 = |et|::arena_intern(@mutable a, |et|::TermRow { kind: |et|::TK_CASE_TWO, carrier: |et|::CARRIER_TWO, a: tz, b: x, c: y, int_val: 0i64 });
+    let case_o: u32 = |et|::arena_intern(@mutable a, |et|::TermRow { kind: |et|::TK_CASE_TWO, carrier: |et|::CARRIER_TWO, a: t1, b: x, c: y, int_val: 0i64 });
+    require_true(|et|::simplify_two_expr(@mutable a, case_z) == x);
+    require_true(|et|::simplify_two_expr(@mutable a, case_o) == y);
+
+    // Context already fixes `x = 1`; pick_two_split_atom skips `x` and selects `y` from goal!
+    let eq_x_one: u32 = |et|::mk_id_two(@mutable a, x, t1);
+    let eq_y_one: u32 = |et|::mk_id_two(@mutable a, y, t1);
+    let ctx: [|et|::CtxEntry; 1] = [|et|::CtxEntry { ty: eq_x_one, ev: 1u32 }];
+    require_true(|et|::pick_two_split_atom(@a, @ctx[..], 1u32, eq_y_one) == y);
+}
+
+public machine test_replacement_context_binder_depth_shift()
+    satisfies EqualityTransportTests::run
+    crashes? Trap
+{
+    mutable a: |et|::TransportArena;
+    |et|::arena_init(@mutable a);
+
+    // Build `Lam(from, Id(Two, Var(0), from))` and replace `from` with `to` at depth 0:
+    // - Inside `Lam` domain (depth 0): `from` -> `Var(0)` in context, `to` in rewritten.
+    // - Inside `Lam` body (depth 1): `Var(0)` stays `Var(0)` (< depth 1), `from` -> `Var(1)` in context!
+    let from: u32 = |et|::arena_intern(@mutable a, |et|::TermRow { kind: |et|::TK_ATOM, carrier: |et|::CARRIER_TWO, a: 1u32, b: 0u32, c: 0u32, int_val: 0i64 });
+    let to: u32 = |et|::arena_intern(@mutable a, |et|::TermRow { kind: |et|::TK_ATOM, carrier: |et|::CARRIER_TWO, a: 2u32, b: 0u32, c: 0u32, int_val: 0i64 });
+    let v0: u32 = |et|::arena_intern(@mutable a, |et|::TermRow { kind: |et|::TK_VAR, carrier: |et|::CARRIER_TWO, a: 0u32, b: 0u32, c: 0u32, int_val: 0i64 });
+    let body: u32 = |et|::mk_id_two(@mutable a, v0, from);
+    let lam: u32 = |et|::arena_intern(@mutable a, |et|::TermRow { kind: |et|::TK_LAM, carrier: |et|::CARRIER_TWO, a: from, b: body, c: 0u32, int_val: 0i64 });
+
+    let res: |et|::RewritePair = |et|::replacement_context(@mutable a, lam, from, to, 0u32);
+    require_true(res.ok);
+
+    let rw_body: u32 = |et|::mk_id_two(@mutable a, v0, to);
+    let exp_rw: u32 = |et|::arena_intern(
+        @mutable a,
+        |et|::TermRow {
+            kind: |et|::TK_LAM,
+            carrier: |et|::CARRIER_TWO,
+            a: to,
+            b: rw_body,
+            c: 0u32,
+            int_val: 0i64
+        }
+    );
+    let v1: u32 = |et|::arena_intern(@mutable a, |et|::TermRow { kind: |et|::TK_VAR, carrier: |et|::CARRIER_TWO, a: 1u32, b: 0u32, c: 0u32, int_val: 0i64 });
+    let ctx_body: u32 = |et|::mk_id_two(@mutable a, v0, v1);
+    let exp_ctx: u32 = |et|::arena_intern(
+        @mutable a,
+        |et|::TermRow {
+            kind: |et|::TK_LAM,
+            carrier: |et|::CARRIER_TWO,
+            a: v0,
+            b: ctx_body,
+            c: 0u32,
+            int_val: 0i64
+        }
+    );
+    require_true(res.rewritten == exp_rw);
+    require_true(res.context == exp_ctx);
+}
+
+public machine test_saturate_ctx_sigma_not_cmp_and_order_refutations()
+    satisfies EqualityTransportTests::run
+    crashes? Trap
+{
+    mutable a: |et|::TransportArena;
+    |et|::arena_init(@mutable a);
+    let tz: u32 = a.two_zero;
+    let t1: u32 = a.two_one;
+
+    // Int terms: 10, x, 5
+    let ten: u32 = |et|::arena_intern(
+        @mutable a,
+        |et|::TermRow {
+            kind: |et|::TK_INT_LIT,
+            carrier: |et|::CARRIER_INT,
+            a: 0u32,
+            b: 0u32,
+            c: 0u32,
+            int_val: 10i64
+        }
+    );
+    let x: u32 = |et|::arena_intern(@mutable a, |et|::TermRow { kind: |et|::TK_ATOM, carrier: |et|::CARRIER_INT, a: 99u32, b: 0u32, c: 0u32, int_val: 0i64 });
+    let five: u32 = |et|::arena_intern(
+        @mutable a,
+        |et|::TermRow {
+            kind: |et|::TK_INT_LIT,
+            carrier: |et|::CARRIER_INT,
+            a: 0u32,
+            b: 0u32,
+            c: 0u32,
+            int_val: 5i64
+        }
+    );
+
+    // Sigma(not(cmp_lt(10, x)) = 0, cmp_le(x, 5) = 1)
+    // Unpacks Sigma -> unwraps not -> cmp_lt(10, x) = 1 -> promotes to 10 < x & x <= 5
+    // -> transitive closed order 10 < 5 -> SAT_REFUTED_CLOSED_ORDER!
+    let cmp_lt_10_x: u32 = |et|::arena_intern(
+        @mutable a,
+        |et|::TermRow {
+            kind: |et|::TK_CMP_LT,
+            carrier: |et|::CARRIER_TWO,
+            a: ten,
+            b: x,
+            c: 0u32,
+            int_val: 0i64
+        }
+    );
+    let not_lt: u32 = |et|::mk_not(@mutable a, cmp_lt_10_x);
+    let h1: u32 = |et|::mk_id_two(@mutable a, not_lt, tz);
+
+    let cmp_le_x_5: u32 = |et|::arena_intern(
+        @mutable a,
+        |et|::TermRow {
+            kind: |et|::TK_CMP_LE,
+            carrier: |et|::CARRIER_TWO,
+            a: x,
+            b: five,
+            c: 0u32,
+            int_val: 0i64
+        }
+    );
+    let h2: u32 = |et|::mk_id_two(@mutable a, cmp_le_x_5, t1);
+
+    let conj: u32 = |et|::arena_intern(@mutable a, |et|::TermRow { kind: |et|::TK_SIGMA, carrier: |et|::CARRIER_TWO, a: h1, b: h2, c: 0u32, int_val: 0i64 });
+
+    let hyps: [|et|::CtxEntry; 1] = [|et|::CtxEntry { ty: conj, ev: 1u32 }];
+    mutable ctx: [|et|::CtxEntry; 64];
+    let out: |et|::SaturateOutcome = |et|::saturate_ctx(@mutable a, @hyps[..], 1u32, @mutable ctx[..]);
+    require_true(out.status == |et|::SAT_REFUTED_CLOSED_ORDER);
+
+    // Also verify direct order cycle refutation: cmp_lt(x, y) = 1 and cmp_le(y, x) = 1 -> SAT_REFUTED_ORDER_CYCLE.
+    let y: u32 = |et|::arena_intern(@mutable a, |et|::TermRow { kind: |et|::TK_ATOM, carrier: |et|::CARRIER_INT, a: 100u32, b: 0u32, c: 0u32, int_val: 0i64 });
+    let cmp_xy: u32 = |et|::arena_intern(@mutable a, |et|::TermRow { kind: |et|::TK_CMP_LT, carrier: |et|::CARRIER_TWO, a: x, b: y, c: 0u32, int_val: 0i64 });
+    let cmp_yx: u32 = |et|::arena_intern(@mutable a, |et|::TermRow { kind: |et|::TK_CMP_LE, carrier: |et|::CARRIER_TWO, a: y, b: x, c: 0u32, int_val: 0i64 });
+    let c1: u32 = |et|::mk_id_two(@mutable a, cmp_xy, t1);
+    let c2: u32 = |et|::mk_id_two(@mutable a, cmp_yx, t1);
+    let hyps2: [|et|::CtxEntry; 2] = [
+        |et|::CtxEntry { ty: c1, ev: 10u32 },
+        |et|::CtxEntry { ty: c2, ev: 20u32 }
+    ];
+    let out2: |et|::SaturateOutcome = |et|::saturate_ctx(@mutable a, @hyps2[..], 2u32, @mutable ctx[..]);
+    require_true(out2.status == |et|::SAT_REFUTED_ORDER_CYCLE);
+}
