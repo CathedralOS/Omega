@@ -148,6 +148,8 @@ fn cpu_feature_obligations_cover_packed_instructions_and_calls() {
             ") -> [i32; 8] crashes? Trap {\n    transition",
         )
         .replace("machine main() {", "machine main() crashes? Trap {");
+    let direct = unguarded.replace("dispatch(@values, @values)", "add(@values, @values)");
+    let direct_trap = trap.replace("dispatch(@values, @values)", "add(@values, @values)");
     let guarded_trap = source.replace(
         &format!("requires {query}"),
         &format!("crashes? Trap !{query}"),
@@ -165,8 +167,9 @@ fn cpu_feature_obligations_cover_packed_instructions_and_calls() {
         ("wrong_trap", &wrong_trap, "Runtime", false),
         ("unguarded", &unguarded, "Runtime", false),
         ("unrelated", &unrelated, "Runtime", false),
-        ("disabled", &unguarded, "Disabled", false),
-        ("disabled_trap", &trap, "Disabled", false),
+        ("disabled", &direct, "Disabled", false),
+        ("disabled_trap", &direct_trap, "Disabled", false),
+        ("disabled_guarded", source, "Disabled", true),
     ] {
         let settings = build.replace(
             "CpuFeaturePolicy::Runtime",

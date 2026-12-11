@@ -387,6 +387,34 @@ impl Program<'_> {
                         None => TypeTruth::Open,
                     })
             }
+            // Only a sealed query with a policy fixed for this deployment is
+            // static. A runtime query still needs an executable observation.
+            ExpressionNode::Call(call)
+                if reading == Reading::Value && matches!(scope, Scope::Own) =>
+            {
+                use language_core::sealed_intrinsics::{CompilerPrimitive, SealedIntrinsic};
+                let target = self
+                    .entered_machine(call.target_symbol)
+                    .unwrap_or(call.target_symbol);
+                let SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CpuSupports(
+                    architecture,
+                )) = self.typed.sealed_callable(target)?
+                else {
+                    return None;
+                };
+                let feature = self
+                    .read_cpu_feature(
+                        MachineId::new(1)?,
+                        target,
+                        architecture,
+                        table.expression_handles(call.arguments),
+                        crate::SourceOrigin::of(table.source_span(expression)),
+                    )
+                    .ok()?;
+                self.shared
+                    .folded_cpu_support(feature)
+                    .map(TypeTruth::Known)
+            }
             ExpressionNode::Call(call) if reading != Reading::Value => {
                 let (bindings, value) = self.contract_value(scope, call)?;
                 self.observed_type_truth(Scope::Callee(&bindings), value, Reading::Stated, observe)
