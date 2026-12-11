@@ -58,8 +58,15 @@ impl CallableApplication {
                 .ok_or("applied namespace call lost its exact requirement")?;
             calls.push((*handle, call.receiver));
         }
-        calls.sort_unstable_by_key(|(_, receiver)| (receiver.arena_index(), receiver.generation()));
-        if calls.is_empty() || expressions.iter().any(|handle| {
+        if calls.is_empty() {
+            return Err("applied namespace needs a complete qualified call");
+        }
+        if calls.len() > 1 {
+            calls.sort_unstable_by_key(|(_, receiver)| {
+                (receiver.arena_index(), receiver.generation())
+            });
+        }
+        if expressions.iter().any(|handle| {
                 matches!(program.expression_table.expression(*handle), crate::source_state::expression::ExpressionNode::Name(path) if path.head_symbol == binder)
                     && calls.binary_search_by_key(&(handle.arena_index(), handle.generation()), |(_, receiver)| (receiver.arena_index(), receiver.generation())).is_err()
             }) {
@@ -118,8 +125,11 @@ impl TypedTrees {
         selected: &crate::source_state::expression::StaticMachineArgument,
     ) -> Result<Option<Vec<(SymbolHandle, SymbolHandle)>>, &'static str> {
         let program = self;
-        if !selected.symbol.is_valid()
-            || program.symbols.get(selected.symbol).kind != SymbolKind::TypeParameter
+        if !selected.symbol.is_valid() {
+            return Ok(None);
+        }
+        let selected_info = program.symbols.get(selected.symbol);
+        if selected_info.kind != SymbolKind::TypeParameter
             || !matches!(
                 program
                     .data_type_parameter_by_symbol(selected.symbol)
@@ -127,10 +137,7 @@ impl TypedTrees {
                 Some(crate::source_state::data::TypeParameterKind::Const { .. })
             )
             || !matches!(
-                program.static_record_parameter_schema(
-                    program.symbols.get(selected.symbol).parent,
-                    selected.symbol,
-                ),
+                program.static_record_parameter_schema(selected_info.parent, selected.symbol),
                 Ok(Some(_))
             )
         {
@@ -158,6 +165,10 @@ impl TypedTrees {
         let program = self;
         let mut symbols = vec![(binder, selected)];
         let owner = program.symbols.get(binder).parent;
+        let selected_conformance = program.conformance_by_symbol(selected);
+        let selected_owner = selected_conformance
+            .is_none()
+            .then(|| program.symbols.get(selected).parent);
         for child in program.symbols.child_handles(binder).into_iter().flatten() {
             if program.symbols.get(child).kind != SymbolKind::State {
                 continue;
@@ -166,20 +177,20 @@ impl TypedTrees {
                 .evidence_bound_requirement(owner, binder, child)
                 .map_err(|_| "applied requirement namespace lost its authored bound")?
                 .ok_or("applied requirement namespace lost its requirement")?;
-            let mut candidates = Vec::new();
-            if let Some(conformance) = program.conformance_by_symbol(selected) {
-                candidates.extend(
-                    conformance
-                        .rows
-                        .iter()
-                        .filter(|row| {
-                            row.declaring_trait == requirement.application.declaration.symbol
-                                && row.requirement == requirement.signature.symbol
-                        })
-                        .map(|row| row.requirement),
-                );
+            let mut unique_target: Option<SymbolHandle> = None;
+            if let Some(conformance) = selected_conformance {
+                for row in &conformance.rows {
+                    if row.declaring_trait == requirement.application.declaration.symbol
+                        && row.requirement == requirement.signature.symbol
+                    {
+                        if unique_target.is_some() {
+                            return Err("selected namespace has no unique exact requirement row");
+                        }
+                        unique_target = Some(row.requirement);
+                    }
+                }
             } else {
-                let selected_owner = program.symbols.get(selected).parent;
+                let selected_owner = selected_owner.unwrap();
                 for target in program
                     .symbols
                     .child_handles(selected)
@@ -193,14 +204,17 @@ impl TypedTrees {
                         && bound.application.declaration.symbol
                             == requirement.application.declaration.symbol
                     {
-                        candidates.push(target);
+                        if unique_target.is_some() {
+                            return Err("selected namespace has no unique exact requirement row");
+                        }
+                        unique_target = Some(target);
                     }
                 }
             }
-            let [target] = candidates.as_slice() else {
+            let Some(target) = unique_target else {
                 return Err("selected namespace has no unique exact requirement row");
             };
-            symbols.push((child, *target));
+            symbols.push((child, target));
         }
         Ok(symbols)
     }

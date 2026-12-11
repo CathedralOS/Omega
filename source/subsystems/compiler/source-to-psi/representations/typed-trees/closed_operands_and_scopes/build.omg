@@ -1,0 +1,8 @@
+use closed_operands_and_scopes_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_closed_operands_and_scopes" };
+    _ = builder.tests.group::<|tests|::ClosedOperandsAndScopesTests::run>();
+}
