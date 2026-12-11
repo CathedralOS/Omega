@@ -1,0 +1,167 @@
+use provider_execution.omg;
+use program_admission.omg;
+
+public trait BuildEvaluationAdmissionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_provider_execution_host_binding_dedup_and_settlement()
+    satisfies BuildEvaluationAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable sorted_bindings: [|provider_execution|::BoundaryHostBinding; 4] = [
+        |provider_execution|::BoundaryHostBinding {
+            boundary_identity: 10u64,
+            binding_kind: |provider_execution|::HOST_BINDING_REQUEST
+        },
+        |provider_execution|::BoundaryHostBinding {
+            boundary_identity: 20u64,
+            binding_kind: |provider_execution|::HOST_BINDING_BINDING
+        },
+        |provider_execution|::BoundaryHostBinding {
+            boundary_identity: 20u64,
+            binding_kind: |provider_execution|::HOST_BINDING_BINDING
+        },
+        |provider_execution|::BoundaryHostBinding {
+            boundary_identity: 30u64,
+            binding_kind: |provider_execution|::HOST_BINDING_FILESYSTEM
+        }
+    ];
+    let deduped: |provider_execution|::DedupHostBindingsResult = |provider_execution|::dedup_and_check_sorted_host_bindings(@mutable sorted_bindings[..], 4u64);
+    require_true(deduped.status == |provider_execution|::ADMISSION_OK);
+    require_true(deduped.unique_count == 3u64);
+
+    let demanded_imports: [u64; 3] = [10u64, 25u64, 30u64];
+    let sorted_awaited: [u64; 1] = [25u64];
+    mutable settled_out: [|provider_execution|::BoundaryHostBinding; 3] = [
+        |provider_execution|::BoundaryHostBinding { boundary_identity: 0u64, binding_kind: 0u8 },
+        |provider_execution|::BoundaryHostBinding { boundary_identity: 0u64, binding_kind: 0u8 },
+        |provider_execution|::BoundaryHostBinding { boundary_identity: 0u64, binding_kind: 0u8 }
+    ];
+    let settled: |provider_execution|::SettledHostBindingsResult = |provider_execution|::settle_demanded_host_bindings(
+        0u64,
+        @demanded_imports[..],
+        3u64,
+        @sorted_awaited[..],
+        1u64,
+        @sorted_bindings[..],
+        3u64,
+        @mutable settled_out[..]
+    );
+    require_true(settled.status == |provider_execution|::ADMISSION_OK);
+    require_true(settled.settled_count == 2u64);
+    require_true(settled_out[0u64].boundary_identity == 10u64);
+    require_true(settled_out[0u64].binding_kind == |provider_execution|::HOST_BINDING_REQUEST);
+    require_true(settled_out[1u64].boundary_identity == 30u64);
+    require_true(settled_out[1u64].binding_kind == |provider_execution|::HOST_BINDING_FILESYSTEM);
+
+    let missing_demanded: [u64; 2] = [10u64, 99u64];
+    let missing_result: |provider_execution|::SettledHostBindingsResult = |provider_execution|::settle_demanded_host_bindings(
+        1u64,
+        @missing_demanded[..],
+        2u64,
+        @sorted_awaited[..],
+        1u64,
+        @sorted_bindings[..],
+        3u64,
+        @mutable settled_out[..]
+    );
+    require_true(missing_result.status == |provider_execution|::ADMISSION_MISSING_PROVIDER_OR_BINDING);
+    require_true(missing_result.missing_count == 2u64);
+
+    mutable conflicting_bindings: [|provider_execution|::BoundaryHostBinding; 2] = [
+        |provider_execution|::BoundaryHostBinding {
+            boundary_identity: 20u64,
+            binding_kind: |provider_execution|::HOST_BINDING_BINDING
+        },
+        |provider_execution|::BoundaryHostBinding {
+            boundary_identity: 20u64,
+            binding_kind: |provider_execution|::HOST_BINDING_REQUEST
+        }
+    ];
+    let conflict: |provider_execution|::DedupHostBindingsResult = |provider_execution|::dedup_and_check_sorted_host_bindings(
+        @mutable conflicting_bindings[..],
+        2u64
+    );
+    require_true(conflict.status == |provider_execution|::ADMISSION_CONFLICTING_HOST_BINDING);
+    require_true(conflict.conflict_boundary == 20u64);
+
+    require_true(|provider_execution|::validate_network_demand(true, |provider_execution|::NETWORK_GRANT_NO_PEER) == |provider_execution|::ADMISSION_MISSING_UDP_PEER);
+    require_true(|provider_execution|::validate_diagnostic_sink_demand(true, false) == |provider_execution|::ADMISSION_MISSING_DIAGNOSTIC_SINK);
+    require_true(|provider_execution|::validate_filesystem_demand(|provider_execution|::FILESYSTEM_ACTION_MUTATE, true, false) == |provider_execution|::ADMISSION_MISSING_PRIVATE_STAGING);
+}
+
+public machine test_program_launch_admission()
+    satisfies BuildEvaluationAdmissionTests::run
+    crashes? Trap
+    terminates?
+{
+    let calls: [|program_admission|::ProgramCallSummary; 3] = [
+        |program_admission|::ProgramCallSummary {
+            is_imported: true,
+            action: |program_admission|::PROGRAM_ACTION_LAUNCH,
+            result_shape_identity: 700u64
+        },
+        |program_admission|::ProgramCallSummary {
+            is_imported: true,
+            action: |program_admission|::PROGRAM_ACTION_DELEGATE,
+            result_shape_identity: 0u64
+        },
+        |program_admission|::ProgramCallSummary {
+            is_imported: false,
+            action: |program_admission|::PROGRAM_ACTION_LAUNCH,
+            result_shape_identity: 999u64
+        }
+    ];
+    let ok: |program_admission|::ProgramAdmissionResult = |program_admission|::admit_program_installation(@calls[..], 3u64, true, 1u64, 0u64, true);
+    require_true(ok.status == |program_admission|::PROGRAM_ADMISSION_OK);
+    require_true(ok.reaches_launch);
+    require_true(ok.delegates_programs);
+    require_true(ok.has_result_shape && ok.result_shape_identity == 700u64);
+
+    let denied: |program_admission|::ProgramAdmissionResult = |program_admission|::admit_program_installation(@calls[..], 3u64, false, 0u64, 0u64, false);
+    require_true(denied.status == |program_admission|::PROGRAM_ADMISSION_LAUNCH_WITHOUT_PERMISSION);
+
+    let missing_worker: |program_admission|::ProgramAdmissionResult = |program_admission|::admit_program_installation(@calls[..], 3u64, true, 0u64, 1u64, false);
+    require_true(missing_worker.status == |program_admission|::PROGRAM_ADMISSION_MISSING_SUPERVISOR);
+
+    let inconsistent_calls: [|program_admission|::ProgramCallSummary; 2] = [
+        |program_admission|::ProgramCallSummary {
+            is_imported: true,
+            action: |program_admission|::PROGRAM_ACTION_LAUNCH,
+            result_shape_identity: 700u64
+        },
+        |program_admission|::ProgramCallSummary {
+            is_imported: true,
+            action: |program_admission|::PROGRAM_ACTION_LAUNCH,
+            result_shape_identity: 701u64
+        }
+    ];
+    let inconsistent: |program_admission|::ProgramAdmissionResult = |program_admission|::admit_program_installation(
+        @inconsistent_calls[..],
+        2u64,
+        true,
+        0u64,
+        0u64,
+        true
+    );
+    require_true(inconsistent.status == |program_admission|::PROGRAM_ADMISSION_INCONSISTENT_RESULT_SHAPE);
+}

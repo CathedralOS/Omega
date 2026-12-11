@@ -251,36 +251,20 @@ impl BuildProviderScope {
         awaited.sort_unstable();
         awaited.dedup();
 
+        let mut selected_boundaries: Vec<_> = implementations
+            .iter()
+            .map(|provider| provider.boundary)
+            .collect();
+        selected_boundaries.sort_unstable();
+        selected_boundaries.dedup();
         let uses_selected_provider = |boundary| {
-            implementations
-                .iter()
-                .any(|provider| provider.boundary == boundary)
+            selected_boundaries.binary_search(&boundary).is_ok()
                 || awaited.binary_search(&boundary).is_ok()
         };
         let mut candidate_bindings: Vec<(
             semantic_vocabulary::BoundaryMachineId,
             BuildHostBinding,
-        )> = Vec::new();
-        let mut record_host_binding =
-            |boundary: semantic_vocabulary::BoundaryMachineId, kind: BuildHostBinding| {
-                match candidate_bindings.binary_search_by_key(&boundary, |(entry, _)| *entry) {
-                    Ok(index) => {
-                        if candidate_bindings[index].1 != kind {
-                            let name = module
-                                .boundary_machine(boundary)
-                                .and_then(|declaration| {
-                                    module.identities.text(declaration.identity)
-                                })
-                                .unwrap_or("<unknown boundary>");
-                            return Err(failure(format!(
-                                "Build import `{name}` matched conflicting host bindings before entry"
-                            )));
-                        }
-                    }
-                    Err(index) => candidate_bindings.insert(index, (boundary, kind)),
-                }
-                Ok(())
-            };
+        )> = Vec::with_capacity(requests.len() + bindings.len() + queries.len() + filesystem.len());
         for call in requests.iter().filter(|call| {
             datagram_access(call.action).is_none() || !uses_selected_provider(call.site.boundary)
         }) {
@@ -289,21 +273,30 @@ impl BuildProviderScope {
             } else {
                 BuildHostBinding::Request
             };
-            record_host_binding(call.site.boundary, kind)?;
+            candidate_bindings.push((call.site.boundary, kind));
         }
         for call in bindings.iter() {
-            record_host_binding(call.site.boundary, BuildHostBinding::Binding)?;
+            candidate_bindings.push((call.site.boundary, BuildHostBinding::Binding));
         }
         for call in queries.iter() {
-            record_host_binding(call.site.boundary, BuildHostBinding::Binding)?;
+            candidate_bindings.push((call.site.boundary, BuildHostBinding::Binding));
         }
         for call in filesystem.iter() {
             let boundary = call.site.boundary;
             let optional =
                 crate::build_execution::host::filesystem::installed_operation(call.action);
             if !optional || !uses_selected_provider(boundary) {
-                record_host_binding(boundary, BuildHostBinding::Filesystem)?;
+                candidate_bindings.push((boundary, BuildHostBinding::Filesystem));
             }
+        }
+        if let Err(conflict_boundary) = dedup_and_check_host_bindings(&mut candidate_bindings) {
+            let name = module
+                .boundary_machine(conflict_boundary)
+                .and_then(|declaration| module.identities.text(declaration.identity))
+                .unwrap_or("<unknown boundary>");
+            return Err(failure(format!(
+                "Build import `{name}` matched conflicting host bindings before entry"
+            )));
         }
         let host_imports: Vec<_> = candidate_bindings
             .iter()
@@ -434,37 +427,42 @@ impl BuildProviderScope {
                 _ => {}
             }
         }
-        let missing = demand
-            .missing_providers
-            .iter()
-            .chain(demand.imports.iter().filter(|slot| {
-                host_imports.binary_search(slot).is_err() && awaited.binary_search(slot).is_err()
-            }));
-        let errors: Vec<_> = missing.map(|slot| {
-            let requirement = module.boundary_machine(*slot)
+        let missing_diagnostic = |slot: semantic_vocabulary::BoundaryMachineId| {
+            let requirement = module
+                .boundary_machine(slot)
                 .and_then(|declaration| module.identities.text(declaration.identity));
             Diagnostic::error(format!(
                 "Build requires `{}` before entry; no interpreter provider or host binding was supplied",
                 requirement.unwrap_or("<unknown boundary>"),
-            )).with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid)
-        }).collect();
+            ))
+            .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid)
+        };
+        let mut errors: Vec<_> = demand
+            .missing_providers
+            .iter()
+            .map(|&slot| missing_diagnostic(slot))
+            .collect();
+        let mut host_bindings = if errors.is_empty() {
+            Vec::with_capacity(demand.imports.len())
+        } else {
+            Vec::new()
+        };
+        for &slot in &demand.imports {
+            if awaited.binary_search(&slot).is_ok() {
+                continue;
+            }
+            match candidate_bindings.binary_search_by_key(&slot, |(boundary, _)| *boundary) {
+                Ok(index) => {
+                    if errors.is_empty() {
+                        host_bindings.push((slot, candidate_bindings[index].1));
+                    }
+                }
+                Err(_) => errors.push(missing_diagnostic(slot)),
+            }
+        }
         if !errors.is_empty() {
             return Err(errors);
         }
-        let host_bindings = demand
-            .imports
-            .iter()
-            .filter(|slot| awaited.binary_search(slot).is_err())
-            .map(|slot| {
-                let kind = candidate_bindings
-                    .binary_search_by_key(slot, |(boundary, _)| *boundary)
-                    .map(|index| candidate_bindings[index].1)
-                    .map_err(|_| {
-                        failure("admitted Build import lost its exact host binding before entry")
-                    })?;
-                Ok((*slot, kind))
-            })
-            .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
         Ok(BuildProviderInstallation {
             imports: demand.imports,
             host_bindings,
@@ -476,9 +474,68 @@ impl BuildProviderScope {
     }
 }
 
+fn dedup_and_check_host_bindings(
+    bindings: &mut Vec<(semantic_vocabulary::BoundaryMachineId, BuildHostBinding)>,
+) -> Result<(), semantic_vocabulary::BoundaryMachineId> {
+    if bindings.len() <= 1 {
+        return Ok(());
+    }
+    bindings.sort_unstable_by_key(|(boundary, _)| *boundary);
+    let mut write_index = 1usize;
+    for read_index in 1..bindings.len() {
+        let (boundary, kind) = bindings[read_index];
+        let (previous_boundary, previous_kind) = bindings[write_index - 1];
+        if boundary == previous_boundary {
+            if kind != previous_kind {
+                return Err(boundary);
+            }
+        } else {
+            bindings[write_index] = (boundary, kind);
+            write_index += 1;
+        }
+    }
+    bindings.truncate(write_index);
+    Ok(())
+}
+
 fn failure(reason: impl Into<String>) -> Vec<Diagnostic> {
     vec![
         Diagnostic::error(reason)
             .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BuildHostBinding, dedup_and_check_host_bindings};
+    use semantic_vocabulary::BoundaryMachineId;
+
+    fn boundary_id(raw: u64) -> BoundaryMachineId {
+        BoundaryMachineId::new(raw).expect("non-zero boundary id")
+    }
+
+    #[test]
+    fn dedup_and_check_host_bindings_merges_matching_and_rejects_conflicts() {
+        let mut bindings = vec![
+            (boundary_id(30), BuildHostBinding::Filesystem),
+            (boundary_id(10), BuildHostBinding::Request),
+            (boundary_id(30), BuildHostBinding::Filesystem),
+            (boundary_id(20), BuildHostBinding::Binding),
+        ];
+        dedup_and_check_host_bindings(&mut bindings).expect("matching duplicates deduplicate");
+        assert_eq!(
+            bindings,
+            vec![
+                (boundary_id(10), BuildHostBinding::Request),
+                (boundary_id(20), BuildHostBinding::Binding),
+                (boundary_id(30), BuildHostBinding::Filesystem),
+            ]
+        );
+
+        bindings.push((boundary_id(20), BuildHostBinding::Request));
+        assert_eq!(
+            dedup_and_check_host_bindings(&mut bindings),
+            Err(boundary_id(20))
+        );
+    }
 }
