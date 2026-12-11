@@ -2,7 +2,7 @@
 Psi/layouts/geometry/materialization_records.omg:
 1:1 Omega port of `field_identities`, `field_values`, and `scalar_fragments`
 from `source-rust/subsystems/compiler/psi/layouts/geometry/materialization_records.rs`.
-Uses flat sorted arrays and single-pass coverage bit/bool vectors (zero BTreeMap/BTreeSet).
+Uses flat sorted arrays, proved termination, and single-pass coverage vectors.
 */
 
 public const MR_OK: u8 = 0u8;
@@ -85,7 +85,6 @@ public machine mr_field_key(
     member_identity: u64
 ) -> FieldIdentityKey
     reaches none
-    terminates?
 {
     match has_identity {
         true -> FieldIdentityKey { is_numbered: true, number: member_identity, name_id: 0u32 },
@@ -94,168 +93,194 @@ public machine mr_field_key(
 }
 
 public machine mr_key_eq(
-    a: FieldIdentityKey,
-    b: FieldIdentityKey
+    left: FieldIdentityKey,
+    right: FieldIdentityKey
 ) -> bool
     reaches none
-    terminates?
 {
-    a.is_numbered == b.is_numbered && a.number == b.number && a.name_id == b.name_id
+    left.is_numbered == right.is_numbered && left.number == right.number && left.name_id == right.name_id
 }
 
 // Canonical order matching Rust `MaterializationFieldKey` (Numbered before Positional).
-machine mr_key_lt(
-    a: FieldIdentityKey,
-    b: FieldIdentityKey
+machine field_key_less_than(
+    left: FieldIdentityKey,
+    right: FieldIdentityKey
 ) -> bool
     reaches none
-    terminates?
 {
-    transition a.is_numbered != b.is_numbered {
-        true -> a.is_numbered,
+    transition left.is_numbered != right.is_numbered {
+        true -> left.is_numbered,
         _ -> {
-            transition a.is_numbered {
+            transition left.is_numbered {
                 true -> {
-                    a.number < b.number
+                    left.number < right.number
                 },
                 _ -> {
-                    a.name_id < b.name_id
+                    left.name_id < right.name_id
                 }
             }
         }
     }
 }
 
-machine mr_by_key_lower_bound(
-    tbl: @SuppliedFieldsTable,
-    lo: u64,
-    hi: u64,
+machine supplied_by_key_lower_bound(
+    table: @SuppliedFieldsTable,
+    lower_bound: u64,
+    upper_bound: u64,
     key: FieldIdentityKey
 ) -> u64
-    requires lo <= hi && hi <= MR_MAX_FIELDS
-    ensures result >= lo, result <= hi
+    requires lower_bound <= upper_bound && upper_bound <= MR_MAX_FIELDS
+    ensures result >= lower_bound, result <= upper_bound
     reaches none
-    terminates?
 {
-    transition lo < hi {
-        true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            transition mr_key_lt(tbl.by_key[mid].key, key) {
-                true -> mr_by_key_lower_bound(tbl, mid + 1u64, hi, key),
-                _ -> mr_by_key_lower_bound(tbl, lo, mid, key)
-            }
-        },
-        _ -> lo
+    search_range(table, lower_bound, upper_bound, upper_bound - lower_bound, key)
+
+    machine search_range(
+        table: @SuppliedFieldsTable,
+        start_index: u64,
+        end_index: u64,
+        remaining_steps: u64,
+        key: FieldIdentityKey
+    ) -> u64
+        requires start_index <= end_index && end_index <= MR_MAX_FIELDS
+        ensures result >= start_index, result <= end_index
+        reaches none
+        terminates by remaining_steps
+    {
+        transition start_index < end_index && remaining_steps > 0u64 {
+            true -> {
+                let middle_index: u64 = start_index + ((end_index - start_index) / 2u64);
+                transition field_key_less_than(table.by_key[middle_index].key, key) {
+                    true -> search_range(table, middle_index + 1u64, end_index, remaining_steps - 1u64, key),
+                    _ -> search_range(table, start_index, middle_index, remaining_steps - 1u64, key)
+                }
+            },
+            _ -> start_index
+        }
     }
 }
 
-machine mr_by_name_lower_bound(
-    tbl: @SuppliedFieldsTable,
-    lo: u64,
-    hi: u64,
+machine supplied_by_name_lower_bound(
+    table: @SuppliedFieldsTable,
+    lower_bound: u64,
+    upper_bound: u64,
     name_id: u32
 ) -> u64
-    requires lo <= hi && hi <= MR_MAX_FIELDS
-    ensures result >= lo, result <= hi
+    requires lower_bound <= upper_bound && upper_bound <= MR_MAX_FIELDS
+    ensures result >= lower_bound, result <= upper_bound
     reaches none
-    terminates?
 {
-    transition lo < hi {
-        true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            transition tbl.by_name_id[mid] < name_id {
-                true -> mr_by_name_lower_bound(tbl, mid + 1u64, hi, name_id),
-                _ -> mr_by_name_lower_bound(tbl, lo, mid, name_id)
-            }
-        },
-        _ -> lo
+    search_range(table, lower_bound, upper_bound, upper_bound - lower_bound, name_id)
+
+    machine search_range(
+        table: @SuppliedFieldsTable,
+        start_index: u64,
+        end_index: u64,
+        remaining_steps: u64,
+        name_id: u32
+    ) -> u64
+        requires start_index <= end_index && end_index <= MR_MAX_FIELDS
+        ensures result >= start_index, result <= end_index
+        reaches none
+        terminates by remaining_steps
+    {
+        transition start_index < end_index && remaining_steps > 0u64 {
+            true -> {
+                let middle_index: u64 = start_index + ((end_index - start_index) / 2u64);
+                transition table.by_name_id[middle_index] < name_id {
+                    true -> search_range(table, middle_index + 1u64, end_index, remaining_steps - 1u64, name_id),
+                    _ -> search_range(table, start_index, middle_index, remaining_steps - 1u64, name_id)
+                }
+            },
+            _ -> start_index
+        }
     }
 }
 
-machine mr_shift_by_key(
-    tbl: @mutable SuppliedFieldsTable,
-    pos: u64,
-    cur: u64
+machine shift_supplied_by_key(
+    table: @mutable SuppliedFieldsTable,
+    insert_index: u64,
+    shift_index: u64
 )
-    requires pos <= cur && cur < MR_MAX_FIELDS
+    requires insert_index <= shift_index && shift_index < MR_MAX_FIELDS
     reaches none
-    terminates?
+    terminates by shift_index - insert_index
 {
-    transition cur > pos {
+    transition shift_index > insert_index {
         true -> {
-            tbl.by_key[cur] = tbl.by_key[cur - 1u64];
-            mr_shift_by_key(tbl, pos, cur - 1u64)
+            table.by_key[shift_index] = table.by_key[shift_index - 1u64];
+            shift_supplied_by_key(table, insert_index, shift_index - 1u64)
         },
         _ -> {
         }
     }
 }
 
-machine mr_shift_by_name(
-    tbl: @mutable SuppliedFieldsTable,
-    pos: u64,
-    cur: u64
+machine shift_supplied_by_name(
+    table: @mutable SuppliedFieldsTable,
+    insert_index: u64,
+    shift_index: u64
 )
-    requires pos <= cur && cur < MR_MAX_FIELDS
+    requires insert_index <= shift_index && shift_index < MR_MAX_FIELDS
     reaches none
-    terminates?
+    terminates by shift_index - insert_index
 {
-    transition cur > pos {
+    transition shift_index > insert_index {
         true -> {
-            tbl.by_name_id[cur] = tbl.by_name_id[cur - 1u64];
-            tbl.by_name_payload[cur] = tbl.by_name_payload[cur - 1u64];
-            mr_shift_by_name(tbl, pos, cur - 1u64)
+            table.by_name_id[shift_index] = table.by_name_id[shift_index - 1u64];
+            table.by_name_payload[shift_index] = table.by_name_payload[shift_index - 1u64];
+            shift_supplied_by_name(table, insert_index, shift_index - 1u64)
         },
         _ -> {
         }
     }
 }
 
-machine mr_index_loop(
+machine index_supplied_fields_at(
     specs: @[LayoutMemberSpec],
-    tbl: @mutable SuppliedFieldsTable,
-    i: u64
+    table: @mutable SuppliedFieldsTable,
+    spec_index: u64
 ) -> u8
-    requires i <= specs.length
+    requires spec_index <= specs.length
     reaches none
-    terminates?
+    terminates by specs.length - spec_index
 {
-    transition i < specs.length {
+    transition spec_index < specs.length {
         true -> {
-            let sp: LayoutMemberSpec = specs[i];
-            let len: u64 = tbl.len;
-            transition len < MR_MAX_FIELDS && i < 4294967295u64 {
+            let member_spec: LayoutMemberSpec = specs[spec_index];
+            let current_count: u64 = table.len;
+            transition current_count < MR_MAX_FIELDS && spec_index < 4294967295u64 {
                 true -> {
-                    let npos: u64 = mr_by_name_lower_bound(tbl, 0u64, len, sp.name_id);
-                    let dup_name: bool = match npos < len {
-                        true -> tbl.by_name_id[npos] == sp.name_id,
+                    let name_insert_index: u64 = supplied_by_name_lower_bound(table, 0u64, current_count, member_spec.name_id);
+                    let duplicate_name: bool = match name_insert_index < current_count {
+                        true -> table.by_name_id[name_insert_index] == member_spec.name_id,
                         _ -> false
                     };
-                    transition dup_name {
+                    transition duplicate_name {
                         true -> MR_ERR_DUPLICATE_NAME,
                         _ -> {
-                            let key: FieldIdentityKey = mr_field_key(sp.name_id, sp.has_identity, sp.member_identity);
-                            let kpos: u64 = mr_by_key_lower_bound(tbl, 0u64, len, key);
-                            let dup_key: bool = match kpos < len {
-                                true -> mr_key_eq(tbl.by_key[kpos].key, key),
+                            let key: FieldIdentityKey = mr_field_key(member_spec.name_id, member_spec.has_identity, member_spec.member_identity);
+                            let key_insert_index: u64 = supplied_by_key_lower_bound(table, 0u64, current_count, key);
+                            let duplicate_key: bool = match key_insert_index < current_count {
+                                true -> mr_key_eq(table.by_key[key_insert_index].key, key),
                                 _ -> false
                             };
-                            transition dup_key {
+                            transition duplicate_key {
                                 true -> MR_ERR_DUPLICATE_IDENTITY,
                                 _ -> {
-                                    mr_shift_by_name(tbl, npos, len);
-                                    tbl.by_name_id[npos] = sp.name_id;
-                                    tbl.by_name_payload[npos] = i as u32;
-                                    mr_shift_by_key(tbl, kpos, len);
-                                    tbl.by_key[kpos] = SuppliedFieldEntry {
+                                    shift_supplied_by_name(table, name_insert_index, current_count);
+                                    table.by_name_id[name_insert_index] = member_spec.name_id;
+                                    table.by_name_payload[name_insert_index] = spec_index as u32;
+                                    shift_supplied_by_key(table, key_insert_index, current_count);
+                                    table.by_key[key_insert_index] = SuppliedFieldEntry {
                                         key: key,
-                                        name_id: sp.name_id,
-                                        has_identity: sp.has_identity,
-                                        member_identity: sp.member_identity,
-                                        payload_index: i as u32
+                                        name_id: member_spec.name_id,
+                                        has_identity: member_spec.has_identity,
+                                        member_identity: member_spec.member_identity,
+                                        payload_index: spec_index as u32
                                     };
-                                    tbl.len = len + 1u64;
-                                    mr_index_loop(specs, tbl, i + 1u64)
+                                    table.len = current_count + 1u64;
+                                    index_supplied_fields_at(specs, table, spec_index + 1u64)
                                 }
                             }
                         }
@@ -270,55 +295,54 @@ machine mr_index_loop(
 
 public machine mr_index_supplied_fields(
     specs: @[LayoutMemberSpec],
-    tbl: @mutable SuppliedFieldsTable
+    table: @mutable SuppliedFieldsTable
 ) -> u8
     reaches none
-    terminates?
 {
-    tbl.len = 0u64;
-    mr_index_loop(specs, tbl, 0u64)
+    table.len = 0u64;
+    index_supplied_fields_at(specs, table, 0u64)
 }
 
-machine mr_clear_covered(
-    tbl: @mutable SuppliedFieldsTable,
-    i: u64,
-    n: u64
+machine clear_coverage_flags(
+    table: @mutable SuppliedFieldsTable,
+    field_index: u64,
+    field_count: u64
 )
-    requires n <= MR_MAX_FIELDS && i <= n
+    requires field_count <= MR_MAX_FIELDS && field_index <= field_count
     reaches none
-    terminates?
+    terminates by field_count - field_index
 {
-    transition i < n {
+    transition field_index < field_count {
         true -> {
-            tbl.covered[i] = false;
-            mr_clear_covered(tbl, i + 1u64, n)
+            table.covered[field_index] = false;
+            clear_coverage_flags(table, field_index + 1u64, field_count)
         },
         _ -> {
         }
     }
 }
 
-machine mr_mark_layout_coverage(
+machine mark_layout_entry_coverage(
     layout_entries: @[LayoutMemberSpec],
-    tbl: @mutable SuppliedFieldsTable,
-    i: u64,
-    n: u64
+    table: @mutable SuppliedFieldsTable,
+    entry_index: u64,
+    field_count: u64
 ) -> u8
-    requires i <= layout_entries.length && n <= MR_MAX_FIELDS
+    requires entry_index <= layout_entries.length && field_count <= MR_MAX_FIELDS
     reaches none
-    terminates?
+    terminates by layout_entries.length - entry_index
 {
-    transition i < layout_entries.length {
+    transition entry_index < layout_entries.length {
         true -> {
-            let entry: LayoutMemberSpec = layout_entries[i];
+            let entry: LayoutMemberSpec = layout_entries[entry_index];
             let key: FieldIdentityKey = mr_field_key(entry.name_id, entry.has_identity, entry.member_identity);
-            let pos: u64 = mr_by_key_lower_bound(tbl, 0u64, n, key);
-            transition pos < n {
+            let match_index: u64 = supplied_by_key_lower_bound(table, 0u64, field_count, key);
+            transition match_index < field_count {
                 true -> {
-                    transition mr_key_eq(tbl.by_key[pos].key, key) {
+                    transition mr_key_eq(table.by_key[match_index].key, key) {
                         true -> {
-                            tbl.covered[pos] = true;
-                            mr_mark_layout_coverage(layout_entries, tbl, i + 1u64, n)
+                            table.covered[match_index] = true;
+                            mark_layout_entry_coverage(layout_entries, table, entry_index + 1u64, field_count)
                         },
                         _ -> MR_ERR_MISSING_FIELD
                     }
@@ -330,20 +354,20 @@ machine mr_mark_layout_coverage(
     }
 }
 
-machine mr_check_all_covered(
-    tbl: @SuppliedFieldsTable,
-    i: u64,
-    n: u64
+machine verify_all_supplied_covered(
+    table: @SuppliedFieldsTable,
+    field_index: u64,
+    field_count: u64
 ) -> u8
-    requires n <= MR_MAX_FIELDS && i <= n
+    requires field_count <= MR_MAX_FIELDS && field_index <= field_count
     reaches none
-    terminates?
+    terminates by field_count - field_index
 {
-    transition i < n {
+    transition field_index < field_count {
         true -> {
-            transition !tbl.covered[i] {
+            transition !table.covered[field_index] {
                 true -> MR_ERR_EXTRA_FIELD,
-                _ -> mr_check_all_covered(tbl, i + 1u64, n)
+                _ -> verify_all_supplied_covered(table, field_index + 1u64, field_count)
             }
         },
         _ -> MR_OK
@@ -353,146 +377,173 @@ machine mr_check_all_covered(
 // Single-pass zero-BTreeSet field coverage check matching Rust `validate_supplied_field_coverage`.
 public machine mr_validate_supplied_coverage(
     layout_entries: @[LayoutMemberSpec],
-    tbl: @mutable SuppliedFieldsTable
+    table: @mutable SuppliedFieldsTable
 ) -> u8
     reaches none
-    terminates?
 {
-    let n: u64 = tbl.len;
-    transition n <= MR_MAX_FIELDS {
+    let field_count: u64 = table.len;
+    transition field_count <= MR_MAX_FIELDS {
         true -> {
-            mr_clear_covered(tbl, 0u64, n);
-            let st: u8 = mr_mark_layout_coverage(layout_entries, tbl, 0u64, n);
-            transition st != MR_OK {
-                true -> st,
-                _ -> mr_check_all_covered(tbl, 0u64, n)
+            clear_coverage_flags(table, 0u64, field_count);
+            let coverage_status: u8 = mark_layout_entry_coverage(layout_entries, table, 0u64, field_count);
+            transition coverage_status != MR_OK {
+                true -> coverage_status,
+                _ -> verify_all_supplied_covered(table, 0u64, field_count)
             }
         },
         _ -> MR_ERR_OVERFLOW
     }
 }
 
-machine mr_mi_key_lb(
+machine member_identity_key_lower_bound(
     scratch: @MemberIdentityScratch,
-    lo: u64,
-    hi: u64,
+    lower_bound: u64,
+    upper_bound: u64,
     key: FieldIdentityKey
 ) -> u64
-    requires lo <= hi && hi <= MR_MAX_FIELDS
-    ensures result >= lo, result <= hi
+    requires lower_bound <= upper_bound && upper_bound <= MR_MAX_FIELDS
+    ensures result >= lower_bound, result <= upper_bound
     reaches none
-    terminates?
 {
-    transition lo < hi {
-        true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            transition mr_key_lt(scratch.keys[mid], key) {
-                true -> mr_mi_key_lb(scratch, mid + 1u64, hi, key),
-                _ -> mr_mi_key_lb(scratch, lo, mid, key)
-            }
-        },
-        _ -> lo
+    search_range(scratch, lower_bound, upper_bound, upper_bound - lower_bound, key)
+
+    machine search_range(
+        scratch: @MemberIdentityScratch,
+        start_index: u64,
+        end_index: u64,
+        remaining_steps: u64,
+        key: FieldIdentityKey
+    ) -> u64
+        requires start_index <= end_index && end_index <= MR_MAX_FIELDS
+        ensures result >= start_index, result <= end_index
+        reaches none
+        terminates by remaining_steps
+    {
+        transition start_index < end_index && remaining_steps > 0u64 {
+            true -> {
+                let middle_index: u64 = start_index + ((end_index - start_index) / 2u64);
+                transition field_key_less_than(scratch.keys[middle_index], key) {
+                    true -> search_range(scratch, middle_index + 1u64, end_index, remaining_steps - 1u64, key),
+                    _ -> search_range(scratch, start_index, middle_index, remaining_steps - 1u64, key)
+                }
+            },
+            _ -> start_index
+        }
     }
 }
 
-machine mr_mi_name_lb(
+machine member_identity_name_lower_bound(
     scratch: @MemberIdentityScratch,
-    lo: u64,
-    hi: u64,
+    lower_bound: u64,
+    upper_bound: u64,
     name_id: u32
 ) -> u64
-    requires lo <= hi && hi <= MR_MAX_FIELDS
-    ensures result >= lo, result <= hi
+    requires lower_bound <= upper_bound && upper_bound <= MR_MAX_FIELDS
+    ensures result >= lower_bound, result <= upper_bound
     reaches none
-    terminates?
 {
-    transition lo < hi {
-        true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            transition scratch.names[mid] < name_id {
-                true -> mr_mi_name_lb(scratch, mid + 1u64, hi, name_id),
-                _ -> mr_mi_name_lb(scratch, lo, mid, name_id)
-            }
-        },
-        _ -> lo
+    search_range(scratch, lower_bound, upper_bound, upper_bound - lower_bound, name_id)
+
+    machine search_range(
+        scratch: @MemberIdentityScratch,
+        start_index: u64,
+        end_index: u64,
+        remaining_steps: u64,
+        name_id: u32
+    ) -> u64
+        requires start_index <= end_index && end_index <= MR_MAX_FIELDS
+        ensures result >= start_index, result <= end_index
+        reaches none
+        terminates by remaining_steps
+    {
+        transition start_index < end_index && remaining_steps > 0u64 {
+            true -> {
+                let middle_index: u64 = start_index + ((end_index - start_index) / 2u64);
+                transition scratch.names[middle_index] < name_id {
+                    true -> search_range(scratch, middle_index + 1u64, end_index, remaining_steps - 1u64, name_id),
+                    _ -> search_range(scratch, start_index, middle_index, remaining_steps - 1u64, name_id)
+                }
+            },
+            _ -> start_index
+        }
     }
 }
 
-machine mr_mi_shift_keys(
+machine shift_member_identity_keys(
     scratch: @mutable MemberIdentityScratch,
-    pos: u64,
-    cur: u64
+    insert_index: u64,
+    shift_index: u64
 )
-    requires pos <= cur && cur < MR_MAX_FIELDS
+    requires insert_index <= shift_index && shift_index < MR_MAX_FIELDS
     reaches none
-    terminates?
+    terminates by shift_index - insert_index
 {
-    transition cur > pos {
+    transition shift_index > insert_index {
         true -> {
-            scratch.keys[cur] = scratch.keys[cur - 1u64];
-            scratch.key_names[cur] = scratch.key_names[cur - 1u64];
-            mr_mi_shift_keys(scratch, pos, cur - 1u64)
+            scratch.keys[shift_index] = scratch.keys[shift_index - 1u64];
+            scratch.key_names[shift_index] = scratch.key_names[shift_index - 1u64];
+            shift_member_identity_keys(scratch, insert_index, shift_index - 1u64)
         },
         _ -> {
         }
     }
 }
 
-machine mr_mi_shift_names(
+machine shift_member_identity_names(
     scratch: @mutable MemberIdentityScratch,
-    pos: u64,
-    cur: u64
+    insert_index: u64,
+    shift_index: u64
 )
-    requires pos <= cur && cur < MR_MAX_FIELDS
+    requires insert_index <= shift_index && shift_index < MR_MAX_FIELDS
     reaches none
-    terminates?
+    terminates by shift_index - insert_index
 {
-    transition cur > pos {
+    transition shift_index > insert_index {
         true -> {
-            scratch.names[cur] = scratch.names[cur - 1u64];
-            scratch.name_keys[cur] = scratch.name_keys[cur - 1u64];
-            mr_mi_shift_names(scratch, pos, cur - 1u64)
+            scratch.names[shift_index] = scratch.names[shift_index - 1u64];
+            scratch.name_keys[shift_index] = scratch.name_keys[shift_index - 1u64];
+            shift_member_identity_names(scratch, insert_index, shift_index - 1u64)
         },
         _ -> {
         }
     }
 }
 
-machine mr_validate_identities_loop(
+machine validate_member_identities_at(
     entries: @[LayoutMemberSpec],
     scratch: @mutable MemberIdentityScratch,
-    i: u64
+    entry_index: u64
 ) -> u8
-    requires i <= entries.length
+    requires entry_index <= entries.length
     reaches none
-    terminates?
+    terminates by entries.length - entry_index
 {
-    transition i < entries.length {
+    transition entry_index < entries.length {
         true -> {
-            let e: LayoutMemberSpec = entries[i];
-            let key: FieldIdentityKey = mr_field_key(e.name_id, e.has_identity, e.member_identity);
-            let klen: u64 = scratch.keys_len;
-            transition klen <= MR_MAX_FIELDS {
+            let member_entry: LayoutMemberSpec = entries[entry_index];
+            let key: FieldIdentityKey = mr_field_key(member_entry.name_id, member_entry.has_identity, member_entry.member_identity);
+            let key_count: u64 = scratch.keys_len;
+            transition key_count <= MR_MAX_FIELDS {
                 true -> {
-                    let kpos: u64 = mr_mi_key_lb(scratch, 0u64, klen, key);
-                    let k_exists: bool = match kpos < klen {
-                        true -> mr_key_eq(scratch.keys[kpos], key),
+                    let key_insert_index: u64 = member_identity_key_lower_bound(scratch, 0u64, key_count, key);
+                    let key_exists: bool = match key_insert_index < key_count {
+                        true -> mr_key_eq(scratch.keys[key_insert_index], key),
                         _ -> false
                     };
-                    let key_status: u8 = match k_exists {
+                    let key_status: u8 = match key_exists {
                         true -> {
-                            match kpos < MR_MAX_FIELDS && scratch.key_names[kpos] != e.name_id {
+                            match key_insert_index < MR_MAX_FIELDS && scratch.key_names[key_insert_index] != member_entry.name_id {
                                 true -> MR_ERR_RENAMED_IDENTITY,
                                 _ -> MR_OK
                             }
                         },
                         _ -> {
-                            match klen < MR_MAX_FIELDS && kpos <= klen {
+                            match key_count < MR_MAX_FIELDS && key_insert_index <= key_count {
                                 true -> {
-                                    mr_mi_shift_keys(scratch, kpos, klen);
-                                    scratch.keys[kpos] = key;
-                                    scratch.key_names[kpos] = e.name_id;
-                                    scratch.keys_len = klen + 1u64;
+                                    shift_member_identity_keys(scratch, key_insert_index, key_count);
+                                    scratch.keys[key_insert_index] = key;
+                                    scratch.key_names[key_insert_index] = member_entry.name_id;
+                                    scratch.keys_len = key_count + 1u64;
                                     MR_OK
                                 },
                                 _ -> MR_ERR_OVERFLOW
@@ -502,28 +553,28 @@ machine mr_validate_identities_loop(
                     transition key_status != MR_OK {
                         true -> key_status,
                         _ -> {
-                            let nlen: u64 = scratch.names_len;
-                            transition nlen <= MR_MAX_FIELDS {
+                            let name_count: u64 = scratch.names_len;
+                            transition name_count <= MR_MAX_FIELDS {
                                 true -> {
-                                    let npos: u64 = mr_mi_name_lb(scratch, 0u64, nlen, e.name_id);
-                                    let n_exists: bool = match npos < nlen {
-                                        true -> scratch.names[npos] == e.name_id,
+                                    let name_insert_index: u64 = member_identity_name_lower_bound(scratch, 0u64, name_count, member_entry.name_id);
+                                    let name_exists: bool = match name_insert_index < name_count {
+                                        true -> scratch.names[name_insert_index] == member_entry.name_id,
                                         _ -> false
                                     };
-                                    let name_status: u8 = match n_exists {
+                                    let name_status: u8 = match name_exists {
                                         true -> {
-                                            match npos < MR_MAX_FIELDS && !mr_key_eq(scratch.name_keys[npos], key) {
+                                            match name_insert_index < MR_MAX_FIELDS && !mr_key_eq(scratch.name_keys[name_insert_index], key) {
                                                 true -> MR_ERR_REFRAGMENTED_NAME,
                                                 _ -> MR_OK
                                             }
                                         },
                                         _ -> {
-                                            match nlen < MR_MAX_FIELDS && npos <= nlen {
+                                            match name_count < MR_MAX_FIELDS && name_insert_index <= name_count {
                                                 true -> {
-                                                    mr_mi_shift_names(scratch, npos, nlen);
-                                                    scratch.names[npos] = e.name_id;
-                                                    scratch.name_keys[npos] = key;
-                                                    scratch.names_len = nlen + 1u64;
+                                                    shift_member_identity_names(scratch, name_insert_index, name_count);
+                                                    scratch.names[name_insert_index] = member_entry.name_id;
+                                                    scratch.name_keys[name_insert_index] = key;
+                                                    scratch.names_len = name_count + 1u64;
                                                     MR_OK
                                                 },
                                                 _ -> MR_ERR_OVERFLOW
@@ -532,7 +583,7 @@ machine mr_validate_identities_loop(
                                     };
                                     transition name_status != MR_OK {
                                         true -> name_status,
-                                        _ -> mr_validate_identities_loop(entries, scratch, i + 1u64)
+                                        _ -> validate_member_identities_at(entries, scratch, entry_index + 1u64)
                                     }
                                 },
                                 _ -> MR_ERR_OVERFLOW
@@ -552,11 +603,10 @@ public machine mr_validate_member_identities(
     scratch: @mutable MemberIdentityScratch
 ) -> u8
     reaches none
-    terminates?
 {
     scratch.keys_len = 0u64;
     scratch.names_len = 0u64;
-    mr_validate_identities_loop(entries, scratch, 0u64)
+    validate_member_identities_at(entries, scratch, 0u64)
 }
 
 public machine mr_low_mask(
@@ -564,7 +614,6 @@ public machine mr_low_mask(
 ) -> u64
     requires width <= 64u16
     reaches none
-    terminates?
 {
     transition width == 64u16 {
         true -> 18446744073709551615u64,
@@ -579,7 +628,6 @@ public machine mr_validate_scalar_value(
     value: u64
 ) -> u8
     reaches none
-    terminates?
 {
     transition width_bits == 0u16 || width_bits > 64u16 {
         true -> MR_ERR_INVALID_WIDTH,
@@ -598,7 +646,6 @@ public machine mr_validate_repeated_aggregate(
     element_count: u64
 ) -> AggregateExtentResult
     reaches none
-    terminates?
 {
     transition element_byte_size == 0u64 || element_count == 0u64 {
         true -> AggregateExtentResult { status: MR_ERR_ZERO_EXTENT, byte_size: 0u64 },
@@ -606,8 +653,8 @@ public machine mr_validate_repeated_aggregate(
             transition element_align == 0u64 {
                 true -> AggregateExtentResult { status: MR_ERR_INVALID_ALIGN, byte_size: 0u64 },
                 _ -> {
-                    let pow2: bool = (element_align & (element_align - 1u64)) == 0u64;
-                    transition !pow2 {
+                    let is_power_of_two: bool = (element_align & (element_align - 1u64)) == 0u64;
+                    transition !is_power_of_two {
                         true -> AggregateExtentResult { status: MR_ERR_INVALID_ALIGN, byte_size: 0u64 },
                         _ -> {
                             let max_count: u64 = 18446744073709551615u64 / element_byte_size;
@@ -616,6 +663,84 @@ public machine mr_validate_repeated_aggregate(
                                 _ -> AggregateExtentResult { status: MR_OK, byte_size: element_byte_size *% element_count }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of Rust `scalar_fragments::materializer_scalar_window`.
+public machine mr_materializer_scalar_window(
+    placement_kind: u8,
+    container_byte_offset: u64,
+    container_width: u64,
+    destination_lsb: u64,
+    source_lsb: u64,
+    width: u64,
+    access_width_bits: u16
+) -> ScalarWindowResult
+    reaches none
+{
+    let effective_container_width: u64 = match placement_kind == MR_PLACE_AT {
+        true -> access_width_bits as u64,
+        false -> container_width
+    };
+    let effective_destination_lsb: u64 = match placement_kind == MR_PLACE_AT {
+        true -> 0u64,
+        false -> destination_lsb
+    };
+    let effective_source_lsb: u64 = match placement_kind == MR_PLACE_AT {
+        true -> 0u64,
+        false -> source_lsb
+    };
+    let effective_width: u64 = match placement_kind == MR_PLACE_AT {
+        true -> access_width_bits as u64,
+        false -> width
+    };
+
+    transition effective_container_width == 0u64 || effective_container_width > 64u64 || (effective_container_width % 8u64) != 0u64 || effective_width == 0u64 {
+        true ->
+            ScalarWindowResult {
+                status: MR_ERR_INVALID_CONTAINER,
+                container_byte_offset: 0u64,
+                container_width_bits: 0u16,
+                destination_lsb: 0u16,
+                source_lsb: 0u16,
+                width: 0u16
+            },
+        _ -> {
+            let access_bits_u64: u64 = access_width_bits as u64;
+            transition effective_width > access_bits_u64 || effective_source_lsb > access_bits_u64 - effective_width {
+                true ->
+                    ScalarWindowResult {
+                        status: MR_ERR_SOURCE_RANGE,
+                        container_byte_offset: 0u64,
+                        container_width_bits: 0u16,
+                        destination_lsb: 0u16,
+                        source_lsb: 0u16,
+                        width: 0u16
+                    },
+                _ -> {
+                    transition effective_width > effective_container_width || effective_destination_lsb > effective_container_width - effective_width {
+                        true ->
+                            ScalarWindowResult {
+                                status: MR_ERR_DEST_RANGE,
+                                container_byte_offset: 0u64,
+                                container_width_bits: 0u16,
+                                destination_lsb: 0u16,
+                                source_lsb: 0u16,
+                                width: 0u16
+                            },
+                        _ ->
+                            ScalarWindowResult {
+                                status: MR_OK,
+                                container_byte_offset: container_byte_offset,
+                                container_width_bits: effective_container_width as u16,
+                                destination_lsb: effective_destination_lsb as u16,
+                                source_lsb: effective_source_lsb as u16,
+                                width: effective_width as u16
+                            }
                     }
                 }
             }
@@ -632,7 +757,6 @@ public machine mr_validate_fragment(
     width: u16
 ) -> u8
     reaches none
-    terminates?
 {
     transition container_width_bits == 0u16 || container_width_bits > 64u16 || (container_width_bits % 8u16) != 0u16 {
         true -> MR_ERR_INVALID_CONTAINER,
@@ -647,8 +771,8 @@ public machine mr_validate_fragment(
                             transition container_byte_offset > 18446744073709551615u64 - container_bytes {
                                 true -> MR_ERR_EXTENT_OVERFLOW,
                                 _ -> {
-                                    let end: u64 = container_byte_offset + container_bytes;
-                                    transition end > materialization_len {
+                                    let end_offset: u64 = container_byte_offset + container_bytes;
+                                    transition end_offset > materialization_len {
                                         true -> MR_ERR_OUTSIDE_BUFFER,
                                         _ -> MR_OK
                                     }

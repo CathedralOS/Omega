@@ -1,39 +1,37 @@
 // Unit & parity tests for `materialization_records.omg`.
 
-use layouts/geometry/materialization_records.omg as mr;
+use layouts/geometry/materialization_records.omg as materialization;
 
 public data MaterializationTestBufs {
-    supplied: [|mr|::LayoutMemberSpec; 8];
-    layout: [|mr|::LayoutMemberSpec; 8];
-    tbl: |mr|::SuppliedFieldsTable;
-    mi: |mr|::MemberIdentityScratch;
+    supplied: [|materialization|::LayoutMemberSpec; 8];
+    layout: [|materialization|::LayoutMemberSpec; 8];
+    supplied_table: |materialization|::SuppliedFieldsTable;
+    member_identities: |materialization|::MemberIdentityScratch;
 }
 
 public trait MaterializationRecordsTests {
     machine run(
-        bufs: @mutable MaterializationTestBufs
+        workspace: @mutable MaterializationTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data MaterializationTestFn = machine(bufs: @mutable MaterializationTestBufs) crashes? Trap terminates?;
+public data MaterializationTestFn = machine(workspace: @mutable MaterializationTestBufs) crashes? Trap;
 
 public machine with_materialization_bufs<const Test: MaterializationTestFn>()
     crashes? Trap
-    terminates?
 {
-    mutable bufs: MaterializationTestBufs;
-    Test(@mutable bufs);
+    mutable workspace: MaterializationTestBufs;
+    Test(@mutable workspace);
 }
 
 machine assert_ok(
-    cond: bool
+    condition: bool
 )
-    ensures cond
+    ensures condition
     crashes? Trap
 {
-    match cond {
+    match condition {
         true -> {
         },
         _ -> {
@@ -43,75 +41,103 @@ machine assert_ok(
 }
 
 public machine test_supplied_field_indexing_coverage_and_member_identities(
-    bufs: @mutable MaterializationTestBufs
+    workspace: @mutable MaterializationTestBufs
 )
     satisfies MaterializationRecordsTests::run
     crashes? Trap
-    terminates?
 {
     // Supplied fields: numbered #2 (name=10), positional (name=20), numbered #1 (name=30).
-    bufs.supplied[0u64] = |mr|::LayoutMemberSpec { name_id: 10u32, has_identity: true, member_identity: 2u64 };
-    bufs.supplied[1u64] = |mr|::LayoutMemberSpec { name_id: 20u32, has_identity: false, member_identity: 0u64 };
-    bufs.supplied[2u64] = |mr|::LayoutMemberSpec { name_id: 30u32, has_identity: true, member_identity: 1u64 };
+    workspace.supplied[0u64] = |materialization|::LayoutMemberSpec { name_id: 10u32, has_identity: true, member_identity: 2u64 };
+    workspace.supplied[1u64] = |materialization|::LayoutMemberSpec { name_id: 20u32, has_identity: false, member_identity: 0u64 };
+    workspace.supplied[2u64] = |materialization|::LayoutMemberSpec { name_id: 30u32, has_identity: true, member_identity: 1u64 };
 
-    assert_ok(|mr|::mr_index_supplied_fields(@bufs.supplied[0u64..3u64], @mutable bufs.tbl) == |mr|::MR_OK);
-    assert_ok(bufs.tbl.len == 3u64);
+    assert_ok(|materialization|::mr_index_supplied_fields(@workspace.supplied[0u64..3u64], @mutable workspace.supplied_table) == |materialization|::MR_OK);
+    assert_ok(workspace.supplied_table.len == 3u64);
     // Canonical order: Numbered(1), Numbered(2), Positional(20).
-    assert_ok(bufs.tbl.by_key[0u64].key.is_numbered && bufs.tbl.by_key[0u64].key.number == 1u64);
-    assert_ok(bufs.tbl.by_key[1u64].key.is_numbered && bufs.tbl.by_key[1u64].key.number == 2u64);
-    assert_ok(!bufs.tbl.by_key[2u64].key.is_numbered && bufs.tbl.by_key[2u64].key.name_id == 20u32);
+    assert_ok(workspace.supplied_table.by_key[0u64].key.is_numbered && workspace.supplied_table.by_key[0u64].key.number == 1u64);
+    assert_ok(workspace.supplied_table.by_key[1u64].key.is_numbered && workspace.supplied_table.by_key[1u64].key.number == 2u64);
+    assert_ok(!workspace.supplied_table.by_key[2u64].key.is_numbered && workspace.supplied_table.by_key[2u64].key.name_id == 20u32);
 
     // Positive twin: exact coverage (even with repeated fragment entries for #1).
-    bufs.layout[0u64] = |mr|::LayoutMemberSpec { name_id: 30u32, has_identity: true, member_identity: 1u64 };
-    bufs.layout[1u64] = |mr|::LayoutMemberSpec { name_id: 30u32, has_identity: true, member_identity: 1u64 };
-    bufs.layout[2u64] = |mr|::LayoutMemberSpec { name_id: 10u32, has_identity: true, member_identity: 2u64 };
-    bufs.layout[3u64] = |mr|::LayoutMemberSpec { name_id: 20u32, has_identity: false, member_identity: 0u64 };
-    assert_ok(|mr|::mr_validate_supplied_coverage(@bufs.layout[0u64..4u64], @mutable bufs.tbl) == |mr|::MR_OK);
-    assert_ok(|mr|::mr_validate_member_identities(@bufs.layout[0u64..4u64], @mutable bufs.mi) == |mr|::MR_OK);
+    workspace.layout[0u64] = |materialization|::LayoutMemberSpec { name_id: 30u32, has_identity: true, member_identity: 1u64 };
+    workspace.layout[1u64] = |materialization|::LayoutMemberSpec { name_id: 30u32, has_identity: true, member_identity: 1u64 };
+    workspace.layout[2u64] = |materialization|::LayoutMemberSpec { name_id: 10u32, has_identity: true, member_identity: 2u64 };
+    workspace.layout[3u64] = |materialization|::LayoutMemberSpec { name_id: 20u32, has_identity: false, member_identity: 0u64 };
+    assert_ok(|materialization|::mr_validate_supplied_coverage(@workspace.layout[0u64..4u64], @mutable workspace.supplied_table) == |materialization|::MR_OK);
+    assert_ok(|materialization|::mr_validate_member_identities(@workspace.layout[0u64..4u64], @mutable workspace.member_identities) == |materialization|::MR_OK);
 
     // Negative twin 1: extra supplied field not in layout -> MR_ERR_EXTRA_FIELD.
-    assert_ok(|mr|::mr_validate_supplied_coverage(@bufs.layout[0u64..3u64], @mutable bufs.tbl) == |mr|::MR_ERR_EXTRA_FIELD);
+    assert_ok(|materialization|::mr_validate_supplied_coverage(@workspace.layout[0u64..3u64], @mutable workspace.supplied_table) == |materialization|::MR_ERR_EXTRA_FIELD);
 
     // Negative twin 2: layout entry missing from supplied -> MR_ERR_MISSING_FIELD.
-    bufs.layout[4u64] = |mr|::LayoutMemberSpec { name_id: 99u32, has_identity: true, member_identity: 9u64 };
-    assert_ok(|mr|::mr_validate_supplied_coverage(@bufs.layout[0u64..5u64], @mutable bufs.tbl) == |mr|::MR_ERR_MISSING_FIELD);
+    workspace.layout[4u64] = |materialization|::LayoutMemberSpec { name_id: 99u32, has_identity: true, member_identity: 9u64 };
+    assert_ok(|materialization|::mr_validate_supplied_coverage(@workspace.layout[0u64..5u64], @mutable workspace.supplied_table) == |materialization|::MR_ERR_MISSING_FIELD);
 
     // Negative twin 3: duplicate name and duplicate stable identity refused.
-    bufs.supplied[3u64] = |mr|::LayoutMemberSpec { name_id: 10u32, has_identity: true, member_identity: 5u64 };
-    assert_ok(|mr|::mr_index_supplied_fields(@bufs.supplied[0u64..4u64], @mutable bufs.tbl) == |mr|::MR_ERR_DUPLICATE_NAME);
-    bufs.supplied[3u64] = |mr|::LayoutMemberSpec { name_id: 40u32, has_identity: true, member_identity: 2u64 };
-    assert_ok(|mr|::mr_index_supplied_fields(@bufs.supplied[0u64..4u64], @mutable bufs.tbl) == |mr|::MR_ERR_DUPLICATE_IDENTITY);
+    workspace.supplied[3u64] = |materialization|::LayoutMemberSpec { name_id: 10u32, has_identity: true, member_identity: 5u64 };
+    assert_ok(|materialization|::mr_index_supplied_fields(@workspace.supplied[0u64..4u64], @mutable workspace.supplied_table) == |materialization|::MR_ERR_DUPLICATE_NAME);
+    workspace.supplied[3u64] = |materialization|::LayoutMemberSpec { name_id: 40u32, has_identity: true, member_identity: 2u64 };
+    assert_ok(|materialization|::mr_index_supplied_fields(@workspace.supplied[0u64..4u64], @mutable workspace.supplied_table) == |materialization|::MR_ERR_DUPLICATE_IDENTITY);
 
     // Negative twin 4: renamed identity (#1 with different name) & refragmented name (name 30 with #5).
-    bufs.layout[1u64] = |mr|::LayoutMemberSpec { name_id: 31u32, has_identity: true, member_identity: 1u64 };
-    assert_ok(|mr|::mr_validate_member_identities(@bufs.layout[0u64..4u64], @mutable bufs.mi) == |mr|::MR_ERR_RENAMED_IDENTITY);
-    bufs.layout[1u64] = |mr|::LayoutMemberSpec { name_id: 30u32, has_identity: true, member_identity: 5u64 };
-    assert_ok(|mr|::mr_validate_member_identities(@bufs.layout[0u64..4u64], @mutable bufs.mi) == |mr|::MR_ERR_REFRAGMENTED_NAME);
+    workspace.layout[1u64] = |materialization|::LayoutMemberSpec { name_id: 31u32, has_identity: true, member_identity: 1u64 };
+    assert_ok(|materialization|::mr_validate_member_identities(@workspace.layout[0u64..4u64], @mutable workspace.member_identities) == |materialization|::MR_ERR_RENAMED_IDENTITY);
+    workspace.layout[1u64] = |materialization|::LayoutMemberSpec { name_id: 30u32, has_identity: true, member_identity: 5u64 };
+    assert_ok(|materialization|::mr_validate_member_identities(@workspace.layout[0u64..4u64], @mutable workspace.member_identities) == |materialization|::MR_ERR_REFRAGMENTED_NAME);
 }
 
 public machine test_scalar_values_repeated_aggregates_and_fragments(
-    bufs: @mutable MaterializationTestBufs
+    workspace: @mutable MaterializationTestBufs
 )
     satisfies MaterializationRecordsTests::run
     crashes? Trap
-    terminates?
 {
     // Scalar width and value fitting.
-    assert_ok(|mr|::mr_validate_scalar_value(8u16, 255u64) == |mr|::MR_OK);
-    assert_ok(|mr|::mr_validate_scalar_value(64u16, 18446744073709551615u64) == |mr|::MR_OK);
-    assert_ok(|mr|::mr_validate_scalar_value(0u16, 0u64) == |mr|::MR_ERR_INVALID_WIDTH);
-    assert_ok(|mr|::mr_validate_scalar_value(8u16, 256u64) == |mr|::MR_ERR_VALUE_OUT_OF_RANGE);
+    assert_ok(|materialization|::mr_validate_scalar_value(8u16, 255u64) == |materialization|::MR_OK);
+    assert_ok(|materialization|::mr_validate_scalar_value(64u16, 18446744073709551615u64) == |materialization|::MR_OK);
+    assert_ok(|materialization|::mr_validate_scalar_value(0u16, 0u64) == |materialization|::MR_ERR_INVALID_WIDTH);
+    assert_ok(|materialization|::mr_validate_scalar_value(8u16, 256u64) == |materialization|::MR_ERR_VALUE_OUT_OF_RANGE);
 
     // Repeated aggregate extent & power-of-two alignment.
-    let ok_agg: |mr|::AggregateExtentResult = |mr|::mr_validate_repeated_aggregate(12u64, 4u64, 5u64);
-    assert_ok(ok_agg.status == |mr|::MR_OK && ok_agg.byte_size == 60u64);
-    assert_ok(|mr|::mr_validate_repeated_aggregate(0u64, 4u64, 5u64).status == |mr|::MR_ERR_ZERO_EXTENT);
-    assert_ok(|mr|::mr_validate_repeated_aggregate(8u64, 6u64, 2u64).status == |mr|::MR_ERR_INVALID_ALIGN);
-    assert_ok(|mr|::mr_validate_repeated_aggregate(4294967296u64, 8u64, 4294967296u64).status == |mr|::MR_ERR_EXTENT_OVERFLOW);
+    let valid_aggregate: |materialization|::AggregateExtentResult = |materialization|::mr_validate_repeated_aggregate(12u64, 4u64, 5u64);
+    assert_ok(valid_aggregate.status == |materialization|::MR_OK && valid_aggregate.byte_size == 60u64);
+    assert_ok(|materialization|::mr_validate_repeated_aggregate(0u64, 4u64, 5u64).status == |materialization|::MR_ERR_ZERO_EXTENT);
+    assert_ok(|materialization|::mr_validate_repeated_aggregate(8u64, 6u64, 2u64).status == |materialization|::MR_ERR_INVALID_ALIGN);
+    assert_ok(|materialization|::mr_validate_repeated_aggregate(4294967296u64, 8u64, 4294967296u64).status == |materialization|::MR_ERR_EXTENT_OVERFLOW);
+
+    // Scalar window derivation (`At` and `Bits` positive & negative twins).
+    let whole_window: |materialization|::ScalarWindowResult = |materialization|::mr_materializer_scalar_window(
+        |materialization|::MR_PLACE_AT,
+        8u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        32u16
+    );
+    assert_ok(whole_window.status == |materialization|::MR_OK && whole_window.container_byte_offset == 8u64 && whole_window.container_width_bits == 32u16
+        && whole_window.destination_lsb == 0u16 && whole_window.source_lsb == 0u16 && whole_window.width == 32u16);
+
+    let split_window: |materialization|::ScalarWindowResult = |materialization|::mr_materializer_scalar_window(
+        |materialization|::MR_PLACE_BITS,
+        4u64,
+        32u64,
+        8u64,
+        16u64,
+        12u64,
+        32u16
+    );
+    assert_ok(split_window.status == |materialization|::MR_OK && split_window.container_byte_offset == 4u64 && split_window.container_width_bits == 32u16
+        && split_window.destination_lsb == 8u16 && split_window.source_lsb == 16u16 && split_window.width == 12u16);
+
+    assert_ok(|materialization|::mr_materializer_scalar_window(|materialization|::MR_PLACE_AT, 0u64, 0u64, 0u64, 0u64, 0u64, 12u16).status == |materialization|::MR_ERR_INVALID_CONTAINER);
+    assert_ok(|materialization|::mr_materializer_scalar_window(|materialization|::MR_PLACE_BITS, 0u64, 32u64, 0u64, 24u64, 16u64, 32u16).status == |materialization|::MR_ERR_SOURCE_RANGE);
+    assert_ok(|materialization|::mr_materializer_scalar_window(|materialization|::MR_PLACE_BITS, 0u64, 16u64, 12u64, 0u64, 8u64, 32u16).status == |materialization|::MR_ERR_DEST_RANGE);
 
     // Fragment bounds checks.
-    assert_ok(|mr|::mr_validate_fragment(16u64, 8u64, 32u16, 4u16, 0u16, 12u16) == |mr|::MR_OK);
-    assert_ok(|mr|::mr_validate_fragment(16u64, 8u64, 24u16, 20u16, 0u16, 8u16) == |mr|::MR_ERR_DEST_RANGE);
-    assert_ok(|mr|::mr_validate_fragment(16u64, 14u64, 32u16, 0u16, 0u16, 32u16) == |mr|::MR_ERR_OUTSIDE_BUFFER);
-    assert_ok(|mr|::mr_validate_fragment(16u64, 0u64, 12u16, 0u16, 0u16, 4u16) == |mr|::MR_ERR_INVALID_CONTAINER);
+    assert_ok(|materialization|::mr_validate_fragment(16u64, 8u64, 32u16, 4u16, 0u16, 12u16) == |materialization|::MR_OK);
+    assert_ok(|materialization|::mr_validate_fragment(16u64, 8u64, 24u16, 20u16, 0u16, 8u16) == |materialization|::MR_ERR_DEST_RANGE);
+    assert_ok(|materialization|::mr_validate_fragment(16u64, 14u64, 32u16, 0u16, 0u16, 32u16) == |materialization|::MR_ERR_OUTSIDE_BUFFER);
+    assert_ok(|materialization|::mr_validate_fragment(16u64, 0u64, 12u16, 0u16, 0u16, 4u16) == |materialization|::MR_ERR_INVALID_CONTAINER);
+    assert_ok(workspace.supplied_table.len == 0u64);
 }
