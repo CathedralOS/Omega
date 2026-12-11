@@ -1,0 +1,201 @@
+// Retained Git cache entry acquisition, error preservation/invalidation, and
+// bounded fetch sentinel computation (`git/resolution/{acquisition.rs, resolution.rs}`),
+// ported 1:1 from source-rust/subsystems/package-manager/source-acquisition/git/resolution/.
+
+public const U64_MAX_VALUE: u64 = 18446744073709551615u64;
+
+public const SEL_ORDINARY_FLOATING: u64 = 0u64;
+public const SEL_ORDINARY_PINNED: u64 = 1u64;
+public const SEL_EXACT_OFFLINE: u64 = 2u64;
+public const SEL_EXACT_ALLOW_FETCH: u64 = 3u64;
+
+public const MISSING_CREATE_NEW: u64 = 0u64;
+public const MISSING_ERR_PINNED_ABSENT: u64 = 1u64;
+public const MISSING_ERR_OFFLINE_UNAVAILABLE: u64 = 2u64;
+
+public const PRESERVE_EXACT_UNAVAILABLE: u64 = 0u64;
+public const PRESERVE_TRANSIENT_HEALTHY: u64 = 1u64;
+public const INVALIDATE_CACHE_ENTRY: u64 = 2u64;
+
+public const ACQ_OK: u64 = 0u64;
+public const ACQ_ERR_PINNED_ABSENT: u64 = 1u64;
+public const ACQ_ERR_OFFLINE_UNAVAILABLE: u64 = 2u64;
+public const ACQ_ERR_INVALIDATED: u64 = 3u64;
+public const ACQ_ERR_PRESERVED: u64 = 4u64;
+public const ACQ_ERR_NAMESPACE_DRIFT: u64 = 5u64;
+
+public data PreservationPlan [copy] {
+    action: u64;
+    reopened_repository: bool;
+}
+
+public data AcquisitionOutcome [copy] {
+    status: u64;
+    pre_inspect_lock_checks: u64;
+    invalidated_entry: bool;
+}
+
+public machine permits_new_acquisition(
+    selection_kind: u64
+) -> bool {
+    selection_kind == SEL_ORDINARY_FLOATING || selection_kind == SEL_EXACT_ALLOW_FETCH
+}
+
+public machine should_fetch_on_inspect(
+    selection_kind: u64,
+    cache_entry_existed: bool,
+    rev_is_oid: bool
+) -> bool {
+    selection_kind == SEL_ORDINARY_FLOATING && (!cache_entry_existed || !rev_is_oid)
+}
+
+public machine plan_missing_cache_entry(
+    selection_kind: u64
+) -> u64 {
+    transition (selection_kind == SEL_ORDINARY_PINNED) {
+        true -> MISSING_ERR_PINNED_ABSENT,
+        false -> {
+            transition (selection_kind == SEL_EXACT_OFFLINE) {
+                true -> MISSING_ERR_OFFLINE_UNAVAILABLE,
+                false -> MISSING_CREATE_NEW
+            }
+        }
+    }
+}
+
+public machine plan_error_preservation(
+    selection_kind: u64,
+    namespace_ok: bool,
+    is_exact_unavailable: bool,
+    may_preserve: bool,
+    repo_still_healthy: bool
+) -> PreservationPlan {
+    transition (namespace_ok) {
+        false -> PreservationPlan { action: INVALIDATE_CACHE_ENTRY, reopened_repository: false },
+        true -> {
+            let is_exact: bool = selection_kind == SEL_EXACT_OFFLINE || selection_kind == SEL_EXACT_ALLOW_FETCH;
+            transition (is_exact && is_exact_unavailable) {
+                true -> PreservationPlan {
+                        action: PRESERVE_EXACT_UNAVAILABLE,
+                        reopened_repository: false
+                    },
+                false -> {
+                    transition (may_preserve) {
+                        false -> PreservationPlan { action: INVALIDATE_CACHE_ENTRY, reopened_repository: false },
+                        true -> {
+                            transition (repo_still_healthy) {
+                                true -> PreservationPlan {
+                                        action: PRESERVE_TRANSIENT_HEALTHY,
+                                        reopened_repository: true
+                                    },
+                                false -> PreservationPlan { action: INVALIDATE_CACHE_ENTRY, reopened_repository: true }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine plan_git_cache_acquisition(
+    selection_kind: u64,
+    entry_existed: bool,
+    incomplete_discarded: bool,
+    open_or_create_ok: bool,
+    lock_verified_ok: bool,
+    inspect_ok: bool,
+    post_namespace_ok: bool,
+    preserve_on_err: bool
+) -> AcquisitionOutcome {
+    let effective_existed: bool = entry_existed && !(permits_new_acquisition(selection_kind) && incomplete_discarded);
+    transition (effective_existed) {
+        false -> {
+            let missing_plan: u64 = plan_missing_cache_entry(selection_kind);
+            transition (missing_plan == MISSING_ERR_PINNED_ABSENT) {
+                true -> AcquisitionOutcome {
+                        status: ACQ_ERR_PINNED_ABSENT,
+                        pre_inspect_lock_checks: 0u64,
+                        invalidated_entry: false
+                    },
+                false -> {
+                    transition (missing_plan == MISSING_ERR_OFFLINE_UNAVAILABLE) {
+                        true -> AcquisitionOutcome {
+                                status: ACQ_ERR_OFFLINE_UNAVAILABLE,
+                                pre_inspect_lock_checks: 0u64,
+                                invalidated_entry: false
+                            },
+                        false -> {
+                            transition (!open_or_create_ok || !lock_verified_ok) {
+                                true -> AcquisitionOutcome {
+                                        status: ACQ_ERR_NAMESPACE_DRIFT,
+                                        pre_inspect_lock_checks: 1u64,
+                                        invalidated_entry: false
+                                    },
+                                false -> finalize_inspect_outcome(inspect_ok, post_namespace_ok, preserve_on_err)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        true -> {
+            transition (!open_or_create_ok || !lock_verified_ok) {
+                true -> AcquisitionOutcome {
+                        status: ACQ_ERR_INVALIDATED,
+                        pre_inspect_lock_checks: 1u64,
+                        invalidated_entry: true
+                    },
+                false -> finalize_inspect_outcome(inspect_ok, post_namespace_ok, preserve_on_err)
+            }
+        }
+    }
+}
+
+machine finalize_inspect_outcome(
+    inspect_ok: bool,
+    post_namespace_ok: bool,
+    preserve_on_err: bool
+) -> AcquisitionOutcome {
+    transition (inspect_ok) {
+        true -> {
+            transition (post_namespace_ok) {
+                true -> AcquisitionOutcome {
+                        status: ACQ_OK,
+                        pre_inspect_lock_checks: 1u64,
+                        invalidated_entry: false
+                    },
+                false -> AcquisitionOutcome {
+                        status: ACQ_ERR_NAMESPACE_DRIFT,
+                        pre_inspect_lock_checks: 1u64,
+                        invalidated_entry: false
+                    }
+            }
+        },
+        false -> {
+            transition (post_namespace_ok && preserve_on_err) {
+                true -> AcquisitionOutcome {
+                        status: ACQ_ERR_PRESERVED,
+                        pre_inspect_lock_checks: 1u64,
+                        invalidated_entry: false
+                    },
+                false -> AcquisitionOutcome {
+                        status: ACQ_ERR_INVALIDATED,
+                        pre_inspect_lock_checks: 1u64,
+                        invalidated_entry: true
+                    }
+            }
+        }
+    }
+}
+
+public machine bounded_fetch_blob_limit_sentinel(
+    max_bytes: u64
+) -> u64 {
+    transition (max_bytes == U64_MAX_VALUE) {
+        true -> 0u64,
+        false -> {
+            max_bytes + 1u64
+        }
+    }
+}

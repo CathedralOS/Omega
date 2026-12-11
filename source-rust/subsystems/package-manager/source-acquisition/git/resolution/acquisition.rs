@@ -134,16 +134,22 @@ pub(super) fn with_git_repository_from_retained_cache<Evidence, Output>(
         let locator_identity = request.locator_identity();
         let cache_identity =
             git_cache_identity(locator_identity, requested_rev, execution_transport);
-        let entry_root = cache_dir.join(format!("git-{cache_identity}"));
-        let lock_name = OsString::from(format!("git-{cache_identity}.lock"));
+        let mut entry_name_string = String::with_capacity(4 + cache_identity.len());
+        entry_name_string.push_str("git-");
+        entry_name_string.push_str(&cache_identity);
+        let entry_root = cache_dir.join(&entry_name_string);
+        let mut lock_name_string = String::with_capacity(entry_name_string.len() + 5);
+        lock_name_string.push_str(&entry_name_string);
+        lock_name_string.push_str(".lock");
+        let lock_name = OsString::from(lock_name_string);
         let entry_lock = StorageEntryLock::acquire_from_parent(
             cache_dir,
             cache_directory,
             &lock_name,
             &executor,
         )?;
-        let entry_name = direct_cache_child_name(StorageCustodyKind::Git, cache_dir, &entry_root)?
-            .to_os_string();
+        let _ = direct_cache_child_name(StorageCustodyKind::Git, cache_dir, &entry_root)?;
+        let entry_name = OsString::from(entry_name_string);
         let mut cache_entry_existed = retained_cache_directory_exists(
             StorageCustodyKind::Git,
             entry_lock.parent(),
@@ -225,7 +231,6 @@ pub(super) fn with_git_repository_from_retained_cache<Evidence, Output>(
             )?;
         }
 
-        entry_lock.verify_path_identity()?;
         let result = inspect_verified_git_cache_entry(
             &executor,
             entry_lock.parent(),
@@ -254,29 +259,29 @@ pub(super) fn with_git_repository_from_retained_cache<Evidence, Output>(
                 issue(evidence, &entry_lock, &entry_root)
             }
             Err(error) => {
-                if namespace_result.is_ok()
-                    && may_preserve_cache(&error)
-                    && VerifiedGitRepository::open(
-                        entry_lock.parent(),
-                        &entry_name,
-                        &entry_root,
-                        locator_identity,
-                        requested_rev,
-                        execution_transport,
-                        limits,
-                    )
-                    .is_ok()
-                {
-                    return Err(error);
-                }
-                if matches!(selection, GitRevisionSelection::Exact(_))
-                    && matches!(
-                        error,
-                        SourceResolveError::GitExactRevisionUnavailable { .. }
-                    )
-                    && namespace_result.is_ok()
-                {
-                    return Err(error);
+                if namespace_result.is_ok() {
+                    if matches!(selection, GitRevisionSelection::Exact(_))
+                        && matches!(
+                            error,
+                            SourceResolveError::GitExactRevisionUnavailable { .. }
+                        )
+                    {
+                        return Err(error);
+                    }
+                    if may_preserve_cache(&error)
+                        && VerifiedGitRepository::open(
+                            entry_lock.parent(),
+                            &entry_name,
+                            &entry_root,
+                            locator_identity,
+                            requested_rev,
+                            execution_transport,
+                            limits,
+                        )
+                        .is_ok()
+                    {
+                        return Err(error);
+                    }
                 }
                 let invalidation_result = invalidate_git_cache_entry_from_open_parent(
                     cache_dir,
