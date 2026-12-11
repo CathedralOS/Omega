@@ -54,14 +54,6 @@ pub(super) fn contract_indexed<'a>(
             detail,
         )
     })?;
-    let guards: Vec<_> = crash_clauses(&contract.crash_routes)
-        .chain(
-            contract
-                .declared_crash_routes
-                .iter()
-                .flat_map(|routes| crash_clauses(routes)),
-        )
-        .collect();
     if !owes(
         contract
             .requires
@@ -74,10 +66,24 @@ pub(super) fn contract_indexed<'a>(
                     .iter()
                     .map(|clause| &clause.proposition),
             )
-            .chain(guards.iter().copied()),
+            .chain(crash_clauses(&contract.crash_routes))
+            .chain(
+                contract
+                    .declared_crash_routes
+                    .iter()
+                    .flat_map(|routes| crash_clauses(routes)),
+            ),
     ) {
         return Ok(());
     }
+    let guards: Vec<_> = crash_clauses(&contract.crash_routes)
+        .chain(
+            contract
+                .declared_crash_routes
+                .iter()
+                .flat_map(|routes| crash_clauses(routes)),
+        )
+        .collect();
     let mut scope = Scope::for_signature(
         module,
         type_index,
@@ -121,12 +127,28 @@ pub(super) fn contract_indexed<'a>(
     scope.clauses(&contract.requires, "callable requires")?;
     // Source-checked contracts are independently retained interfaces, not an
     // additional premise that can establish the executable input contract.
-    let entry = scope.facts.clone();
-    scope.clauses(&contract.source_checked_requires, "source requires")?;
-    scope.facts = entry.clone();
-    for guard in guards {
-        scope.clauses(std::slice::from_ref(guard), "crash guard")?;
-        scope.facts = entry.clone();
+    if !contract.source_checked_requires.is_empty() || !guards.is_empty() {
+        let mut entry = Some(scope.facts.clone());
+        if !contract.source_checked_requires.is_empty() {
+            scope.clauses(&contract.source_checked_requires, "source requires")?;
+            scope.facts = if guards.is_empty() {
+                entry.take().expect("entry snapshot was populated")
+            } else {
+                entry
+                    .as_ref()
+                    .expect("entry snapshot was populated")
+                    .clone()
+            };
+        }
+        if let Some((&last, rest)) = guards.split_last() {
+            let saved = entry.expect("entry snapshot remains for crash guards");
+            for &guard in rest {
+                scope.clauses(std::slice::from_ref(guard), "crash guard")?;
+                scope.facts = saved.clone();
+            }
+            scope.clauses(std::slice::from_ref(last), "crash guard")?;
+            scope.facts = saved;
+        }
     }
     scope.completion = true;
     let completion_clauses: Vec<Proposition> = ensures_clauses
@@ -146,10 +168,17 @@ pub(super) fn contract_indexed<'a>(
         }
     }
     scope.clauses(&ensures_clauses, "normal ensures")?;
-    let normal = scope.facts.clone();
-    for clause in &contract.outcome_specific_ensures {
-        scope.clauses(std::slice::from_ref(&clause.proposition), "outcome ensures")?;
-        scope.facts = normal.clone();
+    if let Some((last, rest)) = contract.outcome_specific_ensures.split_last() {
+        if rest.is_empty() {
+            scope.clauses(std::slice::from_ref(&last.proposition), "outcome ensures")?;
+        } else {
+            let normal = scope.facts.clone();
+            for clause in rest {
+                scope.clauses(std::slice::from_ref(&clause.proposition), "outcome ensures")?;
+                scope.facts = normal.clone();
+            }
+            scope.clauses(std::slice::from_ref(&last.proposition), "outcome ensures")?;
+        }
     }
     Ok(())
 }

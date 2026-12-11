@@ -332,15 +332,17 @@ impl ClauseBindings for Scope<'_, '_> {
             }
             _ => false,
         };
-        let declared =
-            terminal_semantics::canonical_structural_path_tip(self.type_index, root.ty, &path)
-                .is_some_and(|selected| {
-                    terminal_semantics::byte_predicate_carrier(self.type_index, selected.id)
-                });
-        if !inline && !declared {
-            return Err(BindingError::Malformed(
-                "contract byte predicate has no exact byte descriptor or u8 array carrier",
-            ));
+        if !inline {
+            let declared =
+                terminal_semantics::canonical_structural_path_tip(self.type_index, root.ty, &path)
+                    .is_some_and(|selected| {
+                        terminal_semantics::byte_predicate_carrier(self.type_index, selected.id)
+                    });
+            if !declared {
+                return Err(BindingError::Malformed(
+                    "contract byte predicate has no exact byte descriptor or u8 array carrier",
+                ));
+            }
         }
         // These are private logical observations, never a runtime read or a
         // grant of access. Actual storage availability remains independently
@@ -464,9 +466,14 @@ impl ClauseBindings for Scope<'_, '_> {
     }
 
     fn push_implication_premise(&mut self, premise: &Proposition) -> usize {
+        if !matches!(premise, Proposition::Conjunction(_)) {
+            self.facts.premises.push(premise.clone());
+            return 1;
+        }
         let before = self.facts.premises.len();
         let mut flat = Vec::new();
         super::scope::conjuncts(premise, &mut flat);
+        self.facts.premises.reserve(flat.len());
         for item in flat {
             self.facts.premises.push(item.clone());
         }

@@ -79,55 +79,138 @@ fn first_static_scalar(machine: &TerminalMachine, value_binders: usize) -> Optio
     machine.parameters.len().checked_sub(static_scalars)
 }
 
-/// Checks whether `root` contains a parameter array extent, including extents
-/// nested inside literal dimensions or reference fields.
+/// Reused graph traversal state for deciding whether structural types contain
+/// a parameter array extent (or an unknown non-opaque referent) across a module.
+struct ParameterExtentClassifier<'a> {
+    module: &'a terminal_psi::TerminalModule,
+    /// `0` = unchecked, `1` = no parameter extent, `2` = parameter extent or unknown non-opaque referent.
+    outcomes: Vec<u8>,
+    visited_stamp: Vec<u32>,
+    stamp: u32,
+    pending: Vec<StructuralTypeId>,
+    overflow_visited: Vec<StructuralTypeId>,
+}
+
+impl<'a> ParameterExtentClassifier<'a> {
+    fn new(module: &'a terminal_psi::TerminalModule) -> Self {
+        let dense_limit = module
+            .types
+            .structural_types
+            .len()
+            .saturating_mul(4)
+            .max(64);
+        let dense_len = module
+            .types
+            .structural_types
+            .iter()
+            .map(|decl| index(decl.id.get()))
+            .filter(|&slot| slot < dense_limit)
+            .max()
+            .map_or(0, |max_slot| max_slot + 1);
+        Self {
+            module,
+            outcomes: vec![0; dense_len],
+            visited_stamp: vec![0; dense_len],
+            stamp: 0,
+            pending: Vec::new(),
+            overflow_visited: Vec::new(),
+        }
+    }
+
+    /// Checks whether `root` contains a parameter array extent, including extents
+    /// nested inside literal dimensions or reference fields.
+    fn contains(&mut self, root: StructuralTypeId) -> bool {
+        use terminal_psi::StructuralTypeShape as Shape;
+        let root_slot = index(root.get());
+        if let Some(&outcome) = self.outcomes.get(root_slot)
+            && outcome != 0
+        {
+            return outcome == 2;
+        }
+        if self.stamp == u32::MAX {
+            self.visited_stamp.fill(0);
+            self.stamp = 0;
+        }
+        self.stamp += 1;
+        let stamp = self.stamp;
+        self.pending.clear();
+        self.overflow_visited.clear();
+        self.pending.push(root);
+        let mut found = false;
+        while let Some(id) = self.pending.pop() {
+            let slot = index(id.get());
+            if let Some(&outcome) = self.outcomes.get(slot)
+                && outcome != 0
+            {
+                if outcome == 2 {
+                    found = true;
+                    break;
+                }
+                continue;
+            }
+            if let Some(cell) = self.visited_stamp.get_mut(slot) {
+                if *cell == stamp {
+                    continue;
+                }
+                *cell = stamp;
+            } else {
+                match self.overflow_visited.binary_search(&id) {
+                    Ok(_) => continue,
+                    Err(position) => self.overflow_visited.insert(position, id),
+                }
+            }
+            let Some(declaration) = self.module.structural_type(id) else {
+                // An explicit abstract opaque referent has no storage shape or
+                // extent; any other missing declaration causes refusal.
+                if self
+                    .module
+                    .types
+                    .structural_referents
+                    .iter()
+                    .any(|referent| referent.id == id && referent.abstract_opaque)
+                {
+                    continue;
+                }
+                found = true;
+                break;
+            };
+            self.pending.extend(declaration.quotient_carrier);
+            if let Some(restriction) = &declaration.scalar_restriction {
+                self.pending.extend(restriction.as_structural());
+            }
+            match &declaration.shape {
+                Shape::FixedArray {
+                    length: terminal_psi::ArrayExtent::Parameter { .. },
+                    ..
+                } => {
+                    found = true;
+                    break;
+                }
+                Shape::FixedArray { element, .. } | Shape::ElementView { element, .. } => {
+                    self.pending.push(*element)
+                }
+                Shape::Reference { referent, .. } => self.pending.push(*referent),
+                shape => {
+                    for (_, field) in shape.fields_with_case() {
+                        self.pending.extend(field.inline_carrier);
+                        self.pending.extend(field.field_type.as_structural());
+                    }
+                }
+            }
+        }
+        if let Some(cell) = self.outcomes.get_mut(root_slot) {
+            *cell = if found { 2 } else { 1 };
+        }
+        found
+    }
+}
+
+#[cfg(test)]
 fn contains_parameter_extent(
     module: &terminal_psi::TerminalModule,
     root: StructuralTypeId,
 ) -> bool {
-    use terminal_psi::StructuralTypeShape as Shape;
-    let mut pending = vec![root];
-    let mut visited = Vec::new();
-    while let Some(id) = pending.pop() {
-        match visited.binary_search(&id) {
-            Ok(_) => continue,
-            Err(position) => visited.insert(position, id),
-        }
-        let Some(declaration) = module.structural_type(id) else {
-            // An explicit abstract opaque referent has no storage shape or
-            // extent; any other missing declaration causes refusal.
-            if module
-                .types
-                .structural_referents
-                .iter()
-                .any(|referent| referent.id == id && referent.abstract_opaque)
-            {
-                continue;
-            }
-            return true;
-        };
-        pending.extend(declaration.quotient_carrier);
-        if let Some(restriction) = &declaration.scalar_restriction {
-            pending.extend(restriction.as_structural());
-        }
-        match &declaration.shape {
-            Shape::FixedArray {
-                length: terminal_psi::ArrayExtent::Parameter { .. },
-                ..
-            } => return true,
-            Shape::FixedArray { element, .. } | Shape::ElementView { element, .. } => {
-                pending.push(*element)
-            }
-            Shape::Reference { referent, .. } => pending.push(*referent),
-            shape => {
-                for (_, field) in shape.fields_with_case() {
-                    pending.extend(field.inline_carrier);
-                    pending.extend(field.field_type.as_structural());
-                }
-            }
-        }
-    }
-    false
+    ParameterExtentClassifier::new(module).contains(root)
 }
 
 /// Verifies all integer-width and array-extent parameter checks before
@@ -168,11 +251,9 @@ pub(crate) fn width_questions_are_minted(
             )
         })?;
         if values.iter().any(|value| {
-            !lowered
-                .parameters
+            !lowered.parameters[start..]
                 .iter()
-                .enumerate()
-                .any(|(position, formal)| position >= start && formal.id == *value)
+                .any(|formal| formal.id == *value)
         }) {
             return Err(refusal(
                 RefusalReason::ForeignIdentity,
@@ -184,11 +265,15 @@ pub(crate) fn width_questions_are_minted(
     }
     // Check dependent structural inputs under the call's concrete scalar
     // arguments; local type IDs alone cannot verify the extent equality.
+    let mut extent_classifier: Option<ParameterExtentClassifier<'_>> = None;
     for caller in &elaboration.module.machines {
         for operation in caller.operations() {
             let Some(call) = operation.declared_invocation() else {
                 continue;
             };
+            if call.structural_arguments.is_empty() {
+                continue;
+            }
             let semantic_vocabulary::TargetMachineCallable::Machine(callee) = call.callee else {
                 continue;
             };
@@ -217,7 +302,9 @@ pub(crate) fn width_questions_are_minted(
                 {
                     continue;
                 }
-                if !contains_parameter_extent(&elaboration.module, formal.structural_type) {
+                let classifier = extent_classifier
+                    .get_or_insert_with(|| ParameterExtentClassifier::new(&elaboration.module));
+                if !classifier.contains(formal.structural_type) {
                     continue;
                 }
                 let selected = caller.structural_place_type(actual.place).and_then(|root| {
@@ -1865,5 +1952,103 @@ mod opaque_extent_tests {
             contains_parameter_extent(&module, id),
             "an opaque marker cannot hide a concrete parameter extent"
         );
+    }
+
+    #[test]
+    fn classifier_handles_cycles_and_reused_lookups() {
+        let mut module = terminal_psi::TerminalModule::declarations();
+        let mut identities = terminal_psi::TerminalIdentityTableBuilder::default();
+        let identity = identities.intern("cycle extent search");
+        module.identities = identities.build();
+        let make_decl = |raw: u64,
+                         quotient_carrier: Option<StructuralTypeId>,
+                         shape: terminal_psi::StructuralTypeShape| {
+            terminal_psi::StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier,
+                id: StructuralTypeId::new(raw).unwrap(),
+                identity,
+                owns_linear_claim: false,
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape,
+                scalar_restriction: None,
+                requires: Vec::new(),
+            }
+        };
+        let t1 = StructuralTypeId::new(1).unwrap();
+        let t2 = StructuralTypeId::new(2).unwrap();
+        let t3 = StructuralTypeId::new(3).unwrap();
+        let t4 = StructuralTypeId::new(4).unwrap();
+        let t5 = StructuralTypeId::new(5).unwrap();
+        let opaque = StructuralTypeId::new(6).unwrap();
+        module
+            .types
+            .structural_referents
+            .push(terminal_psi::StructuralReferentIdentity {
+                id: opaque,
+                identity,
+                foreign_descriptor: true,
+                abstract_opaque: true,
+            });
+        // t1 <-> t2 pure cycle with literal array over abstract opaque element -> false.
+        // t3 -> t4 parameter array -> true.
+        // t5 -> t1 + literal array of t3 -> true (must not be poisoned by clean t1).
+        module.types.structural_types.push(make_decl(
+            1,
+            Some(t2),
+            terminal_psi::StructuralTypeShape::FixedArray {
+                element: opaque,
+                length: terminal_psi::ArrayExtent::Literal(4),
+            },
+        ));
+        module.types.structural_types.push(make_decl(
+            2,
+            Some(t1),
+            terminal_psi::StructuralTypeShape::FixedArray {
+                element: opaque,
+                length: terminal_psi::ArrayExtent::Literal(8),
+            },
+        ));
+        module.types.structural_types.push(make_decl(
+            3,
+            None,
+            terminal_psi::StructuralTypeShape::FixedArray {
+                element: t4,
+                length: terminal_psi::ArrayExtent::Literal(2),
+            },
+        ));
+        module.types.structural_types.push(make_decl(
+            4,
+            None,
+            terminal_psi::StructuralTypeShape::FixedArray {
+                element: opaque,
+                length: terminal_psi::ArrayExtent::Parameter {
+                    owner: MachineId::new(1).unwrap(),
+                    value: ValueId::new(1).unwrap(),
+                },
+            },
+        ));
+        module.types.structural_types.push(make_decl(
+            5,
+            Some(t1),
+            terminal_psi::StructuralTypeShape::FixedArray {
+                element: t3,
+                length: terminal_psi::ArrayExtent::Literal(3),
+            },
+        ));
+
+        let mut classifier = ParameterExtentClassifier::new(&module);
+        for _ in 0..3 {
+            assert!(!classifier.contains(t1));
+            assert!(!classifier.contains(t2));
+            assert!(classifier.contains(t3));
+            assert!(classifier.contains(t4));
+            assert!(classifier.contains(t5));
+            assert!(!classifier.contains(opaque));
+        }
     }
 }
