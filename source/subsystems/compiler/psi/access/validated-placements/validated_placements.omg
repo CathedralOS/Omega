@@ -1,0 +1,84 @@
+// Top-level placement admission joining validated layout, validated access fields,
+// compatibility fingerprint, and authoritative content interpretation.
+// Mirrors `source-rust/subsystems/compiler/psi/access/validated-placements/validated_placements.rs` 1:1.
+
+use plan.omg as pl;
+
+public const VALIDATE_PLACEMENT_OK: u8 = 0u8;
+public const VALIDATE_PLACEMENT_ERR_ACCESS: u8 = 1u8;
+public const VALIDATE_PLACEMENT_ERR_ZERO_IDENTITY: u8 = 2u8;
+
+public data ValidatePlacementResult [copy] {
+    status: u8;
+    validated: |pl|::ValidatedPlacementSummary;
+}
+
+// Deterministic mixing mirroring `non_authoritative_access_compatibility_fingerprint`.
+public machine compute_placement_compatibility_fingerprint(
+    access_identity: u64,
+    reach_mask: u64
+) -> u64 {
+    let a: u64 = access_identity *% 11400714819323198485u64;
+    let b: u64 = (reach_mask ^ 7146474719896772503u64) *% 5871781006564002453u64;
+    let mixed: u64 = (a ^ b) ^ ((a ^ b) >> 32u64);
+    match mixed == 0u64 {
+        true -> 1u64,
+        false -> mixed
+    }
+}
+
+// Mirrors `authoritative_access_interpretation` deterministic commitment ID.
+public machine compute_authoritative_interpretation_id(
+    placement_fingerprint: u64,
+    layout_fingerprint: u64,
+    access_slot_count: u64,
+    reach_mask: u64
+) -> u64 {
+    let h0: u64 = placement_fingerprint *% 11400714819323198485u64;
+    let h1: u64 = layout_fingerprint *% 5871781006564002453u64;
+    let h2: u64 = (access_slot_count ^ reach_mask) *% 13787848793156543929u64;
+    let combined: u64 = h0 ^ h1 ^ h2;
+    let folded: u64 = combined ^ (combined >> 32u64);
+    match folded == 0u64 {
+        true -> 1u64,
+        false -> folded
+    }
+}
+
+// Mirrors `validated_placements.rs::validate_placement` 1:1.
+public machine validate_placement_summary(
+    access_valid: bool,
+    layout_fingerprint: u64,
+    access_identity: u64,
+    access_slot_count: u64,
+    reach_mask: u64
+) -> ValidatePlacementResult {
+    match !access_valid {
+        true -> ValidatePlacementResult {
+                status: VALIDATE_PLACEMENT_ERR_ACCESS,
+                validated: zero_value::<|pl|::ValidatedPlacementSummary>()
+            },
+        false ->
+            match access_identity == 0u64 {
+                true -> ValidatePlacementResult {
+                        status: VALIDATE_PLACEMENT_ERR_ZERO_IDENTITY,
+                        validated: zero_value::<|pl|::ValidatedPlacementSummary>()
+                    },
+                false -> {
+                    let fp: u64 = compute_placement_compatibility_fingerprint(access_identity, reach_mask);
+                    let interp: u64 = compute_authoritative_interpretation_id(fp, layout_fingerprint, access_slot_count, reach_mask);
+                    ValidatePlacementResult {
+                        status: VALIDATE_PLACEMENT_OK,
+                        validated: |pl|::ValidatedPlacementSummary {
+                            identity: |pl|::PlacementId { fingerprint: fp },
+                            interpretation_id: interp,
+                            layout_fingerprint: layout_fingerprint,
+                            access_identity: access_identity,
+                            access_slot_count: access_slot_count,
+                            reach_mask: reach_mask
+                        }
+                    }
+                }
+            }
+    }
+}

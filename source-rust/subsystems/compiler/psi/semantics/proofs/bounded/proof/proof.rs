@@ -120,7 +120,7 @@ pub struct MathematicalJudgmentReceipt {
 /// Inline 64-bit bitset over `AcceptedProofRule` variants, matching
 /// `BTreeSet<AcceptedProofRule>` iteration order with zero heap allocation.
 #[derive(Default)]
-struct AcceptedRuleSet(u64);
+pub(crate) struct AcceptedRuleSet(u64);
 
 impl AcceptedRuleSet {
     const ALL: [AcceptedProofRule; 39] = [
@@ -211,11 +211,11 @@ impl AcceptedRuleSet {
     }
 
     #[inline]
-    fn insert(&mut self, rule: AcceptedProofRule) {
+    pub(crate) fn insert(&mut self, rule: AcceptedProofRule) {
         self.0 |= 1u64 << Self::bit_index(rule);
     }
 
-    fn into_vec(self) -> Vec<AcceptedProofRule> {
+    pub(crate) fn into_vec(self) -> Vec<AcceptedProofRule> {
         let mut out = Vec::with_capacity(self.0.count_ones() as usize);
         let mut bits = self.0;
         while bits != 0 {
@@ -261,13 +261,51 @@ const PREMISE_ROSTER_INLINE_THRESHOLD: usize = 16;
 #[derive(Debug, Default)]
 pub(crate) struct PremiseRoster {
     pub(crate) premises: Vec<AcceptedPremise>,
-    next_same_index: Vec<usize>,
-    head_by_index: std::collections::HashMap<usize, usize, arena::BuildIndexHasher>,
+    next_same_index: Vec<u32>,
+    /// Open-addressed power-of-two bucket table storing `head_pos + 1` (0 = empty)
+    /// keyed by `self.premises[head_pos].index`. Replaces `HashMap<usize, usize>`
+    /// with zero separate key storage and zero heap allocation at <= 16 premises.
+    index_buckets: Vec<u32>,
+    distinct_indices: usize,
 }
 
 impl PremiseRoster {
+    #[inline]
+    fn hash_index(index: usize) -> usize {
+        let mixed = (index as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (mixed ^ (mixed >> 32)) as usize
+    }
+
+    fn rebuild_buckets(&mut self, cap: usize) {
+        let mut buckets = vec![0u32; cap];
+        let mask = cap - 1;
+        let mut distinct = 0usize;
+        self.next_same_index.clear();
+        self.next_same_index.resize(self.premises.len(), u32::MAX);
+        for (pos, entry) in self.premises.iter().enumerate() {
+            let mut slot = Self::hash_index(entry.index) & mask;
+            loop {
+                let stored = buckets[slot];
+                if stored == 0 {
+                    buckets[slot] = (pos + 1) as u32;
+                    distinct += 1;
+                    break;
+                }
+                let head = (stored - 1) as usize;
+                if self.premises[head].index == entry.index {
+                    self.next_same_index[pos] = head as u32;
+                    buckets[slot] = (pos + 1) as u32;
+                    break;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+        self.index_buckets = buckets;
+        self.distinct_indices = distinct;
+    }
+
     pub(crate) fn record(&mut self, index: usize, proposition: &Proposition) {
-        if self.head_by_index.is_empty() {
+        if self.index_buckets.is_empty() {
             if self
                 .premises
                 .iter()
@@ -280,35 +318,52 @@ impl PremiseRoster {
                 proposition: proposition.clone(),
             });
             if self.premises.len() > PREMISE_ROSTER_INLINE_THRESHOLD {
-                self.next_same_index.resize(self.premises.len(), usize::MAX);
-                self.head_by_index.reserve(self.premises.len());
-                for (pos, entry) in self.premises.iter().enumerate() {
-                    if let Some(prev) = self.head_by_index.insert(entry.index, pos) {
-                        self.next_same_index[pos] = prev;
-                    }
-                }
+                self.rebuild_buckets(64);
             }
             return;
         }
-        if let Some(&head) = self.head_by_index.get(&index) {
-            let mut pos = head;
-            while pos != usize::MAX {
-                if self.premises[pos].proposition == *proposition {
-                    return;
-                }
-                pos = self.next_same_index[pos];
+        let mask = self.index_buckets.len() - 1;
+        let mut slot = Self::hash_index(index) & mask;
+        let existing_head = loop {
+            let stored = self.index_buckets[slot];
+            if stored == 0 {
+                break None;
             }
-        }
+            let head = (stored - 1) as usize;
+            if self.premises[head].index == index {
+                let mut pos = head;
+                loop {
+                    if self.premises[pos].proposition == *proposition {
+                        return;
+                    }
+                    let next = self.next_same_index[pos];
+                    if next == u32::MAX {
+                        break;
+                    }
+                    pos = next as usize;
+                }
+                break Some((slot, head as u32));
+            }
+            slot = (slot + 1) & mask;
+        };
         let position = self.premises.len();
         self.premises.push(AcceptedPremise {
             index,
             proposition: proposition.clone(),
         });
-        let prev = self
-            .head_by_index
-            .insert(index, position)
-            .unwrap_or(usize::MAX);
-        self.next_same_index.push(prev);
+        if let Some((hit_slot, prev_head)) = existing_head {
+            self.next_same_index.push(prev_head);
+            self.index_buckets[hit_slot] = (position + 1) as u32;
+        } else {
+            self.next_same_index.push(u32::MAX);
+            if (self.distinct_indices + 1) * 4 >= self.index_buckets.len() * 3 {
+                let next_cap = self.index_buckets.len() * 2;
+                self.rebuild_buckets(next_cap);
+            } else {
+                self.index_buckets[slot] = (position + 1) as u32;
+                self.distinct_indices += 1;
+            }
+        }
     }
 }
 
@@ -849,3 +904,35 @@ mod order_substitution_tests;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod roster_flat_tests {
+    use super::*;
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+
+    #[test]
+    fn premise_roster_spills_rehashes_and_dedups_chained_indices() {
+        let mut roster = PremiseRoster::default();
+        let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let mk_prop = |n: u128| {
+            let v = ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(n)).unwrap();
+            Proposition::Equal(v.clone(), v)
+        };
+        // Insert 64 distinct indices (crossing inline 16 -> 64 buckets -> 128 rehash)
+        // plus duplicate propositions and chained shadowed propositions on index 3.
+        for idx in 0..64usize {
+            let p = mk_prop(idx as u128);
+            roster.record(idx, &p);
+            roster.record(idx, &p);
+        }
+        assert_eq!(roster.premises.len(), 64);
+
+        let shadow_a = mk_prop(1000);
+        let shadow_b = mk_prop(2000);
+        roster.record(3, &shadow_a);
+        roster.record(3, &shadow_a);
+        roster.record(3, &shadow_b);
+        roster.record(3, &mk_prop(3));
+        assert_eq!(roster.premises.len(), 66);
+    }
+}
