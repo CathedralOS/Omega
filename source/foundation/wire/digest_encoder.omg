@@ -148,7 +148,10 @@ public machine hex_encode(
     bytes: @[u8],
     out: @mutable [u8]
 ) -> HexEncodeResult {
-    encode_loop(bytes, 0u64, out, 0u64)
+    match bytes.length <= out.length / 2u64 {
+        true -> encode_loop(bytes, 0u64, out, 0u64),
+        _ -> HexEncodeResult { ok: false, out_len: 0u64 }
+    }
 
     machine encode_loop(
         src: @[u8],
@@ -170,7 +173,7 @@ public machine hex_encode(
                         out[p1] = hex_nibble(b & 15u8);
                         encode_loop(src, i + 1u64, out, p1 + 1u64)
                     },
-                    _ -> HexEncodeResult { ok: false, out_len: pos }
+                    _ -> HexEncodeResult { ok: false, out_len: 0u64 }
                 }
             },
             _ -> HexEncodeResult { ok: true, out_len: pos }

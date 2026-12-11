@@ -70,23 +70,28 @@ pub fn u64_at(bytes: &[u8], offset: usize) -> Option<u64> {
 }
 
 /// Encode an optional unsigned value using a one-byte presence tag.
+#[inline]
 pub fn encode_option_u64(bytes: &mut Vec<u8>, value: Option<u64>) {
     match value {
         Some(value) => {
-            bytes.reserve(9);
-            bytes.push(1);
-            push_encoded(bytes, value.to_le_bytes());
+            let mut encoded = [0u8; 9];
+            encoded[0] = 1;
+            encoded[1..9].copy_from_slice(&value.to_le_bytes());
+            bytes.extend_from_slice(&encoded);
         }
         None => bytes.push(0),
     }
 }
 
+#[inline]
 pub fn encode_header(buffer: &mut Vec<u8>, magic: &[u8; 8], version: u32) {
-    buffer.reserve(12);
-    buffer.extend_from_slice(magic);
-    push_encoded(buffer, version.to_le_bytes());
+    let mut encoded = [0u8; 12];
+    encoded[..8].copy_from_slice(magic);
+    encoded[8..12].copy_from_slice(&version.to_le_bytes());
+    buffer.extend_from_slice(&encoded);
 }
 
+#[inline]
 pub fn decode_header<E>(
     cursor: &mut crate::cursor::Cursor<'_>,
     magic: &[u8; 8],

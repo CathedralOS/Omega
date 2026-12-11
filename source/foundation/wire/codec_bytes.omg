@@ -22,6 +22,12 @@ public data OptU64 [copy] {
     value: u64;
 }
 
+public data OptU128 [copy] {
+    some: bool;
+    lo: u64;
+    hi: u64;
+}
+
 public machine u16_from_le_bytes(
     b0: u8,
     b1: u8
@@ -164,27 +170,30 @@ public machine write_bytes(
     pos: u64,
     src: @[u8]
 ) -> WriteResult {
-    copy_loop(out, pos, src, 0u64)
+    match pos <= out.length && src.length <= out.length - pos {
+        true -> {
+            copy_loop(out, pos, src, 0u64);
+            WriteResult { ok: true, next_pos: pos + src.length }
+        },
+        _ -> WriteResult { ok: false, next_pos: pos }
+    }
 
     machine copy_loop(
         out: @mutable [u8],
-        pos: u64,
+        base: u64,
         src: @[u8],
         i: u64
-    ) -> WriteResult
-        requires i <= src.length
+    )
+        requires i <= src.length && base <= out.length && src.length <= out.length - base
         terminates by src.length - i
     {
         transition i < src.length {
-            true ->
-                match pos < out.length {
-                    true -> {
-                        out[pos] = src[i];
-                        copy_loop(out, pos + 1u64, src, i + 1u64)
-                    },
-                    _ -> WriteResult { ok: false, next_pos: pos }
-                },
-            _ -> WriteResult { ok: true, next_pos: pos }
+            true -> {
+                out[base + i] = src[i];
+                copy_loop(out, base, src, i + 1u64)
+            },
+            _ -> {
+            }
         }
     }
 }
@@ -214,6 +223,24 @@ public machine write_u64(
 ) -> WriteResult {
     let enc: [u8; 8] = u64_to_le_bytes(value);
     write_bytes(out, pos, @enc[..])
+}
+
+public machine write_u128(
+    out: @mutable [u8],
+    pos: u64,
+    lo: u64,
+    hi: u64
+) -> WriteResult {
+    match pos <= out.length && 16u64 <= out.length - pos {
+        true -> {
+            let r1: WriteResult = write_u64(out, pos, lo);
+            match r1.ok {
+                true -> write_u64(out, r1.next_pos, hi),
+                _ -> r1
+            }
+        },
+        _ -> WriteResult { ok: false, next_pos: pos }
+    }
 }
 
 public machine patch_bytes(
@@ -293,6 +320,30 @@ public machine u64_at(
                     value: (lo.value as u64) | ((hi.value as u64) << 32)
                 },
             _ -> OptU64 { some: false, value: 0u64 }
+        }
+    }
+}
+
+public machine u128_at(
+    bytes: @[u8],
+    offset: u64
+) -> OptU128 {
+    match bytes.length >= 16u64 && offset <= bytes.length - 16u64 {
+        true -> read_pair(bytes, offset),
+        _ -> OptU128 { some: false, lo: 0u64, hi: 0u64 }
+    }
+
+    machine read_pair(
+        bytes: @[u8],
+        p0: u64
+    ) -> OptU128
+        requires bytes.length >= 16u64 && p0 <= bytes.length - 16u64
+    {
+        let lo: OptU64 = u64_at(bytes, p0);
+        let hi: OptU64 = u64_at(bytes, p0 + 8u64);
+        match lo.some && hi.some {
+            true -> OptU128 { some: true, lo: lo.value, hi: hi.value },
+            _ -> OptU128 { some: false, lo: 0u64, hi: 0u64 }
         }
     }
 }

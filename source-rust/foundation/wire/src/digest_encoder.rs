@@ -56,7 +56,9 @@ impl DomainDigestEncoder {
     #[inline]
     pub fn bytes(&mut self, bytes: &[u8]) {
         self.len(bytes.len());
-        self.0.update(bytes);
+        if !bytes.is_empty() {
+            self.0.update(bytes);
+        }
     }
 
     #[inline]
@@ -103,10 +105,10 @@ pub fn content_identity(content: &[u8]) -> [u8; 32] {
 
 pub fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut encoded = Vec::with_capacity(bytes.len() * 2);
-    for &byte in bytes {
-        encoded.push(DIGITS[(byte >> 4) as usize]);
-        encoded.push(DIGITS[(byte & 0xf) as usize]);
+    let mut encoded = vec![0u8; bytes.len() * 2];
+    for (pair, &byte) in encoded.as_chunks_mut::<2>().0.iter_mut().zip(bytes) {
+        pair[0] = DIGITS[(byte >> 4) as usize];
+        pair[1] = DIGITS[(byte & 0xf) as usize];
     }
     String::from_utf8(encoded).expect("lowercase ASCII hex digits are valid UTF-8")
 }

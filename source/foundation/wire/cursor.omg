@@ -44,6 +44,12 @@ public data ReadU64Result [copy] {
     value: u64;
 }
 
+public data ReadU128Result [copy] {
+    ok: bool;
+    lo: u64;
+    hi: u64;
+}
+
 public data ReadI32Result [copy] {
     ok: bool;
     value: i32;
@@ -173,6 +179,26 @@ public machine cursor_u64(
             }
         },
         _ -> ReadU64Result { ok: false, value: 0u64 }
+    }
+}
+
+public machine cursor_u128(
+    encoded: @[u8],
+    cursor: @mutable Cursor
+) -> ReadU128Result {
+    let start: u64 = cursor.offset;
+    match encoded.length >= 16u64 && start <= encoded.length - 16u64 {
+        true -> {
+            let r: |cb|::OptU128 = |cb|::u128_at(encoded, start);
+            match r.some {
+                true -> {
+                    cursor.offset = start + 16u64;
+                    ReadU128Result { ok: true, lo: r.lo, hi: r.hi }
+                },
+                _ -> ReadU128Result { ok: false, lo: 0u64, hi: 0u64 }
+            }
+        },
+        _ -> ReadU128Result { ok: false, lo: 0u64, hi: 0u64 }
     }
 }
 

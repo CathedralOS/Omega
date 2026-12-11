@@ -82,6 +82,32 @@ mod tests {
         assert_eq!(cursor.remaining(), 2);
         assert_eq!(cursor.u16().unwrap(), 0x0302);
     }
+
+    #[test]
+    fn header_option_u128_and_hex_roundtrip() {
+        let mut bytes = Vec::new();
+        super::codec_bytes::encode_header(&mut bytes, b"OMEGA\0\0\0", 7);
+        super::codec_bytes::encode_option_u64(&mut bytes, Some(0x0102_0304_0506_0708));
+        super::codec_bytes::encode_option_u64(&mut bytes, None);
+        super::codec_bytes::push_encoded(
+            &mut bytes,
+            0x1122_3344_5566_7788_99aa_bbcc_ddee_ff00u128.to_le_bytes(),
+        );
+
+        let mut cursor = Cursor::new(&bytes);
+        assert_eq!(cursor.take(8).unwrap(), b"OMEGA\0\0\0");
+        assert_eq!(cursor.u32().unwrap(), 7);
+        assert_eq!(cursor.byte().unwrap(), 1);
+        assert_eq!(cursor.u64().unwrap(), 0x0102_0304_0506_0708);
+        assert_eq!(cursor.byte().unwrap(), 0);
+        assert_eq!(
+            cursor.u128().unwrap(),
+            0x1122_3344_5566_7788_99aa_bbcc_ddee_ff00u128
+        );
+        assert_eq!(cursor.remaining(), 0);
+        assert_eq!(hex(&[]), "");
+        assert_eq!(hex(&[0x00, 0x0a, 0xff]), "000aff");
+    }
 }
 
 mod error_display;
