@@ -13,9 +13,7 @@ public machine selected_prelude(
     declarations: @|pops|::ProgramArena,
     captured_bytes: @[u8],
     installed_prelude: @|custody|::SourceFile
-) -> u64
-    terminates?
-{
+) -> u64 {
     let row: |custody|::TextSpan = installed_prelude.path;
     let text: |custody|::TextSpan = installed_prelude.source;
     let root: bool = |tables|::canon_span_eq_lit(captured_bytes, row.start, row.len, @|custody|::BUILD_PRELUDE_ROOT[..]);
@@ -37,7 +35,8 @@ machine indexed_prelude(
     i: u64,
     found: u64
 ) -> u64
-    terminates?
+    requires i <= |arena|::MAX_FILES
+    terminates by |arena|::MAX_FILES - i
 {
     transition i <= declarations.file_count && i < |arena|::MAX_FILES {
         true -> {
@@ -67,9 +66,7 @@ public machine request_kind(
     arguments: u64,
     result_type: u16,
     destination: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition requirement > 0 && requirement < |arena|::MAX_DECLS && requirement <= declarations.decl_count && callee == requirement {
         true -> classify(source, declarations, prelude, requirement, arguments, result_type, destination),
         _ -> 0
@@ -86,7 +83,6 @@ machine classify(
     destination: u64
 ) -> u8
     requires requirement < |arena|::MAX_DECLS
-    terminates?
 {
     let operation: |tables|::Decl = declarations.decls[requirement];
     let parent: u64 = operation.parent_decl;

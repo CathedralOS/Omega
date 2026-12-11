@@ -19,9 +19,7 @@ public machine publish_checked_build(
     bodies: @[|psi|::TerminalMachine],
     checks: @[|check|::CheckState],
     program: @mutable |codec|::PsiModule
-) -> bool
-    terminates?
-{
+) -> bool {
     transition bodies.length != 0 && bodies.length == checks.length && bodies.length < |codec|::PSI_MAX_MACHINES {
         true -> {
             let file: u64 = selected_prelude(source, declarations, captured_bytes, installed_prelude, program);
@@ -45,8 +43,8 @@ public machine publish_checked_build(
         program: @mutable |codec|::PsiModule,
         i: u64
     ) -> bool
-        requires bodies.length == checks.length, bodies.length < |codec|::PSI_MAX_MACHINES
-        terminates?
+        requires bodies.length == checks.length, bodies.length < |codec|::PSI_MAX_MACHINES, i <= bodies.length
+        terminates by bodies.length - i
     {
         transition i < bodies.length && i < checks.length {
             true -> {
@@ -70,9 +68,7 @@ public machine publish_checked_build_machine(
     body: @|psi|::TerminalMachine,
     checked: @|check|::CheckState,
     program: @mutable |codec|::PsiModule
-) -> bool
-    terminates?
-{
+) -> bool {
     let file: u64 = selected_prelude(source, declarations, captured_bytes, installed_prelude, program);
     transition file > 0 {
         true -> {
@@ -90,9 +86,7 @@ machine selected_prelude(
     captured_bytes: @[u8],
     installed_prelude: @|custody|::SourceFile,
     program: @|codec|::PsiModule
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition !program.build_invocation && program.machine_count == 0 && program.blk_count == 0 && program.op_count == 0 {
         true -> |source_binding|::selected_prelude(source, declarations, captured_bytes, installed_prelude),
         _ -> 0
@@ -106,9 +100,7 @@ machine append_machine(
     body: @|psi|::TerminalMachine,
     checked: @|check|::CheckState,
     program: @mutable |codec|::PsiModule
-) -> bool
-    terminates?
-{
+) -> bool {
     let previous: u64 = program.op_count;
     transition previous < |codec|::PSI_MAX_OPS && |publication|::append_checked_ir_to_psi(declarations, body, checked, program) {
         true -> bind_emitted(source, declarations, file, program, previous + 1),
@@ -127,7 +119,7 @@ machine bind_emitted(
     operation_index: u64
 ) -> bool
     requires operation_index <= |codec|::PSI_MAX_OPS
-    terminates?
+    terminates by |codec|::PSI_MAX_OPS - operation_index
 {
     transition operation_index <= program.op_count && operation_index < |codec|::PSI_MAX_OPS {
         true -> {
