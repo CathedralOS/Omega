@@ -87,6 +87,7 @@ impl<'a> Cursor<'a> {
     /// # Panics
     ///
     /// Panics if the count can be read and `minimum_element_byte_count` is zero.
+    #[inline]
     pub fn counted(&mut self, minimum_element_byte_count: usize) -> Result<usize, Truncated> {
         let element_count = self.u32()? as usize;
         if element_count > self.remaining() / minimum_element_byte_count {
@@ -95,6 +96,7 @@ impl<'a> Cursor<'a> {
         Ok(element_count)
     }
 
+    #[inline]
     pub fn length(&mut self) -> Result<usize, TakeError> {
         let encoded_length = self.u64().map_err(|_| TakeError::Truncated)?;
         usize::try_from(encoded_length).map_err(|_| TakeError::LengthOverflow)
