@@ -73,9 +73,13 @@ pub(crate) fn read_demanded(
     // values still gets the laws of that addition, which is what licenses
     // regrouping and reordering its operands. The laws are judged with the
     // program, like everything else the signature holds.
+    let mut read_symbols = ReadSymbolIndex::default();
+    let mut conformances = Vec::new();
+    let mut conformance_cursor = 0usize;
     loop {
-        let mut conformances = Vec::new();
-        for (_, symbol) in program.symbols.iter() {
+        read_symbols.sync(&program.symbols);
+        let new_conformances_start = conformances.len();
+        for (_, symbol) in program.symbols.iter().skip(conformance_cursor) {
             if let Some(conformance) = typed
                 .machine_by_symbol(*symbol)
                 .and_then(|machine| program.conformance(machine))
@@ -84,15 +88,17 @@ pub(crate) fn read_demanded(
                 conformances.push(conformance);
             }
         }
+        conformance_cursor = program.symbols.len();
+        if new_conformances_start == conformances.len() {
+            break;
+        }
+        let new_conformances = &conformances[new_conformances_start..];
         let mut missing = Vec::new();
         for machine in typed.machines() {
             if machine.purpose.is_active_case_visitor()
+                || read_symbols.contains(machine.symbol)
                 || !program.proof_machine(machine)
                 || crate::is_generic_template(typed, machine)
-                || program
-                    .symbols
-                    .iter()
-                    .any(|(_, read)| *read == machine.symbol)
                 || typed
                     .machine_instantiation(machine.symbol)
                     .is_ok_and(|instantiation| instantiation.is_some())
@@ -101,7 +107,7 @@ pub(crate) fn read_demanded(
             }
             if program
                 .conformance(machine)
-                .is_some_and(|conformance| conformances.contains(&conformance))
+                .is_some_and(|conformance| new_conformances.contains(&conformance))
             {
                 missing.push(machine.symbol);
             }
@@ -119,35 +125,36 @@ pub(crate) fn read_demanded(
     // names, so they are read with the naturals. A program may hold more
     // than one copy of core's naturals: the lemmas of a copy the program
     // reads from are read, and only those.
+    read_symbols.sync(&program.symbols);
     let source = |symbol| {
         typed
             .symbols
             .symbol_source_span(symbol)
             .map(|span| span.source_id)
     };
-    let used: Vec<_> = program
-        .symbols
-        .iter()
-        .filter_map(|(_, &symbol)| source(symbol))
-        .collect();
-    let mut lemmas = Vec::new();
-    for machine in typed.machines() {
-        if source(machine.symbol).is_some_and(|source| used.contains(&source))
-            && typed
-                .core_vocabulary(machine.symbol)
-                .is_some_and(language_core::core_vocabulary::CoreVocabulary::is_natural_fuel_lemma)
-            && program.proof_machine(machine)
-            && !program
-                .symbols
-                .iter()
-                .any(|(_, read)| *read == machine.symbol)
-        {
-            lemmas.push(machine.symbol);
+    let mut used_sources = SourceIdSet::default();
+    for (_, &symbol) in program.symbols.iter() {
+        if let Some(source_id) = source(symbol) {
+            used_sources.insert(source_id);
         }
     }
-    for lemma in lemmas {
-        let read = program.machine(lemma).map(|_| ());
-        program.keep(read).map_err(alone)?;
+    if !used_sources.is_empty() {
+        let mut lemmas = Vec::new();
+        for machine in typed.machines() {
+            if !read_symbols.contains(machine.symbol)
+                && source(machine.symbol).is_some_and(|source_id| used_sources.contains(source_id))
+                && typed.core_vocabulary(machine.symbol).is_some_and(
+                    language_core::core_vocabulary::CoreVocabulary::is_natural_fuel_lemma,
+                )
+                && program.proof_machine(machine)
+            {
+                lemmas.push(machine.symbol);
+            }
+        }
+        for lemma in lemmas {
+            let read = program.machine(lemma).map(|_| ());
+            program.keep(read).map_err(alone)?;
+        }
     }
     let bodies = crate::read_bodies(&mut program, first).map_err(alone)?;
     let refused = program.collected.take().unwrap_or_default();
@@ -168,4 +175,152 @@ pub(crate) fn read_demanded(
         return Err(refused);
     }
     program.mathematical_signature(&bodies, &satisfactions, &definitions)
+}
+
+#[derive(Default)]
+enum SymbolSlot {
+    #[default]
+    Empty,
+    Single(symbols::SymbolHandle),
+    Multiple(Vec<symbols::SymbolHandle>),
+}
+
+/// Dense `O(1)` index over `program.symbols` keyed by `SymbolHandle::arena_index`,
+/// preserving full generation identity via a `Multiple` fallback on collisions.
+#[derive(Default)]
+struct ReadSymbolIndex {
+    slots: Vec<SymbolSlot>,
+    synced_len: usize,
+}
+
+impl ReadSymbolIndex {
+    fn sync(&mut self, table: &arena::IdTable<MachineId, symbols::SymbolHandle>) {
+        if self.synced_len >= table.len() {
+            return;
+        }
+        for (_, &symbol) in table.iter().skip(self.synced_len) {
+            self.insert(symbol);
+        }
+        self.synced_len = table.len();
+    }
+
+    fn insert(&mut self, symbol: symbols::SymbolHandle) {
+        let index = symbol.arena_index() as usize;
+        if index >= self.slots.len() {
+            self.slots.resize_with(index + 1, SymbolSlot::default);
+        }
+        match &mut self.slots[index] {
+            slot @ SymbolSlot::Empty => *slot = SymbolSlot::Single(symbol),
+            SymbolSlot::Single(existing) if *existing == symbol => {}
+            slot @ SymbolSlot::Single(_) => {
+                let SymbolSlot::Single(existing) = *slot else {
+                    unreachable!();
+                };
+                *slot = SymbolSlot::Multiple(vec![existing, symbol]);
+            }
+            SymbolSlot::Multiple(entries) => {
+                if !entries.contains(&symbol) {
+                    entries.push(symbol);
+                }
+            }
+        }
+    }
+
+    fn contains(&self, symbol: symbols::SymbolHandle) -> bool {
+        let index = symbol.arena_index() as usize;
+        match self.slots.get(index) {
+            Some(SymbolSlot::Single(existing)) => *existing == symbol,
+            Some(SymbolSlot::Multiple(entries)) => entries.contains(&symbol),
+            Some(SymbolSlot::Empty) | None => false,
+        }
+    }
+}
+
+/// Inline-bitset + overflow-bitset membership table for dense `SourceId`s.
+#[derive(Default)]
+struct SourceIdSet {
+    inline: u64,
+    overflow: Vec<u64>,
+}
+
+impl SourceIdSet {
+    fn is_empty(&self) -> bool {
+        self.inline == 0 && self.overflow.iter().all(|&word| word == 0)
+    }
+
+    fn insert(&mut self, id: source_text::SourceId) {
+        let bit = id.0;
+        if bit < 64 {
+            self.inline |= 1u64 << bit;
+        } else {
+            let word_index = (bit - 64) / 64;
+            let bit_index = (bit - 64) % 64;
+            if word_index >= self.overflow.len() {
+                self.overflow.resize(word_index + 1, 0);
+            }
+            self.overflow[word_index] |= 1u64 << bit_index;
+        }
+    }
+
+    fn contains(&self, id: source_text::SourceId) -> bool {
+        let bit = id.0;
+        if bit < 64 {
+            (self.inline & (1u64 << bit)) != 0
+        } else {
+            let word_index = (bit - 64) / 64;
+            let bit_index = (bit - 64) % 64;
+            self.overflow
+                .get(word_index)
+                .is_some_and(|&word| (word & (1u64 << bit_index)) != 0)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ReadSymbolIndex, SourceIdSet};
+    use arena::IdTable;
+    use semantic_vocabulary::MachineId;
+    use source_text::SourceId;
+    use symbols::SymbolHandle;
+
+    #[test]
+    fn read_symbol_index_tracks_incremental_sync_and_generations() {
+        let mut table: IdTable<MachineId, SymbolHandle> = IdTable::default();
+        let sym_a = SymbolHandle::from_parts(3, 1);
+        let sym_a_gen2 = SymbolHandle::from_parts(3, 2);
+        let sym_b = SymbolHandle::from_parts(12, 1);
+        let _ = table.push(sym_a);
+        let mut index = ReadSymbolIndex::default();
+        index.sync(&table);
+        assert!(index.contains(sym_a));
+        assert!(!index.contains(sym_a_gen2));
+        assert!(!index.contains(sym_b));
+
+        let _ = table.push(sym_a_gen2);
+        let _ = table.push(sym_b);
+        index.sync(&table);
+        assert!(index.contains(sym_a));
+        assert!(index.contains(sym_a_gen2));
+        assert!(index.contains(sym_b));
+        assert!(!index.contains(SymbolHandle::from_parts(3, 3)));
+    }
+
+    #[test]
+    fn source_id_set_handles_inline_and_overflow_ids() {
+        let mut set = SourceIdSet::default();
+        assert!(set.is_empty());
+        set.insert(SourceId(0));
+        set.insert(SourceId(63));
+        set.insert(SourceId(64));
+        set.insert(SourceId(195));
+        assert!(!set.is_empty());
+        assert!(set.contains(SourceId(0)));
+        assert!(set.contains(SourceId(63)));
+        assert!(set.contains(SourceId(64)));
+        assert!(set.contains(SourceId(195)));
+        assert!(!set.contains(SourceId(1)));
+        assert!(!set.contains(SourceId(65)));
+        assert!(!set.contains(SourceId(1000)));
+    }
 }

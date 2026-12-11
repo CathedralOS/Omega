@@ -48,12 +48,11 @@ pub(crate) fn of_forms(forms: &[GenericForms]) -> Vec<IdentityTable> {
 }
 
 fn of_form(elaboration: &Elaboration, form: (u32, u32)) -> Option<IdentityTable> {
-    let bindings: Vec<_> = elaboration
+    if !elaboration
         .static_schemas
         .iter()
-        .flat_map(|schema| &schema.bindings)
-        .collect();
-    if bindings.is_empty() {
+        .any(|schema| !schema.bindings.is_empty())
+    {
         return None;
     }
     let mut table = IdentityTable {
@@ -64,7 +63,11 @@ fn of_form(elaboration: &Elaboration, form: (u32, u32)) -> Option<IdentityTable>
         laws: Vec::new(),
     };
     let mut instances = Vec::new();
-    for binding in bindings {
+    for binding in elaboration
+        .static_schemas
+        .iter()
+        .flat_map(|schema| &schema.bindings)
+    {
         if !table.suppliers.contains(&binding.parameter) {
             table.suppliers.push(binding.parameter);
         }
@@ -82,30 +85,36 @@ fn of_form(elaboration: &Elaboration, form: (u32, u32)) -> Option<IdentityTable>
     // callee's clauses over the forwarded binder, so the operations the
     // callee's clauses apply are this binder's operations too.
     for (_, _, from, to) in elaboration.forwarded_binders() {
-        let renamed: Vec<_> = table
-            .operations
-            .iter()
-            .filter_map(|applied| {
-                let mut applied = applied.clone();
-                match &mut applied.declaration {
-                    semantic_vocabulary::ClauseDeclaration::Source { supplier, .. }
-                        if *supplier == Some(from) =>
-                    {
-                        *supplier = Some(to);
-                        Some(applied)
-                    }
-                    _ => None,
-                }
-            })
-            .collect();
+        let mut renamed = Vec::new();
+        for applied in &table.operations {
+            if !matches!(
+                applied.declaration,
+                semantic_vocabulary::ClauseDeclaration::Source { supplier, .. }
+                    if supplier == Some(from)
+            ) {
+                continue;
+            }
+            let mut cloned = applied.clone();
+            if let semantic_vocabulary::ClauseDeclaration::Source { supplier, .. } =
+                &mut cloned.declaration
+            {
+                *supplier = Some(to);
+            }
+            renamed.push(cloned);
+        }
         for applied in renamed {
             operation(&mut table, applied);
         }
     }
-    instances.sort_unstable_by_key(|(machine, supplier)| {
-        (*machine, supplier.arena_index(), supplier.generation())
-    });
-    instances.dedup();
+    if instances.len() > 1 {
+        let key = |(machine, supplier): &(MachineId, symbols::SymbolHandle)| {
+            (*machine, supplier.arena_index(), supplier.generation())
+        };
+        if !instances.is_sorted_by_key(key) {
+            instances.sort_unstable_by_key(key);
+        }
+        instances.dedup();
+    }
     for (instance, supplier) in instances {
         let Some(contract) = elaboration
             .module
@@ -353,19 +362,43 @@ fn law(
     // names quantifies over an inhabited carrier, so the law holds without
     // it; the law keeps only the scalar formals its equality names, in
     // declaration order (`Declarations::cite` in stage 06 does the same).
-    let scalars: Vec<_> = contract
-        .parameters
-        .iter()
-        .filter(|formal| {
-            identity.values.iter().any(|value| {
-                matches!(
-                    &value.operand,
-                    ClauseOperand::Scalar(ScalarTerm::Value { id, .. }) if *id == formal.id
-                )
+    let scalars: Vec<_> = if contract.parameters.is_empty() {
+        Vec::new()
+    } else if contract.parameters.len() <= 64 {
+        let mut mentioned_mask = 0u64;
+        for value in &identity.values {
+            if let ClauseOperand::Scalar(ScalarTerm::Value { id, .. }) = &value.operand
+                && let Some(pos) = contract
+                    .parameters
+                    .iter()
+                    .position(|formal| formal.id == *id)
+            {
+                mentioned_mask |= 1u64 << pos;
+            }
+        }
+        contract
+            .parameters
+            .iter()
+            .enumerate()
+            .filter_map(|(pos, formal)| {
+                ((mentioned_mask & (1u64 << pos)) != 0).then_some(formal.id)
             })
-        })
-        .map(|formal| formal.id)
-        .collect();
+            .collect()
+    } else {
+        contract
+            .parameters
+            .iter()
+            .filter(|formal| {
+                identity.values.iter().any(|value| {
+                    matches!(
+                        &value.operand,
+                        ClauseOperand::Scalar(ScalarTerm::Value { id, .. }) if *id == formal.id
+                    )
+                })
+            })
+            .map(|formal| formal.id)
+            .collect()
+    };
     let count = structural + scalars.len();
     let mut formals: Vec<Option<ClauseCarrier>> = vec![None; count];
     let mut statement = identity.clone();
@@ -417,5 +450,65 @@ fn mentions_value(term: &ScalarTerm) -> bool {
         | semantic_vocabulary::scalar_integer_literal!()
         | ScalarTerm::IeeeFloatLiteral(_) => false,
         _ => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{flatten_identity, mentions_value};
+    use semantic_vocabulary::{
+        ClauseCarrier, ClauseDeclaration, ClauseIdentity, ClauseOperand, ClauseValue, ScalarTerm,
+        ScalarType, ValueId,
+    };
+
+    #[test]
+    fn flatten_identity_reuses_remapped_scalar_declaration_application() {
+        let decl = ClauseDeclaration::Source {
+            member: (5, 1),
+            supplier: Some((1, 1)),
+        };
+        let scalar_type = ScalarType::Boolean;
+        let app_term = ScalarTerm::DeclarationApplication {
+            declaration: decl,
+            arguments: vec![
+                ScalarTerm::Value {
+                    id: ValueId::new(1).expect("nonzero"),
+                    scalar_type,
+                },
+                ScalarTerm::Boolean(true),
+            ],
+            scalar_type,
+        };
+        assert!(mentions_value(&app_term));
+        assert!(!mentions_value(&ScalarTerm::Boolean(false)));
+
+        let identity = ClauseIdentity {
+            values: vec![
+                ClauseValue {
+                    carrier: ClauseCarrier::Scalar(scalar_type),
+                    operand: ClauseOperand::Scalar(app_term),
+                },
+                ClauseValue {
+                    carrier: ClauseCarrier::Scalar(scalar_type),
+                    operand: ClauseOperand::Application {
+                        declaration: decl,
+                        arguments: vec![0, 0],
+                    },
+                },
+            ],
+            left: 1,
+            right: 0,
+        };
+        let flattened = flatten_identity(&identity).expect("flattens cleanly");
+        assert_eq!(flattened.values.len(), 4);
+        assert_eq!(flattened.left, 3);
+        assert_eq!(flattened.right, 2);
+        assert_eq!(
+            flattened.values[3].operand,
+            ClauseOperand::Application {
+                declaration: decl,
+                arguments: vec![2, 2],
+            }
+        );
     }
 }
