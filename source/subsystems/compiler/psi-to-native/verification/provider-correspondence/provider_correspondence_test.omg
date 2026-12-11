@@ -16,15 +16,13 @@ public trait ProviderCorrespondenceTests {
     machine run(
         bufs: @mutable CorrespondenceBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data CorrespondenceTestFn = machine(bufs: @mutable CorrespondenceBufs) crashes? Trap terminates?;
+public data CorrespondenceTestFn = machine(bufs: @mutable CorrespondenceBufs) crashes? Trap;
 
 public machine with_correspondence_bufs<const Test: CorrespondenceTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: CorrespondenceBufs;
     Test(@mutable bufs);
@@ -53,7 +51,6 @@ public machine test_scoped_nominees_and_provider_grants(
 )
     satisfies ProviderCorrespondenceTests::run
     crashes? Trap
-    terminates?
 {
     let _touch: u64 = bufs.ws.row_count;
 
@@ -129,7 +126,6 @@ public machine test_installation_reach_publisher_rules(
 )
     satisfies ProviderCorrespondenceTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Owning plan wins over competing publishers:
     //    row 0: req A(1), plan 1, fixed [], deps [B(2)]
@@ -244,7 +240,6 @@ public machine test_indexed_installation_reach_binary_search(
 )
     satisfies ProviderCorrespondenceTests::run
     crashes? Trap
-    terminates?
 {
     let _touch: u64 = bufs.ws.row_count;
     // Sorted `(requirement_id, plan_id) -> row_position`:

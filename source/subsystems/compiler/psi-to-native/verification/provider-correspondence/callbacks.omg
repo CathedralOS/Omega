@@ -78,7 +78,7 @@ machine find_body_for_app_iter(
     found_id: u32
 ) -> ThunkResolveOutcome
     requires idx <= machines.length
-    terminates?
+    terminates by machines.length - idx
 {
     transition (idx >= machines.length) {
         true -> {
@@ -120,9 +120,7 @@ public machine resolve_callback_thunk_for_application(
     applications: @[CallbackApplicationRecord],
     machines: @[CallbackMachineRecord],
     application_index: u32
-) -> ThunkResolveOutcome
-    terminates?
-{
+) -> ThunkResolveOutcome {
     let app_idx: u64 = application_index as u64;
     transition (app_idx >= applications.length) {
         true ->
@@ -154,7 +152,7 @@ machine find_machine_iter(
     idx: u64
 ) -> u64
     requires idx <= machines.length
-    terminates?
+    terminates by machines.length - idx
 {
     transition (idx >= machines.length) {
         true -> 18446744073709551615u64,
@@ -175,7 +173,7 @@ machine has_boundary_call_op_iter(
     off: u64
 ) -> bool
     requires start <= ops.length && len <= ops.length - start && off <= len
-    terminates?
+    terminates by len - off
 {
     transition (off >= len) {
         true -> false,
@@ -198,7 +196,7 @@ machine validate_joins_iter(
     idx: u64
 ) -> u32
     requires idx <= occurrences.length
-    terminates?
+    terminates by occurrences.length - idx
 {
     transition (idx >= occurrences.length) {
         true -> CALLBACK_OK,
@@ -282,8 +280,6 @@ public machine validate_callback_thunk_joins(
     machines: @[CallbackMachineRecord],
     ops: @[CallbackOperationRecord],
     occurrences: @[TerminalCallbackOccurrenceProposal]
-) -> u32
-    terminates?
-{
+) -> u32 {
     validate_joins_iter(caller_identity, applications, machines, ops, occurrences, 0u64)
 }

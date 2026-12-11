@@ -138,7 +138,7 @@ machine find_boundary_loop(
     i: u64
 ) -> u64
     requires i <= boundaries.length
-    terminates?
+    terminates by boundaries.length - i
 {
     transition i < boundaries.length {
         true -> {
@@ -157,7 +157,7 @@ machine find_service_loop(
     i: u64
 ) -> u64
     requires i <= services.length
-    terminates?
+    terminates by services.length - i
 {
     transition i < services.length {
         true -> {
@@ -177,7 +177,7 @@ machine check_param_types_nonempty_loop(
     i: u64
 ) -> bool
     requires start <= param_types.length && len <= param_types.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -196,7 +196,7 @@ machine shift_u64_right(
     target: u64
 )
     requires pos < arr.length && target <= pos
-    terminates?
+    terminates by pos - target
 {
     transition pos > target {
         true -> {
@@ -214,7 +214,8 @@ machine insert_sorted_unique_u64(
     val: u64,
     i: u64
 ) -> u8
-    terminates?
+    requires i <= arr.length
+    terminates by arr.length - i
 {
     let n: u64 = $count;
     transition n > arr.length || i > n {
@@ -268,7 +269,7 @@ machine resolve_service_names_loop(
     out_count: @mutable u64
 ) -> u8
     requires start <= svc_ids.length && len <= svc_ids.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -311,7 +312,7 @@ machine fold_u64_fp_loop(
     acc: u64
 ) -> u64
     requires start <= arr.length && len <= arr.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> fold_u64_fp_loop(arr, start, len, i + 1u64, mix_fp(acc, arr[start + i])),
@@ -335,9 +336,7 @@ machine project_requirement_schema(
     owner_id: u64,
     method_name_id: u64,
     scratch: @mutable SchemaScratch
-) -> SchemaProjectResult
-    terminates?
-{
+) -> SchemaProjectResult {
     transition !boundary.has_declaration {
         true -> sch_err(SCH_ERR_NO_DECLARATION),
         _ -> {
@@ -460,9 +459,7 @@ public machine hosted_requirement_schema(
     operation: u8,
     requirement_id: u64,
     scratch: @mutable SchemaScratch
-) -> SchemaProjectResult
-    terminates?
-{
+) -> SchemaProjectResult {
     let bidx: u64 = find_boundary_loop(boundaries, requirement_id, 0u64);
     transition bidx >= boundaries.length {
         true -> sch_err(SCH_ERR_NO_REQUIREMENT),
@@ -523,9 +520,7 @@ public machine numeric_requirement_schema(
     service_ceilings: @[u64],
     sync_inv_service_ids: @[u64],
     scratch: @mutable SchemaScratch
-) -> SchemaProjectResult
-    terminates?
-{
+) -> SchemaProjectResult {
     transition !boundary.numeric_valid || !boundary.has_numeric_intrinsic {
         true -> sch_err(SCH_ERR_INVALID_NUMERIC),
         _ -> {
@@ -549,7 +544,7 @@ machine u64_in_prefix_loop(
     i: u64
 ) -> bool
     requires len <= arr.length && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -575,7 +570,7 @@ machine compiler_primitive_schemas_loop(
     out_count: @mutable u64
 ) -> u8
     requires bi <= boundaries.length
-    terminates?
+    terminates by boundaries.length - bi
 {
     transition bi < boundaries.length {
         true -> {
@@ -678,9 +673,7 @@ machine project_one_primitive_schema(
     service_ceilings: @[u64],
     sync_inv_service_ids: @[u64],
     scratch: @mutable SchemaScratch
-) -> SchemaProjectResult
-    terminates?
-{
+) -> SchemaProjectResult {
     transition is_hosted {
         true ->
             hosted_requirement_schema(boundaries, services, param_types, service_ceilings, sync_inv_service_ids, b.hosted_op, b.hosted_requirement_id, scratch),
@@ -697,9 +690,7 @@ public machine compiler_primitive_schemas(
     scratch: @mutable SchemaScratch,
     out_schemas: @mutable [ProjectedServiceSchema],
     out_count: @mutable u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     $out_count = 0u64;
     mutable seen_count: u64 = 0u64;
     compiler_primitive_schemas_loop(

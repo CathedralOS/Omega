@@ -180,7 +180,7 @@ machine u64_in_slice_loop(
     i: u64
 ) -> bool
     requires start <= arr.length && len <= arr.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -199,7 +199,6 @@ public machine leaf_matches_any_requirement(
     unbound_len: u64
 ) -> bool
     requires unbound_len <= unbound.length
-    terminates?
 {
     transition leaf.row_count == 0u64 || unbound_len == 0u64 {
         true -> false,
@@ -213,7 +212,7 @@ machine find_boundary_by_id_loop(
     i: u64
 ) -> u64
     requires i <= boundaries.length
-    terminates?
+    terminates by boundaries.length - i
 {
     transition i < boundaries.length {
         true -> {
@@ -232,7 +231,7 @@ machine find_abi_by_boundary_loop(
     i: u64
 ) -> u64
     requires i <= abis.length
-    terminates?
+    terminates by abis.length - i
 {
     transition i < abis.length {
         true -> {
@@ -258,7 +257,7 @@ machine check_abi_operands_loop(
     requires op_start <= operands.length && op_len <= operands.length - op_start
     requires cb_start <= cb_formals.length && cb_len <= cb_formals.length - cb_start
     requires ord <= method_arg_count
-    terminates?
+    terminates by method_arg_count - ord
 {
     transition ord < method_arg_count {
         true -> {
@@ -284,9 +283,7 @@ public machine declared_calling_abi(
     abi_operands: @[u64],
     abi_cb_formals: @[u64],
     boundary_id: u64
-) -> LookupResult
-    terminates?
-{
+) -> LookupResult {
     let bidx: u64 = find_boundary_by_id_loop(boundaries, boundary_id, 0u64);
     transition bidx >= boundaries.length {
         true -> LookupResult { status: DB_ERR_NO_CALLABLE_DECL, index: 0u64 },
@@ -349,7 +346,7 @@ machine find_unique_service_loop(
     first_idx: u64
 ) -> LookupResult
     requires i <= services.length
-    terminates?
+    terminates by services.length - i
 {
     transition i < services.length {
         true -> {
@@ -378,7 +375,7 @@ machine find_terminal_schema_loop(
     i: u64
 ) -> u64
     requires i <= schemas.length
-    terminates?
+    terminates by schemas.length - i
 {
     transition i < schemas.length {
         true -> {
@@ -402,7 +399,7 @@ machine find_unique_method_loop(
     first_idx: u64
 ) -> LookupResult
     requires start <= methods.length && len <= methods.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -433,9 +430,7 @@ public machine declared_schema(
     abi_operands: @[u64],
     abi_cb_formals: @[u64],
     boundary_id: u64
-) -> LookupResult
-    terminates?
-{
+) -> LookupResult {
     let bidx: u64 = find_boundary_by_id_loop(boundaries, boundary_id, 0u64);
     transition bidx >= boundaries.length {
         true -> LookupResult { status: DB_ERR_ABSENT_BOUNDARY, index: 0u64 },
@@ -534,7 +529,7 @@ machine receiving_decl_loop(
     first_idx: u64
 ) -> LookupResult
     requires i <= boundaries.length
-    terminates?
+    terminates by boundaries.length - i
 {
     transition i < boundaries.length {
         true -> {
@@ -561,9 +556,7 @@ machine receiving_decl_loop(
 public machine receiving_declaration(
     leaf: DirectBoundaryLeafSpec,
     boundaries: @[|sch|::BoundaryDeclInput]
-) -> LookupResult
-    terminates?
-{
+) -> LookupResult {
     receiving_decl_loop(boundaries, leaf, false, 0u64, 0u64, 0u64, 0u64)
 }
 
@@ -576,7 +569,7 @@ machine count_calling_for_req_loop(
     acc: u64
 ) -> u64
     requires start <= apps.length && len <= apps.length - start && i <= len && acc <= i
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -598,7 +591,7 @@ machine find_calling_by_abi_loop(
     i: u64
 ) -> u64
     requires start <= apps.length && len <= apps.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -621,7 +614,7 @@ machine calling_app_dup_before_loop(
     j: u64
 ) -> bool
     requires start <= apps.length && len <= apps.length - start && i < len && j <= i
-    terminates?
+    terminates by i - j
 {
     transition j < i {
         true -> {
@@ -646,7 +639,7 @@ machine validate_foreign_calling_apps_loop(
 ) -> u8
     requires f_start <= calling_apps.length && f_len <= calling_apps.length - f_start && i <= f_len
     requires s_start <= calling_apps.length && s_len <= calling_apps.length - s_start
-    terminates?
+    terminates by f_len - i
 {
     transition i < f_len {
         true -> {
@@ -698,9 +691,7 @@ public machine validate_calling_custody(
     leaf: DirectBoundaryLeafSpec,
     schema_methods: @[SchemaMethodEntry],
     calling_apps: @[CallingAppEntry]
-) -> u8
-    terminates?
-{
+) -> u8 {
     let basic_bad: bool = !leaf.satisfied_schema_valid || leaf.row_count != 1u64 || leaf.plan_method_count != 1u64 || leaf.row_requirement_identity == 0u64
         || leaf.plan_method_req_id != leaf.row_declared_requirement_identity || leaf.plan_trait_name_id != leaf.row_requirement_identity || leaf.plan_has_receivers
         || leaf.plan_has_calling_apps || !leaf.plan_has_original_coord;
@@ -808,7 +799,7 @@ machine find_float_entry_loop(
     i: u64
 ) -> u64
     requires i <= entries.length
-    terminates?
+    terminates by entries.length - i
 {
     transition i < entries.length {
         true -> {
@@ -837,9 +828,7 @@ public machine bound_calling_declaration(
     abi_cb_formals: @[u64],
     float_entries: @[FloatTargetEntry],
     sch_scratch: @mutable |sch|::SchemaScratch
-) -> LookupResult
-    terminates?
-{
+) -> LookupResult {
     let cust_st: u8 = validate_calling_custody(leaf, schema_methods, calling_apps);
     transition cust_st != DB_OK {
         true -> LookupResult { status: cust_st, index: 0u64 },
@@ -972,9 +961,7 @@ machine validate_bound_provider_leaf(
     abis: @[CallingAbiSpec],
     abi_operands: @[u64],
     abi_cb_formals: @[u64]
-) -> LookupResult
-    terminates?
-{
+) -> LookupResult {
     let need_abi: bool = leaf.has_row_calling_signature || b.kind == |sch|::BKIND_TRAIT;
     transition !need_abi {
         true -> LookupResult { status: DB_OK, index: b_index },
@@ -1039,7 +1026,7 @@ machine find_unique_receipt_loop(
     first_idx: u64
 ) -> LookupResult
     requires i <= evaluated.length
-    terminates?
+    terminates by evaluated.length - i
 {
     transition i < evaluated.length {
         true -> {
@@ -1079,9 +1066,7 @@ public machine validate_plain_execution(
     float_entries: @[FloatTargetEntry],
     evaluated: @[EvaluatedReceiptSpec],
     sch_scratch: @mutable |sch|::SchemaScratch
-) -> LookupResult
-    terminates?
-{
+) -> LookupResult {
     let bres: LookupResult = bound_calling_declaration(
         leaf,
         boundaries,
@@ -1153,9 +1138,7 @@ public machine bind_to_terminal(
     abi_cb_formals: @[u64],
     float_entries: @[FloatTargetEntry],
     sch_scratch: @mutable |sch|::SchemaScratch
-) -> BindToTerminalResult
-    terminates?
-{
+) -> BindToTerminalResult {
     let cur: DirectBoundaryLeafSpec = $leaf;
     let rec: LookupResult = receiving_declaration(cur, boundaries);
     transition rec.status == DB_ERR_NO_RECEIVING_DECL {

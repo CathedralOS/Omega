@@ -29,7 +29,7 @@ machine u64_in_slice_loop(
     i: u64
 ) -> bool
     requires len <= arr.length && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -49,7 +49,7 @@ public machine check_nominees_loop(
     leaf_pos: u64
 ) -> u8
     requires nom_pos <= nominees.length && leaf_pos <= leaf_matches.length
-    terminates?
+    terminates by leaf_matches.length - leaf_pos
 {
     transition leaf_pos < leaf_matches.length {
         true -> {
@@ -74,9 +74,7 @@ public machine check_nominees_loop(
 public machine check_nominees(
     nominees: @[u64],
     leaf_matches: @[bool]
-) -> u8
-    terminates?
-{
+) -> u8 {
     check_nominees_loop(nominees, 0u64, leaf_matches, 0u64)
 }
 
@@ -89,7 +87,7 @@ machine collect_unbound_boundaries_loop(
     out_count: @mutable u64
 ) -> u8
     requires bi <= boundaries.length
-    terminates?
+    terminates by boundaries.length - bi
 {
     transition bi < boundaries.length {
         true -> {
@@ -159,7 +157,7 @@ machine compute_leaf_matches_loop(
     out_matches: @mutable [bool]
 )
     requires unbound_len <= unbound.length && leaves.length <= out_matches.length && i <= leaves.length
-    terminates?
+    terminates by leaves.length - i
 {
     transition i < leaves.length {
         true -> {
@@ -191,7 +189,7 @@ machine validate_nominated_leaves_loop(
     sch_scratch: @mutable |sch|::SchemaScratch
 ) -> u8
     requires ni <= nominees.length
-    terminates?
+    terminates by nominees.length - ni
 {
     transition ni < nominees.length {
         true -> {
@@ -272,9 +270,7 @@ public machine verify_direct_provider_selection(
     leaves: @[|bnd|::DirectBoundaryLeafSpec],
     nominees: @[u64],
     scratch: @mutable ScopedSelectionScratch
-) -> VerifiedDirectProviderReceipt
-    terminates?
-{
+) -> VerifiedDirectProviderReceipt {
     mutable unbound_count: u64 = 0u64;
     let u_st: u8 = collect_unbound_boundaries_loop(
         boundaries,
@@ -373,7 +369,7 @@ machine check_nominees_prefix_loop(
     leaf_pos: u64
 ) -> u8
     requires nom_pos <= nominees.length && leaf_count <= leaf_matches.length && leaf_pos <= leaf_count
-    terminates?
+    terminates by leaf_count - leaf_pos
 {
     transition leaf_pos < leaf_count {
         true -> {
@@ -401,7 +397,6 @@ machine check_nominees_prefix(
     leaf_count: u64
 ) -> u8
     requires leaf_count <= leaf_matches.length
-    terminates?
 {
     check_nominees_prefix_loop(nominees, 0u64, leaf_matches, leaf_count, 0u64)
 }

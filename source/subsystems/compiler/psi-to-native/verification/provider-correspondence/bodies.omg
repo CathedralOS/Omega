@@ -65,7 +65,7 @@ machine find_checked_body_iter(
     first_idx: u64
 ) -> CheckedBodySelectionOutcome
     requires idx <= candidates.length
-    terminates?
+    terminates by candidates.length - idx
 {
     transition (idx >= candidates.length) {
         true -> {
@@ -122,9 +122,7 @@ public machine select_terminal_checked_body(
     application_id: u32,
     plan: |ep|::PlanSummary,
     row: |ep|::PlanRowSummary
-) -> CheckedBodySelectionOutcome
-    terminates?
-{
+) -> CheckedBodySelectionOutcome {
     transition (row.binding_kind != |ep|::BINDING_CHECKED_ADAPTER) {
         true -> CheckedBodySelectionOutcome { status: BODY_ERR_NOT_CHECKED_ADAPTER, candidate_index: 0u64 },
         false -> {
@@ -158,9 +156,7 @@ public machine selected_external_execution(
     retained_exec: u32,
     has_realization: bool,
     realization_id: u32
-) -> |ep|::ExecutionOutcome
-    terminates?
-{
+) -> |ep|::ExecutionOutcome {
     let sealed_sel: |ep|::ExternalSelectionOutcome = |ep|::selected_sealed_native_provider(
         external_providers,
         requirement_decl_id,
