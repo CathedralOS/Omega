@@ -1,0 +1,8 @@
+use structural_type_foundations_test.omg as stftest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_structural_type_foundations" };
+    _ = builder.tests.group::<|stftest|::StructuralTypeFoundationsTests::run>();
+}
