@@ -97,6 +97,26 @@ pub struct PackagePolicyCallableConformance {
 }
 
 impl PackagePolicyCallableConformance {
+    pub fn new(
+        trait_identity: PackageReviewNominalIdentity,
+        requirement_identity: PackageReviewNominalIdentity,
+        trait_lifetime_arguments: Vec<u32>,
+        arguments: Vec<PackageReviewTypeIdentity>,
+        alias: Option<String>,
+    ) -> Self {
+        Self {
+            trait_identity,
+            requirement_identity,
+            requirement_lifetime_partition:
+                application_identity::type_identity::normalize_requirement_lifetime_partition(
+                    &trait_lifetime_arguments,
+                ),
+            trait_lifetime_arguments,
+            arguments,
+            alias,
+        }
+    }
+
     field_projection_accessors!(borrowed trait_identity: &PackageReviewNominalIdentity);
     field_projection_accessors!(borrowed requirement_identity: &PackageReviewNominalIdentity);
     field_projection_accessors!(sliced requirement_lifetime_partition: &[u32]);
