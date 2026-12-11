@@ -600,24 +600,21 @@ pub fn byte_qualification_change_judgments_in(
     analysis: &mut crate::descriptor_results::DescriptorAnalysis<'_>,
 ) -> Judged<Vec<(EdgeId, bool)>> {
     let places = Declared::new(machine)?;
-    let mut changes = std::collections::BTreeMap::new();
-    for change in module
+    let mut changes: Vec<((EdgeId, u32), &terminal_psi::StructuralQualificationChange)> = module
         .types
         .structural_qualification_changes
         .iter()
         .filter(|change| change.machine == machine.id)
-    {
-        if changes
-            .insert((change.edge, change.argument_ordinal), change)
-            .is_some()
-        {
-            return malformed(
-                Some(machine.id),
-                "byte qualification change repeats an exact successor argument",
-            );
-        }
+        .map(|change| ((change.edge, change.argument_ordinal), change))
+        .collect();
+    changes.sort_unstable_by_key(|(key, _)| *key);
+    if changes.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return malformed(
+            Some(machine.id),
+            "byte qualification change repeats an exact successor argument",
+        );
     }
-    let mut used = std::collections::BTreeSet::new();
+    let mut used = vec![false; changes.len()];
     let mut judgments = Vec::new();
     let types =
         crate::descriptor_lifetimes::StructuralTypeIndex::new(&module.types.structural_types);
@@ -648,9 +645,11 @@ pub fn byte_qualification_change_judgments_in(
                     machine: Some(machine.id),
                     detail: "byte qualification argument ordinal overflow",
                 })?;
-                let Some(change) = changes.get(&(edge, ordinal)) else {
+                let Ok(change_idx) = changes.binary_search_by_key(&(edge, ordinal), |(k, _)| *k)
+                else {
                     continue;
                 };
+                let change = changes[change_idx].1;
                 let parameter = target
                     .structural_parameters
                     .get(ordinal as usize)
@@ -660,7 +659,7 @@ pub fn byte_qualification_change_judgments_in(
                         machine: Some(machine.id),
                         detail: "byte qualification change names another destination",
                     })?;
-                used.insert((edge, ordinal));
+                used[change_idx] = true;
                 if let Some(established) = byte_change_judgment(
                     module,
                     &types,
@@ -678,7 +677,7 @@ pub fn byte_qualification_change_judgments_in(
             }
         }
     }
-    if used.len() != changes.len() {
+    if used.iter().any(|&seen| !seen) {
         return malformed(
             Some(machine.id),
             "byte qualification change names no successor argument",

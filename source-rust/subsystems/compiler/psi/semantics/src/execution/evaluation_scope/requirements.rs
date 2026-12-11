@@ -16,7 +16,7 @@ impl CompilerInvocationScope {
         let mut closure_violation = None;
         // A requirement may occur only as a call, with its implementation
         // in the machine roster. Both parts of a selected call bear effects.
-        let reached_public: std::collections::BTreeSet<_> = self
+        let mut reached_public: Vec<_> = self
             .closure
             .invocations
             .iter()
@@ -28,12 +28,14 @@ impl CompilerInvocationScope {
                     .any(|(requirement, _)| requirement == callee)
             })
             .collect();
+        reached_public.sort_unstable();
+        reached_public.dedup();
         for (machine, supplied) in self
             .closure
             .machines
             .iter()
             .copied()
-            .filter(|machine| !reached_public.contains(machine))
+            .filter(|machine| reached_public.binary_search(machine).is_err())
             .map(|machine| (machine, false))
             .chain(
                 reached_public

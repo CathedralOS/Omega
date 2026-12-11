@@ -9,10 +9,10 @@
 //! and access mode through resumption (`wiki/spec/resources/suspension.md`,
 //! `wiki/spec/terminal-psi/calls_and_outcomes.md#suspension`).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use arena::{BuildIndexHasher, Handle, HandleSpan};
+use arena::{Handle, HandleSpan};
 use semantic_vocabulary::{OperationId, PlaceId, StructuralTypeId};
 use terminal_psi::{
     ByteSequenceCarrier, Operation, OperationKind, StructuralAccess, StructuralArgument,
@@ -76,11 +76,7 @@ enum BirthKind {
     },
 }
 
-type SurvivingBirthIndex = HashMap<
-    DescriptorPosition,
-    HashMap<DescriptorLocation, Vec<usize>, BuildIndexHasher>,
-    BuildIndexHasher,
->;
+type SurvivingBirthIndex = Vec<(DescriptorPosition, DescriptorLocation, usize)>;
 
 fn record_birth_lifetime(
     index: &mut SurvivingBirthIndex,
@@ -88,11 +84,8 @@ fn record_birth_lifetime(
     lifetime: DescriptorLifetime,
 ) {
     for (pos, locs) in lifetime.surviving {
-        let by_loc = index
-            .entry(pos)
-            .or_insert_with(|| HashMap::with_hasher(BuildIndexHasher));
         for loc in locs {
-            by_loc.entry(loc).or_default().push(birth_idx);
+            index.push((pos, loc, birth_idx));
         }
     }
 }
@@ -101,7 +94,7 @@ fn record_birth_lifetime(
 /// `MachineFrontiers`.
 pub(super) struct LoanGraph {
     births: Vec<BirthKind>,
-    /// Inverted surviving-location index: `(at, loc) -> sorted birth indices`.
+    /// Flat sorted inverted surviving-location index: `(at, loc, birth_idx)`.
     surviving_index: SurvivingBirthIndex,
     /// Sorted `PlaceId`s defined by `EstablishByteSequenceLiteral`.
     byte_literals: Vec<PlaceId>,
@@ -351,7 +344,7 @@ impl LoanGraph {
         let types = rows.type_index();
 
         let mut births = Vec::new();
-        let mut surviving_index: SurvivingBirthIndex = HashMap::with_hasher(BuildIndexHasher);
+        let mut surviving_index: SurvivingBirthIndex = Vec::new();
         let mut incoming_whole = Vec::new();
 
         // 1. Incoming signature parameters (whole borrowed params + borrowed
@@ -478,7 +471,10 @@ impl LoanGraph {
             // 4. Completed call outputs whose retained result introduces a
             //    post-call loan (for example a checked helper returning a
             //    borrowed field or a boundary/provider view).
-            let existing_birth_count = births.len();
+            let pre_call_len = surviving_index.len();
+            if !candidate_calls.is_empty() && pre_call_len > 1 {
+                surviving_index.sort_unstable();
+            }
             for (at, operation, result) in candidate_calls {
                 let Some(inventory) = DescriptorSlotKind::BorrowedStorage.inventory_indexed(
                     types,
@@ -508,14 +504,17 @@ impl LoanGraph {
                     // through this call into `slot` (e.g. forwarding a stored
                     // reference inside an owned argument), keep that direct
                     // lineage rather than creating a duplicate CallOutput.
+                    let existing_entries = &surviving_index[..pre_call_len];
                     let transported_from_existing = steps.get(&at).is_some_and(|step| {
-                        surviving_index.get(&at).is_some_and(|by_loc| {
-                            step.derivations.iter().any(|(src, dst)| {
-                                dst == &slot
-                                    && by_loc.get(src).is_some_and(|indices| {
-                                        indices.iter().any(|&idx| idx < existing_birth_count)
-                                    })
-                            })
+                        step.derivations.iter().any(|(src, dst)| {
+                            if dst != &slot {
+                                return false;
+                            }
+                            let start = existing_entries
+                                .partition_point(|(p, l, _)| *p < at || (*p == at && l < src));
+                            existing_entries
+                                .get(start)
+                                .is_some_and(|(p, l, _)| *p == at && l == src)
                         })
                     });
                     if transported_from_existing {
@@ -573,6 +572,7 @@ impl LoanGraph {
                 }
             }
         }
+        surviving_index.sort_unstable();
 
         Self {
             births,
@@ -589,19 +589,19 @@ impl LoanGraph {
             .map(|slot| self.incoming_whole[slot].1)
     }
 
-    fn surviving_births(
-        &self,
+    fn surviving_births<'a>(
+        &'a self,
         at: DescriptorPosition,
-        loc: &DescriptorLocation,
+        loc: &'a DescriptorLocation,
         exclude: Option<usize>,
-    ) -> impl Iterator<Item = usize> + '_ {
-        self.surviving_index
-            .get(&at)
-            .and_then(|by_loc| by_loc.get(loc))
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+    ) -> impl Iterator<Item = usize> + 'a {
+        let start = self
+            .surviving_index
+            .partition_point(|(p, l, _)| *p < at || (*p == at && l < loc));
+        self.surviving_index[start..]
             .iter()
-            .copied()
+            .take_while(move |(p, l, _)| *p == at && l == loc)
+            .map(|&(_, _, idx)| idx)
             .filter(move |&idx| exclude != Some(idx))
     }
 

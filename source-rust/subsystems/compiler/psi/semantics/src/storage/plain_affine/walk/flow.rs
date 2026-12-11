@@ -43,7 +43,7 @@ impl<'a> Analysis<'a> {
                 }
             })?;
         let mut births = vec![None; self.roots.len()];
-        let mut dispositions = std::collections::BTreeSet::new();
+        let mut dispositions = Vec::new();
         for parameter in &body.structural_parameters {
             births[index(parameter.place.get())?] = Some(((body.entry, 0), true));
         }
@@ -55,7 +55,7 @@ impl<'a> Analysis<'a> {
                 block.terminator,
                 terminal_psi::Terminator::ReturnStructural { .. }
             ) {
-                dispositions.insert((
+                dispositions.push((
                     block.id,
                     u32::try_from(block.operations.len())
                         .map_err(|_| Error::malformed("residence terminal position overflows"))?,
@@ -66,7 +66,7 @@ impl<'a> Analysis<'a> {
                     operation.kind,
                     terminal_psi::OperationKind::ReleaseReference { .. }
                 ) {
-                    dispositions.insert((
+                    dispositions.push((
                         block.id,
                         u32::try_from(ordinal).map_err(|_| {
                             Error::malformed("residence release position overflows")
@@ -85,6 +85,8 @@ impl<'a> Analysis<'a> {
                 }
             }
         }
+        dispositions.sort_unstable();
+        dispositions.dedup();
         let mut captured = rules
             .captures
             .iter()
@@ -133,7 +135,7 @@ impl<'a> Analysis<'a> {
                 birth,
                 &source,
                 at_entry,
-                |at, _: &DescriptorLocation| dispositions.contains(&at),
+                |at, _: &DescriptorLocation| dispositions.binary_search(&at).is_ok(),
             );
             if residences[raw].is_empty() {
                 residence_places.push(raw);

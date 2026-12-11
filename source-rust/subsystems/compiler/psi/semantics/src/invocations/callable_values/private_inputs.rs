@@ -1,7 +1,6 @@
 //! A closed callback can write through its arguments, but cannot address the
 //! inline fields of an exclusive caller input whose address it never received.
 use super::*;
-use std::collections::BTreeSet;
 
 #[derive(Default)]
 pub struct UnexposedCallInputs(Vec<(DescriptorPosition, PlaceId)>);
@@ -49,6 +48,9 @@ impl CallableValueBody {
         if calls.is_empty() {
             return;
         }
+        let flow_positions: Vec<DescriptorPosition> = flow.flow.keys().copied().collect();
+        let mut exposed = vec![false; flow_positions.len()];
+        let mut pending = Vec::new();
         for parameter in &flow.places {
             if !matches!(
                 parameter.definition,
@@ -59,25 +61,31 @@ impl CallableValueBody {
             ) {
                 continue;
             }
-            let mut exposed = BTreeSet::new();
-            let mut pending = Vec::new();
-            for (&at, step) in &flow.flow {
+            exposed.fill(false);
+            pending.clear();
+            for (pos_idx, (&at, step)) in flow.flow.iter().enumerate() {
                 if operands(at).is_none_or(|uses| uses.contains(&parameter.place))
                     || step.successors.iter().any(|edge| !edge.effects.is_empty())
                 {
-                    exposed.insert(at);
+                    exposed[pos_idx] = true;
                     pending.extend(step.successors.iter().map(|edge| edge.target));
                 }
             }
             while let Some(at) = pending.pop() {
-                if exposed.insert(at)
-                    && let Some(step) = flow.flow.get(&at)
-                {
-                    pending.extend(step.successors.iter().map(|edge| edge.target));
+                let Ok(pos_idx) = flow_positions.binary_search(&at) else {
+                    continue;
+                };
+                if !exposed[pos_idx] {
+                    exposed[pos_idx] = true;
+                    if let Some(step) = flow.flow.get(&at) {
+                        pending.extend(step.successors.iter().map(|edge| edge.target));
+                    }
                 }
             }
             for &at in &calls {
-                if flow.flow.contains_key(&at) && !exposed.contains(&at) {
+                if let Ok(pos_idx) = flow_positions.binary_search(&at)
+                    && !exposed[pos_idx]
+                {
                     self.unexposed_inputs.0.push((at, parameter.place));
                 }
             }

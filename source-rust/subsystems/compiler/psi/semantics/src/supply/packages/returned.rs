@@ -7,8 +7,6 @@ use crate::descriptor_results::{
 };
 use crate::module_analyses::DescriptorRowView;
 use crate::references::reference_origins::descriptor_regions::descriptor_input_origin_path;
-use arena::BuildIndexHasher;
-use std::collections::{BTreeSet, HashMap};
 
 type Input = (usize, Vec<terminal_psi::ReferenceOriginProjection>);
 
@@ -16,7 +14,7 @@ type Input = (usize, Vec<terminal_psi::ReferenceOriginProjection>);
 /// even when separate returns of the same package close over different types.
 #[derive(Clone, Default)]
 pub(crate) struct ReturnedReferences(
-    BTreeMap<Vec<StructuralPathSegment>, Vec<(Input, StructuralTypeId)>>,
+    Vec<(Vec<StructuralPathSegment>, Vec<(Input, StructuralTypeId)>)>,
 );
 
 impl ReturnedReferences {
@@ -26,7 +24,7 @@ impl ReturnedReferences {
         parameter: usize,
         path: &[terminal_psi::ReferenceOriginProjection],
     ) -> Option<StructuralTypeId> {
-        let entries = self.0.get(field)?;
+        let entries = self.get(field)?;
         let idx = entries
             .binary_search_by(|((p, pth), _)| {
                 p.cmp(&parameter).then_with(|| pth.as_slice().cmp(path))
@@ -35,8 +33,25 @@ impl ReturnedReferences {
         Some(entries[idx].1)
     }
 
+    fn get(&self, field: &[StructuralPathSegment]) -> Option<&[(Input, StructuralTypeId)]> {
+        let idx = self
+            .0
+            .binary_search_by(|(existing, _)| existing.as_slice().cmp(field))
+            .ok()?;
+        Some(&self.0[idx].1)
+    }
+
     fn insert(&mut self, field: Vec<StructuralPathSegment>, input: Input, ty: StructuralTypeId) {
-        let entries = self.0.entry(field).or_default();
+        let entries = match self
+            .0
+            .binary_search_by(|(existing, _)| existing.cmp(&field))
+        {
+            Ok(idx) => &mut self.0[idx].1,
+            Err(idx) => {
+                self.0.insert(idx, (field, Vec::new()));
+                &mut self.0[idx].1
+            }
+        };
         match entries.binary_search_by(|(existing, _)| existing.cmp(&input)) {
             Ok(idx) => entries[idx].1 = ty,
             Err(idx) => entries.insert(idx, (input, ty)),
@@ -173,7 +188,7 @@ fn lender_type(
 ) -> Option<StructuralTypeId> {
     let types = &module.types.structural_types;
     let mut requests = vec![root.clone()];
-    let mut positions = BTreeMap::from([(root, 0)]);
+    let mut positions = vec![(root, 0usize)];
     let mut rows = Vec::new();
     while let Some(request) = requests.get(rows.len()).cloned() {
         let machine = module.machine(request.machine)?;
@@ -213,10 +228,17 @@ fn lender_type(
                     for child in
                         request.forwarded_lenders(module, analysis, position, callee, &suffix)?
                     {
-                        let index = *positions.entry(child.clone()).or_insert_with(|| {
-                            requests.push(child);
-                            requests.len() - 1
-                        });
+                        let index = match positions
+                            .binary_search_by(|(existing, _)| existing.cmp(&child))
+                        {
+                            Ok(pos) => positions[pos].1,
+                            Err(pos) => {
+                                let idx = requests.len();
+                                requests.push(child.clone());
+                                positions.insert(pos, (child, idx));
+                                idx
+                            }
+                        };
                         dependencies.push(Some(index));
                     }
                 }
@@ -245,8 +267,7 @@ enum Source {
     Call(DescriptorPosition, Vec<DescriptorPathSegment>),
 }
 
-type Initializers =
-    HashMap<DescriptorPosition, (DescriptorLocation, StructuralTypeId), BuildIndexHasher>;
+type Initializers = Vec<(DescriptorPosition, (DescriptorLocation, StructuralTypeId))>;
 
 fn field_initializers(
     module: &TerminalModule,
@@ -255,7 +276,7 @@ fn field_initializers(
     checked: &CheckedPackageSites,
     member: &fields::HiddenReferenceField<'_>,
 ) -> Initializers {
-    let mut writes = Initializers::with_hasher(BuildIndexHasher);
+    let mut writes = Initializers::new();
     let Ok(declaration) = fields(module, member.record) else {
         return writes;
     };
@@ -290,10 +311,11 @@ fn field_initializers(
                     type_index.descriptor_location(result.place, member.record, &path, None)
                 && let Ok(index) = u32::try_from(index)
             {
-                writes.insert((block.id, index), (stored, referent));
+                writes.push(((block.id, index), (stored, referent)));
             }
         }
     }
+    writes.sort_unstable_by_key(|(pos, _)| *pos);
     writes
 }
 
@@ -308,7 +330,7 @@ pub(super) fn local_result_homes(
     slot: &DescriptorLocation,
 ) -> Option<Vec<(semantic_vocabulary::PlaceId, Vec<StructuralPathSegment>)>> {
     let types = &module.types.structural_types;
-    let empty_initializers = Initializers::with_hasher(BuildIndexHasher);
+    let empty_initializers = Initializers::new();
     let Source::Call(position, suffix) = reaching_source(
         types,
         caller.id,
@@ -334,8 +356,8 @@ pub(super) fn local_result_homes(
         .type_index()
         .descriptor_path(result.structural_type, &suffix)?;
     let contents = analysis.result_contents(module, callee)?;
-    let lenders = contents.package_referents.0.get(&field)?;
-    let mut actual_homes = BTreeSet::new();
+    let lenders = contents.package_referents.get(&field)?;
+    let mut actual_homes = Vec::new();
     for ((parameter, input), referent) in lenders {
         let argument = invocation.structural_arguments.get(*parameter)?;
         let mut path = argument.path.clone();
@@ -372,13 +394,15 @@ pub(super) fn local_result_homes(
             {
                 return None;
             }
-            actual_homes.insert((source, path));
+            actual_homes.push((source, path));
         }
     }
+    actual_homes.sort_unstable();
+    actual_homes.dedup();
     let homes = analysis.local_reference_homes(caller.id, at, slot)?;
     homes
         .iter()
-        .all(|home| actual_homes.contains(home))
+        .all(|home| actual_homes.binary_search(home).is_ok())
         .then_some(homes)
 }
 
@@ -392,8 +416,11 @@ fn reaching_source(
     mut location: DescriptorLocation,
 ) -> Option<Source> {
     let row = graph.find(machine)?;
-    let mut visited = BTreeSet::new();
-    while visited.insert((at, location.clone())) {
+    let mut visited: Vec<(DescriptorPosition, DescriptorLocation)> = Vec::new();
+    while let Err(pos) =
+        visited.binary_search_by(|(p, loc)| p.cmp(&at).then_with(|| loc.cmp(&location)))
+    {
+        visited.insert(pos, (at, location.clone()));
         let sources = projected_stored_sources_in(
             types,
             graph,
@@ -405,7 +432,8 @@ fn reaching_source(
                 let Some(step) = row.flow.get(&position) else {
                     return Vec::new();
                 };
-                if let Some((stored, referent)) = initializers.get(&position) {
+                if let Ok(idx) = initializers.binary_search_by_key(&position, |(p, _)| *p) {
+                    let (stored, referent) = &initializers[idx].1;
                     return vec![(stored.clone(), Source::Initializer(*referent))];
                 }
                 if let Some(call) = row.direct_call(position)

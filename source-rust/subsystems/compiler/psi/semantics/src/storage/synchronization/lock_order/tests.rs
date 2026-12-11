@@ -462,7 +462,7 @@ fn mixed_lock_and_signal_wait_while_holding_lock_rejects_in_either_worker_order(
 fn differential_randomized_protocol_soundness_against_explicit_state_model_checker() {
     use super::super::spin::Comparison;
     use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
-    use std::collections::{HashSet, VecDeque};
+    use std::collections::VecDeque;
 
     let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
     let zero = Scalar::Integer {
@@ -512,11 +512,67 @@ fn differential_randomized_protocol_soundness_against_explicit_state_model_check
     // Explicit-state BFS over all scheduler interleavings + nondeterministic conditional
     // skips / resets. Returns `true` iff a reachable deadlock state exists.
     fn has_reachable_deadlock(ops: &[Vec<Op>], init_sigs: [bool; 2]) -> bool {
+        type State = ([u8; 3], [u8; 2], [bool; 2]);
+        fn pack_state(st: State) -> u64 {
+            let (pc, locks, sigs) = st;
+            (pc[0] as u64)
+                | ((pc[1] as u64) << 8)
+                | ((pc[2] as u64) << 16)
+                | ((locks[0] as u64) << 24)
+                | ((locks[1] as u64) << 32)
+                | ((sigs[0] as u64) << 40)
+                | ((sigs[1] as u64) << 41)
+        }
+        struct PackedStateSet {
+            slots: Vec<u64>,
+            len: usize,
+        }
+        impl PackedStateSet {
+            const EMPTY: u64 = u64::MAX;
+            fn new() -> Self {
+                Self {
+                    slots: vec![Self::EMPTY; 64],
+                    len: 0,
+                }
+            }
+            fn insert(&mut self, key: u64) -> bool {
+                if (self.len + 1) * 10 >= self.slots.len() * 7 {
+                    let new_cap = self.slots.len() * 2;
+                    let mut next = vec![Self::EMPTY; new_cap];
+                    let mask = new_cap - 1;
+                    for &old in &self.slots {
+                        if old != Self::EMPTY {
+                            let mut idx =
+                                (old.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) as usize & mask;
+                            while next[idx] != Self::EMPTY {
+                                idx = (idx + 1) & mask;
+                            }
+                            next[idx] = old;
+                        }
+                    }
+                    self.slots = next;
+                }
+                let mask = self.slots.len() - 1;
+                let mut idx = (key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) as usize & mask;
+                loop {
+                    let slot = self.slots[idx];
+                    if slot == Self::EMPTY {
+                        self.slots[idx] = key;
+                        self.len += 1;
+                        return true;
+                    }
+                    if slot == key {
+                        return false;
+                    }
+                    idx = (idx + 1) & mask;
+                }
+            }
+        }
         let n = ops.len();
-        let mut visited: HashSet<([u8; 3], [u8; 2], [bool; 2])> = HashSet::new();
-        let mut queue: VecDeque<([u8; 3], [u8; 2], [bool; 2])> = VecDeque::new();
+        let mut visited = PackedStateSet::new();
+        let mut queue: VecDeque<State> = VecDeque::new();
         let start = ([0u8; 3], [0u8; 2], init_sigs);
-        visited.insert(start);
+        visited.insert(pack_state(start));
         queue.push_back(start);
 
         while let Some((pc, locks, sigs)) = queue.pop_front() {
@@ -530,7 +586,7 @@ fn differential_randomized_protocol_soundness_against_explicit_state_model_check
                 any_unfinished = true;
                 let mut push = |next_pc: [u8; 3], next_locks: [u8; 2], next_sigs: [bool; 2]| {
                     let st = (next_pc, next_locks, next_sigs);
-                    if visited.insert(st) {
+                    if visited.insert(pack_state(st)) {
                         queue.push_back(st);
                     }
                 };

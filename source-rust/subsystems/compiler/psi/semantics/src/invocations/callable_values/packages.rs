@@ -4,14 +4,15 @@
 //! no candidate callees.
 use super::*;
 use semantic_vocabulary::StructuralFieldId;
-use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub struct PackageCallableSites {
-    writes: BTreeMap<
-        (DescriptorPosition, DescriptorLocation),
-        (CallableContractId, CallableContractId),
-    >,
+    writes: Vec<(
+        DescriptorPosition,
+        DescriptorLocation,
+        CallableContractId,
+        CallableContractId,
+    )>,
     calls: Vec<OpenedCall>,
 }
 
@@ -68,12 +69,13 @@ impl PackageCallableSites {
                 Some(field),
             )
             .ok_or("package callable write has no storage path")?;
-            if self
-                .writes
-                .insert((position, location), (public, actual))
-                .is_some()
-            {
-                return Err("package callable field has two writes at one site");
+            match self.writes.binary_search_by(|(p, loc, _, _)| {
+                p.cmp(&position).then_with(|| loc.cmp(&location))
+            }) {
+                Ok(_) => return Err("package callable field has two writes at one site"),
+                Err(idx) => self
+                    .writes
+                    .insert(idx, (position, location, public, actual)),
             }
         }
         Ok(())
@@ -127,7 +129,13 @@ impl PackageCallableSites {
         public: CallableContractId,
         actual: CallableContractId,
     ) -> bool {
-        self.writes.get(&(position, location.clone())) == Some(&(public, actual))
+        self.writes
+            .binary_search_by(|(p, loc, _, _)| p.cmp(&position).then_with(|| loc.cmp(location)))
+            .ok()
+            .is_some_and(|idx| {
+                let (_, _, expected_public, expected_actual) = self.writes[idx];
+                expected_public == public && expected_actual == actual
+            })
     }
 
     fn call(&self, invocation: &CallableInvocation) -> Option<&OpenedCall> {
