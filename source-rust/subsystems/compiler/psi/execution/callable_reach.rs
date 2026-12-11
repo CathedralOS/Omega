@@ -81,6 +81,21 @@ fn join_ordered<T: Ord>(values: &mut Vec<T>, mut incoming: Vec<T>) {
         *values = incoming;
         return;
     }
+    if values.windows(2).all(|pair| pair[0] < pair[1]) {
+        if incoming.len() == 1 {
+            let item = incoming.pop().unwrap();
+            if let Err(pos) = values.binary_search(&item) {
+                values.insert(pos, item);
+            }
+            return;
+        }
+        if incoming
+            .iter()
+            .all(|item| values.binary_search(item).is_ok())
+        {
+            return;
+        }
+    }
     values.append(&mut incoming);
     values.sort_unstable();
     values.dedup();

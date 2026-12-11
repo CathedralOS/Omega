@@ -1,0 +1,501 @@
+/*
+psi/execution/static_reach_and_activation.omg:
+1:1 Omega port of the remaining `source-rust/subsystems/compiler/psi/execution/` modules:
+- `declarations.rs` (`ExecutionDeclarations` inventory & contract ordering)
+- `dynamic_dispatch.rs` (`TerminalDynamicReferenceRegion`, `TerminalDynamicReferenceOrigin`)
+- `static_reach.rs` (`StaticReachParameter`, `StaticReachArgument`, `StaticReachApplication`,
+  `StaticReachTerm`, absorbing `StaticOperationalTerm`, and `StaticReachSummary`)
+- `task_activation.rs` (`TerminalTaskStartOperation`, `TerminalActivationOrigin`,
+  `TerminalActivationStorage`, `TerminalPreparedActivationEntry::selected_body` link validation,
+  `TerminalTaskValueType`, `TerminalTaskCarryStorage`, `TerminalTaskUnresolvedCallKind`,
+  and `TerminalTaskActivationDemand`)
+*/
+
+public const ORIGIN_PARAMETER: u8 = 0u8;
+public const ORIGIN_INVOCATION: u8 = 1u8;
+
+public const ACCESS_SHARED: u8 = 0u8;
+public const ACCESS_MUTABLE: u8 = 1u8;
+
+public const START_OP_START: u8 = 0u8;
+public const START_OP_TRY_START: u8 = 1u8;
+
+public const ACTIVATION_TASK_RUNTIME: u8 = 0u8;
+public const ACTIVATION_CALLER: u8 = 1u8;
+
+public const STORAGE_FIXED: u8 = 0u8;
+public const STORAGE_SPLIT: u8 = 1u8;
+
+public const BOUNDARY_EXEC_OTHER: u8 = 0u8;
+public const BOUNDARY_EXEC_OWNED_ACTIVATION_PREPARE: u8 = 1u8;
+
+public const ARG_KIND_TYPE: u8 = 0u8;
+public const ARG_KIND_MACHINE: u8 = 1u8;
+public const ARG_KIND_CONST: u8 = 2u8;
+
+public const TASK_VAL_UNIT: u8 = 0u8;
+public const TASK_VAL_SCALAR: u8 = 1u8;
+public const TASK_VAL_STRUCTURAL: u8 = 2u8;
+
+public const CARRY_PERSISTENT: u8 = 0u8;
+public const CARRY_PARAMETER: u8 = 1u8;
+public const CARRY_LOCAL: u8 = 2u8;
+public const CARRY_CALL_ARG: u8 = 3u8;
+
+public const UNRESOLVED_TARGET: u8 = 0u8;
+public const UNRESOLVED_NON_CHECKED_SUPPLY: u8 = 1u8;
+
+// ---- declarations.rs ----
+public data ExecutionDeclarationsHeader [copy] {
+    callable_count: u32;
+    package_count: u32;
+    unoptimized_behavior_count: u32;
+    declaration_contract_count: u32;
+    suspension_call_plan_count: u32;
+    suspension_call_site_count: u32;
+    suspension_call_plans_len: u32;
+    task_activation_demand_count: u32;
+}
+
+public machine execution_declarations_consistent(
+    h: ExecutionDeclarationsHeader
+) -> bool
+    reaches none
+{
+    h.suspension_call_plan_count == h.suspension_call_plans_len
+}
+
+// ---- dynamic_dispatch.rs ----
+public data TerminalDynamicReferenceOrigin [copy] {
+    kind: u8;
+    argument_index: u32;
+    carrier_type: u64;
+}
+
+public data TerminalDynamicReferenceRegion [copy] {
+    path_start: u32;
+    path_len: u32;
+    origin: TerminalDynamicReferenceOrigin;
+    source_path_start: u32;
+    source_path_len: u32;
+    access: u8;
+}
+
+machine cmp_u32(
+    a: u32,
+    b: u32
+) -> i8
+    reaches none
+{
+    match a < b {
+        true -> -1i8,
+        _ ->
+            match a > b {
+                true -> 1i8,
+                _ -> 0i8
+            }
+    }
+}
+
+machine cmp_u64(
+    a: u64,
+    b: u64
+) -> i8
+    reaches none
+{
+    match a < b {
+        true -> -1i8,
+        _ ->
+            match a > b {
+                true -> 1i8,
+                _ -> 0i8
+            }
+    }
+}
+
+machine cmp_u8(
+    a: u8,
+    b: u8
+) -> i8
+    reaches none
+{
+    match a < b {
+        true -> -1i8,
+        _ ->
+            match a > b {
+                true -> 1i8,
+                _ -> 0i8
+            }
+    }
+}
+
+public machine dynamic_origin_cmp(
+    a: TerminalDynamicReferenceOrigin,
+    b: TerminalDynamicReferenceOrigin
+) -> i8
+    reaches none
+{
+    let kc: i8 = cmp_u8(a.kind, b.kind);
+    match kc != 0i8 {
+        true -> kc,
+        _ ->
+            match a.kind {
+                0u8 -> cmp_u32(a.argument_index, b.argument_index),
+                _ -> cmp_u64(a.carrier_type, b.carrier_type)
+            }
+    }
+}
+
+// ---- static_reach.rs ----
+public data StaticReachParameter [copy] {
+    owner: u64;
+    parameter: u32;
+    requirement: u64;
+}
+
+public data StaticReachArgumentRow [copy] {
+    parameter: u32;
+    requirement: u64;
+    selected: u64;
+    nested_start: u32;
+    nested_len: u32;
+    conformance: u32;
+}
+
+public data StaticReachApplicationRow [copy] {
+    caller: u64;
+    site: u64;
+    callee: u64;
+    args_start: u32;
+    args_len: u32;
+}
+
+public data SortedU64Set16 [copy] {
+    items: [u64; 16];
+    len: u32;
+}
+
+// Mirrors `ContractDependency<Vec<ServiceId>, Vec<MachineId>>`
+public data StaticReachTerm [copy] {
+    services: SortedU64Set16;
+    parameters: SortedU64Set16;
+}
+
+// Mirrors `ContractDependency<bool, Vec<MachineId>>` where `concrete == true` absorbs all parameters.
+public data StaticOperationalTerm [copy] {
+    concrete: bool;
+    parameters: SortedU64Set16;
+}
+
+public data StaticReachSummary [copy] {
+    machine_id: u64;
+    term: StaticReachTerm;
+    suspension: StaticOperationalTerm;
+    blocking: StaticOperationalTerm;
+    crash_trap: StaticOperationalTerm;
+    crash_abort: StaticOperationalTerm;
+    termination: StaticOperationalTerm;
+}
+
+public machine static_reach_param_cmp(
+    a: StaticReachParameter,
+    b: StaticReachParameter
+) -> i8
+    reaches none
+{
+    let oc: i8 = cmp_u64(a.owner, b.owner);
+    match oc != 0i8 {
+        true -> oc,
+        _ -> {
+            let pc: i8 = cmp_u32(a.parameter, b.parameter);
+            match pc != 0i8 {
+                true -> pc,
+                _ -> cmp_u64(a.requirement, b.requirement)
+            }
+        }
+    }
+}
+
+public machine sorted_set_empty(
+) -> SortedU64Set16
+    reaches none
+{
+    mutable items: [u64; 16];
+    SortedU64Set16 { items: items, len: 0u32 }
+}
+
+machine sorted_set_find_loop(
+    s: @SortedU64Set16,
+    val: u64,
+    idx: u32,
+    fuel: u32
+) -> u32
+    reaches none
+    terminates by fuel
+{
+    match fuel == 0u32 || idx >= s.len || idx >= 16u32 {
+        true -> idx,
+        _ ->
+            match s.items[idx as u64] >= val {
+                true -> idx,
+                _ -> sorted_set_find_loop(s, val, idx +% 1u32, fuel - 1u32)
+            }
+    }
+}
+
+machine sorted_set_shift_right_loop(
+    items: @mutable [u64; 16],
+    pos: u32,
+    cur: u32,
+    fuel: u32
+)
+    reaches none
+    terminates by fuel
+{
+    match fuel == 0u32 || cur <= pos || cur >= 16u32 {
+        true -> {
+        },
+        _ -> {
+            let prev: u32 = cur - 1u32;
+            items[cur as u64] = items[prev as u64];
+            sorted_set_shift_right_loop(items, pos, prev, fuel - 1u32)
+        }
+    }
+}
+
+public machine sorted_set_insert(
+    s: @mutable SortedU64Set16,
+    val: u64
+) -> bool
+    reaches none
+{
+    let len: u32 = s.len;
+    let pos: u32 = sorted_set_find_loop(s, val, 0u32, len);
+    match pos < len && pos < 16u32 && s.items[pos as u64] == val {
+        true -> false,
+        _ ->
+            match len >= 16u32 || pos >= 16u32 {
+                true -> false,
+                _ -> {
+                    sorted_set_shift_right_loop(@mutable s.items, pos, len, 16u32);
+                    s.items[pos as u64] = val;
+                    s.len = len + 1u32;
+                    true
+                }
+            }
+    }
+}
+
+machine sorted_set_merge_loop(
+    a: @SortedU64Set16,
+    b: @SortedU64Set16,
+    ai: u32,
+    bi: u32,
+    out: @mutable SortedU64Set16,
+    fuel: u32
+)
+    reaches none
+    terminates by fuel
+{
+    match fuel == 0u32 || out.len >= 16u32 {
+        true -> {
+        },
+        _ -> {
+            let has_a: bool = ai < a.len && ai < 16u32;
+            let has_b: bool = bi < b.len && bi < 16u32;
+            match has_a && has_b {
+                true -> {
+                    let av: u64 = a.items[ai as u64];
+                    let bv: u64 = b.items[bi as u64];
+                    let ol: u32 = out.len;
+                    match av == bv {
+                        true -> {
+                            out.items[ol as u64] = av;
+                            out.len = ol + 1u32;
+                            sorted_set_merge_loop(a, b, ai +% 1u32, bi +% 1u32, out, fuel - 1u32)
+                        },
+                        _ ->
+                            match av < bv {
+                                true -> {
+                                    out.items[ol as u64] = av;
+                                    out.len = ol + 1u32;
+                                    sorted_set_merge_loop(a, b, ai +% 1u32, bi, out, fuel - 1u32)
+                                },
+                                _ -> {
+                                    out.items[ol as u64] = bv;
+                                    out.len = ol + 1u32;
+                                    sorted_set_merge_loop(a, b, ai, bi +% 1u32, out, fuel - 1u32)
+                                }
+                            }
+                    }
+                },
+                _ ->
+                    match has_a {
+                        true -> {
+                            let ol: u32 = out.len;
+                            out.items[ol as u64] = a.items[ai as u64];
+                            out.len = ol + 1u32;
+                            sorted_set_merge_loop(a, b, ai +% 1u32, bi, out, fuel - 1u32)
+                        },
+                        _ ->
+                            match has_b {
+                                true -> {
+                                    let ol: u32 = out.len;
+                                    out.items[ol as u64] = b.items[bi as u64];
+                                    out.len = ol + 1u32;
+                                    sorted_set_merge_loop(a, b, ai, bi +% 1u32, out, fuel - 1u32)
+                                },
+                                _ -> {
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine sorted_set_union(
+    a: SortedU64Set16,
+    b: SortedU64Set16
+) -> SortedU64Set16
+    reaches none
+{
+    mutable out: SortedU64Set16;
+    out.len = 0u32;
+    sorted_set_merge_loop(@a, @b, 0u32, 0u32, @mutable out, 32u32);
+    out
+}
+
+public machine static_reach_term_union(
+    a: StaticReachTerm,
+    b: StaticReachTerm
+) -> StaticReachTerm
+    reaches none
+{
+    StaticReachTerm {
+        services: sorted_set_union(a.services, b.services),
+        parameters: sorted_set_union(a.parameters, b.parameters)
+    }
+}
+
+public machine static_operational_term_normalize(
+    t: StaticOperationalTerm
+) -> StaticOperationalTerm
+    reaches none
+{
+    match t.concrete {
+        true -> StaticOperationalTerm { concrete: true, parameters: sorted_set_empty() },
+        _ -> t
+    }
+}
+
+public machine static_operational_term_union(
+    a: StaticOperationalTerm,
+    b: StaticOperationalTerm
+) -> StaticOperationalTerm
+    reaches none
+{
+    match a.concrete || b.concrete {
+        true -> StaticOperationalTerm { concrete: true, parameters: sorted_set_empty() },
+        _ -> StaticOperationalTerm {
+                concrete: false,
+                parameters: sorted_set_union(a.parameters, b.parameters)
+            }
+    }
+}
+
+public machine static_reach_summary_merge(
+    a: StaticReachSummary,
+    b: StaticReachSummary
+) -> StaticReachSummary
+    reaches none
+{
+    StaticReachSummary {
+        machine_id: a.machine_id,
+        term: static_reach_term_union(a.term, b.term),
+        suspension: static_operational_term_union(a.suspension, b.suspension),
+        blocking: static_operational_term_union(a.blocking, b.blocking),
+        crash_trap: static_operational_term_union(a.crash_trap, b.crash_trap),
+        crash_abort: static_operational_term_union(a.crash_abort, b.crash_abort),
+        termination: static_operational_term_union(a.termination, b.termination)
+    }
+}
+
+// ---- task_activation.rs ----
+public data TerminalTaskRuntimeSelection [copy] {
+    operation: u8;
+    requirement_callable_identity: u32;
+    requirement_owner_path: u32;
+    has_owner_package: bool;
+    requirement_in_scope: bool;
+    authored_requirement_identity: u32;
+    storage: u8;
+}
+
+public data TerminalPreparedActivationEntry [copy] {
+    preparation: u64;
+    entry_machine: u64;
+    storage: u8;
+}
+
+public data TerminalActivationOrigin [copy] {
+    kind: u8;
+    task_runtime: TerminalTaskRuntimeSelection;
+    caller: TerminalPreparedActivationEntry;
+}
+
+public data BoundaryPrepareDescriptor [copy] {
+    boundary_id: u64;
+    has_declaration: bool;
+    execution_kind: u8;
+    arg_count: u32;
+    arg0_kind: u8;
+    arg1_kind: u8;
+    arg2_kind: u8;
+    arg2_machine: u64;
+    arg3_kind: u8;
+    arg3_storage_valid: bool;
+    arg3_storage: u8;
+}
+
+public data TerminalTaskActivationDemandHeader [copy] {
+    origin: TerminalActivationOrigin;
+    report_fingerprint: u64;
+    machine_callable_identity: u32;
+    entry: u32;
+    may_suspend: bool;
+    may_block: bool;
+    cancellation_required: bool;
+    root_frame: u64;
+}
+
+public machine activation_origin_storage(
+    origin: TerminalActivationOrigin
+) -> u8
+    reaches none
+{
+    match origin.kind {
+        0u8 -> origin.task_runtime.storage,
+        _ -> origin.caller.storage
+    }
+}
+
+public machine task_activation_demand_storage(
+    demand: TerminalTaskActivationDemandHeader
+) -> u8
+    reaches none
+{
+    activation_origin_storage(demand.origin)
+}
+
+// 1:1 with `task_activation.rs::TerminalPreparedActivationEntry::selected_body`
+public machine prepared_activation_selected_body_ok(
+    entry: TerminalPreparedActivationEntry,
+    desc: BoundaryPrepareDescriptor
+) -> bool
+    reaches none
+{
+    desc.boundary_id == entry.preparation && desc.has_declaration && desc.execution_kind == 1u8 && desc.arg_count == 4u32 && desc.arg0_kind == 0u8
+        && desc.arg1_kind == 0u8 && desc.arg2_kind == 1u8 && desc.arg3_kind == 2u8 && desc.arg3_storage_valid && desc.arg3_storage == entry.storage
+        && desc.arg2_machine == entry.entry_machine
+}
