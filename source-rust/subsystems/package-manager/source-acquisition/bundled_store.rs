@@ -67,12 +67,12 @@ impl DomainSha256 {
 
 pub fn format_hex_digest(digest: &[u8; 32]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(64);
-    for &byte in digest {
-        out.push(HEX[(byte >> 4) as usize] as char);
-        out.push(HEX[(byte & 0x0f) as usize] as char);
+    let mut bytes = vec![0u8; 64];
+    for (pair, &byte) in bytes.as_chunks_mut::<2>().0.iter_mut().zip(digest.iter()) {
+        pair[0] = HEX[(byte >> 4) as usize];
+        pair[1] = HEX[(byte & 0x0f) as usize];
     }
-    out
+    String::from_utf8(bytes).expect("hex digits are valid ASCII")
 }
 
 /// Private, custody-verified directory under `<current_user_cache_base()>/CathedralOS/Omega/<lane>`.
@@ -117,6 +117,8 @@ impl PrivateArtifactStoreRoot {
     fn open_omega_lane_at(base: PathBuf, segments: &[&str]) -> Result<Self, SourceResolveError> {
         std::fs::create_dir_all(&base).map_err(|error| io_error(&base, error))?;
         let mut current = base;
+        let extra_len: usize = segments.iter().map(|segment| segment.len() + 1).sum();
+        current.reserve(extra_len);
         let mut parent_dir = open_absolute_directory_nofollow(&current)
             .map_err(|error| io_error(&current, error))?;
         for segment in segments {
@@ -155,12 +157,12 @@ impl PrivateArtifactStoreRoot {
         entry_name: &str,
         maximum_bytes: usize,
     ) -> Result<Option<Vec<u8>>, SourceResolveError> {
-        let entry_path = self.root.join(entry_name);
         let metadata = match self.dir.symlink_metadata(entry_name) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(io_error(&entry_path, error)),
+            Err(error) => return Err(io_error(&self.root.join(entry_name), error)),
         };
+        let entry_path = self.root.join(entry_name);
         if metadata.file_type().is_symlink() || !metadata.is_file() {
             return Err(super::custody::tree::cache_custody_invalid(
                 StorageCustodyKind::LocalSnapshot,
@@ -241,7 +243,8 @@ impl PrivateArtifactStoreRoot {
         &self,
         entries: impl IntoIterator<Item = (&'a str, &'a [u8])>,
     ) {
-        let mut written = Vec::new();
+        let entries = entries.into_iter();
+        let mut written = Vec::with_capacity(entries.size_hint().0);
         for (entry_name, bytes) in entries {
             if self
                 .write_verified_entry_unpruned(entry_name, bytes)
@@ -262,17 +265,23 @@ impl PrivateArtifactStoreRoot {
     ) -> Result<(), SourceResolveError> {
         let sequence = STAGING_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let stage_name = format!(".stage-{}-{sequence}.tmp", std::process::id());
-        let stage_path = self.root.join(&stage_name);
         let mut options = CapabilityOpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
         {
             options.mode(0o600);
         }
-        let mut staged = self.dir.open_with(&stage_name, &options).at(&stage_path)?;
+        let mut staged = self
+            .dir
+            .open_with(&stage_name, &options)
+            .map_err(|error| io_error(&self.root.join(&stage_name), error))?;
         let write_result = (|| -> Result<(), SourceResolveError> {
-            staged.write_all(bytes).at(&stage_path)?;
-            staged.sync_all().at(&stage_path)?;
+            staged
+                .write_all(bytes)
+                .map_err(|error| io_error(&self.root.join(&stage_name), error))?;
+            staged
+                .sync_all()
+                .map_err(|error| io_error(&self.root.join(&stage_name), error))?;
             Ok(())
         })();
         drop(staged);
@@ -280,10 +289,9 @@ impl PrivateArtifactStoreRoot {
             let _ = self.dir.remove_file(&stage_name);
             return Err(error);
         }
-        let entry_path = self.root.join(entry_name);
         if let Err(error) = self.dir.rename(&stage_name, &self.dir, entry_name) {
             let _ = self.dir.remove_file(&stage_name);
-            return Err(io_error(&entry_path, error));
+            return Err(io_error(&self.root.join(entry_name), error));
         }
         Ok(())
     }
@@ -305,15 +313,14 @@ impl PrivateArtifactStoreRoot {
             let Ok(entry) = entry else {
                 continue;
             };
-            let file_name = entry.file_name();
-            let Some(name) = file_name.to_str() else {
+            let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
             // Never disturb in-flight staging files from concurrent writers.
             if name.starts_with(".stage-") {
                 continue;
             }
-            let Ok(metadata) = self.dir.symlink_metadata(name) else {
+            let Ok(metadata) = self.dir.symlink_metadata(&name) else {
                 continue;
             };
             if metadata.file_type().is_symlink() || !metadata.is_file() {
@@ -324,7 +331,10 @@ impl PrivateArtifactStoreRoot {
             };
             let byte_len = metadata.len();
             total_bytes = total_bytes.saturating_add(byte_len);
-            candidates.push((modified, name.to_owned(), byte_len));
+            if protected_entries.iter().any(|protected| *protected == name) {
+                continue;
+            }
+            candidates.push((modified, name, byte_len));
         }
         if total_bytes <= self.max_bytes {
             return 0;
@@ -335,9 +345,6 @@ impl PrivateArtifactStoreRoot {
         for (_, name, byte_len) in candidates {
             if total_bytes <= target_bytes {
                 break;
-            }
-            if protected_entries.iter().any(|protected| *protected == name) {
-                continue;
             }
             match self.dir.remove_file(&name) {
                 Ok(()) => {
