@@ -10,6 +10,11 @@ public const ENTRY_DIRECTORY: u8 = 1u8;
 public const ENTRY_FILE: u8 = 2u8;
 public const ENTRY_SYMLINK: u8 = 3u8;
 
+public const CONTENT_REVIEW_NON_FILE: u8 = 0u8;
+public const CONTENT_REVIEW_UNCHANGED: u8 = 1u8;
+public const CONTENT_REVIEW_UNAVAILABLE_BINARY_OR_NON_UTF8: u8 = 2u8;
+public const CONTENT_REVIEW_COMPLETE_TEXT_PATCH: u8 = 3u8;
+
 public data SnapshotEntry [copy] {
     path_start: u64;
     path_len: u64;
@@ -33,7 +38,6 @@ public data EntryRenderScratch {
     base_lines: [|au|::SourceLine; 32];
     cand_lines: [|au|::SourceLine; 32];
     edits: [|au|::Edit; 64];
-    ranges: [|au|::HunkRange; 64];
     myers: |au|::MyersScratch;
 }
 
@@ -315,6 +319,43 @@ public machine merge_changed_entries(
     }
 }
 
+// Mirrors `snapshot.rs::classify_file_content_review`: classifies file content
+// review disposition in a single pass so callers avoid repeating payload equality
+// and UTF-8/NUL scans.
+public machine classify_file_content_review(
+    base_pool: @[u8],
+    has_base: bool,
+    base_e: SnapshotEntry,
+    cand_pool: @[u8],
+    has_cand: bool,
+    cand_e: SnapshotEntry
+) -> u8 {
+    let base_is_file: bool = has_base && base_e.kind == ENTRY_FILE && base_e.payload_start <= base_pool.length && base_e.payload_len <= base_pool.length - base_e.payload_start;
+    let cand_is_file: bool = has_cand && cand_e.kind == ENTRY_FILE && cand_e.payload_start <= cand_pool.length && cand_e.payload_len <= cand_pool.length - cand_e.payload_start;
+    match !base_is_file && !cand_is_file {
+        true -> CONTENT_REVIEW_NON_FILE,
+        _ -> {
+            let empty: [u8; 0] = "";
+            let base_bytes: @[u8] = match base_is_file {
+                true -> @base_pool[base_e.payload_start..base_e.payload_start + base_e.payload_len],
+                _ -> @empty[..]
+            };
+            let cand_bytes: @[u8] = match cand_is_file {
+                true -> @cand_pool[cand_e.payload_start..cand_e.payload_start + cand_e.payload_len],
+                _ -> @empty[..]
+            };
+            match base_is_file && cand_is_file && |au|::bytes_equal(base_bytes, cand_bytes) {
+                true -> CONTENT_REVIEW_UNCHANGED,
+                _ ->
+                    match !|au|::is_model_text(base_bytes) || !|au|::is_model_text(cand_bytes) {
+                        true -> CONTENT_REVIEW_UNAVAILABLE_BINARY_OR_NON_UTF8,
+                        _ -> CONTENT_REVIEW_COMPLETE_TEXT_PATCH
+                    }
+            }
+        }
+    }
+}
+
 // Mirrors `snapshot.rs::file_content_requires_standalone_audit`.
 public machine file_content_requires_standalone_audit(
     base_pool: @[u8],
@@ -324,18 +365,7 @@ public machine file_content_requires_standalone_audit(
     has_cand: bool,
     cand_e: SnapshotEntry
 ) -> bool {
-    let base_is_file: bool = has_base && base_e.kind == ENTRY_FILE && base_e.payload_start <= base_pool.length && base_e.payload_len <= base_pool.length - base_e.payload_start;
-    let cand_is_file: bool = has_cand && cand_e.kind == ENTRY_FILE && cand_e.payload_start <= cand_pool.length && cand_e.payload_len <= cand_pool.length - cand_e.payload_start;
-    let empty: [u8; 0] = "";
-    let base_bytes: @[u8] = match base_is_file {
-        true -> @base_pool[base_e.payload_start..base_e.payload_start + base_e.payload_len],
-        _ -> @empty[..]
-    };
-    let cand_bytes: @[u8] = match cand_is_file {
-        true -> @cand_pool[cand_e.payload_start..cand_e.payload_start + cand_e.payload_len],
-        _ -> @empty[..]
-    };
-    !|au|::bytes_equal(base_bytes, cand_bytes) && (!|au|::is_model_text(base_bytes) || !|au|::is_model_text(cand_bytes))
+    classify_file_content_review(base_pool, has_base, base_e, cand_pool, has_cand, cand_e) == CONTENT_REVIEW_UNAVAILABLE_BINARY_OR_NON_UTF8
 }
 
 machine push_kind_token(
@@ -588,7 +618,7 @@ public machine render_entry(
                                                                     );
                                                                     match t4 == |au|::AUDIT_OK && e_cnt.value <= |au|::MAX_EDITS {
                                                                         true ->
-                                                                            |au|::render_hunks(
+                                                                            |au|::render_hunks_streaming(
                                                                                 out_state,
                                                                                 out_buf,
                                                                                 base_bytes,
@@ -598,8 +628,7 @@ public machine render_entry(
                                                                                 @scratch.cand_lines[..],
                                                                                 c_cnt.value,
                                                                                 @scratch.edits[..],
-                                                                                e_cnt.value,
-                                                                                @mutable scratch.ranges[..]
+                                                                                e_cnt.value
                                                                             ),
                                                                         _ ->
                                                                             match t4 != |au|::AUDIT_OK {
