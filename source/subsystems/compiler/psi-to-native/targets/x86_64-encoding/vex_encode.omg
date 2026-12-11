@@ -296,7 +296,97 @@ public machine vex_spec_of(
             |pt|::OP_VPBLENDD_YMM -> vex_reg_imm(3u8, 1u8, false, true, 2u8, r0, r1, r2, imm),
             |pt|::OP_VPBROADCASTQ_YMM_LOAD -> vex_mem(2u8, 1u8, true, 89u8, r0, r1, disp),
             |pt|::OP_VBROADCASTI128_LOAD -> vex_mem(2u8, 1u8, true, 90u8, r0, r1, disp),
+            |pt|::OP_VMOVNTDQ_STORE -> vex_mem(1u8, 1u8, false, 231u8, r1, r0, disp),
+            |pt|::OP_VMOVNTPS_YMM_STORE -> vex_mem(1u8, 0u8, true, 43u8, r1, r0, disp),
+            |pt|::OP_VPMADDUBSW -> vex_reg(2u8, 1u8, false, false, 4u8, r0, r1, r2),
+            |pt|::OP_VCVTPH2PS -> vex_reg(2u8, 1u8, false, false, 19u8, r0, 0u8, r1),
+            |pt|::OP_VCVTPS2PH -> vex_reg_imm(3u8, 1u8, false, false, 29u8, r1, 0u8, r0, 0u8),
+            |pt|::OP_VINSERTI128_HI -> vex_reg_imm(3u8, 1u8, false, true, 56u8, r0, r1, r2, 1u8),
+            |pt|::OP_VPMADDUBSW_YMM -> vex_reg(2u8, 1u8, false, true, 4u8, r0, r1, r2),
+            |pt|::OP_VCVTPH2PS_YMM -> vex_reg(2u8, 1u8, false, true, 19u8, r0, 0u8, r1),
+            |pt|::OP_VCVTPS2PH_YMM -> vex_reg_imm(3u8, 1u8, false, true, 29u8, r1, 0u8, r0, 0u8),
+            |pt|::OP_VPSRLD_IMM_YMM -> vex_reg_imm(1u8, 1u8, false, true, 114u8, 2u8, r0, r1, imm),
+            |pt|::OP_VPMINSD_YMM -> vex_reg(2u8, 1u8, false, true, 57u8, r0, r1, r2),
+            |pt|::OP_VPMAXSD_YMM -> vex_reg(2u8, 1u8, false, true, 61u8, r0, r1, r2),
+            |pt|::OP_VPERMD_YMM -> vex_reg(2u8, 1u8, false, true, 54u8, r0, r1, r2),
+            |pt|::OP_VPALIGNR_YMM -> vex_reg_imm(3u8, 1u8, false, true, 15u8, r0, r1, r2, imm),
+            |pt|::OP_VPERM2I128_YMM -> vex_reg_imm(3u8, 1u8, false, true, 70u8, r0, r1, r2, imm),
+            |pt|::OP_VPMINSW_YMM -> vex_reg(1u8, 1u8, false, true, 234u8, r0, r1, r2),
+            |pt|::OP_VPMAXSW_YMM -> vex_reg(1u8, 1u8, false, true, 238u8, r0, r1, r2),
+            |pt|::OP_VPCMPGTW_YMM -> vex_reg(1u8, 1u8, false, true, 101u8, r0, r1, r2),
+            |pt|::OP_VPMOVZXBD_YMM -> vex_reg(2u8, 1u8, false, true, 49u8, r0, 0u8, r1),
+            |pt|::OP_VPSHUFB_YMM -> vex_reg(2u8, 1u8, false, true, 0u8, r0, r1, r2),
+            |pt|::OP_VPSLLW_IMM_YMM -> vex_reg_imm(1u8, 1u8, false, true, 113u8, 6u8, r0, r1, imm),
+            |pt|::OP_VPMULLW_YMM -> vex_reg(1u8, 1u8, false, true, 213u8, r0, r1, r2),
+            |pt|::OP_VPMULHW_YMM -> vex_reg(1u8, 1u8, false, true, 229u8, r0, r1, r2),
+            |pt|::OP_VPMULHRSW_YMM -> vex_reg(2u8, 1u8, false, true, 11u8, r0, r1, r2),
+            |pt|::OP_VPCMPEQW_YMM -> vex_reg(1u8, 1u8, false, true, 117u8, r0, r1, r2),
+            |pt|::OP_VPBROADCASTB_YMM_XMM -> vex_reg(2u8, 1u8, false, true, 120u8, r0, 0u8, r1),
+            |pt|::OP_VPBROADCASTW_YMM_XMM -> vex_reg(2u8, 1u8, false, true, 121u8, r0, 0u8, r1),
+            |pt|::OP_VPBROADCASTD_YMM_XMM -> vex_reg(2u8, 1u8, false, true, 88u8, r0, 0u8, r1),
+            |pt|::OP_VPBROADCASTQ_YMM_XMM -> vex_reg(2u8, 1u8, false, true, 89u8, r0, 0u8, r1),
+            |pt|::OP_VMINPS_YMM -> vex_reg(1u8, 0u8, false, true, 93u8, r0, r1, r2),
+            |pt|::OP_VMAXPS_YMM -> vex_reg(1u8, 0u8, false, true, 95u8, r0, r1, r2),
+            |pt|::OP_VCMPPS_YMM -> {
+                transition imm < 32u8 {
+                    true -> vex_reg_imm(1u8, 0u8, false, true, 194u8, r0, r1, r2, imm),
+                    _ -> |pt|::vex_none()
+                }
+            },
+            |pt|::OP_VPSIGNB_YMM -> vex_reg(2u8, 1u8, false, true, 8u8, r0, r1, r2),
+            |pt|::OP_VPCMPGTB_YMM -> vex_reg(1u8, 1u8, false, true, 100u8, r0, r1, r2),
+            |pt|::OP_VPDPBUSD_YMM -> vex_reg(2u8, 1u8, false, true, 80u8, r0, r1, r2),
+            |pt|::OP_VPANDN_YMM -> vex_reg(1u8, 1u8, false, true, 223u8, r0, r1, r2),
+            |pt|::OP_VPCMPEQD_YMM -> vex_reg(1u8, 1u8, false, true, 118u8, r0, r1, r2),
+            |pt|::OP_VPSLLD_IMM_YMM -> vex_reg_imm(1u8, 1u8, false, true, 114u8, 6u8, r0, r1, imm),
+            |pt|::OP_VCVTDQ2PS_YMM -> vex_reg(1u8, 0u8, false, true, 91u8, r0, 0u8, r1),
+            |pt|::OP_VCVTTPS2DQ_YMM -> vex_reg(1u8, 2u8, false, true, 91u8, r0, 0u8, r1),
             _ -> |pt|::vex_none()
+        }
+    }
+}
+
+public machine encode_gather(
+    opcode: u8,
+    destination: u8,
+    base: u8,
+    indices: u8,
+    mask: u8
+) -> |pt|::EncodedInsn {
+    let valid: bool = destination < 16u8 && base < 16u8 && indices < 16u8 && mask < 16u8 && destination != indices && destination != mask && indices != mask;
+    transition valid {
+        false -> |pt|::encoded_fail(),
+        true -> {
+            mutable bytes: [u8; 15];
+            let r_bit: u8 = match destination < 8u8 {
+                true -> 128u8,
+                _ -> 0u8
+            };
+            let x_bit: u8 = match indices < 8u8 {
+                true -> 64u8,
+                _ -> 0u8
+            };
+            let b_bit: u8 = match base < 8u8 {
+                true -> 32u8,
+                _ -> 0u8
+            };
+            bytes[0u64] = 196u8;
+            bytes[1u64] = r_bit | x_bit | b_bit | 2u8;
+            bytes[2u64] = (((~mask) & 15u8) << 3u8) | 5u8;
+            bytes[3u64] = opcode;
+            let base_low: u8 = base & 7u8;
+            let needs_disp8: bool = base_low == 5u8;
+            let mod_bits: u8 = match needs_disp8 {
+                true -> 64u8,
+                _ -> 0u8
+            };
+            bytes[4u64] = mod_bits | ((destination & 7u8) << 3u8) | 4u8;
+            bytes[5u64] = 128u8 | ((indices & 7u8) << 3u8) | base_low;
+            let byte_count: u8 = match needs_disp8 {
+                true -> 7u8,
+                _ -> 6u8
+            };
+            |pt|::EncodedInsn { ok: true, len: byte_count, bytes: bytes }
         }
     }
 }

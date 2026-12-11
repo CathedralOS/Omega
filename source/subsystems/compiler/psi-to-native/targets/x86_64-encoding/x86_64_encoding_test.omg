@@ -3,19 +3,18 @@
 use {backend_target_x86_64}/inspection.omg as insp;
 use port_write.omg as pw;
 use packed_types.omg as pt;
+use crypto.omg as cr;
 use packed_integer.omg as pi;
 
 public trait X86EncodingTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data X86EncodingTestFn = machine() crashes? Trap terminates?;
+public data X86EncodingTestFn = machine() crashes? Trap;
 
 public machine run_x86_enc_test<const Test: X86EncodingTestFn>()
     crashes? Trap
-    terminates?
 {
     Test();
 }
@@ -61,7 +60,6 @@ machine round_trip(
 machine test_immediate_port_write()
     satisfies X86EncodingTests::run
     crashes? Trap
-    terminates?
 {
     let eoi: [u8; 27] = |pw|::encode_immediate_port_write(32u16, 32u8);
     assert_true(eoi[0u64] == 73u8 && eoi[1u64] == 186u8 && eoi[2u64] == 32u8 && eoi[3u64] == 0u8);
@@ -85,7 +83,6 @@ machine test_immediate_port_write()
 machine test_sse_and_special_round_trips()
     satisfies X86EncodingTests::run
     crashes? Trap
-    terminates?
 {
     // Vzeroupper exact bytes: c5 f8 77.
     let vz: |pt|::EncodedInsn = |pi|::encode_instruction(|pt|::insn_none(|pt|::OP_VZEROUPPER));
@@ -153,7 +150,6 @@ machine test_sse_and_special_round_trips()
 machine test_vex128_and_vex256_round_trips()
     satisfies X86EncodingTests::run
     crashes? Trap
-    terminates?
 {
     // VEX-128 memory loads/stores across disp=0, disp8 (+/-), disp32 (+/-), RSP/R12, RBP/R13.
     round_trip(|pt|::insn_mem(|pt|::OP_VMOVDQU_LOAD, 0u8, 4u8, 0i32));
@@ -234,4 +230,150 @@ machine test_vex128_and_vex256_round_trips()
     // 3-byte VEX for vpxor xmm0, xmm1, xmm2 (map=1, W=0, B=1 -> rm<8) MUST reject as non-canonical.
     let non_canon: [u8; 5] = [196u8, 225u8, 113u8, 239u8, 194u8];
     assert_true(!|pi|::decode_instruction(@non_canon[..]).ok);
+}
+
+machine check_crypto_exact_6(
+    op: u8,
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8,
+    b4: u8,
+    b5: u8
+)
+    crashes? Trap
+{
+    let insn: |pt|::PackedInstruction = |pt|::insn_crypto(op, 9u8, 11u8);
+    let enc: |pt|::EncodedInsn = |pi|::encode_instruction(insn);
+    assert_true(enc.ok);
+    assert_true(enc.len == 6u8);
+    assert_true(enc.bytes[0u64] == b0);
+    assert_true(enc.bytes[1u64] == b1);
+    assert_true(enc.bytes[2u64] == b2);
+    assert_true(enc.bytes[3u64] == b3);
+    assert_true(enc.bytes[4u64] == b4);
+    assert_true(enc.bytes[5u64] == b5);
+    round_trip(insn);
+}
+
+machine check_crypto_exact_5(
+    op: u8,
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8,
+    b4: u8
+)
+    crashes? Trap
+{
+    let insn: |pt|::PackedInstruction = |pt|::insn_crypto(op, 9u8, 11u8);
+    let enc: |pt|::EncodedInsn = |pi|::encode_instruction(insn);
+    assert_true(enc.ok);
+    assert_true(enc.len == 5u8);
+    assert_true(enc.bytes[0u64] == b0);
+    assert_true(enc.bytes[1u64] == b1);
+    assert_true(enc.bytes[2u64] == b2);
+    assert_true(enc.bytes[3u64] == b3);
+    assert_true(enc.bytes[4u64] == b4);
+    round_trip(insn);
+}
+
+machine test_crypto_and_gather_encodings()
+    satisfies X86EncodingTests::run
+    crashes? Trap
+{
+    // Exact AES-NI and SHA-NI byte encodings at (xmm9, xmm11) matching Rust crypto.rs.
+    check_crypto_exact_6(|cr|::CRYPTO_AES_ENCRYPT_ROUND, 102u8, 69u8, 15u8, 56u8, 220u8, 203u8);
+    check_crypto_exact_6(|cr|::CRYPTO_AES_ENCRYPT_LAST_ROUND, 102u8, 69u8, 15u8, 56u8, 221u8, 203u8);
+    check_crypto_exact_6(|cr|::CRYPTO_AES_DECRYPT_ROUND, 102u8, 69u8, 15u8, 56u8, 222u8, 203u8);
+    check_crypto_exact_6(|cr|::CRYPTO_AES_DECRYPT_LAST_ROUND, 102u8, 69u8, 15u8, 56u8, 223u8, 203u8);
+    check_crypto_exact_5(|cr|::CRYPTO_SHA256_ROUNDS2, 69u8, 15u8, 56u8, 203u8, 203u8);
+    check_crypto_exact_5(|cr|::CRYPTO_SHA256_MESSAGE1, 69u8, 15u8, 56u8, 204u8, 203u8);
+    check_crypto_exact_5(|cr|::CRYPTO_SHA256_MESSAGE2, 69u8, 15u8, 56u8, 205u8, 203u8);
+
+    // Low-register forms without REX.
+    round_trip(|pt|::insn_crypto(|cr|::CRYPTO_AES_ENCRYPT_ROUND, 0u8, 1u8));
+    round_trip(|pt|::insn_crypto(|cr|::CRYPTO_SHA256_ROUNDS2, 2u8, 3u8));
+
+    // Reject non-canonical crypto forms and out-of-range XMM registers.
+    let bad_aes_no_66: [u8; 4] = [15u8, 56u8, 220u8, 192u8];
+    let bad_sha_with_66: [u8; 5] = [102u8, 15u8, 56u8, 203u8, 192u8];
+    let bad_rex_40: [u8; 5] = [64u8, 15u8, 56u8, 203u8, 192u8];
+    let bad_mem_modrm: [u8; 4] = [15u8, 56u8, 203u8, 0u8];
+    assert_true(!|cr|::decode_crypto_instruction(@bad_aes_no_66[..]).ok);
+    assert_true(!|cr|::decode_crypto_instruction(@bad_sha_with_66[..]).ok);
+    assert_true(!|cr|::decode_crypto_instruction(@bad_rex_40[..]).ok);
+    assert_true(!|cr|::decode_crypto_instruction(@bad_mem_modrm[..]).ok);
+    assert_true(!|pi|::encode_instruction(|pt|::insn_crypto(|cr|::CRYPTO_SHA256_ROUNDS2, 16u8, 0u8)).ok);
+
+    // VSIB gathers: regular base, RBP/R13 disp8 form (7 bytes), and distinct-register rejection.
+    round_trip(|pt|::insn_gather(|pt|::OP_VPGATHERDD_YMM, 1u8, 7u8, 2u8, 3u8));
+    round_trip(|pt|::insn_gather(|pt|::OP_VGATHERDPS_YMM, 9u8, 13u8, 10u8, 11u8));
+    let rbp_gather: |pt|::EncodedInsn = |pi|::encode_instruction(|pt|::insn_gather(|pt|::OP_VPGATHERDD_YMM, 0u8, 5u8, 4u8, 6u8));
+    assert_true(rbp_gather.ok);
+    assert_true(rbp_gather.len == 7u8);
+    assert_true(!|pi|::encode_instruction(|pt|::insn_gather(|pt|::OP_VPGATHERDD_YMM, 2u8, 7u8, 2u8, 3u8)).ok);
+    assert_true(!|pi|::encode_instruction(|pt|::insn_gather(|pt|::OP_VGATHERDPS_YMM, 1u8, 7u8, 3u8, 3u8)).ok);
+}
+
+machine test_avx2_f16c_vnni_and_nontemporal_round_trips()
+    satisfies X86EncodingTests::run
+    crashes? Trap
+{
+    // Non-temporal stores, F16C, vpmaddubsw, vinserti128_hi, AVX-VNNI vpdpbusd.
+    round_trip(|pt|::insn_mem(|pt|::OP_VMOVNTDQ_STORE, 7u8, 9u8, 16i32));
+    round_trip(|pt|::insn_mem(|pt|::OP_VMOVNTPS_YMM_STORE, 13u8, 11u8, 64i32));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPMADDUBSW, 1u8, 2u8, 3u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPMADDUBSW_YMM, 10u8, 11u8, 12u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VCVTPH2PS, 4u8, 9u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VCVTPS2PH, 5u8, 10u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VCVTPH2PS_YMM, 6u8, 11u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VCVTPS2PH_YMM, 7u8, 12u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VINSERTI128_HI, 0u8, 2u8, 13u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPDPBUSD_YMM, 8u8, 9u8, 10u8));
+
+    // Exact AVX2 register broadcast bytes matching #12754.
+    let bc_b: |pt|::EncodedInsn = |pi|::encode_instruction(|pt|::insn_rr(|pt|::OP_VPBROADCASTB_YMM_XMM, 0u8, 0u8));
+    assert_true(bc_b.ok);
+    assert_true(bc_b.len == 5u8);
+    assert_true(bc_b.bytes[0u64] == 196u8);
+    assert_true(bc_b.bytes[3u64] == 120u8);
+    assert_true(bc_b.bytes[4u64] == 192u8);
+    round_trip(|pt|::insn_rr(|pt|::OP_VPBROADCASTB_YMM_XMM, 0u8, 0u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VPBROADCASTW_YMM_XMM, 3u8, 3u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VPBROADCASTD_YMM_XMM, 10u8, 10u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VPBROADCASTQ_YMM_XMM, 15u8, 15u8));
+
+    // Remaining AVX2 256-bit integer and float instructions.
+    round_trip(|pt|::insn_rri(|pt|::OP_VPSRLD_IMM_YMM, 1u8, 2u8, 17u8));
+    round_trip(|pt|::insn_rri(|pt|::OP_VPSLLD_IMM_YMM, 3u8, 4u8, 31u8));
+    round_trip(|pt|::insn_rri(|pt|::OP_VPSLLW_IMM_YMM, 5u8, 6u8, 15u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPMINSD_YMM, 1u8, 2u8, 3u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPMAXSD_YMM, 4u8, 5u8, 6u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPERMD_YMM, 7u8, 8u8, 9u8));
+    round_trip(|pt|::insn_rrri(|pt|::OP_VPALIGNR_YMM, 10u8, 11u8, 12u8, 7u8));
+    round_trip(|pt|::insn_rrri(|pt|::OP_VPERM2I128_YMM, 13u8, 14u8, 15u8, 33u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPMINSW_YMM, 0u8, 1u8, 2u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPMAXSW_YMM, 3u8, 4u8, 5u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPCMPGTW_YMM, 6u8, 7u8, 8u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VPMOVZXBD_YMM, 9u8, 10u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPSHUFB_YMM, 11u8, 12u8, 13u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPMULLW_YMM, 1u8, 14u8, 15u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPMULHW_YMM, 2u8, 13u8, 14u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPMULHRSW_YMM, 3u8, 12u8, 11u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPCMPEQW_YMM, 4u8, 10u8, 9u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VMINPS_YMM, 0u8, 1u8, 2u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VMAXPS_YMM, 3u8, 4u8, 5u8));
+    round_trip(|pt|::insn_rrri(|pt|::OP_VCMPPS_YMM, 6u8, 7u8, 8u8, 14u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPSIGNB_YMM, 9u8, 10u8, 11u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPCMPGTB_YMM, 12u8, 13u8, 14u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPANDN_YMM, 1u8, 2u8, 3u8));
+    round_trip(|pt|::insn_rrr(|pt|::OP_VPCMPEQD_YMM, 4u8, 5u8, 6u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VCVTDQ2PS_YMM, 7u8, 8u8));
+    round_trip(|pt|::insn_rr(|pt|::OP_VCVTTPS2DQ_YMM, 9u8, 10u8));
+
+    // Negative bounds checks on new YMM forms.
+    assert_true(!|pi|::encode_instruction(|pt|::insn_rrri(|pt|::OP_VCMPPS_YMM, 0u8, 1u8, 2u8, 32u8)).ok);
+    assert_true(!|pi|::encode_instruction(|pt|::insn_rri(|pt|::OP_VPSLLW_IMM_YMM, 0u8, 1u8, 16u8)).ok);
+    assert_true(!|pi|::encode_instruction(|pt|::insn_rri(|pt|::OP_VPSLLD_IMM_YMM, 0u8, 1u8, 32u8)).ok);
 }

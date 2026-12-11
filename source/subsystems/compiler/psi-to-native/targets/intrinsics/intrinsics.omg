@@ -91,9 +91,7 @@ public data IdentityBytesResult [copy] {
 public machine is_numeric_tag(
     tag: u8,
     builtin_is_float_family: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     tag == TAG_PRIMITIVE_FLOAT_BINARY || tag == TAG_PRIMITIVE_INTEGER_COMPARISON || tag == TAG_NAMED_FLOAT_NEGATION || tag == TAG_NAMED_FLOAT_CONVERSION
         || (tag == TAG_BUILTIN_FUNCTION && builtin_is_float_family)
 }
@@ -103,7 +101,6 @@ machine write_be_u32(
     v: u32
 )
     requires 4u64 <= buf.length
-    terminates?
 {
     buf[0u64] = ((v >> 24u32) & 255u32) as u8;
     buf[1u64] = ((v >> 16u32) & 255u32) as u8;
@@ -114,16 +111,16 @@ machine write_be_u32(
 machine copy_fixed(
     dst: @mutable [u8],
     src: @[u8],
-    i: u64
+    byte_index: u64
 )
     requires src.length <= dst.length
-    requires i <= src.length
-    terminates?
+    requires byte_index <= src.length
+    terminates by src.length - byte_index
 {
-    transition i < src.length {
+    transition byte_index < src.length {
         true -> {
-            dst[i] = src[i];
-            copy_fixed(dst, src, i + 1u64)
+            dst[byte_index] = src[byte_index];
+            copy_fixed(dst, src, byte_index + 1u64)
         },
         _ -> done()
     }
@@ -135,7 +132,6 @@ machine zero_8(
     buf: @mutable [u8]
 )
     requires 8u64 <= buf.length
-    terminates?
 {
     buf[0u64] = 0u8;
     buf[1u64] = 0u8;
@@ -154,9 +150,7 @@ public machine compiler_accessor_scalar_contract_identity(
     placement_commitment: [u8; 32],
     access_slot: u32,
     operation: u8
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     let domain: [u8; 38] = "omega.sealed-placed-scalar-catalog.v1\0";
     |dde|::dde_init(enc, @domain[..]);
     |dde|::dde_raw(enc, @schema_digest[..]);
@@ -173,9 +167,7 @@ public machine encode_simple_identity(
     tag: u8,
     subcode: u8,
     out: @mutable [u8]
-) -> IdentityBytesResult
-    terminates?
-{
+) -> IdentityBytesResult {
     match out.length < 8u64 || tag == TAG_RETIRED_16 {
         true -> IdentityBytesResult { ok: false, len: 0u64 },
         _ -> {
@@ -190,9 +182,7 @@ public machine encode_simple_identity(
 public machine encode_builtin_function_identity(
     builtin_ordinal: u32,
     out: @mutable [u8]
-) -> IdentityBytesResult
-    terminates?
-{
+) -> IdentityBytesResult {
     match out.length < 8u64 {
         true -> IdentityBytesResult { ok: false, len: 0u64 },
         _ -> {
@@ -208,9 +198,7 @@ public machine encode_primitive_float_binary_identity(
     operation_tag: u8,
     format_tag: u8,
     out: @mutable [u8]
-) -> IdentityBytesResult
-    terminates?
-{
+) -> IdentityBytesResult {
     match out.length < 8u64 {
         true -> IdentityBytesResult { ok: false, len: 0u64 },
         _ -> {
@@ -227,9 +215,7 @@ public machine encode_primitive_int_cmp_identity(
     operation_tag: u8,
     integer_type: |ni|::NumericType,
     out: @mutable [u8]
-) -> IdentityBytesResult
-    terminates?
-{
+) -> IdentityBytesResult {
     match out.length < 18u64 {
         true -> IdentityBytesResult { ok: false, len: 0u64 },
         _ -> {
@@ -248,9 +234,7 @@ public machine encode_named_float_conversion_identity(
     target: |ni|::NumericType,
     domain_tag: u8,
     out: @mutable [u8]
-) -> IdentityBytesResult
-    terminates?
-{
+) -> IdentityBytesResult {
     match out.length < 28u64 {
         true -> IdentityBytesResult { ok: false, len: 0u64 },
         _ -> {
@@ -272,9 +256,7 @@ public machine encode_accessor_scalar_access_identity(
     access_slot: u32,
     operation: u8,
     out: @mutable [u8]
-) -> IdentityBytesResult
-    terminates?
-{
+) -> IdentityBytesResult {
     match out.length < 76u64 {
         true -> IdentityBytesResult { ok: false, len: 0u64 },
         _ -> {
