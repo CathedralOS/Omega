@@ -25,9 +25,7 @@ public data PhysicalClosureResult [copy] {
 public machine validate_physical_authority_closure(
     exclusions: |ex|::BehaviorExclusions,
     leaves: @[AuthorityClosureLeaf]
-) -> PhysicalClosureResult
-    terminates?
-{
+) -> PhysicalClosureResult {
     transition exclusions.physical_mask == 0u16 {
         true -> PhysicalClosureResult { status: PHYS_OK, leaf_index: 0u64, offending_mask: 0u16 },
         _ -> scan(exclusions.physical_mask, leaves, 0u64)
@@ -39,7 +37,7 @@ public machine validate_physical_authority_closure(
         i: u64
     ) -> PhysicalClosureResult
         requires i <= leaves.length
-        terminates?
+        terminates by leaves.length - i
     {
         transition i < leaves.length {
             true -> {

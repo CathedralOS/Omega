@@ -92,7 +92,7 @@ machine find_machine_index(
     i: u64
 ) -> u64
     requires i <= machines.length
-    terminates?
+    terminates by machines.length - i
 {
     transition i < machines.length {
         true -> {
@@ -111,7 +111,7 @@ machine find_boundary_index(
     i: u64
 ) -> u64
     requires i <= boundaries.length
-    terminates?
+    terminates by boundaries.length - i
 {
     transition i < boundaries.length {
         true -> {
@@ -130,7 +130,7 @@ machine find_service_index(
     i: u64
 ) -> u64
     requires i <= services.length
-    terminates?
+    terminates by services.length - i
 {
     transition i < services.length {
         true -> {
@@ -150,9 +150,7 @@ machine service_reaches_excluded(
     parent_edges: @[u64],
     exclusions: |ex|::BehaviorExclusions,
     root_service: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition exclusions.service_count == 0u64 {
         true -> false,
         _ -> {
@@ -237,7 +235,7 @@ machine service_reaches_excluded(
     ) -> bool
         requires n <= arr.length
         requires i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -262,7 +260,7 @@ machine service_reaches_excluded(
         requires len <= parent_edges.length - start
         requires i <= len
         requires top <= 32u64
-        terminates?
+        terminates by len - i
     {
         transition i < len && top < 32u64 {
             true -> {
@@ -285,7 +283,7 @@ machine service_reaches_excluded(
     ) -> bool
         requires v_count <= 32u64
         requires top <= 32u64
-        terminates?
+        terminates by fuel
     {
         transition top == 0u64 || fuel == 0u64 {
             true -> false,
@@ -345,7 +343,7 @@ machine any_service_span_excluded(
     requires start <= span_items.length
     requires len <= span_items.length - start
     requires i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -368,9 +366,7 @@ public machine establish_behavior_exclusions(
     realization_pool: @[u64],
     entries: @[u64],
     exclusions: |ex|::BehaviorExclusions
-) -> ClosureReport
-    terminates?
-{
+) -> ClosureReport {
     transition !|ex|::exclusions_has_semantic(exclusions) {
         true -> ClosureReport {
                 prohibited_count: 0u64,
@@ -582,7 +578,7 @@ public machine establish_behavior_exclusions(
     ) -> bool
         requires n <= visited.length
         requires i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -601,9 +597,7 @@ public machine establish_behavior_exclusions(
         queue: @mutable [u64; 64],
         q_tail: @mutable u64,
         report: @mutable ClosureReport
-    )
-        terminates?
-    {
+    ) {
         let idx: u64 = find_machine_index(machines, callee, 0u64);
         transition idx >= machines.length {
             true -> record_gap(report, GAP_UNKNOWN_CALLEE, callee),
@@ -639,7 +633,7 @@ public machine establish_behavior_exclusions(
         requires start <= realization_pool.length
         requires len <= realization_pool.length - start
         requires i <= len
-        terminates?
+        terminates by len - i
     {
         transition i < len {
             true -> {
@@ -659,9 +653,7 @@ public machine establish_behavior_exclusions(
         start: u64,
         len: u64,
         report: @mutable ClosureReport
-    )
-        terminates?
-    {
+    ) {
         transition exclusions.service_count > 0u64 && start <= service_pool.length && len <= service_pool.length - start {
             true -> {
                 transition any_service_span_excluded(services, parent_edges, exclusions, service_pool, start, len, 0u64) {
@@ -694,9 +686,7 @@ public machine establish_behavior_exclusions(
         service_pool: @[u64],
         exclusions: |ex|::BehaviorExclusions,
         report: @mutable ClosureReport
-    )
-        terminates?
-    {
+    ) {
         transition b.needs_contract {
             true -> {
                 maybe_check_service_span(services, parent_edges, exclusions, service_pool, b.ceiling_reach_start, b.ceiling_reach_len, report);
@@ -723,9 +713,7 @@ public machine establish_behavior_exclusions(
         queue: @mutable [u64; 64],
         q_tail: @mutable u64,
         report: @mutable ClosureReport
-    )
-        terminates?
-    {
+    ) {
         let bidx: u64 = find_boundary_index(boundaries, boundary_id, 0u64);
         transition bidx >= boundaries.length {
             true -> record_gap(report, GAP_UNKNOWN_BOUNDARY, boundary_id),
@@ -768,9 +756,7 @@ public machine establish_behavior_exclusions(
         queue: @mutable [u64; 64],
         q_tail: @mutable u64,
         report: @mutable ClosureReport
-    )
-        terminates?
-    {
+    ) {
         transition op.kind == BOP_INVOCATION || op.kind == BOP_NOMINAL_CLEANUP {
             true -> enqueue_callee(machines, op.target_id, queue, q_tail, report),
             _ -> {
@@ -837,7 +823,7 @@ public machine establish_behavior_exclusions(
         requires start <= ops.length
         requires len <= ops.length - start
         requires i <= len
-        terminates?
+        terminates by len - i
     {
         transition i < len {
             true -> {
@@ -895,9 +881,7 @@ public machine establish_behavior_exclusions(
         midx: u64,
         q_tail: @mutable u64,
         report: @mutable ClosureReport
-    )
-        terminates?
-    {
+    ) {
         transition midx < machines.length {
             true -> {
                 let m: MachineBehaviorNode = machines[midx];
@@ -955,7 +939,7 @@ public machine establish_behavior_exclusions(
         report: @mutable ClosureReport
     )
         requires q_head <= 64u64
-        terminates?
+        terminates by 64u64 - q_head
     {
         let tail: u64 = $q_tail;
         transition q_head < tail && q_head < 64u64 {
@@ -1013,9 +997,7 @@ public machine establish_behavior_exclusions(
         v_count: @mutable u64,
         queue: @mutable [u64; 64],
         report: @mutable ClosureReport
-    )
-        terminates?
-    {
+    ) {
         let vc: u64 = $v_count;
         transition vc <= 64u64 && is_visited(@visited[..], vc, entry_id, 0u64) {
             true -> {
@@ -1071,7 +1053,7 @@ public machine establish_behavior_exclusions(
         report: @mutable ClosureReport
     )
         requires i <= entries.length
-        terminates?
+        terminates by entries.length - i
     {
         transition i < entries.length {
             true -> {
@@ -1125,9 +1107,7 @@ public machine validate_semantic_scope(
     has_selected_scope: bool,
     selected_machines: @[u64],
     exclusions: |ex|::BehaviorExclusions
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition !|ex|::exclusions_has_semantic(exclusions) {
         true -> SCOPE_OK,
         _ -> {
@@ -1281,7 +1261,7 @@ public machine validate_semantic_scope(
     ) -> u64
         requires i <= machines.length
         requires used <= 64u64
-        terminates?
+        terminates by machines.length - i
     {
         transition i < machines.length {
             true -> {
