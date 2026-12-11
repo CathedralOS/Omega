@@ -34,13 +34,14 @@ fn domain_constraints(
                 }
                 reference = *base_type;
             }
-            _ => {
+            TypeReferenceNode::Generic { .. } => {
                 if let Some(storage) = program.layout_storage_arguments(reference) {
                     reference = storage.semantic_type;
                 } else {
                     break;
                 }
             }
+            _ => break,
         }
     }
     domains

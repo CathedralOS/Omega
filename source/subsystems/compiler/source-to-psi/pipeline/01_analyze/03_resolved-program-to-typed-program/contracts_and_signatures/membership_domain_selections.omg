@@ -1,0 +1,140 @@
+// Stage 03 late-bound proof membership carrier reconciliation and domain selection.
+// Mirrors source-rust/.../03_symbol-resolved-trees-to-typed-trees/src/declarations/contracts_and_signatures/contracts/proof_facts/domain_selections.rs.
+
+public const MEMBERSHIP_ABSENT: u32 = 4294967295u32;
+
+public const CARRIER_CHECK_CONSISTENT: u32 = 0u32;
+public const CARRIER_CHECK_MISSING_CARRIER: u32 = 1u32;
+public const CARRIER_CHECK_CONFLICTING_BASE: u32 = 2u32;
+
+public const SELECTION_STATUS_SELECTED: u32 = 0u32;
+public const SELECTION_STATUS_DEFERRED: u32 = 1u32;
+public const SELECTION_STATUS_AMBIGUOUS: u32 = 2u32;
+public const SELECTION_STATUS_ARITY_MISMATCH: u32 = 3u32;
+public const SELECTION_STATUS_CONFLICTING_DECLARATIONS: u32 = 4u32;
+
+public data HolderCarrierRow [copy] {
+    has_carrier: bool;
+    unconstrained_type_identity: u64;
+}
+
+public data CarrierDomainLookupRow [copy] {
+    match_count: u32;
+    selected_domain_symbol: u32;
+    expected_index_arity: u32;
+}
+
+public data MembershipSelectionOutcome [copy] {
+    status: u32;
+    selected_domain_symbol: u32;
+}
+
+// Verify that every declaration holder of a membership fact yields the same
+// unconstrained base type identity, or report missing / conflicting carriers.
+public machine validate_holder_carrier_identities(
+    holders: @[HolderCarrierRow]
+) -> u32
+    terminates?
+{
+    scan_holders(holders, 0u64, false, 0u64, false)
+
+    machine scan_holders(
+        holders: @[HolderCarrierRow],
+        holder_index: u64,
+        has_first_identity: bool,
+        first_identity: u64,
+        saw_missing: bool
+    ) -> u32
+        terminates?
+    {
+        transition holder_index >= holders.length {
+            true ->
+                match saw_missing || (has_first_identity == false) {
+                    true -> CARRIER_CHECK_MISSING_CARRIER,
+                    false -> CARRIER_CHECK_CONSISTENT
+                },
+            false -> {
+                let row: HolderCarrierRow = holders[holder_index];
+                match row.has_carrier {
+                    false -> scan_holders(holders, holder_index +% 1u64, has_first_identity, first_identity, true),
+                    true ->
+                        match has_first_identity {
+                            false -> scan_holders(holders, holder_index +% 1u64, true, row.unconstrained_type_identity, saw_missing),
+                            true ->
+                                match row.unconstrained_type_identity != first_identity {
+                                    true -> CARRIER_CHECK_CONFLICTING_BASE,
+                                    false -> scan_holders(holders, holder_index +% 1u64, true, first_identity, saw_missing)
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Reconcile domain lookups across all reconciled carriers for a late-bound
+// membership fact: requires a unique domain per carrier, exact index arity,
+// and agreement on one domain declaration across all carriers.
+public machine select_membership_domain_across_carriers(
+    lookups: @[CarrierDomainLookupRow],
+    supplied_argument_count: u32
+) -> MembershipSelectionOutcome
+    terminates?
+{
+    scan_lookups(lookups, supplied_argument_count, 0u64, MEMBERSHIP_ABSENT)
+
+    machine scan_lookups(
+        lookups: @[CarrierDomainLookupRow],
+        supplied_argument_count: u32,
+        lookup_index: u64,
+        selected_symbol: u32
+    ) -> MembershipSelectionOutcome
+        terminates?
+    {
+        transition lookup_index >= lookups.length {
+            true ->
+                match selected_symbol == MEMBERSHIP_ABSENT {
+                    true -> MembershipSelectionOutcome {
+                            status: SELECTION_STATUS_DEFERRED,
+                            selected_domain_symbol: MEMBERSHIP_ABSENT
+                        },
+                    false -> MembershipSelectionOutcome {
+                            status: SELECTION_STATUS_SELECTED,
+                            selected_domain_symbol: selected_symbol
+                        }
+                },
+            false -> {
+                let row: CarrierDomainLookupRow = lookups[lookup_index];
+                match row.match_count == 0u32 {
+                    true -> MembershipSelectionOutcome {
+                            status: SELECTION_STATUS_DEFERRED,
+                            selected_domain_symbol: MEMBERSHIP_ABSENT
+                        },
+                    false ->
+                        match row.match_count > 1u32 {
+                            true -> MembershipSelectionOutcome {
+                                    status: SELECTION_STATUS_AMBIGUOUS,
+                                    selected_domain_symbol: MEMBERSHIP_ABSENT
+                                },
+                            false ->
+                                match row.expected_index_arity != supplied_argument_count {
+                                    true -> MembershipSelectionOutcome {
+                                            status: SELECTION_STATUS_ARITY_MISMATCH,
+                                            selected_domain_symbol: MEMBERSHIP_ABSENT
+                                        },
+                                    false ->
+                                        match selected_symbol != MEMBERSHIP_ABSENT && selected_symbol != row.selected_domain_symbol {
+                                            true ->
+                                                MembershipSelectionOutcome {
+                                                    status: SELECTION_STATUS_CONFLICTING_DECLARATIONS,
+                                                    selected_domain_symbol: MEMBERSHIP_ABSENT
+                                                },
+                                            false -> scan_lookups(lookups, supplied_argument_count, lookup_index +% 1u64, row.selected_domain_symbol)
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+}

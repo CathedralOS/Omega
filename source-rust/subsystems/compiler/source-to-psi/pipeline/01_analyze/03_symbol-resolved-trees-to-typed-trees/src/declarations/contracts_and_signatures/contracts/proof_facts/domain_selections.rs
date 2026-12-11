@@ -37,23 +37,29 @@ pub(crate) fn normalize(
     let mut rows = Vec::new();
     let mut updates = Vec::new();
     let mut types = crate::types::typing_queries::DeclaredExpressionTypes::default();
+    let mut holders = Vec::new();
+    let mut carriers = Vec::new();
+    let mut name_scratch = String::new();
+    let mut argument_scratch = Vec::new();
     for (handle, membership) in unselected {
         let value = membership.value;
         let source_span = program
             .proof_fact_source_span(handle)
             .or_else(|| program.expression_table.try_source_span(value))
             .unwrap_or_default();
-        let holders = owners
-            .expression_owners(value)
-            .filter(|owner| owner.is_valid())
-            .collect::<Vec<_>>();
+        holders.clear();
+        holders.extend(
+            owners
+                .expression_owners(value)
+                .filter(|owner| owner.is_valid()),
+        );
         if holders.is_empty() {
             return Err(
                 crate::unavailable_judgment("contract membership carrier selection")
                     .with_source_span(source_span),
             );
         }
-        let mut carriers = Vec::new();
+        carriers.clear();
         let mut missing = false;
         for owner in &holders {
             let found = types
@@ -104,45 +110,46 @@ pub(crate) fn normalize(
                         .with_source_span(source_span),
                 );
             }
-            let name = {
-                let parts = program.domain_path_members(membership.domain);
-                if parts.len() == 1 {
-                    parts.at(0).as_str().to_owned()
-                } else {
-                    let mut joined = String::new();
-                    for (index, part) in parts.iter().enumerate() {
-                        if index > 0 {
-                            joined.push_str("::");
-                        }
-                        joined.push_str(part.as_str());
-                    }
-                    joined
+            name_scratch.clear();
+            for (segment_index, part) in program
+                .domain_path_members(membership.domain)
+                .iter()
+                .enumerate()
+            {
+                if segment_index > 0 {
+                    name_scratch.push_str("::");
                 }
-            };
-            let arguments = program
-                .type_reference_table
-                .type_reference_handles(membership.domain_arguments)
-                .to_vec();
+                name_scratch.push_str(part.as_str());
+            }
+            argument_scratch.clear();
+            argument_scratch.extend_from_slice(
+                program
+                    .type_reference_table
+                    .type_reference_handles(membership.domain_arguments),
+            );
             let written = crate::types::type_reference::carrier_qualifications::DomainUse {
-                name: &name,
-                arguments: &arguments,
+                name: name_scratch.as_str(),
+                arguments: argument_scratch.as_slice(),
                 reference: Some(authored_span),
                 retained: symbols::SymbolHandle::invalid(),
             };
             let mut selected = None;
-            for carrier in carriers {
+            for &carrier in &carriers {
                 let matches = written.on_operand(source, program, carrier);
                 let [domain] = matches.as_slice() else {
                     if let [first, second, ..] = matches.as_slice() {
-                        return Err(Diagnostic::error(format!("ambiguous domain `{name}`: competing visible declarations `{}` and `{}`",
-                            source.symbols.display_path(first.symbol, "::"), source.symbols.display_path(second.symbol, "::")))
-                            .with_refusal_kind(TypingRefusalKind::DomainAmbiguous)
-                            .with_source_span(authored_span));
+                        return Err(Diagnostic::error(format!(
+                            "ambiguous domain `{name_scratch}`: competing visible declarations `{}` and `{}`",
+                            source.symbols.display_path(first.symbol, "::"),
+                            source.symbols.display_path(second.symbol, "::")
+                        ))
+                        .with_refusal_kind(TypingRefusalKind::DomainAmbiguous)
+                        .with_source_span(authored_span));
                     }
                     selected = None;
                     break;
                 };
-                super::check_membership_argument_count(program, domain, arguments.len())
+                super::check_membership_argument_count(program, domain, argument_scratch.len())
                     .map_err(|error| error.with_source_span(source_span))?;
                 if selected.is_some_and(|earlier| earlier != domain.symbol) {
                     return Err(Diagnostic::error(
@@ -158,7 +165,7 @@ pub(crate) fn normalize(
                 continue;
             }
         }
-        rows.extend(holders.into_iter().map(|owner| (owner, source_span)));
+        rows.extend(holders.iter().copied().map(|owner| (owner, source_span)));
     }
     for (_, occurrence, domain) in &updates {
         if let Some(resolved) = program
