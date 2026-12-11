@@ -24,6 +24,13 @@ public data SplitPagesResult [copy] {
     taken_active: u64;
 }
 
+public data PagedLocateResult [copy] {
+    found: bool;
+    in_first: bool;
+    additional_index: u64;
+    offset_in_page: u64;
+}
+
 public machine frontier_default(
 ) -> PagedArenaFrontier {
     PagedArenaFrontier { generation: 1u32, next_arena_index: 1u32 }
@@ -616,5 +623,132 @@ public machine validate_decoded_pages(
                             }
                     }
             }
+    }
+}
+
+machine locate_nth_additional(
+    additional_pages: @[PageEntry],
+    additional_count: u64,
+    page_index: u64,
+    skip_count: u64
+) -> PagedLocateResult
+    requires page_index <= additional_count && additional_count <= additional_pages.length
+    terminates by additional_count - page_index
+{
+    match page_index < additional_count {
+        false -> PagedLocateResult {
+                found: false,
+                in_first: false,
+                additional_index: 0u64,
+                offset_in_page: 0u64
+            },
+        true -> {
+            let live: u64 = additional_pages[page_index].live_count;
+            match skip_count < live {
+                true -> PagedLocateResult {
+                        found: true,
+                        in_first: false,
+                        additional_index: page_index,
+                        offset_in_page: skip_count
+                    },
+                false -> locate_nth_additional(additional_pages, additional_count, page_index + 1u64, skip_count - live)
+            }
+        }
+    }
+}
+
+// O(pages) forward locator mirroring `PagedArenaIter::nth`: skips whole pages by `live_count`.
+public machine paged_locate_nth(
+    first_live: u64,
+    additional_pages: @[PageEntry],
+    additional_count: u64,
+    skip_count: u64
+) -> PagedLocateResult {
+    match skip_count < first_live {
+        true -> PagedLocateResult {
+                found: true,
+                in_first: true,
+                additional_index: 0u64,
+                offset_in_page: skip_count
+            },
+        false ->
+            match additional_count <= additional_pages.length {
+                false -> PagedLocateResult {
+                        found: false,
+                        in_first: false,
+                        additional_index: 0u64,
+                        offset_in_page: 0u64
+                    },
+                true -> locate_nth_additional(additional_pages, additional_count, 0u64, skip_count - first_live)
+            }
+    }
+}
+
+machine reverse_offset(
+    live: u64,
+    skip_count: u64
+) -> u64
+    requires skip_count < live
+{
+    let last: u64 = live - 1u64;
+    last - skip_count
+}
+
+machine locate_nth_back_additional(
+    first_live: u64,
+    additional_pages: @[PageEntry],
+    remaining_pages: u64,
+    skip_count: u64
+) -> PagedLocateResult
+    requires remaining_pages <= additional_pages.length
+    terminates by remaining_pages
+{
+    match remaining_pages == 0u64 {
+        true ->
+            match skip_count < first_live {
+                true -> PagedLocateResult {
+                        found: true,
+                        in_first: true,
+                        additional_index: 0u64,
+                        offset_in_page: reverse_offset(first_live, skip_count)
+                    },
+                false -> PagedLocateResult {
+                        found: false,
+                        in_first: false,
+                        additional_index: 0u64,
+                        offset_in_page: 0u64
+                    }
+            },
+        false -> {
+            let page_index: u64 = remaining_pages - 1u64;
+            let live: u64 = additional_pages[page_index].live_count;
+            match skip_count < live {
+                true -> PagedLocateResult {
+                        found: true,
+                        in_first: false,
+                        additional_index: page_index,
+                        offset_in_page: reverse_offset(live, skip_count)
+                    },
+                false -> locate_nth_back_additional(first_live, additional_pages, page_index, skip_count - live)
+            }
+        }
+    }
+}
+
+// O(pages) reverse locator mirroring `PagedArenaIter::nth_back`: skips whole pages from the tail.
+public machine paged_locate_nth_back(
+    first_live: u64,
+    additional_pages: @[PageEntry],
+    additional_count: u64,
+    skip_count: u64
+) -> PagedLocateResult {
+    match additional_count <= additional_pages.length {
+        false -> PagedLocateResult {
+                found: false,
+                in_first: false,
+                additional_index: 0u64,
+                offset_in_page: 0u64
+            },
+        true -> locate_nth_back_additional(first_live, additional_pages, additional_count, skip_count)
     }
 }
