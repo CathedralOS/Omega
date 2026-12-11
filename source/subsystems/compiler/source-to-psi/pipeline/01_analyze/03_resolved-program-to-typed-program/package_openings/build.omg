@@ -1,0 +1,8 @@
+use package_openings_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage03_package_openings" };
+    _ = builder.tests.group::<|package_openings_test|::Stage03PackageOpeningsTests::run>();
+}

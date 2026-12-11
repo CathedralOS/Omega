@@ -209,9 +209,6 @@ impl OpeningScope<'_> {
         self.facts
             .openings
             .retain(|&handle| survives(&program.package_opening(handle).subject));
-        let assignment = copied.or_else(|| written.clone().map(copies::Assignment::replacement));
-        self.facts.copies =
-            assignment.and_then(|value| self.copies.assign(self.facts.copies, value));
         self.facts.names.retain(|&symbol| {
             let subject = bound_subject(symbol);
             spared == Some(&subject)
@@ -219,6 +216,9 @@ impl OpeningScope<'_> {
                     .as_ref()
                     .is_some_and(|place| !write_replaces(program, self.state, place, &subject))
         });
+        let assignment = copied.or_else(|| written.map(copies::Assignment::replacement));
+        self.facts.copies =
+            assignment.and_then(|value| self.copies.assign(self.facts.copies, value));
         self.version = self.version.checked_add(1).ok_or_else(|| {
             Diagnostic::error("package storage version exhausted")
                 .with_refusal_kind(diagnostics::TypingRefusalKind::PackageOpeningInvalid)
