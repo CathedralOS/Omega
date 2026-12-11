@@ -1,0 +1,234 @@
+public data TargetAbiKind [copy] {
+    case X86_64Coff;
+    case X86_64SysV;
+    case Aarch64;
+    case Wasm;
+}
+
+public data CopyKind [copy] {
+    case CopyI64;
+    case CopyFloat64;
+    case PackedCopy128Reg;
+    case Unsupported;
+}
+
+public data VregOriginKind [copy] {
+    case ValueDef;
+    case BlockParam;
+    case InstructionScratch;
+    case ActivationOwner;
+}
+
+public data DeadInstKind [copy] {
+    case Load64Word0Or8;
+    case CopyI64;
+    case Other;
+}
+
+public machine zero_extended_width_for_constant(
+    is_negative: bool,
+    magnitude: u64
+) -> u64 {
+    match is_negative {
+        true -> 8u64,
+        false ->
+            match magnitude <= 255u64 {
+                true -> 1u64,
+                false ->
+                    match magnitude <= 65535u64 {
+                        true -> 2u64,
+                        false ->
+                            match magnitude <= 4294967295u64 {
+                                true -> 4u64,
+                                false -> 8u64
+                            }
+                    }
+            }
+    }
+}
+
+public machine can_forward_local_slot_load(
+    stored_size: u64,
+    load_size: u64,
+    from_exact_load: bool,
+    known_zero_ext_bytes: u64
+) -> bool {
+    stored_size == load_size && (from_exact_load || load_size == 8u64 || known_zero_ext_bytes <= load_size)
+}
+
+public machine ranges_intersect(
+    a_offset: u64,
+    a_size: u64,
+    b_offset: u64,
+    b_size: u64
+) -> bool
+    requires a_offset <= 1073741824u64
+    requires a_size <= 1073741824u64
+    requires b_offset <= 1073741824u64
+    requires b_size <= 1073741824u64
+{
+    a_offset < b_offset + b_size && b_offset < a_offset + a_size
+}
+
+public machine can_take_return_fixed_use(
+    origin: VregOriginKind
+) -> bool {
+    match origin {
+        VregOriginKind::InstructionScratch -> false,
+        VregOriginKind::ActivationOwner -> false,
+        VregOriginKind::ValueDef -> true,
+        VregOriginKind::BlockParam -> true
+    }
+}
+
+public machine callee_saved_fp_registers(
+    abi: TargetAbiKind
+) -> u64 {
+    match abi {
+        TargetAbiKind::X86_64Coff -> 10u64,
+        TargetAbiKind::Aarch64 -> 8u64,
+        TargetAbiKind::X86_64SysV -> 0u64,
+        TargetAbiKind::Wasm -> 0u64
+    }
+}
+
+public machine can_delete_dead_view_or_copy(
+    kind: DeadInstKind,
+    use_count: u64,
+    is_entry_fixed: bool,
+    has_clobbers_or_implicits: bool,
+    belongs_to_foreign_call: bool,
+    is_view_descriptor_read: bool,
+    has_accesses_or_provenance: bool
+) -> bool {
+    match use_count != 0u64 || is_entry_fixed || has_clobbers_or_implicits || belongs_to_foreign_call {
+        true -> false,
+        false ->
+            match kind {
+                DeadInstKind::Load64Word0Or8 -> is_view_descriptor_read,
+                DeadInstKind::CopyI64 -> !has_accesses_or_provenance,
+                DeadInstKind::Other -> false
+            }
+    }
+}
+
+public machine select_copy_kind(
+    reg_class: u64,
+    copy_i64_class: u64,
+    has_float64: bool,
+    copy_float64_class: u64,
+    has_vec128: bool,
+    copy_vec128_class: u64
+) -> CopyKind {
+    match reg_class == copy_i64_class {
+        true -> CopyKind::CopyI64,
+        false ->
+            match has_float64 && reg_class == copy_float64_class {
+                true -> CopyKind::CopyFloat64,
+                false ->
+                    match has_vec128 && reg_class == copy_vec128_class {
+                        true -> CopyKind::PackedCopy128Reg,
+                        false -> CopyKind::Unsupported
+                    }
+            }
+    }
+}
+
+public machine can_contract_jump_target(
+    is_self_loop: bool,
+    is_entry_block: bool,
+    pred_count: u64,
+    has_structural_bindings: bool,
+    has_structural_case: bool,
+    all_params_copyable: bool,
+    cross_source_block_access_conflict: bool
+) -> bool {
+    !is_self_loop && !is_entry_block && pred_count == 1u64 && !has_structural_bindings && !has_structural_case && all_params_copyable && !cross_source_block_access_conflict
+}
+
+machine dominates_walk_loop(
+    idom: @[u64],
+    entry: u64,
+    ancestor: u64,
+    node: u64,
+    fuel: u64
+) -> bool
+    requires entry < idom.length
+    requires node < idom.length
+    terminates by fuel
+{
+    match node == ancestor {
+        true -> true,
+        false ->
+            match node == entry || fuel == 0u64 {
+                true -> false,
+                false -> {
+                    let parent: u64 = idom[node];
+                    match parent < idom.length {
+                        true -> dominates_walk_loop(idom, entry, ancestor, parent, fuel - 1u64),
+                        false -> false
+                    }
+                }
+            }
+    }
+}
+
+public machine dominates_in_tree(
+    idom: @[u64],
+    entry: u64,
+    ancestor: u64,
+    node: u64
+) -> bool
+    requires entry < idom.length
+    requires node < idom.length
+{
+    dominates_walk_loop(idom, entry, ancestor, node, idom.length)
+}
+
+machine chk_intersect_loop(
+    idom: @[u64],
+    rpo_num: @[u64],
+    a: u64,
+    b: u64,
+    fuel: u64
+) -> u64
+    requires idom.length == rpo_num.length
+    requires a < idom.length
+    requires b < idom.length
+    terminates by fuel
+{
+    match a == b || fuel == 0u64 {
+        true -> a,
+        false ->
+            match rpo_num[a] > rpo_num[b] {
+                true -> {
+                    let next_a: u64 = idom[a];
+                    match next_a < idom.length {
+                        true -> chk_intersect_loop(idom, rpo_num, next_a, b, fuel - 1u64),
+                        false -> a
+                    }
+                },
+                false -> {
+                    let next_b: u64 = idom[b];
+                    match next_b < idom.length {
+                        true -> chk_intersect_loop(idom, rpo_num, a, next_b, fuel - 1u64),
+                        false -> b
+                    }
+                }
+            }
+    }
+}
+
+public machine chk_intersect(
+    idom: @[u64],
+    rpo_num: @[u64],
+    a: u64,
+    b: u64
+) -> u64
+    requires idom.length == rpo_num.length
+    requires a < idom.length
+    requires b < idom.length
+    requires idom.length <= 1048576u64
+{
+    chk_intersect_loop(idom, rpo_num, a, b, idom.length * 2u64)
+}

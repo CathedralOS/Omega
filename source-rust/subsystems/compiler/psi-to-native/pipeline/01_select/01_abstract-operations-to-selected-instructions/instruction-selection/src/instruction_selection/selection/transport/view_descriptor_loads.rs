@@ -106,7 +106,8 @@ pub(crate) fn belongs_to_normalized_foreign_call(
     inst: &SelectedInstruction,
 ) -> bool {
     use target_vocabulary::TargetUnitScalarArgumentSource as Src;
-    !function.normalized_foreign_calls.is_empty()
+    !inst.provenance.operations.is_empty()
+        && !function.normalized_foreign_calls.is_empty()
         && function.normalized_foreign_calls.iter().any(|record| {
             record
                 .invocation_site
@@ -487,6 +488,21 @@ impl CfgDominators {
         // Cooper-Harvey-Kennedy iterative immediate dominators.
         let mut idom = vec![usize::MAX; n];
         idom[entry] = entry;
+        if rpo.len() <= 1 {
+            let mut in_loop = vec![false; n];
+            if succs[entry].contains(&entry) {
+                in_loop[entry] = true;
+            }
+            return Self {
+                entry_idx: Some(entry),
+                entry_has_preds,
+                idom,
+                preds,
+                succs,
+                dom_children: vec![Vec::new(); n],
+                in_loop,
+            };
+        }
         let intersect = |mut a: usize, mut b: usize, idom: &[usize]| -> usize {
             while a != b {
                 while rpo_num[a] > rpo_num[b] {

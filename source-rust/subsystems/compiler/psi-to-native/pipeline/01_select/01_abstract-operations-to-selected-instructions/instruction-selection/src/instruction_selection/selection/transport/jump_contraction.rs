@@ -157,9 +157,12 @@ fn prune_unreachable_blocks(function: &mut SelectedFunction) -> bool {
         }
     }
     remove_blocks(&mut function.blocks, &removed);
-    function
-        .calls
-        .retain(|call| live_insts.get(call.instruction.0 as usize).copied().unwrap_or(false));
+    function.calls.retain(|call| {
+        live_insts
+            .get(call.instruction.0 as usize)
+            .copied()
+            .unwrap_or(false)
+    });
     function.normalized_foreign_calls.retain(|call| {
         live_insts
             .get(call.instruction.0 as usize)
@@ -179,10 +182,9 @@ fn prune_unreachable_blocks(function: &mut SelectedFunction) -> bool {
             .unwrap_or(false)
     });
     function.virtual_registers.retain(|reg| match reg.origin {
-        VirtualRegisterOrigin::BlockParameter { block, .. } => live_blocks
-            .get(block.0 as usize)
-            .copied()
-            .unwrap_or(false),
+        VirtualRegisterOrigin::BlockParameter { block, .. } => {
+            live_blocks.get(block.0 as usize).copied().unwrap_or(false)
+        }
         _ => true,
     });
     selected_instructions::compaction::prune_dead_metadata(function);
@@ -200,6 +202,9 @@ pub(crate) fn contract(
     }
     prune_unreachable_blocks(function);
     let copy_spec = CopySpec::from_constraints(constraints, catalog)?;
+    if function.blocks.len() <= 1 {
+        return Ok(());
+    }
     let mut any_changed = false;
     let mut any_pruned_vregs = false;
 
@@ -219,6 +224,8 @@ pub(crate) fn contract(
     let mut id_to_pos = vec![usize::MAX; max_block_id + 1];
     let mut pred_counts = vec![0u32; function.blocks.len()];
     let mut removed = vec![false; function.blocks.len()];
+    let mut fallthrough_next: Vec<Option<usize>> = vec![None; function.blocks.len()];
+    let mut fallthrough_claimed = vec![false; function.blocks.len()];
 
     let max_inst_id = next_inst_id as usize;
     let mut has_mem_access = vec![false; max_inst_id];
@@ -253,8 +260,10 @@ pub(crate) fn contract(
                     }
                 }
                 pred_counts.fill(0);
-                let mut fallthrough_next = vec![None; function.blocks.len()];
-                let mut fallthrough_claimed = vec![false; function.blocks.len()];
+                fallthrough_next.resize(function.blocks.len(), None);
+                fallthrough_next.fill(None);
+                fallthrough_claimed.resize(function.blocks.len(), false);
+                fallthrough_claimed.fill(false);
                 for (pos, block) in function.blocks.iter().enumerate() {
                     if removed[pos] {
                         continue;

@@ -1,0 +1,104 @@
+use transport_forwarding_and_contraction.omg as tfc;
+
+public trait TransportForwardingAndContractionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_local_slot_forwarding_and_dead_view_cleanup()
+    satisfies TransportForwardingAndContractionTests::run
+    crashes? Trap
+{
+    assert_true(|tfc|::zero_extended_width_for_constant(false, 0u64) == 1u64);
+    assert_true(|tfc|::zero_extended_width_for_constant(false, 255u64) == 1u64);
+    assert_true(|tfc|::zero_extended_width_for_constant(false, 256u64) == 2u64);
+    assert_true(|tfc|::zero_extended_width_for_constant(false, 70000u64) == 4u64);
+    assert_true(|tfc|::zero_extended_width_for_constant(false, 5000000000u64) == 8u64);
+    assert_true(|tfc|::zero_extended_width_for_constant(true, 1u64) == 8u64);
+
+    assert_true(|tfc|::can_forward_local_slot_load(2u64, 2u64, false, 1u64));
+    assert_true(!|tfc|::can_forward_local_slot_load(2u64, 2u64, false, 8u64));
+    assert_true(|tfc|::can_forward_local_slot_load(2u64, 2u64, true, 8u64));
+    assert_true(!|tfc|::can_forward_local_slot_load(4u64, 2u64, true, 1u64));
+
+    assert_true(|tfc|::ranges_intersect(8u64, 8u64, 12u64, 4u64));
+    assert_true(!|tfc|::ranges_intersect(0u64, 8u64, 8u64, 8u64));
+
+    assert_true(|tfc|::can_take_return_fixed_use(|tfc|::VregOriginKind::ValueDef));
+    assert_true(!|tfc|::can_take_return_fixed_use(|tfc|::VregOriginKind::InstructionScratch));
+    assert_true(!|tfc|::can_take_return_fixed_use(|tfc|::VregOriginKind::ActivationOwner));
+
+    assert_true(|tfc|::callee_saved_fp_registers(|tfc|::TargetAbiKind::X86_64Coff) == 10u64);
+    assert_true(|tfc|::callee_saved_fp_registers(|tfc|::TargetAbiKind::Aarch64) == 8u64);
+    assert_true(|tfc|::callee_saved_fp_registers(|tfc|::TargetAbiKind::X86_64SysV) == 0u64);
+
+    assert_true(|tfc|::can_delete_dead_view_or_copy(|tfc|::DeadInstKind::Load64Word0Or8, 0u64, false, false, false, true, true));
+    assert_true(!|tfc|::can_delete_dead_view_or_copy(|tfc|::DeadInstKind::Load64Word0Or8, 0u64, false, false, true, true, false));
+    assert_true(|tfc|::can_delete_dead_view_or_copy(|tfc|::DeadInstKind::CopyI64, 0u64, false, false, false, false, false));
+    assert_true(!|tfc|::can_delete_dead_view_or_copy(|tfc|::DeadInstKind::CopyI64, 0u64, false, false, false, false, true));
+}
+
+public machine test_dominator_intersection_and_jump_contraction()
+    satisfies TransportForwardingAndContractionTests::run
+    crashes? Trap
+{
+    let c_gpr: |tfc|::CopyKind = |tfc|::select_copy_kind(1u64, 1u64, true, 2u64, true, 3u64);
+    match c_gpr {
+        |tfc|::CopyKind::CopyI64 -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let c_fp: |tfc|::CopyKind = |tfc|::select_copy_kind(2u64, 1u64, true, 2u64, true, 3u64);
+    match c_fp {
+        |tfc|::CopyKind::CopyFloat64 -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let c_vec: |tfc|::CopyKind = |tfc|::select_copy_kind(3u64, 1u64, true, 2u64, true, 3u64);
+    match c_vec {
+        |tfc|::CopyKind::PackedCopy128Reg -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let c_bad: |tfc|::CopyKind = |tfc|::select_copy_kind(9u64, 1u64, true, 2u64, true, 3u64);
+    match c_bad {
+        |tfc|::CopyKind::Unsupported -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    assert_true(|tfc|::can_contract_jump_target(false, false, 1u64, false, false, true, false));
+    assert_true(!|tfc|::can_contract_jump_target(false, false, 2u64, false, false, true, false));
+    assert_true(!|tfc|::can_contract_jump_target(true, false, 1u64, false, false, true, false));
+
+    // Diamond CFG: 0 -> {1, 2} -> 3; idom = [0, 0, 0, 0], rpo = [0, 1, 2, 3]; plus 1 -> 4 (idom[4]=1).
+    let idom: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 1u64];
+    let rpo: [u64; 5] = [0u64, 1u64, 2u64, 3u64, 4u64];
+    assert_true(|tfc|::dominates_in_tree(@idom[..], 0u64, 0u64, 4u64));
+    assert_true(|tfc|::dominates_in_tree(@idom[..], 0u64, 1u64, 4u64));
+    assert_true(!|tfc|::dominates_in_tree(@idom[..], 0u64, 2u64, 4u64));
+    assert_true(|tfc|::chk_intersect(@idom[..], @rpo[..], 4u64, 2u64) == 0u64);
+    assert_true(|tfc|::chk_intersect(@idom[..], @rpo[..], 4u64, 1u64) == 1u64);
+}
