@@ -1,3 +1,4 @@
+use {omega}/language/core/hardware/x86_64.omg as x86;
 use simd/f32x4.omg;
 use simd/mask.omg;
 use simd/simd.omg;
@@ -76,7 +77,9 @@ public machine store_stream(
 
 public machine splat(
     value: f32
-) -> |simd|::Lanes<f32, 8> {
+) -> |simd|::Lanes<f32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx)
+{
     let src: [f32; 1] = [value];
     mutable values: [f32; 8];
     asm { splat_f32x8 values, src }
@@ -155,7 +158,9 @@ public machine to_le_bytes(
 public machine add(
     left: @|simd|::Lanes<f32, 8>,
     right: @|simd|::Lanes<f32, 8>
-) -> |simd|::Lanes<f32, 8> {
+) -> |simd|::Lanes<f32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx)
+{
     mutable values: [f32; 8];
     asm { add_f32x8 values, left.values, right.values }
     |simd|::Lanes { values: values }
@@ -164,7 +169,9 @@ public machine add(
 public machine sub(
     left: @|simd|::Lanes<f32, 8>,
     right: @|simd|::Lanes<f32, 8>
-) -> |simd|::Lanes<f32, 8> {
+) -> |simd|::Lanes<f32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx)
+{
     mutable values: [f32; 8];
     asm { sub_f32x8 values, left.values, right.values }
     |simd|::Lanes { values: values }
@@ -173,7 +180,9 @@ public machine sub(
 public machine mul(
     left: @|simd|::Lanes<f32, 8>,
     right: @|simd|::Lanes<f32, 8>
-) -> |simd|::Lanes<f32, 8> {
+) -> |simd|::Lanes<f32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx)
+{
     mutable values: [f32; 8];
     asm { mul_f32x8 values, left.values, right.values }
     |simd|::Lanes { values: values }
@@ -183,7 +192,9 @@ public machine fma(
     a: @|simd|::Lanes<f32, 8>,
     b: @|simd|::Lanes<f32, 8>,
     c: @|simd|::Lanes<f32, 8>
-) -> |simd|::Lanes<f32, 8> {
+) -> |simd|::Lanes<f32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2) || !|x86|::cpu_supports(|x86|::Feature::Fma)
+{
     mutable values: [f32; 8];
     // `fma_f32x8` takes `(acc, left, right)` and computes `left * right + acc`.
     asm { fma_f32x8 values, c.values, a.values, b.values }
@@ -215,7 +226,9 @@ public machine sqrt(
 
 public machine from_i32x8(
     input: @|simd|::Lanes<i32, 8>
-) -> |simd|::Lanes<f32, 8> {
+) -> |simd|::Lanes<f32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable values: [f32; 8];
     asm { vcvtdq2ps_i32x8 values, input.values }
     |simd|::Lanes { values: values }
@@ -223,7 +236,9 @@ public machine from_i32x8(
 
 public machine to_i32x8_saturating(
     input: @|simd|::Lanes<f32, 8>
-) -> |simd|::Lanes<i32, 8> {
+) -> |simd|::Lanes<i32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable values: [i32; 8];
     asm { vcvttps2dq_f32x8 values, input.values }
     |simd|::Lanes { values: values }
@@ -252,7 +267,9 @@ public machine abs(
 public machine min(
     left: @|simd|::Lanes<f32, 8>,
     right: @|simd|::Lanes<f32, 8>
-) -> |simd|::Lanes<f32, 8> {
+) -> |simd|::Lanes<f32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable values: [f32; 8];
     asm { min_f32x8 values, left.values, right.values }
     |simd|::Lanes { values: values }
@@ -261,7 +278,9 @@ public machine min(
 public machine max(
     left: @|simd|::Lanes<f32, 8>,
     right: @|simd|::Lanes<f32, 8>
-) -> |simd|::Lanes<f32, 8> {
+) -> |simd|::Lanes<f32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable values: [f32; 8];
     asm { max_f32x8 values, left.values, right.values }
     |simd|::Lanes { values: values }
@@ -364,7 +383,9 @@ public machine select(
 
 public machine reduce_sum(
     input: @|simd|::Lanes<f32, 8>
-) -> f32 {
+) -> f32
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx)
+{
     mutable out: [f32; 1];
     asm { hsum_f32x8 out, input.values }
     out[0]
@@ -391,7 +412,9 @@ public machine reduce_max(
 // Widen eight IEEE binary16 encodings, quieting signaling NaNs.
 public machine from_f16x8(
     input: @|simd|::Lanes<u16, 8>
-) -> |simd|::Lanes<f32, 8> {
+) -> |simd|::Lanes<f32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::F16c)
+{
     mutable values: [f32; 8];
     asm { vcvtph2ps_f16x8 values, input.values }
     |simd|::Lanes { values: values }
@@ -400,7 +423,9 @@ public machine from_f16x8(
 // Narrow to IEEE binary16 encodings with round-to-nearest, ties-to-even.
 public machine to_f16x8(
     input: @|simd|::Lanes<f32, 8>
-) -> |simd|::Lanes<u16, 8> {
+) -> |simd|::Lanes<u16, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::F16c)
+{
     mutable values: [u16; 8];
     asm { vcvtps2ph_f32x8 values, input.values }
     |simd|::Lanes { values: values }

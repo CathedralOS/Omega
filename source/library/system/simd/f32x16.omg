@@ -1,3 +1,4 @@
+use {omega}/language/core/hardware/x86_64.omg as x86;
 use simd/f32x8.omg;
 use simd/mask.omg;
 use simd/simd.omg;
@@ -112,7 +113,9 @@ public machine store_le_bytes(
 public machine add(
     left: @|simd|::Lanes<f32, 16>,
     right: @|simd|::Lanes<f32, 16>
-) -> |simd|::Lanes<f32, 16> {
+) -> |simd|::Lanes<f32, 16>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx)
+{
     mutable values: [f32; 16];
     asm { add_f32x16 values, left.values, right.values }
     |simd|::Lanes { values: values }
@@ -134,7 +137,9 @@ public machine sub(
 public machine mul(
     left: @|simd|::Lanes<f32, 16>,
     right: @|simd|::Lanes<f32, 16>
-) -> |simd|::Lanes<f32, 16> {
+) -> |simd|::Lanes<f32, 16>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx)
+{
     mutable values: [f32; 16];
     asm { mul_f32x16 values, left.values, right.values }
     |simd|::Lanes { values: values }
@@ -144,7 +149,9 @@ public machine fma(
     left: @|simd|::Lanes<f32, 16>,
     right: @|simd|::Lanes<f32, 16>,
     accumulator: @|simd|::Lanes<f32, 16>
-) -> |simd|::Lanes<f32, 16> {
+) -> |simd|::Lanes<f32, 16>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2) || !|x86|::cpu_supports(|x86|::Feature::Fma)
+{
     mutable values: [f32; 16];
     asm { fma_f32x16 values, accumulator.values, left.values, right.values }
     |simd|::Lanes { values: values }

@@ -1,3 +1,4 @@
+use {omega}/language/core/hardware/x86_64.omg as x86;
 use simd/mask.omg;
 use simd/simd.omg;
 use {omega}/language/core/hardware/cache_memory.omg as hints;
@@ -44,7 +45,9 @@ public machine bit_xor(
 public machine shuffle_bytes(
     table: @|simd|::Lanes<u8, 16>,
     indices: @|simd|::Lanes<u8, 16>
-) -> |simd|::Lanes<u8, 16> {
+) -> |simd|::Lanes<u8, 16>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     mutable values: [u8; 16];
     asm { vpshufb values, table.values, indices.values }
     |simd|::Lanes { values: values }
@@ -369,7 +372,9 @@ machine shift_right_index(
 public machine shift_elements_left(
     input: @|simd|::Lanes<u8, 16>,
     count: u64
-) -> |simd|::Lanes<u8, 16> {
+) -> |simd|::Lanes<u8, 16>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     let idx: [u8; 16] = [
         shift_left_index(0u64, count),
         shift_left_index(1u64, count),
@@ -396,7 +401,9 @@ public machine shift_elements_left(
 public machine shift_elements_right(
     input: @|simd|::Lanes<u8, 16>,
     count: u64
-) -> |simd|::Lanes<u8, 16> {
+) -> |simd|::Lanes<u8, 16>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     let idx: [u8; 16] = [
         shift_right_index(0u64, count),
         shift_right_index(1u64, count),
@@ -449,6 +456,7 @@ public machine align_right_const<const Count: u64>(
     low: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16>
     requires Count < 16u64
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     mutable out: [u8; 16];
     asm { vpalignr out, high.values, low.values, Count }
@@ -462,6 +470,7 @@ public machine ext<const Imm: u64>(
     hi: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16>
     requires Imm < 16u64
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     mutable out: [u8; 16];
     asm { vpalignr out, hi.values, lo.values, Imm }
@@ -473,6 +482,7 @@ public machine rotate_elements_left_const<const Count: u64>(
     input: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16>
     requires Count < 16u64
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     mutable out: [u8; 16];
     asm { vpalignr out, input.values, input.values, Count }
@@ -508,7 +518,9 @@ public machine rotate_elements_right_const<const Count: u64>(
 public machine rotate_elements_left(
     input: @|simd|::Lanes<u8, 16>,
     count: u64
-) -> |simd|::Lanes<u8, 16> {
+) -> |simd|::Lanes<u8, 16>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     let c: u64 = count & 15u64;
     let idx: [u8; 16] = [
         ((0u64 + c) & 15u64) as u8,
@@ -536,7 +548,9 @@ public machine rotate_elements_left(
 public machine rotate_elements_right(
     input: @|simd|::Lanes<u8, 16>,
     count: u64
-) -> |simd|::Lanes<u8, 16> {
+) -> |simd|::Lanes<u8, 16>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     let c: u64 = 16u64 - (count & 15u64);
     let idx: [u8; 16] = [
         ((0u64 + c) & 15u64) as u8,

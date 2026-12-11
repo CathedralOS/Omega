@@ -1,3 +1,4 @@
+use {omega}/language/core/hardware/x86_64.omg as x86;
 use simd/simd.omg;
 
 // Portable 8-lane signed 32-bit SIMD operations (256-bit width).
@@ -50,7 +51,9 @@ public machine from_halves(
 
 public machine from_le_bytes(
     source: @[u8; 32]
-) -> |simd|::Lanes<i32, 8> {
+) -> |simd|::Lanes<i32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable values: [i32; 8];
     asm { vload_le_i32x8 values, source }
     |simd|::Lanes { values: values }
@@ -80,7 +83,9 @@ public machine splat(
 public machine wrapping_add(
     left: @|simd|::Lanes<i32, 8>,
     right: @|simd|::Lanes<i32, 8>
-) -> |simd|::Lanes<i32, 8> {
+) -> |simd|::Lanes<i32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable values: [i32; 8];
     asm { vpaddd_i32x8 values, left.values, right.values }
     |simd|::Lanes { values: values }
@@ -89,7 +94,9 @@ public machine wrapping_add(
 public machine wrapping_sub(
     left: @|simd|::Lanes<i32, 8>,
     right: @|simd|::Lanes<i32, 8>
-) -> |simd|::Lanes<i32, 8> {
+) -> |simd|::Lanes<i32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable values: [i32; 8];
     asm { vpsubd_i32x8 values, left.values, right.values }
     |simd|::Lanes { values: values }
@@ -98,7 +105,9 @@ public machine wrapping_sub(
 public machine wrapping_mul(
     left: @|simd|::Lanes<i32, 8>,
     right: @|simd|::Lanes<i32, 8>
-) -> |simd|::Lanes<i32, 8> {
+) -> |simd|::Lanes<i32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable values: [i32; 8];
     asm { vpmulld_i32x8 values, left.values, right.values }
     |simd|::Lanes { values: values }
@@ -108,6 +117,7 @@ public machine shift_right_arithmetic<const Count: u64>(
     input: @|simd|::Lanes<i32, 8>
 ) -> |simd|::Lanes<i32, 8>
     requires Count < 32u64
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
 {
     mutable values: [i32; 8];
     asm { vpsrad_i32x8 values, input.values, Count }
@@ -117,7 +127,9 @@ public machine shift_right_arithmetic<const Count: u64>(
 // Sign-extend 8 signed 16-bit lanes into 8 signed 32-bit lanes.
 public machine widen_i16x8(
     input: @|simd|::Lanes<i16, 8>
-) -> |simd|::Lanes<i32, 8> {
+) -> |simd|::Lanes<i32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable values: [i32; 8];
     asm { vpmovsxwd_i16x8 values, input.values }
     |simd|::Lanes { values: values }
@@ -126,7 +138,9 @@ public machine widen_i16x8(
 // Zero-extend 8 unsigned bytes into 8 signed 32-bit lanes.
 public machine widen_u8x8(
     input: @[u8; 8]
-) -> |simd|::Lanes<i32, 8> {
+) -> |simd|::Lanes<i32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable values: [i32; 8];
     asm { vpmovzxbd_u8x8 values, input }
     |simd|::Lanes { values: values }
@@ -136,7 +150,9 @@ public machine widen_u8x8(
 public machine pack_pair_i16x16_saturating(
     left: @|simd|::Lanes<i32, 8>,
     right: @|simd|::Lanes<i32, 8>
-) -> |simd|::Lanes<i16, 16> {
+) -> |simd|::Lanes<i16, 16>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable values: [i16; 16];
     asm { vpackssdw_i32x8 values, left.values, right.values }
     |simd|::Lanes { values: values }
@@ -147,7 +163,9 @@ public machine pack_pair_i16x16_saturating(
 public machine pack_pair_in_lanes_i16x16_saturating(
     left: @|simd|::Lanes<i32, 8>,
     right: @|simd|::Lanes<i32, 8>
-) -> |simd|::Lanes<i16, 16> {
+) -> |simd|::Lanes<i16, 16>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable values: [i16; 16];
     asm { vpackssdw_in_lanes_i32x8 values, left.values, right.values }
     |simd|::Lanes { values: values }
@@ -158,7 +176,9 @@ public machine pack_pair_in_lanes_i16x16_saturating(
 public machine unpack_low_dwords_in_lanes(
     left: @|simd|::Lanes<i32, 8>,
     right: @|simd|::Lanes<i32, 8>
-) -> |simd|::Lanes<i32, 8> {
+) -> |simd|::Lanes<i32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable values: [i32; 8];
     asm { vpunpckldq_i32x8 values, left.values, right.values }
     |simd|::Lanes { values: values }
@@ -169,7 +189,9 @@ public machine unpack_low_dwords_in_lanes(
 public machine unpack_high_dwords_in_lanes(
     left: @|simd|::Lanes<i32, 8>,
     right: @|simd|::Lanes<i32, 8>
-) -> |simd|::Lanes<i32, 8> {
+) -> |simd|::Lanes<i32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable values: [i32; 8];
     asm { vpunpckhdq_i32x8 values, left.values, right.values }
     |simd|::Lanes { values: values }
@@ -180,7 +202,9 @@ public machine dot_add_i8x32(
     acc: @|simd|::Lanes<i32, 8>,
     a: @[i8; 32],
     b: @[i8; 32]
-) -> |simd|::Lanes<i32, 8> {
+) -> |simd|::Lanes<i32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable values: [i32; 8];
     asm { vsdot_add_i8x32 values, a, b, acc.values }
     |simd|::Lanes { values: values }
@@ -190,7 +214,9 @@ public machine dot_add_i8x32_lanes(
     acc: @|simd|::Lanes<i32, 8>,
     a: @|simd|::Lanes<i8, 32>,
     b: @|simd|::Lanes<i8, 32>
-) -> |simd|::Lanes<i32, 8> {
+) -> |simd|::Lanes<i32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable values: [i32; 8];
     asm { vsdot_add_i8x32 values, a.values, b.values, acc.values }
     |simd|::Lanes { values: values }
@@ -201,7 +227,9 @@ public machine dot_add_u8_i8_x32(
     acc: @|simd|::Lanes<i32, 8>,
     a: @[u8; 32],
     b: @[i8; 32]
-) -> |simd|::Lanes<i32, 8> {
+) -> |simd|::Lanes<i32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable values: [i32; 8];
     asm { vusdot_add_u8_i8_x32 values, a, b, acc.values }
     |simd|::Lanes { values: values }
@@ -211,7 +239,9 @@ public machine dot_add_u8_i8_x32_lanes(
     acc: @|simd|::Lanes<i32, 8>,
     a: @|simd|::Lanes<u8, 32>,
     b: @|simd|::Lanes<i8, 32>
-) -> |simd|::Lanes<i32, 8> {
+) -> |simd|::Lanes<i32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable values: [i32; 8];
     asm { vusdot_add_u8_i8_x32 values, a.values, b.values, acc.values }
     |simd|::Lanes { values: values }
@@ -221,7 +251,9 @@ public machine dot_add_u8_i8_x32_lanes(
 public machine min(
     left: @|simd|::Lanes<i32, 8>,
     right: @|simd|::Lanes<i32, 8>
-) -> |simd|::Lanes<i32, 8> {
+) -> |simd|::Lanes<i32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable values: [i32; 8];
     asm { vpminsd_i32x8 values, left.values, right.values }
     |simd|::Lanes { values: values }
@@ -231,7 +263,9 @@ public machine min(
 public machine max(
     left: @|simd|::Lanes<i32, 8>,
     right: @|simd|::Lanes<i32, 8>
-) -> |simd|::Lanes<i32, 8> {
+) -> |simd|::Lanes<i32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable values: [i32; 8];
     asm { vpmaxsd_i32x8 values, left.values, right.values }
     |simd|::Lanes { values: values }
@@ -241,7 +275,9 @@ public machine max(
 public machine bit_and(
     left: @|simd|::Lanes<i32, 8>,
     right: @|simd|::Lanes<i32, 8>
-) -> |simd|::Lanes<i32, 8> {
+) -> |simd|::Lanes<i32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable values: [i32; 8];
     asm { vpand_i32x8 values, left.values, right.values }
     |simd|::Lanes { values: values }
@@ -251,7 +287,9 @@ public machine bit_and(
 public machine bit_or(
     left: @|simd|::Lanes<i32, 8>,
     right: @|simd|::Lanes<i32, 8>
-) -> |simd|::Lanes<i32, 8> {
+) -> |simd|::Lanes<i32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable values: [i32; 8];
     asm { vpor_i32x8 values, left.values, right.values }
     |simd|::Lanes { values: values }
@@ -262,6 +300,7 @@ public machine shift_right_logical<const Count: u64>(
     input: @|simd|::Lanes<i32, 8>
 ) -> |simd|::Lanes<i32, 8>
     requires Count < 32u64
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
 {
     mutable values: [i32; 8];
     asm { vpsrld_i32x8 values, input.values, Count }
@@ -272,7 +311,9 @@ public machine shift_right_logical<const Count: u64>(
 public machine permute_var(
     values: @|simd|::Lanes<i32, 8>,
     indices: @|simd|::Lanes<i32, 8>
-) -> |simd|::Lanes<i32, 8> {
+) -> |simd|::Lanes<i32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable out: [i32; 8];
     asm { vpermd_i32x8 out, values.values, indices.values }
     |simd|::Lanes { values: out }
@@ -281,7 +322,9 @@ public machine permute_var(
 // Little-endian 32-byte bitcast from eight i32 lanes to thirty-two u8 bytes.
 public machine to_u8x32(
     input: @|simd|::Lanes<i32, 8>
-) -> |simd|::Lanes<u8, 32> {
+) -> |simd|::Lanes<u8, 32>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     mutable values: [u8; 32];
     asm { bitcast_i32x8_to_u8x32 values, input.values }
     |simd|::Lanes { values: values }

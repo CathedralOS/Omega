@@ -1,36 +1,51 @@
+use {omega}/language/core/hardware/x86_64.omg as x86;
 use {omega}/language/core/numeric/numeric_conversion.omg as convert;
 use {omega}/language/core/numeric/numeric_policy.omg;
-use simd/mask.omg as mask;
-use simd/simd.omg as simd;
-use simd/u64x2.omg as u64x2;
+use simd/mask.omg;
+use simd/simd.omg;
+use simd/u64x2.omg;
 
 // Portable 2-lane signed 64-bit SIMD operations.
 
-machine wrap_add_i64(a: i64, b: i64) -> i64 {
+machine wrap_add_i64(
+    a: i64,
+    b: i64
+) -> i64 {
     let r: i64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) + (b as + |numeric_policy|::Wrapping);
     r as - |numeric_policy|::Wrapping
 }
 
-machine wrap_mul_i64(a: i64, b: i64) -> i64 {
+machine wrap_mul_i64(
+    a: i64,
+    b: i64
+) -> i64 {
     let r: i64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) * (b as + |numeric_policy|::Wrapping);
     r as - |numeric_policy|::Wrapping
 }
 
-machine min_i64(a: i64, b: i64) -> i64 {
+machine min_i64(
+    a: i64,
+    b: i64
+) -> i64 {
     transition a < b {
         true -> (a),
         false -> (b)
     }
 }
 
-machine max_i64(a: i64, b: i64) -> i64 {
+machine max_i64(
+    a: i64,
+    b: i64
+) -> i64 {
     transition a > b {
         true -> (a),
         false -> (b)
     }
 }
 
-public machine to_u64x2(input: @|simd|::Lanes<i64, 2>) -> |simd|::Lanes<u64, 2> {
+public machine to_u64x2(
+    input: @|simd|::Lanes<i64, 2>
+) -> |simd|::Lanes<u64, 2> {
     |simd|::Lanes {
         values: [
             |convert|::narrow_i64_to_u64_wrapping(input.values[0]),
@@ -39,7 +54,9 @@ public machine to_u64x2(input: @|simd|::Lanes<i64, 2>) -> |simd|::Lanes<u64, 2> 
     }
 }
 
-public machine from_u64x2(input: @|simd|::Lanes<u64, 2>) -> |simd|::Lanes<i64, 2> {
+public machine from_u64x2(
+    input: @|simd|::Lanes<u64, 2>
+) -> |simd|::Lanes<i64, 2> {
     |simd|::Lanes {
         values: [
             |convert|::narrow_u64_to_i64_wrapping(input.values[0]),
@@ -48,20 +65,31 @@ public machine from_u64x2(input: @|simd|::Lanes<u64, 2>) -> |simd|::Lanes<i64, 2
     }
 }
 
-public machine load(source: @[i64; 2]) -> |simd|::Lanes<i64, 2> {
+public machine load(
+    source: @[i64; 2]
+) -> |simd|::Lanes<i64, 2> {
     |simd|::Lanes { values: $source }
 }
 
-public machine store(destination: @mutable [i64; 2], value: @|simd|::Lanes<i64, 2>) {
+public machine store(
+    destination: @mutable [i64; 2],
+    value: @|simd|::Lanes<i64, 2>
+) {
     $destination = value.values;
 }
 
-public machine splat(value: i64) -> |simd|::Lanes<i64, 2> {
+public machine splat(
+    value: i64
+) -> |simd|::Lanes<i64, 2> {
     |simd|::Lanes { values: [value, value] }
 }
 
-public machine from_le_bytes(source: @[u8], offset: u64) -> |simd|::Lanes<i64, 2>
-requires source.length >= 16u64 && offset <= source.length - 16u64 {
+public machine from_le_bytes(
+    source: @[u8],
+    offset: u64
+) -> |simd|::Lanes<i64, 2>
+    requires source.length >= 16u64 && offset <= source.length - 16u64
+{
     let raw: |simd|::Lanes<u64, 2> = |u64x2|::from_le_bytes(source, offset);
     from_u64x2(@raw)
 }
@@ -71,17 +99,22 @@ public machine store_le_bytes(
     offset: u64,
     value: @|simd|::Lanes<i64, 2>
 )
-requires destination.length >= 16u64 && offset <= destination.length - 16u64 {
+    requires destination.length >= 16u64 && offset <= destination.length - 16u64
+{
     let raw: |simd|::Lanes<u64, 2> = to_u64x2(value);
     |u64x2|::store_le_bytes(destination, offset, @raw);
 }
 
-public machine to_le_bytes(input: @|simd|::Lanes<i64, 2>) -> |simd|::Lanes<u8, 16> {
+public machine to_le_bytes(
+    input: @|simd|::Lanes<i64, 2>
+) -> |simd|::Lanes<u8, 16> {
     let raw: |simd|::Lanes<u64, 2> = to_u64x2(input);
     |u64x2|::to_le_bytes(@raw)
 }
 
-public machine swap_bytes(input: @|simd|::Lanes<i64, 2>) -> |simd|::Lanes<i64, 2> {
+public machine swap_bytes(
+    input: @|simd|::Lanes<i64, 2>
+) -> |simd|::Lanes<i64, 2> {
     let raw: |simd|::Lanes<u64, 2> = to_u64x2(input);
     let swapped: |simd|::Lanes<u64, 2> = |u64x2|::swap_bytes(@raw);
     from_u64x2(@swapped)
@@ -107,15 +140,21 @@ public machine wrapping_sub(
     from_u64x2(@diff)
 }
 
-public machine shift_left<const Count: u64>(source: @|simd|::Lanes<i64, 2>) -> |simd|::Lanes<i64, 2>
-requires Count < 64u64 {
+public machine shift_left<const Count: u64>(
+    source: @|simd|::Lanes<i64, 2>
+) -> |simd|::Lanes<i64, 2>
+    requires Count < 64u64
+{
     let raw: |simd|::Lanes<u64, 2> = to_u64x2(source);
     let out: |simd|::Lanes<u64, 2> = |u64x2|::shift_left::<Count>(@raw);
     from_u64x2(@out)
 }
 
-public machine shift_right_logical<const Count: u64>(source: @|simd|::Lanes<i64, 2>) -> |simd|::Lanes<i64, 2>
-requires Count < 64u64 {
+public machine shift_right_logical<const Count: u64>(
+    source: @|simd|::Lanes<i64, 2>
+) -> |simd|::Lanes<i64, 2>
+    requires Count < 64u64
+{
     let raw: |simd|::Lanes<u64, 2> = to_u64x2(source);
     let out: |simd|::Lanes<u64, 2> = |u64x2|::shift_right::<Count>(@raw);
     from_u64x2(@out)
@@ -133,12 +172,16 @@ public machine wrapping_mul(
     }
 }
 
-public machine wrapping_neg(input: @|simd|::Lanes<i64, 2>) -> |simd|::Lanes<i64, 2> {
+public machine wrapping_neg(
+    input: @|simd|::Lanes<i64, 2>
+) -> |simd|::Lanes<i64, 2> {
     let zero: |simd|::Lanes<i64, 2> = splat(0i64);
     wrapping_sub(@zero, input)
 }
 
-public machine wrapping_abs(input: @|simd|::Lanes<i64, 2>) -> |simd|::Lanes<i64, 2> {
+public machine wrapping_abs(
+    input: @|simd|::Lanes<i64, 2>
+) -> |simd|::Lanes<i64, 2> {
     let zero: |simd|::Lanes<i64, 2> = splat(0i64);
     let neg: |simd|::Lanes<i64, 2> = wrapping_sub(@zero, input);
     let is_neg: |mask|::Mask<u64, 2> = cmp_lt(input, @zero);
@@ -175,7 +218,9 @@ public machine bit_xor(
     from_u64x2(@out)
 }
 
-public machine bit_not(input: @|simd|::Lanes<i64, 2>) -> |simd|::Lanes<i64, 2> {
+public machine bit_not(
+    input: @|simd|::Lanes<i64, 2>
+) -> |simd|::Lanes<i64, 2> {
     let raw: |simd|::Lanes<u64, 2> = to_u64x2(input);
     let out: |simd|::Lanes<u64, 2> = |u64x2|::bit_not(@raw);
     from_u64x2(@out)
@@ -184,7 +229,9 @@ public machine bit_not(input: @|simd|::Lanes<i64, 2>) -> |simd|::Lanes<i64, 2> {
 public machine cmp_eq(
     left: @|simd|::Lanes<i64, 2>,
     right: @|simd|::Lanes<i64, 2>
-) -> |mask|::Mask<u64, 2> {
+) -> |mask|::Mask<u64, 2>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     let l: |simd|::Lanes<u64, 2> = to_u64x2(left);
     let r: |simd|::Lanes<u64, 2> = to_u64x2(right);
     mutable out: [u64; 2];
@@ -203,7 +250,9 @@ public machine cmp_ne(
 public machine cmp_gt(
     left: @|simd|::Lanes<i64, 2>,
     right: @|simd|::Lanes<i64, 2>
-) -> |mask|::Mask<u64, 2> {
+) -> |mask|::Mask<u64, 2>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_2)
+{
     let l: |simd|::Lanes<u64, 2> = to_u64x2(left);
     let r: |simd|::Lanes<u64, 2> = to_u64x2(right);
     mutable out: [u64; 2];
@@ -309,14 +358,20 @@ public machine rotate_elements_right(
     rotate_elements_left(input, count)
 }
 
-public machine reduce_sum(input: @|simd|::Lanes<i64, 2>) -> i64 {
+public machine reduce_sum(
+    input: @|simd|::Lanes<i64, 2>
+) -> i64 {
     wrap_add_i64(input.values[0], input.values[1])
 }
 
-public machine reduce_min(input: @|simd|::Lanes<i64, 2>) -> i64 {
+public machine reduce_min(
+    input: @|simd|::Lanes<i64, 2>
+) -> i64 {
     min_i64(input.values[0], input.values[1])
 }
 
-public machine reduce_max(input: @|simd|::Lanes<i64, 2>) -> i64 {
+public machine reduce_max(
+    input: @|simd|::Lanes<i64, 2>
+) -> i64 {
     max_i64(input.values[0], input.values[1])
 }

@@ -1,3 +1,4 @@
+use {omega}/language/core/hardware/x86_64.omg as x86;
 use {omega}/language/core/numeric/integer.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg as convert;
 use simd/mask.omg;
@@ -115,7 +116,9 @@ public machine wrapping_sub(
 public machine wrapping_mul(
     left: @|simd|::Lanes<i32, 4>,
     right: @|simd|::Lanes<i32, 4>
-) -> |simd|::Lanes<i32, 4> {
+) -> |simd|::Lanes<i32, 4>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     mutable values: [i32; 4];
     asm { vpmulld values, left.values, right.values }
     |simd|::Lanes { values: values }
@@ -130,7 +133,9 @@ public machine wrapping_neg(
 
 public machine wrapping_abs(
     input: @|simd|::Lanes<i32, 4>
-) -> |simd|::Lanes<i32, 4> {
+) -> |simd|::Lanes<i32, 4>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     mutable values: [i32; 4];
     asm { vpabsd values, input.values }
     |simd|::Lanes { values: values }
@@ -223,7 +228,9 @@ public machine rounding_shift_right_arithmetic<const Count: u64>(
 
 public machine widen_i16x4(
     input: @[i16; 4]
-) -> |simd|::Lanes<i32, 4> {
+) -> |simd|::Lanes<i32, 4>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     mutable values: [i32; 4];
     asm { vpmovsxwd_low4 values, input }
     |simd|::Lanes { values: values }
@@ -362,7 +369,9 @@ public machine select(
 public machine min(
     left: @|simd|::Lanes<i32, 4>,
     right: @|simd|::Lanes<i32, 4>
-) -> |simd|::Lanes<i32, 4> {
+) -> |simd|::Lanes<i32, 4>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     mutable out: [i32; 4];
     asm { vpminsd out, left.values, right.values }
     |simd|::Lanes { values: out }
@@ -371,7 +380,9 @@ public machine min(
 public machine max(
     left: @|simd|::Lanes<i32, 4>,
     right: @|simd|::Lanes<i32, 4>
-) -> |simd|::Lanes<i32, 4> {
+) -> |simd|::Lanes<i32, 4>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     mutable out: [i32; 4];
     asm { vpmaxsd out, left.values, right.values }
     |simd|::Lanes { values: out }
@@ -596,7 +607,9 @@ public machine dot_add_u8_i8_x16(
     acc: @|simd|::Lanes<i32, 4>,
     a: @[u8; 16],
     b: @[i8; 16]
-) -> |simd|::Lanes<i32, 4> {
+) -> |simd|::Lanes<i32, 4>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx)
+{
     mutable values: [i32; 4];
     asm { vusdot_add values, a, b, acc.values }
     |simd|::Lanes { values: values }
