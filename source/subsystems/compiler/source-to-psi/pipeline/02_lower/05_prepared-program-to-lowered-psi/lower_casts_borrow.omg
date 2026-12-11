@@ -11,6 +11,7 @@ use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_indexing.omg as l
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_contracts.omg as lcon;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_resources.omg as lres;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_rank.omg as lrnk;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_data_init.omg as ldin;
 
 // Standalone acyclic helper for one parameter's domain assumes.
 machine assume_one_param_dom(
@@ -3054,7 +3055,7 @@ public machine lower_borrow_expr(
         terminates?
     {
         let p: |psi|::Place = ir.places[pid];
-        let is_rb: bool = |psi|::is_borrow_type(p.type_id);
+        let is_rb: bool = |psi|::is_borrow_type(|psi|::strip_domains(prog, p.type_id));
         let rec_ty: u16 = match is_rb {
             true -> p.elem_type,
             _ -> p.type_id
@@ -3063,7 +3064,7 @@ public machine lower_borrow_expr(
                 prog,
                 rec_ty
             )) {
-            true -> |lidx|::resolve_field_path(src, prog, ts, dot_i, rec_ty, base),
+            true -> |lidx|::resolve_field_path(src, prog, ts, dot_i, |psi|::strip_domains(prog, rec_ty), base),
             _ -> |lcor|::FieldPathResult {
                     ok: false,
                     leaf_slot: 0,
@@ -3099,7 +3100,11 @@ public machine lower_borrow_expr(
             _ -> |psi|::TY_NONE
         };
         let m_base: u16 = |psi|::strip_domains(prog, member);
-        let array: bool = m_base > 0 && (m_base as u64) < |arena|::MAX_TYPES && prog.types[m_base as u64].kind == |arena|::TYK_ARRAY;
+        let member_type_index: u64 = m_base as u64;
+        // An indexed projection can retain the array member slot while its
+        // resolved referent and byte offset already describe one element.
+        let array: bool = |psi|::strip_domains(prog, fp.type_id) == |psi|::TY_ARRAY && member_type_index > 0 && member_type_index < |arena|::MAX_TYPES
+            && prog.types[member_type_index].kind == |arena|::TYK_ARRAY;
         let arr_mask: u64 = match array && fp.owner_did > 0 && fp.owner_did < |arena|::MAX_DECLS && fp.member_slot > 0 && fp.member_slot < |arena|::MAX_MEMBERS {
             true -> {
                 let dm0: u64 = |psi|::type_domain_mask(prog, member);
@@ -3131,9 +3136,17 @@ public machine lower_borrow_expr(
         let is_sl_full: bool = fp.ok && fp.next_tok < 4092 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_LBRACKET && |lcor|::tok_kind(ts, fp.next_tok + 1) == |lex|::TOK_DOT2
             && |lcor|::tok_kind(ts, fp.next_tok + 2) == |lex|::TOK_RBRACKET;
         let is_sl_rng: bool = fp.ok && !is_sl_full && fp.next_tok < 4090 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_LBRACKET;
+        let borrowed_array_type_index: u64 = match member_type_index > 0 && member_type_index < |arena|::MAX_TYPES && prog.types[member_type_index].kind == |arena|::TYK_BORROW {
+            true -> prog.types[member_type_index].elem_ty as u64,
+            _ -> 0
+        };
         transition {
             is_bitfield_borrow -> fail_bf_borrow(ir, pos),
             !case_ok -> |lcor|::err_expr_d(ir, 125, pos),
+            is_sl_rng && fp.next_tok < 4090 && borrowed_array_type_index > 0 && borrowed_array_type_index < |arena|::MAX_TYPES && prog.types[borrowed_array_type_index].kind == |arena|::TYK_ARRAY && access == |psi|::ACCESS_SHARED ->
+                emit_shared_borrowed_array_element(src, prog, ts, fp, pid, is_rb, fidx, borrowed_array_type_index, pos, base, ir),
+            fp.next_tok < 4092 && is_sl_full && fp.type_id == |psi|::TY_SLICE && access == |psi|::ACCESS_SHARED ->
+                emit_shared_slice_field_view(src, prog, fp.next_tok + 3, pid, is_rb, fp, pos, ir),
             fp.next_tok < 4092 && is_sl_full && fp.byte_off <= 4194304 && access <= 3 && cur_ic < 1023 ->
                 emit_fb_slice(prog, fp.next_tok + 3, op, pid, fp, access, pos, ir),
             fp.next_tok < 4090 && is_sl_rng && fp.byte_off <= 4194304 && access <= 3 && cur_ic < 1023 ->
@@ -3157,8 +3170,8 @@ public machine lower_borrow_expr(
                     _ -> {
                     }
                 };
-                match array && loan.val_id > 0 && (m_base as u64) < |arena|::MAX_TYPES && prog.types[m_base as u64].elem_ty == |psi|::TY_U8 {
-                    true -> bind_field_array(src, prog, loan, cur_ic + 1, arr_mask, prog.types[m_base as u64].array_len, pos, ir),
+                match array && loan.val_id > 0 && member_type_index < |arena|::MAX_TYPES && prog.types[member_type_index].elem_ty == |psi|::TY_U8 {
+                    true -> bind_field_array(src, prog, loan, cur_ic + 1, arr_mask, prog.types[member_type_index].array_len, pos, ir),
                     _ -> loan
                 }
             },
@@ -3264,6 +3277,211 @@ public machine lower_borrow_expr(
                 }
             },
             _ -> loan
+        }
+    }
+    machine emit_shared_borrowed_array_element(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        tokens: @|lex|::TokenStream,
+        field: |lcor|::FieldPathResult,
+        receiver_place: u64,
+        through_reference: bool,
+        field_index: u64,
+        array_type_index: u64,
+        position: u64,
+        base: u64,
+        body: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        requires array_type_index < |arena|::MAX_TYPES, field.next_tok < 4090
+        terminates?
+    {
+        let index_token: u64 = field.next_tok + 1;
+        let array_type: |ptab|::TypeEntry = program.types[array_type_index];
+        let element_type_index: u64 = array_type.elem_ty as u64;
+        let field_carrier: u16 = |psi|::strip_domains(program, field.type_id);
+        let index_literal: |lex|::ParsedInt = |lex|::parse_int_span(
+            source,
+            |lcor|::tok_abs_start(tokens, index_token, base),
+            |lcor|::tok_len(tokens, index_token)
+        );
+        let index_type: u16 = |lcor|::suffix_to_type(index_literal.suf_kind);
+        let index_width: u64 = |psi|::int_bit_width(index_type);
+        let index_fits_type: bool = match {
+            index_literal.suf_kind == |lex|::INT_SUF_NONE -> true,
+            index_width >= 5 && index_width <= 64 -> true,
+            index_width > 0 && index_width < 5 && |psi|::is_signed_type(index_type) -> index_literal.val < (1u64 << (index_width - 1)),
+            index_width > 0 && index_width < 5 -> index_literal.val < (1u64 << index_width),
+            _ -> false
+        };
+        let stride: u64 = match array_type.array_len > 0 {
+            true -> array_type.byte_size / array_type.array_len,
+            _ -> 0
+        };
+        transition {
+            (field_carrier == |psi|::TY_BORROW || field_carrier == |psi|::TY_BORROW_MUT) && array_type.kind == |arena|::TYK_ARRAY && array_type.array_len <= 16 && element_type_index > 0 && element_type_index < |arena|::MAX_TYPES && stride <= 65536 && index_fits_type && |lcor|::tok_kind(tokens, index_token) == |lex|::TOK_INT && index_literal.ok && index_literal.val < array_type.array_len && |lcor|::tok_kind(tokens, index_token + 1) == |lex|::TOK_RBRACKET ->
+                reborrow_static_element(
+                    program,
+                    field,
+                    receiver_place,
+                    through_reference,
+                    field_index,
+                    element_type_index,
+                    array_type.array_len,
+                    index_literal.val,
+                    stride,
+                    index_token + 2,
+                    position,
+                    body
+                ),
+            _ -> |lcor|::err_expr_d(body, 125, position)
+        }
+    }
+
+    machine reborrow_static_element(
+        program: @|pops|::ProgramArena,
+        field: |lcor|::FieldPathResult,
+        receiver_place: u64,
+        through_reference: bool,
+        field_index: u64,
+        element_type_index: u64,
+        array_length: u64,
+        element_index: u64,
+        stride: u64,
+        next_token: u64,
+        position: u64,
+        body: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        requires element_type_index < |arena|::MAX_TYPES, element_index < array_length, array_length <= 16, stride <= 65536
+        terminates?
+    {
+        let element_type: u16 = |lcor|::resolve_type_entry_to_psi(program, element_type_index);
+        let read_op: u8 = match through_reference {
+            true -> |psi|::OP_DEREF_FIELD_READ,
+            _ -> |psi|::OP_FIELD_READ
+        };
+        let field_value: u64 = match element_type != |psi|::TY_NONE {
+            true -> |lcor|::emit_val_inst_local(read_op, field.type_id, receiver_place, field.leaf_slot, field.byte_off, position, body),
+            _ -> 0
+        };
+        let backing_place: u64 = match field_value > 0 && field_value < |psi|::MAX_VALS {
+            true -> {
+                body.val_elem_types[field_value] = element_type;
+                let read_instruction: u64 = body.inst_count;
+                |lcor|::stamp_inst_field(body, read_instruction, field_index, |psi|::ACC_OP_READ);
+                |psi|::push_place(
+                    body,
+                    |psi|::Place {
+                        kind: |psi|::PLACE_LOCAL,
+                        type_id: field.type_id,
+                        elem_type: element_type,
+                        copy_kind: |lcor|::type_copy_kind(program, field.type_id),
+                        field_count: array_length,
+                        ..
+                    },
+                    position
+                )
+            },
+            _ -> 0
+        };
+        let stored: bool = match backing_place > 0 && backing_place < |psi|::MAX_PLACES {
+            true -> {
+                body.borrowed_array_params[backing_place] = true;
+                |psi|::push_inst(
+                    body,
+                    |psi|::Inst {
+                        op: |psi|::OP_STORE,
+                        type_id: field.type_id,
+                        dst: backing_place,
+                        arg0: field_value,
+                        src_tok: position,
+                        ..
+                    },
+                    position
+                ) > 0
+            },
+            _ -> false
+        };
+        let instruction_count: u64 = body.inst_count;
+        transition stored && instruction_count < |psi|::MAX_INSTS - 1 {
+            true ->
+                emit_op(
+                    next_token,
+                    |psi|::OP_REBORROW,
+                    |psi|::TY_BORROW,
+                    element_type,
+                    backing_place,
+                    element_index,
+                    (|psi|::ACCESS_SHARED << 32) | (element_index * stride),
+                    instruction_count + 1,
+                    position,
+                    body
+                ),
+            _ -> |lcor|::err_expr_d(body, 125, position)
+        }
+    }
+
+    machine emit_shared_slice_field_view(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        next_token: u64,
+        receiver_place: u64,
+        through_reference: bool,
+        field: |lcor|::FieldPathResult,
+        position: u64,
+        body: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let backing: |ldin|::TempFieldPlace = |ldin|::emit_field_to_temp_place(source, program, receiver_place, through_reference, field, position, body);
+        let header_place: u64 = match backing.pid > 0 {
+            true ->
+                |psi|::push_place_sized_anon(
+                    body,
+                    |psi|::Place {
+                        kind: |psi|::PLACE_LOCAL,
+                        type_id: |psi|::TY_SLICE,
+                        elem_type: backing.elem_ty,
+                        copy_kind: |arena|::COPY_COPY,
+                        field_count: 2,
+                        ..
+                    },
+                    16,
+                    8,
+                    position
+                ),
+            _ -> 0
+        };
+        let length_value: u64 = match header_place > 0 {
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_SLICE_LEN, |psi|::TY_U64, backing.pid, 0, 0, position, body),
+            _ -> 0
+        };
+        let start_value: u64 = match length_value > 0 {
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0, position, body),
+            _ -> 0
+        };
+        let view_value: u64 = match start_value > 0 && start_value < |psi|::MAX_VALS && length_value < |psi|::MAX_VALS {
+            true ->
+                |lcor|::emit_val_inst_local(
+                    |psi|::OP_MAKE_SUBSLICE,
+                    |psi|::TY_SLICE,
+                    backing.pid,
+                    header_place,
+                    (start_value << 16) | length_value,
+                    position,
+                    body
+                ),
+            _ -> 0
+        };
+        transition view_value > 0 && view_value < |psi|::MAX_VALS {
+            true -> {
+                body.val_elem_types[view_value] = backing.elem_ty;
+                |lcor|::ExprResult {
+                    val_id: view_value,
+                    type_id: |psi|::TY_SLICE,
+                    next_tok: next_token
+                }
+            },
+            _ -> |lcor|::err_expr_d(body, 125, position)
         }
     }
     machine emit_fb_subslice(

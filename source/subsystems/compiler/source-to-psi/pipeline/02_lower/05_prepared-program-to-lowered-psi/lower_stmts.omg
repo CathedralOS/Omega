@@ -6127,7 +6127,10 @@ public machine lower_field_assign(
         terminates?
     {
         let rhs: |lcor|::ExprResult = lower_expr(src, prog, mono, prov, ts, expr_i, base, f_ty, ir);
-        let dom_ok: bool = rhs.val_id > 0 && rhs.type_id == f_ty;
+        let dom_ok: bool = rhs.val_id > 0 && |psi|::strip_domains(prog, rhs.type_id) == |psi|::strip_domains(prog, f_ty) && |psi|::type_domain_mask(
+            prog,
+            rhs.type_id
+        ) == |psi|::type_domain_mask(prog, f_ty);
         let edid: u64 = |lcor|::resolve_ls_or_data_did(prog, rec_ty);
         let wr_ok: bool = dom_ok && rhs.next_tok < 4095 && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI && |lcor|::emit_ls_bits_write_val(
             prog,
