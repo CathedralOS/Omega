@@ -5,6 +5,8 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use representations/mono.omg;
 use representations/mono_core.omg as mcor;
+use pipeline/01_analyze/04_typed-program-to-prepared-program/prepare.omg as preparation;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_contracts.omg as lcon;
 use representations/mono_fields.omg as mfld;
 use pipeline/01_analyze/04_typed-program-to-prepared-program/content_projection.omg;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/plan_eval.omg as peval;
@@ -978,7 +980,7 @@ machine lower_machine_core(
 {
     |psi|::reset_terminal_machine(ir);
     let stored: |mcor|::TypeSubst = match subst.template_decl == 0 && decl_id > 0 && decl_id <= prog.decl_count && decl_id < |arena|::MAX_DECLS {
-        true -> stored_machine_subst(prog, mono, decl_id),
+        true -> |preparation|::machine_contract_substitution(prog, mono, decl_id),
         _ -> |mono|::empty_subst()
     };
     mono.cur_subst = match stored.template_decl > 0 {
@@ -990,22 +992,6 @@ machine lower_machine_core(
     transition decl_id > 0 && decl_id <= prog.decl_count && decl_id < |arena|::MAX_DECLS {
         true -> check_decl(src, prog, mono, prov, decl_id, ts, ir),
         _ -> |psi|::fail_machine_diagnostic(ir, 190, 0)
-    }
-
-    machine stored_machine_subst(
-        prog: @|pops|::ProgramArena,
-        mono: @|mcor|::MonoTable,
-        did: u64
-    ) -> |mcor|::TypeSubst
-        requires did < |arena|::MAX_DECLS
-        terminates?
-    {
-        let decl: |ptab|::Decl = prog.decls[did];
-        let stored: |mcor|::TypeSubst = |mono|::load_subst(mono, decl.mono_id);
-        match decl.mono_origin_decl > 0 && stored.template_decl == decl.mono_origin_decl {
-            true -> stored,
-            _ -> |mono|::empty_subst()
-        }
     }
 
     machine check_decl(
@@ -1230,14 +1216,10 @@ machine lower_machine_core(
             true -> |psi|::OP_PROOF_ASSUME,
             _ -> |psi|::OP_ASSUME
         };
+        let contract_substitution: |mcor|::TypeSubst = |preparation|::static_contract_substitution(mono.cur_subst);
         let req_ok: bool = b1 == 1 && |lcst|::emit_param_domain_assumes(src, prog, base, ir) && |lcst|::emit_param_data_assumes(src, prog, base, ir)
-            && |lcst|::emit_decl_contracts(src, prog, cur_did, |arena|::CONTRACT_REQUIRES, req_op, 0, 0, 0, base, ir) && |lcst|::emit_entry_rank_capture(
-            src,
-            prog,
-            cur_did,
-            base,
-            ir
-        ) && |lcst|::capture_ensures_old_snaps(src, prog, cur_did, 0, 0, ir);
+            && |lcon|::emit_decl_contracts_imm_sub(src, prog, cur_did, |arena|::CONTRACT_REQUIRES, req_op, 0, 0, 0, 0, @contract_substitution, base, ir)
+            && |lcst|::emit_entry_rank_capture(src, prog, cur_did, base, ir) && |lcst|::capture_ensures_old_snaps(src, prog, cur_did, 0, 0, ir);
         let ok: bool = req_ok && stmt_loop(src, prog, mono, prov, ts, 2, base, ir);
         |lex|::reset_tokens(ts);
         transition ok && mono.ok {
@@ -1286,7 +1268,7 @@ machine lower_machine_core(
         };
         let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
         transition {
-            (k == |lex|::TOK_RBRACE && i == ts.count) || k == |lex|::TOK_MACHINE -> finish_unit(src, prog, pos, ir),
+            (k == |lex|::TOK_RBRACE && i == ts.count) || k == |lex|::TOK_MACHINE -> finish_unit(src, prog, mono, pos, ir),
             i < 4084 && |llfp|::begins_local(ts, i, k) -> do_let(src, prog, mono, prov, ts, i, base, ir),
             k == |lex|::TOK_ASM && i < 4090 -> do_asm_stmt(src, prog, mono, prov, ts, i, pos, base, ir),
             k == |lex|::TOK_TRANSITION && i < 4089 -> |lstm|::lower_transition(src, prog, mono, prov, ts, i, base, ir),
@@ -1411,7 +1393,8 @@ machine lower_machine_core(
         transition {
             res.val_id == 0 -> fail_if_unset(ir, pos),
             nk == |lex|::TOK_SEMI && res.next_tok < |lex|::TOK_LAST -> step_stmt(src, prog, mono, prov, ts, res.next_tok + 1, i, base, ir),
-            at_end && (rty == |psi|::TY_NEVER || res.type_id == rty || res.type_id == |psi|::TY_NEVER) -> emit_ret(src, prog, res.val_id, res.type_id, pos, ir),
+            at_end && (rty == |psi|::TY_NEVER || res.type_id == rty || res.type_id == |psi|::TY_NEVER) ->
+                emit_ret(src, prog, mono, res.val_id, res.type_id, pos, ir),
             _ -> fail_if_unset(ir, pos)
         }
     }
@@ -1997,13 +1980,14 @@ machine lower_machine_core(
     machine finish_unit(
         src: @[u8],
         prog: @|pops|::ProgramArena,
+        mono: @|mcor|::MonoTable,
         pos: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> bool
         terminates?
     {
         transition ir.ret_type == |psi|::TY_UNIT {
-            true -> emit_ret(src, prog, 0, |psi|::TY_UNIT, pos, ir),
+            true -> emit_ret(src, prog, mono, 0, |psi|::TY_UNIT, pos, ir),
             _ -> fail_if_unset_c(ir, 201, pos)
         }
     }
@@ -2030,7 +2014,7 @@ machine lower_machine_core(
         let end_k: u16 = |lcor|::tok_kind(ts, res.next_tok);
         let ty_ok: bool = res.type_id == |psi|::TY_NEVER || rty == |psi|::TY_NEVER || |lcor|::ret_ty_compat(prog, res.type_id, rty);
         transition res.val_id > 0 && ty_ok && ((res.next_tok == ts.count && end_k == |lex|::TOK_RBRACE) || end_k == |lex|::TOK_MACHINE) {
-            true -> emit_ret(src, prog, res.val_id, res.type_id, pos, ir),
+            true -> emit_ret(src, prog, mono, res.val_id, res.type_id, pos, ir),
             _ -> fail_if_unset_c(ir, 198, pos)
         }
     }
@@ -2038,6 +2022,7 @@ machine lower_machine_core(
     machine emit_ret(
         src: @[u8],
         prog: @|pops|::ProgramArena,
+        mono: @|mcor|::MonoTable,
         vid: u64,
         ty: u16,
         pos: u64,
@@ -2047,7 +2032,7 @@ machine lower_machine_core(
     {
         transition ty == |psi|::TY_NEVER {
             true -> close_never_ret(pos, ir),
-            _ -> emit_checked_ret(src, prog, vid, ty, pos, ir)
+            _ -> emit_checked_ret(src, prog, mono, vid, ty, pos, ir)
         }
     }
 
@@ -2076,6 +2061,7 @@ machine lower_machine_core(
     machine emit_checked_ret(
         src: @[u8],
         prog: @|pops|::ProgramArena,
+        mono: @|mcor|::MonoTable,
         vid: u64,
         ty: u16,
         pos: u64,
@@ -2108,7 +2094,21 @@ machine lower_machine_core(
             pos,
             ir
         );
-        let ens_ok: bool = ret_ok && |lcst|::emit_decl_contracts(src, prog, cur_did, |arena|::CONTRACT_ENSURES, ens_op, 0, 0, vid, pos, ir);
+        let contract_substitution: |mcor|::TypeSubst = |preparation|::static_contract_substitution(mono.cur_subst);
+        let ens_ok: bool = ret_ok && |lcon|::emit_decl_contracts_imm_sub(
+            src,
+            prog,
+            cur_did,
+            |arena|::CONTRACT_ENSURES,
+            ens_op,
+            0,
+            0,
+            0,
+            vid,
+            @contract_substitution,
+            pos,
+            ir
+        );
         let iid: u64 = match ens_ok {
             true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: ty, dst: 0, arg0: ret_arg, arg1: 0, imm: 0, src_tok: pos }, pos),
             _ -> 0

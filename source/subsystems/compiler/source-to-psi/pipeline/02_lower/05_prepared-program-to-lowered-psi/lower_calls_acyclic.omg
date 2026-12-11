@@ -6,6 +6,8 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use representations/mono.omg;
 use representations/mono_core.omg as mcor;
+use pipeline/01_analyze/04_typed-program-to-prepared-program/prepare.omg as preparation;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_contracts.omg as lcon;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_alias.omg as lali;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
@@ -2464,7 +2466,7 @@ machine lower_acyclic_leaf_call(
     {
         transition {
             k == pc && |lcor|::tok_kind(ts, cur) == |lex|::TOK_RPAREN && cur < |lex|::TOK_LAST -> {
-                let out: |lcor|::ExprResult = emit_call_after_args(src, prog, cur + 1, cid, cid, vals, pc, rty, |psi|::TY_NONE, pos, ir);
+                let out: |lcor|::ExprResult = emit_specialized_call_after_args(src, prog, mono, cur + 1, cid, cid, vals, pc, rty, |psi|::TY_NONE, pos, ir);
                 |llfp|::stamp_call_arg_expectations(src, prog, mono, cid, out.val_id, ir);
                 out
             },
@@ -3328,7 +3330,20 @@ machine lower_acyclic_call_body(
     {
         transition {
             k == pc && |lcor|::tok_kind(ts, cur) == |lex|::TOK_RPAREN && cur < |lex|::TOK_LAST -> {
-                let out: |lcor|::ExprResult = emit_call_after_args(src, prog, cur + 1, cid, contract_id, vals, pc, ret.type_id, ret.elem_type, pos, ir);
+                let out: |lcor|::ExprResult = emit_specialized_call_after_args(
+                    src,
+                    prog,
+                    mono,
+                    cur + 1,
+                    cid,
+                    contract_id,
+                    vals,
+                    pc,
+                    ret.type_id,
+                    ret.elem_type,
+                    pos,
+                    ir
+                );
                 |llfp|::stamp_call_arg_expectations(src, prog, mono, cid, out.val_id, ir);
                 out
             },
@@ -3593,7 +3608,20 @@ public machine lower_acyclic_call(
     {
         transition {
             k == pc && |lcor|::tok_kind(ts, cur) == |lex|::TOK_RPAREN && cur < |lex|::TOK_LAST -> {
-                let out: |lcor|::ExprResult = emit_call_after_args(src, prog, cur + 1, cid, cid, vals, pc, ret.type_id, ret.elem_type, pos, ir);
+                let out: |lcor|::ExprResult = emit_specialized_call_after_args(
+                    src,
+                    prog,
+                    mono,
+                    cur + 1,
+                    cid,
+                    cid,
+                    vals,
+                    pc,
+                    ret.type_id,
+                    ret.elem_type,
+                    pos,
+                    ir
+                );
                 |llfp|::stamp_call_arg_expectations(src, prog, mono, cid, out.val_id, ir);
                 out
             },
@@ -4575,6 +4603,7 @@ public machine lower_rec_field_match(
 machine emit_call_after_args_mode(
     src: @[u8],
     prog: @|pops|::ProgramArena,
+    contract_substitution: @|mcor|::TypeSubst,
     next_i: u64,
     callee_id: u64,
     contract_id: u64,
@@ -4597,8 +4626,20 @@ machine emit_call_after_args_mode(
         true -> contract_id,
         _ -> callee_id
     };
-    let req_ok: bool = first_ca > 0 && |lcst|::emit_decl_contracts(src, prog, eff_c, |arena|::CONTRACT_REQUIRES, req_op, eff_c, first_ca, 0, pos, ir)
-        && |lcst|::emit_call_rank_check(src, prog, callee_id, first_ca, pos, ir);
+    let req_ok: bool = first_ca > 0 && |lcon|::emit_decl_contracts_imm_sub(
+        src,
+        prog,
+        eff_c,
+        |arena|::CONTRACT_REQUIRES,
+        req_op,
+        0,
+        eff_c,
+        first_ca,
+        0,
+        contract_substitution,
+        pos,
+        ir
+    ) && |lcst|::emit_call_rank_check(src, prog, callee_id, first_ca, pos, ir);
     let prev_oc: u64 = ir.old_snap_count;
     let snap_ok: bool = req_ok && ((ens_op != |psi|::OP_ASSUME && ens_op != |psi|::OP_PROOF_ASSUME) || |lcst|::capture_ensures_old_snaps(
         src,
@@ -4610,7 +4651,25 @@ machine emit_call_after_args_mode(
     ));
     let cur_ic: u64 = ir.inst_count;
     let out: |lcor|::ExprResult = match snap_ok && cur_ic < 1023 {
-        true -> |lcst|::emit_call_val_inst(src, prog, next_i, cur_ic + 1, callee_id, contract_id, eff_c, first_ca, p_cnt, rty, r_elem, call_op, ens_op, pos, ir),
+        true ->
+            |lcst|::emit_call_val_inst_sub(
+                src,
+                prog,
+                contract_substitution,
+                next_i,
+                cur_ic + 1,
+                callee_id,
+                contract_id,
+                eff_c,
+                first_ca,
+                p_cnt,
+                rty,
+                r_elem,
+                call_op,
+                ens_op,
+                pos,
+                ir
+            ),
         _ -> |lcor|::err_expr_d(ir, 137, pos)
     };
     ir.old_snap_count = prev_oc;
@@ -4633,13 +4692,68 @@ public machine emit_call_after_args(
 ) -> |lcor|::ExprResult
     terminates?
 {
+    let empty_substitution: |mcor|::TypeSubst = |mcor|::empty_subst();
+    emit_call_after_args_sub(src, prog, @empty_substitution, next_i, callee_id, contract_id, arg_vals, p_cnt, rty, r_elem, pos, ir)
+}
+
+public machine emit_specialized_call_after_args(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    specializations: @|mcor|::MonoTable,
+    next_token: u64,
+    callee: u64,
+    contract: u64,
+    arguments: @[u64; 32],
+    argument_count: u64,
+    result_type: u16,
+    result_element_type: u16,
+    position: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    let selected: |mcor|::TypeSubst = |preparation|::machine_contract_substitution(prog, specializations, callee);
+    let contract_substitution: |mcor|::TypeSubst = |preparation|::static_contract_substitution(selected);
+    emit_call_after_args_sub(
+        src,
+        prog,
+        @contract_substitution,
+        next_token,
+        callee,
+        contract,
+        arguments,
+        argument_count,
+        result_type,
+        result_element_type,
+        position,
+        ir
+    )
+}
+
+machine emit_call_after_args_sub(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    contract_substitution: @|mcor|::TypeSubst,
+    next_i: u64,
+    callee_id: u64,
+    contract_id: u64,
+    arg_vals: @[u64; 32],
+    p_cnt: u64,
+    rty: u16,
+    r_elem: u16,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
     let is_thm: bool = callee_id > 0 && callee_id < |arena|::MAX_DECLS && (prog.decl_proof_flags[callee_id] & |arena|::FLAG_IS_THEOREM) != 0;
     transition is_thm {
-        true -> do_lemma(src, prog, next_i, callee_id, contract_id, arg_vals, p_cnt, rty, r_elem, pos, ir),
+        true -> do_lemma(src, prog, contract_substitution, next_i, callee_id, contract_id, arg_vals, p_cnt, rty, r_elem, pos, ir),
         _ ->
             emit_call_after_args_mode(
                 src,
                 prog,
+                contract_substitution,
                 next_i,
                 callee_id,
                 contract_id,
@@ -4657,6 +4771,7 @@ public machine emit_call_after_args(
     machine do_lemma(
         src: @[u8],
         prog: @|pops|::ProgramArena,
+        contract_substitution: @|mcor|::TypeSubst,
         next_i: u64,
         callee_id: u64,
         contract_id: u64,
@@ -4674,6 +4789,7 @@ public machine emit_call_after_args(
         let out: |lcor|::ExprResult = emit_call_after_args_mode(
             src,
             prog,
+            contract_substitution,
             next_i,
             callee_id,
             contract_id,

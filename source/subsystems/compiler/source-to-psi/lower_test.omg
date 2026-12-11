@@ -2301,3 +2301,32 @@ machine lower_checked_address_offset(
         @mutable check_state
     ));
 }
+
+machine lower_selected_callable_ensures(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    specializations: @mutable |mcor|::MonoTable,
+    body: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable check_state: |cst|::CheckState;
+    let valid: [u8; 307] = "data Observer = machine(value: bool) -> bool; machine witness(value: bool) -> bool ensures result == value { value } machine wrap<const Observe: Observer>(value: bool) -> bool ensures Observe::ensures(value, result) { Observe(value) } machine probe() -> bool ensures result == true { wrap::<witness>(true) }";
+    let invalid: [u8; 308] = "data Observer = machine(value: bool) -> bool; machine witness(value: bool) -> bool ensures result == value { value } machine wrap<const Observe: Observer>(value: bool) -> bool ensures Observe::ensures(value, result) { Observe(value) } machine probe() -> bool ensures result == false { wrap::<witness>(true) }";
+    require_true(|index|::scan_file(@valid[..], tokens, program));
+    let valid_declaration: u64 = find_last_machine_did(program);
+    require_true(lower_plain(@valid[..], program, specializations, valid_declaration, tokens, body) && body.ok && |chk|::check_machine(
+        program,
+        body,
+        @mutable check_state
+    ));
+    require_true(|index|::scan_file(@invalid[..], tokens, program));
+    let invalid_declaration: u64 = find_last_machine_did(program);
+    require_true(lower_plain(@invalid[..], program, specializations, invalid_declaration, tokens, body) && body.ok && !|chk|::check_machine(
+        program,
+        body,
+        @mutable check_state
+    ));
+}

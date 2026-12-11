@@ -5,6 +5,7 @@ use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use representations/mono_core.omg as mcor;
+use representations/mono.omg;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_indexing.omg as lidx;
@@ -1917,10 +1918,30 @@ public machine bind_contract_args(
 ) -> u64
     terminates?
 {
+    bind_contract_arguments(src, prog, ts, cur, base, owner, actuals, result, d, k, |lex|::TOK_RPAREN, pos, ir)
+}
+
+machine bind_contract_arguments(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::SmallTokenStream,
+    cur: u64,
+    base: u64,
+    owner: u64,
+    actuals: u64,
+    result: u64,
+    d: |ptab|::Decl,
+    k: u64,
+    end_token: u16,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> u64
+    terminates?
+{
     transition {
-        k == d.param_count && |lcor|::ctok_kind(ts, cur) == |lex|::TOK_RPAREN -> cur,
+        k == d.param_count && |lcor|::ctok_kind(ts, cur) == end_token -> cur,
         k < d.param_count && k < 128 && d.first_param < |arena|::MAX_PARAMS && d.first_param + k < |arena|::MAX_PARAMS && cur <= ts.count ->
-            bind_one(src, prog, ts, cur, base, owner, actuals, result, d, k, prog.params[d.first_param + k], pos, ir),
+            bind_one(src, prog, ts, cur, base, owner, actuals, result, d, k, prog.params[d.first_param + k], end_token, pos, ir),
         _ -> 0
     }
 
@@ -1986,6 +2007,7 @@ public machine bind_contract_args(
         d: |ptab|::Decl,
         k: u64,
         param: |ptab|::Param,
+        end_token: u16,
         pos: u64,
         ir: @mutable |psi|::TerminalMachine
     ) -> u64
@@ -2013,9 +2035,9 @@ public machine bind_contract_args(
         let domains_ok: bool = !has_domain || (required != 0 && supplied == required);
         let ok: bool = domains_ok && arg.val_id > 0 && |psi|::strip_domains(prog, arg.type_id) == ty && |psi|::push_call_arg(ir, arg.val_id, pos) > 0;
         transition {
-            ok && k + 1 == d.param_count && |lcor|::ctok_kind(ts, arg.next_tok) == |lex|::TOK_RPAREN -> arg.next_tok,
+            ok && k + 1 == d.param_count && |lcor|::ctok_kind(ts, arg.next_tok) == end_token -> arg.next_tok,
             ok && k + 1 < d.param_count && arg.next_tok < 127 && |lcor|::ctok_kind(ts, arg.next_tok) == |lex|::TOK_COMMA ->
-                bind_contract_args(src, prog, ts, arg.next_tok + 1, base, owner, actuals, result, d, k + 1, pos, ir),
+                bind_contract_arguments(src, prog, ts, arg.next_tok + 1, base, owner, actuals, result, d, k + 1, end_token, pos, ir),
             _ -> 0
         }
     }
@@ -2570,6 +2592,8 @@ machine lower_predicate_atom(
 ) -> |lcor|::ExprResult
     terminates?
 {
+    let callable_contract: bool = i < 123 && |lcor|::ctok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_COLON2
+        && |lcor|::ctok_kind(ts, i + 2) == |lex|::TOK_ENSURES && |lcor|::ctok_kind(ts, i + 3) == |lex|::TOK_LPAREN;
     let plain: bool = i < 127 && |lcor|::ctok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_LPAREN;
     let plain_tf_lp: u64 = match i < 123 && |lcor|::ctok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_COLON2
             && |lcor|::ctok_kind(ts, i + 2) == |lex|::TOK_LT {
@@ -2587,6 +2611,7 @@ machine lower_predicate_atom(
         _ -> plain_tf_lp
     };
     transition {
+        callable_contract && i < 123 -> lower_selected_ensures(src, prog, ts, i, base, owner, actuals, result, rval_sub, ir),
         (plain || qualified || plain_tf_lp > 0) && i < 127 -> {
             let r: |lcor|::ExprResult = resolve(src, prog, ts, i, tf_lp, base, owner, actuals, result, qualified, rval_sub, ir);
             maybe_cmp_bool_lit(ts, r, |lcor|::ctok_abs_start(ts, i, base), ir)
@@ -5481,6 +5506,196 @@ public machine emit_place_range_domain_assumes(
         };
         transition ok {
             true -> walk(src, prog, err_pos, p + 1, ir),
+            _ -> false
+        }
+    }
+}
+
+// Interpret the selected declaration's clauses in the supplied value context.
+machine lower_selected_ensures(
+    src: @[u8],
+    program: @|pops|::ProgramArena,
+    tokens: @|lex|::SmallTokenStream,
+    receiver_token: u64,
+    base: u64,
+    owner: u64,
+    actuals: u64,
+    result: u64,
+    substitution: @|mcor|::TypeSubst,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    requires receiver_token < 123
+    terminates?
+{
+    let position: u64 = |lcor|::ctok_abs_start(tokens, receiver_token, base);
+    let declaration: u64 = match owner > 0 {
+        true -> owner,
+        _ -> ir.decl_id
+    };
+    let template: u64 = match declaration > 0 && declaration < |arena|::MAX_DECLS {
+        true -> {
+            let origin: u64 = program.decls[declaration].mono_origin_decl;
+            match origin > 0 {
+                true -> origin,
+                _ -> declaration
+            }
+        },
+        _ -> 0
+    };
+    let callable: u64 = match template > 0 && template == substitution.template_decl {
+        true -> |mono|::bound_callable_target(src, program, substitution, position, |lcor|::ctok_len(tokens, receiver_token)),
+        _ -> 0
+    };
+    transition callable > 0 && callable <= program.decl_count && callable < |arena|::MAX_DECLS {
+        true -> bind_selected(src, program, tokens, receiver_token + 4, base, owner, actuals, result, callable, position, ir),
+        _ -> |lcor|::err_expr_d(ir, 112, position)
+    }
+
+    machine bind_selected(
+        src: @[u8],
+        program: @|pops|::ProgramArena,
+        tokens: @|lex|::SmallTokenStream,
+        arguments_token: u64,
+        base: u64,
+        owner: u64,
+        actuals: u64,
+        result: u64,
+        callable: u64,
+        position: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        requires callable < |arena|::MAX_DECLS
+        terminates?
+    {
+        let target: |ptab|::Decl = program.decls[callable];
+        let saved_arguments: u64 = ir.call_arg_count;
+        let carrier: u16 = |lcor|::resolve_builtin_type(src, target.ret_type_start, target.ret_type_len);
+        let eligible: bool = target.kind == |arena|::DECL_MACHINE && target.gparam_count == 0 && target.mono_origin_decl == 0 && target.contract_count > 0
+            && target.contract_count <= 32 && target.alias_type_len == 0 && (carrier == |psi|::TY_BOOL || |psi|::int_bit_width(carrier) > 0);
+        let result_token: u64 = match eligible && saved_arguments < 511 {
+            true ->
+                match target.param_count == 0 {
+                    true -> arguments_token,
+                    _ -> {
+                        let delimiter: u64 = bind_contract_arguments(
+                            src,
+                            program,
+                            tokens,
+                            arguments_token,
+                            base,
+                            owner,
+                            actuals,
+                            result,
+                            target,
+                            0,
+                            |lex|::TOK_COMMA,
+                            position,
+                            ir
+                        );
+                        match delimiter > 0 && delimiter < 127 {
+                            true -> delimiter + 1,
+                            _ -> 0
+                        }
+                    }
+                },
+            _ -> 0
+        };
+        let observed_result: |lcor|::ExprResult = match result_token > 0 {
+            true -> |lidx|::lower_contract_leaf(src, program, tokens, result_token, base, carrier, owner, actuals, result, ir),
+            _ -> |lcor|::err_expr_d(ir, 112, position)
+        };
+        let predicate: |lcor|::ExprResult = match observed_result.val_id > 0 && observed_result.type_id == carrier && observed_result.next_tok < 127
+                && |lcor|::ctok_kind(tokens, observed_result.next_tok) == |lex|::TOK_RPAREN && saved_arguments < 511 {
+            true ->
+                evaluate_clauses(src, program, callable, saved_arguments + 1, observed_result.val_id, target, 0, 0, observed_result.next_tok + 1, position, ir),
+            _ -> |lcor|::err_expr_d(ir, 112, position)
+        };
+        ir.call_arg_count = saved_arguments;
+        predicate
+    }
+
+    machine evaluate_clauses(
+        src: @[u8],
+        program: @|pops|::ProgramArena,
+        callable: u64,
+        arguments: u64,
+        result: u64,
+        target: |ptab|::Decl,
+        clause_index: u64,
+        conjunction: u64,
+        next_token: u64,
+        position: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        transition {
+            clause_index == target.contract_count && conjunction > 0 ->
+                |lcor|::ExprResult {
+                    val_id: conjunction,
+                    type_id: |psi|::TY_BOOL,
+                    next_tok: next_token
+                },
+            clause_index < target.contract_count && clause_index < 32 && target.first_contract < |arena|::MAX_CONTRACTS && clause_index < |arena|::MAX_CONTRACTS - target.first_contract -> {
+                let clause: |ptab|::ContractSpan = program.contracts[target.first_contract + clause_index];
+                let updated: u64 = match clause.kind == |arena|::CONTRACT_ENSURES {
+                    true -> evaluate_clause(src, program, callable, arguments, result, clause, conjunction, position, ir),
+                    _ -> conjunction
+                };
+                match clause.kind != |arena|::CONTRACT_ENSURES || updated > 0 {
+                    true -> evaluate_clauses(src, program, callable, arguments, result, target, clause_index + 1, updated, next_token, position, ir),
+                    _ -> |lcor|::err_expr_d(ir, 112, position)
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 112, position)
+        }
+    }
+
+    machine evaluate_clause(
+        src: @[u8],
+        program: @|pops|::ProgramArena,
+        callable: u64,
+        arguments: u64,
+        result: u64,
+        clause: |ptab|::ContractSpan,
+        conjunction: u64,
+        position: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> u64
+        terminates?
+    {
+        let start: u64 = clause.start;
+        transition clause.len > 0 && start <= src.length && clause.len <= src.length - start {
+            true -> {
+                mutable clause_tokens: |lex|::SmallTokenStream;
+                let lexed: bool = |lex|::lex_slice_small(@src[start..start + clause.len], @mutable clause_tokens);
+                let no_substitution: |mcor|::TypeSubst = |mcor|::empty_subst();
+                let predicate: |lcor|::ExprResult = match lexed && observation_tokens(@clause_tokens, 1) {
+                    true -> lower_contract_arith_cmp(src, program, @clause_tokens, 1, start, callable, arguments, result, @no_substitution, ir),
+                    _ -> |lcor|::err_expr_d(ir, 112, position)
+                };
+                transition {
+                    predicate.val_id == 0 || predicate.type_id != |psi|::TY_BOOL || clause_tokens.count >= 127 || predicate.next_tok != clause_tokens.count + 1 ->
+                        0,
+                    conjunction == 0 -> predicate.val_id,
+                    _ -> |lcor|::emit_val_inst_local(|psi|::OP_LOG_AND, |psi|::TY_BOOL, conjunction, predicate.val_id, 0, position, ir)
+                }
+            },
+            _ -> 0
+        }
+    }
+
+    // Calls and old-value snapshots require a selected invocation context.
+    machine observation_tokens(
+        tokens: @|lex|::SmallTokenStream,
+        token: u64
+    ) -> bool
+        terminates?
+    {
+        let kind: u16 = |lcor|::ctok_kind(tokens, token);
+        transition {
+            token > tokens.count -> true,
+            token < 127 && kind != |lex|::TOK_LPAREN && kind != |lex|::TOK_COLON2 -> observation_tokens(tokens, token + 1),
             _ -> false
         }
     }
