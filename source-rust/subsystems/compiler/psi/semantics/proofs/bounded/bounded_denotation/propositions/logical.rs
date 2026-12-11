@@ -1,3 +1,4 @@
+use super::denotation::FlatIndexMap;
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -12,8 +13,8 @@ enum LogicalSyntax {
 
 #[derive(Default)]
 pub(super) struct LogicalTable {
-    atoms: HandleKeyMap<Proposition, SyntaxKey>,
-    logical: HandleKeyMap<LogicalSyntax, SyntaxKey>,
+    atoms: FlatIndexMap<Proposition, SyntaxKey>,
+    logical: FlatIndexMap<LogicalSyntax, SyntaxKey>,
     terms: Vec<Option<TermHandle>>,
 }
 

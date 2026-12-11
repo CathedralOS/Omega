@@ -2323,10 +2323,11 @@ fn source_content_and_source_integer_theories() {
     };
     verify_mathematical_proof_evidence(&mut arena, &evidence, &mut budget())
         .expect("VectorStep checks");
-    let roster: BTreeSet<u32> = theory.source_safety_roster().into_iter().collect();
+    let mut roster: Vec<u32> = theory.source_safety_roster();
+    roster.sort_unstable();
     for d in proof_evidence_assumption_closure(&arena, &evidence) {
         assert!(
-            roster.contains(&d) || (first_input..after_inputs).contains(&d),
+            roster.binary_search(&d).is_ok() || (first_input..after_inputs).contains(&d),
             "unexpected assumption {d}"
         );
     }

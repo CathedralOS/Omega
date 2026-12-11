@@ -1,15 +1,144 @@
 use super::*;
 use semantic_vocabulary::{IeeeFloatComparisonKind, IeeeFloatFormat};
+use std::hash::{BuildHasher, Hash};
 
 // ============================================================================
 // Core Denotation state, arena combinators, and table-driven CoreLaw builder
 // ============================================================================
 
+/// Flat open-addressed linear-probing table indexed by `BuildIndexHasher`.
+/// Starts empty without heap allocation until the first insert.
+pub(super) struct FlatIndexMap<K, V> {
+    slots: Vec<Option<(K, V)>>,
+    len: usize,
+}
+
+impl<K, V> Default for FlatIndexMap<K, V> {
+    fn default() -> Self {
+        Self {
+            slots: Vec::new(),
+            len: 0,
+        }
+    }
+}
+
+impl<K: Eq + Hash, V> FlatIndexMap<K, V> {
+    fn hash_key(key: &K) -> usize {
+        arena::BuildIndexHasher.hash_one(key) as usize
+    }
+
+    pub(super) fn get(&self, key: &K) -> Option<&V> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut idx = Self::hash_key(key) & mask;
+        while let Some((existing, value)) = &self.slots[idx] {
+            if existing == key {
+                return Some(value);
+            }
+            idx = (idx + 1) & mask;
+        }
+        None
+    }
+
+    pub(super) fn insert(&mut self, key: K, value: V) -> Option<V> {
+        if self.slots.is_empty() || (self.len + 1) * 10 >= self.slots.len() * 7 {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut idx = Self::hash_key(&key) & mask;
+        while let Some((existing, existing_value)) = &mut self.slots[idx] {
+            if existing == &key {
+                return Some(std::mem::replace(existing_value, value));
+            }
+            idx = (idx + 1) & mask;
+        }
+        self.slots[idx] = Some((key, value));
+        self.len += 1;
+        None
+    }
+
+    pub(super) fn values(&self) -> impl Iterator<Item = &V> {
+        self.slots.iter().flatten().map(|(_, v)| v)
+    }
+
+    #[cfg(test)]
+    pub(super) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.slots.iter().flatten().map(|(k, v)| (k, v))
+    }
+
+    pub(super) fn entry(&mut self, key: K) -> FlatIndexEntry<'_, K, V> {
+        FlatIndexEntry { map: self, key }
+    }
+
+    fn grow(&mut self) {
+        let new_cap = (self.slots.len() * 2).max(8);
+        let mut next: Vec<Option<(K, V)>> = Vec::with_capacity(new_cap);
+        next.resize_with(new_cap, || None);
+        let mask = new_cap - 1;
+        for entry in self.slots.drain(..).flatten() {
+            let mut idx = Self::hash_key(&entry.0) & mask;
+            while next[idx].is_some() {
+                idx = (idx + 1) & mask;
+            }
+            next[idx] = Some(entry);
+        }
+        self.slots = next;
+    }
+}
+
+pub(super) struct FlatIndexEntry<'a, K, V> {
+    map: &'a mut FlatIndexMap<K, V>,
+    key: K,
+}
+
+impl<'a, K: Eq + Hash, V> FlatIndexEntry<'a, K, V> {
+    pub(super) fn or_insert(self, default: V) -> &'a mut V {
+        if self.map.slots.is_empty() || (self.map.len + 1) * 10 >= self.map.slots.len() * 7 {
+            self.map.grow();
+        }
+        let mask = self.map.slots.len() - 1;
+        let mut idx = FlatIndexMap::<K, V>::hash_key(&self.key) & mask;
+        while let Some((existing, _)) = &self.map.slots[idx] {
+            if existing == &self.key {
+                return &mut self.map.slots[idx].as_mut().expect("occupied slot").1;
+            }
+            idx = (idx + 1) & mask;
+        }
+        self.map.slots[idx] = Some((self.key, default));
+        self.map.len += 1;
+        &mut self.map.slots[idx].as_mut().expect("inserted slot").1
+    }
+}
+
+#[cfg(test)]
+impl<K: Eq + Hash, V> std::ops::Index<&K> for FlatIndexMap<K, V> {
+    type Output = V;
+
+    fn index(&self, key: &K) -> &Self::Output {
+        self.get(key).expect("key present in FlatIndexMap")
+    }
+}
+
+#[cfg(test)]
+impl<'a, K, V> IntoIterator for &'a FlatIndexMap<K, V> {
+    type Item = (&'a K, &'a V);
+    type IntoIter = std::iter::Map<
+        std::iter::Flatten<std::slice::Iter<'a, Option<(K, V)>>>,
+        fn(&'a (K, V)) -> (&'a K, &'a V),
+    >;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.slots.iter().flatten().map(|(k, v)| (k, v))
+    }
+}
+
 pub(super) trait PositionRoster<K> {
     fn roster_position(&self, key: &K) -> Option<u32>;
     fn record_position(&mut self, key: K, position: u32);
 }
-impl<K: Ord> PositionRoster<K> for BTreeMap<K, u32> {
+impl<K: Eq + Hash> PositionRoster<K> for FlatIndexMap<K, u32> {
     fn roster_position(&self, k: &K) -> Option<u32> {
         self.get(k).copied()
     }
@@ -17,7 +146,7 @@ impl<K: Ord> PositionRoster<K> for BTreeMap<K, u32> {
         self.insert(k, p);
     }
 }
-impl<K: Eq + std::hash::Hash, S: std::hash::BuildHasher> PositionRoster<K> for HashMap<K, u32, S> {
+impl<K: Eq + Hash, S: BuildHasher> PositionRoster<K> for HashMap<K, u32, S> {
     fn roster_position(&self, k: &K) -> Option<u32> {
         self.get(k).copied()
     }
@@ -48,21 +177,21 @@ pub(super) struct DeclarationIdentityKey {
 
 #[derive(Default)]
 pub(super) struct DenotationTables {
-    meaning_carriers: HandleKeyMap<IeeeFloatFormat, u32>,
-    projections: HandleKeyMap<IeeeFloatFormat, u32>,
-    projected_terms: HandleKeyMap<ScalarTerm, TermHandle>,
-    comparisons: HandleKeyMap<(IeeeFloatFormat, IeeeFloatComparisonKind), u32>,
-    integer_float_exact: HandleKeyMap<IeeeFloatFormat, u32>,
-    float_integer_exact_core: HandleKeyMap<(IeeeFloatFormat, IntegerType), u32>,
-    float_integer_exact: HandleKeyMap<(IeeeFloatFormat, IntegerType), u32>,
-    pub(super) atoms: HandleKeyMap<Proposition, u32>,
-    pub(super) declaration_identity_predicates: HandleKeyMap<DeclarationIdentityKey, u32>,
-    pub(super) carriers: HandleKeyMap<ScalarType, u32>,
-    pub(super) terms: HandleKeyMap<ScalarTerm, u32>,
-    pub(super) content_carriers: HandleKeyMap<ContentAlgebra, TermHandle>,
+    meaning_carriers: FlatIndexMap<IeeeFloatFormat, u32>,
+    projections: FlatIndexMap<IeeeFloatFormat, u32>,
+    projected_terms: FlatIndexMap<ScalarTerm, TermHandle>,
+    comparisons: FlatIndexMap<(IeeeFloatFormat, IeeeFloatComparisonKind), u32>,
+    integer_float_exact: FlatIndexMap<IeeeFloatFormat, u32>,
+    float_integer_exact_core: FlatIndexMap<(IeeeFloatFormat, IntegerType), u32>,
+    float_integer_exact: FlatIndexMap<(IeeeFloatFormat, IntegerType), u32>,
+    pub(super) atoms: FlatIndexMap<Proposition, u32>,
+    pub(super) declaration_identity_predicates: FlatIndexMap<DeclarationIdentityKey, u32>,
+    pub(super) carriers: FlatIndexMap<ScalarType, u32>,
+    pub(super) terms: FlatIndexMap<ScalarTerm, u32>,
+    pub(super) content_carriers: FlatIndexMap<ContentAlgebra, TermHandle>,
     pub(super) content_families: [Option<u32>; 2],
-    pub(super) content_parameters: HandleKeyMap<String, u32>,
-    pub(super) content_terms: HandleKeyMap<(ContentAlgebra, ContentTerm), u32>,
+    pub(super) content_parameters: FlatIndexMap<String, u32>,
+    pub(super) content_terms: FlatIndexMap<(ContentAlgebra, ContentTerm), u32>,
     pub(super) integer: Option<u32>,
     pub(super) integer_theory: mathematical_kernel::arithmetic::IntegerTheory,
     pub(super) integer_less_than: Option<u32>,
@@ -70,15 +199,15 @@ pub(super) struct DenotationTables {
     pub(super) binary_ops: [Option<u32>; 3],
     pub(super) numeral_zero: Option<u32>,
     pub(super) numeral_ctors: [Option<u32>; 3],
-    pub(super) numeral_prefixes: HandleKeyMap<(NumeralCtor, u32), u32>,
-    pub(super) laws: HandleKeyMap<CoreLaw, u32>,
-    pub(super) numeral_equations: HandleKeyMap<(BinaryOp, BigInt, BigInt, BigInt), u32>,
+    pub(super) numeral_prefixes: FlatIndexMap<(NumeralCtor, u32), u32>,
+    pub(super) laws: FlatIndexMap<CoreLaw, u32>,
+    pub(super) numeral_equations: FlatIndexMap<(BinaryOp, BigInt, BigInt, BigInt), u32>,
     pub(super) numeral_quotients:
-        HandleKeyMap<(IntegerType, IntegerValue, IntegerValue, IntegerValue), u32>,
-    pub(super) math_terms: HandleKeyMap<MathTermKey, u32>,
+        FlatIndexMap<(IntegerType, IntegerValue, IntegerValue, IntegerValue), u32>,
+    pub(super) math_terms: FlatIndexMap<MathTermKey, u32>,
     pub(super) closed_math_values: Vec<Option<BigInt>>,
-    pub(super) scalar_integer_terms: HandleKeyMap<ScalarTerm, u32>,
-    pub(super) indexed_reads: HandleKeyMap<
+    pub(super) scalar_integer_terms: FlatIndexMap<ScalarTerm, u32>,
+    pub(super) indexed_reads: FlatIndexMap<
         (
             semantic_vocabulary::PlaceId,
             ScalarType,
@@ -86,10 +215,10 @@ pub(super) struct DenotationTables {
         ),
         u32,
     >,
-    pub(super) integer_operations: HandleKeyMap<IntegerOperation, u32>,
-    pub(super) integer_operation_by_decl: HandleKeyMap<u32, IntegerOperation>,
+    pub(super) integer_operations: FlatIndexMap<IntegerOperation, u32>,
+    pub(super) integer_operation_by_decl: FlatIndexMap<u32, IntegerOperation>,
 
-    pub(super) carrier_bounds: HandleKeyMap<(ScalarTerm, bool), u32>,
+    pub(super) carrier_bounds: FlatIndexMap<(ScalarTerm, bool), u32>,
     pub(super) constants: Vec<Option<TermHandle>>,
 }
 
@@ -101,7 +230,7 @@ pub(super) struct Denotation {
     pub(super) two_one: TermHandle,
     pub(super) boolean_equality: TermHandle,
     pub(super) declarations: Vec<Declaration>,
-    pub(super) decisions: HandleKeyMap<TermHandle, u32>,
+    pub(super) decisions: FlatIndexMap<TermHandle, u32>,
     pub(super) tables: DenotationTables,
     pub(super) denotations: logical::LogicalTable,
     pub(super) data: data_subjects::DataSubjectTables,
@@ -147,7 +276,7 @@ impl Denotation {
             two_one,
             boolean_equality: TermHandle::invalid(),
             declarations,
-            decisions: HandleKeyMap::default(),
+            decisions: FlatIndexMap::default(),
             tables: DenotationTables::default(),
             denotations: logical::LogicalTable::default(),
             data: data_subjects::DataSubjectTables::default(),
