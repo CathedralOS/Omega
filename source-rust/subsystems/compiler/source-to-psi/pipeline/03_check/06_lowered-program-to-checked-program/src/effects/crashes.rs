@@ -163,8 +163,8 @@ enum Guard {
 fn route(routes: &[CrashRouteBucket], cause: CrashCause) -> Option<Proposition> {
     routes
         .iter()
-        .any(|bucket| bucket.cause == cause)
-        .then(|| coverage(routes, cause))
+        .find(|bucket| bucket.cause == cause)
+        .map(coverage_of_bucket)
 }
 
 /// A trapping primitive supplies its definedness guard; other operations
@@ -341,29 +341,31 @@ fn block_site<'a>(
 /// for `cause`: `Truth` when one is unconditional, `Falsehood` when there are
 /// none.
 fn coverage(routes: &[CrashRouteBucket], cause: CrashCause) -> Proposition {
-    let published = routes.iter().find(|bucket| bucket.cause == cause);
-    match published {
-        None => Proposition::Falsehood,
-        Some(bucket) => {
-            let mut alternatives = Vec::with_capacity(bucket.alternatives.len());
-            let mut unconditional = false;
-            for alternative in &bucket.alternatives {
-                match alternative {
-                    CrashRouteGuard::Truth => unconditional = true,
-                    CrashRouteGuard::Predicate(term) => {
-                        alternatives.push(term.proposition().clone());
-                    }
+    routes
+        .iter()
+        .find(|bucket| bucket.cause == cause)
+        .map_or(Proposition::Falsehood, coverage_of_bucket)
+}
+
+fn coverage_of_bucket(bucket: &CrashRouteBucket) -> Proposition {
+    if bucket
+        .alternatives
+        .iter()
+        .any(|alternative| matches!(alternative, CrashRouteGuard::Truth))
+    {
+        return Proposition::Truth;
+    }
+    match bucket.alternatives.as_slice() {
+        [] => Proposition::Falsehood,
+        [CrashRouteGuard::Predicate(term)] => term.proposition().clone(),
+        alternatives => {
+            let mut props = Vec::with_capacity(alternatives.len());
+            for alternative in alternatives {
+                if let CrashRouteGuard::Predicate(term) = alternative {
+                    props.push(term.proposition().clone());
                 }
             }
-            if unconditional {
-                Proposition::Truth
-            } else {
-                match alternatives.len() {
-                    0 => Proposition::Falsehood,
-                    1 => alternatives.remove(0),
-                    _ => Proposition::Disjunction(alternatives),
-                }
-            }
+            Proposition::Disjunction(props)
         }
     }
 }
@@ -462,6 +464,14 @@ fn callees_first_undeclared(
     use terminal_check_tables::edges::Callee;
     use terminal_psi::TargetMachineCallable;
 
+    if !elaboration
+        .module
+        .machines
+        .iter()
+        .any(has_undeclared_unconditional_route)
+    {
+        return Ok(Vec::new());
+    }
     let tables = &elaboration.tables.machines;
     let mut eligible = tables.map(|_, _| false);
     let mut roots = Vec::new();
@@ -850,4 +860,40 @@ pub(crate) fn publish_undeclared_routes(
         *continuations = routes;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn route_and_coverage_short_circuit_unconditional_buckets() {
+        let routes = vec![
+            CrashRouteBucket {
+                cause: CrashCause::Trap,
+                alternatives: vec![CrashRouteGuard::Truth],
+            },
+            CrashRouteBucket {
+                cause: CrashCause::Abort,
+                alternatives: Vec::new(),
+            },
+        ];
+        assert_eq!(route(&routes, CrashCause::Trap), Some(Proposition::Truth));
+        assert_eq!(coverage(&routes, CrashCause::Trap), Proposition::Truth);
+        assert_eq!(
+            route(&routes, CrashCause::Abort),
+            Some(Proposition::Falsehood)
+        );
+        assert_eq!(coverage(&[], CrashCause::Abort), Proposition::Falsehood);
+        assert_eq!(route(&[], CrashCause::Abort), None);
+
+        assert_eq!(
+            compose_goal(Guard::Unless(Proposition::Falsehood), Proposition::Truth),
+            Proposition::Truth
+        );
+        assert_eq!(
+            compose_goal(Guard::Route(Proposition::Falsehood), Proposition::Falsehood),
+            Proposition::Truth
+        );
+    }
 }

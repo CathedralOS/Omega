@@ -17,6 +17,14 @@ fn fault(machine: MachineId, detail: &str) -> terminal_check_tables::Refusal {
 }
 
 pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
+    if elaboration.generic_binders.is_empty()
+        && elaboration.static_reach_parameters.is_empty()
+        && elaboration.static_reach_applications.is_empty()
+        && elaboration.static_reach_summaries.is_empty()
+        && elaboration.generic_callable_declarations.is_empty()
+    {
+        return Ok(());
+    }
     let first = MachineId::new(1).expect("nonzero diagnostic coordinate");
     if elaboration
         .generic_callable_declarations
@@ -29,14 +37,18 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
         ));
     }
     let mut requirements = elaboration.requirements.clone();
-    requirements.sort_unstable();
+    if requirements.len() > 1 {
+        requirements.sort_unstable();
+    }
     if !elaboration.generic_binders.is_empty() {
         let mut undeclared = elaboration
             .undeclared
             .iter()
             .map(|(id, _)| *id)
             .collect::<Vec<_>>();
-        undeclared.sort_unstable();
+        if undeclared.len() > 1 {
+            undeclared.sort_unstable();
+        }
         for machine in &elaboration.module.machines {
             if machine.declaration.is_none()
                 && requirements.binary_search(&machine.id).is_err()
@@ -75,8 +87,10 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
             ));
         }
     }
+    let mut pending = Vec::new();
     for application in &elaboration.static_reach_applications {
-        let mut pending = application.arguments.iter().collect::<Vec<_>>();
+        pending.clear();
+        pending.extend(&application.arguments);
         while let Some(argument) = pending.pop() {
             let source = declarations
                 .get(argument.requirement)
@@ -179,14 +193,20 @@ pub(crate) fn validate(elaboration: &Elaboration) -> Checked<()> {
             "generic reach summary differs from its lowered calls",
         ));
     }
+    let machines = &elaboration.module.machines;
     for declaration in &elaboration.generic_callable_declarations {
         let id = declaration.machine;
-        let position = elaboration
-            .module
-            .machines
-            .binary_search_by_key(&id, |row| row.id)
-            .map_err(|_| fault(id, "generic declaration has no exact body"))?;
-        let machine = &elaboration.module.machines[position];
+        let machine = usize::try_from(id.get() - 1)
+            .ok()
+            .and_then(|slot| machines.get(slot))
+            .filter(|row| row.id == id)
+            .or_else(|| {
+                machines
+                    .binary_search_by_key(&id, |row| row.id)
+                    .ok()
+                    .map(|position| &machines[position])
+            })
+            .ok_or_else(|| fault(id, "generic declaration has no exact body"))?;
         if machine.blocks.is_empty()
             || machine.declaration.is_some()
             || elaboration.generic_binders.is_empty()
