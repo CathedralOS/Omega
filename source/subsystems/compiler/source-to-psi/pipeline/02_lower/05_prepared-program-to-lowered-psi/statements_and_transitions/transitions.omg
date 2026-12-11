@@ -1,0 +1,181 @@
+// Stage 05 transition lowering: zero-allocation static arm labels,
+// header validation, pattern/guard condition planning, and case-arm
+// dispatch classification (mirroring read/bodies/transitions.rs).
+
+public const TRANS_OK: u64 = 0u64;
+public const TRANS_FOREIGN: u64 = 1u64;
+public const TRANS_UNSERVED: u64 = 2u64;
+public const TRANS_REJECT: u64 = 3u64;
+
+public const LABEL_NONE: u64 = 0u64;
+public const LABEL_WILDCARD: u64 = 1u64;
+public const LABEL_TRUE: u64 = 2u64;
+public const LABEL_FALSE: u64 = 3u64;
+
+public const COND_NONE: u64 = 0u64;
+public const COND_GUARD: u64 = 1u64;
+public const COND_REDUCED_TESTS: u64 = 2u64;
+
+public data TransitionConditionPlan [copy] {
+    status: u64;
+    kind: u64;
+    non_empty_tests: u64;
+}
+
+// Mirrors transitions.rs::transition static arm-label selection (zero String formatting).
+public machine transition_arm_label(
+    has_guard: bool,
+    pattern_count: u64,
+    guard_is_strict_eq_bool: bool,
+    guard_bool_value: bool
+) -> u64 {
+    match !has_guard && pattern_count == 0u64 {
+        true -> LABEL_WILDCARD,
+        false ->
+            match has_guard && pattern_count == 1u64 && guard_is_strict_eq_bool {
+                false -> LABEL_NONE,
+                true ->
+                    match guard_bool_value {
+                        true -> LABEL_TRUE,
+                        false -> LABEL_FALSE
+                    }
+            }
+    }
+}
+
+// Mirrors transitions.rs::transition header validation.
+public machine validate_transition_header(
+    has_continuation: bool,
+    proof_selector_count: u64
+) -> u64 {
+    match has_continuation {
+        true -> TRANS_FOREIGN,
+        false ->
+            match proof_selector_count > 0u64 {
+                true -> TRANS_UNSERVED,
+                false -> TRANS_OK
+            }
+    }
+}
+
+machine count_present_tests(
+    test_present: @[bool],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= test_present.length
+    requires acc <= idx
+    ensures result <= test_present.length
+    terminates?
+{
+    match idx < test_present.length {
+        false -> acc,
+        true -> {
+            let next_acc: u64 = match test_present[idx] {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_present_tests(test_present, idx + 1u64, next_acc)
+        }
+    }
+}
+
+// Mirrors transitions.rs::transition_predicate condition combination.
+public machine plan_transition_condition(
+    has_guard: bool,
+    has_row_guard: bool,
+    guard_is_conjunction: bool,
+    row_matches_tests: bool,
+    guard_is_bool: bool,
+    test_present: @[bool]
+) -> TransitionConditionPlan
+    requires test_present.length <= 128u64
+    terminates?
+{
+    match test_present.length == 0u64 {
+        true ->
+            match has_guard {
+                false -> TransitionConditionPlan { status: TRANS_OK, kind: COND_NONE, non_empty_tests: 0u64 },
+                true ->
+                    match guard_is_bool {
+                        true -> TransitionConditionPlan { status: TRANS_OK, kind: COND_GUARD, non_empty_tests: 0u64 },
+                        false -> TransitionConditionPlan { status: TRANS_REJECT, kind: COND_NONE, non_empty_tests: 0u64 }
+                    }
+            },
+        false -> {
+            let present: u64 = count_present_tests(test_present, 0u64, 0u64);
+            match has_guard {
+                true ->
+                    match has_row_guard && !guard_is_conjunction {
+                        true -> TransitionConditionPlan {
+                                status: TRANS_FOREIGN,
+                                kind: COND_NONE,
+                                non_empty_tests: present
+                            },
+                        false ->
+                            match !row_matches_tests {
+                                true -> TransitionConditionPlan {
+                                        status: TRANS_FOREIGN,
+                                        kind: COND_NONE,
+                                        non_empty_tests: present
+                                    },
+                                false ->
+                                    match present == 0u64 && !has_row_guard {
+                                        true -> TransitionConditionPlan { status: TRANS_OK, kind: COND_NONE, non_empty_tests: 0u64 },
+                                        false ->
+                                            match guard_is_bool {
+                                                true -> TransitionConditionPlan { status: TRANS_OK, kind: COND_GUARD, non_empty_tests: present },
+                                                false -> TransitionConditionPlan {
+                                                        status: TRANS_REJECT,
+                                                        kind: COND_NONE,
+                                                        non_empty_tests: present
+                                                    }
+                                            }
+                                    }
+                            }
+                    },
+                false ->
+                    match present == 0u64 {
+                        true -> TransitionConditionPlan { status: TRANS_OK, kind: COND_NONE, non_empty_tests: 0u64 },
+                        false -> TransitionConditionPlan {
+                                status: TRANS_OK,
+                                kind: COND_REDUCED_TESTS,
+                                non_empty_tests: present
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors transitions.rs::names_case.
+public machine pattern_names_case(
+    head_valid: bool,
+    head_is_name: bool,
+    named_is_all_field_data: bool
+) -> bool {
+    match !head_valid {
+        true -> false,
+        false ->
+            match !head_is_name {
+                true -> true,
+                false -> !named_is_all_field_data
+            }
+    }
+}
+
+// Mirrors transitions.rs::case_arm.
+public machine is_case_arm(
+    subject_count: u64,
+    pattern_count: u64,
+    head_valid: bool,
+    names_domain: bool,
+    names_case: bool,
+    is_structural: bool,
+    has_empty_dispatch_subject: bool
+) -> bool {
+    match subject_count > 1u64 {
+        true -> false,
+        false -> (pattern_count == 1u64 && head_valid && !names_domain && (names_case || !is_structural)) || has_empty_dispatch_subject
+    }
+}

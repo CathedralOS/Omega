@@ -1,0 +1,219 @@
+use statements.omg as stmts;
+use transitions.omg as trans;
+
+public trait Stage05StatementsAndTransitionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_type_const_checks_unary_peel_and_generic_walk()
+    satisfies Stage05StatementsAndTransitionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Nodes:
+    // 0: Named (u64)
+    // 1: Reference -> 0 (@u64) — peels cleanly with zero work stack!
+    // 2: ConstExpr (closed/trivial) — skipped
+    // 3: ConstExpr (open expr_id=77)
+    // 4: ConstExpr (open expr_id=88)
+    // 5: Generic with args [2, 3, 4]
+    // 6: Reference -> 5 (@Generic<...>) — peels to 5 then walks args in source order [77, 88].
+    let nodes: [|stmts|::TypeRefNode; 7] = [
+        |stmts|::TypeRefNode {
+            kind: |stmts|::TREF_NAMED,
+            child: 0u64,
+            args_start: 0u64,
+            args_len: 0u64,
+            is_closed_or_trivial: false,
+            expr_id: 0u64
+        },
+        |stmts|::TypeRefNode {
+            kind: |stmts|::TREF_REFERENCE,
+            child: 0u64,
+            args_start: 0u64,
+            args_len: 0u64,
+            is_closed_or_trivial: false,
+            expr_id: 0u64
+        },
+        |stmts|::TypeRefNode {
+            kind: |stmts|::TREF_CONST_EXPR,
+            child: 0u64,
+            args_start: 0u64,
+            args_len: 0u64,
+            is_closed_or_trivial: true,
+            expr_id: 11u64
+        },
+        |stmts|::TypeRefNode {
+            kind: |stmts|::TREF_CONST_EXPR,
+            child: 0u64,
+            args_start: 0u64,
+            args_len: 0u64,
+            is_closed_or_trivial: false,
+            expr_id: 77u64
+        },
+        |stmts|::TypeRefNode {
+            kind: |stmts|::TREF_CONST_EXPR,
+            child: 0u64,
+            args_start: 0u64,
+            args_len: 0u64,
+            is_closed_or_trivial: false,
+            expr_id: 88u64
+        },
+        |stmts|::TypeRefNode {
+            kind: |stmts|::TREF_GENERIC,
+            child: 0u64,
+            args_start: 0u64,
+            args_len: 3u64,
+            is_closed_or_trivial: false,
+            expr_id: 0u64
+        },
+        |stmts|::TypeRefNode {
+            kind: |stmts|::TREF_REFERENCE,
+            child: 5u64,
+            args_start: 0u64,
+            args_len: 0u64,
+            is_closed_or_trivial: false,
+            expr_id: 0u64
+        }
+    ];
+    let args: [u64; 3] = [2u64, 3u64, 4u64];
+    mutable work: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable out: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    // @u64 exits via zero-stack unary peel!
+    let r_ref: |stmts|::ConstCheckResult = |stmts|::collect_type_const_checks(
+        false,
+        true,
+        false,
+        false,
+        @nodes[..],
+        @args[..],
+        1u64,
+        @mutable work[..],
+        @mutable out[..]
+    );
+    assert_true(!r_ref.used_work_stack && r_ref.out_len == 0u64);
+
+    // Direct open ConstExpr collects without touching work stack.
+    let r_ce: |stmts|::ConstCheckResult = |stmts|::collect_type_const_checks(
+        false,
+        true,
+        false,
+        false,
+        @nodes[..],
+        @args[..],
+        3u64,
+        @mutable work[..],
+        @mutable out[..]
+    );
+    assert_true(!r_ce.used_work_stack && r_ce.out_len == 1u64 && out[0u64] == 77u64);
+
+    // @Generic<closed, 77, 88> peels Reference, walks Generic args in source order [77, 88].
+    let r_gen: |stmts|::ConstCheckResult = |stmts|::collect_type_const_checks(
+        false,
+        true,
+        false,
+        false,
+        @nodes[..],
+        @args[..],
+        6u64,
+        @mutable work[..],
+        @mutable out[..]
+    );
+    assert_true(r_gen.used_work_stack && r_gen.out_len == 2u64);
+    assert_true(out[0u64] == 77u64 && out[1u64] == 88u64);
+}
+
+public machine test_cite_theorem_whole_replacement_and_write_refusal()
+    satisfies Stage05StatementsAndTransitionsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|stmts|::can_cite_theorem(false, true, false, false, false, false, false, false, true));
+    assert_true(!|stmts|::can_cite_theorem(true, true, false, false, false, false, false, false, true));
+    assert_true(!|stmts|::can_cite_theorem(false, true, false, false, false, false, false, true, true));
+
+    assert_true(|stmts|::check_whole_replacement(true, false, false) == |stmts|::STMT_REJECT);
+    assert_true(|stmts|::check_whole_replacement(true, false, true) == |stmts|::STMT_OK);
+    assert_true(|stmts|::check_whole_replacement(true, true, false) == |stmts|::STMT_OK);
+
+    assert_true(|stmts|::classify_write_refusal(false, |stmts|::BORROW_SHARED) == |stmts|::STMT_REF_ACCESS_VIOLATION);
+    assert_true(|stmts|::classify_write_refusal(false, |stmts|::BORROW_NONE) == |stmts|::STMT_IMMUTABLE_OWNED);
+    assert_true(|stmts|::classify_write_refusal(true, |stmts|::BORROW_SHARED) == |stmts|::STMT_REJECT);
+}
+
+public machine test_transition_arm_labels_and_header_validation()
+    satisfies Stage05StatementsAndTransitionsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|trans|::transition_arm_label(false, 0u64, false, false) == |trans|::LABEL_WILDCARD);
+    assert_true(|trans|::transition_arm_label(true, 1u64, true, true) == |trans|::LABEL_TRUE);
+    assert_true(|trans|::transition_arm_label(true, 1u64, true, false) == |trans|::LABEL_FALSE);
+    assert_true(|trans|::transition_arm_label(true, 2u64, true, true) == |trans|::LABEL_NONE);
+
+    assert_true(|trans|::validate_transition_header(true, 0u64) == |trans|::TRANS_FOREIGN);
+    assert_true(|trans|::validate_transition_header(false, 2u64) == |trans|::TRANS_UNSERVED);
+    assert_true(|trans|::validate_transition_header(false, 0u64) == |trans|::TRANS_OK);
+}
+
+public machine test_transition_condition_plan_and_case_arm_dispatch()
+    satisfies Stage05StatementsAndTransitionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let all_none: [bool; 2] = [false, false];
+    let mixed: [bool; 3] = [true, false, true];
+
+    // Unguarded product binding with no field tests yields COND_NONE.
+    let p0: |trans|::TransitionConditionPlan = |trans|::plan_transition_condition(true, false, false, true, true, @all_none[..]);
+    assert_true(p0.status == |trans|::TRANS_OK && p0.kind == |trans|::COND_NONE);
+
+    // Missing conjunction when has_row_guard is true -> TRANS_FOREIGN.
+    let p_bad: |trans|::TransitionConditionPlan = |trans|::plan_transition_condition(true, true, false, true, true, @mixed[..]);
+    assert_true(p_bad.status == |trans|::TRANS_FOREIGN);
+
+    // No guard with 2 present pattern tests -> COND_REDUCED_TESTS.
+    let p_red: |trans|::TransitionConditionPlan = |trans|::plan_transition_condition(false, false, false, true, true, @mixed[..]);
+    assert_true(p_red.status == |trans|::TRANS_OK && p_red.kind == |trans|::COND_REDUCED_TESTS && p_red.non_empty_tests == 2u64);
+
+    // Case-arm classification.
+    assert_true(|trans|::pattern_names_case(true, true, false));
+    assert_true(!|trans|::pattern_names_case(true, true, true));
+    assert_true(|trans|::is_case_arm(1u64, 1u64, true, false, true, true, false));
+    assert_true(!|trans|::is_case_arm(2u64, 1u64, true, false, true, true, false));
+    assert_true(|trans|::is_case_arm(1u64, 1u64, false, false, false, true, true));
+}
