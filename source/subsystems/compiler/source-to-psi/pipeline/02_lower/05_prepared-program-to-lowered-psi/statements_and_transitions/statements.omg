@@ -1,0 +1,237 @@
+// Stage 05 statement lowering: type-annotation const-argument checks with
+// zero-stack unary peeling, theorem citation classification, whole-replacement
+// checks, and write-refusal classification (mirroring read/bodies/statements.rs).
+
+public const STMT_OK: u64 = 0u64;
+public const STMT_REJECT: u64 = 1u64;
+public const STMT_REF_ACCESS_VIOLATION: u64 = 2u64;
+public const STMT_IMMUTABLE_OWNED: u64 = 3u64;
+
+public const TREF_NAMED: u64 = 0u64;
+public const TREF_GENERIC: u64 = 1u64;
+public const TREF_REFERENCE: u64 = 2u64;
+public const TREF_FIXED_ARRAY: u64 = 3u64;
+public const TREF_SLICE: u64 = 4u64;
+public const TREF_CONSTRAINED: u64 = 5u64;
+public const TREF_CONST_EXPR: u64 = 6u64;
+
+public const BORROW_NONE: u64 = 0u64;
+public const BORROW_SHARED: u64 = 1u64;
+public const BORROW_MUTABLE: u64 = 2u64;
+
+public data TypeRefNode [copy] {
+    kind: u64;
+    child: u64;
+    args_start: u64;
+    args_len: u64;
+    is_closed_or_trivial: bool;
+    expr_id: u64;
+}
+
+public data ConstCheckResult [copy] {
+    used_work_stack: bool;
+    out_len: u64;
+}
+
+machine peel_unary_ref(
+    nodes: @[TypeRefNode],
+    cur: u64,
+    fuel: u64
+) -> u64
+    requires cur < nodes.length
+    ensures result < nodes.length
+    terminates?
+{
+    match fuel == 0u64 {
+        true -> cur,
+        false -> {
+            let n: TypeRefNode = nodes[cur];
+            let is_unary: bool = n.kind == TREF_REFERENCE || n.kind == TREF_FIXED_ARRAY || n.kind == TREF_SLICE || n.kind == TREF_CONSTRAINED;
+            match is_unary && n.child < nodes.length {
+                true -> peel_unary_ref(nodes, n.child, fuel - 1u64),
+                false -> cur
+            }
+        }
+    }
+}
+
+machine push_rev_args(
+    arg_handles: @[u64],
+    start: u64,
+    remaining: u64,
+    work: @mutable [u64],
+    sp: u64
+) -> u64
+    requires start <= arg_handles.length
+    requires remaining <= arg_handles.length - start
+    requires sp <= work.length
+    ensures result <= work.length
+    terminates?
+{
+    match remaining == 0u64 {
+        true -> sp,
+        false ->
+            match sp < work.length {
+                false -> sp,
+                true -> {
+                    let pos: u64 = start + (remaining - 1u64);
+                    work[sp] = arg_handles[pos];
+                    push_rev_args(arg_handles, start, remaining - 1u64, work, sp + 1u64)
+                }
+            }
+    }
+}
+
+machine walk_const_checks_loop(
+    nodes: @[TypeRefNode],
+    arg_handles: @[u64],
+    work: @mutable [u64],
+    sp: u64,
+    out_exprs: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires work.length <= 64u64
+    requires sp <= work.length
+    requires out_len <= out_exprs.length
+    ensures result <= out_exprs.length
+    terminates?
+{
+    match sp == 0u64 {
+        true -> out_len,
+        false -> {
+            let top: u64 = sp - 1u64;
+            let cur: u64 = work[top];
+            match cur < nodes.length {
+                false -> walk_const_checks_loop(nodes, arg_handles, work, top, out_exprs, out_len),
+                true -> {
+                    let n: TypeRefNode = nodes[cur];
+                    match n.kind {
+                        1u64 ->
+                            match n.args_start <= arg_handles.length && n.args_len <= arg_handles.length - n.args_start {
+                                false -> walk_const_checks_loop(nodes, arg_handles, work, top, out_exprs, out_len),
+                                true -> {
+                                    let next_sp: u64 = push_rev_args(arg_handles, n.args_start, n.args_len, work, top);
+                                    walk_const_checks_loop(nodes, arg_handles, work, next_sp, out_exprs, out_len)
+                                }
+                            },
+                        2u64 -> {
+                            work[top] = n.child;
+                            walk_const_checks_loop(nodes, arg_handles, work, sp, out_exprs, out_len)
+                        },
+                        3u64 -> {
+                            work[top] = n.child;
+                            walk_const_checks_loop(nodes, arg_handles, work, sp, out_exprs, out_len)
+                        },
+                        4u64 -> {
+                            work[top] = n.child;
+                            walk_const_checks_loop(nodes, arg_handles, work, sp, out_exprs, out_len)
+                        },
+                        5u64 -> {
+                            work[top] = n.child;
+                            walk_const_checks_loop(nodes, arg_handles, work, sp, out_exprs, out_len)
+                        },
+                        6u64 ->
+                            match !n.is_closed_or_trivial && out_len < out_exprs.length {
+                                true -> {
+                                    out_exprs[out_len] = n.expr_id;
+                                    walk_const_checks_loop(nodes, arg_handles, work, top, out_exprs, out_len + 1u64)
+                                },
+                                false -> walk_const_checks_loop(nodes, arg_handles, work, top, out_exprs, out_len)
+                            },
+                        _ -> walk_const_checks_loop(nodes, arg_handles, work, top, out_exprs, out_len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors statements.rs::type_const_argument_checks with a zero-stack unary peel fast path.
+public machine collect_type_const_checks(
+    is_mathematical: bool,
+    is_relevant: bool,
+    type_is_inferred: bool,
+    names_indexed_data: bool,
+    nodes: @[TypeRefNode],
+    arg_handles: @[u64],
+    root: u64,
+    work: @mutable [u64],
+    out_exprs: @mutable [u64]
+) -> ConstCheckResult
+    requires work.length <= 64u64
+    ensures result.out_len <= out_exprs.length
+    terminates?
+{
+    match is_mathematical || !is_relevant || type_is_inferred || names_indexed_data || root >= nodes.length {
+        true -> ConstCheckResult { used_work_stack: false, out_len: 0u64 },
+        false -> {
+            let peeled: u64 = peel_unary_ref(nodes, root, 64u64);
+            let node: TypeRefNode = nodes[peeled];
+            match node.kind {
+                0u64 -> ConstCheckResult { used_work_stack: false, out_len: 0u64 },
+                6u64 ->
+                    match !node.is_closed_or_trivial && out_exprs.length > 0u64 {
+                        true -> {
+                            out_exprs[0u64] = node.expr_id;
+                            ConstCheckResult { used_work_stack: false, out_len: 1u64 }
+                        },
+                        false -> ConstCheckResult { used_work_stack: false, out_len: 0u64 }
+                    },
+                1u64 ->
+                    match work.length > 0u64 && node.args_start <= arg_handles.length && node.args_len <= arg_handles.length - node.args_start {
+                        false -> ConstCheckResult { used_work_stack: false, out_len: 0u64 },
+                        true -> {
+                            let sp0: u64 = push_rev_args(arg_handles, node.args_start, node.args_len, work, 0u64);
+                            let cnt: u64 = walk_const_checks_loop(nodes, arg_handles, work, sp0, out_exprs, 0u64);
+                            ConstCheckResult { used_work_stack: true, out_len: cnt }
+                        }
+                    },
+                _ -> ConstCheckResult { used_work_stack: false, out_len: 0u64 }
+            }
+        }
+    }
+}
+
+// Mirrors statements.rs::cite_theorem eligibility check.
+public machine can_cite_theorem(
+    is_mathematical: bool,
+    is_direct_machine_call: bool,
+    has_required_contract: bool,
+    has_static_reach_binding: bool,
+    has_designated: bool,
+    has_forwarded_binders: bool,
+    has_static_reach_args: bool,
+    has_proof_args: bool,
+    is_family_theorem: bool
+) -> bool {
+    !is_mathematical && is_direct_machine_call && !has_required_contract && !has_static_reach_binding && !has_designated && !has_forwarded_binders
+        && !has_static_reach_args && !has_proof_args && is_family_theorem
+}
+
+// Mirrors statements.rs::require_whole_replacement.
+public machine check_whole_replacement(
+    is_borrowed: bool,
+    is_homed: bool,
+    referent_is_value: bool
+) -> u64 {
+    match is_borrowed && !is_homed && !referent_is_value {
+        true -> STMT_REJECT,
+        false -> STMT_OK
+    }
+}
+
+// Mirrors statements.rs::assignment write_refusal classification.
+public machine classify_write_refusal(
+    erased: bool,
+    borrow_access: u64
+) -> u64 {
+    match erased {
+        true -> STMT_REJECT,
+        false ->
+            match borrow_access {
+                1u64 -> STMT_REF_ACCESS_VIOLATION,
+                0u64 -> STMT_IMMUTABLE_OWNED,
+                _ -> STMT_REJECT
+            }
+    }
+}
