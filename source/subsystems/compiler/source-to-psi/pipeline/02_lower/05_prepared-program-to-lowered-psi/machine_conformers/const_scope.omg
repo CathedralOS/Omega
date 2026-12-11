@@ -1,0 +1,688 @@
+// Stage 05 machine const-scope preparation, formal value-ID allocation, and
+// topological type-equation assumption (`read/bodies/machine/const_scope.rs`).
+
+public const CS_OK: u64 = 0u64;
+public const CS_FOREIGN: u64 = 1u64;
+public const CS_REJECTED: u64 = 2u64;
+
+public data ConstBinderRow [copy] {
+    symbol_valid: bool;
+    symbol: u64;
+    is_named_scalar: bool;
+    is_declared: bool;
+    scalar_tag: u64;
+}
+
+public data FormalShapeRow [copy] {
+    declared: bool;
+    erased: bool;
+    borrowed: bool;
+}
+
+public data ConstBindingOut [copy] {
+    symbol: u64;
+    value_id: u64;
+    scalar_tag: u64;
+}
+
+public data ConstPrepareResult [copy] {
+    status: u64;
+    binding_count: u64;
+    total_value_ids: u64;
+    needs_source_scope_clone: bool;
+}
+
+public data TypeEquationRow [copy] {
+    param_valid: bool;
+    param_symbol: u64;
+    param_in_scope: bool;
+    param_is_rigid: bool;
+    def_valid: bool;
+    dep_start: u64;
+    dep_len: u64;
+}
+
+public data TopoResult [copy] {
+    status: u64;
+    order_count: u64;
+}
+
+public machine has_invalid_or_dup_symbol_loop(
+    binders: @[ConstBinderRow],
+    idx: u64,
+    prev_sym: u64,
+    strictly_sorted: bool
+) -> u64
+    requires idx <= binders.length
+    terminates by binders.length - idx
+{
+    match idx >= binders.length {
+        true ->
+            match strictly_sorted {
+                true -> 0u64,
+                false -> 1u64
+            },
+        false -> {
+            let b: ConstBinderRow = binders[idx];
+            match !b.symbol_valid {
+                true -> 2u64,
+                false -> {
+                    let next_sorted: bool = strictly_sorted && (idx == 0u64 || prev_sym < b.symbol);
+                    has_invalid_or_dup_symbol_loop(binders, idx + 1u64, b.symbol, next_sorted)
+                }
+            }
+        }
+    }
+}
+
+public machine any_duplicate_pair_inner(
+    binders: @[ConstBinderRow],
+    target_sym: u64,
+    idx: u64
+) -> bool
+    requires idx <= binders.length
+    terminates by binders.length - idx
+{
+    match idx >= binders.length {
+        true -> false,
+        false ->
+            match binders[idx].symbol == target_sym {
+                true -> true,
+                false -> any_duplicate_pair_inner(binders, target_sym, idx + 1u64)
+            }
+    }
+}
+
+public machine any_duplicate_pair_loop(
+    binders: @[ConstBinderRow],
+    idx: u64
+) -> bool
+    requires idx <= binders.length
+    terminates by binders.length - idx
+{
+    match idx >= binders.length {
+        true -> false,
+        false ->
+            match any_duplicate_pair_inner(binders, binders[idx].symbol, idx + 1u64) {
+                true -> true,
+                false -> any_duplicate_pair_loop(binders, idx + 1u64)
+            }
+    }
+}
+
+// Fast-paths empty, single, and already-strictly-sorted binder rosters.
+public machine validate_const_binders(
+    binders: @[ConstBinderRow]
+) -> u64 {
+    match binders.length == 0u64 {
+        true -> CS_OK,
+        false -> {
+            let scan: u64 = has_invalid_or_dup_symbol_loop(binders, 0u64, 0u64, true);
+            match scan == 2u64 {
+                true -> CS_FOREIGN,
+                false ->
+                    match scan == 0u64 {
+                        true -> CS_OK,
+                        false ->
+                            match any_duplicate_pair_loop(binders, 0u64) {
+                                true -> CS_FOREIGN,
+                                false -> CS_OK
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine count_formal_value_ids_loop(
+    formals: @[FormalShapeRow],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= formals.length
+    requires acc <= 1000000u64
+    terminates by formals.length - idx
+    ensures result <= 1000000u64
+{
+    match idx >= formals.length {
+        true -> acc,
+        false -> {
+            let f: FormalShapeRow = formals[idx];
+            let step: u64 = match f.declared && !f.erased {
+                true -> 1u64,
+                false -> 0u64
+            };
+            match acc >= 1000000u64 {
+                true -> acc,
+                false -> count_formal_value_ids_loop(formals, idx + 1u64, acc + step)
+            }
+        }
+    }
+}
+
+public machine emit_const_bindings_loop(
+    binders: @[ConstBinderRow],
+    idx: u64,
+    next_val_id: u64,
+    out: @mutable [ConstBindingOut],
+    out_count: u64
+) -> ConstPrepareResult
+    requires idx <= binders.length
+    requires out_count <= out.length
+    requires next_val_id <= 2000000u64
+    terminates by binders.length - idx
+    ensures result.binding_count <= out.length
+{
+    match idx >= binders.length {
+        true -> ConstPrepareResult {
+                status: CS_OK,
+                binding_count: out_count,
+                total_value_ids: next_val_id,
+                needs_source_scope_clone: out_count > 0u64
+            },
+        false -> {
+            let b: ConstBinderRow = binders[idx];
+            match !b.is_declared {
+                true -> emit_const_bindings_loop(binders, idx + 1u64, next_val_id, out, out_count),
+                false ->
+                    match next_val_id >= 2000000u64 {
+                        true ->
+                            ConstPrepareResult {
+                                status: CS_FOREIGN,
+                                binding_count: out_count,
+                                total_value_ids: next_val_id,
+                                needs_source_scope_clone: false
+                            },
+                        false -> {
+                            let allocated_id: u64 = next_val_id + 1u64;
+                            match b.is_named_scalar {
+                                true ->
+                                    match out_count >= out.length {
+                                        true ->
+                                            ConstPrepareResult {
+                                                status: CS_FOREIGN,
+                                                binding_count: out_count,
+                                                total_value_ids: allocated_id,
+                                                needs_source_scope_clone: false
+                                            },
+                                        false -> {
+                                            out[out_count] = ConstBindingOut {
+                                                symbol: b.symbol,
+                                                value_id: allocated_id,
+                                                scalar_tag: b.scalar_tag
+                                            };
+                                            emit_const_bindings_loop(binders, idx + 1u64, allocated_id, out, out_count + 1u64)
+                                        }
+                                    },
+                                false -> emit_const_bindings_loop(binders, idx + 1u64, allocated_id, out, out_count)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine prepare_const_scope(
+    formals: @[FormalShapeRow],
+    binders: @[ConstBinderRow],
+    record_binder_count: u64,
+    extra_scalar_binders: u64,
+    has_declared_result: bool,
+    out: @mutable [ConstBindingOut]
+) -> ConstPrepareResult
+    ensures result.binding_count <= out.length
+{
+    match validate_const_binders(binders) != CS_OK {
+        true -> ConstPrepareResult {
+                status: CS_FOREIGN,
+                binding_count: 0u64,
+                total_value_ids: 0u64,
+                needs_source_scope_clone: false
+            },
+        false -> {
+            let formal_vals: u64 = count_formal_value_ids_loop(formals, 0u64, 0u64);
+            match formal_vals > 1000000u64 || extra_scalar_binders > 100000u64 {
+                true -> ConstPrepareResult {
+                        status: CS_FOREIGN,
+                        binding_count: 0u64,
+                        total_value_ids: 0u64,
+                        needs_source_scope_clone: false
+                    },
+                false -> {
+                    let res: ConstPrepareResult = emit_const_bindings_loop(binders, 0u64, formal_vals, out, 0u64);
+                    match res.status != CS_OK || res.total_value_ids > 2000000u64 {
+                        true -> res,
+                        false -> {
+                            let res_extra: u64 = match has_declared_result {
+                                true -> 1u64,
+                                false -> 0u64
+                            };
+                            let total_ids: u64 = res.total_value_ids + extra_scalar_binders + res_extra;
+                            ConstPrepareResult {
+                                status: CS_OK,
+                                binding_count: res.binding_count,
+                                total_value_ids: total_ids,
+                                needs_source_scope_clone: res.binding_count > 0u64 || record_binder_count > 0u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_eq_by_symbol_loop(
+    eqs: @[TypeEquationRow],
+    rigid_indices: @[u64],
+    rigid_count: u64,
+    sym: u64,
+    idx: u64
+) -> u64
+    requires rigid_count <= rigid_indices.length
+    requires idx <= rigid_count
+    terminates by rigid_count - idx
+    ensures result <= rigid_count
+{
+    match idx >= rigid_count {
+        true -> rigid_count,
+        false -> {
+            let eq_idx: u64 = rigid_indices[idx];
+            match eq_idx < eqs.length && eqs[eq_idx].param_symbol == sym {
+                true -> idx,
+                false -> find_eq_by_symbol_loop(eqs, rigid_indices, rigid_count, sym, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine collect_rigid_equations_loop(
+    eqs: @[TypeEquationRow],
+    idx: u64,
+    rigid_indices: @mutable [u64],
+    rigid_count: u64
+) -> TopoResult
+    requires idx <= eqs.length
+    requires rigid_count <= rigid_indices.length
+    terminates by eqs.length - idx
+    ensures result.order_count <= rigid_indices.length
+{
+    match idx >= eqs.length {
+        true -> TopoResult { status: CS_OK, order_count: rigid_count },
+        false -> {
+            let eq: TypeEquationRow = eqs[idx];
+            match !eq.param_valid || !eq.param_in_scope || !eq.def_valid {
+                true -> TopoResult { status: CS_FOREIGN, order_count: 0u64 },
+                false ->
+                    match !eq.param_is_rigid {
+                        true -> collect_rigid_equations_loop(eqs, idx + 1u64, rigid_indices, rigid_count),
+                        false ->
+                            match find_eq_by_symbol_loop(eqs, @rigid_indices[..], rigid_count, eq.param_symbol, 0u64) < rigid_count {
+                                true -> TopoResult { status: CS_REJECTED, order_count: 0u64 },
+                                false ->
+                                    match rigid_count >= rigid_indices.length {
+                                        true -> TopoResult { status: CS_FOREIGN, order_count: 0u64 },
+                                        false -> {
+                                            rigid_indices[rigid_count] = idx;
+                                            collect_rigid_equations_loop(eqs, idx + 1u64, rigid_indices, rigid_count + 1u64)
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine push_dep_nodes_loop(
+    eqs: @[TypeEquationRow],
+    dep_pool: @[u64],
+    rigid_indices: @[u64],
+    rigid_count: u64,
+    cur: u64,
+    end: u64,
+    stack_node: @mutable [u64],
+    stack_fin: @mutable [bool],
+    sp: u64
+) -> u64
+    requires rigid_count <= rigid_indices.length
+    requires cur <= end
+    requires end <= dep_pool.length
+    requires stack_node.length == stack_fin.length
+    requires sp <= stack_node.length
+    terminates by end - cur
+    ensures result <= stack_node.length
+{
+    match cur >= end {
+        true -> sp,
+        false -> {
+            let sym: u64 = dep_pool[cur];
+            let target: u64 = find_eq_by_symbol_loop(eqs, rigid_indices, rigid_count, sym, 0u64);
+            match target < rigid_count && sp < stack_node.length {
+                true -> {
+                    stack_node[sp] = target;
+                    stack_fin[sp] = false;
+                    push_dep_nodes_loop(eqs, dep_pool, rigid_indices, rigid_count, cur + 1u64, end, stack_node, stack_fin, sp + 1u64)
+                },
+                false -> push_dep_nodes_loop(eqs, dep_pool, rigid_indices, rigid_count, cur + 1u64, end, stack_node, stack_fin, sp)
+            }
+        }
+    }
+}
+
+public machine topo_dfs_loop(
+    eqs: @[TypeEquationRow],
+    dep_pool: @[u64],
+    rigid_indices: @[u64],
+    rigid_count: u64,
+    states: @mutable [u64],
+    stack_node: @mutable [u64],
+    stack_fin: @mutable [bool],
+    sp: u64,
+    order: @mutable [u64],
+    order_count: u64,
+    steps: u64
+) -> TopoResult
+    requires rigid_count <= rigid_indices.length
+    requires rigid_count <= states.length
+    requires stack_node.length == stack_fin.length
+    requires sp <= stack_node.length
+    requires order_count <= order.length
+    terminates by steps
+    ensures result.order_count <= order.length
+{
+    match sp == 0u64 {
+        true -> TopoResult { status: CS_OK, order_count: order_count },
+        false ->
+            match steps == 0u64 {
+                true -> TopoResult { status: CS_REJECTED, order_count: order_count },
+                false -> {
+                    let top: u64 = sp - 1u64;
+                    let node: u64 = stack_node[top];
+                    let fin: bool = stack_fin[top];
+                    match node >= rigid_count {
+                        true -> TopoResult { status: CS_FOREIGN, order_count: order_count },
+                        false ->
+                            match fin {
+                                true -> {
+                                    states[node] = 2u64;
+                                    match order_count >= order.length {
+                                        true -> TopoResult { status: CS_FOREIGN, order_count: order_count },
+                                        false -> {
+                                            order[order_count] = rigid_indices[node];
+                                            topo_dfs_loop(
+                                                eqs,
+                                                dep_pool,
+                                                rigid_indices,
+                                                rigid_count,
+                                                states,
+                                                stack_node,
+                                                stack_fin,
+                                                top,
+                                                order,
+                                                order_count + 1u64,
+                                                steps - 1u64
+                                            )
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let st: u64 = states[node];
+                                    match st == 2u64 {
+                                        true ->
+                                            topo_dfs_loop(
+                                                eqs,
+                                                dep_pool,
+                                                rigid_indices,
+                                                rigid_count,
+                                                states,
+                                                stack_node,
+                                                stack_fin,
+                                                top,
+                                                order,
+                                                order_count,
+                                                steps - 1u64
+                                            ),
+                                        false ->
+                                            match st == 1u64 {
+                                                true -> TopoResult { status: CS_REJECTED, order_count: 0u64 },
+                                                false -> {
+                                                    states[node] = 1u64;
+                                                    stack_node[top] = node;
+                                                    stack_fin[top] = true;
+                                                    let eq_idx: u64 = rigid_indices[node];
+                                                    match eq_idx >= eqs.length {
+                                                        true -> TopoResult { status: CS_FOREIGN, order_count: 0u64 },
+                                                        false -> {
+                                                            let eq: TypeEquationRow = eqs[eq_idx];
+                                                            match eq.dep_start > dep_pool.length || eq.dep_len > dep_pool.length - eq.dep_start {
+                                                                true -> TopoResult { status: CS_FOREIGN, order_count: 0u64 },
+                                                                false -> {
+                                                                    let dep_end: u64 = eq.dep_start + eq.dep_len;
+                                                                    let next_sp: u64 = push_dep_nodes_loop(
+                                                                        eqs,
+                                                                        dep_pool,
+                                                                        rigid_indices,
+                                                                        rigid_count,
+                                                                        eq.dep_start,
+                                                                        dep_end,
+                                                                        stack_node,
+                                                                        stack_fin,
+                                                                        top + 1u64
+                                                                    );
+                                                                    topo_dfs_loop(
+                                                                        eqs,
+                                                                        dep_pool,
+                                                                        rigid_indices,
+                                                                        rigid_count,
+                                                                        states,
+                                                                        stack_node,
+                                                                        stack_fin,
+                                                                        next_sp,
+                                                                        order,
+                                                                        order_count,
+                                                                        steps - 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine topo_roots_loop(
+    eqs: @[TypeEquationRow],
+    dep_pool: @[u64],
+    rigid_indices: @[u64],
+    rigid_count: u64,
+    states: @mutable [u64],
+    stack_node: @mutable [u64],
+    stack_fin: @mutable [bool],
+    order: @mutable [u64],
+    order_count: u64,
+    root: u64
+) -> TopoResult
+    requires rigid_count <= rigid_indices.length
+    requires rigid_count <= states.length
+    requires stack_node.length == stack_fin.length
+    requires stack_node.length >= 1u64
+    requires order_count <= order.length
+    requires root <= rigid_count
+    terminates by rigid_count - root
+    ensures result.order_count <= order.length
+{
+    match root >= rigid_count {
+        true -> TopoResult { status: CS_OK, order_count: order_count },
+        false ->
+            match states[root] == 2u64 {
+                true -> topo_roots_loop(eqs, dep_pool, rigid_indices, rigid_count, states, stack_node, stack_fin, order, order_count, root + 1u64),
+                false -> {
+                    stack_node[0u64] = root;
+                    stack_fin[0u64] = false;
+                    let res: TopoResult = topo_dfs_loop(
+                        eqs,
+                        dep_pool,
+                        rigid_indices,
+                        rigid_count,
+                        states,
+                        stack_node,
+                        stack_fin,
+                        1u64,
+                        order,
+                        order_count,
+                        64u64
+                    );
+                    match res.status != CS_OK {
+                        true -> res,
+                        false -> topo_roots_loop(eqs, dep_pool, rigid_indices, rigid_count, states, stack_node, stack_fin, order, res.order_count, root + 1u64)
+                    }
+                }
+            }
+    }
+}
+
+// O(1) empty fast path before collecting rigid type equations and topologically sorting them.
+public machine assume_type_equations(
+    eqs: @[TypeEquationRow],
+    dep_pool: @[u64],
+    order: @mutable [u64]
+) -> TopoResult
+    ensures result.order_count <= order.length
+{
+    match eqs.length == 0u64 {
+        true -> TopoResult { status: CS_OK, order_count: 0u64 },
+        false -> {
+            mutable rigid_indices: [u64; 16] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            let collected: TopoResult = collect_rigid_equations_loop(eqs, 0u64, @mutable rigid_indices[..], 0u64);
+            match collected.status != CS_OK || collected.order_count == 0u64 {
+                true -> TopoResult { status: collected.status, order_count: 0u64 },
+                false -> {
+                    mutable states: [u64; 16] = [
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
+                    ];
+                    mutable stack_node: [u64; 32] = [
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
+                    ];
+                    mutable stack_fin: [bool; 32] = [
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false
+                    ];
+                    topo_roots_loop(
+                        eqs,
+                        dep_pool,
+                        @rigid_indices[..],
+                        collected.order_count,
+                        @mutable states[..],
+                        @mutable stack_node[..],
+                        @mutable stack_fin[..],
+                        order,
+                        0u64,
+                        0u64
+                    )
+                }
+            }
+        }
+    }
+}
