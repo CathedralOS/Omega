@@ -1,0 +1,568 @@
+// Consumer-scoped semantic-binding policy input validation and preliminary
+// candidate binding proposal derivation.
+// Mirrors `source-rust/subsystems/package-manager/review/candidate/semantic_bindings.rs` 1:1.
+
+use review_set.omg as rs;
+
+public const BIND_OK: u8 = 0u8;
+public const BIND_ERR_CONSUMER_ABSENT: u8 = 1u8;
+public const BIND_ERR_CONTEXT_MISMATCH: u8 = 2u8;
+public const BIND_ERR_DUPLICATE_ROLE: u8 = 3u8;
+public const BIND_ERR_INVALID_CANDIDATE: u8 = 4u8;
+public const BIND_ERR_CAPACITY: u8 = 5u8;
+
+public const MAX_SEEN_ROLES: u64 = 64u64;
+public const MAX_CONSUMERS: u64 = 32u64;
+public const MAX_BINDINGS_PER_CONSUMER: u64 = 8u64;
+
+public data ConsumerScopedSemanticBindingReviewInput [copy] {
+    consumer: u32;
+    checked_context: |rs|::PackageCheckedContext;
+    binding: |rs|::SemanticBindingEntry;
+}
+
+public data OccurrenceRosterEntry [copy] {
+    package_id: u32;
+    purpose: u8;
+}
+
+public data ConsumerBindingGroup [copy] {
+    consumer: u32;
+    purpose: u8;
+    binding_count: u64;
+    bindings: [|rs|::SemanticBindingEntry; 8];
+}
+
+public data ConsumerSemanticBindingsTable [copy] {
+    groups: [ConsumerBindingGroup; 32];
+    group_count: u64;
+}
+
+public data SemanticBindingsResult [copy] {
+    status: u8;
+    consumer: u32;
+    role: u8;
+}
+
+public data CandidateInputsResult [copy] {
+    status: u8;
+    consumer: u32;
+    role: u8;
+    count: u64;
+}
+
+data RoleKey [copy] {
+    consumer: u32;
+    purpose: u8;
+    role: u8;
+}
+
+data SearchSlot [copy] {
+    found: bool;
+    slot: u64;
+}
+
+machine cmp_u32(
+    a: u32,
+    b: u32
+) -> i8 {
+    match a < b {
+        true -> -1i8,
+        _ ->
+            match a > b {
+                true -> 1i8,
+                _ -> 0i8
+            }
+    }
+}
+
+machine cmp_u8(
+    a: u8,
+    b: u8
+) -> i8 {
+    match a < b {
+        true -> -1i8,
+        _ ->
+            match a > b {
+                true -> 1i8,
+                _ -> 0i8
+            }
+    }
+}
+
+machine role_key_cmp(
+    a: RoleKey,
+    b: RoleKey
+) -> i8 {
+    let c0: i8 = cmp_u32(a.consumer, b.consumer);
+    match c0 != 0i8 {
+        true -> c0,
+        _ -> {
+            let c1: i8 = cmp_u8(a.purpose, b.purpose);
+            match c1 != 0i8 {
+                true -> c1,
+                _ -> cmp_u8(a.role, b.role)
+            }
+        }
+    }
+}
+
+machine consumer_key_cmp(
+    a_consumer: u32,
+    a_purpose: u8,
+    b_consumer: u32,
+    b_purpose: u8
+) -> i8 {
+    let c0: i8 = cmp_u32(a_consumer, b_consumer);
+    match c0 != 0i8 {
+        true -> c0,
+        _ -> cmp_u8(a_purpose, b_purpose)
+    }
+}
+
+machine roster_contains(
+    roster: @[OccurrenceRosterEntry],
+    package_id: u32,
+    purpose: u8
+) -> bool {
+    scan(roster, package_id, purpose, 0u64)
+
+    machine scan(
+        roster: @[OccurrenceRosterEntry],
+        package_id: u32,
+        purpose: u8,
+        i: u64
+    ) -> bool
+        requires i <= roster.length
+        terminates by roster.length - i
+    {
+        transition i < roster.length {
+            true ->
+                match roster[i].package_id == package_id && roster[i].purpose == purpose {
+                    true -> true,
+                    _ -> scan(roster, package_id, purpose, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+}
+
+machine bsearch_role_key(
+    keys: @[RoleKey],
+    count: u64,
+    needle: RoleKey
+) -> SearchSlot
+    requires count <= keys.length
+    ensures result.slot <= count
+{
+    let pos: u64 = lower_bound(keys, count, needle, 0u64, count);
+    match pos < count && role_key_cmp(keys[pos], needle) == 0i8 {
+        true -> SearchSlot { found: true, slot: pos },
+        _ -> SearchSlot { found: false, slot: pos }
+    }
+
+    machine lower_bound(
+        keys: @[RoleKey],
+        count: u64,
+        needle: RoleKey,
+        lo: u64,
+        span: u64
+    ) -> u64
+        requires count <= keys.length && lo <= count && span <= count - lo
+        ensures result <= count
+        terminates by span
+    {
+        transition span > 0u64 {
+            true -> {
+                let half: u64 = span / 2u64;
+                let rem: u64 = span - half;
+                match half < span && half <= count - lo && rem >= 1u64 {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match role_key_cmp(keys[mid], needle) < 0i8 {
+                            true -> lower_bound(keys, count, needle, mid + 1u64, rem - 1u64),
+                            _ -> lower_bound(keys, count, needle, lo, half)
+                        }
+                    },
+                    _ -> lo
+                }
+            },
+            _ -> lo
+        }
+    }
+}
+
+machine insert_role_key(
+    keys: @mutable [RoleKey],
+    count: u64,
+    slot: u64,
+    key: RoleKey
+)
+    requires count < keys.length && slot <= count
+{
+    shift_up(keys, slot, count);
+    keys[slot] = key;
+
+    machine shift_up(
+        keys: @mutable [RoleKey],
+        slot: u64,
+        k: u64
+    )
+        requires slot <= k && k < keys.length
+        terminates by k - slot
+    {
+        transition k > slot {
+            true -> {
+                keys[k] = keys[k - 1u64];
+                shift_up(keys, slot, k - 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine bsearch_consumer_group(
+    groups: @[ConsumerBindingGroup],
+    count: u64,
+    consumer: u32,
+    purpose: u8
+) -> SearchSlot
+    requires count <= groups.length
+    ensures result.slot <= count
+{
+    let pos: u64 = lower_bound(groups, count, consumer, purpose, 0u64, count);
+    match pos < count && consumer_key_cmp(groups[pos].consumer, groups[pos].purpose, consumer, purpose) == 0i8 {
+        true -> SearchSlot { found: true, slot: pos },
+        _ -> SearchSlot { found: false, slot: pos }
+    }
+
+    machine lower_bound(
+        groups: @[ConsumerBindingGroup],
+        count: u64,
+        consumer: u32,
+        purpose: u8,
+        lo: u64,
+        span: u64
+    ) -> u64
+        requires count <= groups.length && lo <= count && span <= count - lo
+        ensures result <= count
+        terminates by span
+    {
+        transition span > 0u64 {
+            true -> {
+                let half: u64 = span / 2u64;
+                let rem: u64 = span - half;
+                match half < span && half <= count - lo && rem >= 1u64 {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        match consumer_key_cmp(groups[mid].consumer, groups[mid].purpose, consumer, purpose) < 0i8 {
+                            true -> lower_bound(groups, count, consumer, purpose, mid + 1u64, rem - 1u64),
+                            _ -> lower_bound(groups, count, consumer, purpose, lo, half)
+                        }
+                    },
+                    _ -> lo
+                }
+            },
+            _ -> lo
+        }
+    }
+}
+
+machine insert_consumer_group(
+    out: @mutable ConsumerSemanticBindingsTable,
+    slot: u64,
+    group: ConsumerBindingGroup
+)
+    requires out.group_count < MAX_CONSUMERS && slot <= out.group_count
+{
+    let count: u64 = out.group_count;
+    shift_up(out, slot, count);
+    out.groups[slot] = group;
+    out.group_count = count + 1u64;
+
+    machine shift_up(
+        out: @mutable ConsumerSemanticBindingsTable,
+        slot: u64,
+        k: u64
+    )
+        requires slot <= k && k < MAX_CONSUMERS
+        terminates by k - slot
+    {
+        transition k > slot {
+            true -> {
+                out.groups[k] = out.groups[k - 1u64];
+                shift_up(out, slot, k - 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Mirrors `semantic_bindings.rs::semantic_bindings_by_consumer`:
+// Validates consumer custody, occurrence context, target/execution-profile
+// agreement, and role uniqueness per `(consumer, purpose)`, grouping admitted
+// bindings in canonical `(consumer, purpose)` order.
+public machine semantic_bindings_by_consumer(
+    closure: @|rs|::SourceCustodyClosure,
+    target_profile_id: u32,
+    has_execution_profile: bool,
+    execution_profile_id: u32,
+    roster: @[OccurrenceRosterEntry],
+    inputs: @[ConsumerScopedSemanticBindingReviewInput],
+    out: @mutable ConsumerSemanticBindingsTable
+) -> SemanticBindingsResult {
+    out.group_count = 0u64;
+    match inputs.length == 0u64 {
+        true -> SemanticBindingsResult { status: BIND_OK, consumer: 0u32, role: 0u8 },
+        _ -> {
+            mutable seen_roles: [RoleKey; 64];
+            process_loop(closure, target_profile_id, has_execution_profile, execution_profile_id, roster, inputs, @mutable seen_roles[..], 0u64, out, 0u64)
+        }
+    }
+
+    machine process_loop(
+        closure: @|rs|::SourceCustodyClosure,
+        target_profile_id: u32,
+        has_execution_profile: bool,
+        execution_profile_id: u32,
+        roster: @[OccurrenceRosterEntry],
+        inputs: @[ConsumerScopedSemanticBindingReviewInput],
+        seen_roles: @mutable [RoleKey],
+        seen_count: u64,
+        out: @mutable ConsumerSemanticBindingsTable,
+        i: u64
+    ) -> SemanticBindingsResult
+        requires seen_roles.length == MAX_SEEN_ROLES && seen_count <= MAX_SEEN_ROLES && i <= inputs.length
+        terminates by inputs.length - i
+    {
+        transition i < inputs.length {
+            true -> {
+                let inp: ConsumerScopedSemanticBindingReviewInput = inputs[i];
+                let consumer: u32 = inp.consumer;
+                let role: u8 = inp.binding.role;
+                let custody_hit: |rs|::OptReviewIndex = |rs|::custody_closure_find(closure, consumer);
+                match custody_hit.found {
+                    false -> SemanticBindingsResult {
+                            status: BIND_ERR_CONSUMER_ABSENT,
+                            consumer: consumer,
+                            role: role
+                        },
+                    _ -> {
+                        let ctx: |rs|::PackageCheckedContext = inp.checked_context;
+                        let target_matches: bool = match ctx.purpose == |rs|::PURPOSE_PRODUCT {
+                            true -> ctx.target_id == target_profile_id,
+                            _ -> has_execution_profile && ctx.target_id == execution_profile_id
+                        };
+                        let exec_matches: bool = ctx.has_build_execution_profile == has_execution_profile && (!has_execution_profile || ctx.build_execution_profile_id == execution_profile_id);
+                        let context_ok: bool = roster_contains(roster, consumer, ctx.purpose) && target_matches && exec_matches;
+                        match context_ok {
+                            false -> SemanticBindingsResult {
+                                    status: BIND_ERR_CONTEXT_MISMATCH,
+                                    consumer: consumer,
+                                    role: role
+                                },
+                            _ -> {
+                                let rk: RoleKey = RoleKey { consumer: consumer, purpose: ctx.purpose, role: role };
+                                let role_slot: SearchSlot = bsearch_role_key(@seen_roles[..], seen_count, rk);
+                                match role_slot.found {
+                                    true -> SemanticBindingsResult {
+                                            status: BIND_ERR_DUPLICATE_ROLE,
+                                            consumer: consumer,
+                                            role: role
+                                        },
+                                    _ ->
+                                        match seen_count < MAX_SEEN_ROLES {
+                                            false -> SemanticBindingsResult { status: BIND_ERR_CAPACITY, consumer: consumer, role: role },
+                                            _ -> {
+                                                insert_role_key(seen_roles, seen_count, role_slot.slot, rk);
+                                                match out.group_count <= MAX_CONSUMERS {
+                                                    false -> SemanticBindingsResult { status: BIND_ERR_CAPACITY, consumer: consumer, role: role },
+                                                    _ -> {
+                                                        let grp_slot: SearchSlot = bsearch_consumer_group(
+                                                            @out.groups[..],
+                                                            out.group_count,
+                                                            consumer,
+                                                            ctx.purpose
+                                                        );
+                                                        match grp_slot.found && grp_slot.slot < MAX_CONSUMERS {
+                                                            true -> {
+                                                                let bc: u64 = out.groups[grp_slot.slot].binding_count;
+                                                                match bc < MAX_BINDINGS_PER_CONSUMER {
+                                                                    false ->
+                                                                        SemanticBindingsResult { status: BIND_ERR_CAPACITY, consumer: consumer, role: role },
+                                                                    _ -> {
+                                                                        out.groups[grp_slot.slot].bindings[bc] = inp.binding;
+                                                                        out.groups[grp_slot.slot].binding_count = bc + 1u64;
+                                                                        process_loop(
+                                                                            closure,
+                                                                            target_profile_id,
+                                                                            has_execution_profile,
+                                                                            execution_profile_id,
+                                                                            roster,
+                                                                            inputs,
+                                                                            seen_roles,
+                                                                            seen_count + 1u64,
+                                                                            out,
+                                                                            i + 1u64
+                                                                        )
+                                                                    }
+                                                                }
+                                                            },
+                                                            _ ->
+                                                                match out.group_count < MAX_CONSUMERS && grp_slot.slot <= out.group_count {
+                                                                    false ->
+                                                                        SemanticBindingsResult { status: BIND_ERR_CAPACITY, consumer: consumer, role: role },
+                                                                    _ -> {
+                                                                        mutable new_grp: ConsumerBindingGroup = ConsumerBindingGroup {
+                                                                            consumer: consumer,
+                                                                            purpose: ctx.purpose,
+                                                                            binding_count: 1u64,
+                                                                            ..
+                                                                        };
+                                                                        new_grp.bindings[0u64] = inp.binding;
+                                                                        insert_consumer_group(out, grp_slot.slot, new_grp);
+                                                                        process_loop(
+                                                                            closure,
+                                                                            target_profile_id,
+                                                                            has_execution_profile,
+                                                                            execution_profile_id,
+                                                                            roster,
+                                                                            inputs,
+                                                                            seen_roles,
+                                                                            seen_count + 1u64,
+                                                                            out,
+                                                                            i + 1u64
+                                                                        )
+                                                                    }
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> SemanticBindingsResult { status: BIND_OK, consumer: 0u32, role: 0u8 }
+        }
+    }
+}
+
+// Mirrors `semantic_bindings.rs::candidate_semantic_binding_inputs`:
+// Only the closure's Product root occurrence may carry terminal-authority
+// permission proposals into root policy (settling `FilesystemHostService` and
+// `TimeHostService` cohort permission tables, and rejecting invalid/unsettled
+// cohort candidates). Non-root or Build occurrences have proposed terminal-
+// authority permissions cleared before recompilation.
+public machine candidate_semantic_binding_inputs(
+    preliminary: @|rs|::CompilerIssuedPackageReviewSet,
+    root_package_id: u32,
+    out: @mutable [ConsumerScopedSemanticBindingReviewInput]
+) -> CandidateInputsResult {
+    let review_limit: u64 = match preliminary.count <= |rs|::MAX_REVIEWS {
+        true -> preliminary.count,
+        _ -> |rs|::MAX_REVIEWS
+    };
+    review_loop(preliminary, review_limit, root_package_id, out, 0u64, 0u64)
+
+    machine review_loop(
+        preliminary: @|rs|::CompilerIssuedPackageReviewSet,
+        review_limit: u64,
+        root_package_id: u32,
+        out: @mutable [ConsumerScopedSemanticBindingReviewInput],
+        r_idx: u64,
+        written: u64
+    ) -> CandidateInputsResult
+        requires review_limit <= |rs|::MAX_REVIEWS && r_idx <= review_limit && written <= out.length
+        terminates by review_limit - r_idx
+    {
+        transition r_idx < review_limit {
+            true -> {
+                let rev: |rs|::CompilerIssuedPackageReview = preliminary.reviews[r_idx];
+                let cand_limit: u64 = match rev.candidate_count <= |rs|::MAX_CANDIDATES_PER_REVIEW {
+                    true -> rev.candidate_count,
+                    _ -> |rs|::MAX_CANDIDATES_PER_REVIEW
+                };
+                let step: CandidateInputsResult = candidate_loop(rev, cand_limit, root_package_id, out, 0u64, written);
+                match step.status == BIND_OK && step.count <= out.length {
+                    true -> review_loop(preliminary, review_limit, root_package_id, out, r_idx + 1u64, step.count),
+                    _ -> step
+                }
+            },
+            _ -> CandidateInputsResult { status: BIND_OK, consumer: 0u32, role: 0u8, count: written }
+        }
+    }
+
+    machine candidate_loop(
+        rev: |rs|::CompilerIssuedPackageReview,
+        cand_limit: u64,
+        root_package_id: u32,
+        out: @mutable [ConsumerScopedSemanticBindingReviewInput],
+        c_idx: u64,
+        written: u64
+    ) -> CandidateInputsResult
+        requires cand_limit <= |rs|::MAX_CANDIDATES_PER_REVIEW && c_idx <= cand_limit && written <= out.length
+        ensures result.count <= out.length
+        terminates by cand_limit - c_idx
+    {
+        transition c_idx < cand_limit {
+            true -> {
+                let cand: |rs|::SemanticBindingReviewCandidate = rev.candidates[c_idx];
+                let role: u8 = cand.binding.role;
+                let is_root_product: bool = rev.package_id == root_package_id && rev.context.purpose == |rs|::PURPOSE_PRODUCT;
+                let is_cohort_role: bool = role == |rs|::ROLE_FILESYSTEM_HOST_SERVICE || role == |rs|::ROLE_TIME_HOST_SERVICE;
+                match is_root_product && is_cohort_role && !cand.has_settled_permissions {
+                    true -> CandidateInputsResult {
+                            status: BIND_ERR_INVALID_CANDIDATE,
+                            consumer: rev.package_id,
+                            role: role,
+                            count: 0u64
+                        },
+                    _ ->
+                        match written < out.length {
+                            false -> CandidateInputsResult {
+                                    status: BIND_ERR_CAPACITY,
+                                    consumer: rev.package_id,
+                                    role: role,
+                                    count: 0u64
+                                },
+                            _ -> {
+                                let resolved_binding: |rs|::SemanticBindingEntry = match is_root_product {
+                                    true ->
+                                        match is_cohort_role {
+                                            true ->
+                                                |rs|::SemanticBindingEntry {
+                                                    role: role,
+                                                    provider_id: cand.binding.provider_id,
+                                                    permission_count: cand.settled_permission_count,
+                                                    permission_hash: cand.settled_permission_hash
+                                                },
+                                            _ -> cand.binding
+                                        },
+                                    _ ->
+                                        |rs|::SemanticBindingEntry {
+                                            role: role,
+                                            provider_id: cand.binding.provider_id,
+                                            permission_count: 0u32,
+                                            permission_hash: 0u64
+                                        }
+                                };
+                                out[written] = ConsumerScopedSemanticBindingReviewInput {
+                                    consumer: rev.package_id,
+                                    checked_context: rev.context,
+                                    binding: resolved_binding
+                                };
+                                candidate_loop(rev, cand_limit, root_package_id, out, c_idx + 1u64, written + 1u64)
+                            }
+                        }
+                }
+            },
+            _ -> CandidateInputsResult { status: BIND_OK, consumer: 0u32, role: 0u8, count: written }
+        }
+    }
+}

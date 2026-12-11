@@ -1,0 +1,250 @@
+// Compiler-issued package review set and transitive source custody verification.
+// Mirrors `source-rust/subsystems/package-manager/review/candidate/review_set.rs`
+// and `source-rust/subsystems/package-manager/review/candidate/custody.rs` 1:1.
+
+public const PURPOSE_PRODUCT: u8 = 0u8;
+public const PURPOSE_BUILD: u8 = 1u8;
+
+public const ROLE_PROCESS_EXIT: u8 = 0u8;
+public const ROLE_CONSOLE: u8 = 1u8;
+public const ROLE_FILESYSTEM_HOST_SERVICE: u8 = 2u8;
+public const ROLE_TIME_HOST_SERVICE: u8 = 3u8;
+
+public const PHASE_AFTER_COMPILATION: u8 = 0u8;
+
+public const CUSTODY_OK: u8 = 0u8;
+public const CUSTODY_ERR_SOURCE_SNAPSHOT: u8 = 1u8;
+public const CUSTODY_ERR_SOURCE_SELECTION: u8 = 2u8;
+public const CUSTODY_ERR_MISSING_CUSTODY: u8 = 3u8;
+
+public const MAX_REVIEWS: u64 = 32u64;
+public const MAX_CANDIDATES_PER_REVIEW: u64 = 8u64;
+public const MAX_CUSTODY_ENTRIES: u64 = 32u64;
+
+public data PackageCheckedContext [copy] {
+    purpose: u8;
+    target_id: u32;
+    has_build_execution_profile: bool;
+    build_execution_profile_id: u32;
+}
+
+public data SemanticBindingEntry [copy] {
+    role: u8;
+    provider_id: u32;
+    permission_count: u32;
+    permission_hash: u64;
+}
+
+public data SemanticBindingReviewCandidate [copy] {
+    binding: SemanticBindingEntry;
+    has_settled_permissions: bool;
+    settled_permission_count: u32;
+    settled_permission_hash: u64;
+}
+
+public data CompilerIssuedPackageReview [copy] {
+    package_id: u32;
+    context: PackageCheckedContext;
+    policy_commitment: [u8; 32];
+    candidate_count: u64;
+    candidates: [SemanticBindingReviewCandidate; 8];
+}
+
+public data CompilerIssuedPackageReviewSet [copy] {
+    reviews: [CompilerIssuedPackageReview; 32];
+    count: u64;
+}
+
+public data OptReviewIndex [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data SourceCustodyEntry [copy] {
+    package_id: u32;
+    has_captured_source: bool;
+    snapshot_valid: bool;
+    selection_evidence_valid: bool;
+}
+
+public data SourceCustodyClosure [copy] {
+    entries: [SourceCustodyEntry; 32];
+    count: u64;
+}
+
+public data CustodyVerifyResult [copy] {
+    status: u8;
+    compiling_package: u32;
+    source_package: u32;
+    phase: u8;
+}
+
+public machine checked_context_eq(
+    a: PackageCheckedContext,
+    b: PackageCheckedContext
+) -> bool {
+    a.purpose == b.purpose && a.target_id == b.target_id && a.has_build_execution_profile == b.has_build_execution_profile && (!a.has_build_execution_profile
+        || a.build_execution_profile_id == b.build_execution_profile_id)
+}
+
+public machine review_set_count_for(
+    set: @CompilerIssuedPackageReviewSet,
+    package_id: u32
+) -> u64 {
+    let limit: u64 = match set.count <= MAX_REVIEWS {
+        true -> set.count,
+        _ -> MAX_REVIEWS
+    };
+    scan(set, limit, package_id, 0u64, 0u64)
+
+    machine scan(
+        set: @CompilerIssuedPackageReviewSet,
+        limit: u64,
+        package_id: u32,
+        i: u64,
+        acc: u64
+    ) -> u64
+        requires limit <= MAX_REVIEWS && i <= limit && acc <= i
+        terminates by limit - i
+    {
+        transition i < limit {
+            true ->
+                match set.reviews[i].package_id == package_id {
+                    true -> scan(set, limit, package_id, i + 1u64, acc + 1u64),
+                    _ -> scan(set, limit, package_id, i + 1u64, acc)
+                },
+            _ -> acc
+        }
+    }
+}
+
+public machine review_set_occurrence(
+    set: @CompilerIssuedPackageReviewSet,
+    package_id: u32,
+    purpose: u8
+) -> OptReviewIndex {
+    let limit: u64 = match set.count <= MAX_REVIEWS {
+        true -> set.count,
+        _ -> MAX_REVIEWS
+    };
+    scan(set, limit, package_id, purpose, 0u64)
+
+    machine scan(
+        set: @CompilerIssuedPackageReviewSet,
+        limit: u64,
+        package_id: u32,
+        purpose: u8,
+        i: u64
+    ) -> OptReviewIndex
+        requires limit <= MAX_REVIEWS && i <= limit
+        terminates by limit - i
+    {
+        transition i < limit {
+            true ->
+                match set.reviews[i].package_id == package_id && set.reviews[i].context.purpose == purpose {
+                    true -> OptReviewIndex { found: true, index: i },
+                    _ -> scan(set, limit, package_id, purpose, i + 1u64)
+                },
+            _ -> OptReviewIndex { found: false, index: 0u64 }
+        }
+    }
+}
+
+public machine custody_closure_find(
+    closure: @SourceCustodyClosure,
+    package_id: u32
+) -> OptReviewIndex {
+    let limit: u64 = match closure.count <= MAX_CUSTODY_ENTRIES {
+        true -> closure.count,
+        _ -> MAX_CUSTODY_ENTRIES
+    };
+    scan(closure, limit, package_id, 0u64)
+
+    machine scan(
+        closure: @SourceCustodyClosure,
+        limit: u64,
+        package_id: u32,
+        i: u64
+    ) -> OptReviewIndex
+        requires limit <= MAX_CUSTODY_ENTRIES && i <= limit
+        terminates by limit - i
+    {
+        transition i < limit {
+            true ->
+                match closure.entries[i].package_id == package_id {
+                    true -> OptReviewIndex { found: true, index: i },
+                    _ -> scan(closure, limit, package_id, i + 1u64)
+                },
+            _ -> OptReviewIndex { found: false, index: 0u64 }
+        }
+    }
+}
+
+// Mirrors `custody.rs::verify_selected_source_custody`:
+// Retained in-memory captures (`has_captured_source == true`) skip physical
+// on-disk snapshot verification; persistent snapshots require `snapshot_valid`.
+// Selection evidence is always revalidated for every reachable source package.
+public machine verify_selected_source_custody(
+    closure: @SourceCustodyClosure,
+    compiling_package: u32,
+    scope_packages: @[u32],
+    phase: u8
+) -> CustodyVerifyResult {
+    check_loop(closure, compiling_package, scope_packages, phase, 0u64)
+
+    machine check_loop(
+        closure: @SourceCustodyClosure,
+        compiling_package: u32,
+        scope_packages: @[u32],
+        phase: u8,
+        i: u64
+    ) -> CustodyVerifyResult
+        requires i <= scope_packages.length
+        terminates by scope_packages.length - i
+    {
+        transition i < scope_packages.length {
+            true -> {
+                let source_pkg: u32 = scope_packages[i];
+                let hit: OptReviewIndex = custody_closure_find(closure, source_pkg);
+                match hit.found && hit.index < MAX_CUSTODY_ENTRIES {
+                    false ->
+                        CustodyVerifyResult {
+                            status: CUSTODY_ERR_MISSING_CUSTODY,
+                            compiling_package: compiling_package,
+                            source_package: source_pkg,
+                            phase: phase
+                        },
+                    _ -> {
+                        let entry: SourceCustodyEntry = closure.entries[hit.index];
+                        match !entry.has_captured_source && !entry.snapshot_valid {
+                            true ->
+                                CustodyVerifyResult {
+                                    status: CUSTODY_ERR_SOURCE_SNAPSHOT,
+                                    compiling_package: compiling_package,
+                                    source_package: source_pkg,
+                                    phase: phase
+                                },
+                            _ ->
+                                match !entry.selection_evidence_valid {
+                                    true ->
+                                        CustodyVerifyResult {
+                                            status: CUSTODY_ERR_SOURCE_SELECTION,
+                                            compiling_package: compiling_package,
+                                            source_package: source_pkg,
+                                            phase: phase
+                                        },
+                                    _ -> check_loop(closure, compiling_package, scope_packages, phase, i + 1u64)
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> CustodyVerifyResult {
+                    status: CUSTODY_OK,
+                    compiling_package: compiling_package,
+                    source_package: 0u32,
+                    phase: phase
+                }
+        }
+    }
+}

@@ -1,0 +1,8 @@
+use candidate_test.omg as ctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "package_manager_review_candidate" };
+    _ = builder.tests.group::<|ctest|::ReviewCandidateTests::run, |ctest|::with_review_candidate_bufs>();
+}
