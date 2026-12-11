@@ -618,6 +618,21 @@ public machine scan_param_list(
     }
 }
 
+// A deferred field can be retried after later declarations have been indexed.
+// Keep the allocation boundaries from before its speculative specialization.
+data FieldLayoutCheckpoint [copy] {
+    declarations: u64;
+    members: u64;
+    variants: u64;
+    types: u64;
+    qualified_types: u64;
+    domains: u64;
+    applied_layouts: u64;
+    layout_plans: u16;
+    layout_entries: u16;
+    has_atomic_types: bool;
+}
+
 public machine resolve_field_tid(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -986,18 +1001,67 @@ public machine resolve_field_tid(
         mutable specializations: |mcor|::MonoTable;
         |mono|::reset_mono(@mutable specializations);
         let empty: |mcor|::TypeSubst = |mono|::empty_subst();
+        let before: FieldLayoutCheckpoint = FieldLayoutCheckpoint {
+            declarations: prog.decl_count,
+            members: prog.member_count,
+            variants: prog.variant_count,
+            types: prog.type_count,
+            qualified_types: prog.qual_type_count,
+            domains: prog.domain_count,
+            applied_layouts: prog.applied_data_layout_count,
+            layout_plans: prog.layout_plans.plan_count,
+            layout_entries: prog.layout_plans.entry_count,
+            has_atomic_types: prog.has_atomic_types
+        };
         let owner_file: u64 = prog.mods.active_fid;
         let resolved: |mcor|::ResolvedType = |mono|::resolve_type_mono(src, prog, @mutable specializations, start, len, @empty, 0);
         prog.mods.active_fid = owner_file;
-        let retained: bool = |mcor|::retain_applied_data_layouts(prog, @specializations);
-        let concrete: u64 = |psi|::data_decl_id(resolved.type_id);
-        let row: u64 = match resolved.ok && |psi|::is_data_type(resolved.type_id) {
-            true -> |mcor|::indexed_data_layout(prog, concrete),
+        let retained: bool = resolved.ok && |psi|::is_data_type(resolved.type_id) && |mcor|::retain_applied_data_layouts(prog, @specializations);
+        let row: u64 = match retained {
+            true -> |mcor|::indexed_data_layout(prog, |psi|::data_decl_id(resolved.type_id)),
             _ -> 0
         };
-        match retained && row > 0 && row < |arena|::MAX_TYPES && prog.applied_data_layouts[row].template == template {
+        transition row > 0 && row < |arena|::MAX_TYPES && prog.applied_data_layouts[row].template == template {
             true -> prog.applied_data_layouts[row].type_index,
-            _ -> 0
+            _ -> discard_field_layout(prog, before)
+        }
+    }
+    machine discard_field_layout(
+        prog: @mutable |pops|::ProgramArena,
+        before: FieldLayoutCheckpoint
+    ) -> u16
+        terminates?
+    {
+        clear_policy_arguments(@mutable prog.layout_plans, (before.layout_plans as u64) + 1);
+        prog.layout_plans.plan_count = before.layout_plans;
+        prog.layout_plans.entry_count = before.layout_entries;
+        prog.applied_data_layout_count = before.applied_layouts;
+        prog.qual_type_count = before.qualified_types;
+        prog.domain_count = before.domains;
+        prog.type_count = before.types;
+        prog.variant_count = before.variants;
+        prog.member_count = before.members;
+        prog.decl_count = before.declarations;
+        prog.has_atomic_types = before.has_atomic_types;
+        0
+    }
+    // The plan allocator initializes every required field. Its optional
+    // policy arguments use zero for a newly allocated built-in policy.
+    machine clear_policy_arguments(
+        plans: @mutable |ptab|::LayoutPlanTable,
+        i: u64
+    )
+        terminates?
+    {
+        transition i <= (plans.plan_count as u64) && i < 64 {
+            true -> {
+                plans.plan_policy_arg_s[i] = 0;
+                plans.plan_policy_arg_l[i] = 0;
+                plans.plan_policy_hash[i] = 0;
+                clear_policy_arguments(plans, i + 1)
+            },
+            _ -> {
+            }
         }
     }
     machine unwrap_loop(
