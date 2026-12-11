@@ -2125,9 +2125,16 @@ public machine lower_borrow_expr(
             tk == |lex|::TOK_DOLLAR && |lcor|::tok_kind(ts, tgt_i + 1) == |lex|::TOK_IDENT ->
                 do_reborrow_deref(src, prog, ts, tgt_i + 1, access, bty, pos, base, ir),
             tk == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, tgt_i + 1) == |lex|::TOK_LBRACKET -> {
-                let range: bool = bracket_has_dot2(ts, tgt_i + 2, 1);
+                let separator: u64 = find_range_separator(ts, tgt_i + 2, 1);
+                let range: bool = separator > 0;
+                let upper_call: bool = separator > 0 && separator < 4090 && |lcor|::tok_kind(ts, separator + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(
+                    ts,
+                    separator + 2
+                ) == |lex|::TOK_LPAREN && |lcor|::tok_kind(ts, separator + 3) == |lex|::TOK_RPAREN && |lcor|::tok_kind(ts, separator + 4) == |lex|::TOK_RBRACKET;
                 transition {
                     range && access == |psi|::ACCESS_WRITE -> |lcor|::err_expr_d(ir, 125, pos),
+                    upper_call && tgt_i < 4091 && separator < 4090 ->
+                        lower_range_with_call(src, prog, ts, tgt_i, separator, access == |psi|::ACCESS_MUT, pos, base, ir),
                     range -> |lidx|::lower_slice_arg(src, prog, ts, at_i, |psi|::TY_NONE, access == |psi|::ACCESS_MUT, base, ir),
                     _ ->
                         match tgt_i < 4091 {
@@ -2141,21 +2148,46 @@ public machine lower_borrow_expr(
             tk == |lex|::TOK_IDENT -> do_whole_borrow(src, prog, ts, tgt_i, access, bty, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 125, pos)
         }
-        machine bracket_has_dot2(
+        machine find_range_separator(
             ts: @|lex|::TokenStream,
             cur: u64,
             depth: u64
-        ) -> bool
+        ) -> u64
             terminates?
         {
             let k: u16 = |lcor|::tok_kind(ts, cur);
             transition {
-                cur >= 4094 || cur > ts.count || k == |lex|::TOK_EOF -> false,
-                depth == 1 && k == |lex|::TOK_DOT2 -> true,
-                depth == 1 && k == |lex|::TOK_RBRACKET -> false,
-                k == |lex|::TOK_LBRACKET && depth < 16 -> bracket_has_dot2(ts, cur + 1, depth + 1),
-                k == |lex|::TOK_RBRACKET && depth > 1 -> bracket_has_dot2(ts, cur + 1, depth - 1),
-                _ -> bracket_has_dot2(ts, cur + 1, depth)
+                cur >= 4094 || cur > ts.count || k == |lex|::TOK_EOF -> 0,
+                depth == 1 && k == |lex|::TOK_DOT2 -> cur,
+                depth == 1 && k == |lex|::TOK_RBRACKET -> 0,
+                k == |lex|::TOK_LBRACKET && depth < 16 -> find_range_separator(ts, cur + 1, depth + 1),
+                k == |lex|::TOK_RBRACKET && depth > 1 -> find_range_separator(ts, cur + 1, depth - 1),
+                _ -> find_range_separator(ts, cur + 1, depth)
+            }
+        }
+        machine lower_range_with_call(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            ts: @|lex|::TokenStream,
+            target_token: u64,
+            separator: u64,
+            mutable_view: bool,
+            position: u64,
+            base: u64,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> |lcor|::ExprResult
+            requires target_token < 4091, separator < 4090
+            terminates?
+        {
+            let target_position: u64 = |lcor|::tok_abs_start(ts, target_token, base);
+            let backing: u64 = |lcor|::lookup_place(src, ir, target_position, |lcor|::tok_len(ts, target_token));
+            let lower_bound: |lcor|::ExprResult = lower_borrow_index(src, prog, ts, target_token + 2, base, ir);
+            transition backing > 0 && backing < |psi|::MAX_PLACES && lower_bound.val_id > 0 && lower_bound.next_tok == separator {
+                true -> {
+                    let upper_bound: |lcor|::ExprResult = lower_borrow_index(src, prog, ts, separator + 1, base, ir);
+                    |lidx|::finish_checked_subslice(ts, upper_bound, lower_bound.val_id, backing, |psi|::TY_NONE, mutable_view, position, ir)
+                },
+                _ -> |lcor|::err_expr_d(ir, 125, position)
             }
         }
         machine elem_stride(

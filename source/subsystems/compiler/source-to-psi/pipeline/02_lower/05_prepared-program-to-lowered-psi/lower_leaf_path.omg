@@ -2030,7 +2030,13 @@ public machine lower_leaf_slice(
         transition {
             index == count && cur < |lex|::TOK_LAST && |lcor|::stok_kind(toks, tcnt, cur) == |lex|::TOK_RBRACKET -> {
                 let value: u64 = |lcor|::emit_val_inst_local(|psi|::OP_READ, |psi|::TY_ARRAY, place, 0, 0, pos, ir);
-                |lcor|::ExprResult { val_id: value, type_id: |psi|::TY_ARRAY, next_tok: cur + 1 }
+                transition value > 0 && value < |psi|::MAX_VALS {
+                    true -> {
+                        ir.val_elem_types[value] = ty;
+                        |lcor|::ExprResult { val_id: value, type_id: |psi|::TY_ARRAY, next_tok: cur + 1 }
+                    },
+                    _ -> |lcor|::err_expr_d(ir, 123, pos)
+                }
             },
             index < count && cur < 4093 && |lcor|::stok_kind(toks, tcnt, cur) == |lex|::TOK_INT -> {
                 let start: u64 = |lcor|::stok_abs_start(toks, tcnt, cur, base);
