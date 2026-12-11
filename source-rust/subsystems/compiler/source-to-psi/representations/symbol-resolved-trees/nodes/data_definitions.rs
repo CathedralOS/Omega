@@ -1,7 +1,8 @@
 /* Symbol-resolved data declaration storage. */
 
+use super::flat_symbol_position_map::FlatSymbolPositionMap;
 use crate::source_resolved::data::DataDefinition;
-use arena::{Handle, HandleKeyMap, OrderedRootArena};
+use arena::{Handle, OrderedRootArena};
 use record_storage::{Record, RecordError, RecordReader, RecordWriter};
 use std::ops::Deref;
 use std::sync::Arc;
@@ -10,7 +11,7 @@ use symbols::SymbolHandle;
 #[derive(Clone, Default)]
 pub struct DataDefinitions {
     arena: OrderedRootArena<DataDefinition>,
-    positions: Arc<HandleKeyMap<SymbolHandle, DeclarationPositions>>,
+    positions: Option<Arc<FlatSymbolPositionMap<DeclarationPositions>>>,
 }
 
 #[derive(Clone, Copy)]
@@ -42,7 +43,7 @@ impl From<OrderedRootArena<DataDefinition>> for DataDefinitions {
     fn from(arena: OrderedRootArena<DataDefinition>) -> Self {
         let mut definitions = Self {
             arena,
-            positions: Arc::default(),
+            positions: None,
         };
         definitions.rebuild_positions();
         definitions
@@ -80,7 +81,10 @@ impl DataDefinitions {
         let handle = self.arena.push(definition);
         if symbol.is_valid() {
             Self::record_position(
-                Arc::make_mut(&mut self.positions),
+                Arc::make_mut(
+                    self.positions
+                        .get_or_insert_with(|| Arc::new(FlatSymbolPositionMap::new())),
+                ),
                 symbol,
                 position,
                 is_generic,
@@ -178,7 +182,7 @@ impl DataDefinitions {
         if !symbol.is_valid() {
             return None;
         }
-        self.positions.get(&symbol)
+        self.positions.as_ref()?.get(symbol)
     }
 
     fn index_key(definition: &DataDefinition) -> (SymbolHandle, bool) {
@@ -189,7 +193,7 @@ impl DataDefinitions {
     }
 
     fn record_position(
-        positions: &mut HandleKeyMap<SymbolHandle, DeclarationPositions>,
+        positions: &mut FlatSymbolPositionMap<DeclarationPositions>,
         symbol: SymbolHandle,
         position: u32,
         is_generic: bool,
@@ -197,50 +201,53 @@ impl DataDefinitions {
         if !symbol.is_valid() {
             return;
         }
-        positions
-            .entry(symbol)
-            .and_modify(|entry| {
-                entry.first = entry.first.min(position);
-                entry.has_duplicate = true;
-                if is_generic {
-                    entry.first_generic = Some(
-                        entry
-                            .first_generic
-                            .map_or(position, |first| first.min(position)),
-                    );
-                }
-            })
-            .or_insert(DeclarationPositions {
-                first: position,
-                first_generic: is_generic.then_some(position),
-                has_duplicate: false,
-            });
+        if let Some(entry) = positions.get_mut(symbol) {
+            entry.first = entry.first.min(position);
+            entry.has_duplicate = true;
+            if is_generic {
+                entry.first_generic = Some(
+                    entry
+                        .first_generic
+                        .map_or(position, |first| first.min(position)),
+                );
+            }
+        } else {
+            positions.insert(
+                symbol,
+                DeclarationPositions {
+                    first: position,
+                    first_generic: is_generic.then_some(position),
+                    has_duplicate: false,
+                },
+            );
+        }
     }
 
     fn rebuild_positions(&mut self) {
         if self.arena.is_empty() {
-            if let Some(positions) = Arc::get_mut(&mut self.positions) {
-                positions.clear();
-            } else {
-                self.positions = Arc::default();
-            }
+            self.positions = None;
             return;
         }
-        if let Some(positions) = Arc::get_mut(&mut self.positions) {
+        if let Some(arc) = self.positions.as_mut()
+            && let Some(positions) = Arc::get_mut(arc)
+        {
             positions.clear();
             positions.reserve(self.arena.len());
             for (position, definition) in self.arena.iter().enumerate() {
                 let (symbol, is_generic) = Self::index_key(definition);
                 Self::record_position(positions, symbol, position as u32, is_generic);
             }
+            if positions.is_empty() {
+                self.positions = None;
+            }
         } else {
-            let mut positions =
-                HandleKeyMap::with_capacity_and_hasher(self.arena.len(), Default::default());
+            let mut positions = FlatSymbolPositionMap::new();
+            positions.reserve(self.arena.len());
             for (position, definition) in self.arena.iter().enumerate() {
                 let (symbol, is_generic) = Self::index_key(definition);
                 Self::record_position(&mut positions, symbol, position as u32, is_generic);
             }
-            self.positions = Arc::new(positions);
+            self.positions = (!positions.is_empty()).then(|| Arc::new(positions));
         }
     }
 
@@ -252,9 +259,20 @@ impl DataDefinitions {
         is_generic: bool,
     ) {
         if before.is_valid() {
-            let needs_rebuild = match self.positions.get(&before).copied() {
+            let needs_rebuild = match self
+                .positions
+                .as_ref()
+                .and_then(|map| map.get(before))
+                .copied()
+            {
                 Some(entry) if !entry.has_duplicate && entry.first == position => {
-                    Arc::make_mut(&mut self.positions).remove(&before);
+                    if let Some(arc) = self.positions.as_mut() {
+                        let map = Arc::make_mut(arc);
+                        map.remove(before);
+                        if map.is_empty() {
+                            self.positions = None;
+                        }
+                    }
                     false
                 }
                 Some(_) => true,
@@ -267,7 +285,10 @@ impl DataDefinitions {
         }
         if after.is_valid() {
             Self::record_position(
-                Arc::make_mut(&mut self.positions),
+                Arc::make_mut(
+                    self.positions
+                        .get_or_insert_with(|| Arc::new(FlatSymbolPositionMap::new())),
+                ),
                 after,
                 position,
                 is_generic,

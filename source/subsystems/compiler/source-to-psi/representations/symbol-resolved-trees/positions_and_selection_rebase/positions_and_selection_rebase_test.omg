@@ -1,4 +1,5 @@
 use declaration_position_index.omg as dpi;
+use flat_symbol_position_map.omg as flat_positions;
 use selection_frontier_rebase.omg as sfr;
 
 public trait PositionsAndSelectionRebaseTests {
@@ -100,4 +101,72 @@ public machine test_atomic_selection_frontier_validation_and_suffix_rebase()
 
     // Frontier out of range (5 > 4) must fail with status 1
     require_true(|sfr|::validate_and_remap_frontier_occurrences(@mutable bad_entries[..], @has_occ[..], 5u64, rebase) == 1u8);
+}
+
+public machine test_flat_symbol_position_map_incremental_update_and_backward_shift()
+    satisfies PositionsAndSelectionRebaseTests::run
+    crashes? Trap
+{
+    let empty_entry: |flat_positions|::DeclarationPositionEntry = |flat_positions|::empty_declaration_position_entry();
+    mutable entries: [|flat_positions|::DeclarationPositionEntry; 8] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    mutable buckets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    |flat_positions|::clear_position_buckets(@mutable buckets[..]);
+
+    let first_symbol: |flat_positions|::SymbolKey = |flat_positions|::SymbolKey { symbol_index: 3u32, symbol_generation: 1u32 };
+    let next_gen_symbol: |flat_positions|::SymbolKey = |flat_positions|::SymbolKey { symbol_index: 3u32, symbol_generation: 2u32 };
+    let replacement_symbol: |flat_positions|::SymbolKey = |flat_positions|::SymbolKey { symbol_index: 7u32, symbol_generation: 1u32 };
+
+    // Out-of-order position recording keeps earliest position and earliest generic position.
+    let count_1: u64 = |flat_positions|::record_symbol_position(@mutable entries[..], @mutable buckets[..], 0u64, first_symbol, 5u32, true);
+    let count_2: u64 = |flat_positions|::record_symbol_position(@mutable entries[..], @mutable buckets[..], count_1, next_gen_symbol, 2u32, false);
+    let count_3: u64 = |flat_positions|::record_symbol_position(@mutable entries[..], @mutable buckets[..], count_2, first_symbol, 1u32, false);
+    require_true(count_3 == 2u64);
+
+    let first_lookup: |flat_positions|::SymbolPositionOutcome = |flat_positions|::lookup_symbol_position(@entries[..], @buckets[..], count_3, first_symbol);
+    require_true(first_lookup.found && first_lookup.first_position == 1u32 && first_lookup.has_first_generic && first_lookup.first_generic_position == 5u32
+        && first_lookup.has_duplicate);
+
+    // Incremental update on duplicate symbol signals full rebuild without mutating entries.
+    let dup_update: |flat_positions|::IncrementalUpdateOutcome = |flat_positions|::update_declaration_position_incremental(
+        @mutable entries[..],
+        @mutable buckets[..],
+        count_3,
+        1u32,
+        first_symbol,
+        replacement_symbol,
+        false
+    );
+    require_true(dup_update.needs_full_rebuild && dup_update.entry_count == 2u64);
+
+    // Incremental update on unique symbol removes old key via backward-shift and inserts replacement!
+    let unique_update: |flat_positions|::IncrementalUpdateOutcome = |flat_positions|::update_declaration_position_incremental(
+        @mutable entries[..],
+        @mutable buckets[..],
+        count_3,
+        2u32,
+        next_gen_symbol,
+        replacement_symbol,
+        true
+    );
+    require_true(!unique_update.needs_full_rebuild && unique_update.entry_count == 2u64);
+    require_true(!|flat_positions|::lookup_symbol_position(@entries[..], @buckets[..], unique_update.entry_count, next_gen_symbol).found);
+    let rep_lookup: |flat_positions|::SymbolPositionOutcome = |flat_positions|::lookup_symbol_position(
+        @entries[..],
+        @buckets[..],
+        unique_update.entry_count,
+        replacement_symbol
+    );
+    require_true(rep_lookup.found && rep_lookup.first_position == 2u32 && rep_lookup.has_first_generic && rep_lookup.first_generic_position == 2u32
+        && !rep_lookup.has_duplicate);
+    // Existing neighbor key survives backward-shift deletion intact.
+    require_true(|flat_positions|::lookup_symbol_position(@entries[..], @buckets[..], unique_update.entry_count, first_symbol).found);
 }
