@@ -45,9 +45,9 @@ fn canonical_float_operation_name_matches_boundaries_and_tie_breakers() {
             canonical_float_operation_name(declaration.name),
             Some(declaration.name)
         );
-        let wrapped = format!("operator::{}(lhs, rhs)", declaration.name);
+        let wrapped_requirement = format!("operator::{}(lhs, rhs)", declaration.name);
         assert_eq!(
-            canonical_float_operation_name(&wrapped),
+            canonical_float_operation_name(&wrapped_requirement),
             Some(declaration.name)
         );
     }
