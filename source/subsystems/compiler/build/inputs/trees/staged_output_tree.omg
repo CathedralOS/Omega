@@ -370,7 +370,7 @@ public machine checked_retained_commitment(
                     |de|::dde_u32(@mutable enc, STAGED_OUTPUT_TREE_SCHEMA_VERSION);
                     |de|::dde_byte(@mutable enc, STAGED_OUTPUT_ROOT_TAG);
                     |de|::dde_u64(@mutable enc, entries.length);
-                    step(entries, paths, payloads, @mutable enc, scratch_digests, scratch_lens, 0, 0, 0, 0)
+                    step(entries, paths, payloads, @mutable enc, scratch_digests, scratch_lens, 0, 0, 0, 0, 0, 0)
                 }
             }
     }
@@ -385,12 +385,17 @@ public machine checked_retained_commitment(
         entry_index: u64,
         total_path_bytes: u64,
         distinct_count: u64,
-        file_bytes: u64
+        file_bytes: u64,
+        last_parent_start: u64,
+        last_parent_len: u64
     ) -> CommitmentResult
         requires entry_index <= es.length
         requires es.length <= s_digests.length
         requires es.length <= s_lens.length
         requires distinct_count <= entry_index
+        requires last_parent_start <= ps.length
+        requires last_parent_len <= ps.length - last_parent_start
+        requires last_parent_start <= U64_MAX - last_parent_len
         terminates by es.length - entry_index
     {
         transition entry_index < es.length {
@@ -415,8 +420,22 @@ public machine checked_retained_commitment(
                                     true -> {
                                         let pb1: |pp|::ReservePathResult = |pp|::reserve_path_bytes(total_path_bytes, path.length);
                                         match pb1.ok {
-                                            true ->
-                                                match parent_is_directory(es, ps, entry_index, path) {
+                                            true -> {
+                                                let sep: u64 = rfind_slash(path);
+                                                let parent_ok: bool = match sep < path.length {
+                                                    true -> {
+                                                        let parent: @[u8] = @path[0..sep];
+                                                        match last_parent_len > 0 && last_parent_len == sep && cmp_bytes(
+                                                                @ps[last_parent_start..last_parent_start + last_parent_len],
+                                                                parent
+                                                            ) == 0i8 {
+                                                            true -> true,
+                                                            _ -> parent_is_directory(es, ps, entry_index, parent)
+                                                        }
+                                                    },
+                                                    _ -> true
+                                                };
+                                                match parent_ok {
                                                     true -> {
                                                         let hashed: EntryHashStep = hash_one_entry(
                                                             ps,
@@ -433,23 +452,62 @@ public machine checked_retained_commitment(
                                                         );
                                                         match hashed.ok {
                                                             true ->
-                                                                step(
-                                                                    es,
-                                                                    ps,
-                                                                    pl,
-                                                                    enc,
-                                                                    s_digests,
-                                                                    s_lens,
-                                                                    entry_index + 1,
-                                                                    hashed.path_bytes,
-                                                                    hashed.distinct_count,
-                                                                    hashed.file_bytes
-                                                                ),
+                                                                match e.kind == ENTRY_DIRECTORY {
+                                                                    true ->
+                                                                        step(
+                                                                            es,
+                                                                            ps,
+                                                                            pl,
+                                                                            enc,
+                                                                            s_digests,
+                                                                            s_lens,
+                                                                            entry_index + 1,
+                                                                            hashed.path_bytes,
+                                                                            hashed.distinct_count,
+                                                                            hashed.file_bytes,
+                                                                            e.path_start,
+                                                                            e.path_len
+                                                                        ),
+                                                                    _ ->
+                                                                        match sep < e.path_len && sep <= ps.length - e.path_start && e.path_start <= U64_MAX - sep {
+                                                                            true ->
+                                                                                step(
+                                                                                    es,
+                                                                                    ps,
+                                                                                    pl,
+                                                                                    enc,
+                                                                                    s_digests,
+                                                                                    s_lens,
+                                                                                    entry_index + 1,
+                                                                                    hashed.path_bytes,
+                                                                                    hashed.distinct_count,
+                                                                                    hashed.file_bytes,
+                                                                                    e.path_start,
+                                                                                    sep
+                                                                                ),
+                                                                            _ ->
+                                                                                step(
+                                                                                    es,
+                                                                                    ps,
+                                                                                    pl,
+                                                                                    enc,
+                                                                                    s_digests,
+                                                                                    s_lens,
+                                                                                    entry_index + 1,
+                                                                                    hashed.path_bytes,
+                                                                                    hashed.distinct_count,
+                                                                                    hashed.file_bytes,
+                                                                                    last_parent_start,
+                                                                                    last_parent_len
+                                                                                )
+                                                                        }
+                                                                },
                                                             _ -> fail_commitment(hashed.status)
                                                         }
                                                     },
                                                     _ -> fail_commitment(TREE_MISSING_DIRECTORY_PARENT)
-                                                },
+                                                }
+                                            },
                                             _ -> fail_commitment(TREE_PATH_CEILING_EXCEEDED)
                                         }
                                     },
@@ -478,20 +536,14 @@ public machine checked_retained_commitment(
         es: @[TreeEntryRef],
         ps: @[u8],
         entry_index: u64,
-        path: @[u8]
+        parent: @[u8]
     ) -> bool
         requires entry_index < es.length
     {
-        let sep: u64 = rfind_slash(path);
-        match sep < path.length {
-            true -> {
-                let res: LookupResult = lookup_entry(@es[0..entry_index], ps, @path[0..sep]);
-                match res.found && res.index < entry_index {
-                    true -> es[res.index].kind == ENTRY_DIRECTORY,
-                    _ -> false
-                }
-            },
-            _ -> true
+        let res: LookupResult = lookup_entry(@es[0..entry_index], ps, parent);
+        match res.found && res.index < entry_index {
+            true -> es[res.index].kind == ENTRY_DIRECTORY,
+            _ -> false
         }
     }
 

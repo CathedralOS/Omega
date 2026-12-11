@@ -148,7 +148,8 @@ impl BuildStagedOutputTree {
         expected_commitment: &BuildStagedOutputTreeCommitment,
         entries: impl IntoIterator<Item = (Vec<u8>, BuildStagedOutputEntryInput)>,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let mut retained = Vec::new();
+        let entries = entries.into_iter();
+        let mut retained = Vec::with_capacity(entries.size_hint().0.min(MAX_STAGED_OUTPUT_ENTRIES));
         for (relative_path, kind) in entries {
             if retained.len() == MAX_STAGED_OUTPUT_ENTRIES {
                 return Err(diagnostics(format!(
@@ -180,7 +181,7 @@ impl BuildStagedOutputTree {
             });
         }
         if !retained.is_sorted_by(|left, right| left.relative_path <= right.relative_path) {
-            retained.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+            retained.sort_unstable_by(|left, right| left.relative_path.cmp(&right.relative_path));
         }
         let commitment = checked_retained_commitment(&retained)
             .map_err(|error| diagnostics(error.to_string()))?;
@@ -382,7 +383,7 @@ impl BuildStagedOutputTree {
             }
         }
         if !staged.is_sorted_by(|left, right| left.0 <= right.0) {
-            staged.sort_by(|left, right| left.0.cmp(right.0));
+            staged.sort_unstable_by(|left, right| left.0.cmp(right.0));
         }
         let mut path_bytes = 0usize;
         let mut entries = Vec::with_capacity(staged.len().min(MAX_STAGED_OUTPUT_ENTRIES));
@@ -492,7 +493,7 @@ pub fn empty() -> BuildStagedOutputTree {
 
 pub(crate) fn finish_commitment(mut entries: Vec<StagedOutputEntry>) -> BuildStagedOutputTree {
     if !entries.is_sorted_by(|left, right| left.relative_path <= right.relative_path) {
-        entries.sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+        entries.sort_unstable_by(|left, right| left.relative_path.cmp(&right.relative_path));
     }
     let mut retained_entries = Vec::with_capacity(entries.len());
     for entry in entries {

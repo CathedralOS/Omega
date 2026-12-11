@@ -44,25 +44,27 @@ impl CapturedBuildSourceInput {
         if !crate::filesystem_authority::source_snapshot_path_is_canonical(path, true) {
             return Err(SourceSnapshotError::InvalidPath);
         }
-        for (index, byte) in path.iter().enumerate() {
+        if path.is_empty() {
+            return Ok(&CapturedSourceEntry::Directory);
+        }
+        if let Some(entry) = self.retained_entry(path) {
+            return Ok(entry);
+        }
+        for (byte_index, byte) in path.iter().enumerate() {
             if *byte == b'/' {
-                match self.retained_entry(&path[..index]).map(snapshot_entry) {
-                    Some(SourceSnapshotEntry::Directory) => {}
-                    Some(SourceSnapshotEntry::Symlink(_)) => {
+                match self.retained_entry(&path[..byte_index]) {
+                    Some(CapturedSourceEntry::Directory) => {}
+                    Some(CapturedSourceEntry::Symlink { .. }) => {
                         return Err(SourceSnapshotError::SymlinkTraversal);
                     }
-                    Some(SourceSnapshotEntry::File(_)) => {
+                    Some(CapturedSourceEntry::File { .. }) => {
                         return Err(SourceSnapshotError::NotDirectory);
                     }
                     None => return Err(SourceSnapshotError::NotFound),
                 }
             }
         }
-        if path.is_empty() {
-            return Ok(&CapturedSourceEntry::Directory);
-        }
-        self.retained_entry(path)
-            .ok_or(SourceSnapshotError::NotFound)
+        Err(SourceSnapshotError::NotFound)
     }
 
     pub fn metadata(&self, path: &[u8]) -> Result<SourceSnapshotMetadata, SourceSnapshotError> {
@@ -125,23 +127,29 @@ impl CapturedBuildSourceInput {
             return Ok(children);
         }
         let prefix_len = path.len();
-        for (member, entry) in self
-            .entries
-            .range::<[u8], _>((std::ops::Bound::Excluded(path), std::ops::Bound::Unbounded))
-        {
+        let start = self.entries.partition_point(|(member, _)| {
             let member = member.as_slice();
-            if !member.starts_with(path) {
-                break;
-            }
-            match member.get(prefix_len) {
-                Some(&b'/') => {
-                    let suffix = &member[prefix_len + 1..];
-                    if !suffix.is_empty() && !suffix.contains(&b'/') {
-                        children.push((suffix, snapshot_entry(entry)));
+            match member.get(..prefix_len) {
+                Some(head) => match head.cmp(path) {
+                    std::cmp::Ordering::Less => true,
+                    std::cmp::Ordering::Greater => false,
+                    std::cmp::Ordering::Equal => {
+                        member.get(prefix_len).is_none_or(|&byte| byte < b'/')
                     }
-                }
-                Some(&byte) if byte > b'/' => break,
-                _ => {}
+                },
+                None => member < path,
+            }
+        });
+        for (member, entry) in &self.entries[start..] {
+            let member = member.as_slice();
+            let Some(rest) = member.strip_prefix(path) else {
+                break;
+            };
+            let Some(suffix) = rest.strip_prefix(b"/") else {
+                break;
+            };
+            if !suffix.is_empty() && !suffix.contains(&b'/') {
+                children.push((suffix, snapshot_entry(entry)));
             }
         }
         Ok(children)

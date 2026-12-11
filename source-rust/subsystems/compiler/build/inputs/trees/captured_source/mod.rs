@@ -25,7 +25,6 @@ use crate::filesystem_authority::{
     canonical_filesystem_metadata_path_is_canonical,
 };
 use diagnostics::Diagnostic;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
@@ -132,7 +131,7 @@ impl<'a> CapturedSourceFile<'a> {
 #[derive(Debug, Clone, Eq, record_storage::Record)]
 pub struct CapturedBuildSourceInput {
     canonical_source_metadata: Arc<CanonicalFilesystemMetadataIndex>,
-    entries: Arc<BTreeMap<Vec<u8>, CapturedSourceEntry>>,
+    entries: Arc<[(Vec<u8>, CapturedSourceEntry)]>,
     file_bytes: u64,
 }
 
@@ -153,7 +152,10 @@ impl CapturedBuildSourceInput {
         canonical_source_metadata: CanonicalFilesystemMetadataIndex,
         entries: impl IntoIterator<Item = (Vec<u8>, CapturedSourceEntry)>,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let mut retained = BTreeMap::<Vec<u8>, CapturedSourceEntry>::new();
+        let mut retained = Vec::<(Vec<u8>, CapturedSourceEntry)>::with_capacity(
+            canonical_source_metadata.row_count(),
+        );
+        let mut needs_sort = false;
         let mut file_bytes = 0u64;
         for (relative_path, entry) in entries {
             if relative_path.is_empty()
@@ -180,15 +182,27 @@ impl CapturedBuildSourceInput {
                     .checked_add(bytes.len() as u64)
                     .ok_or_else(|| diagnostics("captured build input file bytes exceed u64"))?;
             }
-            match retained.entry(relative_path) {
-                std::collections::btree_map::Entry::Occupied(existing) => {
+            if let Some((last_path, _)) = retained.last() {
+                match last_path.cmp(&relative_path) {
+                    std::cmp::Ordering::Less => {}
+                    std::cmp::Ordering::Equal => {
+                        return Err(diagnostics(format!(
+                            "captured build input duplicates relative path: {relative_path:?}"
+                        )));
+                    }
+                    std::cmp::Ordering::Greater => needs_sort = true,
+                }
+            }
+            retained.push((relative_path, entry));
+        }
+        if needs_sort {
+            retained.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+            for pair in retained.windows(2) {
+                if pair[0].0 == pair[1].0 {
                     return Err(diagnostics(format!(
                         "captured build input duplicates relative path: {:?}",
-                        existing.key()
+                        pair[0].0
                     )));
-                }
-                std::collections::btree_map::Entry::Vacant(slot) => {
-                    slot.insert(entry);
                 }
             }
         }
@@ -197,7 +211,11 @@ impl CapturedBuildSourceInput {
             .saturating_sub(usize::from(canonical_source_metadata.row(b"").is_some()));
         if retained.len() != expected_non_empty {
             for (relative_path, kind) in canonical_source_metadata.row_entries() {
-                if !relative_path.is_empty() && !retained.contains_key(relative_path) {
+                if !relative_path.is_empty()
+                    && retained
+                        .binary_search_by(|(existing, _)| existing.as_slice().cmp(relative_path))
+                        .is_err()
+                {
                     let kind_name = match kind {
                         CanonicalFilesystemMetadataRowKind::Directory => "directory",
                         CanonicalFilesystemMetadataRowKind::File { .. } => "file",
@@ -212,14 +230,14 @@ impl CapturedBuildSourceInput {
         }
         Ok(Self {
             canonical_source_metadata: Arc::new(canonical_source_metadata),
-            entries: Arc::new(retained),
+            entries: Arc::from(retained),
             file_bytes,
         })
     }
 
     /// Validate the selected view after narrowing the package inventory.
     pub fn validate_snapshot_paths(&self) -> Result<(), Vec<Diagnostic>> {
-        if let Some(path) = self.entries.keys().find(|path| {
+        if let Some((path, _)) = self.entries.iter().find(|(path, _)| {
             !crate::filesystem_authority::source_snapshot_path_is_canonical(path, false)
         }) {
             return Err(diagnostics(format!(
@@ -249,9 +267,27 @@ impl CapturedBuildSourceInput {
         if self.entries.len() > complete.entries.len() {
             return false;
         }
-        self.entries
-            .iter()
-            .all(|(path, entry)| complete.entries.get(path) == Some(entry))
+        let mut complete_index = 0usize;
+        for (path, entry) in self.entries.iter() {
+            loop {
+                let Some((complete_path, complete_entry)) = complete.entries.get(complete_index)
+                else {
+                    return false;
+                };
+                match path.cmp(complete_path) {
+                    std::cmp::Ordering::Less => return false,
+                    std::cmp::Ordering::Greater => complete_index += 1,
+                    std::cmp::Ordering::Equal => {
+                        if entry != complete_entry {
+                            return false;
+                        }
+                        complete_index += 1;
+                        break;
+                    }
+                }
+            }
+        }
+        true
     }
 
     pub fn entries(&self) -> impl ExactSizeIterator<Item = CapturedSourceEntryRef<'_>> {
@@ -276,7 +312,11 @@ impl CapturedBuildSourceInput {
     }
 
     pub fn retained_entry(&self, path: &[u8]) -> Option<&CapturedSourceEntry> {
-        self.entries.get(path)
+        let entry_index = self
+            .entries
+            .binary_search_by(|(existing, _)| existing.as_slice().cmp(path))
+            .ok()?;
+        Some(&self.entries[entry_index].1)
     }
 
     pub fn retained_entries(&self) -> impl ExactSizeIterator<Item = (&[u8], &CapturedSourceEntry)> {
@@ -286,7 +326,7 @@ impl CapturedBuildSourceInput {
     }
 
     pub fn file(&self, relative_path: &[u8]) -> Option<CapturedSourceFile<'_>> {
-        match self.entries.get(relative_path) {
+        match self.retained_entry(relative_path) {
             Some(CapturedSourceEntry::File {
                 bytes, executable, ..
             }) => Some(CapturedSourceFile {

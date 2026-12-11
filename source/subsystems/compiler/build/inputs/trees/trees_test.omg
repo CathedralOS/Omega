@@ -322,6 +322,13 @@ public machine test_captured_source_snapshot_and_subset()
     require_true(rl.status == |cs|::SNAP_OK && rl.start == 18u64 && rl.len == 3u64);
     let q_trav: [u8; 8] = "link/top";
     require_true(|cs|::captured_source_lookup(@entries[..], @paths[..], @q_trav[..]).status == |cs|::SNAP_ERR_SYMLINK_TRAVERSAL);
+    let q_file_parent: [u8; 9] = "dir-a/sub";
+    require_true(|cs|::captured_source_lookup(@entries[..], @paths[..], @q_file_parent[..]).status == |cs|::SNAP_ERR_NOT_DIRECTORY);
+    let q_missing_parent: [u8; 9] = "ghost/sub";
+    require_true(|cs|::captured_source_lookup(@entries[..], @paths[..], @q_missing_parent[..]).status == |cs|::SNAP_ERR_NOT_FOUND);
+    let q_deep: [u8; 9] = "dir/sub/d";
+    let lk_deep: |cs|::SnapshotLookupResult = |cs|::captured_source_lookup(@entries[..], @paths[..], @q_deep[..]);
+    require_true(lk_deep.status == |cs|::SNAP_OK && lk_deep.index == 4u64 && lk_deep.kind == |sot|::ENTRY_FILE);
     require_true(|cs|::captured_source_read(@entries[..], @paths[..], @q_link[..], 0u64, 1u64).status == |cs|::SNAP_ERR_SYMLINK_TRAVERSAL);
     let q_bad: [u8; 9] = "dir/../d0";
     require_true(|cs|::captured_source_lookup(@entries[..], @paths[..], @q_bad[..]).status == |cs|::SNAP_ERR_INVALID_PATH);
