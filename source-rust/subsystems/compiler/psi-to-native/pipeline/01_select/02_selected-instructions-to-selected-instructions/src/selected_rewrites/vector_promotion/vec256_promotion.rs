@@ -1799,6 +1799,17 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                         next_vreg_id,
                         &mut added_vregs,
                     );
+                    // A scalar observation after a promoted loop can use the
+                    // address just materialized for its flush. This releases
+                    // the otherwise loop-live address of the original slot.
+                    if use_zmm
+                        && !writes
+                        && !has_fixed_or_tied(&inst)
+                        && matches!(op0.access, RegisterOperandAccess::Use)
+                        && let Some(&address) = sorted_map_get(&local_addr, (slot, base_off))
+                    {
+                        inst.operands[0].virtual_register = address;
+                    }
                     if writes {
                         invalidate_overlapping(
                             slot,
@@ -2130,6 +2141,22 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                     .nth(edge_ord)
                     .ok_or_else(StructuralRewriteError::custody)?;
                     for (vp, arg_vreg, arg_sv) in final_bindings {
+                        // An edge transfer has already emitted its copies. If a ZMM
+                        // parameter now carries the entire destination, the old
+                        // descriptor would keep a redundant frame address live.
+                        if use_zmm
+                            && vp.offset == 0
+                            && slot_sizes.get(&vp.slot).copied() == Some(vector_bytes as usize)
+                            && succ_edge.role == SelectedSuccessorRole::EdgeTransferContinuation
+                        {
+                            for binding in &mut succ_edge.structural_bindings {
+                                if matches!(binding.transport, selected_instructions::SelectedStructuralTransport::WholeValue { destination, byte_size, .. } if destination == vp.slot && byte_size == vector_bytes)
+                                {
+                                    binding.transport =
+                                        selected_instructions::SelectedStructuralTransport::Unused;
+                                }
+                            }
+                        }
                         debug_assert_eq!(succ_edge.bindings.len(), vp.parameter_index);
                         succ_edge.bindings.push(SelectedValueBinding {
                             semantic: ValueBinding {

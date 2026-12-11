@@ -935,6 +935,23 @@ pub(super) fn emit_zmm_operation(
     if kind == SelectedInstructionKind::PackedFmaF32x16 {
         operands.rotate_left(1);
     }
+    // A cached load can have later users. Give a destructive instruction a
+    // single-use accumulator that the allocator can coalesce with its source.
+    if operands.len() == 3 {
+        let copy_key = builder
+            .constraints
+            .keys
+            .packed_copy_512_reg
+            .ok_or_else(invalid)?;
+        let accumulator = push_typed_scratch(builder, copy_key, 1, vector_type)?;
+        builder.emit(
+            SelectedInstructionKind::PackedCopy512Reg,
+            copy_key,
+            &[operands[2], accumulator],
+            provenance(row),
+        )?;
+        operands[2] = accumulator;
+    }
     let output = push_typed_scratch(builder, key, operands.len(), vector_type)?;
     operands.push(output);
     builder.emit(kind, key, &operands, provenance(row))?;
