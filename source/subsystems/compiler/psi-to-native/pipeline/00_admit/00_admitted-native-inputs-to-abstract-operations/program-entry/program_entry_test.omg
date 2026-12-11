@@ -2,8 +2,7 @@ use program_entry.omg as pe;
 
 public trait ProgramEntryTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -23,7 +22,6 @@ machine require_ok(
 public machine test_linux_cli_and_uefi_entry_validation()
     satisfies ProgramEntryTests::run
     crashes? Trap
-    terminates?
 {
     let hosted_ok_header: |pe|::EntryMachineHeader = |pe|::EntryMachineHeader {
         schema: |pe|::SCHEMA_HOSTED_UNIT,
@@ -155,7 +153,6 @@ public machine test_linux_cli_and_uefi_entry_validation()
 public machine test_storage_entry_flat_claim_dedup_and_extent_layout()
     satisfies ProgramEntryTests::run
     crashes? Trap
-    terminates?
 {
     let header: |pe|::EntryMachineHeader = |pe|::EntryMachineHeader {
         schema: |pe|::SCHEMA_STORAGE_ENTRY,
@@ -271,7 +268,6 @@ public machine test_storage_entry_flat_claim_dedup_and_extent_layout()
 public machine test_calling_policy_selection_and_schema_custody()
     satisfies ProgramEntryTests::run
     crashes? Trap
-    terminates?
 {
     let policies: [|pe|::CallingPolicyRecord; 3] = [
         |pe|::CallingPolicyRecord { declaration_id: 1u32, owner_id: 10u32, policy_id: 100u32 },

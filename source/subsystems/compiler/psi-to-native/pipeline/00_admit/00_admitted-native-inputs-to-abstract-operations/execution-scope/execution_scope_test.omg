@@ -14,19 +14,17 @@ public data ScopeTestBufs {
     versions: [|av|::AssemblyRegisterVersion; 16];
 }
 
-public data ScopeTestFn = machine(bufs: @mutable ScopeTestBufs) crashes? Trap terminates?;
+public data ScopeTestFn = machine(bufs: @mutable ScopeTestBufs) crashes? Trap;
 
 public trait ExecutionScopeTests {
     machine run(
         bufs: @mutable ScopeTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 public machine with_scope_bufs<const Test: ScopeTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ScopeTestBufs;
     Test(@mutable bufs);
@@ -37,7 +35,6 @@ machine require_true(
 )
     ensures ok
     crashes? Trap
-    terminates?
 {
     match ok {
         true -> {
@@ -53,7 +50,6 @@ public machine test_assembly_versions_and_returns(
 )
     satisfies ExecutionScopeTests::run
     crashes? Trap
-    terminates?
 {
     // Linear 2-block assembly CFG:
     // Block 1 (entry): v10 = IntConst(42), jump Adjacent -> Block 2 passing (reg=1, arg=v10) to param v20
@@ -158,7 +154,6 @@ public machine test_hardware_entry_idt_and_syscall(
 )
     satisfies ExecutionScopeTests::run
     crashes? Trap
-    terminates?
 {
     let idt_blocks: [|av|::AsmBlockDesc; 1] = [|av|::AsmBlockDesc { block_id: 1u64, ops_range: |av|::AsmRange { start: 0u64, end: 0u64 }, params_range: |av|::AsmRange { start: 0u64, end: 0u64 }, exit_kind: |av|::ASM_EXIT_HARDWARE_ENTRY, exit_tag: |ar|::HW_ENTRY_IDT_ERROR_CODE, exit_target_block: 0u64, exit_regs_range: |av|::AsmRange { start: 0u64, end: 0u64 }, term_kind: |av|::TERM_PRIVILEGE_EXIT, term_edge_id: 1u64, term_target_block: 0u64, term_return_value: 0u64, term_args_range: |av|::AsmRange { start: 0u64, end: 0u64 } }];
     let hw_summary: |ar|::AsmMachineSummary = |ar|::AsmMachineSummary {
@@ -227,7 +222,6 @@ public machine test_derive_target_reach_providers_callbacks_and_wasm(
 )
     satisfies ExecutionScopeTests::run
     crashes? Trap
-    terminates?
 {
     // Machines:
     // 1 (entry): BoundaryCall(b=100, op=10 -> selects provider machine 2 + callback thunk machine 3), SelectMachine(machine 4)

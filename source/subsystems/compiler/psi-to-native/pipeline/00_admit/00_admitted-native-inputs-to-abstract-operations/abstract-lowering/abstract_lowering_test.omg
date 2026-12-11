@@ -2,8 +2,7 @@ use establishment_and_atomics.omg as ea;
 
 public trait AdmitAbstractLoweringTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -23,7 +22,6 @@ machine require_ok(
 public machine test_access_view_establishment_matching_duplicates_and_missing()
     satisfies AdmitAbstractLoweringTests::run
     crashes? Trap
-    terminates?
 {
     let rows: [|ea|::AccessViewInputRow; 2] = [
         |ea|::AccessViewInputRow { machine_id: 1u32, position: 0u32, is_exclusive: false },
@@ -62,7 +60,6 @@ public machine test_access_view_establishment_matching_duplicates_and_missing()
 public machine test_access_view_establishment_prefix_overlap_aliasing_rules()
     satisfies AdmitAbstractLoweringTests::run
     crashes? Trap
-    terminates?
 {
     let both_shared: [|ea|::AccessViewInputRow; 2] = [
         |ea|::AccessViewInputRow { machine_id: 1u32, position: 0u32, is_exclusive: false },
@@ -119,7 +116,6 @@ public machine test_access_view_establishment_prefix_overlap_aliasing_rules()
 public machine test_atomic_reaching_writes_and_residency_edge_collapse()
     satisfies AdmitAbstractLoweringTests::run
     crashes? Trap
-    terminates?
 {
     let dup_single: [|ea|::ReachingFact; 2] = [
         |ea|::ReachingFact { kind: |ea|::REACHING_ATOMIC, op_id: 55u32 },
