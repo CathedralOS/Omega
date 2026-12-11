@@ -180,37 +180,24 @@ impl Sha256 {
 
 #[inline]
 fn compress_block(chaining_state: &mut [u32; 8], block: &[u8; 64]) {
-    let mut message_schedule = [0u32; 64];
-    for (schedule_word, block_word_bytes) in message_schedule[..16]
-        .iter_mut()
-        .zip(block.as_chunks::<4>().0)
-    {
+    // 16-word rolling message schedule: keeps the working schedule in 64 bytes
+    // instead of 256 bytes and fuses schedule expansion into rounds 16..64.
+    let mut schedule = [0u32; 16];
+    for (schedule_word, block_word_bytes) in schedule.iter_mut().zip(block.as_chunks::<4>().0) {
         *schedule_word = u32::from_be_bytes(*block_word_bytes);
-    }
-    for schedule_index in 16..64 {
-        let small_sigma0 = message_schedule[schedule_index - 15].rotate_right(7)
-            ^ message_schedule[schedule_index - 15].rotate_right(18)
-            ^ (message_schedule[schedule_index - 15] >> 3);
-        let small_sigma1 = message_schedule[schedule_index - 2].rotate_right(17)
-            ^ message_schedule[schedule_index - 2].rotate_right(19)
-            ^ (message_schedule[schedule_index - 2] >> 10);
-        message_schedule[schedule_index] = message_schedule[schedule_index - 16]
-            .wrapping_add(small_sigma0)
-            .wrapping_add(message_schedule[schedule_index - 7])
-            .wrapping_add(small_sigma1);
     }
 
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *chaining_state;
 
     macro_rules! sha256_round {
-        ($a:ident, $b:ident, $c:ident, $d:ident, $e:ident, $f:ident, $g:ident, $h:ident, $round_index:expr) => {{
+        ($a:ident, $b:ident, $c:ident, $d:ident, $e:ident, $f:ident, $g:ident, $h:ident, $round_index:expr, $word:expr) => {{
             let big_sigma1 = $e.rotate_right(6) ^ $e.rotate_right(11) ^ $e.rotate_right(25);
             let choose = $g ^ ($e & ($f ^ $g));
             let round_message_sum = $h
                 .wrapping_add(big_sigma1)
                 .wrapping_add(choose)
                 .wrapping_add(ROUND_CONSTANTS[$round_index])
-                .wrapping_add(message_schedule[$round_index]);
+                .wrapping_add($word);
             let big_sigma0 = $a.rotate_right(2) ^ $a.rotate_right(13) ^ $a.rotate_right(22);
             let majority = ($a & ($b | $c)) | ($b & $c);
             let majority_sigma_sum = big_sigma0.wrapping_add(majority);
@@ -219,16 +206,53 @@ fn compress_block(chaining_state: &mut [u32; 8], block: &[u8; 64]) {
         }};
     }
 
-    for round_group_index in 0..8 {
-        let first_round_index = round_group_index * 8;
-        sha256_round!(a, b, c, d, e, f, g, h, first_round_index);
-        sha256_round!(h, a, b, c, d, e, f, g, first_round_index + 1);
-        sha256_round!(g, h, a, b, c, d, e, f, first_round_index + 2);
-        sha256_round!(f, g, h, a, b, c, d, e, first_round_index + 3);
-        sha256_round!(e, f, g, h, a, b, c, d, first_round_index + 4);
-        sha256_round!(d, e, f, g, h, a, b, c, first_round_index + 5);
-        sha256_round!(c, d, e, f, g, h, a, b, first_round_index + 6);
-        sha256_round!(b, c, d, e, f, g, h, a, first_round_index + 7);
+    macro_rules! sha256_next_word {
+        ($round_index:expr) => {{
+            let slot = $round_index & 15;
+            let w15 = schedule[($round_index + 1) & 15];
+            let w7 = schedule[($round_index + 9) & 15];
+            let w2 = schedule[($round_index + 14) & 15];
+            let small_sigma0 = w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3);
+            let small_sigma1 = w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10);
+            let word = schedule[slot]
+                .wrapping_add(small_sigma0)
+                .wrapping_add(w7)
+                .wrapping_add(small_sigma1);
+            schedule[slot] = word;
+            word
+        }};
+    }
+
+    for round_group_index in 0..2 {
+        let first = round_group_index * 8;
+        sha256_round!(a, b, c, d, e, f, g, h, first, schedule[first]);
+        sha256_round!(h, a, b, c, d, e, f, g, first + 1, schedule[first + 1]);
+        sha256_round!(g, h, a, b, c, d, e, f, first + 2, schedule[first + 2]);
+        sha256_round!(f, g, h, a, b, c, d, e, first + 3, schedule[first + 3]);
+        sha256_round!(e, f, g, h, a, b, c, d, first + 4, schedule[first + 4]);
+        sha256_round!(d, e, f, g, h, a, b, c, first + 5, schedule[first + 5]);
+        sha256_round!(c, d, e, f, g, h, a, b, first + 6, schedule[first + 6]);
+        sha256_round!(b, c, d, e, f, g, h, a, first + 7, schedule[first + 7]);
+    }
+
+    for round_group_index in 2..8 {
+        let first = round_group_index * 8;
+        let w0 = sha256_next_word!(first);
+        sha256_round!(a, b, c, d, e, f, g, h, first, w0);
+        let w1 = sha256_next_word!(first + 1);
+        sha256_round!(h, a, b, c, d, e, f, g, first + 1, w1);
+        let w2 = sha256_next_word!(first + 2);
+        sha256_round!(g, h, a, b, c, d, e, f, first + 2, w2);
+        let w3 = sha256_next_word!(first + 3);
+        sha256_round!(f, g, h, a, b, c, d, e, first + 3, w3);
+        let w4 = sha256_next_word!(first + 4);
+        sha256_round!(e, f, g, h, a, b, c, d, first + 4, w4);
+        let w5 = sha256_next_word!(first + 5);
+        sha256_round!(d, e, f, g, h, a, b, c, first + 5, w5);
+        let w6 = sha256_next_word!(first + 6);
+        sha256_round!(c, d, e, f, g, h, a, b, first + 6, w6);
+        let w7 = sha256_next_word!(first + 7);
+        sha256_round!(b, c, d, e, f, g, h, a, first + 7, w7);
     }
 
     chaining_state[0] = chaining_state[0].wrapping_add(a);
