@@ -114,9 +114,7 @@ public data FixedPrecoloredRegisterSplitRequirements [copy] {
 machine feed_u16_slice(
     enc: @mutable |dde|::DomainDigestEncoder,
     values: @[u16]
-)
-    terminates?
-{
+) {
     |dde|::dde_len(enc, values.length);
     walk(enc, values, 0u64)
 
@@ -126,7 +124,7 @@ machine feed_u16_slice(
         i: u64
     )
         requires i <= values.length
-        terminates?
+        terminates by values.length - i
     {
         transition i < values.length {
             true -> {
@@ -145,9 +143,7 @@ machine feed_u16_range(
     enc: @mutable |dde|::DomainDigestEncoder,
     r: |rv|::SliceRange,
     pool: @[u16]
-)
-    terminates?
-{
+) {
     match |rv|::range_valid(r, pool.length) {
         true -> feed_u16_slice(enc, @pool[r.start..r.end]),
         _ -> |dde|::dde_len(enc, 0u64)
@@ -158,9 +154,7 @@ machine feed_classes_slice(
     enc: @mutable |dde|::DomainDigestEncoder,
     rows: @[RegisterClassAvailability],
     view_pool: @[u16]
-)
-    terminates?
-{
+) {
     |dde|::dde_len(enc, rows.length);
     walk(enc, rows, view_pool, 0u64)
 
@@ -171,7 +165,7 @@ machine feed_classes_slice(
         i: u64
     )
         requires i <= rows.length
-        terminates?
+        terminates by rows.length - i
     {
         transition i < rows.length {
             true -> {
@@ -195,9 +189,7 @@ public machine allocator_availability_identity(
     plan: @AllocatorAvailabilityPlan,
     view_pool: @[u16],
     class_pool: @[RegisterClassAvailability]
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     let domain: [u8; 41] = "omega.terminal-allocator-availability.v1\0";
     |dde|::dde_init(enc, @domain[..]);
     |dde|::dde_raw(enc, @plan.register_environment[..]);
@@ -269,9 +261,7 @@ public machine count_legality_virtual_registers(
     plan: @AllocationLegalityPlan,
     functions: @[FunctionAllocationLegality],
     vreg_pool_len: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match |rv|::range_valid(plan.functions, functions.length) {
         true -> walk(@functions[plan.functions.start..plan.functions.end], vreg_pool_len, 0u64, 0u64),
         _ -> 0u64
@@ -284,7 +274,7 @@ public machine count_legality_virtual_registers(
         acc: u64
     ) -> u64
         requires i <= rows.length
-        terminates?
+        terminates by rows.length - i
     {
         transition i < rows.length {
             true -> {

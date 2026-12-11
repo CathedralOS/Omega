@@ -63,9 +63,7 @@ machine is_reading_borrow(
 public machine access_lifecycle_from_arguments(
     operation: u8,
     arguments: @[StructuralArgRef]
-) -> LifecycleParseResult
-    terminates?
-{
+) -> LifecycleParseResult {
     let e: StructuralArgRef = empty_arg_ref();
     match operation {
         0u8 ->

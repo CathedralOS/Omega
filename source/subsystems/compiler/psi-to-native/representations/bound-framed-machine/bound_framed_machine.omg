@@ -61,9 +61,7 @@ public machine bound_function_body_requirements(
 public machine bound_function_body_is_valid(
     body: BoundFunctionBody,
     fixed_activations: @[|ent|::BoundFixedActivationCall]
-) -> bool
-    terminates?
-{
+) -> bool {
     let base_ok: bool = |iss|::origin_is_valid(body.origin) && body.program.frame_origin_valid && body.program.import_origin_valid && body.fixed_activation_count == fixed_activations.length;
     transition !base_ok {
         true -> false,
@@ -75,7 +73,7 @@ public machine bound_function_body_is_valid(
         i: u64
     ) -> bool
         requires i <= items.length
-        terminates?
+        terminates by items.length - i
     {
         transition i < items.length {
             true -> {

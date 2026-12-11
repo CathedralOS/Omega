@@ -63,9 +63,7 @@ public machine identity_encoder_init(
     enc: @mutable CanonicalIdentityEncoder,
     domain_id: u8,
     canonical_len: u64
-)
-    terminates?
-{
+) {
     |blake3|::reset(@mutable enc.hasher);
     |blake3|::update_slice(@mutable enc.hasher, domain_label(domain_id));
     |blake3|::update_byte(@mutable enc.hasher, 0u8);
@@ -76,26 +74,20 @@ public machine identity_encoder_init(
 public machine identity_encoder_update(
     enc: @mutable CanonicalIdentityEncoder,
     bytes: @[u8]
-)
-    terminates?
-{
+) {
     |blake3|::update_slice(@mutable enc.hasher, bytes);
 }
 
 public machine identity_encoder_finish(
     enc: @CanonicalIdentityEncoder
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     |blake3|::finalize(@enc.hasher)
 }
 
 public machine identity_from_canonical_bytes(
     domain_id: u8,
     canonical: @[u8]
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     mutable enc: CanonicalIdentityEncoder;
     identity_encoder_init(@mutable enc, domain_id, canonical.length);
     identity_encoder_update(@mutable enc, canonical);
