@@ -1,5 +1,6 @@
 use block_lookup_and_privacy.omg as flow_core;
 use native_borrows.omg as borrows;
+use storage_and_writes.omg as storage_writes;
 
 public trait PsiSemanticsDescriptorTerminalFlowTests {
     machine run()
@@ -196,4 +197,156 @@ public machine test_captured_storage_source_and_native_address_borrows()
 
     let non_ref_decision: |borrows|::NativeBorrowDecision = |borrows|::evaluate_native_address_borrow(false, 42u32, @exact_sources[..], true, 0u64, false);
     require_true(!non_ref_decision.valid);
+}
+
+public machine test_storage_and_writes_consumption_escape_and_invalidations()
+    satisfies PsiSemanticsDescriptorTerminalFlowTests::run
+    crashes? Trap
+{
+    // 1. Call carrier consumption: owned+owned consumes affine, linear, and
+    // reference-containing unrestricted carriers; skips plain unrestricted copies and borrows.
+    let specs: [|storage_writes|::CallArgumentConsumeSpec; 5] = [
+        |storage_writes|::CallArgumentConsumeSpec {
+            argument_access: |storage_writes|::ACCESS_OWNED,
+            parameter_access: |storage_writes|::ACCESS_OWNED,
+            parameter_multiplicity: |storage_writes|::MULTIPLICITY_UNRESTRICTED,
+            parameter_contains_reference: false
+        },
+        |storage_writes|::CallArgumentConsumeSpec {
+            argument_access: |storage_writes|::ACCESS_OWNED,
+            parameter_access: |storage_writes|::ACCESS_OWNED,
+            parameter_multiplicity: |storage_writes|::MULTIPLICITY_UNRESTRICTED,
+            parameter_contains_reference: true
+        },
+        |storage_writes|::CallArgumentConsumeSpec {
+            argument_access: |storage_writes|::ACCESS_OWNED,
+            parameter_access: |storage_writes|::ACCESS_OWNED,
+            parameter_multiplicity: |storage_writes|::MULTIPLICITY_AFFINE,
+            parameter_contains_reference: false
+        },
+        |storage_writes|::CallArgumentConsumeSpec {
+            argument_access: |storage_writes|::ACCESS_SHARED_BORROW,
+            parameter_access: |storage_writes|::ACCESS_OWNED,
+            parameter_multiplicity: |storage_writes|::MULTIPLICITY_LINEAR,
+            parameter_contains_reference: true
+        },
+        |storage_writes|::CallArgumentConsumeSpec {
+            argument_access: |storage_writes|::ACCESS_OWNED,
+            parameter_access: |storage_writes|::ACCESS_OWNED,
+            parameter_multiplicity: |storage_writes|::MULTIPLICITY_LINEAR,
+            parameter_contains_reference: false
+        }
+    ];
+    mutable consumed: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    let arity_mismatch: |storage_writes|::CallConsumptionOutcome = |storage_writes|::consume_call_arguments(@specs[..], 4u64, @mutable consumed[..]);
+    require_true(!arity_mismatch.arity_valid);
+
+    let consumed_outcome: |storage_writes|::CallConsumptionOutcome = |storage_writes|::consume_call_arguments(@specs[..], 5u64, @mutable consumed[..]);
+    require_true(consumed_outcome.arity_valid && consumed_outcome.consumed_count == 3u64);
+    require_true(consumed[0u64] == 1u64 && consumed[1u64] == 2u64 && consumed[2u64] == 4u64);
+
+    // 2. Storage-use flow classification: StorageAddress hides projection,
+    // initializing local store / owned move / scalar read keep local home private,
+    // and unresolved non-primitive uses escape except StructuralLeafCopy.
+    let addr_use: |storage_writes|::StorageUseFlowDecision = |storage_writes|::classify_storage_use_flow(
+        |storage_writes|::OP_STORAGE_ADDRESS,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false
+    );
+    require_true(!addr_use.exposes_projection_to_private_tags && addr_use.observes_local_home && !addr_use.may_escape);
+
+    let init_store: |storage_writes|::StorageUseFlowDecision = |storage_writes|::classify_storage_use_flow(
+        |storage_writes|::OP_STORE_STRUCTURAL_FIELD,
+        true,
+        true,
+        false,
+        true,
+        false,
+        false
+    );
+    require_true(init_store.exposes_projection_to_private_tags && !init_store.observes_local_home && !init_store.may_escape);
+
+    let leaf_copy: |storage_writes|::StorageUseFlowDecision = |storage_writes|::classify_storage_use_flow(
+        |storage_writes|::OP_STRUCTURAL_LEAF_COPY,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false
+    );
+    require_true(!leaf_copy.may_escape);
+
+    let opaque_use: |storage_writes|::StorageUseFlowDecision = |storage_writes|::classify_storage_use_flow(
+        |storage_writes|::OP_OTHER,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false
+    );
+    require_true(opaque_use.may_escape);
+
+    // 3. Payload query rewriting: inline FixedArray runtime index folds to prefix,
+    // non-inline tail keeps full query, ElementView appends any_element, ByteSequence descriptor refuses.
+    let all_inline: [bool; 3] = [true, true, true];
+    let ref_tail: [bool; 3] = [true, true, false];
+    let folded: |storage_writes|::PayloadQueryDecision = |storage_writes|::classify_payload_query_shape(
+        true,
+        1u64,
+        true,
+        true,
+        @all_inline[..],
+        false,
+        false,
+        false
+    );
+    require_true(folded.action == |storage_writes|::PAYLOAD_QUERY_FOLD_ARRAY_PREFIX && folded.prefix_length == 1u64);
+
+    let kept_ref_tail: |storage_writes|::PayloadQueryDecision = |storage_writes|::classify_payload_query_shape(
+        true,
+        1u64,
+        true,
+        true,
+        @ref_tail[..],
+        false,
+        false,
+        false
+    );
+    require_true(kept_ref_tail.action == |storage_writes|::PAYLOAD_QUERY_KEEP_FULL);
+
+    let view_write: |storage_writes|::PayloadQueryDecision = |storage_writes|::classify_payload_query_shape(
+        false,
+        0u64,
+        false,
+        false,
+        @all_inline[..],
+        false,
+        true,
+        false
+    );
+    require_true(view_write.action == |storage_writes|::PAYLOAD_QUERY_APPEND_ANY_ELEMENT);
+
+    let byte_desc: |storage_writes|::PayloadQueryDecision = |storage_writes|::classify_payload_query_shape(
+        false,
+        0u64,
+        false,
+        false,
+        @all_inline[..],
+        false,
+        false,
+        true
+    );
+    require_true(byte_desc.action == |storage_writes|::PAYLOAD_QUERY_REFUSED);
+
+    // 4. Call argument invalidation frames.
+    require_true(|storage_writes|::classify_call_argument_invalidation(|storage_writes|::ACCESS_SHARED_BORROW, |storage_writes|::SHARED_MUTATION_NONE) == |storage_writes|::INVALIDATION_SKIP);
+    require_true(|storage_writes|::classify_call_argument_invalidation(|storage_writes|::ACCESS_SHARED_BORROW, |storage_writes|::SHARED_MUTATION_BOUNDED) == |storage_writes|::INVALIDATION_QUERY);
+    require_true(|storage_writes|::classify_call_argument_invalidation(|storage_writes|::ACCESS_MUTABLE_BORROW, |storage_writes|::SHARED_MUTATION_NONE) == |storage_writes|::INVALIDATION_QUERY);
+    require_true(|storage_writes|::classify_call_argument_invalidation(|storage_writes|::ACCESS_SHARED_BORROW, |storage_writes|::SHARED_MUTATION_UNBOUNDED) == |storage_writes|::INVALIDATION_OPAQUE);
 }
