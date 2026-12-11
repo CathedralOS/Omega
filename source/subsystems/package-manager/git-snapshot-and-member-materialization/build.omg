@@ -1,0 +1,10 @@
+use git_snapshot_and_member_materialization_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package {
+        name: "package_manager_git_snapshot_and_member_materialization"
+    };
+    _ = builder.tests.group::<|tests|::GitSnapshotAndMemberMaterializationTests::run>();
+}

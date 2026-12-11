@@ -1,0 +1,197 @@
+use git_snapshot_and_member_materialization.omg as gsmm;
+
+public trait GitSnapshotAndMemberMaterializationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_destination_components_and_snapshot_plan()
+    satisfies GitSnapshotAndMemberMaterializationTests::run
+    crashes? Trap
+    terminates?
+{
+    let normal_only: [u64; 8] = [
+        |gsmm|::COMP_NORMAL,
+        |gsmm|::COMP_NORMAL,
+        |gsmm|::COMP_NORMAL,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let with_parent: [u64; 8] = [
+        |gsmm|::COMP_NORMAL,
+        |gsmm|::COMP_PARENT_DIR,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let with_root: [u64; 8] = [
+        |gsmm|::COMP_ROOT_DIR,
+        |gsmm|::COMP_NORMAL,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    assert_true(|gsmm|::check_git_destination_components(@normal_only, 3u64));
+    assert_true(!|gsmm|::check_git_destination_components(@with_parent, 2u64));
+    assert_true(!|gsmm|::check_git_destination_components(@with_root, 2u64));
+
+    // Reuse existing concrete directory releases blobs before verification
+    let reused: |gsmm|::GitSnapshotPlan = |gsmm|::plan_git_snapshot_resolution(true, true, true, true, true);
+    assert_eq_u64(reused.status, |gsmm|::SNAP_REUSED);
+    assert_true(reused.released_blobs_before_verify);
+
+    // Non-concrete directory rejected
+    assert_eq_u64(|gsmm|::plan_git_snapshot_resolution(true, false, true, true, true).status, |gsmm|::SNAP_ERR_NOT_CONCRETE_DIR);
+
+    // Fresh materialization checks staged -> finalized -> verified
+    let mat: |gsmm|::GitSnapshotPlan = |gsmm|::plan_git_snapshot_resolution(false, true, true, true, true);
+    assert_eq_u64(mat.status, |gsmm|::SNAP_MATERIALIZED);
+    assert_true(mat.released_blobs_before_verify);
+    assert_eq_u64(|gsmm|::plan_git_snapshot_resolution(false, true, false, true, true).status, |gsmm|::SNAP_ERR_STAGED_MISMATCH);
+    assert_eq_u64(|gsmm|::plan_git_snapshot_resolution(false, true, true, false, true).status, |gsmm|::SNAP_ERR_FINALIZED_MISMATCH);
+    assert_eq_u64(|gsmm|::plan_git_snapshot_resolution(false, true, true, true, false).status, |gsmm|::SNAP_ERR_VERIFY_MISMATCH);
+}
+
+public machine test_captured_git_snapshot_shape_verification()
+    satisfies GitSnapshotAndMemberMaterializationTests::run
+    crashes? Trap
+    terminates?
+{
+    let dirs: [u64; 8] = [10u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let blank_leaf: |gsmm|::ExpectedLeaf = |gsmm|::ExpectedLeaf { path_id: 0u64, kind: 0u64, executable: false };
+    let leaves: [|gsmm|::ExpectedLeaf; 8] = [
+        |gsmm|::ExpectedLeaf { path_id: 11u64, kind: |gsmm|::KIND_FILE, executable: false },
+        |gsmm|::ExpectedLeaf { path_id: 21u64, kind: |gsmm|::KIND_FILE, executable: true },
+        |gsmm|::ExpectedLeaf {
+            path_id: 30u64,
+            kind: |gsmm|::KIND_SYMLINK,
+            executable: false
+        },
+        blank_leaf,
+        blank_leaf,
+        blank_leaf,
+        blank_leaf,
+        blank_leaf
+    ];
+    let blank_cap: |gsmm|::CapturedNode = |gsmm|::CapturedNode { path_id: 0u64, kind: 0u64, executable: false };
+
+    // Exact match
+    let good_cap: [|gsmm|::CapturedNode; 8] = [
+        |gsmm|::CapturedNode { path_id: 10u64, kind: |gsmm|::KIND_DIR, executable: false },
+        |gsmm|::CapturedNode { path_id: 11u64, kind: |gsmm|::KIND_FILE, executable: false },
+        |gsmm|::CapturedNode { path_id: 20u64, kind: |gsmm|::KIND_DIR, executable: false },
+        |gsmm|::CapturedNode { path_id: 21u64, kind: |gsmm|::KIND_FILE, executable: true },
+        |gsmm|::CapturedNode {
+            path_id: 30u64,
+            kind: |gsmm|::KIND_SYMLINK,
+            executable: false
+        },
+        blank_cap,
+        blank_cap,
+        blank_cap
+    ];
+    let ok: |gsmm|::ShapeVerifyOutcome = |gsmm|::verify_captured_snapshot_shape(@dirs, 2u64, @leaves, 3u64, @good_cap, 5u64);
+    assert_eq_u64(ok.status, |gsmm|::SHAPE_OK);
+    assert_eq_u64(ok.matched_dirs, 2u64);
+    assert_eq_u64(ok.matched_leaves, 3u64);
+
+    // Wrong executable bit rejected
+    let bad_exec: [|gsmm|::CapturedNode; 8] = [
+        |gsmm|::CapturedNode { path_id: 10u64, kind: |gsmm|::KIND_DIR, executable: false },
+        |gsmm|::CapturedNode { path_id: 11u64, kind: |gsmm|::KIND_FILE, executable: true },
+        |gsmm|::CapturedNode { path_id: 20u64, kind: |gsmm|::KIND_DIR, executable: false },
+        |gsmm|::CapturedNode { path_id: 21u64, kind: |gsmm|::KIND_FILE, executable: true },
+        |gsmm|::CapturedNode {
+            path_id: 30u64,
+            kind: |gsmm|::KIND_SYMLINK,
+            executable: false
+        },
+        blank_cap,
+        blank_cap,
+        blank_cap
+    ];
+    assert_eq_u64(|gsmm|::verify_captured_snapshot_shape(@dirs, 2u64, @leaves, 3u64, @bad_exec, 5u64).status, |gsmm|::SHAPE_ERR_FILE_MODE_OR_KIND);
+
+    // Missing expected entry rejected
+    assert_eq_u64(|gsmm|::verify_captured_snapshot_shape(@dirs, 2u64, @leaves, 3u64, @good_cap, 4u64).status, |gsmm|::SHAPE_ERR_MISSING_ENTRIES);
+
+    // Duplicate directory rejected
+    let dup_dir: [|gsmm|::CapturedNode; 8] = [
+        |gsmm|::CapturedNode { path_id: 10u64, kind: |gsmm|::KIND_DIR, executable: false },
+        |gsmm|::CapturedNode { path_id: 10u64, kind: |gsmm|::KIND_DIR, executable: false },
+        blank_cap,
+        blank_cap,
+        blank_cap,
+        blank_cap,
+        blank_cap,
+        blank_cap
+    ];
+    assert_eq_u64(|gsmm|::verify_captured_snapshot_shape(@dirs, 2u64, @leaves, 3u64, @dup_dir, 2u64).status, |gsmm|::SHAPE_ERR_UNDECLARED_DIR);
+}
+
+public machine test_member_repository_namespace_isolation_and_metadata_match()
+    satisfies GitSnapshotAndMemberMaterializationTests::run
+    crashes? Trap
+    terminates?
+{
+    // Identical member tree OID in two distinct repository lineages stays disjoint
+    assert_true(|gsmm|::member_roots_are_disjoint(1u64, 2u64, 999u64, 999u64));
+    // Same repo + different member tree OID stays disjoint
+    assert_true(|gsmm|::member_roots_are_disjoint(1u64, 1u64, 999u64, 1000u64));
+    // Same repo + same member tree OID shares the exact immutable publication
+    assert_true(!|gsmm|::member_roots_are_disjoint(1u64, 1u64, 999u64, 999u64));
+
+    let id1: |gsmm|::SnapshotIdentity = |gsmm|::SnapshotIdentity {
+        file_count: 12u64,
+        byte_count: 4096u64,
+        content_digest: 555u64
+    };
+    let id2: |gsmm|::SnapshotIdentity = |gsmm|::SnapshotIdentity {
+        file_count: 12u64,
+        byte_count: 4097u64,
+        content_digest: 555u64
+    };
+    assert_true(|gsmm|::snapshot_metadata_matches(id1, id1));
+    assert_true(!|gsmm|::snapshot_metadata_matches(id1, id2));
+}
