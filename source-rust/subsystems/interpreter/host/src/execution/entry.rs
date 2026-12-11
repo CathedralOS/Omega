@@ -171,18 +171,24 @@ pub fn establish_private_entry_ram(
             "isolated hosted entry does not supply scalar arguments or borrowed access-view inputs",
         ));
     }
-    let mut arrival = EstablishedEntry {
-        private_entry_ram: recipes.to_vec(),
-        ..Default::default()
-    };
+    let parameter_count = entry.structural_parameters.len();
+    let mut recipe_index_by_ordinal = vec![None; parameter_count];
+    for (recipe_index, recipe) in recipes.iter().enumerate() {
+        let ordinal = recipe.input().runtime_position as usize;
+        if let Some(slot) = recipe_index_by_ordinal.get_mut(ordinal)
+            && slot.is_none()
+        {
+            *slot = Some(recipe_index);
+        }
+    }
+    let mut arguments = Vec::with_capacity(parameter_count);
+    let mut establishments = Vec::with_capacity(parameter_count);
     for (ordinal, parameter) in entry.structural_parameters.iter().enumerate() {
-        let index = recipes
-            .iter()
-            .position(|recipe| recipe.input().runtime_position as usize == ordinal)
-            .ok_or(TerminalRuntimeError::InvalidProvision(
+        let recipe_index =
+            recipe_index_by_ordinal[ordinal].ok_or(TerminalRuntimeError::InvalidProvision(
                 "entry parameter has no checked private RAM construction",
             ))?;
-        let recipe = &recipes[index];
+        let recipe = &recipes[recipe_index];
         if recipe.terminal() != program.terminal_psi()
             || recipe.input().machine != entry.machine
             || recipe.correspondence().carrier != parameter.structural_type
@@ -192,17 +198,16 @@ pub fn establish_private_entry_ram(
             ));
         }
         let (original_identity, descriptor_identity) =
-            psi_entry_memory::private_entry_ram_identity_pair(program.module(), index).ok_or(
-                TerminalRuntimeError::InvalidProvision(
+            psi_entry_memory::private_entry_ram_identity_pair(program.module(), recipe_index)
+                .ok_or(TerminalRuntimeError::InvalidProvision(
                     "private entry RAM identity namespace is exhausted",
-                ),
-            )?;
-        arrival.arguments.push(TerminalStructuralValue::minted(
+                ))?;
+        arguments.push(TerminalStructuralValue::minted(
             descriptor_identity,
             parameter.structural_type,
             Vec::new(),
         ));
-        arrival.establishments.push(
+        establishments.push(
             terminal_semantics::entry_values::TerminalAccessViewEstablishment {
                 input: recipe.input().clone(),
                 referent: TerminalStructuralValue::minted(
@@ -213,5 +218,10 @@ pub fn establish_private_entry_ram(
             },
         );
     }
-    Ok(arrival)
+    Ok(EstablishedEntry {
+        arguments,
+        establishments,
+        private_entry_ram: recipes.to_vec(),
+        ..Default::default()
+    })
 }

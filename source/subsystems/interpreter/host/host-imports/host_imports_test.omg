@@ -10,6 +10,7 @@ use windows_network_and_gui.omg as wng;
 use topology_and_wasm_intrinsics.omg as twi;
 use windows_filesystem_handles.omg as wfh;
 use linux_static_args_and_owned_provider.omg as lsa;
+use hosted_entry_and_execution.omg as hee;
 
 public trait InterpreterHostImportsTests {
     machine run()
@@ -1117,4 +1118,159 @@ public machine test_linux_static_elf_stack_and_owned_provider_lookup()
     require_true(unique_hit.status == |lsa|::BOUNDARY_LOOKUP_UNIQUE && unique_hit.boundary_id == 8u64);
     require_true(|lsa|::lookup_unique_boundary_by_identity_sorted(@sorted_boundaries[..], 200u64, 5u64).status == |lsa|::BOUNDARY_LOOKUP_AMBIGUOUS);
     require_true(|lsa|::lookup_unique_boundary_by_identity_sorted(@sorted_boundaries[..], 300u64, 1u64).status == |lsa|::BOUNDARY_LOOKUP_ABSENT);
+}
+
+public machine test_hosted_entry_ram_recipes_containment_and_cohort_admission()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Entry schema routing & Linux CLI signature / staging budget checks.
+    require_true(|hee|::admit_hosted_entry_schema(|hee|::ENTRY_SCHEMA_LINUX_CLI_APPLICATION, 0u64) == |hee|::ENTRY_STATUS_OK_LINUX_CLI);
+    require_true(|hee|::admit_hosted_entry_schema(|hee|::ENTRY_SCHEMA_LINUX_CLI_APPLICATION, 1u64) == |hee|::ENTRY_STATUS_ERR_UNEXPECTED_RECIPES);
+    require_true(|hee|::admit_hosted_entry_schema(|hee|::ENTRY_SCHEMA_HOSTED_APPLICATION, 2u64) == |hee|::ENTRY_STATUS_OK_HOSTED_RAM);
+    require_true(|hee|::admit_hosted_entry_schema(|hee|::ENTRY_SCHEMA_OTHER, 0u64) == |hee|::ENTRY_STATUS_ERR_UNSUPPORTED_SCHEMA);
+
+    require_true(|hee|::validate_linux_cli_signature(0u64, 1u64, 0u64, true, true, true) == |hee|::ENTRY_STATUS_OK_LINUX_CLI);
+    require_true(|hee|::validate_linux_cli_signature(1u64, 1u64, 0u64, true, true, true) == |hee|::ENTRY_STATUS_ERR_INVALID_CLI_SIGNATURE);
+    require_true(|hee|::validate_linux_cli_signature(0u64, 1u64, 0u64, false, true, true) == |hee|::ENTRY_STATUS_ERR_INVALID_CLI_SIGNATURE);
+
+    let arg_lengths: [u64; 3] = [4u64, 10u64, 0u64];
+    let staging_ok: |hee|::LinuxCliStagingResult = |hee|::compute_linux_cli_staging_bytes(@arg_lengths[..], 32u64);
+    require_true(staging_ok.status == |hee|::ENTRY_STATUS_OK_LINUX_CLI && staging_ok.total_bytes == 110u64);
+
+    let overflow_lengths: [u64; 2] = [18446744073709551600u64, 32u64];
+    require_true(|hee|::compute_linux_cli_staging_bytes(@overflow_lengths[..], 16u64).status == |hee|::ENTRY_STATUS_ERR_STAGING_OVERFLOW);
+
+    // 2. O(P + R) private entry RAM recipe matching (out-of-order + first-match + mismatch).
+    let carriers: [u32; 3] = [11u32, 22u32, 33u32];
+    let ok_recipes: [|hee|::PrivateEntryRamRecipeSummary; 3] = [
+        |hee|::PrivateEntryRamRecipeSummary {
+            runtime_position: 2u32,
+            terminal_identity_hash: 777u64,
+            machine_id: 5u32,
+            carrier_type_id: 33u32
+        },
+        |hee|::PrivateEntryRamRecipeSummary {
+            runtime_position: 0u32,
+            terminal_identity_hash: 777u64,
+            machine_id: 5u32,
+            carrier_type_id: 11u32
+        },
+        |hee|::PrivateEntryRamRecipeSummary {
+            runtime_position: 1u32,
+            terminal_identity_hash: 777u64,
+            machine_id: 5u32,
+            carrier_type_id: 22u32
+        }
+    ];
+    mutable recipe_table: [u64; 4];
+    let matched_ok: |hee|::PrivateEntryRamMatchResult = |hee|::match_private_entry_ram_recipes(
+        0u64,
+        3u64,
+        777u64,
+        5u32,
+        @carriers[..],
+        @ok_recipes[..],
+        @mutable recipe_table[..]
+    );
+    require_true(matched_ok.status == |hee|::ENTRY_STATUS_OK_HOSTED_RAM && matched_ok.matched_count == 3u64);
+    require_true(recipe_table[0u64] == 1u64 && recipe_table[1u64] == 2u64 && recipe_table[2u64] == 0u64);
+
+    let bad_carrier_recipes: [|hee|::PrivateEntryRamRecipeSummary; 3] = [
+        ok_recipes[0u64],
+        ok_recipes[1u64],
+        |hee|::PrivateEntryRamRecipeSummary {
+            runtime_position: 1u32,
+            terminal_identity_hash: 777u64,
+            machine_id: 5u32,
+            carrier_type_id: 99u32
+        }
+    ];
+    require_true(|hee|::match_private_entry_ram_recipes(0u64, 3u64, 777u64, 5u32, @carriers[..], @bad_carrier_recipes[..], @mutable recipe_table[..]).status == |hee|::ENTRY_STATUS_ERR_RECIPE_MISMATCH);
+
+    let missing_ordinal_recipes: [|hee|::PrivateEntryRamRecipeSummary; 3] = [
+        ok_recipes[0u64],
+        ok_recipes[1u64],
+        |hee|::PrivateEntryRamRecipeSummary {
+            runtime_position: 9u32,
+            terminal_identity_hash: 777u64,
+            machine_id: 5u32,
+            carrier_type_id: 22u32
+        }
+    ];
+    require_true(|hee|::match_private_entry_ram_recipes(0u64, 3u64, 777u64, 5u32, @carriers[..], @missing_ordinal_recipes[..], @mutable recipe_table[..]).status == |hee|::ENTRY_STATUS_ERR_MISSING_RECIPE);
+
+    // 3. Runtime error unavailability classification.
+    let before_guest: |hee|::UnavailabilityClassification = |hee|::classify_runtime_error_unavailability(|hee|::ERROR_CLASS_MISSING_PROVISION, false, false);
+    require_true(before_guest.comparison_unavailable && before_guest.unavailable_before_guest_effects);
+    let retirement: |hee|::UnavailabilityClassification = |hee|::classify_runtime_error_unavailability(|hee|::ERROR_CLASS_MISSING_PROVISION, true, false);
+    require_true(retirement.comparison_unavailable && !retirement.unavailable_before_guest_effects);
+    let runtime_exec_unsupported: |hee|::UnavailabilityClassification = |hee|::classify_runtime_error_unavailability(
+        |hee|::ERROR_CLASS_INSTANCE_EXECUTION,
+        false,
+        true
+    );
+    require_true(runtime_exec_unsupported.comparison_unavailable && !runtime_exec_unsupported.unavailable_before_guest_effects);
+    let inspection_err: |hee|::UnavailabilityClassification = |hee|::classify_runtime_error_unavailability(|hee|::ERROR_CLASS_NATIVE_INSPECTION, false, false);
+    require_true(!inspection_err.comparison_unavailable && !inspection_err.unavailable_before_guest_effects);
+
+    // 4. Containment request admission.
+    let valid_contained: |hee|::ContainmentRequestSummary = |hee|::ContainmentRequestSummary {
+        artifact_matches_admission: true,
+        has_native_provider: false,
+        has_native_services: false,
+        filesystem_kind: |hee|::FILESYSTEM_MAPPED,
+        has_output_limits: true
+    };
+    require_true(|hee|::validate_containment_request(valid_contained) == |hee|::CONTAINMENT_OK);
+    let host_fs_contained: |hee|::ContainmentRequestSummary = |hee|::ContainmentRequestSummary {
+        artifact_matches_admission: true,
+        has_native_provider: false,
+        has_native_services: false,
+        filesystem_kind: |hee|::FILESYSTEM_HOST_NAMESPACE,
+        has_output_limits: true
+    };
+    require_true(|hee|::validate_containment_request(host_fs_contained) == |hee|::CONTAINMENT_ERR_FILESYSTEM_UNCONTAINABLE);
+    let no_limits_contained: |hee|::ContainmentRequestSummary = |hee|::ContainmentRequestSummary {
+        artifact_matches_admission: true,
+        has_native_provider: false,
+        has_native_services: false,
+        filesystem_kind: |hee|::FILESYSTEM_STANDARD_STREAMS_ONLY,
+        has_output_limits: false
+    };
+    require_true(|hee|::validate_containment_request(no_limits_contained) == |hee|::CONTAINMENT_ERR_MISSING_OUTPUT_LIMITS);
+
+    // 5. Cohort session request compatibility & work quantum schedule.
+    let cohort_ok: |hee|::CohortSessionRequestSummary = |hee|::CohortSessionRequestSummary {
+        has_containment: false,
+        has_explicit_entry: false,
+        artifact_matches: true,
+        target_matches: true,
+        x86_flags_match: true,
+        memory_ordering_matches: true,
+        provisions_match: true,
+        has_provider_proposal: false,
+        cohort_terminal_matches: true,
+        has_private_entry_ram: false
+    };
+    require_true(|hee|::validate_cohort_session_request(cohort_ok) == |hee|::COHORT_OK);
+    let cohort_with_ram: |hee|::CohortSessionRequestSummary = |hee|::CohortSessionRequestSummary {
+        has_containment: false,
+        has_explicit_entry: false,
+        artifact_matches: true,
+        target_matches: true,
+        x86_flags_match: true,
+        memory_ordering_matches: true,
+        provisions_match: true,
+        has_provider_proposal: false,
+        cohort_terminal_matches: true,
+        has_private_entry_ram: true
+    };
+    require_true(|hee|::validate_cohort_session_request(cohort_with_ram) == |hee|::COHORT_ERR_ENTRY_OR_RAM_MISMATCH);
+
+    let schedule: |hee|::WorkQuantumScheduleSummary = |hee|::compute_work_quantum_schedule(1000u64, 300u64);
+    require_true(schedule.first_quantum == 300u64 && schedule.remaining_after_first == 700u64 && schedule.max_suspensions == 3u64);
+    let exact_schedule: |hee|::WorkQuantumScheduleSummary = |hee|::compute_work_quantum_schedule(600u64, 300u64);
+    require_true(exact_schedule.first_quantum == 300u64 && exact_schedule.remaining_after_first == 300u64 && exact_schedule.max_suspensions == 1u64);
 }
