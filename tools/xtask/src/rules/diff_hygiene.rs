@@ -100,9 +100,9 @@ pub(crate) fn strip_line_comments_and_strings(line: &str) -> String {
                 raw_string_index += 1;
             }
             if raw_string_index < bytes.len() && bytes[raw_string_index] == b'"' {
-                j += 1;
-                while j < bytes.len() {
-                    if bytes[j] == b'"' {
+                raw_string_index += 1;
+                while raw_string_index < bytes.len() {
+                    if bytes[raw_string_index] == b'"' {
                         let mut closing_hash_index = raw_string_index + 1;
                         let mut matched_hash_count = 0usize;
                         while matched_hash_count < delimiter_hash_count
@@ -126,13 +126,13 @@ pub(crate) fn strip_line_comments_and_strings(line: &str) -> String {
         }
         // Regular string literal `"..."`.
         if bytes[line_byte_index] == b'"' {
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' {
-                    i += 2;
+            line_byte_index += 1;
+            while line_byte_index < bytes.len() {
+                if bytes[line_byte_index] == b'\\' {
+                    line_byte_index += 2;
                     continue;
                 }
-                if bytes[i] == b'"' {
+                if bytes[line_byte_index] == b'"' {
                     line_byte_index += 1;
                     break;
                 }
