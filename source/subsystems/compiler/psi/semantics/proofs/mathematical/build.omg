@@ -2,6 +2,7 @@ use mathematical_test.omg as mtest;
 use signature_tables_test.omg as sttest;
 use structural_equality_test.omg as seqtest;
 use inferred_types_test.omg as ittest;
+use remap_memo_and_intern_test.omg as rmitest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -11,4 +12,5 @@ machine build(
     _ = builder.tests.group::<|sttest|::SignatureTablesTests::run, |sttest|::with_sig_tables_bufs>();
     _ = builder.tests.group::<|seqtest|::StructuralEqualityTests::run, |seqtest|::with_seq_bufs>();
     _ = builder.tests.group::<|ittest|::InferredTypesTests::run, |ittest|::with_inferred_types_bufs>();
+    _ = builder.tests.group::<|rmitest|::RemapMemoInternTests::run, |rmitest|::with_remap_intern_bufs>();
 }

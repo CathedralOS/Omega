@@ -1,0 +1,423 @@
+// Stamped O(1)-reset DAG remapping memo (`RemapMemo`) and handle-indexed
+// open-addressed `TermNode` syntax interning table (`TermSyntaxTable`) with
+// zero heap allocation.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/
+// {term/substitution.rs, proof_evidence/batch/batch.rs}` 1:1.
+
+use terms_and_whnf.omg as tw;
+use inferred_types.omg as it;
+
+public const RM_OK: u8 = 0u8;
+public const RM_ERR_FULL: u8 = 1u8;
+public const RM_ERR_DUMMY: u8 = 2u8;
+
+public const RM_DENSE_CAP: u64 = 64u64;
+public const RM_OVERFLOW_CAP: u64 = 32u64;
+public const TST_ENTRY_CAP: u64 = 64u64;
+public const TST_BUCKET_CAP: u64 = 128u64;
+public const TST_BUCKET_MASK: u64 = 127u64;
+
+public data RemapSlot [copy] {
+    stamp: u32;
+    generation: u32;
+    scope: u32;
+    result: |it|::GenHandle;
+}
+
+public data RemapOverflowEntry [copy] {
+    term: |it|::GenHandle;
+    scope: u32;
+    result: |it|::GenHandle;
+}
+
+public data RemapLookup [copy] {
+    found: bool;
+    result: |it|::GenHandle;
+}
+
+public data RemapMemo {
+    stamp: u32;
+    slots: [RemapSlot; 64];
+    overflow_len: u64;
+    overflow: [RemapOverflowEntry; 32];
+}
+
+public data SyntaxEntry [copy] {
+    hash: u64;
+    handle: u32;
+}
+
+public data TermSyntaxTable {
+    entry_len: u64;
+    entries: [SyntaxEntry; 64];
+    buckets: [u32; 128];
+}
+
+public data InternResult [copy] {
+    status: u8;
+    handle: u32;
+    next_len: u32;
+    inserted_new: bool;
+}
+
+machine clear_remap_slots(
+    slots: @mutable [RemapSlot],
+    i: u64
+)
+    requires slots.length == RM_DENSE_CAP && i <= RM_DENSE_CAP
+    terminates?
+{
+    transition i < RM_DENSE_CAP {
+        true -> {
+            slots[i] = RemapSlot {
+                stamp: 0u32,
+                generation: 0u32,
+                scope: 0u32,
+                result: |it|::GenHandle { index: 0u32, generation: 0u32 }
+            };
+            clear_remap_slots(slots, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine rm_init(
+    memo: @mutable RemapMemo
+)
+    terminates?
+{
+    memo.stamp = 0u32;
+    memo.overflow_len = 0u64;
+    clear_remap_slots(@mutable memo.slots[..], 0u64);
+}
+
+// Mirrors `RemapScratch::begin`: O(1) query reset via advancing `stamp`,
+// clearing dense slots only when `stamp` wraps around `u32::MAX`.
+public machine rm_begin(
+    memo: @mutable RemapMemo
+)
+    terminates?
+{
+    memo.overflow_len = 0u64;
+    match memo.stamp == 4294967295u32 {
+        true -> {
+            clear_remap_slots(@mutable memo.slots[..], 0u64);
+            memo.stamp = 1u32;
+        },
+        _ -> {
+            memo.stamp = memo.stamp + 1u32;
+        }
+    };
+}
+
+machine overflow_lookup(
+    rows: @[RemapOverflowEntry],
+    len: u64,
+    term: |it|::GenHandle,
+    scope: u32,
+    i: u64
+) -> RemapLookup
+    requires len <= rows.length && i <= len
+    terminates?
+{
+    transition i < len {
+        true -> {
+            let e: RemapOverflowEntry = rows[i];
+            match |it|::handle_eq(e.term, term) && e.scope == scope {
+                true -> RemapLookup { found: true, result: e.result },
+                _ -> overflow_lookup(rows, len, term, scope, i + 1u64)
+            }
+        },
+        _ -> RemapLookup {
+                found: false,
+                result: |it|::GenHandle { index: 0u32, generation: 0u32 }
+            }
+    }
+}
+
+public machine rm_get(
+    memo: @RemapMemo,
+    term: |it|::GenHandle,
+    scope: u32
+) -> RemapLookup
+    terminates?
+{
+    let idx: u64 = term.index as u64;
+    let ov_len: u64 = match memo.overflow_len <= RM_OVERFLOW_CAP {
+        true -> memo.overflow_len,
+        _ -> RM_OVERFLOW_CAP
+    };
+    match idx < RM_DENSE_CAP {
+        true -> {
+            let slot: RemapSlot = memo.slots[idx];
+            match slot.stamp == memo.stamp {
+                true ->
+                    match slot.generation == term.generation && slot.scope == scope {
+                        true -> RemapLookup { found: true, result: slot.result },
+                        _ -> overflow_lookup(@memo.overflow[..], ov_len, term, scope, 0u64)
+                    },
+                _ -> overflow_lookup(@memo.overflow[..], ov_len, term, scope, 0u64)
+            }
+        },
+        _ -> overflow_lookup(@memo.overflow[..], ov_len, term, scope, 0u64)
+    }
+}
+
+public machine rm_put(
+    memo: @mutable RemapMemo,
+    term: |it|::GenHandle,
+    scope: u32,
+    result: |it|::GenHandle,
+    dense_limit: u64
+) -> u8
+    terminates?
+{
+    let eff_dense: u64 = match dense_limit <= RM_DENSE_CAP {
+        true -> dense_limit,
+        _ -> RM_DENSE_CAP
+    };
+    let idx: u64 = term.index as u64;
+    match idx < eff_dense {
+        true -> {
+            let slot: RemapSlot = memo.slots[idx];
+            match slot.stamp != memo.stamp {
+                true -> {
+                    memo.slots[idx] = RemapSlot {
+                        stamp: memo.stamp,
+                        generation: term.generation,
+                        scope: scope,
+                        result: result
+                    };
+                    RM_OK
+                },
+                _ ->
+                    match slot.generation == term.generation && slot.scope == scope {
+                        true -> {
+                            memo.slots[idx].result = result;
+                            RM_OK
+                        },
+                        _ -> put_overflow(memo, term, scope, result)
+                    }
+            }
+        },
+        _ -> put_overflow(memo, term, scope, result)
+    }
+
+    machine put_overflow(
+        memo: @mutable RemapMemo,
+        term: |it|::GenHandle,
+        scope: u32,
+        result: |it|::GenHandle
+    ) -> u8
+        terminates?
+    {
+        let ov_len: u64 = match memo.overflow_len <= RM_OVERFLOW_CAP {
+            true -> memo.overflow_len,
+            _ -> RM_OVERFLOW_CAP
+        };
+        let pos: u64 = find_overflow(@memo.overflow[..], ov_len, term, scope, 0u64);
+        match pos < ov_len {
+            true -> {
+                memo.overflow[pos].result = result;
+                RM_OK
+            },
+            _ ->
+                match ov_len >= RM_OVERFLOW_CAP {
+                    true -> RM_ERR_FULL,
+                    _ -> {
+                        memo.overflow[ov_len] = RemapOverflowEntry { term: term, scope: scope, result: result };
+                        memo.overflow_len = ov_len + 1u64;
+                        RM_OK
+                    }
+                }
+        }
+    }
+
+    machine find_overflow(
+        rows: @[RemapOverflowEntry],
+        len: u64,
+        term: |it|::GenHandle,
+        scope: u32,
+        i: u64
+    ) -> u64
+        requires len <= rows.length && i <= len
+        ensures result <= len
+        terminates?
+    {
+        transition i < len {
+            true -> {
+                let e: RemapOverflowEntry = rows[i];
+                match |it|::handle_eq(e.term, term) && e.scope == scope {
+                    true -> i,
+                    _ -> find_overflow(rows, len, term, scope, i + 1u64)
+                }
+            },
+            _ -> len
+        }
+    }
+}
+
+public machine tst_init(
+    tbl: @mutable TermSyntaxTable
+)
+    terminates?
+{
+    tbl.entry_len = 0u64;
+    zero_buckets(@mutable tbl.buckets[..], 0u64);
+
+    machine zero_buckets(
+        buckets: @mutable [u32],
+        i: u64
+    )
+        requires buckets.length == TST_BUCKET_CAP && i <= TST_BUCKET_CAP
+        terminates?
+    {
+        transition i < TST_BUCKET_CAP {
+            true -> {
+                buckets[i] = 0u32;
+                zero_buckets(buckets, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine tst_hash_node(
+    node: |tw|::TermNode
+) -> u64 {
+    let k0: u64 = ((node.tag as u64) << 32u64) | (node.payload as u64);
+    let k1: u64 = ((node.c0 as u64) << 32u64) | (node.c1 as u64);
+    let k2: u64 = ((node.c2 as u64) << 32u64) | (node.c3 as u64);
+    let m0: u64 = k0 *% 11400714819323198485u64;
+    let m1: u64 = k1 *% 5871781006564002453u64;
+    let m2: u64 = k2 *% 13787848793156543929u64;
+    let mixed: u64 = m0 ^ m1 ^ m2;
+    mixed ^ (mixed >> 32u64)
+}
+
+public machine tst_nodes_eq(
+    a: |tw|::TermNode,
+    b: |tw|::TermNode
+) -> bool {
+    a.tag == b.tag && a.payload == b.payload && a.c0 == b.c0 && a.c1 == b.c1 && a.c2 == b.c2 && a.c3 == b.c3
+}
+
+// Handle-indexed open-addressed interning mirroring `TermSyntaxTable` in
+// `proof_evidence/batch/batch.rs`: deduplicates without cloning `TermNode`s
+// into map keys, failing closed on `TERM_DUMMY` or full capacity.
+public machine tst_intern(
+    tbl: @mutable TermSyntaxTable,
+    nodes: @mutable [|tw|::TermNode],
+    term_len: u32,
+    node: |tw|::TermNode
+) -> InternResult
+    terminates?
+{
+    match node.tag == |tw|::TERM_DUMMY {
+        true -> InternResult {
+                status: RM_ERR_DUMMY,
+                handle: 0u32,
+                next_len: term_len,
+                inserted_new: false
+            },
+        _ -> {
+            let eff_entries: u64 = match tbl.entry_len <= TST_ENTRY_CAP {
+                true -> tbl.entry_len,
+                _ -> TST_ENTRY_CAP
+            };
+            let eff_terms: u64 = match (term_len as u64) <= nodes.length {
+                true -> term_len as u64,
+                _ -> nodes.length
+            };
+            let hash: u64 = tst_hash_node(node);
+            let start_slot: u64 = hash & TST_BUCKET_MASK;
+            probe(tbl, nodes, term_len, eff_terms, eff_entries, node, hash, start_slot, 0u64)
+        }
+    }
+
+    machine probe(
+        tbl: @mutable TermSyntaxTable,
+        nodes: @mutable [|tw|::TermNode],
+        term_len: u32,
+        eff_terms: u64,
+        eff_entries: u64,
+        node: |tw|::TermNode,
+        hash: u64,
+        slot: u64,
+        steps: u64
+    ) -> InternResult
+        requires eff_terms <= nodes.length && eff_entries <= TST_ENTRY_CAP && slot < TST_BUCKET_CAP && steps <= TST_BUCKET_CAP
+        terminates?
+    {
+        transition steps < TST_BUCKET_CAP {
+            true -> {
+                let entry_raw: u32 = tbl.buckets[slot];
+                match entry_raw == 0u32 {
+                    true ->
+                        match eff_entries >= TST_ENTRY_CAP {
+                            true -> InternResult {
+                                    status: RM_ERR_FULL,
+                                    handle: 0u32,
+                                    next_len: term_len,
+                                    inserted_new: false
+                                },
+                            _ -> {
+                                let pushed: |tw|::TermOpResult = |tw|::term_push(nodes, term_len, node);
+                                match pushed.status != |tw|::KERNEL_OK {
+                                    true -> InternResult {
+                                            status: RM_ERR_FULL,
+                                            handle: 0u32,
+                                            next_len: term_len,
+                                            inserted_new: false
+                                        },
+                                    _ -> {
+                                        tbl.entries[eff_entries] = SyntaxEntry { hash: hash, handle: pushed.handle };
+                                        tbl.entry_len = eff_entries + 1u64;
+                                        tbl.buckets[slot] = (eff_entries + 1u64) as u32;
+                                        InternResult {
+                                            status: RM_OK,
+                                            handle: pushed.handle,
+                                            next_len: pushed.next_len,
+                                            inserted_new: true
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    _ -> {
+                        let e_idx: u64 = (entry_raw - 1u32) as u64;
+                        match e_idx < eff_entries {
+                            true -> {
+                                let entry: SyntaxEntry = tbl.entries[e_idx];
+                                let h_idx: u64 = entry.handle as u64;
+                                match entry.hash == hash && h_idx < eff_terms && tst_nodes_eq(nodes[h_idx], node) {
+                                    true -> InternResult {
+                                            status: RM_OK,
+                                            handle: entry.handle,
+                                            next_len: term_len,
+                                            inserted_new: false
+                                        },
+                                    _ -> probe(tbl, nodes, term_len, eff_terms, eff_entries, node, hash, (slot + 1u64) & TST_BUCKET_MASK, steps + 1u64)
+                                }
+                            },
+                            _ -> InternResult {
+                                    status: RM_ERR_FULL,
+                                    handle: 0u32,
+                                    next_len: term_len,
+                                    inserted_new: false
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> InternResult {
+                    status: RM_ERR_FULL,
+                    handle: 0u32,
+                    next_len: term_len,
+                    inserted_new: false
+                }
+        }
+    }
+}

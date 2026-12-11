@@ -1,6 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
+use std::hash::Hasher;
 
 #[derive(Default)]
 pub(crate) struct FastHasher(u64);
@@ -41,8 +40,6 @@ impl Hasher for FastHasher {
         self.0 = (self.0.rotate_left(5) ^ (i as u64)).wrapping_mul(0x517cc1b727220a95);
     }
 }
-
-pub(crate) type FastHashMap<K, V> = HashMap<K, V, BuildHasherDefault<FastHasher>>;
 
 use super::term::{Level, MAX_SUBTERMS, Sort, Term, TermArena, TermHandle, instantiate_level};
 
@@ -314,6 +311,113 @@ impl RemapSlot {
     };
 }
 
+#[derive(Default)]
+struct FlatOverflowMap {
+    entries: Vec<(TermHandle, u32, TermHandle)>,
+    buckets: Vec<u32>,
+}
+
+impl FlatOverflowMap {
+    #[inline]
+    fn hash_slot(term: TermHandle, scope: u32) -> usize {
+        let a = (term.arena_index() as u64) | ((term.generation() as u64) << 32);
+        let h = a.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ (scope as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+        (h ^ (h >> 32)) as usize
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        if !self.entries.is_empty() {
+            self.entries.clear();
+            if !self.buckets.is_empty() {
+                self.buckets.fill(0);
+            }
+        }
+    }
+
+    #[inline]
+    fn get(&self, term: TermHandle, scope: u32) -> Option<TermHandle> {
+        if self.buckets.is_empty() {
+            for &(t, s, r) in &self.entries {
+                if t == term && s == scope {
+                    return Some(r);
+                }
+            }
+            return None;
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = Self::hash_slot(term, scope) & mask;
+        loop {
+            let entry = self.buckets[slot];
+            if entry == 0 {
+                return None;
+            }
+            let (t, s, r) = self.entries[(entry - 1) as usize];
+            if t == term && s == scope {
+                return Some(r);
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, term: TermHandle, scope: u32, result: TermHandle) {
+        if self.buckets.is_empty() {
+            for (t, s, r) in &mut self.entries {
+                if *t == term && *s == scope {
+                    *r = result;
+                    return;
+                }
+            }
+            if self.entries.len() < 8 {
+                self.entries.push((term, scope, result));
+                return;
+            }
+            self.grow_buckets(32);
+        }
+        if (self.entries.len() + 1) * 2 > self.buckets.len() {
+            let new_len = (self.buckets.len() * 2).max(32);
+            self.grow_buckets(new_len);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = Self::hash_slot(term, scope) & mask;
+        loop {
+            let entry = self.buckets[slot];
+            if entry == 0 {
+                self.entries.push((term, scope, result));
+                debug_assert!(self.entries.len() <= u32::MAX as usize);
+                self.buckets[slot] = self.entries.len() as u32;
+                return;
+            }
+            let idx = (entry - 1) as usize;
+            if self.entries[idx].0 == term && self.entries[idx].1 == scope {
+                self.entries[idx].2 = result;
+                return;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn grow_buckets(&mut self, new_len: usize) {
+        self.buckets.clear();
+        self.buckets.resize(new_len, 0);
+        let mask = new_len - 1;
+        for (index, &(term, scope, _)) in self.entries.iter().enumerate() {
+            let mut slot = Self::hash_slot(term, scope) & mask;
+            while self.buckets[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            self.buckets[slot] = (index + 1) as u32;
+        }
+    }
+}
+
 /// Reusable per-query traversal workspace.
 ///
 /// The fast path stores one `(term, scope) -> result` entry per arena slot
@@ -326,7 +430,7 @@ struct RemapScratch {
     values: Vec<TermHandle>,
     slots: Vec<RemapSlot>,
     stamp: u32,
-    overflow: FastHashMap<(TermHandle, u32), TermHandle>,
+    overflow: FlatOverflowMap,
     shifted_argument: Vec<Option<TermHandle>>,
 }
 
@@ -358,12 +462,12 @@ impl RemapScratch {
                 return Some(slot.result);
             }
             if !self.overflow.is_empty() {
-                return self.overflow.get(&(term, scope)).copied();
+                return self.overflow.get(term, scope);
             }
             return None;
         }
         if !self.overflow.is_empty() {
-            return self.overflow.get(&(term, scope)).copied();
+            return self.overflow.get(term, scope);
         }
         None
     }
@@ -390,7 +494,7 @@ impl RemapScratch {
                 return;
             }
         }
-        self.overflow.insert((term, scope), result);
+        self.overflow.insert(term, scope, result);
     }
 }
 
