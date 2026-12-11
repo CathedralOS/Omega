@@ -18,19 +18,17 @@ public trait ScopedRangesTests {
         scoped: @mutable |sr|::ScopedValueRanges,
         ranges: @mutable |vr|::MachineValueRanges
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 public data ScopedRangesTestFn = machine(
     ir: @mutable |psi|::TerminalMachine,
     scoped: @mutable |sr|::ScopedValueRanges,
     ranges: @mutable |vr|::MachineValueRanges
-) crashes? Trap terminates?;
+) crashes? Trap;
 
 public machine with_scoped_arenas<const Test: ScopedRangesTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable ir: |psi|::TerminalMachine;
     mutable scoped: |sr|::ScopedValueRanges;
@@ -79,9 +77,7 @@ machine add_place(
     kind: u8,
     ty: u16,
     mut_flag: u8
-) -> u64
-    terminates?
-{
+) -> u64 {
     |psi|::push_place(
         ir,
         |psi|::Place {
@@ -104,9 +100,7 @@ machine add_place(
 machine emit_raw(
     ir: @mutable |psi|::TerminalMachine,
     ins: |psi|::Inst
-) -> u64
-    terminates?
-{
+) -> u64 {
     let id: u64 = |psi|::push_inst(ir, ins, 0u64);
     match id > 0u64 && id < |psi|::MAX_INSTS {
         true -> {
@@ -125,9 +119,7 @@ machine emit_val(
     arg0: u64,
     arg1: u64,
     imm: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let next_i: u64 = match ir.inst_count < |psi|::MAX_INSTS {
         true -> ir.inst_count + 1u64,
         _ -> 0u64
@@ -187,7 +179,6 @@ machine t1_value_range_transfer_algebra(
 )
     satisfies ScopedRangesTests::run
     crashes? Trap
-    terminates?
 {
     let _u1: u64 = ir.inst_count;
     let _u2: u64 = scoped.val_count;
@@ -275,7 +266,6 @@ machine t2_masked_and_shifted_ssa_div_rem_twins(
 )
     satisfies ScopedRangesTests::run
     crashes? Trap
-    terminates?
 {
     let _u: u64 = scoped.val_count;
     |psi|::reset_terminal_machine(ir);
@@ -318,7 +308,6 @@ machine t3_branch_guard_clamp_and_div_twins(
 )
     satisfies ScopedRangesTests::run
     crashes? Trap
-    terminates?
 {
     let _u: u64 = scoped.val_count;
     |psi|::reset_terminal_machine(ir);
@@ -396,7 +385,6 @@ machine t4_loop_induction_widen_narrow_twins(
 )
     satisfies ScopedRangesTests::run
     crashes? Trap
-    terminates?
 {
     |psi|::reset_terminal_machine(ir);
     |vr|::machine_ranges_init(ranges);
@@ -466,7 +454,6 @@ machine t5_cfg_join_union_and_mutable_place_soundness(
 )
     satisfies ScopedRangesTests::run
     crashes? Trap
-    terminates?
 {
     |psi|::reset_terminal_machine(ir);
     |vr|::machine_ranges_init(ranges);

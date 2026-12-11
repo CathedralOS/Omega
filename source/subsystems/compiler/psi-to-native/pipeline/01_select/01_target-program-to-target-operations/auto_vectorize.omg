@@ -110,17 +110,13 @@ data LoopAnalysis {
 
 machine target_supports_128b_simd(
     hdr: |tp|::TargetProgramHeader
-) -> bool
-    terminates?
-{
+) -> bool {
     hdr.arch == |tp|::ARCH_AARCH64 || hdr.arch == |tp|::ARCH_X86_64
 }
 
 machine elem_size_of_supported_ty(
     ty: u16
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition ty {
         3 -> 1u8, // TY_U8
         9 -> 2u8, // TY_U16
@@ -137,9 +133,7 @@ machine make_128b_simd_ty(
     elem_ty: u16,
     domain: u8,
     elem_size: u8
-) -> u16
-    terminates?
-{
+) -> u16 {
     transition {
         domain == DOM_F32 -> (|psi|::TY_SIMD_BASE + (9u16 << 3) + 2u16), // f32x4
         elem_size == 1u8 -> (|psi|::TY_SIMD_BASE + (1u16 << 3) + 4u16), // u8x16
@@ -153,9 +147,7 @@ machine make_128b_simd_ty(
 
 machine vector_lanes_for_size(
     elem_size: u8
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition elem_size {
         1u8 -> 16u64,
         2u8 -> 8u64,
@@ -166,9 +158,7 @@ machine vector_lanes_for_size(
 
 machine index_shift_for_size(
     elem_size: u8
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition elem_size {
         1u8 -> 0u64,
         2u8 -> 1u64,
@@ -181,9 +171,7 @@ machine resolve_slice_elem_ty(
     ir: @|psi|::TerminalMachine,
     place_id: u64,
     fallback_ty: u16
-) -> u16
-    terminates?
-{
+) -> u16 {
     transition place_id > 0u64 && place_id < |psi|::MAX_PLACES {
         true -> {
             let et: u16 = ir.places[place_id].elem_type;
@@ -198,9 +186,7 @@ machine resolve_slice_elem_ty(
 
 machine reset_analysis(
     st: @mutable LoopAnalysis
-)
-    terminates?
-{
+) {
     st.ok = false;
     st.reject_reason = AV_REJ_NONE;
     st.hdr_blk = 0u64;
@@ -233,7 +219,8 @@ machine reset_analysis(
         st: @mutable LoopAnalysis,
         i: u64
     )
-        terminates?
+        requires i <= 512u64
+        terminates by 512u64 - i
     {
         transition i < 512u64 {
             true -> {
@@ -249,7 +236,8 @@ machine reset_analysis(
         st: @mutable LoopAnalysis,
         i: u64
     )
-        terminates?
+        requires i <= 1024u64
+        terminates by 1024u64 - i
     {
         transition i < 1024u64 {
             true -> {
@@ -268,7 +256,8 @@ machine reset_analysis(
         st: @mutable LoopAnalysis,
         i: u64
     )
-        terminates?
+        requires i <= MAX_DAG_NODES
+        terminates by MAX_DAG_NODES - i
     {
         transition i < MAX_DAG_NODES {
             true -> {
@@ -288,9 +277,7 @@ machine reset_analysis(
 machine fail_analysis(
     st: @mutable LoopAnalysis,
     reason: u8
-)
-    terminates?
-{
+) {
     st.ok = false;
     st.reject_reason = reason;
 }
@@ -301,9 +288,7 @@ machine has_single_pred(
     block_limit: u64,
     target: u64,
     expected_pred: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     scan_preds(ir, block_limit, target, expected_pred, 1u64, 0u64)
 
     machine scan_preds(
@@ -314,57 +299,46 @@ machine has_single_pred(
         b: u64,
         seen_expected: u64
     ) -> bool
-        terminates?
+        requires b <= |psi|::MAX_BLOCKS
+        terminates by |psi|::MAX_BLOCKS - b
     {
         transition b <= block_limit && b < |psi|::MAX_BLOCKS {
-            true -> step_pred(ir, block_limit, target, expected_pred, b, seen_expected),
-            _ -> (seen_expected == 1u64)
-        }
-    }
-
-    machine step_pred(
-        ir: @|psi|::TerminalMachine,
-        block_limit: u64,
-        target: u64,
-        expected_pred: u64,
-        b: u64,
-        seen_expected: u64
-    ) -> bool
-        requires b < |psi|::MAX_BLOCKS
-        terminates?
-    {
-        let blk: |psi|::Block = ir.blocks[b];
-        let ti: u64 = blk.term_inst;
-        let has_term: bool = blk.inst_count > 0u64 && ti > 0u64 && ti < |psi|::MAX_INSTS;
-        transition has_term {
             true -> {
-                let ins: |psi|::Inst = ir.insts[ti];
-                let hits_t: bool = match ins.op {
-                    12 -> ins.arg0 == target, // OP_JUMP
-                    11 -> ins.arg1 == target || ins.imm == target, // OP_BRANCH
-                    _ -> false
-                };
-                match hits_t {
-                    true ->
-                        match b == expected_pred {
-                            true ->
-                                scan_preds(
-                                    ir,
-                                    block_limit,
-                                    target,
-                                    expected_pred,
-                                    b + 1u64,
-                                    match seen_expected < 2u64 {
-                                        true -> seen_expected + 1u64,
-                                        _ -> 2u64
-                                    }
-                                ),
+                let blk: |psi|::Block = ir.blocks[b];
+                let ti: u64 = blk.term_inst;
+                let has_term: bool = blk.inst_count > 0u64 && ti > 0u64 && ti < |psi|::MAX_INSTS;
+                transition has_term {
+                    true -> {
+                        let ins: |psi|::Inst = ir.insts[ti];
+                        let hits_t: bool = match ins.op {
+                            12 -> ins.arg0 == target, // OP_JUMP
+                            11 -> ins.arg1 == target || ins.imm == target, // OP_BRANCH
                             _ -> false
-                        },
+                        };
+                        match hits_t {
+                            true ->
+                                match b == expected_pred {
+                                    true ->
+                                        scan_preds(
+                                            ir,
+                                            block_limit,
+                                            target,
+                                            expected_pred,
+                                            b + 1u64,
+                                            match seen_expected < 2u64 {
+                                                true -> seen_expected + 1u64,
+                                                _ -> 2u64
+                                            }
+                                        ),
+                                    _ -> false
+                                },
+                            _ -> scan_preds(ir, block_limit, target, expected_pred, b + 1u64, seen_expected)
+                        }
+                    },
                     _ -> scan_preds(ir, block_limit, target, expected_pred, b + 1u64, seen_expected)
                 }
             },
-            _ -> scan_preds(ir, block_limit, target, expected_pred, b + 1u64, seen_expected)
+            _ -> (seen_expected == 1u64)
         }
     }
 }
@@ -380,7 +354,6 @@ machine match_counted_header(
     st: @mutable LoopAnalysis
 ) -> bool
     requires hdr_blk > 0u64 && hdr_blk < |psi|::MAX_BLOCKS
-    terminates?
 {
     let blk: |psi|::Block = ir.blocks[hdr_blk];
     let first: u64 = blk.first_inst;
@@ -401,8 +374,7 @@ machine match_counted_header(
         ti: u64,
         st: @mutable LoopAnalysis
     ) -> bool
-        requires ti < |psi|::MAX_INSTS, end <= |psi|::MAX_INSTS
-        terminates?
+        requires first <= |psi|::MAX_INSTS, ti < |psi|::MAX_INSTS, end <= |psi|::MAX_INSTS
     {
         let term: |psi|::Inst = ir.insts[ti];
         let is_br: bool = term.op == |psi|::OP_BRANCH;
@@ -428,8 +400,7 @@ machine match_counted_header(
         exit_b: u64,
         st: @mutable LoopAnalysis
     ) -> bool
-        requires cond_v < |psi|::MAX_VALS, ti < |psi|::MAX_INSTS, end <= |psi|::MAX_INSTS
-        terminates?
+        requires first <= |psi|::MAX_INSTS, cond_v < |psi|::MAX_VALS, ti < |psi|::MAX_INSTS, end <= |psi|::MAX_INSTS
     {
         let cmp_i: u64 = ir.vals[cond_v].def_inst;
         let cmp_in_hdr: bool = cmp_i >= first && cmp_i < ti && cmp_i < |psi|::MAX_INSTS;
@@ -457,8 +428,7 @@ machine match_counted_header(
         exit_b: u64,
         st: @mutable LoopAnalysis
     ) -> bool
-        requires iv_v < |psi|::MAX_VALS, lim_v < |psi|::MAX_VALS, ti < |psi|::MAX_INSTS
-        terminates?
+        requires first <= |psi|::MAX_INSTS, iv_v < |psi|::MAX_VALS, lim_v < |psi|::MAX_VALS, ti < |psi|::MAX_INSTS
     {
         let iv_di: u64 = ir.vals[iv_v].def_inst;
         let iv_in_hdr: bool = iv_di >= first && iv_di < ti && iv_di < |psi|::MAX_INSTS;
@@ -489,8 +459,7 @@ machine match_counted_header(
         exit_b: u64,
         st: @mutable LoopAnalysis
     ) -> bool
-        requires lim_v < |psi|::MAX_VALS, ti < |psi|::MAX_INSTS
-        terminates?
+        requires first <= |psi|::MAX_INSTS, lim_v < |psi|::MAX_VALS, ti < |psi|::MAX_INSTS
     {
         let lim_di: u64 = ir.vals[lim_v].def_inst;
         let lim_in_hdr: bool = lim_di >= first && lim_di < ti && lim_di < |psi|::MAX_INSTS;
@@ -547,7 +516,8 @@ machine match_counted_header(
         i: u64,
         ti: u64
     ) -> bool
-        terminates?
+        requires i <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
     {
         transition i < ti && i < |psi|::MAX_INSTS {
             true -> {
@@ -570,62 +540,51 @@ machine collect_linear_chain(
     ir: @|psi|::TerminalMachine,
     block_limit: u64,
     st: @mutable LoopAnalysis
-) -> bool
-    terminates?
-{
-    walk_chain(ir, block_limit, st.body_entry_blk, st.hdr_blk, st)
+) -> bool {
+    walk_chain(ir, block_limit, st.body_entry_blk, st.hdr_blk, st, MAX_CHAIN_BLOCKS)
 
     machine walk_chain(
         ir: @|psi|::TerminalMachine,
         block_limit: u64,
         cur: u64,
         prev: u64,
-        st: @mutable LoopAnalysis
+        st: @mutable LoopAnalysis,
+        rem: u64
     ) -> bool
-        terminates?
+        terminates by rem
     {
         transition cur == st.hdr_blk {
             true -> (st.chain_len > 0u64),
-            _ -> step_chain(ir, block_limit, cur, prev, st)
-        }
-    }
-
-    machine step_chain(
-        ir: @|psi|::TerminalMachine,
-        block_limit: u64,
-        cur: u64,
-        prev: u64,
-        st: @mutable LoopAnalysis
-    ) -> bool
-        terminates?
-    {
-        let valid: bool = cur > 0u64 && cur <= block_limit && cur < |psi|::MAX_BLOCKS && st.chain_len < MAX_CHAIN_BLOCKS;
-        transition valid {
-            true -> {
-                let already: bool = st.in_loop_blk[cur] != 0u8;
-                let single: bool = has_single_pred(ir, block_limit, cur, prev);
-                match !already && single {
+            _ -> {
+                let valid: bool = rem > 0u64 && cur > 0u64 && cur <= block_limit && cur < |psi|::MAX_BLOCKS && st.chain_len < MAX_CHAIN_BLOCKS;
+                transition valid {
                     true -> {
-                        let blk: |psi|::Block = ir.blocks[cur];
-                        let ti: u64 = blk.term_inst;
-                        let jmp_ok: bool = blk.inst_count > 0u64 && ti > 0u64 && ti < |psi|::MAX_INSTS && ir.insts[ti].op == |psi|::OP_JUMP;
-                        match jmp_ok {
+                        let already: bool = st.in_loop_blk[cur] != 0u8;
+                        let single: bool = has_single_pred(ir, block_limit, cur, prev);
+                        match !already && single {
                             true -> {
-                                let next_b: u64 = ir.insts[ti].arg0;
-                                let idx: u64 = st.chain_len;
-                                st.chain_blks[idx] = cur as u16;
-                                st.chain_len = idx + 1u64;
-                                st.in_loop_blk[cur] = 1u8;
-                                st.last_body_blk = cur;
-                                walk_chain(ir, block_limit, next_b, cur, st)
+                                let blk: |psi|::Block = ir.blocks[cur];
+                                let ti: u64 = blk.term_inst;
+                                let jmp_ok: bool = blk.inst_count > 0u64 && ti > 0u64 && ti < |psi|::MAX_INSTS && ir.insts[ti].op == |psi|::OP_JUMP;
+                                match jmp_ok {
+                                    true -> {
+                                        let next_b: u64 = ir.insts[ti].arg0;
+                                        let idx: u64 = st.chain_len;
+                                        st.chain_blks[idx] = cur as u16;
+                                        st.chain_len = idx + 1u64;
+                                        st.in_loop_blk[cur] = 1u8;
+                                        st.last_body_blk = cur;
+                                        walk_chain(ir, block_limit, next_b, cur, st, rem - 1u64)
+                                    },
+                                    _ -> false
+                                }
                             },
                             _ -> false
                         }
                     },
                     _ -> false
                 }
-            },
-            _ -> false
+            }
         }
     }
 }
@@ -634,9 +593,7 @@ machine collect_linear_chain(
 machine collect_loop_defs(
     ir: @|psi|::TerminalMachine,
     st: @mutable LoopAnalysis
-) -> bool
-    terminates?
-{
+) -> bool {
     walk_def_blks(ir, st, 0u64)
 
     machine walk_def_blks(
@@ -644,7 +601,8 @@ machine collect_loop_defs(
         st: @mutable LoopAnalysis,
         k: u64
     ) -> bool
-        terminates?
+        requires k <= MAX_CHAIN_BLOCKS
+        terminates by MAX_CHAIN_BLOCKS - k
     {
         transition k < st.chain_len && k < MAX_CHAIN_BLOCKS {
             true -> {
@@ -672,7 +630,8 @@ machine collect_loop_defs(
         cnt: u64,
         off: u64
     ) -> bool
-        terminates?
+        requires off <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - off
     {
         transition off < cnt && first < |psi|::MAX_INSTS && off < |psi|::MAX_INSTS && first + off < |psi|::MAX_INSTS {
             true -> {
@@ -705,9 +664,7 @@ machine verify_no_live_out(
     ir: @|psi|::TerminalMachine,
     block_limit: u64,
     st: @LoopAnalysis
-) -> bool
-    terminates?
-{
+) -> bool {
     walk_lo_blks(ir, block_limit, st, 1u64)
 
     machine walk_lo_blks(
@@ -716,7 +673,8 @@ machine verify_no_live_out(
         st: @LoopAnalysis,
         b: u64
     ) -> bool
-        terminates?
+        requires b <= |psi|::MAX_BLOCKS
+        terminates by |psi|::MAX_BLOCKS - b
     {
         transition b <= block_limit && b < |psi|::MAX_BLOCKS {
             true ->
@@ -741,7 +699,8 @@ machine verify_no_live_out(
         cnt: u64,
         off: u64
     ) -> bool
-        terminates?
+        requires off <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - off
     {
         transition off < cnt && first < |psi|::MAX_INSTS && off < |psi|::MAX_INSTS && first + off < |psi|::MAX_INSTS {
             true -> {
@@ -774,7 +733,8 @@ machine verify_no_live_out(
         cnt: u64,
         k: u64
     ) -> bool
-        terminates?
+        requires k <= |psi|::MAX_CALL_ARGS
+        terminates by |psi|::MAX_CALL_ARGS - k
     {
         transition k < cnt && first < |psi|::MAX_CALL_ARGS && k < |psi|::MAX_CALL_ARGS && first + k < |psi|::MAX_CALL_ARGS {
             true -> {
@@ -792,9 +752,7 @@ machine verify_no_live_out(
 machine unify_elem_size(
     st: @mutable LoopAnalysis,
     ety: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     let sz: u8 = elem_size_of_supported_ty(ety);
     transition sz == 0u8 {
         true -> false,
@@ -813,9 +771,7 @@ machine unify_elem_size(
 machine push_dag_load(
     st: @mutable LoopAnalysis,
     place_id: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition st.dag_len < MAX_DAG_NODES && place_id > 0u64 && place_id < 255u64 {
         true -> {
             let idx: u64 = st.dag_len;
@@ -835,9 +791,7 @@ machine push_dag_binary(
     pk_op: u8,
     lhs_node: u8,
     rhs_node: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition st.dag_len < MAX_DAG_NODES && lhs_node > 0u8 && rhs_node > 0u8 {
         true -> {
             let idx: u64 = st.dag_len;
@@ -856,9 +810,7 @@ machine push_dag_binary(
 machine packed_int_op(
     op: u8,
     elem_size: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition op {
         33 ->
             match elem_size { // OP_ADD_WRAP
@@ -916,9 +868,7 @@ machine packed_int_op(
 machine packed_float_op(
     op: u8,
     imm: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     // Only IEEE-754 nearest-even quiet (policy 0) add/sub/mul are vectorizable in v1.
     transition imm == 0u64 {
         true ->
@@ -936,9 +886,7 @@ machine packed_float_op(
 machine analyze_body_chain(
     ir: @|psi|::TerminalMachine,
     st: @mutable LoopAnalysis
-) -> u8
-    terminates?
-{
+) -> u8 {
     walk_body_blks(ir, st, 0u64)
 
     machine walk_body_blks(
@@ -946,7 +894,8 @@ machine analyze_body_chain(
         st: @mutable LoopAnalysis,
         k: u64
     ) -> u8
-        terminates?
+        requires k <= MAX_CHAIN_BLOCKS
+        terminates by MAX_CHAIN_BLOCKS - k
     {
         transition k < st.chain_len && k < MAX_CHAIN_BLOCKS {
             true -> {
@@ -975,7 +924,8 @@ machine analyze_body_chain(
         term_i: u64,
         off: u64
     ) -> u8
-        terminates?
+        requires off <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - off
     {
         transition off < cnt && first < |psi|::MAX_INSTS && off < |psi|::MAX_INSTS && first + off < |psi|::MAX_INSTS {
             true -> {
@@ -999,7 +949,6 @@ machine analyze_body_chain(
         idx: u64
     ) -> u8
         requires idx < |psi|::MAX_INSTS
-        terminates?
     {
         let erased: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0u8;
         let ins: |psi|::Inst = ir.insts[idx];
@@ -1013,9 +962,7 @@ machine analyze_body_chain(
         ir: @|psi|::TerminalMachine,
         st: @mutable LoopAnalysis,
         ins: |psi|::Inst
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let shape: |intr|::OpShape = |intr|::op_shape(ins.op);
         transition !shape.known || shape.effect == |intr|::EFF_BARRIER || ins.op == |psi|::OP_CRASH || ins.op == |psi|::OP_UNREACHABLE {
             true -> AV_REJ_CALL_OR_EFFECT,
@@ -1087,9 +1034,7 @@ machine analyze_body_chain(
         ir: @|psi|::TerminalMachine,
         st: @mutable LoopAnalysis,
         ins: |psi|::Inst
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let idx_ok: bool = ins.arg1 > 0u64 && ins.arg1 < |psi|::MAX_VALS && st.iv_alias[ins.arg1] != 0u8;
         transition idx_ok {
             true -> {
@@ -1117,9 +1062,7 @@ machine analyze_body_chain(
         ir: @|psi|::TerminalMachine,
         st: @mutable LoopAnalysis,
         ins: |psi|::Inst
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let idx_ok: bool = ins.arg0 > 0u64 && ins.arg0 < |psi|::MAX_VALS && st.iv_alias[ins.arg0] != 0u8;
         transition !idx_ok {
             true -> AV_REJ_NON_UNIT_STRIDE,
@@ -1152,9 +1095,7 @@ machine analyze_body_chain(
     machine handle_transparent_unary(
         st: @mutable LoopAnalysis,
         ins: |psi|::Inst
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let valid: bool = ins.arg0 > 0u64 && ins.arg0 < |psi|::MAX_VALS && ins.dst > 0u64 && ins.dst < |psi|::MAX_VALS;
         transition valid {
             true ->
@@ -1182,9 +1123,7 @@ machine analyze_body_chain(
     machine handle_int_binop(
         st: @mutable LoopAnalysis,
         ins: |psi|::Inst
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let valid: bool = ins.arg0 > 0u64 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0u64 && ins.arg1 < |psi|::MAX_VALS && ins.dst > 0u64 && ins.dst < |psi|::MAX_VALS;
         transition !valid {
             true -> AV_REJ_BAD_OP_OR_TYPE,
@@ -1234,9 +1173,7 @@ machine analyze_body_chain(
     machine handle_float_binop(
         st: @mutable LoopAnalysis,
         ins: |psi|::Inst
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let valid: bool = ins.arg0 > 0u64 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0u64 && ins.arg1 < |psi|::MAX_VALS && ins.dst > 0u64 && ins.dst < |psi|::MAX_VALS
             && st.elem_size == 4u8 && ins.type_id == |psi|::TY_F32;
         transition !valid {
@@ -1270,9 +1207,7 @@ machine analyze_body_chain(
 machine proves_stage03_disjointness(
     ir: @|psi|::TerminalMachine,
     st: @LoopAnalysis
-) -> bool
-    terminates?
-{
+) -> bool {
     let dp: u64 = st.dst_place;
     let dst_ok: bool = dp > 0u64 && dp < |psi|::MAX_PLACES && ir.places[dp].kind == |psi|::PLACE_PARAM && ir.places[dp].mutable_flag != 0u8 && ir.places[dp].type_id == |psi|::TY_SLICE;
     transition dst_ok {
@@ -1287,7 +1222,8 @@ machine proves_stage03_disjointness(
         k: u64,
         saw_load: bool
     ) -> bool
-        terminates?
+        requires k <= MAX_DAG_NODES
+        terminates by MAX_DAG_NODES - k
     {
         transition k < st.dag_len && k < MAX_DAG_NODES {
             true ->
@@ -1315,7 +1251,6 @@ machine analyze_loop_at_header(
     st: @mutable LoopAnalysis
 )
     requires hdr_blk > 0u64 && hdr_blk < |psi|::MAX_BLOCKS
-    terminates?
 {
     reset_analysis(st);
     let hdr_ok: bool = match_counted_header(ir, hdr_blk, st);
@@ -1345,9 +1280,7 @@ machine analyze_loop_at_header(
     machine finalize_body(
         ir: @|psi|::TerminalMachine,
         st: @mutable LoopAnalysis
-    )
-        terminates?
-    {
+    ) {
         let body_rej: u8 = analyze_body_chain(ir, st);
         transition body_rej != AV_REJ_NONE {
             true -> fail_analysis(st, body_rej),
@@ -1379,9 +1312,7 @@ machine emit_av_val(
     arg0: u64,
     arg1: u64,
     imm: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let next_i: u64 = match ir.inst_count < |psi|::MAX_INSTS {
         true -> ir.inst_count + 1u64,
         _ -> 0u64
@@ -1407,9 +1338,7 @@ machine emit_av_void(
     arg0: u64,
     arg1: u64,
     imm: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let iid: u64 = |psi|::push_inst(ir, |psi|::Inst { op: op, type_id: ty, dst: dst, arg0: arg0, arg1: arg1, imm: imm, src_tok: 0u64 }, 0u64);
     match iid > 0u64 && iid < |psi|::MAX_INSTS {
         true -> {
@@ -1430,9 +1359,7 @@ machine emit_av_void(
 machine transform_vectorizable_loop(
     ir: @mutable |psi|::TerminalMachine,
     st: @mutable LoopAnalysis
-) -> u32
-    terminates?
-{
+) -> u32 {
     let vec_ty: u16 = make_128b_simd_ty(st.elem_ty, st.domain, st.elem_size);
     let vl: u64 = vector_lanes_for_size(st.elem_size);
     let shift: u64 = index_shift_for_size(st.elem_size);
@@ -1451,9 +1378,7 @@ machine transform_vectorizable_loop(
 
     machine next_iid(
         ir: @|psi|::TerminalMachine
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         match ir.inst_count < |psi|::MAX_INSTS {
             true -> ir.inst_count + 1u64,
             _ -> 0u64
@@ -1463,9 +1388,7 @@ machine transform_vectorizable_loop(
     machine span_count(
         first: u64,
         last: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         match last >= first && last < |psi|::MAX_INSTS {
             true -> (last - first) + 1u64,
             _ -> 0u64
@@ -1480,7 +1403,6 @@ machine transform_vectorizable_loop(
         shift: u64
     ) -> u32
         requires st.hdr_blk > 0u64, st.hdr_blk < |psi|::MAX_BLOCKS, st.last_body_blk > 0u64, st.last_body_blk < |psi|::MAX_BLOCKS, ir.block_count < |psi|::MAX_BLOCKS - 3u64
-        terminates?
     {
         // Reserve 3 new blocks: scalar_hdr, vec_guard, vec_body.
         let scalar_hdr_blk: u64 = ir.block_count + 1u64;
@@ -1581,7 +1503,8 @@ machine transform_vectorizable_loop(
         k: u64,
         emitted: u32
     ) -> u32
-        terminates?
+        requires k <= MAX_DAG_NODES
+        terminates by MAX_DAG_NODES - k
     {
         transition k < st.dag_len && k < MAX_DAG_NODES {
             true -> {
@@ -1628,9 +1551,7 @@ public machine auto_vectorize_counted_loops(
     hdr: |tp|::TargetProgramHeader,
     ir: @mutable |psi|::TerminalMachine,
     disable_opt: bool
-) -> AutoVecCounts
-    terminates?
-{
+) -> AutoVecCounts {
     transition {
         !hdr.ok || !ir.ok || disable_opt ->
             AutoVecCounts {
@@ -1653,9 +1574,7 @@ public machine auto_vectorize_counted_loops(
 
     machine run_pass(
         ir: @mutable |psi|::TerminalMachine
-    ) -> AutoVecCounts
-        terminates?
-    {
+    ) -> AutoVecCounts {
         mutable st: LoopAnalysis;
         let initial_blocks: u64 = ir.block_count;
         scan_headers(ir, @mutable st, initial_blocks, 1u64, 0u32, 0u32, 0u32, 0u32, AV_REJ_NONE)
@@ -1672,10 +1591,58 @@ public machine auto_vectorize_counted_loops(
         simd_ops: u32,
         last_rej: u8
     ) -> AutoVecCounts
-        terminates?
+        requires b > 0u64, b <= |psi|::MAX_BLOCKS
+        terminates by |psi|::MAX_BLOCKS - b
     {
-        transition b > 0u64 && b <= initial_blocks && b < |psi|::MAX_BLOCKS {
-            true -> step_header(ir, st, initial_blocks, b, scanned, vectorized, rejected, simd_ops, last_rej),
+        transition b <= initial_blocks && b < |psi|::MAX_BLOCKS {
+            true -> {
+                analyze_loop_at_header(ir, initial_blocks, b, st);
+                transition st.ok {
+                    true -> {
+                        let emitted: u32 = transform_vectorizable_loop(ir, st);
+                        let n_scan: u32 = match scanned < 4294967295u32 {
+                            true -> scanned + 1u32,
+                            _ -> scanned
+                        };
+                        match emitted > 0u32 {
+                            true -> {
+                                let n_vec: u32 = match vectorized < 4294967295u32 {
+                                    true -> vectorized + 1u32,
+                                    _ -> vectorized
+                                };
+                                let n_ops: u32 = match simd_ops <= 4294967295u32 - emitted {
+                                    true -> simd_ops + emitted,
+                                    _ -> 4294967295u32
+                                };
+                                scan_headers(ir, st, initial_blocks, b + 1u64, n_scan, n_vec, rejected, n_ops, last_rej)
+                            },
+                            _ -> {
+                                let n_rej: u32 = match rejected < 4294967295u32 {
+                                    true -> rejected + 1u32,
+                                    _ -> rejected
+                                };
+                                scan_headers(ir, st, initial_blocks, b + 1u64, n_scan, vectorized, n_rej, simd_ops, AV_REJ_CAPACITY)
+                            }
+                        }
+                    },
+                    _ -> {
+                        let is_loop_candidate: bool = st.reject_reason != AV_REJ_NO_HEADER_BRANCH && st.reject_reason != AV_REJ_NON_LINEAR_CHAIN;
+                        let n_scan: u32 = match is_loop_candidate && scanned < 4294967295u32 {
+                            true -> scanned + 1u32,
+                            _ -> scanned
+                        };
+                        let n_rej: u32 = match is_loop_candidate && rejected < 4294967295u32 {
+                            true -> rejected + 1u32,
+                            _ -> rejected
+                        };
+                        let n_last: u8 = match is_loop_candidate {
+                            true -> st.reject_reason,
+                            _ -> last_rej
+                        };
+                        scan_headers(ir, st, initial_blocks, b + 1u64, n_scan, vectorized, n_rej, simd_ops, n_last)
+                    }
+                }
+            },
             _ ->
                 AutoVecCounts {
                     loops_scanned: scanned,
@@ -1684,68 +1651,6 @@ public machine auto_vectorize_counted_loops(
                     simd_ops_emitted: simd_ops,
                     last_reject_reason: last_rej
                 }
-        }
-    }
-
-    machine step_header(
-        ir: @mutable |psi|::TerminalMachine,
-        st: @mutable LoopAnalysis,
-        initial_blocks: u64,
-        b: u64,
-        scanned: u32,
-        vectorized: u32,
-        rejected: u32,
-        simd_ops: u32,
-        last_rej: u8
-    ) -> AutoVecCounts
-        requires b > 0u64, b < |psi|::MAX_BLOCKS
-        terminates?
-    {
-        analyze_loop_at_header(ir, initial_blocks, b, st);
-        transition st.ok {
-            true -> {
-                let emitted: u32 = transform_vectorizable_loop(ir, st);
-                let n_scan: u32 = match scanned < 4294967295u32 {
-                    true -> scanned + 1u32,
-                    _ -> scanned
-                };
-                match emitted > 0u32 {
-                    true -> {
-                        let n_vec: u32 = match vectorized < 4294967295u32 {
-                            true -> vectorized + 1u32,
-                            _ -> vectorized
-                        };
-                        let n_ops: u32 = match simd_ops <= 4294967295u32 - emitted {
-                            true -> simd_ops + emitted,
-                            _ -> 4294967295u32
-                        };
-                        scan_headers(ir, st, initial_blocks, b + 1u64, n_scan, n_vec, rejected, n_ops, last_rej)
-                    },
-                    _ -> {
-                        let n_rej: u32 = match rejected < 4294967295u32 {
-                            true -> rejected + 1u32,
-                            _ -> rejected
-                        };
-                        scan_headers(ir, st, initial_blocks, b + 1u64, n_scan, vectorized, n_rej, simd_ops, AV_REJ_CAPACITY)
-                    }
-                }
-            },
-            _ -> {
-                let is_loop_candidate: bool = st.reject_reason != AV_REJ_NO_HEADER_BRANCH && st.reject_reason != AV_REJ_NON_LINEAR_CHAIN;
-                let n_scan: u32 = match is_loop_candidate && scanned < 4294967295u32 {
-                    true -> scanned + 1u32,
-                    _ -> scanned
-                };
-                let n_rej: u32 = match is_loop_candidate && rejected < 4294967295u32 {
-                    true -> rejected + 1u32,
-                    _ -> rejected
-                };
-                let n_last: u8 = match is_loop_candidate {
-                    true -> st.reject_reason,
-                    _ -> last_rej
-                };
-                scan_headers(ir, st, initial_blocks, b + 1u64, n_scan, vectorized, n_rej, simd_ops, n_last)
-            }
         }
     }
 }

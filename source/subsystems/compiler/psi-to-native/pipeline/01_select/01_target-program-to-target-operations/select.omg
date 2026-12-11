@@ -16,9 +16,7 @@ use pipeline/01_select/01_target-program-to-target-operations/auto_vectorize.omg
 machine fail_ops(
     code: u8,
     hdr: |tp|::TargetProgramHeader
-) -> |tp|::TargetOpSummary
-    terminates?
-{
+) -> |tp|::TargetOpSummary {
     |tp|::TargetOpSummary {
         ok: false,
         err_code: code,
@@ -38,9 +36,7 @@ machine fail_ops(
 public machine select_target_operations(
     hdr: |tp|::TargetProgramHeader,
     ir: @|psi|::TerminalMachine
-) -> |tp|::TargetOpSummary
-    terminates?
-{
+) -> |tp|::TargetOpSummary {
     transition !hdr.ok || !ir.ok {
         true -> fail_ops(|tp|::NATIVE_ERR_UNCHECKED, hdr),
         _ -> walk(hdr, ir, 1, 0, 0, 0, 0, 0)
@@ -56,10 +52,42 @@ public machine select_target_operations(
         simds: u32,
         erased: u32
     ) -> |tp|::TargetOpSummary
-        terminates?
+        requires i <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
     {
         transition i <= ir.inst_count && i < |psi|::MAX_INSTS {
-            true -> step(hdr, ir, i, total, calls, branches, simds, erased),
+            true -> {
+                let ins: |psi|::Inst = ir.insts[i];
+                let is_erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+                let op_ok: bool = is_erased || |intr|::op_is_known(ins.op);
+                let is_call: bool = ins.op == |psi|::OP_CALL || ins.op == |psi|::OP_CALL_INDIRECT;
+                let is_br: bool = ins.op == |psi|::OP_BRANCH || ins.op == |psi|::OP_JUMP;
+                let is_simd: bool = ins.type_id >= |psi|::TY_SIMD_BASE && ins.type_id < |psi|::TY_CALLABLE_BASE;
+                let n_tot: u32 = match total < 4294967295u32 {
+                    true -> total + 1,
+                    _ -> total
+                };
+                let n_call: u32 = match is_call && calls < 4294967295u32 {
+                    true -> calls + 1,
+                    _ -> calls
+                };
+                let n_br: u32 = match is_br && branches < 4294967295u32 {
+                    true -> branches + 1,
+                    _ -> branches
+                };
+                let n_simd: u32 = match is_simd && simds < 4294967295u32 {
+                    true -> simds + 1,
+                    _ -> simds
+                };
+                let n_er: u32 = match is_erased && erased < 4294967295u32 {
+                    true -> erased + 1,
+                    _ -> erased
+                };
+                transition op_ok {
+                    true -> walk(hdr, ir, i + 1, n_tot, n_call, n_br, n_simd, n_er),
+                    _ -> fail_ops(|tp|::NATIVE_ERR_OP_CORRESP, hdr)
+                }
+            },
             _ ->
                 |tp|::TargetOpSummary {
                     ok: true,
@@ -77,59 +105,12 @@ public machine select_target_operations(
                 }
         }
     }
-
-    machine step(
-        hdr: |tp|::TargetProgramHeader,
-        ir: @|psi|::TerminalMachine,
-        i: u64,
-        total: u32,
-        calls: u32,
-        branches: u32,
-        simds: u32,
-        erased: u32
-    ) -> |tp|::TargetOpSummary
-        requires i < |psi|::MAX_INSTS
-        terminates?
-    {
-        let ins: |psi|::Inst = ir.insts[i];
-        let is_erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
-        let op_ok: bool = is_erased || |intr|::op_is_known(ins.op);
-        let is_call: bool = ins.op == |psi|::OP_CALL || ins.op == |psi|::OP_CALL_INDIRECT;
-        let is_br: bool = ins.op == |psi|::OP_BRANCH || ins.op == |psi|::OP_JUMP;
-        let is_simd: bool = ins.type_id >= |psi|::TY_SIMD_BASE && ins.type_id < |psi|::TY_CALLABLE_BASE;
-        let n_tot: u32 = match total < 4294967295u32 {
-            true -> total + 1,
-            _ -> total
-        };
-        let n_call: u32 = match is_call && calls < 4294967295u32 {
-            true -> calls + 1,
-            _ -> calls
-        };
-        let n_br: u32 = match is_br && branches < 4294967295u32 {
-            true -> branches + 1,
-            _ -> branches
-        };
-        let n_simd: u32 = match is_simd && simds < 4294967295u32 {
-            true -> simds + 1,
-            _ -> simds
-        };
-        let n_er: u32 = match is_erased && erased < 4294967295u32 {
-            true -> erased + 1,
-            _ -> erased
-        };
-        transition op_ok {
-            true -> walk(hdr, ir, i + 1, n_tot, n_call, n_br, n_simd, n_er),
-            _ -> fail_ops(|tp|::NATIVE_ERR_OP_CORRESP, hdr)
-        }
-    }
 }
 
 // Target ISA capability and register-budget descriptor for `01_select/` passes.
 public machine select_target_caps(
     hdr: |tp|::TargetProgramHeader
-) -> |tp|::SelectTargetCaps
-    terminates?
-{
+) -> |tp|::SelectTargetCaps {
     transition hdr.arch {
         2 -> |tp|::SelectTargetCaps {
                 arch: |tp|::ARCH_AARCH64,
@@ -161,9 +142,7 @@ public machine strength_reduce_from_proved_ranges(
     ir: @mutable |psi|::TerminalMachine,
     ranges: @|vr|::MachineValueRanges,
     disable_opt: bool
-) -> |rsr|::StrengthReduceCounts
-    terminates?
-{
+) -> |rsr|::StrengthReduceCounts {
     |rsr|::strength_reduce_from_proved_ranges(hdr, ir, ranges, disable_opt)
 }
 
@@ -172,9 +151,7 @@ public machine analyze_scoped_ranges(
     ir: @|psi|::TerminalMachine,
     ranges: @|vr|::MachineValueRanges,
     out: @mutable |sr|::ScopedValueRanges
-)
-    terminates?
-{
+) {
     |sr|::analyze_scoped_ranges(ir, ranges, out)
 }
 
@@ -183,8 +160,6 @@ public machine auto_vectorize_counted_loops(
     hdr: |tp|::TargetProgramHeader,
     ir: @mutable |psi|::TerminalMachine,
     disable_opt: bool
-) -> |av|::AutoVecCounts
-    terminates?
-{
+) -> |av|::AutoVecCounts {
     |av|::auto_vectorize_counted_loops(hdr, ir, disable_opt)
 }
