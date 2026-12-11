@@ -214,9 +214,11 @@ fn complete_scopes(
             }));
         }
         let conditions = conditions?;
-        closure.close_scope(observations, conditions, selected.address_model.clone())?;
         if let Some(retained) = completed_scopes.as_deref_mut() {
+            closure.close_scope(observations, conditions, selected.address_model.clone())?;
             retained.push(selected);
+        } else {
+            closure.close_scope(observations, conditions, selected.address_model)?;
         }
     }
     closure.finish()

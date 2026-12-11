@@ -318,3 +318,466 @@ public machine compute_execution_order(
         }
     }
 }
+
+public const JOB_SLOT_ABSENT: u64 = 18446744073709551615u64;
+
+// O(1) dense-slot deduplication mirroring `demand.rs::SeenApplications::extend_unique`.
+// Application identifiers are 1-based dense arena coordinates (`slot = application_id - 1`).
+public machine push_unique_dense_application(
+    items: @mutable [u32],
+    item_count: u64,
+    seen: @mutable [bool],
+    application_identifier: u32
+) -> PushUniqueResult
+    requires item_count <= items.length
+    ensures result.new_len <= items.length
+{
+    transition application_identifier > 0u32 {
+        false -> {
+            PushUniqueResult { ok: false, inserted: false, new_len: item_count }
+        },
+        true -> {
+            let slot_index: u64 = (application_identifier as u64) - 1u64;
+            transition slot_index < seen.length {
+                false -> {
+                    PushUniqueResult { ok: false, inserted: false, new_len: item_count }
+                },
+                true -> {
+                    transition seen[slot_index] {
+                        true -> {
+                            PushUniqueResult { ok: true, inserted: false, new_len: item_count }
+                        },
+                        false -> {
+                            transition item_count < items.length {
+                                false -> {
+                                    PushUniqueResult { ok: false, inserted: false, new_len: item_count }
+                                },
+                                true -> {
+                                    seen[slot_index] = true;
+                                    items[item_count] = application_identifier;
+                                    PushUniqueResult { ok: true, inserted: true, new_len: item_count + 1u64 }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(1) direct-slot lookup mirroring `demand.rs::DiscoveredJobs::job_position`.
+public machine lookup_dense_job_slot(
+    job_slots: @[u64],
+    application_identifier: u32
+) -> u64 {
+    transition application_identifier > 0u32 {
+        false -> {
+            JOB_SLOT_ABSENT
+        },
+        true -> {
+            let slot_index: u64 = (application_identifier as u64) - 1u64;
+            transition slot_index < job_slots.length {
+                false -> {
+                    JOB_SLOT_ABSENT
+                },
+                true -> {
+                    job_slots[slot_index]
+                }
+            }
+        }
+    }
+}
+
+// Populates `job_slots` with each discovered job's index at `application_id - 1`.
+public machine populate_dense_job_slots(
+    jobs: @[JobDependencySlice],
+    job_slots: @mutable [u64]
+) -> bool {
+    clear_slots(job_slots, 0u64);
+    fill_slots(jobs, job_slots, 0u64)
+
+    machine clear_slots(
+        slots: @mutable [u64],
+        slot_index: u64
+    )
+        requires slot_index <= slots.length
+        terminates by slots.length - slot_index
+    {
+        transition slot_index < slots.length {
+            false -> {
+            },
+            true -> {
+                slots[slot_index] = JOB_SLOT_ABSENT;
+                clear_slots(slots, slot_index + 1u64)
+            }
+        }
+    }
+
+    machine fill_slots(
+        jobs: @[JobDependencySlice],
+        slots: @mutable [u64],
+        job_index: u64
+    ) -> bool
+        requires job_index <= jobs.length
+        terminates by jobs.length - job_index
+    {
+        transition job_index < jobs.length {
+            false -> {
+                true
+            },
+            true -> {
+                let application_identifier: u32 = jobs[job_index].application_id;
+                transition application_identifier > 0u32 {
+                    false -> {
+                        false
+                    },
+                    true -> {
+                        let slot_index: u64 = (application_identifier as u64) - 1u64;
+                        transition slot_index < slots.length {
+                            false -> {
+                                false
+                            },
+                            true -> {
+                                slots[slot_index] = job_index;
+                                fill_slots(jobs, slots, job_index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Post-order DFS topological sort using O(1) dense direct-slot job lookup
+// and a zero-traversal fast path for a single dependency-free job.
+// Mirrors `demand.rs::execution_order`.
+public machine compute_execution_order_dense(
+    jobs: @[JobDependencySlice],
+    dependency_identifiers: @[u32],
+    job_slots: @mutable [u64],
+    visit_state: @mutable [u8],
+    stack_job_index: @mutable [u64],
+    stack_edge_index: @mutable [u64],
+    order_output: @mutable [u64]
+) -> ExecutionOrderResult {
+    let job_count: u64 = jobs.length;
+    transition visit_state.length < job_count || stack_job_index.length < job_count || stack_edge_index.length < job_count || order_output.length < job_count {
+        true -> {
+            fail_order(ORDER_SCRATCH_TOO_SMALL, 0u32)
+        },
+        false -> {
+            transition job_count == 0u64 {
+                true -> {
+                    ExecutionOrderResult {
+                        ok: true,
+                        status: ORDER_OK,
+                        count: 0u64,
+                        cycle_application_id: 0u32
+                    }
+                },
+                false -> {
+                    transition job_count == 1u64 && jobs[0u64].deps_len == 0u64 {
+                        true -> {
+                            order_output[0u64] = 0u64;
+                            ExecutionOrderResult {
+                                ok: true,
+                                status: ORDER_OK,
+                                count: 1u64,
+                                cycle_application_id: 0u32
+                            }
+                        },
+                        false -> {
+                            transition populate_dense_job_slots(jobs, job_slots) {
+                                false -> {
+                                    fail_order(ORDER_INVALID_SLICE, 0u32)
+                                },
+                                true -> {
+                                    reset_visit_state(visit_state, job_count, 0u64);
+                                    let step_budget: u64 = match job_count <= U64_MAX / 4u64 {
+                                        true -> {
+                                            let scaled_jobs: u64 = job_count * 4u64;
+                                            match dependency_identifiers.length <= U64_MAX - scaled_jobs {
+                                                true -> {
+                                                    let total_steps: u64 = scaled_jobs + dependency_identifiers.length;
+                                                    match total_steps < U64_MAX {
+                                                        true -> total_steps + 1u64,
+                                                        false -> U64_MAX
+                                                    }
+                                                },
+                                                false -> U64_MAX
+                                            }
+                                        },
+                                        false -> U64_MAX
+                                    };
+                                    visit_roots(
+                                        jobs,
+                                        dependency_identifiers,
+                                        @job_slots[..],
+                                        visit_state,
+                                        stack_job_index,
+                                        stack_edge_index,
+                                        order_output,
+                                        0u64,
+                                        0u64,
+                                        step_budget
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine reset_visit_state(
+        states: @mutable [u8],
+        job_count: u64,
+        job_index: u64
+    )
+        requires job_count <= states.length
+        requires job_index <= job_count
+        terminates by job_count - job_index
+    {
+        transition job_index < job_count {
+            false -> {
+            },
+            true -> {
+                states[job_index] = STATE_UNVISITED;
+                reset_visit_state(states, job_count, job_index + 1u64)
+            }
+        }
+    }
+
+    machine visit_roots(
+        jobs: @[JobDependencySlice],
+        dependency_identifiers: @[u32],
+        job_slots: @[u64],
+        states: @mutable [u8],
+        stack_jobs: @mutable [u64],
+        stack_edges: @mutable [u64],
+        order_output: @mutable [u64],
+        root_index: u64,
+        output_count: u64,
+        remaining_budget: u64
+    ) -> ExecutionOrderResult
+        requires root_index <= jobs.length
+        requires jobs.length <= states.length
+        requires jobs.length <= stack_jobs.length
+        requires jobs.length <= stack_edges.length
+        requires jobs.length <= order_output.length
+        requires output_count <= jobs.length
+        terminates by jobs.length - root_index
+    {
+        transition root_index < jobs.length {
+            false -> {
+                ExecutionOrderResult {
+                    ok: true,
+                    status: ORDER_OK,
+                    count: output_count,
+                    cycle_application_id: 0u32
+                }
+            },
+            true -> {
+                transition states[root_index] == STATE_COMPLETED {
+                    true -> {
+                        visit_roots(
+                            jobs,
+                            dependency_identifiers,
+                            job_slots,
+                            states,
+                            stack_jobs,
+                            stack_edges,
+                            order_output,
+                            root_index + 1u64,
+                            output_count,
+                            remaining_budget
+                        )
+                    },
+                    false -> {
+                        states[root_index] = STATE_VISITING;
+                        stack_jobs[0u64] = root_index;
+                        stack_edges[0u64] = 0u64;
+                        let subtree: DfsSubtreeResult = traverse_subtree(
+                            jobs,
+                            dependency_identifiers,
+                            job_slots,
+                            states,
+                            stack_jobs,
+                            stack_edges,
+                            order_output,
+                            1u64,
+                            output_count,
+                            remaining_budget
+                        );
+                        transition subtree.ok {
+                            true -> {
+                                visit_roots(
+                                    jobs,
+                                    dependency_identifiers,
+                                    job_slots,
+                                    states,
+                                    stack_jobs,
+                                    stack_edges,
+                                    order_output,
+                                    root_index + 1u64,
+                                    subtree.out_len,
+                                    subtree.budget
+                                )
+                            },
+                            false -> {
+                                fail_order(subtree.status, subtree.cycle_application_id)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine traverse_subtree(
+        jobs: @[JobDependencySlice],
+        dependency_identifiers: @[u32],
+        job_slots: @[u64],
+        states: @mutable [u8],
+        stack_jobs: @mutable [u64],
+        stack_edges: @mutable [u64],
+        order_output: @mutable [u64],
+        stack_depth: u64,
+        output_count: u64,
+        remaining_budget: u64
+    ) -> DfsSubtreeResult
+        requires jobs.length <= states.length
+        requires jobs.length <= stack_jobs.length
+        requires jobs.length <= stack_edges.length
+        requires jobs.length <= order_output.length
+        requires stack_depth <= jobs.length
+        requires output_count <= jobs.length
+        ensures result.out_len <= jobs.length
+        terminates by remaining_budget
+    {
+        transition stack_depth > 0u64 && remaining_budget > 0u64 {
+            false -> {
+                transition stack_depth == 0u64 {
+                    true -> {
+                        DfsSubtreeResult {
+                            ok: true,
+                            status: ORDER_OK,
+                            out_len: output_count,
+                            budget: remaining_budget,
+                            cycle_application_id: 0u32
+                        }
+                    },
+                    false -> {
+                        fail_dfs(ORDER_DEPENDENCY_CYCLE, 0u32)
+                    }
+                }
+            },
+            true -> {
+                let top_frame: u64 = stack_depth - 1u64;
+                let current_job_index: u64 = stack_jobs[top_frame];
+                let edge_index: u64 = stack_edges[top_frame];
+                transition current_job_index < jobs.length {
+                    false -> {
+                        fail_dfs(ORDER_INVALID_SLICE, 0u32)
+                    },
+                    true -> {
+                        let current_job: JobDependencySlice = jobs[current_job_index];
+                        transition edge_index == current_job.deps_len {
+                            true -> {
+                                transition output_count < jobs.length {
+                                    false -> {
+                                        fail_dfs(ORDER_SCRATCH_TOO_SMALL, 0u32)
+                                    },
+                                    true -> {
+                                        states[current_job_index] = STATE_COMPLETED;
+                                        order_output[output_count] = current_job_index;
+                                        traverse_subtree(
+                                            jobs,
+                                            dependency_identifiers,
+                                            job_slots,
+                                            states,
+                                            stack_jobs,
+                                            stack_edges,
+                                            order_output,
+                                            top_frame,
+                                            output_count + 1u64,
+                                            remaining_budget - 1u64
+                                        )
+                                    }
+                                }
+                            },
+                            false -> {
+                                match edge_index < current_job.deps_len && current_job.deps_start <= dependency_identifiers.length && current_job.deps_len <= dependency_identifiers.length - current_job.deps_start
+                                        && current_job.deps_start <= U64_MAX - current_job.deps_len {
+                                    true -> {
+                                        let dependency_identifier: u32 = dependency_identifiers[current_job.deps_start + edge_index];
+                                        stack_edges[top_frame] = edge_index + 1u64;
+                                        let dependency_job_index: u64 = lookup_dense_job_slot(job_slots, dependency_identifier);
+                                        transition dependency_job_index < jobs.length {
+                                            false -> {
+                                                fail_dfs(ORDER_DEPENDENCY_NOT_DISCOVERED, dependency_identifier)
+                                            },
+                                            true -> {
+                                                transition states[dependency_job_index] == STATE_VISITING {
+                                                    true -> {
+                                                        fail_dfs(ORDER_DEPENDENCY_CYCLE, dependency_identifier)
+                                                    },
+                                                    false -> {
+                                                        transition states[dependency_job_index] == STATE_COMPLETED {
+                                                            true -> {
+                                                                traverse_subtree(
+                                                                    jobs,
+                                                                    dependency_identifiers,
+                                                                    job_slots,
+                                                                    states,
+                                                                    stack_jobs,
+                                                                    stack_edges,
+                                                                    order_output,
+                                                                    stack_depth,
+                                                                    output_count,
+                                                                    remaining_budget - 1u64
+                                                                )
+                                                            },
+                                                            false -> {
+                                                                transition stack_depth < jobs.length {
+                                                                    false -> {
+                                                                        fail_dfs(ORDER_DEPENDENCY_CYCLE, dependency_identifier)
+                                                                    },
+                                                                    true -> {
+                                                                        states[dependency_job_index] = STATE_VISITING;
+                                                                        stack_jobs[stack_depth] = dependency_job_index;
+                                                                        stack_edges[stack_depth] = 0u64;
+                                                                        traverse_subtree(
+                                                                            jobs,
+                                                                            dependency_identifiers,
+                                                                            job_slots,
+                                                                            states,
+                                                                            stack_jobs,
+                                                                            stack_edges,
+                                                                            order_output,
+                                                                            stack_depth + 1u64,
+                                                                            output_count,
+                                                                            remaining_budget - 1u64
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    _ -> fail_dfs(ORDER_INVALID_SLICE, 0u32)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
