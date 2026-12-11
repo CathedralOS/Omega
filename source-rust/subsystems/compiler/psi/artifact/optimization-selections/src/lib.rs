@@ -135,16 +135,25 @@ pub mod optimization_selections {
             (self.mask & optimization.bit()) != 0
         }
 
-        pub fn encode(&self) -> Vec<u8> {
+        #[inline]
+        fn encode_inline(&self) -> ([u8; 16 + PsiOptimization::ALL.len()], usize) {
             let slice = self.as_slice();
+            let mut encoded = [0u8; 16 + PsiOptimization::ALL.len()];
+            let len = 16 + slice.len();
+            encoded[..8].copy_from_slice(ENCODING_MAGIC);
+            encoded[8..12].copy_from_slice(&ENCODING_VERSION.to_le_bytes());
             let count = u32::try_from(slice.len())
                 .expect("the closed Psi optimization vocabulary fits in u32");
-            let mut encoded = Vec::with_capacity(16 + slice.len());
-            encoded.extend_from_slice(ENCODING_MAGIC);
-            ::wire::codec_bytes::push_encoded(&mut encoded, ENCODING_VERSION.to_le_bytes());
-            ::wire::codec_bytes::push_encoded(&mut encoded, count.to_le_bytes());
-            encoded.extend(slice.iter().map(|optimization| *optimization as u8));
-            encoded
+            encoded[12..16].copy_from_slice(&count.to_le_bytes());
+            for (slot, optimization) in encoded[16..len].iter_mut().zip(slice.iter()) {
+                *slot = *optimization as u8;
+            }
+            (encoded, len)
+        }
+
+        pub fn encode(&self) -> Vec<u8> {
+            let (encoded, len) = self.encode_inline();
+            encoded[..len].to_vec()
         }
 
         pub fn decode(encoded: &[u8]) -> Result<Self, PsiOptimizationSelectionDecodeError> {
@@ -174,38 +183,26 @@ pub mod optimization_selections {
                 return Err(PsiOptimizationSelectionDecodeError::TrailingBytes);
             }
 
-            let mut previous = None;
+            let mut previous_tag = 0u8;
             let mut result = Self::default();
-            for (index, tag) in encoded[16..].iter().enumerate() {
-                let optimization = PsiOptimization::from_tag(*tag)?;
-                if let Some(previous) = previous {
-                    if optimization == previous {
-                        return Err(PsiOptimizationSelectionDecodeError::Duplicate(optimization));
-                    }
-                    if optimization < previous {
-                        return Err(PsiOptimizationSelectionDecodeError::NonCanonicalOrder);
-                    }
+            for (selection_index, &tag) in encoded[16..].iter().enumerate() {
+                let optimization = PsiOptimization::from_tag(tag)?;
+                if tag == previous_tag {
+                    return Err(PsiOptimizationSelectionDecodeError::Duplicate(optimization));
                 }
-                previous = Some(optimization);
+                if tag < previous_tag {
+                    return Err(PsiOptimizationSelectionDecodeError::NonCanonicalOrder);
+                }
+                previous_tag = tag;
                 result.mask |= optimization.bit();
-                result.selected[index] = optimization;
+                result.selected[selection_index] = optimization;
             }
             result.len = count as u8;
             Ok(result)
         }
 
         pub fn identity(&self) -> PsiOptimizationSelectionIdentity {
-            let slice = self.as_slice();
-            let mut encoded = [0u8; 16 + PsiOptimization::ALL.len()];
-            let len = 16 + slice.len();
-            encoded[..8].copy_from_slice(ENCODING_MAGIC);
-            encoded[8..12].copy_from_slice(&ENCODING_VERSION.to_le_bytes());
-            let count = u32::try_from(slice.len())
-                .expect("the closed Psi optimization vocabulary fits in u32");
-            encoded[12..16].copy_from_slice(&count.to_le_bytes());
-            for (slot, optimization) in encoded[16..len].iter_mut().zip(slice.iter()) {
-                *slot = *optimization as u8;
-            }
+            let (encoded, len) = self.encode_inline();
             let mut digest = ::wire::digest_encoder::DomainDigestEncoder::new(IDENTITY_DOMAIN);
             digest.bytes(&encoded[..len]);
             PsiOptimizationSelectionIdentity(digest.finish())

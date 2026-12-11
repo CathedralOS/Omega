@@ -108,9 +108,7 @@ public machine psi_opt_sel_eq(
 // Materializes canonical ascending-tag selections from a valid bitmask.
 machine psi_opt_sel_from_mask(
     mask: u16
-) -> PsiOptimizationSelections
-    terminates?
-{
+) -> PsiOptimizationSelections {
     mutable sel: PsiOptimizationSelections = psi_opt_sel_empty();
     sel.mask = mask;
     fill(@mutable sel, mask, 1u8, 0u64);
@@ -120,20 +118,20 @@ machine psi_opt_sel_from_mask(
         sel: @mutable PsiOptimizationSelections,
         mask: u16,
         tag: u8,
-        out_i: u64
+        output_index: u64
     )
-        requires tag >= 1u8 && tag <= 10u8 && out_i <= PSI_OPT_COUNT
-        terminates?
+        requires tag >= 1u8 && tag <= 10u8 && output_index <= PSI_OPT_COUNT
+        terminates by 10u8 - tag
     {
         transition tag <= 9u8 {
             true ->
-                match (mask & psi_opt_bit(tag)) != 0u16 && out_i < PSI_OPT_COUNT {
+                match (mask & psi_opt_bit(tag)) != 0u16 && output_index < PSI_OPT_COUNT {
                     true -> {
-                        sel.selected[out_i] = tag;
-                        sel.len = (out_i + 1u64) as u8;
-                        fill(sel, mask, tag + 1u8, out_i + 1u64)
+                        sel.selected[output_index] = tag;
+                        sel.len = (output_index + 1u64) as u8;
+                        fill(sel, mask, tag + 1u8, output_index + 1u64)
                     },
-                    _ -> fill(sel, mask, tag + 1u8, out_i)
+                    _ -> fill(sel, mask, tag + 1u8, output_index)
                 },
             _ -> {
             }
@@ -144,9 +142,7 @@ machine psi_opt_sel_from_mask(
 // Finds the lowest set tag bit in a non-zero duplicate mask (matches `trailing_zeros`).
 machine lowest_tag_in_mask(
     mask: u16
-) -> u8
-    terminates?
-{
+) -> u8 {
     scan(mask, 1u8)
 
     machine scan(
@@ -154,7 +150,7 @@ machine lowest_tag_in_mask(
         tag: u8
     ) -> u8
         requires tag >= 1u8 && tag <= 10u8
-        terminates?
+        terminates by 10u8 - tag
     {
         transition tag <= 9u8 {
             true ->
@@ -171,23 +167,21 @@ machine lowest_tag_in_mask(
 // Rejects any invalid tag (duplicate_tag = 0) or duplicate tag (lowest duplicate tag).
 public machine psi_opt_sel_new(
     tags: @[u8]
-) -> PsiOptBuildResult
-    terminates?
-{
+) -> PsiOptBuildResult {
     scan(tags, 0u64, 0u16, 0u16)
 
     machine scan(
         tags: @[u8],
-        i: u64,
+        tag_index: u64,
         mask: u16,
-        dups: u16
+        duplicates: u16
     ) -> PsiOptBuildResult
-        requires i <= tags.length
-        terminates?
+        requires tag_index <= tags.length
+        terminates by tags.length - tag_index
     {
-        transition i < tags.length {
+        transition tag_index < tags.length {
             true -> {
-                let tag: u8 = tags[i];
+                let tag: u8 = tags[tag_index];
                 match !psi_opt_is_valid_tag(tag) {
                     true -> PsiOptBuildResult {
                             ok: false,
@@ -196,19 +190,19 @@ public machine psi_opt_sel_new(
                         },
                     _ -> {
                         let bit: u16 = psi_opt_bit(tag);
-                        let next_dups: u16 = match (mask & bit) != 0u16 {
-                            true -> dups | bit,
-                            _ -> dups
+                        let next_duplicates: u16 = match (mask & bit) != 0u16 {
+                            true -> duplicates | bit,
+                            _ -> duplicates
                         };
-                        scan(tags, i + 1u64, mask | bit, next_dups)
+                        scan(tags, tag_index + 1u64, mask | bit, next_duplicates)
                     }
                 }
             },
             _ ->
-                match dups != 0u16 {
+                match duplicates != 0u16 {
                     true -> PsiOptBuildResult {
                             ok: false,
-                            duplicate_tag: lowest_tag_in_mask(dups),
+                            duplicate_tag: lowest_tag_in_mask(duplicates),
                             selections: psi_opt_sel_empty()
                         },
                     _ -> PsiOptBuildResult {
@@ -224,9 +218,7 @@ public machine psi_opt_sel_new(
 // Encodes `sel` into canonical wire bytes (`PSIOPT\0\0` + version + count + ascending tags).
 public machine psi_opt_sel_encode(
     sel: PsiOptimizationSelections
-) -> PsiOptEncodeResult
-    terminates?
-{
+) -> PsiOptEncodeResult {
     mutable out: PsiOptEncodeResult = PsiOptEncodeResult {
         len: 0u64,
         bytes: [
@@ -257,7 +249,7 @@ public machine psi_opt_sel_encode(
             0u8
         ]
     };
-    let n: u64 = match (sel.len as u64) <= PSI_OPT_COUNT {
+    let tag_count: u64 = match (sel.len as u64) <= PSI_OPT_COUNT {
         true -> sel.len as u64,
         _ -> PSI_OPT_COUNT
     };
@@ -275,28 +267,28 @@ public machine psi_opt_sel_encode(
     out.bytes[9] = ver[1];
     out.bytes[10] = ver[2];
     out.bytes[11] = ver[3];
-    let cnt: [u8; 4] = |cb|::u32_to_le_bytes(n as u32);
+    let cnt: [u8; 4] = |cb|::u32_to_le_bytes(tag_count as u32);
     out.bytes[12] = cnt[0];
     out.bytes[13] = cnt[1];
     out.bytes[14] = cnt[2];
     out.bytes[15] = cnt[3];
-    copy_tags(@mutable out, sel, 0u64, n);
-    out.len = PSI_OPT_HEADER_LEN + n;
+    copy_tags(@mutable out, sel, 0u64, tag_count);
+    out.len = PSI_OPT_HEADER_LEN + tag_count;
     out
 
     machine copy_tags(
         out: @mutable PsiOptEncodeResult,
         sel: PsiOptimizationSelections,
-        i: u64,
-        n: u64
+        tag_index: u64,
+        tag_count: u64
     )
-        requires i <= n && n <= PSI_OPT_COUNT
-        terminates?
+        requires tag_index <= tag_count && tag_count <= PSI_OPT_COUNT
+        terminates by tag_count - tag_index
     {
-        transition i < n {
+        transition tag_index < tag_count {
             true -> {
-                out.bytes[PSI_OPT_HEADER_LEN + i] = sel.selected[i];
-                copy_tags(out, sel, i + 1u64, n)
+                out.bytes[PSI_OPT_HEADER_LEN + tag_index] = sel.selected[tag_index];
+                copy_tags(out, sel, tag_index + 1u64, tag_count)
             },
             _ -> {
             }
@@ -308,9 +300,7 @@ public machine psi_opt_sel_encode(
 // known tags, uniqueness, and strictly ascending tag order.
 public machine psi_opt_sel_decode(
     encoded: @[u8]
-) -> PsiOptDecodeResult
-    terminates?
-{
+) -> PsiOptDecodeResult {
     match encoded.length < PSI_OPT_HEADER_LEN {
         true -> PsiOptDecodeResult {
                 status: PSI_OPT_DEC_TRUNCATED,
@@ -359,7 +349,7 @@ public machine psi_opt_sel_decode(
                                             },
                                         _ -> {
                                             mutable sel: PsiOptimizationSelections = psi_opt_sel_empty();
-                                            decode_tags(encoded, expected, @mutable sel, 0u64, 0u8)
+                                            decode_tags(encoded, count, @mutable sel, 0u64, 0u8)
                                         }
                                     }
                             }
@@ -372,18 +362,17 @@ public machine psi_opt_sel_decode(
 
     machine decode_tags(
         encoded: @[u8],
-        expected: u64,
+        tag_count: u64,
         sel: @mutable PsiOptimizationSelections,
-        i: u64,
-        prev: u8
+        tag_index: u64,
+        previous_tag: u8
     ) -> PsiOptDecodeResult
-        requires PSI_OPT_HEADER_LEN <= expected && expected == encoded.length && i <= expected - PSI_OPT_HEADER_LEN
-        terminates?
+        requires encoded.length >= PSI_OPT_HEADER_LEN && tag_count == encoded.length - PSI_OPT_HEADER_LEN && tag_index <= tag_count
+        terminates by tag_count - tag_index
     {
-        let total: u64 = expected - PSI_OPT_HEADER_LEN;
-        transition i < total {
+        transition tag_index < tag_count {
             true -> {
-                let tag: u8 = encoded[PSI_OPT_HEADER_LEN + i];
+                let tag: u8 = encoded[PSI_OPT_HEADER_LEN + tag_index];
                 match !psi_opt_is_valid_tag(tag) {
                     true -> PsiOptDecodeResult {
                             status: PSI_OPT_DEC_UNKNOWN_TAG,
@@ -392,7 +381,7 @@ public machine psi_opt_sel_decode(
                             selections: psi_opt_sel_empty()
                         },
                     _ ->
-                        match prev != 0u8 && tag == prev {
+                        match tag == previous_tag {
                             true -> PsiOptDecodeResult {
                                     status: PSI_OPT_DEC_DUPLICATE,
                                     detail_u32: 0u32,
@@ -400,7 +389,7 @@ public machine psi_opt_sel_decode(
                                     selections: psi_opt_sel_empty()
                                 },
                             _ ->
-                                match prev != 0u8 && tag < prev {
+                                match tag < previous_tag {
                                     true ->
                                         PsiOptDecodeResult {
                                             status: PSI_OPT_DEC_NON_CANONICAL_ORDER,
@@ -409,12 +398,12 @@ public machine psi_opt_sel_decode(
                                             selections: psi_opt_sel_empty()
                                         },
                                     _ ->
-                                        match i < PSI_OPT_COUNT {
+                                        match tag_index < PSI_OPT_COUNT {
                                             true -> {
                                                 sel.mask = sel.mask | psi_opt_bit(tag);
-                                                sel.selected[i] = tag;
-                                                sel.len = (i + 1u64) as u8;
-                                                decode_tags(encoded, expected, sel, i + 1u64, tag)
+                                                sel.selected[tag_index] = tag;
+                                                sel.len = (tag_index + 1u64) as u8;
+                                                decode_tags(encoded, tag_count, sel, tag_index + 1u64, tag)
                                             },
                                             _ ->
                                                 PsiOptDecodeResult {
@@ -444,9 +433,7 @@ public machine psi_opt_sel_decode(
 public machine psi_opt_sel_identity(
     enc: @mutable |de|::DomainDigestEncoder,
     sel: PsiOptimizationSelections
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     let domain: [u8; 31] = "psi.optimization-selections.v1\0";
     let wire: PsiOptEncodeResult = psi_opt_sel_encode(sel);
     let len: u64 = match wire.len <= PSI_OPT_MAX_ENCODED_LEN {
