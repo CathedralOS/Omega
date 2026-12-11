@@ -1,0 +1,187 @@
+use storage_lowering.omg;
+
+public trait AdmitStorageLoweringTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_borrowed_window_root_and_store_loan()
+    satisfies AdmitStorageLoweringTests::run
+    crashes? Trap
+{
+    let owned_entry_place: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
+        place_kind: |storage_lowering|::PLACE_KIND_ENTRY_PARAMETER,
+        access: |storage_lowering|::ACCESS_OWNED,
+        multiplicity: |storage_lowering|::MULTIPLICITY_LINEAR,
+        is_entry_block: true,
+        has_unique_declaration: true,
+        has_entry_claim: true,
+        has_content_entry_claim: true,
+        is_composite_shape: true
+    };
+    assert_true(|storage_lowering|::admit_borrowed_window_root(owned_entry_place, |storage_lowering|::ACCESS_MUTABLE_BORROW) == |storage_lowering|::WINDOW_ROOT_PARAMETER);
+
+    let claimed_mutable_borrow: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
+        place_kind: |storage_lowering|::PLACE_KIND_ENTRY_PARAMETER,
+        access: |storage_lowering|::ACCESS_MUTABLE_BORROW,
+        multiplicity: |storage_lowering|::MULTIPLICITY_UNRESTRICTED,
+        is_entry_block: true,
+        has_unique_declaration: true,
+        has_entry_claim: true,
+        has_content_entry_claim: false,
+        is_composite_shape: true
+    };
+    assert_true(|storage_lowering|::admit_borrowed_window_root(claimed_mutable_borrow, |storage_lowering|::ACCESS_MUTABLE_BORROW) == |storage_lowering|::WINDOW_ROOT_REJECTED);
+
+    let owned_block_parameter: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
+        place_kind: |storage_lowering|::PLACE_KIND_BLOCK_PARAMETER,
+        access: |storage_lowering|::ACCESS_OWNED,
+        multiplicity: |storage_lowering|::MULTIPLICITY_UNRESTRICTED,
+        is_entry_block: false,
+        has_unique_declaration: true,
+        has_entry_claim: false,
+        has_content_entry_claim: false,
+        is_composite_shape: true
+    };
+    assert_true(|storage_lowering|::admit_borrowed_window_root(owned_block_parameter, |storage_lowering|::ACCESS_MUTABLE_BORROW) == |storage_lowering|::WINDOW_ROOT_OWNED_BLOCK_PARAMETER);
+
+    assert_true(|storage_lowering|::admit_window_store_loan(|storage_lowering|::WINDOW_ROOT_OWNED_RESULT, 0u64, false, false));
+    assert_true(!|storage_lowering|::admit_window_store_loan(|storage_lowering|::WINDOW_ROOT_OWNED_RESULT, 1u64, false, false));
+    assert_true(|storage_lowering|::admit_window_store_loan(|storage_lowering|::WINDOW_ROOT_PARAMETER, 0u64, false, false));
+}
+
+machine test_scalar_store_destination_opened_contracts_and_readability()
+    satisfies AdmitStorageLoweringTests::run
+    crashes? Trap
+{
+    let entry_block_borrow: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
+        place_kind: |storage_lowering|::PLACE_KIND_BLOCK_PARAMETER,
+        access: |storage_lowering|::ACCESS_MUTABLE_BORROW,
+        multiplicity: |storage_lowering|::MULTIPLICITY_UNRESTRICTED,
+        is_entry_block: true,
+        has_unique_declaration: true,
+        has_entry_claim: false,
+        has_content_entry_claim: false,
+        is_composite_shape: true
+    };
+    assert_true(|storage_lowering|::resolve_store_destination_kind(entry_block_borrow) == |storage_lowering|::STORE_DESTINATION_REJECTED);
+
+    let loop_block_write_only: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
+        place_kind: |storage_lowering|::PLACE_KIND_BLOCK_PARAMETER,
+        access: |storage_lowering|::ACCESS_WRITE_ONLY_BORROW,
+        multiplicity: |storage_lowering|::MULTIPLICITY_UNRESTRICTED,
+        is_entry_block: false,
+        has_unique_declaration: true,
+        has_entry_claim: false,
+        has_content_entry_claim: false,
+        is_composite_shape: true
+    };
+    assert_true(|storage_lowering|::resolve_store_destination_kind(loop_block_write_only) == |storage_lowering|::STORE_DESTINATION_PARAMETER);
+
+    let plain_callback: |storage_lowering|::OpenedStoreContractInput = |storage_lowering|::OpenedStoreContractInput {
+        declared_is_callable: true,
+        declared_scalar_id: 1u64,
+        has_checked_override: false,
+        checked_is_callable: false,
+        checked_callable_id: 0u64,
+        stored_is_callable: true,
+        stored_scalar_id: 1u64
+    };
+    assert_true(|storage_lowering|::check_opened_store_contract(plain_callback) == |storage_lowering|::STORE_CONTRACT_PLAIN);
+
+    let unchecked_callback_change: |storage_lowering|::OpenedStoreContractInput = |storage_lowering|::OpenedStoreContractInput {
+        declared_is_callable: true,
+        declared_scalar_id: 1u64,
+        has_checked_override: false,
+        checked_is_callable: false,
+        checked_callable_id: 0u64,
+        stored_is_callable: true,
+        stored_scalar_id: 2u64
+    };
+    assert_true(|storage_lowering|::check_opened_store_contract(unchecked_callback_change) == |storage_lowering|::STORE_CONTRACT_MISMATCH);
+
+    let checked_callback_change: |storage_lowering|::OpenedStoreContractInput = |storage_lowering|::OpenedStoreContractInput {
+        declared_is_callable: true,
+        declared_scalar_id: 1u64,
+        has_checked_override: true,
+        checked_is_callable: true,
+        checked_callable_id: 2u64,
+        stored_is_callable: true,
+        stored_scalar_id: 2u64
+    };
+    assert_true(|storage_lowering|::check_opened_store_contract(checked_callback_change) == |storage_lowering|::STORE_CONTRACT_OPENED_CALLBACK);
+
+    let shared_composite: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
+        place_kind: |storage_lowering|::PLACE_KIND_ENTRY_PARAMETER,
+        access: |storage_lowering|::ACCESS_SHARED_BORROW,
+        multiplicity: |storage_lowering|::MULTIPLICITY_UNRESTRICTED,
+        is_entry_block: true,
+        has_unique_declaration: true,
+        has_entry_claim: false,
+        has_content_entry_claim: false,
+        is_composite_shape: true
+    };
+    assert_true(|storage_lowering|::admit_readable_source_access(shared_composite, false, false, |storage_lowering|::ACCESS_SHARED_BORROW));
+    assert_true(!|storage_lowering|::admit_readable_source_access(shared_composite, false, true, |storage_lowering|::ACCESS_SHARED_BORROW));
+}
+
+machine test_leaf_copy_runtime_selector_and_trivial_affine_establishment()
+    satisfies AdmitStorageLoweringTests::run
+    crashes? Trap
+{
+    assert_true(|storage_lowering|::check_runtime_selector_bits(true, 64u16));
+    assert_true(!|storage_lowering|::check_runtime_selector_bits(true, 128u16));
+    assert_true(!|storage_lowering|::check_runtime_selector_bits(false, 32u16));
+
+    let valid_byte_carrier_copy: |storage_lowering|::StructuralLeafCopyCheck = |storage_lowering|::StructuralLeafCopyCheck {
+        result_multiplicity: |storage_lowering|::MULTIPLICITY_UNRESTRICTED,
+        result_is_copyable_carrier: true,
+        result_has_establishments: false,
+        result_has_claims: false,
+        result_matches_producer: true,
+        source_access: |storage_lowering|::ACCESS_SHARED_BORROW,
+        requires_byte_carrier_copy: true,
+        result_is_unrestricted_plain: true,
+        result_has_additional_qualifications: false,
+        all_bit_patterns_valid: true,
+        element_offset: 8u64,
+        carrier_byte_size: 8u64,
+        byte_array_length: 16u64
+    };
+    assert_true(|storage_lowering|::admit_structural_leaf_copy(valid_byte_carrier_copy) == |storage_lowering|::LEAF_COPY_ADMITTED);
+
+    let write_only_source_copy: |storage_lowering|::StructuralLeafCopyCheck = |storage_lowering|::StructuralLeafCopyCheck {
+        result_multiplicity: |storage_lowering|::MULTIPLICITY_AFFINE,
+        result_is_copyable_carrier: true,
+        result_has_establishments: false,
+        result_has_claims: false,
+        result_matches_producer: true,
+        source_access: |storage_lowering|::ACCESS_WRITE_ONLY_BORROW,
+        requires_byte_carrier_copy: false,
+        result_is_unrestricted_plain: true,
+        result_has_additional_qualifications: false,
+        all_bit_patterns_valid: true,
+        element_offset: 0u64,
+        carrier_byte_size: 4u64,
+        byte_array_length: 4u64
+    };
+    assert_true(|storage_lowering|::admit_structural_leaf_copy(write_only_source_copy) == |storage_lowering|::LEAF_COPY_WRITE_ONLY_SOURCE);
+
+    assert_true(!|storage_lowering|::byte_carrier_fits_at(18446744073709551610u64, 16u64, 18446744073709551615u64));
+    assert_true(|storage_lowering|::admit_trivial_affine_local_ordinal(2u64, 2u64, 0u64));
+    assert_true(!|storage_lowering|::admit_trivial_affine_local_ordinal(2u64, 2u64, 1u64));
+}

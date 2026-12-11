@@ -1,0 +1,306 @@
+// 1:1 Omega port of `00_admit/00_admitted-native-inputs-to-abstract-operations`
+// storage operation admission rules:
+// 1. `operations/storage/borrowed_windows.rs`: single-lookup borrowed window
+//    root admission, referent-access checks, and whole-owned vs loaned window
+//    store admissibility.
+// 2. `operations/storage/structural_scalar_fields.rs`: single-lookup store
+//    destination dispatch, opened callback store contract verification, and
+//    readable/atomic source access rules.
+// 3. `operations/storage/primitive_projection.rs`, `structural_leaf_copy.rs`,
+//    and `structural_establishment.rs`: runtime index selector bit-width
+//    checks, copyable occurrence & byte-carrier bounds admission, and trivial
+//    affine local ordinal sequencing.
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const MULTIPLICITY_UNRESTRICTED: u8 = 0u8;
+public const MULTIPLICITY_AFFINE: u8 = 1u8;
+public const MULTIPLICITY_LINEAR: u8 = 2u8;
+
+public const PLACE_KIND_ENTRY_PARAMETER: u8 = 0u8;
+public const PLACE_KIND_BLOCK_PARAMETER: u8 = 1u8;
+public const PLACE_KIND_OPERATION_RESULT: u8 = 2u8;
+public const PLACE_KIND_BYTE_SEQUENCE_LITERAL: u8 = 3u8;
+
+public const WINDOW_ROOT_REJECTED: u8 = 0u8;
+public const WINDOW_ROOT_PARAMETER: u8 = 1u8;
+public const WINDOW_ROOT_OWNED_BLOCK_PARAMETER: u8 = 2u8;
+public const WINDOW_ROOT_OWNED_RESULT: u8 = 3u8;
+
+public const STORE_DESTINATION_REJECTED: u8 = 0u8;
+public const STORE_DESTINATION_PARAMETER: u8 = 1u8;
+public const STORE_DESTINATION_OWNED_BLOCK_PARAMETER: u8 = 2u8;
+public const STORE_DESTINATION_OWNED_RESULT: u8 = 3u8;
+
+public const STORE_CONTRACT_PLAIN: u8 = 0u8;
+public const STORE_CONTRACT_OPENED_CALLBACK: u8 = 1u8;
+public const STORE_CONTRACT_MISMATCH: u8 = 2u8;
+
+public const LEAF_COPY_ADMITTED: u8 = 0u8;
+public const LEAF_COPY_NOT_FRESH_COPYABLE: u8 = 1u8;
+public const LEAF_COPY_WRITE_ONLY_SOURCE: u8 = 2u8;
+public const LEAF_COPY_RAW_BYTES_REJECTED: u8 = 3u8;
+
+public data StoragePlaceDescriptor [copy] {
+    place_kind: u8;
+    access: u8;
+    multiplicity: u8;
+    is_entry_block: bool;
+    has_unique_declaration: bool;
+    has_entry_claim: bool;
+    has_content_entry_claim: bool;
+    is_composite_shape: bool;
+}
+
+public data OpenedStoreContractInput [copy] {
+    declared_is_callable: bool;
+    declared_scalar_id: u64;
+    has_checked_override: bool;
+    checked_is_callable: bool;
+    checked_callable_id: u64;
+    stored_is_callable: bool;
+    stored_scalar_id: u64;
+}
+
+public data StructuralLeafCopyCheck [copy] {
+    result_multiplicity: u8;
+    result_is_copyable_carrier: bool;
+    result_has_establishments: bool;
+    result_has_claims: bool;
+    result_matches_producer: bool;
+    source_access: u8;
+    requires_byte_carrier_copy: bool;
+    result_is_unrestricted_plain: bool;
+    result_has_additional_qualifications: bool;
+    all_bit_patterns_valid: bool;
+    element_offset: u64;
+    carrier_byte_size: u64;
+    byte_array_length: u64;
+}
+
+// Mirrors `StructuralAccess::admits_referent(actual_access)`.
+public machine access_admits_referent(
+    required_access: u8,
+    actual_access: u8
+) -> bool {
+    match required_access == ACCESS_SHARED_BORROW {
+        true -> actual_access == ACCESS_SHARED_BORROW || actual_access == ACCESS_MUTABLE_BORROW,
+        _ -> {
+            match required_access == ACCESS_MUTABLE_BORROW {
+                true -> actual_access == ACCESS_MUTABLE_BORROW,
+                _ -> {
+                    match required_access == ACCESS_WRITE_ONLY_BORROW {
+                        true -> actual_access == ACCESS_MUTABLE_BORROW || actual_access == ACCESS_WRITE_ONLY_BORROW,
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine is_nonlinear_multiplicity(
+    multiplicity: u8
+) -> bool {
+    multiplicity == MULTIPLICITY_UNRESTRICTED || multiplicity == MULTIPLICITY_AFFINE
+}
+
+// Mirrors `borrowed_windows.rs::borrowed_window_root` with single-lookup dispatch.
+public machine admit_borrowed_window_root(
+    place: StoragePlaceDescriptor,
+    required_access: u8
+) -> u8 {
+    match place.has_unique_declaration {
+        false -> WINDOW_ROOT_REJECTED,
+        _ -> {
+            match place.place_kind == PLACE_KIND_ENTRY_PARAMETER {
+                true -> {
+                    let owned_entry_allowed: bool = place.access == ACCESS_OWNED;
+                    let borrowed_entry_allowed: bool = access_admits_referent(required_access, place.access) && is_nonlinear_multiplicity(place.multiplicity)
+                        && !place.has_entry_claim && !place.has_content_entry_claim;
+                    match owned_entry_allowed || borrowed_entry_allowed {
+                        true -> WINDOW_ROOT_PARAMETER,
+                        _ -> WINDOW_ROOT_REJECTED
+                    }
+                },
+                _ -> {
+                    match place.place_kind == PLACE_KIND_BLOCK_PARAMETER {
+                        true -> {
+                            let borrowed_block_allowed: bool = access_admits_referent(required_access, place.access) && is_nonlinear_multiplicity(place.multiplicity)
+                                && !place.has_entry_claim && !place.has_content_entry_claim;
+                            match borrowed_block_allowed {
+                                true -> WINDOW_ROOT_PARAMETER,
+                                _ -> {
+                                    let owned_state_block_allowed: bool = place.access == ACCESS_OWNED && !place.is_entry_block && !place.has_content_entry_claim;
+                                    match owned_state_block_allowed {
+                                        true -> WINDOW_ROOT_OWNED_BLOCK_PARAMETER,
+                                        _ -> WINDOW_ROOT_REJECTED
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            match place.place_kind == PLACE_KIND_OPERATION_RESULT && !place.has_content_entry_claim {
+                                true -> WINDOW_ROOT_OWNED_RESULT,
+                                _ -> WINDOW_ROOT_REJECTED
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `borrowed_windows.rs::root_window_loan` and `lower_store` whole-owned-store rule.
+public machine admit_window_store_loan(
+    window_root_kind: u8,
+    path_segment_count: u64,
+    has_referent_crossing: bool,
+    has_child_field_or_index: bool
+) -> bool {
+    let is_parameter_root: bool = window_root_kind == WINDOW_ROOT_PARAMETER;
+    let has_loan: bool = has_child_field_or_index || has_referent_crossing || (path_segment_count == 0u64 && is_parameter_root);
+    let is_whole_owned_store: bool = path_segment_count == 0u64 && !has_child_field_or_index && !is_parameter_root && window_root_kind != WINDOW_ROOT_REJECTED;
+    window_root_kind != WINDOW_ROOT_REJECTED && (has_loan || is_whole_owned_store)
+}
+
+// Mirrors single-lookup `structural_scalar_fields.rs::store_destination`.
+public machine resolve_store_destination_kind(
+    place: StoragePlaceDescriptor
+) -> u8 {
+    match place.has_unique_declaration {
+        false -> STORE_DESTINATION_REJECTED,
+        _ -> {
+            match place.place_kind == PLACE_KIND_ENTRY_PARAMETER {
+                true -> STORE_DESTINATION_PARAMETER,
+                _ -> {
+                    match place.place_kind == PLACE_KIND_BLOCK_PARAMETER {
+                        true -> {
+                            match place.is_entry_block {
+                                true -> STORE_DESTINATION_REJECTED,
+                                _ -> {
+                                    let is_writable_borrow: bool = place.access == ACCESS_MUTABLE_BORROW || place.access == ACCESS_WRITE_ONLY_BORROW;
+                                    match is_writable_borrow {
+                                        true -> STORE_DESTINATION_PARAMETER,
+                                        _ -> {
+                                            match place.access == ACCESS_OWNED {
+                                                true -> STORE_DESTINATION_OWNED_BLOCK_PARAMETER,
+                                                _ -> STORE_DESTINATION_REJECTED
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            match place.place_kind == PLACE_KIND_OPERATION_RESULT && !place.has_content_entry_claim {
+                                true -> STORE_DESTINATION_OWNED_RESULT,
+                                _ -> STORE_DESTINATION_REJECTED
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `structural_scalar_fields.rs::opened_store_contract`.
+public machine check_opened_store_contract(
+    input: OpenedStoreContractInput
+) -> u8 {
+    match input.has_checked_override {
+        false -> {
+            match input.declared_is_callable == input.stored_is_callable && input.declared_scalar_id == input.stored_scalar_id {
+                true -> STORE_CONTRACT_PLAIN,
+                _ -> STORE_CONTRACT_MISMATCH
+            }
+        },
+        _ -> {
+            match input.declared_is_callable && input.checked_is_callable && input.stored_is_callable && input.stored_scalar_id == input.checked_callable_id {
+                true -> STORE_CONTRACT_OPENED_CALLBACK,
+                _ -> STORE_CONTRACT_MISMATCH
+            }
+        }
+    }
+}
+
+// Mirrors `structural_scalar_fields.rs::readable_source_type` + atomic backing access check.
+public machine admit_readable_source_access(
+    place: StoragePlaceDescriptor,
+    result_has_claims: bool,
+    field_is_atomic: bool,
+    backing_access: u8
+) -> bool {
+    let is_parameter_place: bool = place.place_kind == PLACE_KIND_ENTRY_PARAMETER || place.place_kind == PLACE_KIND_BLOCK_PARAMETER;
+    let is_owned_composite: bool = place.access == ACCESS_OWNED && place.is_composite_shape;
+    let has_any_entry_claim: bool = place.has_entry_claim || place.has_content_entry_claim;
+    let source_readable: bool = match is_parameter_place {
+        true -> place.access != ACCESS_WRITE_ONLY_BORROW && (is_owned_composite || (place.multiplicity != MULTIPLICITY_LINEAR && !has_any_entry_claim)),
+        _ ->
+            place.place_kind == PLACE_KIND_OPERATION_RESULT && (is_owned_composite || (place.multiplicity != MULTIPLICITY_LINEAR && !result_has_claims
+                && !has_any_entry_claim))
+    };
+    let atomic_access_allowed: bool = !field_is_atomic || backing_access == ACCESS_OWNED || backing_access == ACCESS_MUTABLE_BORROW;
+    source_readable && atomic_access_allowed
+}
+
+// Mirrors `primitive_projection.rs::runtime_selector`.
+public machine check_runtime_selector_bits(
+    is_integer_scalar: bool,
+    bit_width: u16
+) -> bool {
+    is_integer_scalar && bit_width >= 1u16 && bit_width <= 64u16
+}
+
+// Overflow-free byte-carrier window check: `element_offset + carrier_byte_size <= byte_array_length`.
+public machine byte_carrier_fits_at(
+    element_offset: u64,
+    carrier_byte_size: u64,
+    byte_array_length: u64
+) -> bool {
+    carrier_byte_size <= byte_array_length && element_offset <= byte_array_length - carrier_byte_size
+}
+
+// Mirrors `structural_leaf_copy.rs::lower` admission checks.
+public machine admit_structural_leaf_copy(
+    check: StructuralLeafCopyCheck
+) -> u8 {
+    let shared_descriptor_copy: bool = check.result_multiplicity == MULTIPLICITY_AFFINE && check.result_is_copyable_carrier;
+    let fresh_copyable: bool = (check.result_multiplicity == MULTIPLICITY_UNRESTRICTED || shared_descriptor_copy) && !check.result_has_establishments
+        && !check.result_has_claims && check.result_matches_producer;
+    match fresh_copyable {
+        false -> LEAF_COPY_NOT_FRESH_COPYABLE,
+        _ -> {
+            match check.source_access == ACCESS_WRITE_ONLY_BORROW {
+                true -> LEAF_COPY_WRITE_ONLY_SOURCE,
+                _ -> {
+                    match check.requires_byte_carrier_copy {
+                        false -> LEAF_COPY_ADMITTED,
+                        _ -> {
+                            let bytes_ok: bool = check.result_is_unrestricted_plain && !check.result_has_additional_qualifications && check.all_bit_patterns_valid
+                                && byte_carrier_fits_at(check.element_offset, check.carrier_byte_size, check.byte_array_length);
+                            match bytes_ok {
+                                true -> LEAF_COPY_ADMITTED,
+                                _ -> LEAF_COPY_RAW_BYTES_REJECTED
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `structural_establishment.rs::EstablishTrivialAffineLocal` ordinal and empty-record check.
+public machine admit_trivial_affine_local_ordinal(
+    declared_ordinal: u64,
+    lowered_unit_affine_count: u64,
+    record_field_count: u64
+) -> bool {
+    declared_ordinal == lowered_unit_affine_count && record_field_count == 0u64
+}

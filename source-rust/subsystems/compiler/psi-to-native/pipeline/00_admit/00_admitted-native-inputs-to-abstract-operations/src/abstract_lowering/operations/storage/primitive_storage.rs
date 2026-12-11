@@ -13,22 +13,32 @@ pub(crate) fn parameter(
     machine: &TerminalMachine,
     place: PlaceId,
 ) -> Option<&terminal_psi::StructuralParameterDeclaration> {
-    if let Some(parameter) = machine
+    if let Some(declaration) = machine.structural_place(place) {
+        match declaration.kind {
+            StructuralPlaceKind::Parameter { position } => {
+                if let Some(parameter) = machine.structural_parameters.get(position as usize)
+                    && parameter.place == place
+                {
+                    return Some(parameter);
+                }
+            }
+            StructuralPlaceKind::BlockParameter { block, position } => {
+                if let Some(parameter) = machine
+                    .block(&block)
+                    .and_then(|row| row.structural_parameters.get(position as usize))
+                    && parameter.place == place
+                    && parameter.position == position
+                {
+                    return Some(parameter);
+                }
+            }
+            _ => {}
+        }
+    }
+    machine
         .structural_parameters
         .iter()
         .find(|row| row.place == place)
-    {
-        return Some(parameter);
-    }
-    let declaration = machine.structural_place(place)?;
-    let StructuralPlaceKind::BlockParameter { block, position } = declaration.kind else {
-        return None;
-    };
-    let parameter = machine
-        .block(&block)?
-        .structural_parameters
-        .get(position as usize)?;
-    (parameter.place == place && parameter.position == position).then_some(parameter)
 }
 
 pub(crate) fn owned_state_storage_parameter(
@@ -81,14 +91,10 @@ pub(crate) fn scalar_type(
     types: &[StructuralTypeDeclaration],
     identity: StructuralTypeId,
 ) -> Option<ScalarType> {
-    types
-        .iter()
-        .find_map(|declaration| match declaration.shape {
-            StructuralTypeShape::PrimitiveScalar(scalar_type) if declaration.id == identity => {
-                Some(scalar_type)
-            }
-            _ => None,
-        })
+    match terminal_psi::find_structural_type(types, identity)?.shape {
+        StructuralTypeShape::PrimitiveScalar(scalar_type) => Some(scalar_type),
+        _ => None,
+    }
 }
 
 pub(crate) fn lower(
