@@ -1356,10 +1356,10 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::SwapBytesU64
         | Semantic::BitwiseXorI64 => crate::encoder_resolved(3, Some(6)),
         Semantic::SwapBytesU32 => crate::encoder_resolved(2, Some(6)),
-        Semantic::TrailingZerosU64 => crate::encoder_resolved(5, Some(5)),
-        Semantic::TrailingZerosU32 => crate::encoder_resolved(4, Some(5)),
-        Semantic::LeadingZerosU64 => crate::encoder_resolved(5, Some(5)),
-        Semantic::LeadingZerosU32 => crate::encoder_resolved(4, Some(5)),
+        Semantic::TrailingZerosU64 | Semantic::LeadingZerosU64 => Size::ExactBytes(5),
+        Semantic::TrailingZerosU32 | Semantic::LeadingZerosU32 => {
+            crate::encoder_resolved(4, Some(5))
+        }
         Semantic::ByteViewAddress
         | Semantic::AddShiftedLeftI64
         | Semantic::WrappingAddI64
