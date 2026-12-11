@@ -17,14 +17,165 @@ use terminal_psi::{
 // Each frame carries its saved instruction position even when it has no locals.
 const CONTROL_BYTES: u64 = 8;
 
-fn lookup_frame<'a>(
-    frames: &[(u64, &'a TerminalTaskFrame)],
-    id: u64,
-) -> Option<(usize, &'a TerminalTaskFrame)> {
-    frames
-        .binary_search_by_key(&id, |(identity, _)| *identity)
-        .ok()
-        .map(|slot| (slot, frames[slot].1))
+const STATE_UNVISITED: u8 = 0;
+const STATE_ENTERING: u8 = 1;
+const STATE_FINISHED: u8 = 2;
+
+/// Dense/sorted lookup table over a demand's frames and their measured local byte peaks.
+struct FrameTable<'a> {
+    ids: Vec<u64>,
+    frames: Vec<&'a TerminalTaskFrame>,
+    sizes: Vec<u64>,
+    dense_base: u64,
+    dense_slots: Vec<u32>,
+}
+
+impl<'a> FrameTable<'a> {
+    fn from_frames(
+        raw_frames: impl IntoIterator<Item = &'a TerminalTaskFrame>,
+        mut measure: impl FnMut(&'a TerminalTaskFrame) -> Option<u64>,
+    ) -> Option<Self> {
+        let mut indexed: Vec<(u64, usize, &'a TerminalTaskFrame, u64)> = Vec::new();
+        for (ordinal, frame) in raw_frames.into_iter().enumerate() {
+            let peak = measure(frame)?;
+            indexed.push((frame.identity, ordinal, frame, peak));
+        }
+        // Match `BTreeMap::from_iter` last-wins semantics for duplicate identities.
+        indexed.sort_unstable_by_key(|&(id, ordinal, _, _)| (id, ordinal));
+        let mut ids = Vec::with_capacity(indexed.len());
+        let mut frames = Vec::with_capacity(indexed.len());
+        let mut sizes = Vec::with_capacity(indexed.len());
+        let mut i = 0;
+        while i < indexed.len() {
+            let id = indexed[i].0;
+            let mut last_frame = indexed[i].2;
+            let mut last_peak = indexed[i].3;
+            i += 1;
+            while i < indexed.len() && indexed[i].0 == id {
+                last_frame = indexed[i].2;
+                last_peak = indexed[i].3;
+                i += 1;
+            }
+            ids.push(id);
+            frames.push(last_frame);
+            sizes.push(last_peak);
+        }
+        let (dense_base, dense_slots) = build_dense_slots(&ids);
+        Some(Self {
+            ids,
+            frames,
+            sizes,
+            dense_base,
+            dense_slots,
+        })
+    }
+
+    fn len(&self) -> usize {
+        self.frames.len()
+    }
+
+    fn slot(&self, id: u64) -> Option<usize> {
+        if !self.dense_slots.is_empty() {
+            let offset = id.checked_sub(self.dense_base)?;
+            let idx = usize::try_from(offset).ok()?;
+            let slot = *self.dense_slots.get(idx)?;
+            return (slot != u32::MAX).then_some(slot as usize);
+        }
+        self.ids.binary_search(&id).ok()
+    }
+
+    fn frame_at(&self, slot: usize) -> &'a TerminalTaskFrame {
+        self.frames[slot]
+    }
+}
+
+fn build_dense_slots(sorted_ids: &[u64]) -> (u64, Vec<u32>) {
+    let (Some(&first), Some(&last)) = (sorted_ids.first(), sorted_ids.last()) else {
+        return (0, Vec::new());
+    };
+    let span = last.saturating_sub(first);
+    let limit = (sorted_ids.len() as u64).saturating_mul(4).max(64);
+    let Ok(table_len) = usize::try_from(span.saturating_add(1)) else {
+        return (0, Vec::new());
+    };
+    if span >= limit || sorted_ids.len() >= u32::MAX as usize {
+        return (0, Vec::new());
+    }
+    let mut slots = vec![u32::MAX; table_len];
+    for (slot, &id) in sorted_ids.iter().enumerate() {
+        slots[(id - first) as usize] = slot as u32;
+    }
+    (first, slots)
+}
+
+/// Reusable postorder DFS state for flat indexed frame bounds.
+struct BoundWorkspace {
+    states: Vec<u8>,
+    bounds: Vec<u64>,
+    pending: Vec<(usize, bool)>,
+}
+
+impl BoundWorkspace {
+    fn new(frame_count: usize) -> Self {
+        Self {
+            states: vec![STATE_UNVISITED; frame_count],
+            bounds: vec![0; frame_count],
+            pending: Vec::new(),
+        }
+    }
+
+    fn path_bound(
+        &mut self,
+        root: u64,
+        table: &FrameTable<'_>,
+        include: impl Fn(&TerminalTaskFrame) -> bool,
+    ) -> Option<u64> {
+        let root_slot = table.slot(root)?;
+        if self.states[root_slot] == STATE_FINISHED {
+            return Some(self.bounds[root_slot]);
+        }
+        self.pending.clear();
+        self.pending.push((root_slot, false));
+        while let Some((slot, leaving)) = self.pending.pop() {
+            if self.states[slot] == STATE_FINISHED {
+                continue;
+            }
+            let frame = table.frame_at(slot);
+            if !include(frame) {
+                self.states[slot] = STATE_FINISHED;
+                self.bounds[slot] = 0;
+                continue;
+            }
+            if leaving {
+                let mut child = 0u64;
+                for call in &frame.calls {
+                    let callee_slot = table.slot(call.callee)?;
+                    if !include(table.frame_at(callee_slot)) {
+                        continue;
+                    }
+                    if self.states[callee_slot] != STATE_FINISHED {
+                        return None;
+                    }
+                    child = child.max(self.bounds[callee_slot]);
+                }
+                self.bounds[slot] = table.sizes[slot].checked_add(child)?;
+                self.states[slot] = STATE_FINISHED;
+            } else {
+                if self.states[slot] == STATE_ENTERING {
+                    return None;
+                }
+                self.states[slot] = STATE_ENTERING;
+                self.pending.push((slot, true));
+                for call in &frame.calls {
+                    let callee_slot = table.slot(call.callee)?;
+                    if include(table.frame_at(callee_slot)) {
+                        self.pending.push((callee_slot, false));
+                    }
+                }
+            }
+        }
+        (self.states[root_slot] == STATE_FINISHED).then_some(self.bounds[root_slot])
+    }
 }
 
 pub(super) fn supports(
@@ -32,19 +183,15 @@ pub(super) fn supports(
     selected: TerminalPreparedActivationEntry,
     backing: &RetainedBacking,
 ) -> Result<bool, TerminalInterpretError> {
-    let Some((demand, frames, sizes)) = measure_frames(execution, selected)? else {
+    let Some((demand, table)) = measure_frames(execution, selected)? else {
         return Ok(false);
     };
     let needed = match selected.storage {
-        TerminalActivationStorage::Fixed => {
-            path_bound(demand.root_frame, &frames, &sizes, |_| true)
-        }
+        TerminalActivationStorage::Fixed => path_bound(demand.root_frame, &table, |_| true),
         TerminalActivationStorage::Split => {
-            let (_, root) = lookup_frame(&frames, demand.root_frame).ok_or(malformed())?;
-            if root.may_suspend {
-                path_bound(demand.root_frame, &frames, &sizes, |frame| {
-                    frame.may_suspend
-                })
+            let root_slot = table.slot(demand.root_frame).ok_or(malformed())?;
+            if table.frame_at(root_slot).may_suspend {
+                path_bound(demand.root_frame, &table, |frame| frame.may_suspend)
             } else {
                 // Even a non-suspending Split entry saves its control word and
                 // entry scalar parameters in retained backing during `prepare`.
@@ -63,27 +210,32 @@ pub(super) fn supports_execution(
     if selected.storage != TerminalActivationStorage::Split {
         return Err(malformed());
     }
-    let Some((demand, frames, sizes)) = measure_frames(execution, selected)? else {
+    let Some((demand, table)) = measure_frames(execution, selected)? else {
         return Ok(false);
     };
-    let (_, root) = lookup_frame(&frames, demand.root_frame).ok_or(malformed())?;
+    let root_slot = table.slot(demand.root_frame).ok_or(malformed())?;
+    let mut workspace = BoundWorkspace::new(table.len());
     let mut needed = 0u64;
-    if !root.may_suspend {
-        let Some(bound) = path_bound(demand.root_frame, &frames, &sizes, |frame| {
-            !frame.may_suspend
-        }) else {
+    if !table.frame_at(root_slot).may_suspend {
+        let Some(bound) =
+            workspace.path_bound(demand.root_frame, &table, |frame| !frame.may_suspend)
+        else {
             return Ok(false);
         };
         needed = needed.max(bound);
     } else {
-        for &(_, frame) in frames.iter().filter(|(_, frame)| frame.may_suspend) {
+        for &frame in &table.frames {
+            if !frame.may_suspend {
+                continue;
+            }
             for call in &frame.calls {
-                let Some((_, callee)) = lookup_frame(&frames, call.callee) else {
+                let Some(callee_slot) = table.slot(call.callee) else {
                     return Ok(false);
                 };
+                let callee = table.frame_at(callee_slot);
                 if !callee.may_suspend {
                     let Some(bound) =
-                        path_bound(callee.identity, &frames, &sizes, |f| !f.may_suspend)
+                        workspace.path_bound(callee.identity, &table, |f| !f.may_suspend)
                     else {
                         return Ok(false);
                     };
@@ -101,8 +253,7 @@ fn measure_frames<'a>(
 ) -> Result<
     Option<(
         &'a terminal_psi::TerminalTaskActivationDemand,
-        Vec<(u64, &'a TerminalTaskFrame)>,
-        Vec<(u64, u64)>,
+        FrameTable<'a>,
     )>,
     TerminalInterpretError,
 > {
@@ -152,24 +303,11 @@ fn measure_frames<'a>(
             .iter()
             .try_fold(0u64, |n, v| n.checked_add(size(v.value_type)?))
     };
-    let mut frames: Vec<(u64, &'a TerminalTaskFrame)> = Vec::with_capacity(demand.frames.len());
-    let mut sizes: Vec<(u64, u64)> = Vec::with_capacity(demand.frames.len());
-    for frame in &demand.frames {
-        let Some(peak) = frame_bytes(frame, &bytes) else {
-            return Ok(None);
-        };
-        match frames.binary_search_by_key(&frame.identity, |(id, _)| *id) {
-            Ok(pos) => {
-                frames[pos].1 = frame;
-                sizes[pos].1 = peak;
-            }
-            Err(pos) => {
-                frames.insert(pos, (frame.identity, frame));
-                sizes.insert(pos, (frame.identity, peak));
-            }
-        }
-    }
-    Ok(Some((demand, frames, sizes)))
+    let Some(table) = FrameTable::from_frames(&demand.frames, |frame| frame_bytes(frame, &bytes))
+    else {
+        return Ok(None);
+    };
+    Ok(Some((demand, table)))
 }
 
 fn entry_prepare_bytes(
@@ -215,57 +353,11 @@ fn frame_bytes(
 // local cost is incurred on each path; sibling calls can reuse the same bytes.
 fn path_bound(
     root: u64,
-    frames: &[(u64, &TerminalTaskFrame)],
-    local: &[(u64, u64)],
+    table: &FrameTable<'_>,
     include: impl Fn(&TerminalTaskFrame) -> bool,
 ) -> Option<u64> {
-    let (root_slot, _) = lookup_frame(frames, root)?;
-    // 0 = unvisited, 1 = entering, 2 = finished
-    let mut state = vec![0u8; frames.len()];
-    let mut finished = vec![0u64; frames.len()];
-    let mut pending = vec![(root_slot, false)];
-    while let Some((slot, leaving)) = pending.pop() {
-        if state[slot] == 2 {
-            continue;
-        }
-        let (id, frame) = frames[slot];
-        if !include(frame) {
-            state[slot] = 2;
-            finished[slot] = 0;
-            continue;
-        }
-        if leaving {
-            let child = frame.calls.iter().try_fold(0u64, |peak, call| {
-                let (callee_slot, callee) = lookup_frame(frames, call.callee)?;
-                if !include(callee) {
-                    return Some(peak);
-                }
-                if state[callee_slot] != 2 {
-                    return None;
-                }
-                Some(peak.max(finished[callee_slot]))
-            })?;
-            let local_bytes = local
-                .binary_search_by_key(&id, |(key, _)| *key)
-                .ok()
-                .map(|pos| local[pos].1)?;
-            finished[slot] = local_bytes.checked_add(child)?;
-            state[slot] = 2;
-        } else {
-            if state[slot] == 1 {
-                return None;
-            }
-            state[slot] = 1;
-            pending.push((slot, true));
-            for call in &frame.calls {
-                let (callee_slot, callee) = lookup_frame(frames, call.callee)?;
-                if include(callee) {
-                    pending.push((callee_slot, false));
-                }
-            }
-        }
-    }
-    (state[root_slot] == 2).then_some(finished[root_slot])
+    let mut workspace = BoundWorkspace::new(table.len());
+    workspace.path_bound(root, table, include)
 }
 
 impl RetainedBacking {
@@ -407,17 +499,25 @@ mod tests {
             frame(3, false, &[4]),
             frame(4, false, &[]),
         ];
-        let mut frames: Vec<_> = frame_list
-            .iter()
-            .map(|frame| (frame.identity, frame))
-            .collect();
-        let sizes = [(1, 8), (2, 32), (3, 64), (4, 16)];
-        assert_eq!(path_bound(1, &frames, &sizes, |_| true), Some(88));
-        let cyclic = frame(4, false, &[1]);
-        frames[3] = (4, &cyclic);
-        assert_eq!(path_bound(1, &frames, &sizes, |_| true), None);
-        frames.pop();
-        assert_eq!(path_bound(1, &frames, &sizes, |_| true), None);
+        let size_for = |f: &TerminalTaskFrame| match f.identity {
+            1 => Some(8),
+            2 => Some(32),
+            3 => Some(64),
+            4 => Some(16),
+            _ => None,
+        };
+        let table = FrameTable::from_frames(&frame_list, size_for).unwrap();
+        assert_eq!(path_bound(1, &table, |_| true), Some(88));
+        let cyclic_list = [
+            frame(1, false, &[2, 3]),
+            frame(2, false, &[4]),
+            frame(3, false, &[4]),
+            frame(4, false, &[1]),
+        ];
+        let cyclic_table = FrameTable::from_frames(&cyclic_list, size_for).unwrap();
+        assert_eq!(path_bound(1, &cyclic_table, |_| true), None);
+        let missing_table = FrameTable::from_frames(&frame_list[..3], size_for).unwrap();
+        assert_eq!(path_bound(1, &missing_table, |_| true), None);
     }
 
     #[test]
@@ -428,19 +528,44 @@ mod tests {
             frame(3, false, &[4]),
             frame(4, false, &[]),
         ];
-        let frames: Vec<_> = frame_list
-            .iter()
-            .map(|frame| (frame.identity, frame))
-            .collect();
-        let sizes = [(1, 16), (2, 24), (3, 128), (4, 64)];
-        assert_eq!(path_bound(1, &frames, &sizes, |_| true), Some(208));
+        let size_for = |f: &TerminalTaskFrame| match f.identity {
+            1 => Some(16),
+            2 => Some(24),
+            3 => Some(128),
+            4 => Some(64),
+            _ => None,
+        };
+        let table = FrameTable::from_frames(&frame_list, size_for).unwrap();
+        assert_eq!(path_bound(1, &table, |_| true), Some(208));
+        assert_eq!(path_bound(1, &table, |frame| frame.may_suspend), Some(40));
+        assert_eq!(path_bound(3, &table, |frame| !frame.may_suspend), Some(192));
+    }
+
+    #[test]
+    fn sparse_ids_and_shared_workspace_match_direct_bounds() {
+        let frame_list = [
+            frame(10_000, true, &[20_000, 30_000]),
+            frame(20_000, false, &[40_000]),
+            frame(30_000, false, &[40_000]),
+            frame(40_000, false, &[]),
+        ];
+        let size_for = |f: &TerminalTaskFrame| match f.identity {
+            10_000 => Some(16),
+            20_000 => Some(32),
+            30_000 => Some(80),
+            40_000 => Some(24),
+            _ => None,
+        };
+        let table = FrameTable::from_frames(&frame_list, size_for).unwrap();
+        assert!(table.dense_slots.is_empty());
+        let mut workspace = BoundWorkspace::new(table.len());
         assert_eq!(
-            path_bound(1, &frames, &sizes, |frame| frame.may_suspend),
-            Some(40)
+            workspace.path_bound(20_000, &table, |f| !f.may_suspend),
+            Some(56)
         );
         assert_eq!(
-            path_bound(3, &frames, &sizes, |frame| !frame.may_suspend),
-            Some(192)
+            workspace.path_bound(30_000, &table, |f| !f.may_suspend),
+            Some(104)
         );
     }
 }
