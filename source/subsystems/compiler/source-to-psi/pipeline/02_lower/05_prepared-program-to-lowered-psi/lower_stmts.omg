@@ -7584,7 +7584,7 @@ public machine lower_index_assign(
             ts,
             j_res.next_tok + 1
         ) == |lex|::TOK_EQ && in_stride > 0 && in_stride <= 65535 && tot_len > 0 && tot_len <= 16777215;
-        let flat_v: u64 = match ok_hdr && |lprt|::prove_array_column(j_res.val_id, in_len, pos, ir) {
+        let flat_v: u64 = match ok_hdr && |lcor|::prove_array_column(j_res.val_id, in_len, pos, ir) {
             true -> |lcor|::emit_flat_2d_idx(i_v, j_res.val_id, in_len, 1, pos, ir),
             _ -> 0
         };

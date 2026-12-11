@@ -5213,6 +5213,34 @@ public machine arr_elem_sz_simple(
     }
 }
 
+public machine prove_array_column(
+    index: u64,
+    columns: u64,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> bool
+    terminates?
+{
+    let limit: u64 = emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, columns, pos, ir);
+    let valid: u64 = match limit > 0 {
+        true -> emit_val_inst_local(|psi|::OP_CMP_LT, |psi|::TY_BOOL, index, limit, 0, pos, ir),
+        _ -> 0
+    };
+    valid > 0 && |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_ASSERT_REQ,
+            type_id: |psi|::TY_BOOL,
+            dst: 0,
+            arg0: valid,
+            arg1: 0,
+            imm: |psi|::ASSERT_REQ_FATAL,
+            src_tok: pos
+        },
+        pos
+    ) > 0
+}
+
 public machine emit_flat_2d_idx(
     i_v: u64,
     j_v: u64,

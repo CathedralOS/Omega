@@ -60,6 +60,71 @@ machine is_ro_call_inst(
     }
 }
 
+// Match an array observation against a preceding scalar store. Follow only
+// direct accesses in this block, including calls whose checked write frame
+// can affect only other local storage.
+machine array_observation(
+    prog: @|pops|::ProgramArena,
+    body: @|psi|::TerminalMachine,
+    before: u64,
+    owner: u64,
+    element: u64,
+    ty: u16,
+    cs: @|cst|::CheckState
+) -> u64
+    terminates?
+{
+    transition before > 1 && before < |psi|::MAX_INSTS && owner > 0 && owner < |psi|::MAX_PLACES && body.places[owner].kind == |psi|::PLACE_LOCAL
+            && body.places[owner].type_id == |psi|::TY_ARRAY && body.places[owner].elem_type == ty && element < body.places[owner].field_count
+            && |cint|::is_interval_int_ty(ty) {
+        true -> {
+            let instruction: |psi|::Inst = body.insts[before - 1];
+            let operation: u8 = instruction.op;
+            let index: u64 = instruction.arg0;
+            let fixed: bool = operation == |psi|::OP_INDEX_WRITE && instruction.imm == 0 && index > 0 && index < |psi|::MAX_VALS && cs.val_known[index] == 1
+                && cs.val_lo_neg[index] == 0 && cs.val_hi_neg[index] == 0 && cs.val_lo[index] == cs.val_hi[index];
+            let call: u64 = instruction.arg0;
+            transition {
+                operation == |psi|::OP_FIELD_WRITE && instruction.dst == owner && instruction.arg1 == element && instruction.type_id == ty -> instruction.arg0,
+                fixed && instruction.dst == owner && index < |psi|::MAX_VALS && cs.val_lo[index] == element && instruction.type_id == ty -> instruction.arg1,
+                operation == |psi|::OP_BRANCH || operation == |psi|::OP_JUMP || operation == |psi|::OP_DEREF_WRITE || operation == |psi|::OP_DEREF_FIELD_WRITE || operation == |psi|::OP_SLICE_WRITE || (operation == |psi|::OP_INDEX_WRITE && !fixed) ->
+                    0,
+                (operation == |psi|::OP_FIELD_WRITE && instruction.dst == owner && instruction.arg1 != element && instruction.type_id == ty) || (fixed && instruction.dst == owner && index < |psi|::MAX_VALS && cs.val_lo[index] != element && instruction.type_id == ty) || (operation == |psi|::OP_CALL && call > 0 && call < |arena|::MAX_DECLS && (prog.write_frames.frame_flags[call] & |arena|::WFRAMEF_PUBLISHED) != 0 && disjoint_writes(body, instruction, owner, prog.write_frames.param_write_mask[call], 0)) || (operation != |psi|::OP_CALL && |cint|::is_non_mutating_for_place(body, instruction, owner)) ->
+                    array_observation(prog, body, before - 1, owner, element, ty, cs),
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+    machine disjoint_writes(
+        body: @|psi|::TerminalMachine,
+        call: |psi|::Inst,
+        owner: u64,
+        mask: u64,
+        argument: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            argument == call.imm -> true,
+            argument < call.imm && argument < 32 && call.arg1 > 0 && call.arg1 < |psi|::MAX_CALL_ARGS && call.arg1 + argument < |psi|::MAX_CALL_ARGS -> {
+                let value: u64 = body.call_args[call.arg1 + argument];
+                let definition: u64 = |psi|::defining_inst(body, value, |psi|::MAX_INSTS);
+                let place: u64 = match definition > 0 && definition < |psi|::MAX_INSTS && body.insts[definition].op == |psi|::OP_BORROW {
+                    true -> body.insts[definition].arg0,
+                    _ -> 0
+                };
+                transition (mask & (1u64 << (argument + 1))) == 0 || (place > 0 && place < |psi|::MAX_PLACES && place != owner && body.places[place].kind == |psi|::PLACE_LOCAL
+                        && |cint|::is_interval_int_ty(body.places[place].type_id)) {
+                    true -> disjoint_writes(body, call, owner, mask, argument + 1),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
 machine resolve_imm_copy_place(
     ir: @|psi|::TerminalMachine,
     cur: u64,
@@ -2151,7 +2216,13 @@ public machine check_field_read_inst(
         transition cs.place_live[slot] == 1 {
             true -> {
                 cs.val_key[dst] = cs.place_key[slot];
-                cs.val_loan_id[dst] = exact_stored_loan(prog, ir, cs, slot, ins.type_id);
+                cs.val_loan_id[dst] = match ins.type_id == |psi|::TY_BORROW && ins.arg1 == 0 && cs.place_loan_id[pid] != 0 && |ccal|::descriptor_wrapper(
+                        prog,
+                        ir.places[pid].type_id
+                    ) {
+                    true -> cs.place_loan_id[pid],
+                    _ -> exact_stored_loan(prog, ir, cs, slot, ins.type_id)
+                };
                 let ok: bool = copy_bounds(prog, ins, idx, dst, slot, cs);
                 match {
                     ok && cs.work_scratch.dfr_seen_mask[pid] == ~0u64 -> |crel|::tighten_from_prior_index_reads(ir, idx, dst, pid, ins.imm, ins.type_id, cs),
@@ -2934,6 +3005,10 @@ public machine check_index_read_inst(
         };
         let c_idx_ok: bool = idx_pid == 0 && cs.val_known[idx_v] == 1 && cs.val_lo_neg[idx_v] == 0 && cs.val_hi_neg[idx_v] == 0 && cs.val_lo[idx_v] == cs.val_hi[idx_v];
         let c_idx: u64 = cs.val_lo[idx_v];
+        let observed: u64 = match imm == 0 && c_idx_ok {
+            true -> array_observation(prog, ir, idx, pid, c_idx, eff_ty, cs),
+            _ -> 0
+        };
         // A descriptor selected directly from a shared input array has the
         // input's origin and a distinct element path at the call boundary.
         match imm == 0 && c_idx_ok && c_idx < 64 && eff_ty == |psi|::TY_BORROW && ir.borrowed_array_params[pid] && ir.places[pid].kind == |psi|::PLACE_PARAM
@@ -2954,6 +3029,13 @@ public machine check_index_read_inst(
         };
         transition {
             idx_pid > 0 && idx_pid < 128 -> start_pi(prog, ir, idx, dst, pid, idx_pid, idx_v, eff_ty, imm, cmin, cmax, hit0, cs),
+            observed > 0 && observed < |psi|::MAX_VALS && cs.val_known[observed] == 1 ->
+                |cint|::set_val_bounds(
+                    dst,
+                    |cint|::sm_make(cs.val_lo_neg[observed], cs.val_lo[observed]),
+                    |cint|::sm_make(cs.val_hi_neg[observed], cs.val_hi[observed]),
+                    cs
+                ),
             c_idx_ok -> scan_const_elem(prog, ir, idx, 1, dst, pid, c_idx, eff_ty, imm, cmin, cmax, false, cs),
             _ -> store_fresh(prog, dst, pid, idx_pid, eff_ty, cs)
         }
@@ -4752,8 +4834,19 @@ public machine check_deref_read_inst(
                     true -> try_recast_roundtrip_deref(prog, ir, dst, root, ins.type_id, cs),
                     _ -> false
                 };
+                let observed: u64 = match cs.loan_root_is_recast[lid] == 0 && cs.loan_alias_mask[lid] == 0 && rfidx < 65535 {
+                    true -> array_observation(prog, ir, idx, root, rfidx, ins.type_id, cs),
+                    _ -> 0
+                };
                 match {
                     rt_ok -> true,
+                    observed > 0 && observed < |psi|::MAX_VALS && cs.val_known[observed] == 1 ->
+                        |cint|::set_val_bounds(
+                            dst,
+                            |cint|::sm_make(cs.val_lo_neg[observed], cs.val_lo[observed]),
+                            |cint|::sm_make(cs.val_hi_neg[observed], cs.val_hi[observed]),
+                            cs
+                        ),
                     sl_live || r_live ->
                         copy_slot_clamped(
                             prog,

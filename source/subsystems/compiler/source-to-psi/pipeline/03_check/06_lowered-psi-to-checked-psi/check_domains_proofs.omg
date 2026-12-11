@@ -2642,6 +2642,13 @@ public machine check_case_payload_inst(
             }
         };
         let bty: u16 = |psi|::strip_domains(prog, ins.type_id);
+        match |ccal|::descriptor_wrapper(prog, bty) {
+            true -> {
+                cs.val_loan_id[dst] = cs.place_loan_id[pid];
+            },
+            _ -> {
+            }
+        };
         match |psi|::is_borrow_type(bty) {
             true -> {
                 let plid: u8 = cs.place_loan_id[pid];

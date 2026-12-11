@@ -2101,7 +2101,7 @@ public machine check_interrupt_work_sync(
     }
 }
 
-machine sync_ret_sum_cache(
+public machine sync_ret_sum_cache(
     prog: @|pops|::ProgramArena,
     cs: @mutable |cst|::CheckState
 )

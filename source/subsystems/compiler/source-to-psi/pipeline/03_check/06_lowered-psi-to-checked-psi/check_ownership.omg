@@ -4155,7 +4155,11 @@ public machine expire_nll_loans(
         };
         let displaced: bool = car == 0 && lu > idx && idx > 0 && idx < |psi|::MAX_INSTS && ir.insts[idx].op == |psi|::OP_INDEX_WRITE && cs.loan_kind[lid] == (|psi|::ACCESS_MUT as u8)
             && displaced_descriptor(prog, ir, cs, idx, lval);
-        let ready: bool = lid > 0 && active == |cst|::LOAN_ACTIVE && ccnt == 0 && !is_param_root && lu > 0 && (lu <= idx || displaced);
+        // An unselected literal element can create a shared temporary
+        // with no consumers. Its last use is the borrow itself.
+        let unused: bool = lu == 0 && car == 0 && lval > 0 && idx > 0 && idx < |psi|::MAX_INSTS && ir.insts[idx].dst == lval && ir.insts[idx].op == |psi|::OP_BORROW
+            && ir.insts[idx].type_id == |psi|::TY_BORROW && cs.loan_parent[lid] == 0;
+        let ready: bool = lid > 0 && active == |cst|::LOAN_ACTIVE && ccnt == 0 && !is_param_root && (unused || (lu > 0 && (lu <= idx || displaced)));
         let carrier_type: u16 = match lval > 0 && lval < |psi|::MAX_VALS {
             true -> |psi|::strip_domains(prog, ir.vals[lval].type_id),
             _ -> |psi|::TY_NONE

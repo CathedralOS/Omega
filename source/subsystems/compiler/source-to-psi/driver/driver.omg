@@ -894,6 +894,7 @@ public machine lower_with_return_origins(
     requires did < |arena|::MAX_DECLS
     terminates?
 {
+    |chk|::sync_ret_sum_cache(prog, cs);
     lower_decl_with_mono_prov(src, prog, mt, prov, did, ts, ir) && visit(src, prog, mt, prov, ts, ir, cs, 1)
     machine visit(
         src: @[u8],

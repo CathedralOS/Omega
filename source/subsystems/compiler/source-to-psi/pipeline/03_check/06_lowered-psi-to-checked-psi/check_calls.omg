@@ -629,7 +629,7 @@ machine release_one_call_loan(
                 let parent: u64 = cs.loan_parent[lid] as u64;
                 let carrier: u64 = ir.insts[di].arg0;
                 match parent > 0 && parent < 32 && carrier > 0 && carrier < |psi|::MAX_PLACES && (cs.loan_carrier[parent] as u64) == carrier && cs.loan_parent[parent] == 0
-                        && cs.loan_child_cnt[parent] == 1 && cs.loan_alias_mask[parent] == 0 && cs.loan_root_is_recast[parent] != 0 && cs.loan_root_fidx[parent] == 65535
+                        && cs.loan_child_cnt[parent] == 1 && cs.loan_alias_mask[parent] == 0 && cs.loan_root_is_recast[parent] == 0 && cs.loan_root_fidx[parent] == 65535
                         && (cs.nll_uses.place_last_use[carrier] as u64) <= call_instruction && fresh_view(
                         ir,
                         call_instruction,
@@ -3468,6 +3468,33 @@ machine ty_is_borrow_or_slice(
     }
 }
 
+// A record with one shared descriptor has a unique payload path. Resolve
+// both interned type entries and the concrete Psi type of a specialization.
+public machine descriptor_wrapper(
+    prog: @|pops|::ProgramArena,
+    ty: u16
+) -> bool
+    terminates?
+{
+    let identity: u64 = ty as u64;
+    let declaration: u64 = match {
+        |psi|::is_data_type(ty) -> |psi|::data_decl_id(ty),
+        identity > 31 && identity < |arena|::MAX_TYPES && prog.types[identity].kind == |arena|::TYK_RECORD -> prog.types[identity].decl_id,
+        _ -> 0
+    };
+    transition declaration > 0 && declaration < |arena|::MAX_DECLS && prog.decls[declaration].member_count == 1 && (prog.decls[declaration].flags & |arena|::FLAG_IS_SUM) == 0 {
+        true -> {
+            let member: u64 = prog.decls[declaration].first_member;
+            let field: u64 = match member > 0 && member < |arena|::MAX_MEMBERS && prog.members[member].kind == |arena|::MEMBER_FIELD {
+                true -> prog.members[member].type_id as u64,
+                _ -> 0
+            };
+            field == (|psi|::TY_BORROW as u64) || (field > 31 && field < |arena|::MAX_TYPES && prog.types[field].kind == |arena|::TYK_BORROW && (prog.types[field].flags & (|ptab|::TYF_MUT | |ptab|::TYF_WRITE)) == 0)
+        },
+        _ -> false
+    }
+}
+
 machine data_contains_borrow(
     prog: @|pops|::ProgramArena,
     bty: u16
@@ -3541,7 +3568,7 @@ machine data_contains_borrow(
         requires j < 32, ff < |arena|::MAX_MEMBERS, j < |arena|::MAX_MEMBERS - ff
         terminates?
     {
-        transition ty_is_borrow_or_slice(prog, prog.members[ff + j].type_id) {
+        transition ty_is_borrow_or_slice(prog, prog.members[ff + j].type_id) || descriptor_wrapper(prog, prog.members[ff + j].type_id) {
             true -> true,
             _ -> walk_mems(prog, ff, fc, j + 1)
         }

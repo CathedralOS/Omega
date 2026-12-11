@@ -5304,6 +5304,117 @@ machine borrowed_literal_element(
     }
 }
 
+// A selector call belongs to the argument that contains it. Capture both
+// selectors in order and prove each bound before dispatching the leaf loan.
+machine computed_element_argument(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    token: u64,
+    parameter: |lcor|::ParamTypeInfo,
+    base: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    requires token < 4086
+    terminates?
+{
+    let position: u64 = |lcor|::tok_abs_start(ts, token, base);
+    let owner: u64 = |lcor|::lookup_place(src, ir, position, |lcor|::tok_len(ts, token));
+    let row: |lcor|::ExprResult = lower_nested_arg_call(
+        src,
+        prog,
+        mono,
+        prov,
+        ts,
+        token + 2,
+        |lcor|::tok_abs_start(ts, token + 2, base),
+        base,
+        |psi|::TY_U64,
+        ir
+    );
+    let close: u64 = row.next_tok;
+    transition owner > 0 && owner < |psi|::MAX_PLACES && ir.borrowed_array_params[owner] && ir.places[owner].type_id == |psi|::TY_BORROW_MUT && row.val_id > 0
+            && row.type_id == |psi|::TY_U64 && close < 4088 && |lcor|::tok_kind(ts, close) == |lex|::TOK_RBRACKET && |lcor|::tok_kind(ts, close + 1) == |lex|::TOK_DOT
+            && |lcor|::tok_kind(ts, close + 2) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, close + 3) == |lex|::TOK_LBRACKET && |psi|::is_data_type(ir.places[owner].elem_type) {
+        true -> {
+            let record: u64 = |psi|::data_decl_id(ir.places[owner].elem_type);
+            let field: |lcor|::FieldInfo = |llfp|::find_data_field(
+                src,
+                prog,
+                record,
+                |lcor|::tok_abs_start(ts, close + 2, base),
+                |lcor|::tok_len(ts, close + 2)
+            );
+            let rows: u64 = ir.places[owner].field_count;
+            let columns: u64 = |lcst|::array_member_count(prog, field);
+            let stride: u64 = match record > 0 && record < |arena|::MAX_DECLS && prog.decls[record].contract_count == 0 {
+                true -> prog.decls[record].byte_size,
+                _ -> 0
+            };
+            let array: u64 = match field.found && field.member_slot > 0 && field.member_slot < |arena|::MAX_MEMBERS {
+                true -> prog.members[field.member_slot].type_id as u64,
+                _ -> 0
+            };
+            let inner: u64 = match array > 0 && array < |arena|::MAX_TYPES && prog.types[array].kind == |arena|::TYK_ARRAY {
+                true -> prog.types[array].elem_ty as u64,
+                _ -> 0
+            };
+            let element: u16 = match inner > 0 && inner < |arena|::MAX_TYPES {
+                true -> |lcor|::resolve_type_entry_to_psi(prog, inner),
+                _ -> |psi|::TY_NONE
+            };
+            let width: u64 = |psi|::scalar_byte_size(|psi|::strip_domains(prog, element));
+            let start: u64 = field.byte_off;
+            let count: u64 = match rows <= 16 && columns <= 16 {
+                true -> rows * columns,
+                _ -> 0
+            };
+            let column: |lcor|::ExprResult = match count > 0 && count <= 16 && stride > 0 && stride <= 65536 && start <= 65536 && width > 0 && width <= 8
+                    && columns <= 16 && start + columns * width <= stride && field.type_id == |psi|::TY_ARRAY && |psi|::int_bit_width(|psi|::strip_domains(
+                    prog,
+                    element
+                )) > 0 && element == parameter.elem_type && |lcor|::prove_array_column(row.val_id, rows, position, ir) && is_nested_call_start(
+                    src,
+                    prog,
+                    ts,
+                    close + 4,
+                    base,
+                    ir
+                ) {
+                true -> lower_nested_arg_call(src, prog, mono, prov, ts, close + 4, |lcor|::tok_abs_start(ts, close + 4, base), base, |psi|::TY_U64, ir),
+                _ -> |lcor|::ExprResult { .. }
+            };
+            let flat: u64 = match column.val_id > 0 && column.type_id == |psi|::TY_U64 && column.next_tok < 4093 && |lcor|::tok_kind(ts, column.next_tok) == |lex|::TOK_RBRACKET
+                    && |lcor|::prove_array_column(column.val_id, columns, position, ir) {
+                true -> |lcor|::emit_flat_2d_idx(row.val_id, column.val_id, columns, 1, position, ir),
+                _ -> 0
+            };
+            transition flat > 0 && flat < 1024 && column.next_tok < 4093 && count > 0 && count <= 16 && stride > 0 && stride <= 65536 {
+                true ->
+                    |lcst|::emit_elem_dispatch(
+                        prog,
+                        owner,
+                        flat,
+                        column.next_tok + 1,
+                        |psi|::OP_REBORROW,
+                        |psi|::ACCESS_MUT,
+                        |psi|::TY_BORROW_MUT,
+                        element,
+                        count,
+                        stride,
+                        |lcst|::ElementPath { columns: columns, field_offset: start, width: width },
+                        position,
+                        ir
+                    ),
+                _ -> |lcor|::err_expr_d(ir, 125, position)
+            }
+        },
+        _ -> |lcor|::err_expr_d(ir, 125, position)
+    }
+}
+
 machine lower_one_call_arg(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -5361,6 +5472,8 @@ machine lower_one_call_arg(
         _ -> pti
     };
     let raw_res: |lcor|::ExprResult = match {
+        first_p > 0 && eff_pti.type_id == |psi|::TY_BORROW_MUT && i < 4084 && |lcor|::tok_kind(ts, i) == |lex|::TOK_AT && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_MUTABLE && |lcor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 3) == |lex|::TOK_LBRACKET && |lcor|::tok_kind(ts, i + 4) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 5) == |lex|::TOK_LPAREN && |lcor|::tok_kind(ts, i + 6) != |lex|::TOK_RPAREN ->
+            computed_element_argument(src, prog, mono, prov, ts, i + 2, eff_pti, base, ir),
         ir.expression_cleanup && first_p > 0 && eff_pti.type_id == |psi|::TY_BORROW && |psi|::is_data_type(eff_pti.elem_type) && i < 4091 && |lcor|::tok_kind(ts, i) == |lex|::TOK_LBRACKET ->
             borrowed_literal_element(src, prog, mono, prov, ts, i + 1, eff_pti, base, ir),
         first_p == 0 ->
