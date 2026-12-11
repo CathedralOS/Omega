@@ -66,51 +66,34 @@ pub(super) fn project_source_literal(
             })
         }
         "Git" => {
-            if !(2..=3).contains(&fields.len())
-                || fields
-                    .iter()
-                    .filter(|field| field.name.as_str(syntax_trees) == "repository")
-                    .count()
-                    != 1
-                || fields
-                    .iter()
-                    .filter(|field| field.name.as_str(syntax_trees) == "selection")
-                    .count()
-                    > 1
-                || fields.iter().any(|field| {
-                    !matches!(
-                        field.name.as_str(syntax_trees),
-                        "repository" | "revision" | "selection"
-                    )
-                })
-                || fields
-                    .iter()
-                    .filter(|field| field.name.as_str(syntax_trees) == "revision")
-                    .count()
-                    != 1
-            {
+            let mut repository = None;
+            let mut revision = None;
+            let mut selection = None;
+            for field in fields {
+                match field.name.as_str(syntax_trees) {
+                    "repository" if repository.is_none() => repository = Some(field.value),
+                    "revision" if revision.is_none() => revision = Some(field.value),
+                    "selection" if selection.is_none() => selection = Some(field.value),
+                    _ => {
+                        return Err(DependencyProjectionError::WrongSourceFields {
+                            case_name: "Git".to_owned(),
+                        });
+                    }
+                }
+            }
+            let (Some(repository), Some(revision)) = (repository, revision) else {
                 return Err(DependencyProjectionError::WrongSourceFields {
                     case_name: "Git".to_owned(),
                 });
-            }
-            let repository = fields
-                .iter()
-                .find(|field| field.name.as_str(syntax_trees) == "repository")
-                .expect("validated Git repository field");
-            let revision = fields
-                .iter()
-                .find(|field| field.name.as_str(syntax_trees) == "revision")
-                .expect("validated Git revision field");
-            let selection = fields
-                .iter()
-                .find(|field| field.name.as_str(syntax_trees) == "selection")
-                .map(|field| project_package_selection(syntax_trees, field.value))
+            };
+            let selection = selection
+                .map(|value| project_package_selection(syntax_trees, value))
                 .transpose()?
                 .unwrap_or(PackageSelection::Root);
             Ok(DependencySourceRequest::Git {
                 explicit_alias,
-                repository: string_field(syntax_trees, "repository", repository.value)?,
-                revision: string_field(syntax_trees, "revision", revision.value)?,
+                repository: string_field(syntax_trees, "repository", repository)?,
+                revision: string_field(syntax_trees, "revision", revision)?,
                 selection,
             })
         }

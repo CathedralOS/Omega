@@ -1,0 +1,8 @@
+use dependency_declarations_projection_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "pm_dependency_declarations_projection" };
+    _ = builder.tests.group::<|test|::DependencyDeclarationsProjectionTests::run, |test|::with_projection_bufs>();
+}

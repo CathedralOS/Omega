@@ -85,38 +85,31 @@ pub fn project_build_entry_syntax(
     syntax_trees: &SyntaxTrees,
 ) -> Result<BuildEntrySyntaxProjection, DependencyProjectionError> {
     reject_authored_toolchain_vocabulary(syntax_trees)?;
-    let named_builds = syntax_trees
-        .root_items()
-        .filter_map(|item| match item {
-            Item::Machine(machine)
-                if machine_leaf_name(machine.name.as_str(syntax_trees)) == BUILD_MACHINE_NAME =>
-            {
-                Some(machine)
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-
-    if let Some(scoped) = named_builds
-        .iter()
-        .find(|machine| machine.attached_data.is_some())
-    {
-        return Err(DependencyProjectionError::ScopedBuildMachine {
-            scope: scoped
-                .attached_data
-                .as_ref()
-                .expect("scoped build has an owner")
-                .as_str(syntax_trees)
-                .to_owned(),
-        });
-    }
-    if named_builds.len() > 1 {
-        return Err(DependencyProjectionError::DuplicateBuildMachines {
-            count: named_builds.len(),
-        });
+    let mut first_build = None;
+    let mut build_count = 0usize;
+    for item in syntax_trees.root_items() {
+        let Item::Machine(machine) = item else {
+            continue;
+        };
+        if machine_leaf_name(machine.name.as_str(syntax_trees)) != BUILD_MACHINE_NAME {
+            continue;
+        }
+        if let Some(scope) = machine.attached_data.as_ref() {
+            return Err(DependencyProjectionError::ScopedBuildMachine {
+                scope: scope.as_str(syntax_trees).to_owned(),
+            });
+        }
+        if first_build.is_none() {
+            first_build = Some(machine);
+        }
+        build_count += 1;
     }
 
-    let Some(build) = named_builds.first() else {
+    if build_count > 1 {
+        return Err(DependencyProjectionError::DuplicateBuildMachines { count: build_count });
+    }
+
+    let Some(build) = first_build else {
         return Err(DependencyProjectionError::MissingBuildMachine);
     };
     if build.bodyless

@@ -17,13 +17,13 @@ pub(super) fn project_direct_dependencies(
     syntax_trees: &SyntaxTrees,
     build: &editable_build::BuildEntrySyntaxProjection,
 ) -> Result<ProjectedDirectDependencies, DependencyProjectionError> {
+    let dependency_rows = editable_build::project_dependency_rows(syntax_trees, build)
+        .map_err(map_dependency_row_error)?;
     let mut projected = ProjectedDirectDependencies {
-        rows: Vec::new(),
-        accepted_calls: Vec::new(),
+        rows: Vec::with_capacity(dependency_rows.len()),
+        accepted_calls: Vec::with_capacity(dependency_rows.len()),
     };
-    for row in editable_build::project_dependency_rows(syntax_trees, build)
-        .map_err(map_dependency_row_error)?
-    {
+    for row in dependency_rows {
         let explicit_alias = row
             .alias()
             .map(|alias_handle| project_alias_literal(syntax_trees, alias_handle))

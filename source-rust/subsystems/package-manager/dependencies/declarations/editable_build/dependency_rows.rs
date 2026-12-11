@@ -46,7 +46,8 @@ pub const DEPENDENCY_DESCRIPTION_TYPE_NAME: &str = "DependencyDescription";
 pub struct DependencyRow {
     alias: Option<ExpressionHandle>,
     source: ExpressionHandle,
-    calls: Vec<ExpressionHandle>,
+    calls: [ExpressionHandle; 3],
+    call_count: u8,
 }
 
 impl DependencyRow {
@@ -60,7 +61,7 @@ impl DependencyRow {
 
     /// The exact authored calls accepted by this row.
     pub fn accepted_calls(&self) -> &[ExpressionHandle] {
-        &self.calls
+        &self.calls[..usize::from(self.call_count)]
     }
 }
 
@@ -97,10 +98,12 @@ pub fn project_dependency_rows(
     while position < statements.len() {
         let handle = statements[position];
         if let Some(registration) = registration(syntax_trees, handle, receiver)? {
-            let mut calls = vec![registration.expression];
+            let mut calls = [registration.expression; 3];
+            let mut call_count = 1u8;
             let source = if let Some(source) = fresh_description(syntax_trees, registration.operand)
             {
-                calls.push(registration.operand);
+                calls[1] = registration.operand;
+                call_count = 2;
                 source
             } else if matches!(
                 syntax_trees.expressions.expression(registration.operand),
@@ -114,6 +117,7 @@ pub fn project_dependency_rows(
                 alias: None,
                 source,
                 calls,
+                call_count,
             });
         } else if let StatementNode::LocalData(local) = syntax_trees.statements.statement(handle)
             && let Some(source) = fresh_description(syntax_trees, local.initial_value)
@@ -253,11 +257,12 @@ fn aliased_row(
     Ok(DependencyRow {
         alias: Some(*alias),
         source,
-        calls: vec![
+        calls: [
             local.initial_value,
             statement.expression,
             register.expression,
         ],
+        call_count: 3,
     })
 }
 

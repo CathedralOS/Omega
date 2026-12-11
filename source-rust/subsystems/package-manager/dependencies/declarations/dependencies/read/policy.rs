@@ -72,32 +72,32 @@ pub(super) fn reject_unprojected_dependency_syntax(
 
     for (expression_handle, expression) in syntax_trees.expressions.iter_expressions() {
         match expression {
-            ExpressionNode::StructLiteral(literal)
-                if constructor_parts(syntax_trees, literal).0 == SOURCE_TYPE_NAME =>
-            {
-                if !accepted_sources.contains(&expression_handle) {
-                    return Err(DependencyProjectionError::UnsupportedDependencyShape);
-                }
-            }
-            ExpressionNode::StructLiteral(literal)
-                if constructor_parts(syntax_trees, literal).0 == PACKAGE_SELECTION_TYPE_NAME =>
-            {
-                if !accepted_selections.contains(&expression_handle) {
-                    return Err(DependencyProjectionError::UnsupportedDependencyShape);
+            ExpressionNode::StructLiteral(literal) => {
+                match constructor_parts(syntax_trees, literal).0 {
+                    SOURCE_TYPE_NAME if !accepted_sources.contains(&expression_handle) => {
+                        return Err(DependencyProjectionError::UnsupportedDependencyShape);
+                    }
+                    PACKAGE_SELECTION_TYPE_NAME
+                        if !accepted_selections.contains(&expression_handle) =>
+                    {
+                        return Err(DependencyProjectionError::UnsupportedDependencyShape);
+                    }
+                    _ => {}
                 }
             }
             ExpressionNode::Call(call)
-                if ((expression_owner(syntax_trees, call.receiver) == Some(BUILD_MODULE_NAME)
-                    && call.target.as_str(syntax_trees) == DEPENDENCY_REGISTRATION_NAME)
-                    || (!call.receiver.is_valid()
-                        && matches!(
-                            imported_dependency_helper(
-                                syntax_trees,
-                                call.target.as_str(syntax_trees)
-                            ),
-                            Some(FROM_SOURCE_HELPER_NAME | WITH_ALIAS_HELPER_NAME)
-                        )))
-                    && !accepted_calls.contains(&expression_handle) =>
+                if !accepted_calls.contains(&expression_handle)
+                    && ((expression_owner(syntax_trees, call.receiver)
+                        == Some(BUILD_MODULE_NAME)
+                        && call.target.as_str(syntax_trees) == DEPENDENCY_REGISTRATION_NAME)
+                        || (!call.receiver.is_valid()
+                            && matches!(
+                                imported_dependency_helper(
+                                    syntax_trees,
+                                    call.target.as_str(syntax_trees)
+                                ),
+                                Some(FROM_SOURCE_HELPER_NAME | WITH_ALIAS_HELPER_NAME)
+                            ))) =>
             {
                 return Err(DependencyProjectionError::UnsupportedDependencyShape);
             }
