@@ -1,0 +1,8 @@
+use access_views_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_access_views" };
+    _ = builder.tests.group::<|test|::Stage05AccessViewsTests::run>();
+}
