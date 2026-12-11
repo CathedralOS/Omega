@@ -2762,11 +2762,20 @@ pub(crate) fn normalize_baseline_addressing(
 }
 
 fn needs_vzeroupper_before_inst(kind: &SelectedInstructionKind) -> bool {
-    if direct_call_target(kind).is_some() {
-        // Internal direct Omega-to-Omega calls stay in VEX-encoded code.
-        return false;
+    #[allow(clippy::wildcard_enum_match_arm)]
+    match kind {
+        // Internal direct Omega-to-Omega calls stay in VEX-encoded code; indirect
+        // Callable calls and foreign/hosted boundaries require upper YMM zeroing.
+        SelectedInstructionKind::CallUnit { target }
+        | SelectedInstructionKind::CallScalar { target }
+        | SelectedInstructionKind::CallAggregate { target }
+        | SelectedInstructionKind::InvokeNoNormal { target }
+        | SelectedInstructionKind::TailCall { target } => target.machine().is_none(),
+        SelectedInstructionKind::NormalizedForeignCall { .. }
+        | SelectedInstructionKind::HostedReadByte { .. }
+        | SelectedInstructionKind::HostedWriteByteI32 { .. } => true,
+        _ => false,
     }
-    is_call_like_inst(kind) || matches!(kind, SelectedInstructionKind::NormalizedForeignCall { .. })
 }
 
 fn direct_call_target(kind: &SelectedInstructionKind) -> Option<semantic_vocabulary::MachineId> {
@@ -3009,12 +3018,30 @@ fn insert_late_vzeroupper(
     for block in &mut function.blocks {
         let mut out = Vec::with_capacity(block.instructions.len() + 2);
         for inst in block.instructions.drain(..) {
-            if needs_vzeroupper_before_inst(&inst.kind)
-                && out.last().map(|prev: &SelectedInstruction| prev.kind)
+            if needs_vzeroupper_before_inst(&inst.kind) {
+                if matches!(
+                    inst.kind,
+                    SelectedInstructionKind::NormalizedForeignCall { .. }
+                ) && let Some(save_index) = out.iter().rposition(|prev: &SelectedInstruction| {
+                    matches!(
+                        prev.kind,
+                        SelectedInstructionKind::SaveFloatingControl {
+                            slot: LocalStorageSlotId::Boundary { operation },
+                        } if inst.provenance.operations.contains(&operation)
+                    )
+                }) {
+                    let already_zeroed = save_index > 0
+                        && out[save_index - 1].kind == SelectedInstructionKind::VZeroUpper;
+                    if !already_zeroed {
+                        out.insert(save_index, make_vzeroupper(&mut next_inst_id));
+                        inserted = true;
+                    }
+                } else if out.last().map(|prev: &SelectedInstruction| prev.kind)
                     != Some(SelectedInstructionKind::VZeroUpper)
-            {
-                out.push(make_vzeroupper(&mut next_inst_id));
-                inserted = true;
+                {
+                    out.push(make_vzeroupper(&mut next_inst_id));
+                    inserted = true;
+                }
             }
             out.push(inst);
         }
