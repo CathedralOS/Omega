@@ -272,21 +272,6 @@ fn parse_git_blob_size(path: &[u8], size: &[u8]) -> Result<u64, SourceResolveErr
         .ok_or_else(|| git_tree_invalid(path, "blob size is missing or invalid"))
 }
 
-pub(crate) fn git_directory_paths(entries: &[GitTreeEntry]) -> Vec<Vec<u8>> {
-    let mut dirs: Vec<Vec<u8>> = entries
-        .iter()
-        .filter(|entry| matches!(&entry.kind, GitTreeEntryKind::Tree))
-        .map(|entry| entry.relative_bytes.clone())
-        .collect();
-    if dirs.len() > 1 {
-        if !dirs.is_sorted() {
-            dirs.sort_unstable();
-        }
-        dirs.dedup();
-    }
-    dirs
-}
-
 pub(super) fn validate_git_path(
     path: &[u8],
     limits: LocalSourceLimits,

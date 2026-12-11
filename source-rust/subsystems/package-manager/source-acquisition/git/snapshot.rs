@@ -22,7 +22,6 @@ use crate::source_acquisition::git::cache::repository::VerifiedGitRepository;
 use crate::source_acquisition::git::executable::GitExecutor;
 use crate::source_acquisition::git::git_command::reconciliation::reconcile_git_cache_operation_result;
 use crate::source_acquisition::git::objects::authentication::authenticate_git_tree;
-use crate::source_acquisition::git::objects::tree::git_directory_paths;
 use crate::source_acquisition::git::objects::{GitBlobBytes, GitTreeEntry, GitTreeEntryKind};
 use crate::source_acquisition::limits::{
     CANONICAL_DIRECTORY_MODE, GIT_SNAPSHOT_METADATA, GIT_SNAPSHOT_SOURCE, LocalSourceLimits,
@@ -382,33 +381,81 @@ fn verify_git_snapshot(
     Ok((source, local))
 }
 
+fn find_expected_directory(
+    expected_directories: &[&[u8]],
+    cursor: &mut usize,
+    path: &[u8],
+) -> Option<usize> {
+    if expected_directories
+        .get(*cursor)
+        .is_some_and(|&expected| expected == path)
+    {
+        let position = *cursor;
+        *cursor = position + 1;
+        return Some(position);
+    }
+    let position = expected_directories.binary_search(&path).ok()?;
+    *cursor = position + 1;
+    Some(position)
+}
+
+fn find_expected_leaf(
+    expected_leaves: &[(&[u8], &GitTreeEntryKind)],
+    cursor: &mut usize,
+    path: &[u8],
+) -> Option<usize> {
+    if expected_leaves
+        .get(*cursor)
+        .is_some_and(|&(expected, _)| expected == path)
+    {
+        let position = *cursor;
+        *cursor = position + 1;
+        return Some(position);
+    }
+    let position = expected_leaves
+        .binary_search_by(|(expected, _)| expected.cmp(&path))
+        .ok()?;
+    *cursor = position + 1;
+    Some(position)
+}
+
 fn verify_captured_git_snapshot_shape(
     source: &Path,
     captured: &[CapturedLocalEntry],
     entries: &[GitTreeEntry],
 ) -> Result<(), SourceResolveError> {
+    let mut expected_directories: Vec<&[u8]> = Vec::new();
+    let mut expected_leaves: Vec<(&[u8], &GitTreeEntryKind)> = Vec::with_capacity(entries.len());
     for entry in entries {
         entry.validate_source_entry()?;
+        match &entry.kind {
+            GitTreeEntryKind::Tree => expected_directories.push(entry.relative_bytes.as_slice()),
+            _ => expected_leaves.push((entry.relative_bytes.as_slice(), &entry.kind)),
+        }
     }
-    let expected_directories = git_directory_paths(entries);
-    let mut seen_directories = vec![false; expected_directories.len()];
-    let mut matched_directories = 0usize;
-    let mut expected_leaves = entries
-        .iter()
-        .filter(|entry| !matches!(entry.kind, GitTreeEntryKind::Tree))
-        .map(|entry| (entry.relative_bytes.as_slice(), &entry.kind))
-        .collect::<Vec<_>>();
+    if expected_directories.len() > 1 {
+        if !expected_directories.is_sorted() {
+            expected_directories.sort_unstable();
+        }
+        expected_directories.dedup();
+    }
     if expected_leaves.len() > 1 && !expected_leaves.is_sorted_by_key(|(path, _)| *path) {
         expected_leaves.sort_unstable_by_key(|(path, _)| *path);
     }
+    let mut seen_directories = vec![false; expected_directories.len()];
+    let mut matched_directories = 0usize;
+    let mut next_directory_cursor = 0usize;
     let mut seen_leaves = vec![false; expected_leaves.len()];
     let mut matched_leaves = 0usize;
+    let mut next_leaf_cursor = 0usize;
     for entry in captured {
         match &entry.kind {
             CapturedLocalEntryKind::Directory => {
-                let Ok(position) = expected_directories
-                    .binary_search_by(|expected| expected.as_slice().cmp(&entry.relative_bytes))
-                else {
+                let Some(position) = find_expected_directory(
+                    &expected_directories,
+                    &mut next_directory_cursor,
+                    &entry.relative_bytes,
+                ) else {
                     return Err(cache_invalid(
                         &source.join(&entry.relative_path),
                         "snapshot contains an undeclared directory",
@@ -424,9 +471,11 @@ fn verify_captured_git_snapshot_shape(
                 matched_directories += 1;
             }
             CapturedLocalEntryKind::File { executable, .. } => {
-                let Ok(position) = expected_leaves.binary_search_by(|(expected, _)| {
-                    expected.cmp(&entry.relative_bytes.as_slice())
-                }) else {
+                let Some(position) = find_expected_leaf(
+                    &expected_leaves,
+                    &mut next_leaf_cursor,
+                    &entry.relative_bytes,
+                ) else {
                     return Err(cache_invalid(
                         &source.join(&entry.relative_path),
                         "snapshot contains an undeclared file",
@@ -455,9 +504,11 @@ fn verify_captured_git_snapshot_shape(
                 }
             }
             CapturedLocalEntryKind::Symlink { .. } => {
-                let Ok(position) = expected_leaves.binary_search_by(|(expected, _)| {
-                    expected.cmp(&entry.relative_bytes.as_slice())
-                }) else {
+                let Some(position) = find_expected_leaf(
+                    &expected_leaves,
+                    &mut next_leaf_cursor,
+                    &entry.relative_bytes,
+                ) else {
                     return Err(cache_invalid(
                         &source.join(&entry.relative_path),
                         "snapshot contains an undeclared symlink",
@@ -489,4 +540,115 @@ fn verify_captured_git_snapshot_shape(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn git_entry(path: &str, kind: GitTreeEntryKind) -> GitTreeEntry {
+        GitTreeEntry {
+            relative_bytes: path.as_bytes().to_vec(),
+            relative_path: PathBuf::from(path),
+            oid: "0000000000000000000000000000000000000000".to_owned(),
+            size: 0,
+            kind,
+        }
+    }
+
+    fn captured_entry(path: &str, kind: CapturedLocalEntryKind) -> CapturedLocalEntry {
+        CapturedLocalEntry {
+            relative_bytes: path.as_bytes().to_vec(),
+            relative_path: PathBuf::from(path),
+            kind,
+        }
+    }
+
+    #[test]
+    fn shape_verification_handles_sorted_unsorted_duplicates_and_mode_mismatches() {
+        let entries = vec![
+            git_entry("dir", GitTreeEntryKind::Tree),
+            git_entry(
+                "dir/a.omg",
+                GitTreeEntryKind::File {
+                    executable: false,
+                    bytes: GitBlobBytes::empty(),
+                },
+            ),
+            git_entry(
+                "dir/run.sh",
+                GitTreeEntryKind::File {
+                    executable: true,
+                    bytes: GitBlobBytes::empty(),
+                },
+            ),
+            git_entry("dir/sub", GitTreeEntryKind::Tree),
+            git_entry(
+                "link",
+                GitTreeEntryKind::Symlink {
+                    target_bytes: GitBlobBytes::empty(),
+                },
+            ),
+        ];
+
+        let make_sorted_captured = || {
+            vec![
+                captured_entry("dir", CapturedLocalEntryKind::Directory),
+                captured_entry(
+                    "dir/a.omg",
+                    CapturedLocalEntryKind::File {
+                        executable: false,
+                        bytes: Vec::new(),
+                    },
+                ),
+                captured_entry(
+                    "dir/run.sh",
+                    CapturedLocalEntryKind::File {
+                        executable: true,
+                        bytes: Vec::new(),
+                    },
+                ),
+                captured_entry("dir/sub", CapturedLocalEntryKind::Directory),
+                captured_entry(
+                    "link",
+                    CapturedLocalEntryKind::Symlink {
+                        target_bytes: Vec::new(),
+                    },
+                ),
+            ]
+        };
+
+        let sorted_captured = make_sorted_captured();
+        verify_captured_git_snapshot_shape(Path::new("/snap"), &sorted_captured, &entries).unwrap();
+
+        let mut reversed_captured = make_sorted_captured();
+        reversed_captured.reverse();
+        verify_captured_git_snapshot_shape(Path::new("/snap"), &reversed_captured, &entries)
+            .unwrap();
+
+        // Duplicate directory is refused even after advancing cursor.
+        let dup_dir = vec![
+            captured_entry("dir", CapturedLocalEntryKind::Directory),
+            captured_entry("dir", CapturedLocalEntryKind::Directory),
+        ];
+        assert!(
+            verify_captured_git_snapshot_shape(Path::new("/snap"), &dup_dir, &entries).is_err()
+        );
+
+        // Executable bit mismatch is refused.
+        let mut wrong_mode = make_sorted_captured();
+        wrong_mode[2].kind = CapturedLocalEntryKind::File {
+            executable: false,
+            bytes: Vec::new(),
+        };
+        assert!(
+            verify_captured_git_snapshot_shape(Path::new("/snap"), &wrong_mode, &entries).is_err()
+        );
+
+        // Missing entry is refused.
+        assert!(
+            verify_captured_git_snapshot_shape(Path::new("/snap"), &sorted_captured[..4], &entries)
+                .is_err()
+        );
+    }
 }
