@@ -45,6 +45,11 @@ machine test_overlay_nested_intersections()
     let r0: |ov|::ConflictResult = |ov|::conflicting_fields(@mutable ok_set[..]);
     require_true(!r0.found);
 
+    // Already-sorted inputs take the no-sort fast path and still skip empty spans.
+    mutable sorted_ok_set: [|ov|::FieldBits; 4] = [low, wide, empty, high];
+    let sorted_result: |ov|::ConflictResult = |ov|::conflicting_fields(@mutable sorted_ok_set[..]);
+    require_true(!sorted_result.found);
+
     let wide_ungrp: |ov|::FieldBits = |ov|::field_bits_ungrouped(|ov|::bit_pos_u64(0u64), |ov|::bit_pos_u64(32u64), 1u64);
     mutable ungrp_set: [|ov|::FieldBits; 3] = [high, low, wide_ungrp];
     let r1: |ov|::ConflictResult = |ov|::conflicting_fields(@mutable ungrp_set[..]);
