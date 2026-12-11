@@ -1,0 +1,304 @@
+use {omega}/language/core/math/nat.omg;
+
+// Boundary requirement kinds and execution modes matching `target_supply/target_supply.rs`.
+public const BOUNDARY_KIND_TRAIT: u64 = 1u64;
+public const BOUNDARY_KIND_MACHINE: u64 = 2u64;
+
+public const EXECUTION_KIND_PROVIDER: u64 = 1u64;
+public const EXECUTION_KIND_COMPILER_CATALOG: u64 = 2u64;
+public const EXECUTION_KIND_EXTERNAL: u64 = 3u64;
+
+// Composition modes matching `CompositionMode` in `realized_supply.rs`.
+public const COMPOSITION_MODE_FUSED: u64 = 1u64;
+public const COMPOSITION_MODE_INDEPENDENT: u64 = 2u64;
+
+// Verdicts for calling application attachment (`attach_calling`).
+public const CALLING_ADMIT_INSERT: u64 = 1u64;
+public const CALLING_ADMIT_ALREADY_PRESENT: u64 = 2u64;
+public const CALLING_ADMIT_REFUSE_COMPETING_ABI: u64 = 10u64;
+public const CALLING_ADMIT_SKIP_FILTERED: u64 = 3u64;
+
+// Verdicts for single-pass plain native external binding validation.
+public const EXTERNAL_BINDING_VALID: u64 = 0u64;
+public const EXTERNAL_BINDING_REFUSE_MISSING_OR_DUPLICATE: u64 = 1u64;
+public const EXTERNAL_BINDING_REFUSE_CHANGED_ROW: u64 = 2u64;
+
+// Verdicts for provider composition mode vs component evidence.
+public const COMPOSITION_VALID: u64 = 0u64;
+public const COMPOSITION_REFUSE_FUSED_WITH_COMPONENT: u64 = 1u64;
+public const COMPOSITION_REFUSE_INDEPENDENT_MISSING_COMPONENT: u64 = 2u64;
+public const COMPOSITION_REFUSE_INDEPENDENT_MISMATCH: u64 = 3u64;
+
+public data DirectLeafKey [copy] {
+    declaration_identity_hash: u64;
+    callable_identity_hash: u64;
+}
+
+public data CallingApplicationRow [copy] {
+    abi_hash: u64;
+    commitment_hash: u64;
+    promise_hash: u64;
+    target_id: u64;
+}
+
+public data ExternalBindingEntry [copy] {
+    requirement_identity_hash: u64;
+    target_id: u64;
+    payload_digest_hash: u64;
+}
+
+// Compute the canonical leaf key a checked boundary requires (`boundary_leaf_key`).
+public machine select_boundary_leaf_key(
+    boundary_kind: u64,
+    execution_kind: u64,
+    semantic_declaration_hash: u64,
+    machine_identity_hash: u64,
+    callable_identity_hash: u64
+) -> DirectLeafKey {
+    let uses_semantic_declaration: bool = boundary_kind == BOUNDARY_KIND_TRAIT || execution_kind != EXECUTION_KIND_PROVIDER;
+    let declaration_hash: u64 = match uses_semantic_declaration {
+        true -> semantic_declaration_hash,
+        false -> machine_identity_hash
+    };
+    DirectLeafKey {
+        declaration_identity_hash: declaration_hash,
+        callable_identity_hash: callable_identity_hash
+    }
+}
+
+// Single-pass calling application admission check matching `attach_calling_with_abi`:
+// filters by target and optional ABI, then detects competing ABI rows or exact duplicates
+// in one scan over existing schema applications.
+public machine classify_calling_application_admission(
+    candidate: CallingApplicationRow,
+    native_target_id: u64,
+    filter_by_abi: bool,
+    required_abi_hash: u64,
+    existing_rows: [CallingApplicationRow; 8],
+    existing_count: u64
+) -> u64
+    requires existing_count <= 8u64
+{
+    let matches_target: bool = candidate.target_id == native_target_id;
+    let matches_abi: bool = !filter_by_abi || candidate.abi_hash == required_abi_hash;
+    transition matches_target && matches_abi {
+        false -> {
+            CALLING_ADMIT_SKIP_FILTERED
+        },
+        true -> {
+            scan_existing(candidate, existing_rows, existing_count, 0u64, false)
+        }
+    }
+
+    machine scan_existing(
+        incoming: CallingApplicationRow,
+        rows: [CallingApplicationRow; 8],
+        count: u64,
+        row_index: u64,
+        already_present: bool
+    ) -> u64
+        requires count <= 8u64
+        requires row_index <= count
+        terminates by (count - row_index) -> |nat|::Nat::Descending
+    {
+        transition row_index == count {
+            true -> {
+                match already_present {
+                    true -> CALLING_ADMIT_ALREADY_PRESENT,
+                    false -> CALLING_ADMIT_INSERT
+                }
+            },
+            false -> {
+                let existing: CallingApplicationRow = rows[row_index];
+                let same_abi: bool = existing.abi_hash == incoming.abi_hash;
+                let exact_match: bool = same_abi && existing.commitment_hash == incoming.commitment_hash && existing.promise_hash == incoming.promise_hash
+                    && existing.target_id == incoming.target_id;
+                transition exact_match {
+                    true -> {
+                        scan_existing(incoming, rows, count, row_index + 1u64, true)
+                    },
+                    false -> {
+                        transition same_abi {
+                            true -> {
+                                CALLING_ADMIT_REFUSE_COMPETING_ABI
+                            },
+                            false -> {
+                                scan_existing(incoming, rows, count, row_index + 1u64, already_present)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Single-pass plain native external binding verification matching `validate_direct_leaves`:
+// verifies both uniqueness for `(requirement_identity, target)` and exact payload equality
+// in one loop without scanning `external_bindings` twice.
+public machine validate_plain_external_binding(
+    expected: ExternalBindingEntry,
+    rows: [ExternalBindingEntry; 12],
+    row_count: u64
+) -> u64
+    requires row_count <= 12u64
+{
+    scan_rows(expected, rows, row_count, 0u64, 0u64, false)
+
+    machine scan_rows(
+        target_row: ExternalBindingEntry,
+        entries: [ExternalBindingEntry; 12],
+        count: u64,
+        row_index: u64,
+        matching_identity_count: u64,
+        saw_exact_match: bool
+    ) -> u64
+        requires count <= 12u64
+        requires row_index <= count
+        requires matching_identity_count <= row_index
+        terminates by (count - row_index) -> |nat|::Nat::Descending
+    {
+        transition row_index == count {
+            true -> {
+                transition matching_identity_count == 1u64 {
+                    false -> {
+                        EXTERNAL_BINDING_REFUSE_MISSING_OR_DUPLICATE
+                    },
+                    true -> {
+                        match saw_exact_match {
+                            true -> EXTERNAL_BINDING_VALID,
+                            false -> EXTERNAL_BINDING_REFUSE_CHANGED_ROW
+                        }
+                    }
+                }
+            },
+            false -> {
+                let entry: ExternalBindingEntry = entries[row_index];
+                let same_slot: bool = entry.requirement_identity_hash == target_row.requirement_identity_hash && entry.target_id == target_row.target_id;
+                transition same_slot {
+                    false -> {
+                        scan_rows(target_row, entries, count, row_index + 1u64, matching_identity_count, saw_exact_match)
+                    },
+                    true -> {
+                        let exact: bool = saw_exact_match || entry.payload_digest_hash == target_row.payload_digest_hash;
+                        scan_rows(target_row, entries, count, row_index + 1u64, matching_identity_count + 1u64, exact)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validate composition mode vs verified component evidence matching `SelectedProviderRealization::from_checked`.
+public machine validate_composition_mode_and_component(
+    composition_mode: u64,
+    has_component: bool,
+    component_matches_plan: bool
+) -> u64 {
+    match composition_mode {
+        // COMPOSITION_MODE_FUSED
+        1u64 -> {
+            match has_component {
+                false -> COMPOSITION_VALID,
+                true -> COMPOSITION_REFUSE_FUSED_WITH_COMPONENT
+            }
+        },
+        // COMPOSITION_MODE_INDEPENDENT
+        2u64 -> {
+            match has_component {
+                false -> COMPOSITION_REFUSE_INDEPENDENT_MISSING_COMPONENT,
+                true -> {
+                    match component_matches_plan {
+                        true -> COMPOSITION_VALID,
+                        false -> COMPOSITION_REFUSE_INDEPENDENT_MISMATCH
+                    }
+                }
+            }
+        },
+        _ -> COMPOSITION_REFUSE_INDEPENDENT_MISMATCH
+    }
+}
+
+// Count how many compiler primitive leaves are newly joined because no earlier
+// direct leaf already supplies their `(declaration, callable)` key.
+public machine count_newly_joined_primitive_leaves(
+    existing_direct_keys: [DirectLeafKey; 8],
+    existing_direct_count: u64,
+    primitive_keys: [DirectLeafKey; 8],
+    primitive_count: u64
+) -> u64
+    requires existing_direct_count <= 8u64
+    requires primitive_count <= 8u64
+{
+    transition primitive_count == 0u64 {
+        true -> {
+            0u64
+        },
+        false -> {
+            scan_primitives(existing_direct_keys, existing_direct_count, primitive_keys, primitive_count, 0u64, 0u64)
+        }
+    }
+
+    machine scan_primitives(
+        direct_keys: [DirectLeafKey; 8],
+        direct_count: u64,
+        candidates: [DirectLeafKey; 8],
+        candidate_count: u64,
+        candidate_index: u64,
+        joined_count: u64
+    ) -> u64
+        requires direct_count <= 8u64
+        requires candidate_count <= 8u64
+        requires candidate_index <= candidate_count
+        requires joined_count <= candidate_index
+        terminates by (candidate_count - candidate_index) -> |nat|::Nat::Descending
+    {
+        transition candidate_index == candidate_count {
+            true -> {
+                joined_count
+            },
+            false -> {
+                let candidate: DirectLeafKey = candidates[candidate_index];
+                let already_in_direct: bool = contains_key(direct_keys, direct_count, candidate, 0u64);
+                let already_in_prefix: bool = contains_key(candidates, candidate_index, candidate, 0u64);
+                transition already_in_direct || already_in_prefix {
+                    true -> {
+                        scan_primitives(direct_keys, direct_count, candidates, candidate_count, candidate_index + 1u64, joined_count)
+                    },
+                    false -> {
+                        scan_primitives(direct_keys, direct_count, candidates, candidate_count, candidate_index + 1u64, joined_count + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine contains_key(
+        keys: [DirectLeafKey; 8],
+        limit: u64,
+        needle: DirectLeafKey,
+        key_index: u64
+    ) -> bool
+        requires limit <= 8u64
+        requires key_index <= limit
+        terminates by (limit - key_index) -> |nat|::Nat::Descending
+    {
+        transition key_index == limit {
+            true -> {
+                false
+            },
+            false -> {
+                let entry: DirectLeafKey = keys[key_index];
+                let equal: bool = entry.declaration_identity_hash == needle.declaration_identity_hash && entry.callable_identity_hash == needle.callable_identity_hash;
+                transition equal {
+                    true -> {
+                        true
+                    },
+                    false -> {
+                        contains_key(keys, limit, needle, key_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}

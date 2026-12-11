@@ -1,0 +1,224 @@
+use target_supply_rules.omg;
+
+public trait AdmitTargetSupplyTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_boundary_leaf_key_selection()
+    satisfies AdmitTargetSupplyTests::run
+    crashes? Trap
+{
+    let trait_key: |target_supply_rules|::DirectLeafKey = |target_supply_rules|::select_boundary_leaf_key(
+        |target_supply_rules|::BOUNDARY_KIND_TRAIT,
+        |target_supply_rules|::EXECUTION_KIND_PROVIDER,
+        100u64,
+        200u64,
+        300u64
+    );
+    assert_true(trait_key.declaration_identity_hash == 100u64);
+    assert_true(trait_key.callable_identity_hash == 300u64);
+
+    let provider_machine_key: |target_supply_rules|::DirectLeafKey = |target_supply_rules|::select_boundary_leaf_key(
+        |target_supply_rules|::BOUNDARY_KIND_MACHINE,
+        |target_supply_rules|::EXECUTION_KIND_PROVIDER,
+        100u64,
+        200u64,
+        300u64
+    );
+    assert_true(provider_machine_key.declaration_identity_hash == 200u64);
+
+    let catalog_machine_key: |target_supply_rules|::DirectLeafKey = |target_supply_rules|::select_boundary_leaf_key(
+        |target_supply_rules|::BOUNDARY_KIND_MACHINE,
+        |target_supply_rules|::EXECUTION_KIND_COMPILER_CATALOG,
+        100u64,
+        200u64,
+        300u64
+    );
+    assert_true(catalog_machine_key.declaration_identity_hash == 100u64);
+}
+
+machine test_calling_application_single_pass_admission()
+    satisfies AdmitTargetSupplyTests::run
+    crashes? Trap
+{
+    let empty_row: |target_supply_rules|::CallingApplicationRow = |target_supply_rules|::CallingApplicationRow {
+        abi_hash: 0u64,
+        commitment_hash: 0u64,
+        promise_hash: 0u64,
+        target_id: 0u64
+    };
+    let row_alpha: |target_supply_rules|::CallingApplicationRow = |target_supply_rules|::CallingApplicationRow {
+        abi_hash: 10u64,
+        commitment_hash: 100u64,
+        promise_hash: 200u64,
+        target_id: 1u64
+    };
+    let row_alpha_competing: |target_supply_rules|::CallingApplicationRow = |target_supply_rules|::CallingApplicationRow {
+        abi_hash: 10u64,
+        commitment_hash: 999u64,
+        promise_hash: 200u64,
+        target_id: 1u64
+    };
+    let row_beta: |target_supply_rules|::CallingApplicationRow = |target_supply_rules|::CallingApplicationRow {
+        abi_hash: 20u64,
+        commitment_hash: 100u64,
+        promise_hash: 200u64,
+        target_id: 1u64
+    };
+
+    let existing: [|target_supply_rules|::CallingApplicationRow; 8] = [
+        row_alpha,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row
+    ];
+    assert_true(|target_supply_rules|::classify_calling_application_admission(row_alpha, 1u64, false, 0u64, existing, 1u64) == |target_supply_rules|::CALLING_ADMIT_ALREADY_PRESENT);
+    assert_true(|target_supply_rules|::classify_calling_application_admission(row_alpha_competing, 1u64, false, 0u64, existing, 1u64) == |target_supply_rules|::CALLING_ADMIT_REFUSE_COMPETING_ABI);
+    assert_true(|target_supply_rules|::classify_calling_application_admission(row_beta, 1u64, false, 0u64, existing, 1u64) == |target_supply_rules|::CALLING_ADMIT_INSERT);
+    assert_true(|target_supply_rules|::classify_calling_application_admission(row_beta, 1u64, true, 10u64, existing, 1u64) == |target_supply_rules|::CALLING_ADMIT_SKIP_FILTERED);
+    assert_true(|target_supply_rules|::classify_calling_application_admission(row_beta, 2u64, false, 0u64, existing, 1u64) == |target_supply_rules|::CALLING_ADMIT_SKIP_FILTERED);
+}
+
+machine test_plain_external_binding_single_pass_validation()
+    satisfies AdmitTargetSupplyTests::run
+    crashes? Trap
+{
+    let empty_entry: |target_supply_rules|::ExternalBindingEntry = |target_supply_rules|::ExternalBindingEntry {
+        requirement_identity_hash: 0u64,
+        target_id: 0u64,
+        payload_digest_hash: 0u64
+    };
+    let expected: |target_supply_rules|::ExternalBindingEntry = |target_supply_rules|::ExternalBindingEntry {
+        requirement_identity_hash: 50u64,
+        target_id: 1u64,
+        payload_digest_hash: 777u64
+    };
+    let altered: |target_supply_rules|::ExternalBindingEntry = |target_supply_rules|::ExternalBindingEntry {
+        requirement_identity_hash: 50u64,
+        target_id: 1u64,
+        payload_digest_hash: 888u64
+    };
+    let other_target: |target_supply_rules|::ExternalBindingEntry = |target_supply_rules|::ExternalBindingEntry {
+        requirement_identity_hash: 50u64,
+        target_id: 2u64,
+        payload_digest_hash: 777u64
+    };
+
+    let unique_exact: [|target_supply_rules|::ExternalBindingEntry; 12] = [
+        other_target,
+        expected,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    assert_true(|target_supply_rules|::validate_plain_external_binding(expected, unique_exact, 2u64) == |target_supply_rules|::EXTERNAL_BINDING_VALID);
+
+    let duplicate_slot: [|target_supply_rules|::ExternalBindingEntry; 12] = [
+        expected,
+        expected,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    assert_true(|target_supply_rules|::validate_plain_external_binding(expected, duplicate_slot, 2u64) == |target_supply_rules|::EXTERNAL_BINDING_REFUSE_MISSING_OR_DUPLICATE);
+
+    let changed_payload: [|target_supply_rules|::ExternalBindingEntry; 12] = [
+        other_target,
+        altered,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    assert_true(|target_supply_rules|::validate_plain_external_binding(expected, changed_payload, 2u64) == |target_supply_rules|::EXTERNAL_BINDING_REFUSE_CHANGED_ROW);
+}
+
+machine test_composition_mode_and_primitive_dedup()
+    satisfies AdmitTargetSupplyTests::run
+    crashes? Trap
+{
+    assert_true(|target_supply_rules|::validate_composition_mode_and_component(|target_supply_rules|::COMPOSITION_MODE_FUSED, false, false) == |target_supply_rules|::COMPOSITION_VALID);
+    assert_true(|target_supply_rules|::validate_composition_mode_and_component(|target_supply_rules|::COMPOSITION_MODE_FUSED, true, true) == |target_supply_rules|::COMPOSITION_REFUSE_FUSED_WITH_COMPONENT);
+    assert_true(|target_supply_rules|::validate_composition_mode_and_component(|target_supply_rules|::COMPOSITION_MODE_INDEPENDENT, false, false) == |target_supply_rules|::COMPOSITION_REFUSE_INDEPENDENT_MISSING_COMPONENT);
+    assert_true(|target_supply_rules|::validate_composition_mode_and_component(|target_supply_rules|::COMPOSITION_MODE_INDEPENDENT, true, false) == |target_supply_rules|::COMPOSITION_REFUSE_INDEPENDENT_MISMATCH);
+    assert_true(|target_supply_rules|::validate_composition_mode_and_component(|target_supply_rules|::COMPOSITION_MODE_INDEPENDENT, true, true) == |target_supply_rules|::COMPOSITION_VALID);
+
+    let empty_key: |target_supply_rules|::DirectLeafKey = |target_supply_rules|::DirectLeafKey {
+        declaration_identity_hash: 0u64,
+        callable_identity_hash: 0u64
+    };
+    let key_one: |target_supply_rules|::DirectLeafKey = |target_supply_rules|::DirectLeafKey {
+        declaration_identity_hash: 1u64,
+        callable_identity_hash: 10u64
+    };
+    let key_two: |target_supply_rules|::DirectLeafKey = |target_supply_rules|::DirectLeafKey {
+        declaration_identity_hash: 2u64,
+        callable_identity_hash: 20u64
+    };
+    let key_three: |target_supply_rules|::DirectLeafKey = |target_supply_rules|::DirectLeafKey {
+        declaration_identity_hash: 3u64,
+        callable_identity_hash: 30u64
+    };
+
+    let direct_keys: [|target_supply_rules|::DirectLeafKey; 8] = [
+        key_one,
+        empty_key,
+        empty_key,
+        empty_key,
+        empty_key,
+        empty_key,
+        empty_key,
+        empty_key
+    ];
+    let primitive_keys: [|target_supply_rules|::DirectLeafKey; 8] = [
+        key_one,
+        key_two,
+        key_two,
+        key_three,
+        empty_key,
+        empty_key,
+        empty_key,
+        empty_key
+    ];
+    assert_true(|target_supply_rules|::count_newly_joined_primitive_leaves(direct_keys, 1u64, primitive_keys, 4u64) == 2u64);
+    assert_true(|target_supply_rules|::count_newly_joined_primitive_leaves(direct_keys, 1u64, primitive_keys, 0u64) == 0u64);
+}

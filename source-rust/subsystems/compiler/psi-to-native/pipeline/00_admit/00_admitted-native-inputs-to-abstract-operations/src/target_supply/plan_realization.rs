@@ -136,6 +136,15 @@ fn attach_calling(
     target: &str,
     index: &CallingApplicationIndex<'_>,
 ) -> Result<(), String> {
+    attach_calling_with_abi(schema, target, index, None)
+}
+
+fn attach_calling_with_abi(
+    schema: &mut ServiceSchema,
+    target: &str,
+    index: &CallingApplicationIndex<'_>,
+    required_abi: Option<&semantic_vocabulary::CallingAbiIdentity>,
+) -> Result<(), String> {
     use build_providers::plans::{
         BoundaryCallingPlanCommitment, BoundaryCallingPlanPromise, ServiceCallingApplication,
         ServiceCallingPlan,
@@ -143,7 +152,14 @@ fn attach_calling(
     let profile = target::TargetProfile::from_canonical_target_name(target)
         .map_err(|error| error.to_string())?;
     let native_target = profile.native_realization();
-    if native_target.is_none() && !index.applications.is_empty() {
+    let has_matching_applications = match required_abi {
+        None => !index.applications.is_empty(),
+        Some(expected_abi) => index
+            .applications
+            .iter()
+            .any(|application| application.abi == *expected_abi),
+    };
+    if native_target.is_none() && has_matching_applications {
         return Err("calling applications require a profile with a native realization".into());
     }
     if native_target.is_some() && !index.applications.is_empty() {
@@ -163,7 +179,9 @@ fn attach_calling(
                 .take_while(|(requirement, _)| *requirement == req_text)
             {
                 let application = &index.applications[*position];
-                if Some(application.target) != native_target {
+                if Some(application.target) != native_target
+                    || required_abi.is_some_and(|expected_abi| application.abi != *expected_abi)
+                {
                     continue;
                 }
                 let application = index.verify_once(*position)?;
@@ -180,16 +198,18 @@ fn attach_calling(
                         ),
                     },
                 };
-                if schema
-                    .calling_applications
-                    .iter()
-                    .any(|existing| existing.abi == row.abi && existing != &row)
-                {
-                    return Err(
-                        "provider calling declaration has competing selected applications".into(),
-                    );
+                let mut already_present = false;
+                for existing in &schema.calling_applications {
+                    if existing == &row {
+                        already_present = true;
+                    } else if existing.abi == row.abi {
+                        return Err(
+                            "provider calling declaration has competing selected applications"
+                                .into(),
+                        );
+                    }
                 }
-                if !schema.calling_applications.contains(&row) {
+                if !already_present {
                     schema.calling_applications.push(row);
                 }
             }
@@ -531,14 +551,7 @@ fn direct_leaves(
         };
         let mut schema_value = ServiceSchema::from_declaration(Arc::clone(&schema.surface));
         let abi = signature.identity(&module.identities)?;
-        let selected_calling = calling
-            .applications
-            .iter()
-            .filter(|application| application.abi == abi)
-            .cloned()
-            .collect::<Vec<_>>();
-        let selected_index = CallingApplicationIndex::new(&selected_calling);
-        attach_calling(&mut schema_value, target, &selected_index)?;
+        attach_calling_with_abi(&mut schema_value, target, calling, Some(&abi))?;
         let mut identities = ProviderIdentityTable::default();
         let requirement_id = identities.intern(requirement);
         let declared_requirement_id = identities.intern(declared_requirement);
