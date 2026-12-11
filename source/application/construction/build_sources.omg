@@ -5,43 +5,58 @@ use {omega}/language/core/process/process_exit.omg;
 // All checks run on the buffered closed source set before any compilation or
 // output effects occur.
 
-machine byte_slice(input: @|input_packet|::ConstructionInput, start: u64, end: u64) -> @[u8] {
+machine byte_slice(
+    input: @|input_packet|::ConstructionInput,
+    start: u64,
+    end: u64
+) -> @[u8] {
     transition start < end && end <= input.buffer_length as u64 && end <= 196608 {
         true -> view(input, start, end),
         _ -> empty(input)
     }
 
-    machine view(input: @|input_packet|::ConstructionInput, start: u64, end: u64) -> @[u8]
-    requires start <= end && end <= 196608
+    machine view(
+        input: @|input_packet|::ConstructionInput,
+        start: u64,
+        end: u64
+    ) -> @[u8]
+        requires start <= end && end <= 196608
     {
         @input.bytes[start..end]
     }
 
-    machine empty(input: @|input_packet|::ConstructionInput) -> @[u8] {
+    machine empty(
+        input: @|input_packet|::ConstructionInput
+    ) -> @[u8] {
         @input.bytes[0..0]
     }
 }
 
-machine same_path(left: @[u8], right: @[u8]) -> bool terminates? {
+machine same_path(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
     transition left.length == right.length {
         true -> scan(left, right, 0),
         _ -> false
     }
 
-    machine scan(left: @[u8], right: @[u8], index: u64) -> bool terminates? {
-        transition index < left.length && index < right.length {
-            true -> byte(left, right, index),
-            _ -> true
-        }
-    }
-
-    machine byte(left: @[u8], right: @[u8], index: u64) -> bool
-    requires index < left.length && index < right.length
-    terminates?
+    machine scan(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= left.length, left.length == right.length
+        terminates by left.length - index
     {
-        transition left[index] == right[index] {
-            true -> scan(left, right, index + 1),
-            _ -> false
+        transition index < left.length {
+            true -> {
+                transition left[index] == right[index] {
+                    true -> scan(left, right, index + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
         }
     }
 }
@@ -49,70 +64,85 @@ machine same_path(left: @[u8], right: @[u8]) -> bool terminates? {
 // Package-relative POSIX path validation:
 // rejects empty paths, NUL, backslashes, leading/trailing '/', empty components
 // ('//'), '.', and '..'.
-public machine relative_path_valid(path: @[u8]) -> bool terminates? {
-    transition { _ -> scan(path, 0, 0) }
+public machine relative_path_valid(
+    path: @[u8]
+) -> bool {
+    transition {
+        _ -> scan(path, 0, 0)
+    }
 
-    machine scan(path: @[u8], start: u64, index: u64) -> bool
-    requires start <= index && index <= path.length
-    terminates?
+    machine scan(
+        path: @[u8],
+        start: u64,
+        index: u64
+    ) -> bool
+        requires start <= index && index <= path.length
+        terminates by path.length - index
     {
         transition index < path.length {
-            true -> byte(path, start, index),
+            true -> {
+                transition path[index] {
+                    0 -> false, // NUL
+                    92 -> false, // Backslash
+                    47 -> {
+                        transition component(@path[start..index]) {
+                            true -> scan(path, index + 1, index + 1),
+                            _ -> false
+                        }
+                    }, // Forward slash
+                    _ -> scan(path, start, index + 1)
+                }
+            },
             _ -> component(@path[start..index])
         }
     }
 
-    machine byte(path: @[u8], start: u64, index: u64) -> bool
-    requires start <= index && index < path.length
-    terminates?
-    {
-        transition path[index] {
-            0 -> false,  // NUL
-            92 -> false, // Backslash
-            47 -> separator(path, start, index), // Forward slash
-            _ -> scan(path, start, index + 1)
-        }
-    }
-
-    machine separator(path: @[u8], start: u64, index: u64) -> bool
-    requires start <= index && index < path.length
-    terminates?
-    {
-        transition component(@path[start..index]) {
-            true -> scan(path, index + 1, index + 1),
-            _ -> false
-        }
-    }
-
-    machine component(part: @[u8]) -> bool terminates? {
+    machine component(
+        part: @[u8]
+    ) -> bool {
         part.length > 0 && !same_path(part, ".") && !same_path(part, "..")
     }
 }
 
 // --- Product table accessors and validation ---
 
-machine package_word(input: @|input_packet|::ConstructionInput, pkg: u32, field: u32) -> u32
-reaches |process_exit|::ProcessExit
+machine package_word(
+    input: @|input_packet|::ConstructionInput,
+    pkg: u32,
+    field: u32
+) -> u32
+    reaches |process_exit|::ProcessExit
 {
     |input_packet|::row_word(input, pkg as u64 * 3 + field as u64)
 }
 
-machine edge_word(input: @|input_packet|::ConstructionInput, edge: u32, field: u32) -> u32
-reaches |process_exit|::ProcessExit
+machine edge_word(
+    input: @|input_packet|::ConstructionInput,
+    edge: u32,
+    field: u32
+) -> u32
+    reaches |process_exit|::ProcessExit
 {
     let base: u64 = input.package_count as u64 * 3;
     |input_packet|::row_word(input, base + edge as u64 * 4 + field as u64)
 }
 
-machine unit_word(input: @|input_packet|::ConstructionInput, unit: u32, field: u32) -> u32
-reaches |process_exit|::ProcessExit
+machine unit_word(
+    input: @|input_packet|::ConstructionInput,
+    unit: u32,
+    field: u32
+) -> u32
+    reaches |process_exit|::ProcessExit
 {
     let base: u64 = input.package_count as u64 * 3 + input.edge_count as u64 * 4;
     |input_packet|::row_word(input, base + unit as u64 * 5 + field as u64)
 }
 
-machine unit_path(input: @|input_packet|::ConstructionInput, unit: u32) -> @[u8]
-reaches |process_exit|::ProcessExit
+machine unit_path(
+    input: @|input_packet|::ConstructionInput,
+    unit: u32
+) -> @[u8]
+    reaches |process_exit|::ProcessExit
 {
     let start: u64 = unit_word(input, unit, 3) as u64;
     let end: u64 = unit_word(input, unit, 4) as u64;
@@ -125,10 +155,11 @@ machine has_product_unit(
     owner: u32,
     path: @[u8]
 ) -> bool
-reaches |process_exit|::ProcessExit
-terminates?
+    reaches |process_exit|::ProcessExit
 {
-    transition { _ -> scan(input, limit, owner, path, 0) }
+    transition {
+        _ -> scan(input, limit, owner, path, 0)
+    }
 
     machine scan(
         input: @|input_packet|::ConstructionInput,
@@ -136,99 +167,92 @@ terminates?
         owner: u32,
         path: @[u8],
         unit: u32
-    ) -> bool terminates? {
-        transition unit < limit {
-            true -> check(input, limit, owner, path, unit),
-            _ -> false
-        }
-    }
-
-    machine check(
-        input: @|input_packet|::ConstructionInput,
-        limit: u32,
-        owner: u32,
-        path: @[u8],
-        unit: u32
     ) -> bool
-    requires unit < limit
-    terminates?
+        requires unit <= limit
+        terminates by limit - unit
     {
-        transition unit_word(input, unit, 0) == owner && same_path(unit_path(input, unit), path) {
-            true -> true,
-            _ -> scan(input, limit, owner, path, unit + 1)
+        transition unit < limit {
+            true -> {
+                transition unit_word(input, unit, 0) == owner && same_path(unit_path(input, unit), path) {
+                    true -> true,
+                    _ -> scan(input, limit, owner, path, unit + 1)
+                }
+            },
+            _ -> false
         }
     }
 }
 
-public machine product_tables_valid(input: @|input_packet|::ConstructionInput) -> bool
-reaches |process_exit|::ProcessExit
-terminates?
+public machine product_tables_valid(
+    input: @|input_packet|::ConstructionInput
+) -> bool
+    reaches |process_exit|::ProcessExit
 {
-    transition { _ -> packages(input, 0) }
+    packages(input, 0) && edges(input, 0) && units(input, 0)
 
-    machine packages(input: @|input_packet|::ConstructionInput, pkg: u32) -> bool terminates? {
+    machine packages(
+        input: @|input_packet|::ConstructionInput,
+        pkg: u32
+    ) -> bool
+        requires pkg <= input.package_count
+        terminates by input.package_count - pkg
+    {
         transition pkg < input.package_count {
-            true -> check_pkg(input, pkg),
-            _ -> edges(input, 0)
-        }
-    }
-
-    machine check_pkg(input: @|input_packet|::ConstructionInput, pkg: u32) -> bool
-    requires pkg < input.package_count
-    terminates?
-    {
-        let start: u32 = package_word(input, pkg, 0);
-        let end: u32 = package_word(input, pkg, 1);
-        let role: u32 = package_word(input, pkg, 2);
-        transition start < end && end <= input.buffer_length && end - start <= 256 && role <= 2 {
-            true -> packages(input, pkg + 1),
-            _ -> false
-        }
-    }
-
-    machine edges(input: @|input_packet|::ConstructionInput, edge: u32) -> bool terminates? {
-        transition edge < input.edge_count {
-            true -> check_edge(input, edge),
-            _ -> units(input, 0)
-        }
-    }
-
-    machine check_edge(input: @|input_packet|::ConstructionInput, edge: u32) -> bool
-    requires edge < input.edge_count
-    terminates?
-    {
-        let req: u32 = edge_word(input, edge, 0);
-        let tgt: u32 = edge_word(input, edge, 1);
-        let start: u32 = edge_word(input, edge, 2);
-        let end: u32 = edge_word(input, edge, 3);
-        transition req < input.package_count && tgt < input.package_count
-            && start < end && end <= input.buffer_length && end - start <= 256 {
-            true -> edges(input, edge + 1),
-            _ -> false
-        }
-    }
-
-    machine units(input: @|input_packet|::ConstructionInput, unit: u32) -> bool terminates? {
-        transition unit < input.unit_count {
-            true -> check_unit(input, unit),
+            true -> {
+                let start: u32 = package_word(input, pkg, 0);
+                let end: u32 = package_word(input, pkg, 1);
+                let role: u32 = package_word(input, pkg, 2);
+                transition start < end && end <= input.buffer_length && end - start <= 256 && role <= 2 {
+                    true -> packages(input, pkg + 1),
+                    _ -> false
+                }
+            },
             _ -> true
         }
     }
 
-    machine check_unit(input: @|input_packet|::ConstructionInput, unit: u32) -> bool
-    requires unit < input.unit_count
-    terminates?
+    machine edges(
+        input: @|input_packet|::ConstructionInput,
+        edge: u32
+    ) -> bool
+        requires edge <= input.edge_count
+        terminates by input.edge_count - edge
     {
-        let owner: u32 = unit_word(input, unit, 0);
-        let src_start: u32 = unit_word(input, unit, 1);
-        let src_end: u32 = unit_word(input, unit, 2);
-        let path: @[u8] = unit_path(input, unit);
-        transition owner < input.package_count
-            && src_start <= src_end && src_end <= input.buffer_length
-            && relative_path_valid(path)
-            && !has_product_unit(input, unit, owner, path) {
-            true -> units(input, unit + 1),
-            _ -> false
+        transition edge < input.edge_count {
+            true -> {
+                let req: u32 = edge_word(input, edge, 0);
+                let tgt: u32 = edge_word(input, edge, 1);
+                let start: u32 = edge_word(input, edge, 2);
+                let end: u32 = edge_word(input, edge, 3);
+                transition req < input.package_count && tgt < input.package_count && start < end && end <= input.buffer_length && end - start <= 256 {
+                    true -> edges(input, edge + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine units(
+        input: @|input_packet|::ConstructionInput,
+        unit: u32
+    ) -> bool
+        requires unit <= input.unit_count
+        terminates by input.unit_count - unit
+    {
+        transition unit < input.unit_count {
+            true -> {
+                let owner: u32 = unit_word(input, unit, 0);
+                let src_start: u32 = unit_word(input, unit, 1);
+                let src_end: u32 = unit_word(input, unit, 2);
+                let path: @[u8] = unit_path(input, unit);
+                transition owner < input.package_count && src_start <= src_end && src_end <= input.buffer_length && relative_path_valid(path)
+                        && !has_product_unit(input, unit, owner, path) {
+                    true -> units(input, unit + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
         }
     }
 }
@@ -243,22 +267,28 @@ machine build_table_word(
     units: u32,
     field: u32
 ) -> u32
-reaches |process_exit|::ProcessExit
+    reaches |process_exit|::ProcessExit
 {
-    let product_words: u64 = input.package_count as u64 * 3 + input.edge_count as u64 * 4
-        + input.unit_count as u64 * 5;
+    let product_words: u64 = input.package_count as u64 * 3 + input.edge_count as u64 * 4 + input.unit_count as u64 * 5;
     let offset: u64 = selections as u64 * 2 + units as u64 * 5 + field as u64;
     |input_packet|::row_word(input, product_words + offset)
 }
 
-machine build_source_word(input: @|input_packet|::ConstructionInput, unit: u32, field: u32) -> u32
-reaches |process_exit|::ProcessExit
+machine build_source_word(
+    input: @|input_packet|::ConstructionInput,
+    unit: u32,
+    field: u32
+) -> u32
+    reaches |process_exit|::ProcessExit
 {
     build_table_word(input, input.package_count, unit, field)
 }
 
-machine build_source_path(input: @|input_packet|::ConstructionInput, unit: u32) -> @[u8]
-reaches |process_exit|::ProcessExit
+machine build_source_path(
+    input: @|input_packet|::ConstructionInput,
+    unit: u32
+) -> @[u8]
+    reaches |process_exit|::ProcessExit
 {
     let start: u64 = build_source_word(input, unit, 3) as u64;
     let end: u64 = build_source_word(input, unit, 4) as u64;
@@ -271,10 +301,11 @@ machine has_build_file(
     supplier: u32,
     path: @[u8]
 ) -> bool
-reaches |process_exit|::ProcessExit
-terminates?
+    reaches |process_exit|::ProcessExit
 {
-    transition { _ -> scan(input, limit, supplier, path, 0) }
+    transition {
+        _ -> scan(input, limit, supplier, path, 0)
+    }
 
     machine scan(
         input: @|input_packet|::ConstructionInput,
@@ -282,190 +313,217 @@ terminates?
         supplier: u32,
         path: @[u8],
         unit: u32
-    ) -> bool terminates? {
-        transition unit < limit {
-            true -> file(input, limit, supplier, path, unit),
-            _ -> false
-        }
-    }
-
-    machine file(
-        input: @|input_packet|::ConstructionInput,
-        limit: u32,
-        supplier: u32,
-        path: @[u8],
-        unit: u32
     ) -> bool
-    requires unit < limit
-    terminates?
+        requires unit <= limit
+        terminates by limit - unit
     {
-        transition build_source_word(input, unit, 0) == supplier
-            && same_path(build_source_path(input, unit), path) {
-            true -> true,
-            _ -> scan(input, limit, supplier, path, unit + 1)
+        transition unit < limit {
+            true -> {
+                transition build_source_word(input, unit, 0) == supplier && same_path(build_source_path(input, unit), path) {
+                    true -> true,
+                    _ -> scan(input, limit, supplier, path, unit + 1)
+                }
+            },
+            _ -> false
         }
     }
 }
 
-machine unique_core(input: @|input_packet|::ConstructionInput, supplier: u32) -> bool
-reaches |process_exit|::ProcessExit
-terminates?
+machine unique_core(
+    input: @|input_packet|::ConstructionInput,
+    supplier: u32
+) -> bool
+    reaches |process_exit|::ProcessExit
 {
     transition package_word(input, supplier, 2) == 1 {
         true -> scan(input, supplier, 0),
         _ -> false
     }
 
-    machine scan(input: @|input_packet|::ConstructionInput, supplier: u32, pkg: u32) -> bool terminates? {
-        transition pkg < input.package_count {
-            true -> check(input, supplier, pkg),
-            _ -> true
-        }
-    }
-
-    machine check(input: @|input_packet|::ConstructionInput, supplier: u32, pkg: u32) -> bool
-    requires pkg < input.package_count
-    terminates?
+    machine scan(
+        input: @|input_packet|::ConstructionInput,
+        supplier: u32,
+        pkg: u32
+    ) -> bool
+        requires pkg <= input.package_count
+        terminates by input.package_count - pkg
     {
-        transition pkg != supplier && package_word(input, pkg, 2) == 1 {
-            true -> false,
-            _ -> scan(input, supplier, pkg + 1)
+        transition pkg < input.package_count {
+            true -> {
+                transition pkg != supplier && package_word(input, pkg, 2) == 1 {
+                    true -> false,
+                    _ -> scan(input, supplier, pkg + 1)
+                }
+            },
+            _ -> true
         }
     }
 }
 
-public machine build_evidence_valid(input: @|input_packet|::ConstructionInput) -> bool
-reaches |process_exit|::ProcessExit
-terminates?
+public machine build_evidence_valid(
+    input: @|input_packet|::ConstructionInput
+) -> bool
+    reaches |process_exit|::ProcessExit
 {
-    transition { _ -> sources(input, 0) }
+    sources(input, 0) && entries(input, 0)
 
-    machine sources(input: @|input_packet|::ConstructionInput, unit: u32) -> bool terminates? {
-        transition unit < input.build_unit_count {
-            true -> file(input, unit),
-            _ -> entries(input, 0)
-        }
-    }
-
-    machine file(input: @|input_packet|::ConstructionInput, unit: u32) -> bool
-    requires unit < input.build_unit_count
-    terminates?
+    machine sources(
+        input: @|input_packet|::ConstructionInput,
+        unit: u32
+    ) -> bool
+        requires unit <= input.build_unit_count
+        terminates by input.build_unit_count - unit
     {
-        let supplier: u32 = build_source_word(input, unit, 0);
-        let start: u32 = build_source_word(input, unit, 1);
-        let end: u32 = build_source_word(input, unit, 2);
-        let path: @[u8] = build_source_path(input, unit);
-        transition supplier < input.package_count
-            && start <= end && end <= input.buffer_length
-            && relative_path_valid(path)
-            && !has_build_file(input, unit, supplier, path) {
-            true -> sources(input, unit + 1),
-            _ -> false
-        }
-    }
-
-    machine entries(input: @|input_packet|::ConstructionInput, requester: u32) -> bool terminates? {
-        transition requester < input.package_count {
-            true -> entry(input, requester),
+        transition unit < input.build_unit_count {
+            true -> {
+                let supplier: u32 = build_source_word(input, unit, 0);
+                let start: u32 = build_source_word(input, unit, 1);
+                let end: u32 = build_source_word(input, unit, 2);
+                let path: @[u8] = build_source_path(input, unit);
+                transition supplier < input.package_count && start <= end && end <= input.buffer_length && relative_path_valid(path) && !has_build_file(
+                        input,
+                        unit,
+                        supplier,
+                        path
+                    ) {
+                    true -> sources(input, unit + 1),
+                    _ -> false
+                }
+            },
             _ -> true
         }
     }
 
-    machine entry(input: @|input_packet|::ConstructionInput, requester: u32) -> bool
-    requires requester < input.package_count
-    terminates?
+    machine entries(
+        input: @|input_packet|::ConstructionInput,
+        requester: u32
+    ) -> bool
+        requires requester <= input.package_count
+        terminates by input.package_count - requester
     {
-        let owner: u32 = build_table_word(input, requester, 0, 0);
-        let unit: u32 = build_table_word(input, requester, 0, 1);
-        transition owner == requester && unit < input.build_unit_count {
-            true -> selected(input, requester, unit),
-            _ -> false
+        transition requester < input.package_count {
+            true -> {
+                let owner: u32 = build_table_word(input, requester, 0, 0);
+                let unit: u32 = build_table_word(input, requester, 0, 1);
+                transition owner == requester && unit < input.build_unit_count && selected_ok(input, requester, unit) {
+                    true -> entries(input, requester + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
         }
     }
 
-    machine selected(input: @|input_packet|::ConstructionInput, requester: u32, unit: u32) -> bool
-    requires requester < input.package_count
-    terminates?
-    {
+    machine selected_ok(
+        input: @|input_packet|::ConstructionInput,
+        requester: u32,
+        unit: u32
+    ) -> bool {
         let supplier: u32 = build_source_word(input, unit, 0);
         let path: @[u8] = build_source_path(input, unit);
         let local: bool = supplier == requester && same_path(path, "build.omg");
-        let fallback: bool = same_path(path, "defaults/build.omg")
-            && unique_core(input, supplier)
-            && !has_build_file(input, input.build_unit_count, requester, "build.omg");
-        transition local || fallback {
-            true -> entries(input, requester + 1),
-            _ -> false
-        }
+        let fallback: bool = same_path(path, "defaults/build.omg") && unique_core(input, supplier) && !has_build_file(
+            input,
+            input.build_unit_count,
+            requester,
+            "build.omg"
+        );
+        local || fallback
     }
 }
 
 // Check the complete closed source-set input before any effects.
 // Rejects malformed Product rows or invalid/foreign Build rows with status 253
 // and zero stdout bytes. Returns normally when the closed source set is valid.
-public machine check_closed_input(input: @|input_packet|::ConstructionInput)
-reaches |process_exit|::ProcessExit
-terminates?
+public machine check_closed_input(
+    input: @|input_packet|::ConstructionInput
+)
+    reaches |process_exit|::ProcessExit
 {
     transition product_tables_valid(input) {
         true -> check_build(input),
         _ -> |input_packet|::malformed()
     }
 
-    machine check_build(input: @|input_packet|::ConstructionInput) terminates? {
+    machine check_build(
+        input: @|input_packet|::ConstructionInput
+    ) {
         transition input.has_build_sources {
             true -> validate_build(input),
-            _ -> {}
+            _ -> {
+            }
         }
     }
 
-    machine validate_build(input: @|input_packet|::ConstructionInput) terminates? {
+    machine validate_build(
+        input: @|input_packet|::ConstructionInput
+    ) {
         transition build_evidence_valid(input) {
-            true -> {},
+            true -> {
+            },
             _ -> |input_packet|::malformed()
         }
     }
 }
 
-public machine entry_source_start(input: @|input_packet|::ConstructionInput) -> u64
-reaches |process_exit|::ProcessExit
+public machine entry_source_start(
+    input: @|input_packet|::ConstructionInput
+) -> u64
+    reaches |process_exit|::ProcessExit
 {
     unit_word(input, input.entry_unit, 1) as u64
 }
 
-public machine entry_source_end(input: @|input_packet|::ConstructionInput) -> u64
-reaches |process_exit|::ProcessExit
+public machine entry_source_end(
+    input: @|input_packet|::ConstructionInput
+) -> u64
+    reaches |process_exit|::ProcessExit
 {
     unit_word(input, input.entry_unit, 2) as u64
 }
 
-public machine unit_owner_role(input: @|input_packet|::ConstructionInput, unit: u32) -> u32
-reaches |process_exit|::ProcessExit
+public machine unit_owner_role(
+    input: @|input_packet|::ConstructionInput,
+    unit: u32
+) -> u32
+    reaches |process_exit|::ProcessExit
 {
     let owner: u32 = unit_word(input, unit, 0);
     package_word(input, owner, 2)
 }
 
-public machine unit_source_start(input: @|input_packet|::ConstructionInput, unit: u32) -> u64
-reaches |process_exit|::ProcessExit
+public machine unit_source_start(
+    input: @|input_packet|::ConstructionInput,
+    unit: u32
+) -> u64
+    reaches |process_exit|::ProcessExit
 {
     unit_word(input, unit, 1) as u64
 }
 
-public machine unit_source_end(input: @|input_packet|::ConstructionInput, unit: u32) -> u64
-reaches |process_exit|::ProcessExit
+public machine unit_source_end(
+    input: @|input_packet|::ConstructionInput,
+    unit: u32
+) -> u64
+    reaches |process_exit|::ProcessExit
 {
     unit_word(input, unit, 2) as u64
 }
 
-public machine build_file_start(input: @|input_packet|::ConstructionInput, unit: u32) -> u64
-reaches |process_exit|::ProcessExit
+public machine build_file_start(
+    input: @|input_packet|::ConstructionInput,
+    unit: u32
+) -> u64
+    reaches |process_exit|::ProcessExit
 {
     build_source_word(input, unit, 1) as u64
 }
 
-public machine build_file_end(input: @|input_packet|::ConstructionInput, unit: u32) -> u64
-reaches |process_exit|::ProcessExit
+public machine build_file_end(
+    input: @|input_packet|::ConstructionInput,
+    unit: u32
+) -> u64
+    reaches |process_exit|::ProcessExit
 {
     build_source_word(input, unit, 2) as u64
 }

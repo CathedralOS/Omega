@@ -5,8 +5,11 @@ use {omega}/language/core/process/process_exit.omg as exit;
 use {omega}/language/core/numeric/numeric_policy.omg as policy;
 use {system}/console.omg;
 
-machine entry_start() reaches |process|::StandardInput + |process|::StandardOutput + |exit|::ProcessExit
-blocks? terminates? {
+machine entry_start()
+    reaches |process|::StandardInput + |process|::StandardOutput + |exit|::ProcessExit
+    blocks?
+    terminates?
+{
     mutable name: [u8; 96];
     let read: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable name[..]);
     transition read {
@@ -14,22 +17,40 @@ blocks? terminates? {
         |console|::LineReadResult::LineComplete { count } -> newline(@name, count),
         _ -> |exit|::ProcessExit::exit_process(2)
     }
-    machine newline(name: @[u8; 96], count: u64) terminates? {
+    machine newline(
+        name: @[u8; 96],
+        count: u64
+    ) {
         transition count > 0 && count <= 96 {
             true -> line_name(name, count - 1),
             false -> |exit|::ProcessExit::exit_process(2)
         }
     }
-    machine line_name(name: @[u8; 96], size: u64) terminates? {
+    machine line_name(
+        name: @[u8; 96],
+        size: u64
+    ) {
         transition {
             size > 0 && size <= 96 -> last(name, size, name[size - 1]),
             _ -> |exit|::ProcessExit::exit_process(2)
         }
     }
-    machine last(name: @[u8; 96], size: u64, byte: u8) requires size > 0 terminates? {
-        transition byte == 13 { true -> choose(name, size - 1), false -> choose(name, size) }
+    machine last(
+        name: @[u8; 96],
+        size: u64,
+        byte: u8
+    )
+        requires size > 0
+    {
+        transition byte == 13 {
+            true -> choose(name, size - 1),
+            false -> choose(name, size)
+        }
     }
-    machine choose(name: @[u8; 96], count: u64) terminates? {
+    machine choose(
+        name: @[u8; 96],
+        count: u64
+    ) {
         transition count <= 96 {
             true -> emit(|cases|::named(name[..count])),
             false -> |exit|::ProcessExit::exit_process(2)
@@ -37,7 +58,11 @@ blocks? terminates? {
     }
 }
 
-machine emit(fixture: |cases|::Fixture) reaches |process|::StandardOutput + |exit|::ProcessExit {
+machine emit(
+    fixture: |cases|::Fixture
+)
+    reaches |process|::StandardOutput + |exit|::ProcessExit
+{
     let entry_name: @[u8] = "entry";
     mutable plan: |packet|::Writer;
     |cases|::declare(@mutable plan, fixture, entry_name);
@@ -59,9 +84,20 @@ machine emit(fixture: |cases|::Fixture) reaches |process|::StandardOutput + |exi
         |exit|::ProcessExit::exit_process(0);
     }
 }
-machine version_of(fixture: |cases|::Fixture) -> u64 {
-    transition fixture in |cases|::Fixture::ValidV1NoBuildSources { true -> 1, false -> 2 }
+machine version_of(
+    fixture: |cases|::Fixture
+) -> u64 {
+    transition fixture in |cases|::Fixture::ValidV1NoBuildSources {
+        true -> 1,
+        false -> 2
+    }
 }
-machine declared_size(fixture: |cases|::Fixture, actual: u64) -> u64 {
-    transition fixture in |cases|::Fixture::RejectOverCapacityBuffer { true -> 4194305, false -> actual }
+machine declared_size(
+    fixture: |cases|::Fixture,
+    actual: u64
+) -> u64 {
+    transition fixture in |cases|::Fixture::RejectOverCapacityBuffer {
+        true -> 4194305,
+        false -> actual
+    }
 }

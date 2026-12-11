@@ -22,7 +22,9 @@ public data Fixture [copy] {
     case RejectOverCapacityBuffer;
 }
 
-public machine named(name: @[u8]) -> Fixture terminates? {
+public machine named(
+    name: @[u8]
+) -> Fixture {
     transition {
         equal(name, "valid_authored_build") -> Fixture::ValidAuthoredBuild,
         equal(name, "valid_core_default_fallback") -> Fixture::ValidCoreDefaultFallback,
@@ -44,19 +46,31 @@ public machine named(name: @[u8]) -> Fixture terminates? {
     }
 }
 
-machine equal(left: @[u8], right: @[u8]) -> bool terminates? {
+machine equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool
+    terminates by left -> Slice::Length
+{
     transition {
         left.length != right.length -> false,
-        left.length > 0 && right.length > 0 -> bytes(left[0], right[0], left[1..], right[1..]),
+        left.length > 0 && right.length > 0 -> {
+            transition left[0] == right[0] {
+                true -> equal(left[1..], right[1..]),
+                false -> false
+            }
+        },
         _ -> true
-    }
-    machine bytes(a: u8, b: u8, left: @[u8], right: @[u8]) -> bool terminates? {
-        transition a == b { true -> equal(left, right), false -> false }
     }
 }
 
-public machine declare(writer: @mutable |packet|::Writer, fixture: Fixture, entry_name: @[u8])
-reaches |process|::StandardOutput + |exit|::ProcessExit {
+public machine declare(
+    writer: @mutable |packet|::Writer,
+    fixture: Fixture,
+    entry_name: @[u8]
+)
+    reaches |process|::StandardOutput + |exit|::ProcessExit
+{
     |packet|::text(writer, entry_name);
     transition fixture {
         Fixture::ValidAuthoredBuild -> valid_authored_build(writer),
@@ -79,28 +93,55 @@ reaches |process|::StandardOutput + |exit|::ProcessExit {
     }
 }
 
-machine app(writer: @mutable |packet|::Writer) reaches |process|::StandardOutput + |exit|::ProcessExit {
+machine app(
+    writer: @mutable |packet|::Writer
+)
+    reaches |process|::StandardOutput + |exit|::ProcessExit
+{
     |packet|::package(writer, "app", 0);
 }
-machine entry_unit(writer: @mutable |packet|::Writer) reaches |process|::StandardOutput + |exit|::ProcessExit {
+machine entry_unit(
+    writer: @mutable |packet|::Writer
+)
+    reaches |process|::StandardOutput + |exit|::ProcessExit
+{
     |packet|::unit(writer, 0, "main.omg", "machine entry() {}");
 }
-machine build_file(writer: @mutable |packet|::Writer, owner: u64, path: @[u8]) reaches |process|::StandardOutput + |exit|::ProcessExit {
+machine build_file(
+    writer: @mutable |packet|::Writer,
+    owner: u64,
+    path: @[u8]
+)
+    reaches |process|::StandardOutput + |exit|::ProcessExit
+{
     |packet|::file(writer, owner, path, "machine build() {}");
 }
-machine single_build(writer: @mutable |packet|::Writer, path: @[u8]) reaches |process|::StandardOutput + |exit|::ProcessExit {
+machine single_build(
+    writer: @mutable |packet|::Writer,
+    path: @[u8]
+)
+    reaches |process|::StandardOutput + |exit|::ProcessExit
+{
     app(writer);
     entry_unit(writer);
     |packet|::selected(writer, 0, 0);
     build_file(writer, 0, path);
 }
-machine extra_file(writer: @mutable |packet|::Writer, path: @[u8]) reaches |process|::StandardOutput + |exit|::ProcessExit {
+machine extra_file(
+    writer: @mutable |packet|::Writer,
+    path: @[u8]
+)
+    reaches |process|::StandardOutput + |exit|::ProcessExit
+{
     single_build(writer, "build.omg");
     |packet|::file(writer, 0, path, "machine f() {}");
 }
 
-machine valid_authored_build(writer: @mutable |packet|::Writer)
-reaches |process|::StandardOutput + |exit|::ProcessExit {
+machine valid_authored_build(
+    writer: @mutable |packet|::Writer
+)
+    reaches |process|::StandardOutput + |exit|::ProcessExit
+{
     app(writer);
     |packet|::package(writer, "lib", 0);
     |packet|::edge(writer, 0, 1, "lib");
@@ -113,8 +154,11 @@ reaches |process|::StandardOutput + |exit|::ProcessExit {
     build_file(writer, 1, "build.omg");
 }
 
-machine valid_core_default_fallback(writer: @mutable |packet|::Writer)
-reaches |process|::StandardOutput + |exit|::ProcessExit {
+machine valid_core_default_fallback(
+    writer: @mutable |packet|::Writer
+)
+    reaches |process|::StandardOutput + |exit|::ProcessExit
+{
     app(writer);
     |packet|::package(writer, "core", 1);
     entry_unit(writer);
@@ -124,14 +168,20 @@ reaches |process|::StandardOutput + |exit|::ProcessExit {
     build_file(writer, 1, "defaults/build.omg");
 }
 
-machine valid_v1_no_build_sources(writer: @mutable |packet|::Writer)
-reaches |process|::StandardOutput + |exit|::ProcessExit {
+machine valid_v1_no_build_sources(
+    writer: @mutable |packet|::Writer
+)
+    reaches |process|::StandardOutput + |exit|::ProcessExit
+{
     app(writer);
     entry_unit(writer);
 }
 
-machine reject_foreign_build_owner(writer: @mutable |packet|::Writer)
-reaches |process|::StandardOutput + |exit|::ProcessExit {
+machine reject_foreign_build_owner(
+    writer: @mutable |packet|::Writer
+)
+    reaches |process|::StandardOutput + |exit|::ProcessExit
+{
     app(writer);
     |packet|::package(writer, "other", 0);
     entry_unit(writer);
@@ -141,8 +191,11 @@ reaches |process|::StandardOutput + |exit|::ProcessExit {
     build_file(writer, 1, "build.omg");
 }
 
-machine reject_default_when_local_build_exists(writer: @mutable |packet|::Writer)
-reaches |process|::StandardOutput + |exit|::ProcessExit {
+machine reject_default_when_local_build_exists(
+    writer: @mutable |packet|::Writer
+)
+    reaches |process|::StandardOutput + |exit|::ProcessExit
+{
     app(writer);
     |packet|::package(writer, "core", 1);
     entry_unit(writer);
@@ -153,8 +206,11 @@ reaches |process|::StandardOutput + |exit|::ProcessExit {
     build_file(writer, 1, "defaults/build.omg");
 }
 
-machine reject_default_from_non_core(writer: @mutable |packet|::Writer)
-reaches |process|::StandardOutput + |exit|::ProcessExit {
+machine reject_default_from_non_core(
+    writer: @mutable |packet|::Writer
+)
+    reaches |process|::StandardOutput + |exit|::ProcessExit
+{
     app(writer);
     |packet|::package(writer, "helper", 0);
     entry_unit(writer);
@@ -164,8 +220,11 @@ reaches |process|::StandardOutput + |exit|::ProcessExit {
     build_file(writer, 1, "defaults/build.omg");
 }
 
-machine reject_default_with_duplicate_core(writer: @mutable |packet|::Writer)
-reaches |process|::StandardOutput + |exit|::ProcessExit {
+machine reject_default_with_duplicate_core(
+    writer: @mutable |packet|::Writer
+)
+    reaches |process|::StandardOutput + |exit|::ProcessExit
+{
     app(writer);
     |packet|::package(writer, "core_a", 1);
     |packet|::package(writer, "core_b", 1);
@@ -178,8 +237,11 @@ reaches |process|::StandardOutput + |exit|::ProcessExit {
     build_file(writer, 2, "build.omg");
 }
 
-machine reject_duplicate_build_file_path(writer: @mutable |packet|::Writer)
-reaches |process|::StandardOutput + |exit|::ProcessExit {
+machine reject_duplicate_build_file_path(
+    writer: @mutable |packet|::Writer
+)
+    reaches |process|::StandardOutput + |exit|::ProcessExit
+{
     app(writer);
     entry_unit(writer);
     |packet|::selected(writer, 0, 0);
@@ -187,8 +249,11 @@ reaches |process|::StandardOutput + |exit|::ProcessExit {
     build_file(writer, 0, "build.omg");
 }
 
-machine reject_out_of_order_requester(writer: @mutable |packet|::Writer)
-reaches |process|::StandardOutput + |exit|::ProcessExit {
+machine reject_out_of_order_requester(
+    writer: @mutable |packet|::Writer
+)
+    reaches |process|::StandardOutput + |exit|::ProcessExit
+{
     app(writer);
     |packet|::package(writer, "lib", 0);
     entry_unit(writer);
