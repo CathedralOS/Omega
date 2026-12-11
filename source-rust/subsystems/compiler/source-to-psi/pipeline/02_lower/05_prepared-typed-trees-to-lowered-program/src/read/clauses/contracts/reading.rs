@@ -248,6 +248,7 @@ impl Program<'_> {
                 }
             }
         };
+        let read = read?;
         let mut text = ClauseText {
             source: arguments
                 .first()
@@ -263,7 +264,7 @@ impl Program<'_> {
             self.write_clause_text(scope.slots, argument, &mut text);
         }
         text.push_text(")");
-        Ok((read?, text))
+        Ok((read, text))
     }
 
     /// The argument and frame that bind this parameter.
@@ -357,6 +358,19 @@ impl Program<'_> {
         }
     }
 
+    fn has_guarded_false_disjunct(&self, expression: ExpressionHandle) -> bool {
+        if expression.is_valid()
+            && let ExpressionNode::Binary(binary) =
+                self.typed.expression_table.expression(expression)
+            && binary.operator == BinaryOperator::Or
+        {
+            self.has_guarded_false_disjunct(binary.left)
+                || self.has_guarded_false_disjunct(binary.right)
+        } else {
+            self.guarded_false(expression)
+        }
+    }
+
     /// Reads all disjuncts before simplifying so `true` cannot skip arithmetic
     /// that needs a safety check. Reuses the canonical representation for `!=`.
     pub(super) fn disjunctive_clause(
@@ -367,11 +381,13 @@ impl Program<'_> {
     ) -> Checked<Proposition> {
         let saved = self.enclosing_requires.len();
         let read = (|| {
-            let mut disjuncts = Vec::new();
-            for &operand in operands {
+            let mut disjuncts = Vec::with_capacity(operands.len());
+            for (index, &operand) in operands.iter().enumerate() {
                 let mut clause = self.clause(id, scope, operand)?;
                 // The next alternative runs only when the left operand is false.
-                self.enclosing_requires.push(negated(clause.clone()));
+                if index + 1 < operands.len() {
+                    self.enclosing_requires.push(negated(clause.clone()));
+                }
                 match &mut clause {
                     Proposition::Disjunction(inner) => disjuncts.extend(std::mem::take(inner)),
                     _ => disjuncts.push(clause),
@@ -695,11 +711,6 @@ impl Program<'_> {
             ));
         }
         let expr_origin = SourceOrigin::of(typed.expression_table.source_span(expression));
-        if let ExpressionNode::Call(call) = typed.expression_table.expression(expression)
-            && let Some((predicate, argument)) = self.byte_observation_clause_call(id, call)?
-        {
-            return self.byte_predicate_clause(id, scope, predicate, argument);
-        }
         let binary = match typed.expression_table.expression(expression) {
             ExpressionNode::Match(matched) => {
                 return self.contract_match(id, scope, expression, matched, |program, arm| {
@@ -727,6 +738,9 @@ impl Program<'_> {
                 });
             }
             ExpressionNode::Call(call) => {
+                if let Some((predicate, argument)) = self.byte_observation_clause_call(id, call)? {
+                    return self.byte_predicate_clause(id, scope, predicate, argument);
+                }
                 if let Some(predicate) = self.numeric_comparison_clause(id, scope, call)? {
                     return Ok(predicate);
                 }
@@ -900,12 +914,15 @@ impl Program<'_> {
             }
             // In `a && f(x)`, `f(x)` is evaluated only when `a` holds, so
             // left conjuncts are added as premises before reading the right.
-            let mut conjuncts = Vec::new();
             let mut left = self.clause(id, scope, binary.left)?;
-            match &mut left {
-                Proposition::Conjunction(inner) => conjuncts.extend(std::mem::take(inner)),
-                _ => conjuncts.push(left),
-            }
+            let mut conjuncts = match &mut left {
+                Proposition::Conjunction(inner) => std::mem::take(inner),
+                _ => {
+                    let mut conjuncts = Vec::with_capacity(2);
+                    conjuncts.push(left);
+                    conjuncts
+                }
+            };
             let saved = self.enclosing_requires.len();
             self.enclosing_requires.extend(conjuncts.iter().cloned());
             let right = self.clause(id, scope, binary.right);
@@ -920,24 +937,19 @@ impl Program<'_> {
             return canonical::conjunction(conjuncts, id);
         }
         if operator == BinaryOperator::Or {
-            if scope.subject.is_none() {
+            if scope.subject.is_none() && self.has_guarded_false_disjunct(expression) {
                 let mut disjuncts = Vec::new();
                 self.connective_parts(expression, BinaryOperator::Or, &mut disjuncts);
-                if disjuncts
-                    .iter()
-                    .any(|disjunct| self.guarded_false(*disjunct))
-                {
-                    let (vacuous, open): (Vec<_>, Vec<_>) = disjuncts
-                        .into_iter()
-                        .partition(|disjunct| self.guarded_false(*disjunct));
-                    let owner = self.contract_operator_owner(id, scope)?;
-                    self.skip_vacuous_disjuncts(id, owner, expression, &vacuous)?;
-                    return match open[..] {
-                        [only] => self.clause(id, scope, only),
-                        [] => Ok(Proposition::Falsehood),
-                        _ => self.disjunctive_clause(id, scope, &open),
-                    };
-                }
+                let (vacuous, open): (Vec<_>, Vec<_>) = disjuncts
+                    .into_iter()
+                    .partition(|disjunct| self.guarded_false(*disjunct));
+                let owner = self.contract_operator_owner(id, scope)?;
+                self.skip_vacuous_disjuncts(id, owner, expression, &vacuous)?;
+                return match open[..] {
+                    [only] => self.clause(id, scope, only),
+                    [] => Ok(Proposition::Falsehood),
+                    _ => self.disjunctive_clause(id, scope, &open),
+                };
             }
             return self.disjunctive_clause(id, scope, &[binary.left, binary.right]);
         }
