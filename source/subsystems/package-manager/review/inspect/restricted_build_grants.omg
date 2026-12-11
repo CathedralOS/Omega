@@ -1,0 +1,483 @@
+// Restricted build grant admission across deployments and ungranted request formatting.
+// Mirrors `source-rust/subsystems/package-manager/review/restricted_build_grants.rs` 1:1.
+
+use rendering.omg as ren;
+
+public const ORIGIN_MATCH_OK: u8 = 0u8;
+public const ORIGIN_MATCH_NONE: u8 = 1u8;
+public const ORIGIN_MATCH_AMBIGUOUS: u8 = 2u8;
+public const ORIGIN_MATCH_NAME_CONFLICT: u8 = 3u8;
+
+public data RequestPathStep [copy] {
+    alias: |ren|::TextSpan;
+    target: [u8; 32];
+}
+
+public data UngrantedRestrictedBuildRequestView [copy] {
+    package_digest: [u8; 32];
+    purpose: u8;
+    target: |ren|::TextSpan;
+    has_build_host: bool;
+    build_host: |ren|::TextSpan;
+    meaning: |ren|::TextSpan;
+    has_call_path: bool;
+    call_path: |ren|::TextSpan;
+    has_request_path: bool;
+    path_root: [u8; 32];
+    path_steps_start: u64;
+    path_steps_len: u64;
+}
+
+public data DeploymentOriginCandidate [copy] {
+    package_digest: [u8; 32];
+    name: |ren|::TextSpan;
+    lineage_digest: [u8; 32];
+    resolution_digest: [u8; 32];
+    navigation_digest: [u8; 32];
+}
+
+public data OriginMatchResult [copy] {
+    status: u8;
+    matched_index: u64;
+}
+
+public data DeploymentGrantSlice [copy] {
+    rows_start: u64;
+    rows_len: u64;
+}
+
+machine digest32_eq(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> bool {
+    scan(a, b, 0u64)
+
+    machine scan(
+        a: @[u8; 32],
+        b: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32u64
+        terminates by 32u64 - i
+    {
+        transition i < 32u64 {
+            true ->
+                match a[i] == b[i] {
+                    true -> scan(a, b, i + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine bytes_cmp(
+    a: @[u8],
+    b: @[u8]
+) -> i8 {
+    let n: u64 = match a.length <= b.length {
+        true -> a.length,
+        _ -> b.length
+    };
+    scan(a, b, n, 0u64)
+
+    machine scan(
+        a: @[u8],
+        b: @[u8],
+        n: u64,
+        i: u64
+    ) -> i8
+        requires n <= a.length && n <= b.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            true ->
+                match a[i] < b[i] {
+                    true -> -1i8,
+                    _ ->
+                        match a[i] > b[i] {
+                            true -> 1i8,
+                            _ -> scan(a, b, n, i + 1u64)
+                        }
+                },
+            _ ->
+                match a.length < b.length {
+                    true -> -1i8,
+                    _ ->
+                        match a.length > b.length {
+                            true -> 1i8,
+                            _ -> 0i8
+                        }
+                }
+        }
+    }
+}
+
+machine write_span(
+    w: @mutable |ren|::TextWriter,
+    buf: @mutable [u8],
+    pool: @[u8],
+    s: |ren|::TextSpan
+) -> u8 {
+    match s.start <= pool.length && s.len <= pool.length - s.start {
+        false -> |ren|::RENDER_ERR_CAPACITY,
+        _ -> |ren|::writer_push(w, buf, @pool[s.start..s.start + s.len])
+    }
+}
+
+machine write_span_quoted(
+    w: @mutable |ren|::TextWriter,
+    buf: @mutable [u8],
+    pool: @[u8],
+    s: |ren|::TextSpan
+) -> u8 {
+    match s.start <= pool.length && s.len <= pool.length - s.start {
+        false -> |ren|::RENDER_ERR_CAPACITY,
+        _ -> |ren|::writer_push_quoted(w, buf, @pool[s.start..s.start + s.len])
+    }
+}
+
+// Mirrors `UngrantedRestrictedBuildRequest::fmt` in `restricted_build_grants.rs:50-79`.
+public machine render_ungranted_restricted_build_request(
+    w: @mutable |ren|::TextWriter,
+    buf: @mutable [u8],
+    pool: @[u8],
+    req: @UngrantedRestrictedBuildRequestView,
+    steps: @[RequestPathStep]
+) -> u8 {
+    let p_pkg: [u8; 8] = "package ";
+    let p_ell: [u8; 4] = [226u8, 128u8, 166u8, 32u8]; // "… "
+    let p_prod: [u8; 8] = "product ";
+    let p_bld: [u8; 6] = "build ";
+    let p_occ: [u8; 26] = " occurrence requests:\n    ";
+    let p_call: [u8; 15] = "    call path: ";
+    let p_host: [u8; 15] = "    build host ";
+    let p_path: [u8; 9] = "    path ";
+    let p_none: [u8; 13] = "    path none";
+
+    match |ren|::writer_push(w, buf, @p_pkg[..]) != |ren|::RENDER_OK {
+        true -> |ren|::RENDER_ERR_CAPACITY,
+        _ ->
+            match |ren|::writer_push_hex(w, buf, @req.package_digest[0u64..4u64]) != |ren|::RENDER_OK {
+                true -> |ren|::RENDER_ERR_CAPACITY,
+                _ ->
+                    match |ren|::writer_push(w, buf, @p_ell[..]) != |ren|::RENDER_OK {
+                        true -> |ren|::RENDER_ERR_CAPACITY,
+                        _ -> {
+                            let purp_st: u8 = match req.purpose == |ren|::PURPOSE_PRODUCT {
+                                true -> |ren|::writer_push(w, buf, @p_prod[..]),
+                                _ -> |ren|::writer_push(w, buf, @p_bld[..])
+                            };
+                            match purp_st != |ren|::RENDER_OK {
+                                true -> |ren|::RENDER_ERR_CAPACITY,
+                                _ ->
+                                    match write_span(w, buf, pool, req.target) != |ren|::RENDER_OK {
+                                        true -> |ren|::RENDER_ERR_CAPACITY,
+                                        _ ->
+                                            match |ren|::writer_push(w, buf, @p_occ[..]) != |ren|::RENDER_OK {
+                                                true -> |ren|::RENDER_ERR_CAPACITY,
+                                                _ ->
+                                                    match write_span(w, buf, pool, req.meaning) != |ren|::RENDER_OK {
+                                                        true -> |ren|::RENDER_ERR_CAPACITY,
+                                                        _ ->
+                                                            match |ren|::writer_push_byte(w, buf, 10u8) != |ren|::RENDER_OK {
+                                                                true -> |ren|::RENDER_ERR_CAPACITY,
+                                                                _ -> {
+                                                                    let cp_st: u8 = match req.has_call_path {
+                                                                        false -> |ren|::RENDER_OK,
+                                                                        _ ->
+                                                                            match |ren|::writer_push(w, buf, @p_call[..]) != |ren|::RENDER_OK {
+                                                                                true -> |ren|::RENDER_ERR_CAPACITY,
+                                                                                _ ->
+                                                                                    match write_span_quoted(w, buf, pool, req.call_path) != |ren|::RENDER_OK {
+                                                                                        true -> |ren|::RENDER_ERR_CAPACITY,
+                                                                                        _ -> |ren|::writer_push_byte(w, buf, 10u8)
+                                                                                    }
+                                                                            }
+                                                                    };
+                                                                    match cp_st != |ren|::RENDER_OK {
+                                                                        true -> |ren|::RENDER_ERR_CAPACITY,
+                                                                        _ -> {
+                                                                            let bh_st: u8 = match req.has_build_host {
+                                                                                false -> |ren|::RENDER_OK,
+                                                                                _ ->
+                                                                                    match |ren|::writer_push(w, buf, @p_host[..]) != |ren|::RENDER_OK {
+                                                                                        true -> |ren|::RENDER_ERR_CAPACITY,
+                                                                                        _ ->
+                                                                                            match write_span(w, buf, pool, req.build_host) != |ren|::RENDER_OK {
+                                                                                                true -> |ren|::RENDER_ERR_CAPACITY,
+                                                                                                _ -> |ren|::writer_push_byte(w, buf, 10u8)
+                                                                                            }
+                                                                                    }
+                                                                            };
+                                                                            match bh_st != |ren|::RENDER_OK {
+                                                                                true -> |ren|::RENDER_ERR_CAPACITY,
+                                                                                _ ->
+                                                                                    match !req.has_request_path {
+                                                                                        true -> |ren|::writer_push(w, buf, @p_none[..]),
+                                                                                        _ ->
+                                                                                            match req.path_steps_start <= steps.length && req.path_steps_len <= steps.length - req.path_steps_start {
+                                                                                                false -> |ren|::RENDER_ERR_CAPACITY,
+                                                                                                _ ->
+                                                                                                    match |ren|::writer_push(w, buf, @p_path[..]) != |ren|::RENDER_OK {
+                                                                                                        true -> |ren|::RENDER_ERR_CAPACITY,
+                                                                                                        _ ->
+                                                                                                            match |ren|::writer_push_hex(
+                                                                                                                    w,
+                                                                                                                    buf,
+                                                                                                                    @req.path_root[..]
+                                                                                                                ) != |ren|::RENDER_OK {
+                                                                                                                true -> |ren|::RENDER_ERR_CAPACITY,
+                                                                                                                _ -> {
+                                                                                                                    let sub: @[RequestPathStep] = @steps[req.path_steps_start..req.path_steps_start + req.path_steps_len];
+                                                                                                                    render_steps(w, buf, pool, sub, 0u64)
+                                                                                                                }
+                                                                                                            }
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine render_steps(
+        w: @mutable |ren|::TextWriter,
+        buf: @mutable [u8],
+        pool: @[u8],
+        sub: @[RequestPathStep],
+        i: u64
+    ) -> u8
+        requires i <= sub.length
+        terminates by sub.length - i
+    {
+        transition i < sub.length {
+            true -> {
+                let arrow: [u8; 4] = " -> ";
+                match |ren|::writer_push(w, buf, @arrow[..]) != |ren|::RENDER_OK {
+                    true -> |ren|::RENDER_ERR_CAPACITY,
+                    _ ->
+                        match write_span_quoted(w, buf, pool, sub[i].alias) != |ren|::RENDER_OK {
+                            true -> |ren|::RENDER_ERR_CAPACITY,
+                            _ ->
+                                match |ren|::writer_push_byte(w, buf, 32u8) != |ren|::RENDER_OK {
+                                    true -> |ren|::RENDER_ERR_CAPACITY,
+                                    _ ->
+                                        match |ren|::writer_push_hex(w, buf, @sub[i].target [..]) != |ren|::RENDER_OK {
+                                            true -> |ren|::RENDER_ERR_CAPACITY,
+                                            _ -> render_steps(w, buf, pool, sub, i + 1u64)
+                                        }
+                                }
+                        }
+                }
+            },
+            _ -> |ren|::RENDER_OK
+        }
+    }
+}
+
+// Mirrors `OccurrenceBuildGrants::for_source` lines 119-129:
+// Finds the unique candidate matching `(lineage, resolution, navigation)` and checks
+// that its package name agrees with any previously matched deployment name.
+public machine match_unique_source_origin(
+    candidates: @[DeploymentOriginCandidate],
+    pool: @[u8],
+    origin_lineage: @[u8; 32],
+    origin_resolution: @[u8; 32],
+    origin_navigation: @[u8; 32],
+    has_expected_name: bool,
+    expected_name: @[u8]
+) -> OriginMatchResult {
+    scan(candidates, pool, origin_lineage, origin_resolution, origin_navigation, has_expected_name, expected_name, 0u64, false, 0u64)
+
+    machine scan(
+        candidates: @[DeploymentOriginCandidate],
+        pool: @[u8],
+        origin_lineage: @[u8; 32],
+        origin_resolution: @[u8; 32],
+        origin_navigation: @[u8; 32],
+        has_expected_name: bool,
+        expected_name: @[u8],
+        i: u64,
+        found: bool,
+        found_idx: u64
+    ) -> OriginMatchResult
+        requires i <= candidates.length
+        terminates by candidates.length - i
+    {
+        transition i < candidates.length {
+            true -> {
+                let c: DeploymentOriginCandidate = candidates[i];
+                let matches_origin: bool = digest32_eq(@c.lineage_digest, origin_lineage) && digest32_eq(@c.resolution_digest, origin_resolution)
+                    && digest32_eq(@c.navigation_digest, origin_navigation);
+                match !matches_origin {
+                    true ->
+                        scan(
+                            candidates,
+                            pool,
+                            origin_lineage,
+                            origin_resolution,
+                            origin_navigation,
+                            has_expected_name,
+                            expected_name,
+                            i + 1u64,
+                            found,
+                            found_idx
+                        ),
+                    _ ->
+                        match found {
+                            true -> OriginMatchResult { status: ORIGIN_MATCH_AMBIGUOUS, matched_index: i },
+                            _ ->
+                                match has_expected_name {
+                                    true ->
+                                        match c.name.start <= pool.length && c.name.len <= pool.length - c.name.start {
+                                            false -> OriginMatchResult { status: ORIGIN_MATCH_NAME_CONFLICT, matched_index: i },
+                                            _ ->
+                                                match |ren|::bytes_eq(@pool[c.name.start..c.name.start + c.name.len], expected_name) {
+                                                    true ->
+                                                        scan(
+                                                            candidates,
+                                                            pool,
+                                                            origin_lineage,
+                                                            origin_resolution,
+                                                            origin_navigation,
+                                                            has_expected_name,
+                                                            expected_name,
+                                                            i + 1u64,
+                                                            true,
+                                                            i
+                                                        ),
+                                                    _ -> OriginMatchResult { status: ORIGIN_MATCH_NAME_CONFLICT, matched_index: i }
+                                                }
+                                        },
+                                    _ ->
+                                        scan(
+                                            candidates,
+                                            pool,
+                                            origin_lineage,
+                                            origin_resolution,
+                                            origin_navigation,
+                                            has_expected_name,
+                                            expected_name,
+                                            i + 1u64,
+                                            true,
+                                            i
+                                        )
+                                }
+                        }
+                }
+            },
+            _ ->
+                match found {
+                    true -> OriginMatchResult { status: ORIGIN_MATCH_OK, matched_index: found_idx },
+                    _ -> OriginMatchResult { status: ORIGIN_MATCH_NONE, matched_index: 0u64 }
+                }
+        }
+    }
+}
+
+// Binary search over a sorted slice of canonical accepted-row text spans.
+machine sorted_rows_contains(
+    rows: @[|ren|::TextSpan],
+    pool: @[u8],
+    needle: @[u8]
+) -> bool {
+    search(rows, pool, needle, 0u64, rows.length)
+
+    machine search(
+        rows: @[|ren|::TextSpan],
+        pool: @[u8],
+        needle: @[u8],
+        lo: u64,
+        span: u64
+    ) -> bool
+        requires lo <= rows.length && span <= rows.length - lo
+        terminates by span
+    {
+        transition span > 0u64 {
+            true -> {
+                let half: u64 = span / 2u64;
+                let rem: u64 = span - half;
+                match half < span && half <= rows.length - lo && rem >= 1u64 {
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let s: |ren|::TextSpan = rows[mid];
+                        match s.start <= pool.length && s.len <= pool.length - s.start {
+                            false -> false,
+                            _ -> {
+                                let cmp: i8 = bytes_cmp(@pool[s.start..s.start + s.len], needle);
+                                match cmp == 0i8 {
+                                    true -> true,
+                                    _ ->
+                                        match cmp < 0i8 {
+                                            true -> search(rows, pool, needle, mid + 1u64, rem - 1u64),
+                                            _ -> search(rows, pool, needle, lo, half)
+                                        }
+                                }
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+// Mirrors `OccurrenceBuildGrants::admits`:
+// Returns true immediately if `phase_admits` holds; otherwise requires at least one
+// deployment and that every deployment's sorted accepted restricted-build rows contain `requested_meaning`.
+public machine admits_across_deployments(
+    phase_admits: bool,
+    deployments: @[DeploymentGrantSlice],
+    accepted_rows: @[|ren|::TextSpan],
+    pool: @[u8],
+    requested_meaning: @[u8]
+) -> bool {
+    match phase_admits {
+        true -> true,
+        _ ->
+            match deployments.length == 0u64 {
+                true -> false,
+                _ -> check_all(deployments, accepted_rows, pool, requested_meaning, 0u64)
+            }
+    }
+
+    machine check_all(
+        deployments: @[DeploymentGrantSlice],
+        accepted_rows: @[|ren|::TextSpan],
+        pool: @[u8],
+        requested_meaning: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= deployments.length
+        terminates by deployments.length - i
+    {
+        transition i < deployments.length {
+            true -> {
+                let d: DeploymentGrantSlice = deployments[i];
+                match d.rows_start <= accepted_rows.length && d.rows_len <= accepted_rows.length - d.rows_start {
+                    false -> false,
+                    _ -> {
+                        let sub: @[|ren|::TextSpan] = @accepted_rows[d.rows_start..d.rows_start + d.rows_len];
+                        match sorted_rows_contains(sub, pool, requested_meaning) {
+                            true -> check_all(deployments, accepted_rows, pool, requested_meaning, i + 1u64),
+                            _ -> false
+                        }
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+}

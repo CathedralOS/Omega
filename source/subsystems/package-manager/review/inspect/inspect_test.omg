@@ -1,9 +1,21 @@
 use rendering.omg as ren;
 use source_request.omg as sreq;
 use package_change.omg as pchk;
+use restricted_build_grants.omg as rbg;
+use package_report.omg as prep;
 
 public data ReviewInspectTestBufs {
     out_buf: [u8; 2048];
+    pkgs: [|prep|::InspectionPackageRecord; 4];
+    changes: [|prep|::InspectionChangeEntry; 4];
+    ctxs: [|prep|::InspectionContextRecord; 4];
+    revs: [|prep|::InspectionReviewEntry; 4];
+    sealed: [|prep|::SealedOutputEntry; 4];
+    settled: [|ren|::TextSpan; 4];
+    origin_cands: [|rbg|::DeploymentOriginCandidate; 4];
+    path_steps: [|rbg|::RequestPathStep; 4];
+    grant_deps: [|rbg|::DeploymentGrantSlice; 4];
+    grant_rows: [|ren|::TextSpan; 8];
 }
 
 public trait ReviewInspectTests {
@@ -190,4 +202,316 @@ public machine test_package_change_gates_and_restricted_build_grants(
     req_miss[1u64] = |ren|::TextSpan { start: 5u64, len: 5u64 };
     assert_true(!|pchk|::occurrence_build_grants_admits(false, @deps[..], @acc_exact[..], @acc_rows[..], @acc_exact[..], @req_miss[..]));
     assert_true(|pchk|::occurrence_build_grants_admits(true, @deps[..], @acc_exact[..], @acc_rows[..], @acc_exact[..], @req_miss[..]));
+}
+
+machine make_d32(
+    seed: u8
+) -> [u8; 32] {
+    mutable d: [u8; 32];
+    d[0u64] = seed;
+    d[1u64] = 171u8;
+    d[2u64] = 205u8;
+    d[3u64] = 239u8;
+    d
+}
+
+public machine test_restricted_build_grant_formatting_origin_matching_and_admission(
+    bufs: @mutable ReviewInspectTestBufs
+)
+    satisfies ReviewInspectTests::run
+    crashes? Trap
+    terminates?
+{
+    let pool: [u8; 46] = "linux_x86_64run:/bin/shbuild.omgmacos_arm64dep";
+    let req_view: |rbg|::UngrantedRestrictedBuildRequestView = |rbg|::UngrantedRestrictedBuildRequestView {
+        package_digest: make_d32(18u8), // 12abcdef
+        purpose: |ren|::PURPOSE_PRODUCT,
+        target: |ren|::TextSpan { start: 0u64, len: 12u64 },
+        has_build_host: true,
+        build_host: |ren|::TextSpan { start: 32u64, len: 11u64 },
+        meaning: |ren|::TextSpan { start: 12u64, len: 11u64 },
+        has_call_path: true,
+        call_path: |ren|::TextSpan { start: 23u64, len: 9u64 },
+        has_request_path: false,
+        path_root: make_d32(1u8),
+        path_steps_start: 0u64,
+        path_steps_len: 0u64
+    };
+    mutable w: |ren|::TextWriter = |ren|::TextWriter { len: 0u64 };
+    assert_true(|rbg|::render_ungranted_restricted_build_request(@mutable w, @mutable bufs.out_buf[..], @pool[..], @req_view, @bufs.path_steps[0u64..0u64]) == |ren|::RENDER_OK);
+    let expected: [u8; 145] = "package 12abcdef… product linux_x86_64 occurrence requests:\n    run:/bin/sh\n    call path: \"build.omg\"\n    build host macos_arm64\n    path none";
+    assert_true(w.len == 145u64);
+    assert_true(|ren|::bytes_eq(@bufs.out_buf[0u64..145u64], @expected[..]));
+
+    // Origin matching: unique match ok, duplicate origin ambiguous, name mismatch rejected.
+    let names: [u8; 7] = "foo_bar";
+    let lin1: [u8; 32] = make_d32(10u8);
+    let res1: [u8; 32] = make_d32(20u8);
+    let nav1: [u8; 32] = make_d32(30u8);
+    bufs.origin_cands[0u64] = |rbg|::DeploymentOriginCandidate {
+        package_digest: make_d32(1u8),
+        name: |ren|::TextSpan { start: 0u64, len: 3u64 }, // "foo"
+        lineage_digest: lin1,
+        resolution_digest: res1,
+        navigation_digest: nav1
+    };
+    bufs.origin_cands[1u64] = |rbg|::DeploymentOriginCandidate {
+        package_digest: make_d32(2u8),
+        name: |ren|::TextSpan { start: 4u64, len: 3u64 }, // "bar"
+        lineage_digest: make_d32(99u8),
+        resolution_digest: res1,
+        navigation_digest: nav1
+    };
+    let m_ok: |rbg|::OriginMatchResult = |rbg|::match_unique_source_origin(
+        @bufs.origin_cands[0u64..2u64],
+        @names[..],
+        @lin1,
+        @res1,
+        @nav1,
+        true,
+        @names[0u64..3u64]
+    );
+    assert_true(m_ok.status == |rbg|::ORIGIN_MATCH_OK && m_ok.matched_index == 0u64);
+
+    let m_name_bad: |rbg|::OriginMatchResult = |rbg|::match_unique_source_origin(
+        @bufs.origin_cands[0u64..2u64],
+        @names[..],
+        @lin1,
+        @res1,
+        @nav1,
+        true,
+        @names[4u64..7u64]
+    );
+    assert_true(m_name_bad.status == |rbg|::ORIGIN_MATCH_NAME_CONFLICT);
+
+    bufs.origin_cands[1u64].lineage_digest = lin1;
+    let m_ambig: |rbg|::OriginMatchResult = |rbg|::match_unique_source_origin(
+        @bufs.origin_cands[0u64..2u64],
+        @names[..],
+        @lin1,
+        @res1,
+        @nav1,
+        false,
+        @names[0u64..0u64]
+    );
+    assert_true(m_ambig.status == |rbg|::ORIGIN_MATCH_AMBIGUOUS);
+
+    // Binary-search grant admission across two deployments.
+    let gpool: [u8; 15] = "env:Aenv:Benv:C";
+    bufs.grant_rows[0u64] = |ren|::TextSpan { start: 0u64, len: 5u64 };
+    bufs.grant_rows[1u64] = |ren|::TextSpan { start: 5u64, len: 5u64 };
+    bufs.grant_rows[2u64] = |ren|::TextSpan { start: 0u64, len: 5u64 };
+    bufs.grant_rows[3u64] = |ren|::TextSpan { start: 10u64, len: 5u64 };
+    bufs.grant_deps[0u64] = |rbg|::DeploymentGrantSlice { rows_start: 0u64, rows_len: 2u64 };
+    bufs.grant_deps[1u64] = |rbg|::DeploymentGrantSlice { rows_start: 2u64, rows_len: 2u64 };
+    assert_true(|rbg|::admits_across_deployments(false, @bufs.grant_deps[0u64..2u64], @bufs.grant_rows[0u64..4u64], @gpool[..], @gpool[0u64..5u64]));
+    assert_true(!|rbg|::admits_across_deployments(false, @bufs.grant_deps[0u64..2u64], @bufs.grant_rows[0u64..4u64], @gpool[..], @gpool[5u64..10u64]));
+    assert_true(!|rbg|::admits_across_deployments(false, @bufs.grant_deps[0u64..0u64], @bufs.grant_rows[0u64..4u64], @gpool[..], @gpool[0u64..5u64]));
+    assert_true(|rbg|::admits_across_deployments(true, @bufs.grant_deps[0u64..0u64], @bufs.grant_rows[0u64..4u64], @gpool[..], @gpool[5u64..10u64]));
+}
+
+public machine test_package_report_context_validation_owner_names_and_snapshots(
+    bufs: @mutable ReviewInspectTestBufs
+)
+    satisfies ReviewInspectTests::run
+    crashes? Trap
+    terminates?
+{
+    let pool: [u8; 40] = "linux_x86_64macos_arm64alphaalphaout/app";
+    let tgt_lx: |ren|::TextSpan = |ren|::TextSpan { start: 0u64, len: 12u64 };
+    let tgt_ma: |ren|::TextSpan = |ren|::TextSpan { start: 12u64, len: 11u64 };
+    let name_a1: |ren|::TextSpan = |ren|::TextSpan { start: 23u64, len: 5u64 }; // "alpha"
+    let name_a2: |ren|::TextSpan = |ren|::TextSpan { start: 28u64, len: 5u64 }; // "alpha"
+    let path_app: |ren|::TextSpan = |ren|::TextSpan { start: 33u64, len: 7u64 }; // "out/app"
+
+    let k1: [u8; 32] = make_d32(1u8);
+    let k2: [u8; 32] = make_d32(2u8);
+    let r1: [u8; 32] = make_d32(11u8);
+    let r2: [u8; 32] = make_d32(12u8);
+    let fp_old: [u8; 32] = make_d32(41u8);
+    let fp_new: [u8; 32] = make_d32(42u8);
+
+    bufs.pkgs[0u64] = |prep|::InspectionPackageRecord { key_digest: k1, resolution_digest: r1, name: name_a1 };
+    bufs.pkgs[1u64] = |prep|::InspectionPackageRecord { key_digest: k2, resolution_digest: r2, name: name_a2 };
+
+    let ctx_p: |prep|::InspectionContextRecord = |prep|::InspectionContextRecord {
+        purpose: |ren|::PURPOSE_PRODUCT,
+        target: tgt_lx,
+        has_build_profile: false,
+        build_profile: tgt_ma
+    };
+    bufs.ctxs[0u64] = ctx_p;
+    bufs.ctxs[1u64] = ctx_p;
+
+    // Sorted by key_digest (k1 < k2).
+    bufs.changes[0u64] = |prep|::InspectionChangeEntry {
+        key_digest: k1,
+        contexts_start: 0u64,
+        contexts_len: 1u64,
+        row_count: 0u64,
+        occurrence_contexts_changed: false
+    };
+    bufs.changes[1u64] = |prep|::InspectionChangeEntry {
+        key_digest: k2,
+        contexts_start: 1u64,
+        contexts_len: 1u64,
+        row_count: 1u64,
+        occurrence_contexts_changed: false
+    };
+    bufs.revs[0u64] = |prep|::InspectionReviewEntry {
+        key_digest: k1,
+        resolution_digest: r1,
+        policy_owner_digest: k1,
+        policy_target: tgt_lx,
+        context: ctx_p
+    };
+    bufs.revs[1u64] = |prep|::InspectionReviewEntry {
+        key_digest: k2,
+        resolution_digest: r2,
+        policy_owner_digest: k2,
+        policy_target: tgt_lx,
+        context: ctx_p
+    };
+
+    assert_true(|prep|::is_accepted_package_unchanged(@bufs.changes[0u64]));
+    assert_true(!|prep|::is_accepted_package_unchanged(@bufs.changes[1u64]));
+    assert_true(|prep|::find_change_by_key(@bufs.changes[0u64..2u64], @k2) == 1u64);
+
+    // Valid fresh + accepted context passes.
+    assert_true(|prep|::validate_package_inspection_context(
+        tgt_lx,
+        true,
+        tgt_lx,
+        @fp_old,
+        true,
+        false,
+        tgt_lx,
+        @fp_new,
+        true,
+        @fp_old,
+        @fp_new,
+        @bufs.pkgs[0u64..2u64],
+        @bufs.changes[0u64..2u64],
+        @bufs.ctxs[0u64..2u64],
+        @bufs.revs[0u64..2u64],
+        @pool[..]
+    ) == |prep|::REPORT_OK);
+
+    // Accepted target mismatch & fresh+unavailable refused.
+    assert_true(|prep|::validate_package_inspection_context(
+        tgt_lx,
+        true,
+        tgt_ma,
+        @fp_old,
+        false,
+        true,
+        tgt_lx,
+        @fp_new,
+        true,
+        @fp_old,
+        @fp_new,
+        @bufs.pkgs[0u64..2u64],
+        @bufs.changes[0u64..2u64],
+        @bufs.ctxs[0u64..2u64],
+        @bufs.revs[0u64..2u64],
+        @pool[..]
+    ) == |prep|::REPORT_ERR_ACCEPTED_TARGET_MISMATCH);
+    assert_true(|prep|::validate_package_inspection_context(
+        tgt_lx,
+        false,
+        tgt_lx,
+        @fp_old,
+        true,
+        true,
+        tgt_lx,
+        @fp_new,
+        false,
+        @fp_old,
+        @fp_new,
+        @bufs.pkgs[0u64..2u64],
+        @bufs.changes[0u64..2u64],
+        @bufs.ctxs[0u64..2u64],
+        @bufs.revs[0u64..2u64],
+        @pool[..]
+    ) == |prep|::REPORT_ERR_FRESH_AND_UNAVAILABLE);
+
+    // Tampered review resolution fails closed.
+    bufs.revs[1u64].resolution_digest = r1;
+    assert_true(|prep|::validate_package_inspection_context(
+        tgt_lx,
+        true,
+        tgt_lx,
+        @fp_old,
+        true,
+        false,
+        tgt_lx,
+        @fp_new,
+        true,
+        @fp_old,
+        @fp_new,
+        @bufs.pkgs[0u64..2u64],
+        @bufs.changes[0u64..2u64],
+        @bufs.ctxs[0u64..2u64],
+        @bufs.revs[0u64..2u64],
+        @pool[..]
+    ) == |prep|::REPORT_ERR_FRESH_CONTEXT_MISMATCH);
+
+    // Nominal owner disambiguation: two packages named "alpha" emit "[<hex>]::".
+    mutable out: |prep|::BoundedOutput = |prep|::bounded_output_new(512u64);
+    let sym: [u8; 3] = "Run";
+    assert_true(|prep|::render_nominal_owner_name(
+        @mutable out,
+        @mutable bufs.out_buf[..],
+        |prep|::OWNER_KIND_PACKAGE,
+        @k1,
+        @sym[..],
+        @bufs.pkgs[0u64..2u64],
+        @pool[..]
+    ) == |prep|::REPORT_OK);
+    // Expected: `"alpha"::[01abcdef0000...]::"Run"` -> length 7 + 2 + 1 + 64 + 3 + 5 = 82.
+    assert_true(out.writer.len == 82u64);
+
+    // Build snapshot summary (concise + verbose + byte ceiling enforcement).
+    bufs.settled[0u64] = path_app;
+    bufs.sealed[0u64] = |prep|::SealedOutputEntry {
+        relative_path: path_app,
+        kind: |prep|::SEALED_KIND_FILE,
+        byte_len: 128u64,
+        executable: true,
+        symlink_target: path_app
+    };
+    mutable out_snap: |prep|::BoundedOutput = |prep|::bounded_output_new(512u64);
+    assert_true(|prep|::render_build_snapshot_summary(
+        @mutable out_snap,
+        @mutable bufs.out_buf[..],
+        true,
+        true,
+        3u64,
+        1024u64,
+        @bufs.settled[0u64..1u64],
+        true,
+        @bufs.sealed[0u64..1u64],
+        @pool[..],
+        true
+    ) == |prep|::REPORT_OK);
+    let exp_snap: [u8; 173] = "build-snapshot captured-entries 3 captured-file-bytes 1024\nsettled-outputs 1\n  settled-output \"out/app\"\nsealed-outputs 1\n  sealed-output \"out/app\" file 128 bytes executable\n";
+    assert_true(out_snap.writer.len == 173u64);
+    assert_true(|ren|::bytes_eq(@bufs.out_buf[0u64..173u64], @exp_snap[..]));
+
+    // Tight byte ceiling triggers sticky REPORT_ERR_BYTE_LIMIT.
+    mutable out_tiny: |prep|::BoundedOutput = |prep|::bounded_output_new(16u64);
+    assert_true(|prep|::render_build_snapshot_summary(
+        @mutable out_tiny,
+        @mutable bufs.out_buf[..],
+        false,
+        false,
+        0u64,
+        0u64,
+        @bufs.settled[0u64..0u64],
+        false,
+        @bufs.sealed[0u64..0u64],
+        @pool[..],
+        false
+    ) == |prep|::REPORT_ERR_BYTE_LIMIT);
+    assert_true(out_tiny.failed && out_tiny.error_code == |prep|::REPORT_ERR_BYTE_LIMIT);
 }
