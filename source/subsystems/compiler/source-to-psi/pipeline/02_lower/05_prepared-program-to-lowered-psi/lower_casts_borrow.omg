@@ -10,6 +10,7 @@ use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_pratt_reduce.omg 
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_indexing.omg as lidx;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_contracts.omg as lcon;
+use representations/mono_core.omg as mcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_resources.omg as lres;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_rank.omg as lrnk;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_data_init.omg as ldin;
@@ -4272,6 +4273,47 @@ public machine emit_call_val_inst(
 ) -> |lcor|::ExprResult
     terminates?
 {
+    let empty_substitution: |mcor|::TypeSubst = |mcor|::empty_subst();
+    emit_call_val_inst_sub(
+        src,
+        prog,
+        @empty_substitution,
+        next_i,
+        next_inst_id,
+        callee_id,
+        contract_id,
+        eff_c,
+        first_ca,
+        p_cnt,
+        rty,
+        r_elem,
+        call_op,
+        ens_op,
+        pos,
+        ir
+    )
+}
+
+public machine emit_call_val_inst_sub(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    contract_substitution: @|mcor|::TypeSubst,
+    next_i: u64,
+    next_inst_id: u64,
+    callee_id: u64,
+    contract_id: u64,
+    eff_c: u64,
+    first_ca: u64,
+    p_cnt: u64,
+    rty: u16,
+    r_elem: u16,
+    call_op: u8,
+    ens_op: u8,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
     let runtime_content_call: bool = ir.erased_mode == 0 && |content_projection|::has_core_content_edge(src, prog, callee_id);
     let vid: u64 = match runtime_content_call {
         true -> {
@@ -4299,7 +4341,20 @@ public machine emit_call_val_inst(
         }
     };
     |lcor|::set_inst_contract(ir, iid, contract_id);
-    let ens_ok: bool = iid > 0 && emit_decl_contracts(src, prog, eff_c, |arena|::CONTRACT_ENSURES, ens_op, eff_c, first_ca, vid, pos, ir);
+    let ens_ok: bool = iid > 0 && |lcon|::emit_decl_contracts_imm_sub(
+        src,
+        prog,
+        eff_c,
+        |arena|::CONTRACT_ENSURES,
+        ens_op,
+        0,
+        eff_c,
+        first_ca,
+        vid,
+        contract_substitution,
+        pos,
+        ir
+    );
     let ret_base: u16 = |psi|::strip_domains(prog, rty);
     let scalar_result: bool = ret_base == |psi|::TY_UNIT || ret_base == |psi|::TY_BOOL || |psi|::int_bit_width(ret_base) > 0 || |psi|::is_float_type(ret_base);
     transition ens_ok && restore_field_args(src, prog, first_ca, p_cnt, pos, ir) && retire_call_temporaries(src, prog, first_ca, p_cnt, scalar_result, pos, ir) {

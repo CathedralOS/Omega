@@ -4996,9 +4996,10 @@ machine lower_nested_callee_args(
     {
         transition {
             |lcor|::tok_kind(ts, cur) == |lex|::TOK_RPAREN && cur < |lex|::TOK_LAST && arg_idx == p_cnt -> {
-                let out: |lcor|::ExprResult = |lcac|::emit_call_after_args(
+                let out: |lcor|::ExprResult = |lcac|::emit_specialized_call_after_args(
                     src,
                     prog,
+                    mono,
                     cur + 1,
                     callee_id,
                     contract_id,
@@ -5345,9 +5346,10 @@ public machine lower_call_by_id_ex(
     {
         transition {
             |lcor|::tok_kind(ts, i) == |lex|::TOK_RPAREN && i < |lex|::TOK_LAST && arg_idx == p_cnt -> {
-                let out: |lcor|::ExprResult = |lcac|::emit_call_after_args(
+                let out: |lcor|::ExprResult = |lcac|::emit_specialized_call_after_args(
                     src,
                     prog,
+                    mono,
                     i + 1,
                     callee_id,
                     contract_id,
@@ -5754,7 +5756,20 @@ public machine lower_inferred_generic_call(
         let rty: u16 = ret.type_id;
         transition rty != |psi|::TY_NONE && (expected_ty == |psi|::TY_NONE || rty == expected_ty || rty == |psi|::TY_NEVER) {
             true -> {
-                let out: |lcor|::ExprResult = |lcac|::emit_call_after_args(src, prog, next_i, cdid, 0, arg_vals, p_cnt, rty, ret.elem_type, pos, ir);
+                let out: |lcor|::ExprResult = |lcac|::emit_specialized_call_after_args(
+                    src,
+                    prog,
+                    mono,
+                    next_i,
+                    cdid,
+                    0,
+                    arg_vals,
+                    p_cnt,
+                    rty,
+                    ret.elem_type,
+                    pos,
+                    ir
+                );
                 |llfp|::stamp_call_arg_expectations(src, prog, mono, cdid, out.val_id, ir);
                 out
             },
@@ -6378,7 +6393,7 @@ machine lower_qpath_leaf_call(
     {
         transition {
             |lcor|::tok_kind(ts, cur) == |lex|::TOK_RPAREN && cur < |lex|::TOK_LAST && idx == p_cnt ->
-                |lcac|::emit_call_after_args(src, prog, cur + 1, callee_id, contract_id, arg_vals, p_cnt, rty, |psi|::TY_NONE, pos, ir),
+                |lcac|::emit_specialized_call_after_args(src, prog, mono, cur + 1, callee_id, contract_id, arg_vals, p_cnt, rty, |psi|::TY_NONE, pos, ir),
             idx < p_cnt && idx < 32 -> step_la(src, prog, mono, ts, cur, callee_id, contract_id, c_sub, first_p, p_cnt, idx, arg_vals, rty, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 134, pos)
         }
@@ -6533,7 +6548,7 @@ machine lower_rec_field_path_call(
     {
         transition {
             |lcor|::tok_kind(ts, cur) == |lex|::TOK_RPAREN && cur < |lex|::TOK_LAST && idx == p_cnt ->
-                |lcac|::emit_call_after_args(src, prog, cur + 1, callee_id, contract_id, arg_vals, p_cnt, rty, |psi|::TY_NONE, pos, ir),
+                |lcac|::emit_specialized_call_after_args(src, prog, mono, cur + 1, callee_id, contract_id, arg_vals, p_cnt, rty, |psi|::TY_NONE, pos, ir),
             idx < p_cnt && idx < 32 -> step_ra(src, prog, mono, prov, ts, cur, callee_id, contract_id, c_sub, first_p, p_cnt, idx, arg_vals, rty, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 134, pos)
         }
