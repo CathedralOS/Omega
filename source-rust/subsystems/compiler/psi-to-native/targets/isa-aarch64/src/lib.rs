@@ -36,6 +36,7 @@ emission:
 */
 
 pub(crate) use ::wire::codec_bytes;
+pub mod el1_cpu_features;
 mod floating_control;
 mod frame_protocol;
 pub use target_aarch64::decode_aarch64_generated_entry;

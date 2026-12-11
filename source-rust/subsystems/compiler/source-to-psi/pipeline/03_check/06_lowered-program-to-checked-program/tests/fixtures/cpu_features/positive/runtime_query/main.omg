@@ -8,7 +8,8 @@ machine main()
         false -> missing()
     }
 
-    machine supported() {}
+    machine supported() {
+    }
 
     machine missing()
         crashes Trap
