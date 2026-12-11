@@ -114,35 +114,33 @@ impl RetainedBacking {
 
 impl TerminalExecution<'_> {
     pub(crate) fn activation_token(&mut self, input: &StructuralArgument) -> Result<u64> {
+        if input.access != StructuralAccess::Owned {
+            return Err(malformed());
+        }
         self.require_owned_value_claims(input)?;
         let value = self.resolve_live_projection(input.place, &input.path, input.access)?;
         match self
             .structural_host_atoms
             .get(&StructuralRuntimePlace::from(&value))
         {
-            Some(HostStructuralPayload::Activation(token))
-                if input.access == StructuralAccess::Owned =>
-            {
-                Ok(*token)
-            }
+            Some(HostStructuralPayload::Activation(token)) => Ok(*token),
             _ => Err(malformed()),
         }
     }
 
     pub(crate) fn activation_token_borrowed(&mut self, input: &StructuralArgument) -> Result<u64> {
+        if !matches!(
+            input.access,
+            StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+        ) {
+            return Err(malformed());
+        }
         let value = self.resolve_live_projection(input.place, &input.path, input.access)?;
         match self
             .structural_host_atoms
             .get(&StructuralRuntimePlace::from(&value))
         {
-            Some(HostStructuralPayload::Activation(token))
-                if matches!(
-                    input.access,
-                    StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
-                ) =>
-            {
-                Ok(*token)
-            }
+            Some(HostStructuralPayload::Activation(token)) => Ok(*token),
             _ => Err(malformed()),
         }
     }
@@ -253,11 +251,11 @@ impl ActivationCase {
         })
     }
 
-    fn field(
+    fn field<'exec>(
         &self,
-        exec: &TerminalExecution<'_>,
+        exec: &'exec TerminalExecution<'_>,
         id: StructuralFieldId,
-    ) -> Result<StructuralFieldDeclaration> {
+    ) -> Result<&'exec StructuralFieldDeclaration> {
         let StructuralTypeShape::Sum { cases } = &exec
             .structural_declaration(self.value.structural_type)?
             .shape
@@ -266,7 +264,6 @@ impl ActivationCase {
         };
         terminal_psi::find_structural_case(cases, self.case)
             .and_then(|case| case.fields.iter().find(|f| f.id == id))
-            .cloned()
             .ok_or(malformed())
     }
 
@@ -309,9 +306,9 @@ impl ActivationCase {
         arg: &StructuralArgument,
     ) -> Result<()> {
         let field = self.field(exec, id)?;
-        let member = self.member(&field);
+        let member = self.member(field);
         let child = ConstructorValue::resolve(exec, arg)?;
-        if !field_matches_carrier(&exec.program.catalogs, &field, child.structural_type()) {
+        if !field_matches_carrier(&exec.program.catalogs, field, child.structural_type()) {
             return Err(malformed());
         }
         child.append_memberships(&member.path, &mut self.value.projected_qualifications);
@@ -323,7 +320,7 @@ impl ActivationCase {
             self.claim_paths.push(path);
         }
         if let Some(bytes) = exec.prepare_constructor_byte_field(
-            &field,
+            field,
             arg,
             &child,
             &mut self.frontier,
@@ -359,8 +356,8 @@ impl ActivationCase {
         backing: &RetainedBacking,
     ) -> Result<()> {
         let field = self.field(exec, id)?;
-        let home = self.member(&field);
-        if !field_matches_carrier(&exec.program.catalogs, &field, backing.retained_carrier) {
+        let home = self.member(field);
+        if !field_matches_carrier(&exec.program.catalogs, field, backing.retained_carrier) {
             return Err(malformed());
         }
         for suffix in &backing.claims {
@@ -407,8 +404,10 @@ impl ActivationCase {
         remaining_inputs: &[&StructuralArgument],
     ) -> Result<()> {
         let result = op.result.as_structural().ok_or(malformed())?;
-        self.value.projected_qualifications.sort();
-        self.value.projected_qualifications.dedup();
+        if self.value.projected_qualifications.len() > 1 {
+            self.value.projected_qualifications.sort();
+            self.value.projected_qualifications.dedup();
+        }
         self.storage.validate_projected_memberships(
             exec,
             &self.value,
@@ -424,10 +423,18 @@ impl ActivationCase {
                 active.push(binding);
             }
         }
-        let mut required: Vec<_> = active.iter().map(|binding| binding.path.clone()).collect();
-        required.sort();
-        self.claim_paths.sort();
-        if required != self.claim_paths {
+        let mut required: Vec<_> = active
+            .iter()
+            .map(|binding| binding.path.as_slice())
+            .collect();
+        required.sort_unstable();
+        self.claim_paths.sort_unstable();
+        if required.len() != self.claim_paths.len()
+            || required
+                .iter()
+                .zip(&self.claim_paths)
+                .any(|(expected_path, actual_path)| *expected_path != actual_path.as_slice())
+        {
             return Err(TerminalInterpretError::ClaimTransferMismatch);
         }
         for &argument in remaining_inputs {
@@ -629,7 +636,7 @@ impl TerminalExecution<'_> {
         if !self.structural_declaration(owner)?.owns_linear_claim {
             return Err(malformed());
         }
-        let member = output.member(&declaration);
+        let member = output.member(declaration);
         output.claim_paths.push(member.path.clone());
         output.storage.stage_activation_owner(member, token)?;
         output.publish(self, op, &[])
@@ -673,22 +680,21 @@ impl TerminalExecution<'_> {
         backing: RetainedBacking,
         completed: CompletedReturn,
     ) -> Result<()> {
+        if completed.destination.is_some()
+            || completed.rebound_claims.is_some()
+            || (!matches!(&completed.value, TerminalExecutionResult::Structural(_))
+                && (!completed.returned_claims.is_empty()
+                    || completed.byte_sequence.is_some()
+                    || completed.element_view.is_some()))
+        {
+            return Err(malformed());
+        }
         let result = op.result.as_structural().ok_or(malformed())?;
         let mut output = ActivationCase::new(self, result, shape.returned)?;
         output.backing(self, shape.retained, &backing)?;
         let field = output.field(self, shape.value)?;
-        let member = output.member(&field);
-        if completed.destination.is_some() || completed.rebound_claims.is_some() {
-            return Err(malformed());
-        }
+        let member = output.member(field);
         let mut cursor = self.local_structural_identities.cursor();
-        if !matches!(&completed.value, TerminalExecutionResult::Structural(_))
-            && (!completed.returned_claims.is_empty()
-                || completed.byte_sequence.is_some()
-                || completed.element_view.is_some())
-        {
-            return Err(malformed());
-        }
         match completed.value {
             TerminalExecutionResult::Unit => {
                 let valid = matches!(field.field_type, StructuralFieldType::Erased { scalar:None,.. })
@@ -743,7 +749,7 @@ impl TerminalExecution<'_> {
                     return Err(TerminalInterpretError::ClaimTransferMismatch);
                 }
                 let child = returned.observation_value();
-                if !field_matches_carrier(&self.program.catalogs, &field, child.structural_type) {
+                if !field_matches_carrier(&self.program.catalogs, field, child.structural_type) {
                     return Err(malformed());
                 }
                 let mut relocated = child.as_ref().clone();

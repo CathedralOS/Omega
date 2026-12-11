@@ -552,39 +552,23 @@ impl TerminalExecution<'_> {
             .text(shape.payload)
             .ok_or(malformed())?
             .into();
-        let ref_type = self
-            .program
-            .catalogs
-            .types
-            .structural_types
-            .iter()
-            .find(|ty| {
-                matches!(
-                    ty.shape,
-                    StructuralTypeShape::Reference { referent, access }
-                        if referent == shape.payload_type && access == expected_access
-                )
-            })
-            .or_else(|| {
-                (expected_access == StructuralAccess::MutableBorrow)
-                    .then(|| {
-                        self.program
-                            .catalogs
-                            .types
-                            .structural_types
-                            .iter()
-                            .find(|ty| {
-                                matches!(
-                                    ty.shape,
-                                    StructuralTypeShape::Reference { referent, access }
-                                        if referent == shape.payload_type
-                                            && access == StructuralAccess::SharedBorrow
-                                )
-                            })
-                    })
-                    .flatten()
-            })
-            .map(|ty| ty.id);
+        let mut ref_type = None;
+        for ty in &self.program.catalogs.types.structural_types {
+            if let StructuralTypeShape::Reference { referent, access } = ty.shape
+                && referent == shape.payload_type
+            {
+                if access == expected_access {
+                    ref_type = Some(ty.id);
+                    break;
+                }
+                if expected_access == StructuralAccess::MutableBorrow
+                    && access == StructuralAccess::SharedBorrow
+                    && ref_type.is_none()
+                {
+                    ref_type = Some(ty.id);
+                }
+            }
+        }
         let referent = if let Some(ref_type) = ref_type {
             let mut cursor = self.local_structural_identities.cursor();
             let prepared = self.capture_reference(payload, ref_type, &[], None, &mut cursor)?;
@@ -718,13 +702,13 @@ impl TerminalExecution<'_> {
         {
             return Err(malformed());
         }
-        let referent = parked_lease.referent.clone().ok_or(malformed())?;
         let dest = operation.result.as_structural().ok_or(malformed())?;
         if dest.structural_type != shape.result_reference
             || self.structural_values.contains_key(&dest.place)
         {
             return Err(malformed());
         }
+        let referent = parked_lease.referent.clone().ok_or(malformed())?;
         let loans = self.loan_completions_for_operation(operation.id)?;
         let carrier = crate::boundary::values::TerminalStructuralValue::minted(
             self.local_structural_identities.allocate()?,

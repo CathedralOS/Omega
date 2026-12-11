@@ -1,4 +1,5 @@
 use activation_funding.omg as af;
+use driver_and_results.omg as dar;
 use step_control_and_spills.omg as scs;
 
 public trait InterpreterActivationFundingTests {
@@ -501,4 +502,127 @@ public machine test_step_control_and_scalar_spills()
     let bad_bool_bytes: [u8; 1] = [2u8];
     let decoded_bad_bool: |scs|::DecodedSpill = |scs|::decode_spill_scalar_u64(|scs|::SPILL_SCALAR_BOOLEAN, @bad_bool_bytes[..]);
     require_true(!decoded_bad_bool.valid);
+}
+
+public machine test_activation_driver_lease_lookup_and_output_preflight()
+    satisfies InterpreterActivationFundingTests::run
+    crashes? Trap
+{
+    require_true(|dar|::owned_activation_token_access_admitted(|dar|::DRIVER_ACCESS_OWNED, true));
+    require_true(!|dar|::owned_activation_token_access_admitted(|dar|::DRIVER_ACCESS_SHARED_BORROW, true));
+    require_true(|dar|::borrowed_activation_token_access_admitted(|dar|::DRIVER_ACCESS_SHARED_BORROW, true));
+    require_true(|dar|::borrowed_activation_token_access_admitted(|dar|::DRIVER_ACCESS_MUTABLE_BORROW, true));
+    require_true(!|dar|::borrowed_activation_token_access_admitted(|dar|::DRIVER_ACCESS_OWNED, true));
+
+    // Single-pass reference carrier lookup prefers exact mutable, falls back to shared when only shared exists.
+    let shared_then_mut: [|dar|::ReferenceTypeEntry; 3] = [
+        |dar|::ReferenceTypeEntry {
+            type_identity: 10u64,
+            is_reference: true,
+            referent_type: 50u64,
+            access: |dar|::DRIVER_ACCESS_SHARED_BORROW
+        },
+        |dar|::ReferenceTypeEntry {
+            type_identity: 11u64,
+            is_reference: false,
+            referent_type: 50u64,
+            access: |dar|::DRIVER_ACCESS_MUTABLE_BORROW
+        },
+        |dar|::ReferenceTypeEntry {
+            type_identity: 12u64,
+            is_reference: true,
+            referent_type: 50u64,
+            access: |dar|::DRIVER_ACCESS_MUTABLE_BORROW
+        }
+    ];
+    let exact_hit: |dar|::ReferenceTypeLookup = |dar|::find_lease_reference_type(@shared_then_mut[..], 50u64, |dar|::DRIVER_ACCESS_MUTABLE_BORROW);
+    require_true(exact_hit.found && exact_hit.type_identity == 12u64);
+
+    let shared_only: [|dar|::ReferenceTypeEntry; 1] = [|dar|::ReferenceTypeEntry { type_identity: 10u64, is_reference: true, referent_type: 50u64, access: |dar|::DRIVER_ACCESS_SHARED_BORROW }];
+    let fallback_hit: |dar|::ReferenceTypeLookup = |dar|::find_lease_reference_type(@shared_only[..], 50u64, |dar|::DRIVER_ACCESS_MUTABLE_BORROW);
+    require_true(fallback_hit.found && fallback_hit.type_identity == 10u64);
+
+    // Step activation split-execution funding rejection vs worker entry.
+    let split_rejected: |dar|::StepActivationInput = |dar|::StepActivationInput {
+        argument_count: 2u64,
+        parked_control_state: |dar|::DRIVER_STEP_RUNNING,
+        shape_has_rejected_case: true,
+        shape_has_execution_carrier: true,
+        execution_backing_supported: false,
+        resumed_operation_position: 0u64,
+        answered_operation_matches: false
+    };
+    let split_ok: |dar|::StepActivationInput = |dar|::StepActivationInput {
+        argument_count: 2u64,
+        parked_control_state: |dar|::DRIVER_STEP_ANSWERED,
+        shape_has_rejected_case: true,
+        shape_has_execution_carrier: true,
+        execution_backing_supported: true,
+        resumed_operation_position: 4u64,
+        answered_operation_matches: true
+    };
+    let waiting_blocked: |dar|::StepActivationInput = |dar|::StepActivationInput {
+        argument_count: 1u64,
+        parked_control_state: |dar|::DRIVER_STEP_WAITING,
+        shape_has_rejected_case: false,
+        shape_has_execution_carrier: false,
+        execution_backing_supported: false,
+        resumed_operation_position: 0u64,
+        answered_operation_matches: false
+    };
+    require_true(|dar|::classify_step_activation(split_rejected) == |dar|::STEP_ROUTE_REJECT_EXECUTION_FUNDING);
+    require_true(|dar|::classify_step_activation(split_ok) == |dar|::STEP_ROUTE_ENTER_WORKER);
+    require_true(|dar|::classify_step_activation(waiting_blocked) == |dar|::STEP_ROUTE_MALFORMED);
+
+    // Lease-get admission & output completion preflight.
+    let lease_ok: |dar|::LeaseGetInput = |dar|::LeaseGetInput {
+        argument_access: |dar|::DRIVER_ACCESS_MUTABLE_BORROW,
+        parked_control_state: |dar|::DRIVER_STEP_LEASED,
+        parked_lease_mode: |dar|::DRIVER_LEASE_MUTABLE,
+        shape_lease_mode: |dar|::DRIVER_LEASE_MUTABLE,
+        shape_requires_mutable: true,
+        dest_type_matches: true,
+        dest_place_in_use: false,
+        has_referent: true
+    };
+    let lease_shared_rejected: |dar|::LeaseGetInput = |dar|::LeaseGetInput {
+        argument_access: |dar|::DRIVER_ACCESS_SHARED_BORROW,
+        parked_control_state: |dar|::DRIVER_STEP_LEASED,
+        parked_lease_mode: |dar|::DRIVER_LEASE_SHARED,
+        shape_lease_mode: |dar|::DRIVER_LEASE_SHARED,
+        shape_requires_mutable: true,
+        dest_type_matches: true,
+        dest_place_in_use: false,
+        has_referent: true
+    };
+    require_true(|dar|::admit_lease_get_activation(lease_ok));
+    require_true(!|dar|::admit_lease_get_activation(lease_shared_rejected));
+
+    let preflight_ok: |dar|::CompletionOutputPreflight = |dar|::CompletionOutputPreflight {
+        has_destination: false,
+        has_rebound_claims: false,
+        completed_value_kind: |dar|::COMPLETED_VALUE_STRUCTURAL,
+        returned_claims_empty: false,
+        has_byte_sequence: true,
+        has_element_view: false
+    };
+    let preflight_both_companions: |dar|::CompletionOutputPreflight = |dar|::CompletionOutputPreflight {
+        has_destination: false,
+        has_rebound_claims: false,
+        completed_value_kind: |dar|::COMPLETED_VALUE_STRUCTURAL,
+        returned_claims_empty: true,
+        has_byte_sequence: true,
+        has_element_view: true
+    };
+    let preflight_scalar_with_claims: |dar|::CompletionOutputPreflight = |dar|::CompletionOutputPreflight {
+        has_destination: false,
+        has_rebound_claims: false,
+        completed_value_kind: |dar|::COMPLETED_VALUE_SCALAR,
+        returned_claims_empty: false,
+        has_byte_sequence: false,
+        has_element_view: false
+    };
+    require_true(|dar|::preflight_complete_activation_output(preflight_ok));
+    require_true(!|dar|::preflight_complete_activation_output(preflight_both_companions));
+    require_true(!|dar|::preflight_complete_activation_output(preflight_scalar_with_claims));
 }
