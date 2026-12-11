@@ -1,0 +1,195 @@
+use git_cache_lifecycle_and_custody.omg as gclc;
+
+public trait GitCacheLifecycleAndCustodyTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_remote_object_format_discovery()
+    satisfies GitCacheLifecycleAndCustodyTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_row: |gclc|::LsRemoteRow = |gclc|::LsRemoteRow {
+        is_empty: true,
+        is_symref: false,
+        has_tab: false,
+        oid_len: 0u64,
+        all_hex: false
+    };
+    let sha1_rows: [|gclc|::LsRemoteRow; 8] = [
+        |gclc|::LsRemoteRow {
+            is_empty: false,
+            is_symref: true,
+            has_tab: true,
+            oid_len: 0u64,
+            all_hex: false
+        },
+        |gclc|::LsRemoteRow {
+            is_empty: false,
+            is_symref: false,
+            has_tab: true,
+            oid_len: 40u64,
+            all_hex: true
+        },
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row
+    ];
+    let ok_sha1: |gclc|::FormatDiscoveryResult = |gclc|::parse_git_remote_object_format(@sha1_rows, 3u64);
+    assert_eq_u64(ok_sha1.status, |gclc|::STATUS_OK);
+    assert_eq_u64(ok_sha1.algorithm, |gclc|::ALGO_SHA1);
+    assert_eq_u64(|gclc|::git_init_arg_count(|gclc|::ALGO_SHA1), 6u64);
+    assert_eq_u64(|gclc|::git_init_arg_count(|gclc|::ALGO_SHA256), 7u64);
+
+    let mixed_rows: [|gclc|::LsRemoteRow; 8] = [
+        |gclc|::LsRemoteRow {
+            is_empty: false,
+            is_symref: false,
+            has_tab: true,
+            oid_len: 40u64,
+            all_hex: true
+        },
+        |gclc|::LsRemoteRow {
+            is_empty: false,
+            is_symref: false,
+            has_tab: true,
+            oid_len: 64u64,
+            all_hex: true
+        },
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row
+    ];
+    assert_eq_u64(|gclc|::parse_git_remote_object_format(@mixed_rows, 2u64).status, |gclc|::ERR_MIXED_ALGORITHMS);
+
+    let symref_only: [|gclc|::LsRemoteRow; 8] = [
+        |gclc|::LsRemoteRow {
+            is_empty: false,
+            is_symref: true,
+            has_tab: true,
+            oid_len: 0u64,
+            all_hex: false
+        },
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row
+    ];
+    assert_eq_u64(|gclc|::parse_git_remote_object_format(@symref_only, 1u64).status, |gclc|::ERR_NO_SELECTION);
+}
+
+public machine test_repository_tree_custody_and_ceilings()
+    satisfies GitCacheLifecycleAndCustodyTests::run
+    crashes? Trap
+    terminates?
+{
+    let pad: |gclc|::RepoTreeEntry = |gclc|::RepoTreeEntry { kind: |gclc|::NODE_FILE, nlink: 1u64, depth: 1u64 };
+    let clean_entries: [|gclc|::RepoTreeEntry; 8] = [
+        |gclc|::RepoTreeEntry { kind: |gclc|::NODE_DIR, nlink: 2u64, depth: 1u64 },
+        |gclc|::RepoTreeEntry { kind: |gclc|::NODE_FILE, nlink: 1u64, depth: 2u64 },
+        |gclc|::RepoTreeEntry { kind: |gclc|::NODE_FILE, nlink: 1u64, depth: 2u64 },
+        pad,
+        pad,
+        pad,
+        pad,
+        pad
+    ];
+    let ok: |gclc|::TreeCustodyOutcome = |gclc|::verify_git_repository_tree_policy(@clean_entries, 3u64, 10u64, 4u64);
+    assert_eq_u64(ok.status, |gclc|::STATUS_OK);
+    assert_eq_u64(ok.observed_entries, 4u64);
+
+    // Entry limit exceeded (1 root + 3 entries = 4 > 3)
+    assert_eq_u64(|gclc|::verify_git_repository_tree_policy(@clean_entries, 3u64, 3u64, 4u64).status, |gclc|::ERR_ENTRY_LIMIT);
+
+    // Hardlinked file rejected
+    let hardlink_entries: [|gclc|::RepoTreeEntry; 8] = [
+        |gclc|::RepoTreeEntry { kind: |gclc|::NODE_FILE, nlink: 2u64, depth: 1u64 },
+        pad,
+        pad,
+        pad,
+        pad,
+        pad,
+        pad,
+        pad
+    ];
+    assert_eq_u64(|gclc|::verify_git_repository_tree_policy(@hardlink_entries, 1u64, 10u64, 4u64).status, |gclc|::ERR_MULTIPLY_LINKED);
+
+    // Symlink rejected
+    let symlink_entries: [|gclc|::RepoTreeEntry; 8] = [
+        |gclc|::RepoTreeEntry { kind: |gclc|::NODE_SYMLINK, nlink: 1u64, depth: 1u64 },
+        pad,
+        pad,
+        pad,
+        pad,
+        pad,
+        pad,
+        pad
+    ];
+    assert_eq_u64(|gclc|::verify_git_repository_tree_policy(@symlink_entries, 1u64, 10u64, 4u64).status, |gclc|::ERR_SYMLINK_FORBIDDEN);
+}
+
+public machine test_indirection_rejection_and_cache_preservation()
+    satisfies GitCacheLifecycleAndCustodyTests::run
+    crashes? Trap
+    terminates?
+{
+    // Direct leaf (`commondir`) absent vs present
+    assert_eq_u64(|gclc|::verify_forbidden_indirection_absent(false, |gclc|::NODE_ABSENT, |gclc|::NODE_ABSENT), |gclc|::STATUS_OK);
+    assert_eq_u64(|gclc|::verify_forbidden_indirection_absent(false, |gclc|::NODE_ABSENT, |gclc|::NODE_FILE), |gclc|::ERR_INDIRECTION_PRESENT);
+
+    // Nested (`info/alternates`): missing `info` is OK, symlink `info` is rejected, present `alternates` is rejected
+    assert_eq_u64(|gclc|::verify_forbidden_indirection_absent(true, |gclc|::NODE_ABSENT, |gclc|::NODE_ABSENT), |gclc|::STATUS_OK);
+    assert_eq_u64(|gclc|::verify_forbidden_indirection_absent(true, |gclc|::NODE_SYMLINK, |gclc|::NODE_ABSENT), |gclc|::ERR_INDIRECTION_NON_DIR_PARENT);
+    assert_eq_u64(|gclc|::verify_forbidden_indirection_absent(true, |gclc|::NODE_DIR, |gclc|::NODE_FILE), |gclc|::ERR_INDIRECTION_PRESENT);
+
+    // Transient process failures preserve cache; integrity failures invalidate
+    assert_eq_bool(|gclc|::may_preserve_cache(|gclc|::RESOLVE_ERR_GIT), true);
+    assert_eq_bool(|gclc|::may_preserve_cache(|gclc|::RESOLVE_ERR_GIT_TIMED_OUT), true);
+    assert_eq_bool(|gclc|::may_preserve_cache(|gclc|::RESOLVE_ERR_COMMAND_LIMIT), true);
+    assert_eq_bool(|gclc|::may_preserve_cache(|gclc|::RESOLVE_ERR_OBJECT_INVALID), false);
+    assert_eq_bool(|gclc|::may_preserve_cache(|gclc|::RESOLVE_ERR_TREE_INVALID), false);
+    assert_eq_bool(|gclc|::may_preserve_cache(|gclc|::RESOLVE_ERR_CACHE_INVALID), false);
+}

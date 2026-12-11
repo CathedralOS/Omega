@@ -1,0 +1,265 @@
+// Git cache lifecycle, object-format discovery, repository tree custody,
+// indirection rejection, and transient-error classification, ported 1:1 from
+// `source-rust/subsystems/package-manager/source-acquisition/git/cache/{creation.rs,custody.rs,invalidation.rs,repository.rs,retry.rs}`.
+
+public const STATUS_OK: u64 = 0u64;
+public const ERR_MALFORMED_ROW: u64 = 1u64;
+public const ERR_INVALID_OID: u64 = 2u64;
+public const ERR_MIXED_ALGORITHMS: u64 = 3u64;
+public const ERR_NO_SELECTION: u64 = 4u64;
+public const ERR_SYMLINK_FORBIDDEN: u64 = 5u64;
+public const ERR_MULTIPLY_LINKED: u64 = 6u64;
+public const ERR_UNSUPPORTED_KIND: u64 = 7u64;
+public const ERR_ENTRY_LIMIT: u64 = 8u64;
+public const ERR_DEPTH_LIMIT: u64 = 9u64;
+public const ERR_INDIRECTION_PRESENT: u64 = 10u64;
+public const ERR_INDIRECTION_NON_DIR_PARENT: u64 = 11u64;
+
+public const ALGO_NONE: u64 = 0u64;
+public const ALGO_SHA1: u64 = 1u64;
+public const ALGO_SHA256: u64 = 2u64;
+
+public const NODE_FILE: u64 = 1u64;
+public const NODE_DIR: u64 = 2u64;
+public const NODE_SYMLINK: u64 = 3u64;
+public const NODE_SPECIAL: u64 = 4u64;
+public const NODE_ABSENT: u64 = 5u64;
+
+// Error tags matching `retry.rs::may_preserve_cache`.
+public const RESOLVE_ERR_GIT: u64 = 1u64;
+public const RESOLVE_ERR_GIT_TIMED_OUT: u64 = 2u64;
+public const RESOLVE_ERR_GIT_OUTPUT_OVERFLOW: u64 = 3u64;
+public const RESOLVE_ERR_RESOLUTION_TIMED_OUT: u64 = 4u64;
+public const RESOLVE_ERR_COMMAND_LIMIT: u64 = 5u64;
+public const RESOLVE_ERR_CAPTURED_OUTPUT_LIMIT: u64 = 6u64;
+public const RESOLVE_ERR_OBJECT_INVALID: u64 = 7u64;
+public const RESOLVE_ERR_TREE_INVALID: u64 = 8u64;
+public const RESOLVE_ERR_CACHE_INVALID: u64 = 9u64;
+
+public data LsRemoteRow [copy] {
+    is_empty: bool;
+    is_symref: bool;
+    has_tab: bool;
+    oid_len: u64;
+    all_hex: bool;
+}
+
+public data FormatDiscoveryResult [copy] {
+    status: u64;
+    algorithm: u64;
+}
+
+public data RepoTreeEntry [copy] {
+    kind: u64;
+    nlink: u64;
+    depth: u64;
+}
+
+public data TreeCustodyOutcome [copy] {
+    status: u64;
+    observed_entries: u64;
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a <= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine classify_oid_algorithm(
+    oid_len: u64,
+    all_hex: bool
+) -> u64 {
+    transition (!all_hex) {
+        true -> ALGO_NONE,
+        false -> {
+            transition (oid_len == 40u64) {
+                true -> ALGO_SHA1,
+                false -> {
+                    transition (oid_len == 64u64) {
+                        true -> ALGO_SHA256,
+                        false -> ALGO_NONE
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_remote_format_loop(
+    rows: @[LsRemoteRow; 8],
+    count: u64,
+    idx: u64,
+    selected: u64,
+    rem: u64
+) -> FormatDiscoveryResult
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> {
+            transition (selected == ALGO_NONE) {
+                true -> FormatDiscoveryResult { status: ERR_NO_SELECTION, algorithm: ALGO_NONE },
+                false -> FormatDiscoveryResult { status: STATUS_OK, algorithm: selected }
+            }
+        },
+        false -> {
+            let row: LsRemoteRow = rows[idx];
+            transition (row.is_empty || row.is_symref) {
+                true -> parse_remote_format_loop(rows, count, idx + 1u64, selected, rem - 1u64),
+                false -> {
+                    transition (!row.has_tab) {
+                        true -> FormatDiscoveryResult { status: ERR_MALFORMED_ROW, algorithm: ALGO_NONE },
+                        false -> {
+                            let algo: u64 = classify_oid_algorithm(row.oid_len, row.all_hex);
+                            transition (algo == ALGO_NONE) {
+                                true -> FormatDiscoveryResult { status: ERR_INVALID_OID, algorithm: ALGO_NONE },
+                                false -> {
+                                    transition (selected != ALGO_NONE && selected != algo) {
+                                        true -> FormatDiscoveryResult { status: ERR_MIXED_ALGORITHMS, algorithm: ALGO_NONE },
+                                        false -> parse_remote_format_loop(rows, count, idx + 1u64, algo, rem - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `creation.rs::parse_git_remote_object_format`.
+public machine parse_git_remote_object_format(
+    rows: @[LsRemoteRow; 8],
+    count: u64
+) -> FormatDiscoveryResult {
+    let capped: u64 = min_u64(count, 8u64);
+    parse_remote_format_loop(rows, capped, 0u64, ALGO_NONE, capped)
+}
+
+// Mirrors `creation.rs::create_git_cache_entry` stack-slice `git init` arity.
+public machine git_init_arg_count(
+    algorithm: u64
+) -> u64 {
+    transition (algorithm == ALGO_SHA256) {
+        true -> 7u64,
+        false -> 6u64
+    }
+}
+
+machine verify_repo_tree_loop(
+    entries: @[RepoTreeEntry; 8],
+    count: u64,
+    idx: u64,
+    entry_limit: u64,
+    depth_limit: u64,
+    observed: u64,
+    rem: u64
+) -> TreeCustodyOutcome
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> TreeCustodyOutcome { status: STATUS_OK, observed_entries: observed },
+        false -> {
+            let entry: RepoTreeEntry = entries[idx];
+            transition (entry.kind == NODE_SYMLINK) {
+                true -> TreeCustodyOutcome { status: ERR_SYMLINK_FORBIDDEN, observed_entries: observed },
+                false -> {
+                    transition (entry.kind == NODE_FILE) {
+                        true -> {
+                            transition (entry.nlink != 1u64) {
+                                true -> TreeCustodyOutcome { status: ERR_MULTIPLY_LINKED, observed_entries: observed },
+                                false -> {
+                                    let next_obs: u64 = (observed & 255u64) + 1u64;
+                                    transition (next_obs > entry_limit) {
+                                        true -> TreeCustodyOutcome { status: ERR_ENTRY_LIMIT, observed_entries: next_obs },
+                                        false -> verify_repo_tree_loop(entries, count, idx + 1u64, entry_limit, depth_limit, next_obs, rem - 1u64)
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition (entry.kind == NODE_DIR) {
+                                true -> {
+                                    transition (entry.depth > depth_limit) {
+                                        true -> TreeCustodyOutcome { status: ERR_DEPTH_LIMIT, observed_entries: observed },
+                                        false -> {
+                                            let next_obs: u64 = (observed & 255u64) + 1u64;
+                                            transition (next_obs > entry_limit) {
+                                                true -> TreeCustodyOutcome { status: ERR_ENTRY_LIMIT, observed_entries: next_obs },
+                                                false -> verify_repo_tree_loop(entries, count, idx + 1u64, entry_limit, depth_limit, next_obs, rem - 1u64)
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> TreeCustodyOutcome { status: ERR_UNSUPPORTED_KIND, observed_entries: observed }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `custody.rs::verify_git_repository_tree_from_open_root` starting from
+// root observation count 1.
+public machine verify_git_repository_tree_policy(
+    entries: @[RepoTreeEntry; 8],
+    count: u64,
+    entry_limit: u64,
+    depth_limit: u64
+) -> TreeCustodyOutcome {
+    transition (entry_limit < 1u64) {
+        true -> TreeCustodyOutcome { status: ERR_ENTRY_LIMIT, observed_entries: 1u64 },
+        false -> {
+            let capped: u64 = min_u64(count, 8u64);
+            verify_repo_tree_loop(entries, capped, 0u64, entry_limit, depth_limit, 1u64, capped)
+        }
+    }
+}
+
+// Mirrors `custody.rs::reject_retained_git_path` for 1-level (`commondir`) and
+// 2-level (`info/alternates`, `info/http-alternates`) forbidden paths.
+public machine verify_forbidden_indirection_absent(
+    has_parent: bool,
+    parent_kind: u64,
+    leaf_kind: u64
+) -> u64 {
+    transition (has_parent) {
+        true -> {
+            transition (parent_kind == NODE_ABSENT) {
+                true -> STATUS_OK,
+                false -> {
+                    transition (parent_kind != NODE_DIR) {
+                        true -> ERR_INDIRECTION_NON_DIR_PARENT,
+                        false -> {
+                            transition (leaf_kind == NODE_ABSENT) {
+                                true -> STATUS_OK,
+                                false -> ERR_INDIRECTION_PRESENT
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition (leaf_kind == NODE_ABSENT) {
+                true -> STATUS_OK,
+                false -> ERR_INDIRECTION_PRESENT
+            }
+        }
+    }
+}
+
+// Mirrors `retry.rs::may_preserve_cache`.
+public machine may_preserve_cache(
+    error_kind: u64
+) -> bool {
+    error_kind == RESOLVE_ERR_GIT || error_kind == RESOLVE_ERR_GIT_TIMED_OUT || error_kind == RESOLVE_ERR_GIT_OUTPUT_OVERFLOW || error_kind == RESOLVE_ERR_RESOLUTION_TIMED_OUT
+        || error_kind == RESOLVE_ERR_COMMAND_LIMIT || error_kind == RESOLVE_ERR_CAPTURED_OUTPUT_LIMIT
+}
