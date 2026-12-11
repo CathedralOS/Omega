@@ -160,22 +160,7 @@ List expected exclusions beside results rather than hiding them in pass rates.
 
 ## Pending host-qualification runs
 
-These checks wait only on execution on the named target host, not on missing
-compiler code. Keep them here rather than in `TASKS.md`; if a host run fails,
-open a concrete bug in `TASKS.md` for that failure.
-
-- **Windows AArch64 (`windows_arm64`):** run native/Psi comparisons on a real
-  Windows ARM64 host for the six static-machine families
-  (`positional_implementation_binder`, `open_const_implementation`,
-  `open_record_const_implementation`, `named_conformance_dispatch`,
-  `generic_calling_policy`, `domain_selected_cleanup`), the locked
-  positioned-I/O fixture
-  (`source-rust/application/tests/fixtures/filesystem/run/locked_position/build.omg`),
-  and lossless argv (`prism_runtime_io.rs` and `runtime_program_launch.rs`).
-- **macOS x86-64 (`macos_x86_64`):** run the remaining 21 of 33
-  `generic_calling_policy` cases ([previous run #7893](https://github.com/CathedralOS/Omega/pull/7893)),
-  `macos_indexed_arguments_agree_between_psi_and_native`, and the launcher
-  round trip.
+No pending host-qualification runs remain.
 
 ## Closure rule
 
