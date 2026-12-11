@@ -379,24 +379,31 @@ machine binary_search_retained_sources_loop(
     entries: @[SourceCoordinate; 16],
     target: SourceCoordinate,
     low: u64,
-    high: u64,
-    fuel: u64
+    span: u64
 ) -> RetainedSourceLookup
-    requires low <= high && high <= RETAINED_TABLE_CAPACITY
-    terminates by fuel
+    requires low <= RETAINED_TABLE_CAPACITY
+    requires span <= RETAINED_TABLE_CAPACITY
+    terminates by span
 {
-    transition (fuel == 0u64 || low >= high) {
+    match span == 0u64 {
         true -> RetainedSourceLookup { found: false, slot_index: low },
         false -> {
-            let mid: u64 = low + ((high - low) / 2u64);
-            let cmp: u8 = compare_source_key(entries[mid], target);
-            match cmp == SOURCE_KEY_EQUAL {
-                true -> RetainedSourceLookup { found: true, slot_index: mid },
-                false ->
-                    match cmp == SOURCE_KEY_LESS {
-                        true -> binary_search_retained_sources_loop(entries, target, mid + 1u64, high, fuel - 1u64),
-                        false -> binary_search_retained_sources_loop(entries, target, low, mid, fuel - 1u64)
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            let mid: u64 = low + half;
+            match half <= span_minus_one && mid < RETAINED_TABLE_CAPACITY {
+                false -> RetainedSourceLookup { found: false, slot_index: low },
+                true -> {
+                    let cmp: u8 = compare_source_key(entries[mid], target);
+                    match cmp == SOURCE_KEY_EQUAL {
+                        true -> RetainedSourceLookup { found: true, slot_index: mid },
+                        false ->
+                            match cmp == SOURCE_KEY_LESS {
+                                true -> binary_search_retained_sources_loop(entries, target, mid + 1u64, span_minus_one - half),
+                                false -> binary_search_retained_sources_loop(entries, target, low, half)
+                            }
                     }
+                }
             }
         }
     }
@@ -419,7 +426,7 @@ public machine lookup_retained_source_sorted(
                 false ->
                     match last_cmp == SOURCE_KEY_EQUAL {
                         true -> RetainedSourceLookup { found: true, slot_index: last_slot },
-                        false -> binary_search_retained_sources_loop(entries, target, 0u64, last_slot, 17u64)
+                        false -> binary_search_retained_sources_loop(entries, target, 0u64, last_slot)
                     }
             }
         }

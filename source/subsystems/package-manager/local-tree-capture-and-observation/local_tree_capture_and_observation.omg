@@ -126,12 +126,13 @@ machine summarize_entries_loop(
     prev_key: u64,
     sorted: bool,
     files: u64,
-    bytes: u64,
-    rem: u64
+    bytes: u64
 ) -> CaptureSummary
-    terminates by rem
+    requires count <= 8u64
+    requires idx <= count
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+    transition (idx >= count) {
         true -> CaptureSummary {
                 already_sorted: sorted,
                 entry_count: count,
@@ -152,8 +153,7 @@ machine summarize_entries_loop(
                 e.sort_key,
                 sorted && step_sorted,
                 (files & 15u64) + file_inc,
-                (bytes & 1073741823u64) + byte_inc,
-                rem - 1u64
+                (bytes & 1073741823u64) + byte_inc
             )
         }
     }
@@ -166,7 +166,15 @@ public machine summarize_captured_entries(
     count: u64
 ) -> CaptureSummary {
     let capped: u64 = min_u64(count, 8u64);
-    summarize_entries_loop(entries, capped, 0u64, 0u64, true, 0u64, 0u64, capped)
+    transition capped <= 8u64 {
+        true -> summarize_entries_loop(entries, capped, 0u64, 0u64, true, 0u64, 0u64),
+        false -> CaptureSummary {
+                already_sorted: true,
+                entry_count: 0u64,
+                file_count: 0u64,
+                byte_count: 0u64
+            }
+    }
 }
 
 machine normalize_platform_tag(

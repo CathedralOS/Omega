@@ -134,12 +134,13 @@ machine stage_alloc_loop(
     count: u64,
     idx: u64,
     classified_is_dir: bool,
-    identity_matches: bool,
-    rem: u64
+    identity_matches: bool
 ) -> StageAllocationPlan
-    terminates by rem
+    requires count <= 8u64
+    requires idx <= count
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+    transition (idx >= count) {
         true -> StageAllocationPlan {
                 status: STAGE_ALLOC_ERR_EXHAUSTED,
                 attempts: idx,
@@ -148,7 +149,7 @@ machine stage_alloc_loop(
         false -> {
             let outcome: u64 = outcomes[idx];
             transition (outcome == CREATE_DIR_ALREADY_EXISTS) {
-                true -> stage_alloc_loop(outcomes, count, idx + 1u64, classified_is_dir, identity_matches, rem - 1u64),
+                true -> stage_alloc_loop(outcomes, count, idx + 1u64, classified_is_dir, identity_matches),
                 false -> {
                     transition (outcome == CREATE_DIR_IO_ERROR) {
                         true -> StageAllocationPlan {
@@ -180,7 +181,9 @@ machine stage_alloc_loop(
 machine cap_u64(
     value: u64,
     limit: u64
-) -> u64 {
+) -> u64
+    ensures result <= limit
+{
     transition (value > limit) {
         true -> limit,
         false -> value
@@ -194,7 +197,7 @@ public machine plan_pending_stage_allocation(
     identity_matches: bool
 ) -> StageAllocationPlan {
     let capped: u64 = cap_u64(count, 8u64);
-    stage_alloc_loop(outcomes, capped, 0u64, classified_is_dir, identity_matches, 8u64)
+    stage_alloc_loop(outcomes, capped, 0u64, classified_is_dir, identity_matches)
 }
 
 public machine plan_snapshot_publication(
