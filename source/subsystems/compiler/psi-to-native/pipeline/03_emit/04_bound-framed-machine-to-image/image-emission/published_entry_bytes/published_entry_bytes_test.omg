@@ -1,0 +1,152 @@
+use published_entry_bytes.omg as peb;
+
+public trait PublishedEntryBytesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_entry_bridge_and_stack_switch_envelopes()
+    satisfies PublishedEntryBytesTests::run
+    crashes? Trap
+{
+    // AArch64 bridge: prefix 4 bytes, BL at offset 4..8 (0x94000001), suffix 4 bytes.
+    let planned_arm: [u8; 12] = [
+        0xfdu8,
+        0x7bu8,
+        0xbfu8,
+        0xa9u8,
+        0x01u8,
+        0x00u8,
+        0x00u8,
+        0x94u8,
+        0xc0u8,
+        0x03u8,
+        0x5fu8,
+        0xd6u8
+    ];
+    // Relocated BL to another valid imm26 (0x94000020) succeeds.
+    mutable relocated_arm: [u8; 12] = [
+        0xfdu8,
+        0x7bu8,
+        0xbfu8,
+        0xa9u8,
+        0x20u8,
+        0x00u8,
+        0x00u8,
+        0x94u8,
+        0xc0u8,
+        0x03u8,
+        0x5fu8,
+        0xd6u8
+    ];
+    assert_true(|peb|::verify_entry_bridge_envelope(|peb|::ARCH_AARCH64, @planned_arm[..], @relocated_arm[..], 4u64) == |peb|::STATUS_OK);
+
+    // Changing opcode from BL (0x94) to B (0x14) rejects on AArch64.
+    relocated_arm[7] = 0x14u8;
+    assert_true(|peb|::verify_entry_bridge_envelope(|peb|::ARCH_AARCH64, @planned_arm[..], @relocated_arm[..], 4u64) == |peb|::ERR_REPLAY_MISMATCH);
+
+    // Changing a byte outside call_field_offset rejects even on x86_64.
+    relocated_arm[7] = 0x94u8;
+    relocated_arm[0] = 0x00u8;
+    assert_true(|peb|::verify_entry_bridge_envelope(|peb|::ARCH_X86_64, @planned_arm[..], @relocated_arm[..], 4u64) == |peb|::ERR_REPLAY_MISMATCH);
+
+    // WASM architecture rejects.
+    assert_true(|peb|::verify_entry_bridge_envelope(|peb|::ARCH_WASM64, @planned_arm[..], @planned_arm[..], 4u64) == |peb|::ERR_REPLAY_MISMATCH);
+
+    // Stack-switch envelope: two non-overlapping 4-byte fixups at offsets 3 and 10.
+    let planned_sw: [u8; 16] = [
+        0x48u8,
+        0x89u8,
+        0x25u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x48u8,
+        0x8du8,
+        0x25u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x90u8,
+        0xc3u8
+    ];
+    let fixups: [u64; 2] = [3u64, 10u64];
+
+    // Identical bytes report any_fixup_changed = false (fast path skips second decode).
+    let same: |peb|::StackSwitchEnvelopeResult = |peb|::verify_stack_switch_envelope(@planned_sw[..], @planned_sw[..], @fixups[..]);
+    assert_true(same.status == |peb|::STATUS_OK && !same.any_fixup_changed);
+
+    // Relocating fixup field reports any_fixup_changed = true.
+    mutable reloc_sw: [u8; 16] = [
+        0x48u8,
+        0x89u8,
+        0x25u8,
+        0x10u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x48u8,
+        0x8du8,
+        0x25u8,
+        0x20u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x90u8,
+        0xc3u8
+    ];
+    let diff: |peb|::StackSwitchEnvelopeResult = |peb|::verify_stack_switch_envelope(@planned_sw[..], @reloc_sw[..], @fixups[..]);
+    assert_true(diff.status == |peb|::STATUS_OK && diff.any_fixup_changed);
+
+    // Modifying trailing byte outside fixups rejects.
+    reloc_sw[15] = 0x90u8;
+    let bad_tail: |peb|::StackSwitchEnvelopeResult = |peb|::verify_stack_switch_envelope(@planned_sw[..], @reloc_sw[..], @fixups[..]);
+    assert_true(bad_tail.status == |peb|::ERR_REPLAY_MISMATCH);
+
+    // Overlapping fixups reject.
+    let bad_fixups: [u64; 2] = [3u64, 5u64];
+    let overlap: |peb|::StackSwitchEnvelopeResult = |peb|::verify_stack_switch_envelope(@planned_sw[..], @planned_sw[..], @bad_fixups[..]);
+    assert_true(overlap.status == |peb|::ERR_REPLAY_MISMATCH);
+}
+
+public machine test_call_site_owner_mapping()
+    satisfies PublishedEntryBytesTests::run
+    crashes? Trap
+{
+    let op: |peb|::CallableInvocationSiteResult = |peb|::map_call_site_owner(|peb|::CallSiteOwner {
+        kind: |peb|::OWNER_OPERATION,
+        primary_id: 42u64,
+        action_ordinal: 0u64
+    });
+    assert_true(op.status == |peb|::STATUS_OK && op.site_kind == |peb|::SITE_INVOCATION_OPERATION && op.primary_id == 42u64);
+
+    let cleanup: |peb|::CallableInvocationSiteResult = |peb|::map_call_site_owner(|peb|::CallSiteOwner {
+        kind: |peb|::OWNER_CLEANUP_ACTION,
+        primary_id: 9u64,
+        action_ordinal: 3u64
+    });
+    assert_true(cleanup.status == |peb|::STATUS_OK && cleanup.site_kind == |peb|::SITE_CLEANUP_ACTION && cleanup.primary_id == 9u64 && cleanup.action_ordinal == 3u64);
+
+    let inst: |peb|::CallableInvocationSiteResult = |peb|::map_call_site_owner(|peb|::CallSiteOwner {
+        kind: |peb|::OWNER_INSTALLATION,
+        primary_id: 1u64,
+        action_ordinal: 0u64
+    });
+    assert_true(inst.status == |peb|::ERR_INSTALLED_CALL);
+}
