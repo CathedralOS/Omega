@@ -2,6 +2,7 @@ use {omega}/language/core/cryptography/blake3.omg;
 use {wire}/digest_encoder.omg as de;
 use {psi_optimization_selections}/optimization_selections.omg as optsel;
 use loading_and_sections.omg as wire;
+use semantic_prefix.omg as prefix;
 use observation_profile.omg as obs;
 use verification.omg as ver;
 
@@ -379,4 +380,118 @@ public machine test_wire_verification_seals_citations_and_identity_rows()
     require_true(|ver|::closed_callable_contains(@callables[..], 42u64));
     require_true(|ver|::closed_callable_contains(@callables[..], 99u64));
     require_true(!|ver|::closed_callable_contains(@callables[..], 41u64));
+}
+
+public machine test_semantic_prefix()
+    satisfies PsiArtifactWireTests::run
+    crashes? Trap
+    terminates?
+{
+    // Boundary(5), then the empty identity and two distinct names with the same initial bucket.
+    // The final byte belongs to the following table and must remain unread.
+    mutable encoded: [u8; 41] = "PSITERM\0A\x01\x8F\0\x01\x02\x05\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0A\x01\0\0\0O!";
+    mutable slots: [|prefix|::IdentitySlot; 6];
+    mutable work: |wire|::LoadAccount = |wire|::LoadAccount { used: 0, limit: 10000 };
+    let result: |prefix|::PrefixResult = |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work);
+    let ok: bool = match result {
+        |prefix|::PrefixResult::Decoded { entry, identity_count, next } ->
+            match entry {
+                |prefix|::CallableEntry::Boundary { id } -> (id == 5 && identity_count == 3 && next == 40),
+                _ -> false
+            },
+        _ -> false
+    };
+    require_true(ok);
+    encoded[13] = 1;
+    let machine_entry: |prefix|::PrefixResult = |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work);
+    require_true(
+        match machine_entry {
+            |prefix|::PrefixResult::Decoded { entry, identity_count, next } ->
+                match entry {
+                    |prefix|::CallableEntry::Machine { id } -> (id == 5 && identity_count == 3 && next == 40),
+                    _ -> false
+                },
+            _ -> false
+        }
+    );
+    encoded[13] = 2;
+    let empty: [u8; 21] = "PSITERM\0A\x01\x8F\0\0\x01\0\0\0\0\0\0\0";
+    let no_entry: |prefix|::PrefixResult = |prefix|::decode_semantic_prefix(@empty[..], @mutable slots[..], @mutable work);
+    require_true(
+        match no_entry {
+            |prefix|::PrefixResult::Decoded { entry, identity_count, next } ->
+                match entry {
+                    |prefix|::CallableEntry::None -> (identity_count == 1 && next == 21),
+                    _ -> false
+                },
+            _ -> false
+        }
+    );
+    require_true(
+        match |prefix|::decode_semantic_prefix(@encoded[0..39], @mutable slots[..], @mutable work) {
+            |prefix|::PrefixResult::Truncated -> true,
+            _ -> false
+        }
+    );
+    require_true(
+        match |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[0..5], @mutable work) {
+            |prefix|::PrefixResult::ResourceLimit -> true,
+            _ -> false
+        }
+    );
+    encoded[39] = 65;
+    require_true(
+        match |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work) {
+            |prefix|::PrefixResult::InvalidIdentities -> true,
+            _ -> false
+        }
+    );
+    encoded[39] = 255;
+    require_true(
+        match |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work) {
+            |prefix|::PrefixResult::InvalidIdentities -> true,
+            _ -> false
+        }
+    );
+    encoded[39] = 79;
+    encoded[14] = 0;
+    require_true(
+        match |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work) {
+            |prefix|::PrefixResult::InvalidEntry -> true,
+            _ -> false
+        }
+    );
+    encoded[14] = 5;
+    encoded[36] = 0;
+    encoded[37] = 16;
+    require_true(
+        match |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work) {
+            |prefix|::PrefixResult::InvalidIdentities -> true,
+            _ -> false
+        }
+    );
+    encoded[37] = 0;
+    encoded[13] = 3;
+    require_true(
+        match |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work) {
+            |prefix|::PrefixResult::InvalidEntry -> true,
+            _ -> false
+        }
+    );
+    encoded[13] = 2;
+    encoded[8] = 0;
+    require_true(
+        match |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work) {
+            |prefix|::PrefixResult::InvalidHeader -> true,
+            _ -> false
+        }
+    );
+    encoded[8] = 65;
+    work.limit = work.used;
+    require_true(
+        match |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work) {
+            |prefix|::PrefixResult::ResourceLimit -> true,
+            _ -> false
+        }
+    );
 }
