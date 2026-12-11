@@ -43,47 +43,47 @@ pub fn component_lock_order(
                 target.structural_type,
                 &reference.field,
             )?;
-            for source in &mut reference.sources {
-                let formal = body.structural_parameters.get(source.parameter)?;
-                let actual = receiving.structural_parameters.get(source.parameter)?;
-                if formal.access != actual.access {
-                    return None;
-                }
-                let translated = translate_path(
-                    producer,
-                    formal.structural_type,
-                    receiver,
-                    actual.structural_type,
-                    &source.path,
+            if !reference.sources.is_empty() {
+                let producer_types = &producer.types.structural_types;
+                let receiver_types = &receiver.types.structural_types;
+                let producer_output = crate::runtime_structural_path_tip(
+                    producer_types.iter(),
+                    result.structural_type,
+                    &reference.field,
                 )?;
-                for (module, result_type, field_path, input_type, input_path) in [
-                    (
+                let receiver_output = crate::runtime_structural_path_tip(
+                    receiver_types.iter(),
+                    target.structural_type,
+                    &field,
+                )?;
+                for source in &mut reference.sources {
+                    let formal = body.structural_parameters.get(source.parameter)?;
+                    let actual = receiving.structural_parameters.get(source.parameter)?;
+                    if formal.access != actual.access {
+                        return None;
+                    }
+                    let translated = translate_path(
                         producer,
-                        result.structural_type,
-                        &reference.field,
+                        formal.structural_type,
+                        receiver,
+                        actual.structural_type,
+                        &source.path,
+                    )?;
+                    if !crate::reference_source_projection_compatible(
+                        producer_types.iter(),
                         formal.structural_type,
                         &source.path,
-                    ),
-                    (
-                        receiver,
-                        target.structural_type,
-                        &field,
+                        producer_output.id,
+                    ) || !crate::reference_source_projection_compatible(
+                        receiver_types.iter(),
                         actual.structural_type,
                         &translated,
-                    ),
-                ] {
-                    let types = &module.types.structural_types;
-                    let output =
-                        crate::runtime_structural_path_tip(types.iter(), result_type, field_path)?;
-                    crate::reference_source_projection_compatible(
-                        types.iter(),
-                        input_type,
-                        input_path,
-                        output.id,
-                    )
-                    .then_some(())?;
+                        receiver_output.id,
+                    ) {
+                        return None;
+                    }
+                    source.path = translated;
                 }
-                source.path = translated;
             }
             reference.field = field;
         }
@@ -253,6 +253,9 @@ fn translate_path(
     target_root: StructuralTypeId,
     path: &[Segment],
 ) -> Option<Vec<Segment>> {
+    if path.is_empty() {
+        return Some(Vec::new());
+    }
     let same_declaration = |left: TerminalIdentityIndex, right: TerminalIdentityIndex| {
         NominalDeclarationIdentity::new(left).same_identity_as(
             &producer.identities,

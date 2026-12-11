@@ -1,0 +1,980 @@
+// 1:1 Omega port of `storage/synchronization/component.rs`:
+// - `translate_path`: cross-module structural path translation across independent
+//   producer and receiver identity tables (matching nominal identity +
+//   declaration identity, requiring unique non-erased direct fields, exact
+//   FixedArray extents for FixedIndex and full FixedRange(0..extent)).
+// - `translate_cell`: path translation plus producer/receiver atomic cell leaf
+//   type agreement.
+// - `reference_matches`: verifies result path tip is a SharedBorrow reference
+//   whose referent equals the input parameter path tip.
+// - `translate_subject`: verifies parameter bounds and access agreement before
+//   cell translation.
+
+public const SHAPE_ATOMIC_CELL: u64 = 0u64;
+public const SHAPE_RECORD: u64 = 1u64;
+public const SHAPE_FIXED_ARRAY: u64 = 2u64;
+public const SHAPE_REFERENCE: u64 = 3u64;
+public const SHAPE_OTHER: u64 = 4u64;
+
+public const ACCESS_SHARED: u64 = 0u64;
+public const ACCESS_MUTABLE: u64 = 1u64;
+public const ACCESS_OWNED: u64 = 2u64;
+
+public const SEG_FIELD: u64 = 0u64;
+public const SEG_FIXED_INDEX: u64 = 1u64;
+public const SEG_FIXED_RANGE: u64 = 2u64;
+public const SEG_OTHER: u64 = 3u64;
+
+public const NO_ID: u64 = 1000000u64;
+
+public data CompFieldDecl [copy] {
+    // Local identity coordinate in this module's identity table.
+    local_identity: u64;
+    // Canonical cross-module identity tag (models text comparison via NominalDeclarationIdentity).
+    identity_tag: u64;
+    decl_identity_tag: u64;
+    erased: bool;
+    has_carrier: bool;
+    carrier_type: u64;
+    has_atomic_cell: bool;
+    atomic_cell_tag: u64;
+}
+
+public data CompTypeRow [copy] {
+    present: bool;
+    identity_tag: u64;
+    decl_identity_tag: u64;
+    shape: u64;
+    // For RECORD: direct field slice [field_start .. field_start + field_len).
+    field_start: u64;
+    field_len: u64;
+    // For FIXED_ARRAY: element type and literal extent.
+    element_type: u64;
+    array_has_literal_len: bool;
+    array_len: u64;
+    // For REFERENCE: referent type and borrow access.
+    referent_type: u64;
+    ref_access: u64;
+    // For ATOMIC_CELL: atomic cell type tag.
+    atomic_cell_tag: u64;
+}
+
+public data CompPathSeg [copy] {
+    kind: u64;
+    // SEG_FIELD -> local_identity; SEG_FIXED_INDEX -> index; SEG_FIXED_RANGE -> start
+    a: u64;
+    // SEG_FIXED_RANGE -> end
+    b: u64;
+}
+
+public data ParamSig [copy] {
+    present: bool;
+    structural_type: u64;
+    access: u64;
+}
+
+public data TranslateOutcome [copy] {
+    ok: bool;
+    len: u64;
+    // Translated local identities / indices for up to 4 segments (compact copy return).
+    out0_kind: u64;
+    out0_a: u64;
+    out0_b: u64;
+    out1_kind: u64;
+    out1_a: u64;
+    out1_b: u64;
+    out2_kind: u64;
+    out2_a: u64;
+    out2_b: u64;
+    out3_kind: u64;
+    out3_a: u64;
+    out3_b: u64;
+}
+
+public machine empty_translate_fail(
+) -> TranslateOutcome {
+    TranslateOutcome {
+        ok: false,
+        len: 0u64,
+        out0_kind: 0u64,
+        out0_a: 0u64,
+        out0_b: 0u64,
+        out1_kind: 0u64,
+        out1_a: 0u64,
+        out1_b: 0u64,
+        out2_kind: 0u64,
+        out2_a: 0u64,
+        out2_b: 0u64,
+        out3_kind: 0u64,
+        out3_a: 0u64,
+        out3_b: 0u64
+    }
+}
+
+machine store_out_seg(
+    acc: TranslateOutcome,
+    pos: u64,
+    seg: CompPathSeg
+) -> TranslateOutcome {
+    transition (pos == 0u64) {
+        true -> {
+            TranslateOutcome {
+                ok: true,
+                len: pos + 1u64,
+                out0_kind: seg.kind,
+                out0_a: seg.a,
+                out0_b: seg.b,
+                out1_kind: acc.out1_kind,
+                out1_a: acc.out1_a,
+                out1_b: acc.out1_b,
+                out2_kind: acc.out2_kind,
+                out2_a: acc.out2_a,
+                out2_b: acc.out2_b,
+                out3_kind: acc.out3_kind,
+                out3_a: acc.out3_a,
+                out3_b: acc.out3_b
+            }
+        },
+        false -> {
+            transition (pos == 1u64) {
+                true -> {
+                    TranslateOutcome {
+                        ok: true,
+                        len: pos + 1u64,
+                        out0_kind: acc.out0_kind,
+                        out0_a: acc.out0_a,
+                        out0_b: acc.out0_b,
+                        out1_kind: seg.kind,
+                        out1_a: seg.a,
+                        out1_b: seg.b,
+                        out2_kind: acc.out2_kind,
+                        out2_a: acc.out2_a,
+                        out2_b: acc.out2_b,
+                        out3_kind: acc.out3_kind,
+                        out3_a: acc.out3_a,
+                        out3_b: acc.out3_b
+                    }
+                },
+                false -> {
+                    transition (pos == 2u64) {
+                        true -> {
+                            TranslateOutcome {
+                                ok: true,
+                                len: pos + 1u64,
+                                out0_kind: acc.out0_kind,
+                                out0_a: acc.out0_a,
+                                out0_b: acc.out0_b,
+                                out1_kind: acc.out1_kind,
+                                out1_a: acc.out1_a,
+                                out1_b: acc.out1_b,
+                                out2_kind: seg.kind,
+                                out2_a: seg.a,
+                                out2_b: seg.b,
+                                out3_kind: acc.out3_kind,
+                                out3_a: acc.out3_a,
+                                out3_b: acc.out3_b
+                            }
+                        },
+                        false -> {
+                            transition (pos == 3u64) {
+                                true -> {
+                                    TranslateOutcome {
+                                        ok: true,
+                                        len: pos + 1u64,
+                                        out0_kind: acc.out0_kind,
+                                        out0_a: acc.out0_a,
+                                        out0_b: acc.out0_b,
+                                        out1_kind: acc.out1_kind,
+                                        out1_a: acc.out1_a,
+                                        out1_b: acc.out1_b,
+                                        out2_kind: acc.out2_kind,
+                                        out2_a: acc.out2_a,
+                                        out2_b: acc.out2_b,
+                                        out3_kind: seg.kind,
+                                        out3_a: seg.a,
+                                        out3_b: seg.b
+                                    }
+                                },
+                                false -> {
+                                    empty_translate_fail()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_out_seg(
+    out: TranslateOutcome,
+    pos: u64
+) -> CompPathSeg {
+    transition (pos == 0u64) {
+        true -> {
+            CompPathSeg { kind: out.out0_kind, a: out.out0_a, b: out.out0_b }
+        },
+        false -> {
+            transition (pos == 1u64) {
+                true -> {
+                    CompPathSeg { kind: out.out1_kind, a: out.out1_a, b: out.out1_b }
+                },
+                false -> {
+                    transition (pos == 2u64) {
+                        true -> {
+                            CompPathSeg { kind: out.out2_kind, a: out.out2_a, b: out.out2_b }
+                        },
+                        false -> {
+                            CompPathSeg { kind: out.out3_kind, a: out.out3_a, b: out.out3_b }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data UniqueField [copy] {
+    count: u64;
+    found_idx: u64;
+}
+
+machine find_unique_local_field(
+    fields: @[CompFieldDecl; 16],
+    start: u64,
+    len: u64,
+    local_identity: u64,
+    step: u64,
+    found_count: u64,
+    found_idx: u64,
+    fuel: u64
+) -> UniqueField
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            UniqueField { count: found_count, found_idx: found_idx }
+        },
+        false -> {
+            transition (step < len && found_count <= 2u64) {
+                false -> {
+                    UniqueField { count: found_count, found_idx: found_idx }
+                },
+                true -> {
+                    transition (start <= 16u64) {
+                        false -> {
+                            UniqueField { count: found_count, found_idx: found_idx }
+                        },
+                        true -> {
+                            transition (step < 16u64 - start) {
+                                false -> {
+                                    UniqueField { count: found_count, found_idx: found_idx }
+                                },
+                                true -> {
+                                    let idx: u64 = start + step;
+                                    let f: CompFieldDecl = fields[idx];
+                                    transition (f.local_identity == local_identity) {
+                                        true -> {
+                                            find_unique_local_field(fields, start, len, local_identity, step + 1u64, found_count + 1u64, idx, fuel - 1u64)
+                                        },
+                                        false -> {
+                                            find_unique_local_field(fields, start, len, local_identity, step + 1u64, found_count, found_idx, fuel - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_unique_decl_field(
+    fields: @[CompFieldDecl; 16],
+    start: u64,
+    len: u64,
+    identity_tag: u64,
+    decl_identity_tag: u64,
+    step: u64,
+    found_count: u64,
+    found_idx: u64,
+    fuel: u64
+) -> UniqueField
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            UniqueField { count: found_count, found_idx: found_idx }
+        },
+        false -> {
+            transition (step < len && found_count <= 2u64) {
+                false -> {
+                    UniqueField { count: found_count, found_idx: found_idx }
+                },
+                true -> {
+                    transition (start <= 16u64) {
+                        false -> {
+                            UniqueField { count: found_count, found_idx: found_idx }
+                        },
+                        true -> {
+                            transition (step < 16u64 - start) {
+                                false -> {
+                                    UniqueField { count: found_count, found_idx: found_idx }
+                                },
+                                true -> {
+                                    let idx: u64 = start + step;
+                                    let f: CompFieldDecl = fields[idx];
+                                    let matches: bool = f.identity_tag == identity_tag && f.decl_identity_tag == decl_identity_tag;
+                                    transition (matches) {
+                                        true -> {
+                                            find_unique_decl_field(
+                                                fields,
+                                                start,
+                                                len,
+                                                identity_tag,
+                                                decl_identity_tag,
+                                                step + 1u64,
+                                                found_count + 1u64,
+                                                idx,
+                                                fuel - 1u64
+                                            )
+                                        },
+                                        false -> {
+                                            find_unique_decl_field(
+                                                fields,
+                                                start,
+                                                len,
+                                                identity_tag,
+                                                decl_identity_tag,
+                                                step + 1u64,
+                                                found_count,
+                                                found_idx,
+                                                fuel - 1u64
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine translate_path_loop(
+    prod_types: @[CompTypeRow; 16],
+    prod_fields: @[CompFieldDecl; 16],
+    recv_types: @[CompTypeRow; 16],
+    recv_fields: @[CompFieldDecl; 16],
+    path: @[CompPathSeg; 4],
+    path_len: u64,
+    pos: u64,
+    source: u64,
+    target: u64,
+    acc: TranslateOutcome,
+    fuel: u64
+) -> TranslateOutcome
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            empty_translate_fail()
+        },
+        false -> {
+            transition (pos < path_len) {
+                false -> {
+                    acc
+                },
+                true -> {
+                    transition (pos < 4u64 && source < 16u64 && target < 16u64) {
+                        false -> {
+                            empty_translate_fail()
+                        },
+                        true -> {
+                            let left: CompTypeRow = prod_types[source];
+                            let right: CompTypeRow = recv_types[target];
+                            transition (!left.present || !right.present) {
+                                true -> {
+                                    empty_translate_fail()
+                                },
+                                false -> {
+                                    let seg: CompPathSeg = path[pos];
+                                    transition (seg.kind == SEG_FIELD) {
+                                        true -> {
+                                            let decl_ok: bool = left.shape == SHAPE_RECORD && right.shape == SHAPE_RECORD && left.identity_tag == right.identity_tag
+                                                && left.decl_identity_tag == right.decl_identity_tag;
+                                            transition (decl_ok) {
+                                                false -> {
+                                                    empty_translate_fail()
+                                                },
+                                                true -> {
+                                                    let u_src: UniqueField = find_unique_local_field(
+                                                        prod_fields,
+                                                        left.field_start,
+                                                        left.field_len,
+                                                        seg.a,
+                                                        0u64,
+                                                        0u64,
+                                                        NO_ID,
+                                                        16u64
+                                                    );
+                                                    transition (u_src.count == 1u64 && u_src.found_idx < 16u64) {
+                                                        false -> {
+                                                            empty_translate_fail()
+                                                        },
+                                                        true -> {
+                                                            let sf: CompFieldDecl = prod_fields[u_src.found_idx];
+                                                            let u_dst: UniqueField = find_unique_decl_field(
+                                                                recv_fields,
+                                                                right.field_start,
+                                                                right.field_len,
+                                                                sf.identity_tag,
+                                                                sf.decl_identity_tag,
+                                                                0u64,
+                                                                0u64,
+                                                                NO_ID,
+                                                                16u64
+                                                            );
+                                                            transition (u_dst.count == 1u64 && u_dst.found_idx < 16u64) {
+                                                                false -> {
+                                                                    empty_translate_fail()
+                                                                },
+                                                                true -> {
+                                                                    let df: CompFieldDecl = recv_fields[u_dst.found_idx];
+                                                                    transition (sf.erased || df.erased) {
+                                                                        true -> {
+                                                                            empty_translate_fail()
+                                                                        },
+                                                                        false -> {
+                                                                            let out_seg: CompPathSeg = CompPathSeg {
+                                                                                kind: SEG_FIELD,
+                                                                                a: df.local_identity,
+                                                                                b: 0u64
+                                                                            };
+                                                                            let next_acc: TranslateOutcome = store_out_seg(acc, pos, out_seg);
+                                                                            transition (pos + 1u64 < path_len) {
+                                                                                false -> {
+                                                                                    next_acc
+                                                                                },
+                                                                                true -> {
+                                                                                    transition (sf.has_carrier && df.has_carrier) {
+                                                                                        false -> {
+                                                                                            empty_translate_fail()
+                                                                                        },
+                                                                                        true -> {
+                                                                                            translate_path_loop(
+                                                                                                prod_types,
+                                                                                                prod_fields,
+                                                                                                recv_types,
+                                                                                                recv_fields,
+                                                                                                path,
+                                                                                                path_len,
+                                                                                                pos + 1u64,
+                                                                                                sf.carrier_type,
+                                                                                                df.carrier_type,
+                                                                                                next_acc,
+                                                                                                fuel - 1u64
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            let is_fixed: bool = seg.kind == SEG_FIXED_INDEX || (seg.kind == SEG_FIXED_RANGE && seg.a == 0u64);
+                                            transition (is_fixed) {
+                                                false -> {
+                                                    empty_translate_fail()
+                                                },
+                                                true -> {
+                                                    let arr_ok: bool = left.shape == SHAPE_FIXED_ARRAY && right.shape == SHAPE_FIXED_ARRAY && left.array_has_literal_len
+                                                        && right.array_has_literal_len && left.array_len == right.array_len;
+                                                    transition (arr_ok) {
+                                                        false -> {
+                                                            empty_translate_fail()
+                                                        },
+                                                        true -> {
+                                                            let extent: u64 = left.array_len;
+                                                            let bounds_ok: bool = (seg.kind == SEG_FIXED_INDEX && seg.a < extent) || (seg.kind == SEG_FIXED_RANGE
+                                                                && seg.a == 0u64 && seg.b == extent && extent > 0u64);
+                                                            transition (bounds_ok) {
+                                                                false -> {
+                                                                    empty_translate_fail()
+                                                                },
+                                                                true -> {
+                                                                    let next_acc: TranslateOutcome = store_out_seg(acc, pos, seg);
+                                                                    translate_path_loop(
+                                                                        prod_types,
+                                                                        prod_fields,
+                                                                        recv_types,
+                                                                        recv_fields,
+                                                                        path,
+                                                                        path_len,
+                                                                        pos + 1u64,
+                                                                        left.element_type,
+                                                                        right.element_type,
+                                                                        next_acc,
+                                                                        fuel - 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine translate_path(
+    prod_types: @[CompTypeRow; 16],
+    prod_fields: @[CompFieldDecl; 16],
+    recv_types: @[CompTypeRow; 16],
+    recv_fields: @[CompFieldDecl; 16],
+    source_root: u64,
+    target_root: u64,
+    path: @[CompPathSeg; 4],
+    path_len: u64
+) -> TranslateOutcome {
+    // Empty-path fast path matching Rust backport.
+    transition (path_len == 0u64) {
+        true -> {
+            TranslateOutcome {
+                ok: true,
+                len: 0u64,
+                out0_kind: 0u64,
+                out0_a: 0u64,
+                out0_b: 0u64,
+                out1_kind: 0u64,
+                out1_a: 0u64,
+                out1_b: 0u64,
+                out2_kind: 0u64,
+                out2_a: 0u64,
+                out2_b: 0u64,
+                out3_kind: 0u64,
+                out3_a: 0u64,
+                out3_b: 0u64
+            }
+        },
+        false -> {
+            let init: TranslateOutcome = TranslateOutcome {
+                ok: true,
+                len: 0u64,
+                out0_kind: 0u64,
+                out0_a: 0u64,
+                out0_b: 0u64,
+                out1_kind: 0u64,
+                out1_a: 0u64,
+                out1_b: 0u64,
+                out2_kind: 0u64,
+                out2_a: 0u64,
+                out2_b: 0u64,
+                out3_kind: 0u64,
+                out3_a: 0u64,
+                out3_b: 0u64
+            };
+            translate_path_loop(prod_types, prod_fields, recv_types, recv_fields, path, path_len, 0u64, source_root, target_root, init, 5u64)
+        }
+    }
+}
+
+data CellLeaf [copy] {
+    found: bool;
+    cell_tag: u64;
+}
+
+machine resolve_cell_from_array(
+    types: @[CompTypeRow; 16],
+    fields: @[CompFieldDecl; 16],
+    cur_type: u64,
+    path: @[CompPathSeg; 4],
+    path_len: u64,
+    pos: u64,
+    fuel: u64
+) -> CellLeaf
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            CellLeaf { found: false, cell_tag: 0u64 }
+        },
+        false -> {
+            transition (cur_type < 16u64) {
+                false -> {
+                    CellLeaf { found: false, cell_tag: 0u64 }
+                },
+                true -> {
+                    let row: CompTypeRow = types[cur_type];
+                    transition (!row.present) {
+                        true -> {
+                            CellLeaf { found: false, cell_tag: 0u64 }
+                        },
+                        false -> {
+                            transition (pos < path_len) {
+                                false -> {
+                                    transition (row.shape == SHAPE_ATOMIC_CELL) {
+                                        true -> {
+                                            CellLeaf { found: true, cell_tag: row.atomic_cell_tag }
+                                        },
+                                        false -> {
+                                            CellLeaf { found: false, cell_tag: 0u64 }
+                                        }
+                                    }
+                                },
+                                true -> {
+                                    transition (pos < 4u64) {
+                                        false -> {
+                                            CellLeaf { found: false, cell_tag: 0u64 }
+                                        },
+                                        true -> {
+                                            let seg: CompPathSeg = path[pos];
+                                            transition (seg.kind == SEG_FIELD) {
+                                                true -> {
+                                                    let u: UniqueField = find_unique_local_field(
+                                                        fields,
+                                                        row.field_start,
+                                                        row.field_len,
+                                                        seg.a,
+                                                        0u64,
+                                                        0u64,
+                                                        NO_ID,
+                                                        16u64
+                                                    );
+                                                    transition (u.count == 1u64 && u.found_idx < 16u64) {
+                                                        false -> {
+                                                            CellLeaf { found: false, cell_tag: 0u64 }
+                                                        },
+                                                        true -> {
+                                                            let f: CompFieldDecl = fields[u.found_idx];
+                                                            transition (pos + 1u64 == path_len && f.has_atomic_cell) {
+                                                                true -> {
+                                                                    CellLeaf { found: true, cell_tag: f.atomic_cell_tag }
+                                                                },
+                                                                false -> {
+                                                                    transition (f.has_carrier) {
+                                                                        true -> {
+                                                                            resolve_cell_from_array(
+                                                                                types,
+                                                                                fields,
+                                                                                f.carrier_type,
+                                                                                path,
+                                                                                path_len,
+                                                                                pos + 1u64,
+                                                                                fuel - 1u64
+                                                                            )
+                                                                        },
+                                                                        false -> {
+                                                                            CellLeaf { found: false, cell_tag: 0u64 }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false -> {
+                                                    transition (row.shape == SHAPE_FIXED_ARRAY) {
+                                                        true -> {
+                                                            resolve_cell_from_array(types, fields, row.element_type, path, path_len, pos + 1u64, fuel - 1u64)
+                                                        },
+                                                        false -> {
+                                                            CellLeaf { found: false, cell_tag: 0u64 }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_cell_from_outcome(
+    types: @[CompTypeRow; 16],
+    fields: @[CompFieldDecl; 16],
+    cur_type: u64,
+    out: TranslateOutcome,
+    pos: u64,
+    fuel: u64
+) -> CellLeaf
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            CellLeaf { found: false, cell_tag: 0u64 }
+        },
+        false -> {
+            transition (cur_type < 16u64) {
+                false -> {
+                    CellLeaf { found: false, cell_tag: 0u64 }
+                },
+                true -> {
+                    let row: CompTypeRow = types[cur_type];
+                    transition (!row.present) {
+                        true -> {
+                            CellLeaf { found: false, cell_tag: 0u64 }
+                        },
+                        false -> {
+                            transition (pos < out.len) {
+                                false -> {
+                                    transition (row.shape == SHAPE_ATOMIC_CELL) {
+                                        true -> {
+                                            CellLeaf { found: true, cell_tag: row.atomic_cell_tag }
+                                        },
+                                        false -> {
+                                            CellLeaf { found: false, cell_tag: 0u64 }
+                                        }
+                                    }
+                                },
+                                true -> {
+                                    transition (pos < 4u64) {
+                                        false -> {
+                                            CellLeaf { found: false, cell_tag: 0u64 }
+                                        },
+                                        true -> {
+                                            let seg: CompPathSeg = read_out_seg(out, pos);
+                                            transition (seg.kind == SEG_FIELD) {
+                                                true -> {
+                                                    let u: UniqueField = find_unique_local_field(
+                                                        fields,
+                                                        row.field_start,
+                                                        row.field_len,
+                                                        seg.a,
+                                                        0u64,
+                                                        0u64,
+                                                        NO_ID,
+                                                        16u64
+                                                    );
+                                                    transition (u.count == 1u64 && u.found_idx < 16u64) {
+                                                        false -> {
+                                                            CellLeaf { found: false, cell_tag: 0u64 }
+                                                        },
+                                                        true -> {
+                                                            let f: CompFieldDecl = fields[u.found_idx];
+                                                            transition (pos + 1u64 == out.len && f.has_atomic_cell) {
+                                                                true -> {
+                                                                    CellLeaf { found: true, cell_tag: f.atomic_cell_tag }
+                                                                },
+                                                                false -> {
+                                                                    transition (f.has_carrier) {
+                                                                        true -> {
+                                                                            resolve_cell_from_outcome(
+                                                                                types,
+                                                                                fields,
+                                                                                f.carrier_type,
+                                                                                out,
+                                                                                pos + 1u64,
+                                                                                fuel - 1u64
+                                                                            )
+                                                                        },
+                                                                        false -> {
+                                                                            CellLeaf { found: false, cell_tag: 0u64 }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false -> {
+                                                    transition (row.shape == SHAPE_FIXED_ARRAY) {
+                                                        true -> {
+                                                            resolve_cell_from_outcome(types, fields, row.element_type, out, pos + 1u64, fuel - 1u64)
+                                                        },
+                                                        false -> {
+                                                            CellLeaf { found: false, cell_tag: 0u64 }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine translate_cell(
+    prod_types: @[CompTypeRow; 16],
+    prod_fields: @[CompFieldDecl; 16],
+    recv_types: @[CompTypeRow; 16],
+    recv_fields: @[CompFieldDecl; 16],
+    source_root: u64,
+    target_root: u64,
+    path: @[CompPathSeg; 4],
+    path_len: u64
+) -> TranslateOutcome {
+    let translated: TranslateOutcome = translate_path(prod_types, prod_fields, recv_types, recv_fields, source_root, target_root, path, path_len);
+    transition (translated.ok) {
+        false -> {
+            empty_translate_fail()
+        },
+        true -> {
+            let observed: CellLeaf = resolve_cell_from_array(prod_types, prod_fields, source_root, path, path_len, 0u64, 5u64);
+            let imported: CellLeaf = resolve_cell_from_outcome(recv_types, recv_fields, target_root, translated, 0u64, 5u64);
+            transition (observed.found && imported.found && observed.cell_tag == imported.cell_tag) {
+                true -> translated,
+                false -> {
+                    empty_translate_fail()
+                }
+            }
+        }
+    }
+}
+
+public machine translate_subject(
+    prod_params: @[ParamSig; 8],
+    recv_params: @[ParamSig; 8],
+    param_idx: u64,
+    prod_types: @[CompTypeRow; 16],
+    prod_fields: @[CompFieldDecl; 16],
+    recv_types: @[CompTypeRow; 16],
+    recv_fields: @[CompFieldDecl; 16],
+    path: @[CompPathSeg; 4],
+    path_len: u64
+) -> TranslateOutcome {
+    transition (param_idx < 8u64) {
+        false -> {
+            empty_translate_fail()
+        },
+        true -> {
+            let src: ParamSig = prod_params[param_idx];
+            let dst: ParamSig = recv_params[param_idx];
+            transition (src.present && dst.present && src.access == dst.access) {
+                false -> {
+                    empty_translate_fail()
+                },
+                true -> {
+                    translate_cell(prod_types, prod_fields, recv_types, recv_fields, src.structural_type, dst.structural_type, path, path_len)
+                }
+            }
+        }
+    }
+}
+
+machine walk_type_tip(
+    types: @[CompTypeRow; 16],
+    fields: @[CompFieldDecl; 16],
+    cur_type: u64,
+    path: @[CompPathSeg; 4],
+    path_len: u64,
+    pos: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> NO_ID,
+        false -> {
+            transition (pos < path_len) {
+                false -> cur_type,
+                true -> {
+                    transition (pos < 4u64 && cur_type < 16u64) {
+                        false -> NO_ID,
+                        true -> {
+                            let row: CompTypeRow = types[cur_type];
+                            transition (!row.present) {
+                                true -> NO_ID,
+                                false -> {
+                                    let seg: CompPathSeg = path[pos];
+                                    transition (seg.kind == SEG_FIELD) {
+                                        true -> {
+                                            let u: UniqueField = find_unique_local_field(
+                                                fields,
+                                                row.field_start,
+                                                row.field_len,
+                                                seg.a,
+                                                0u64,
+                                                0u64,
+                                                NO_ID,
+                                                16u64
+                                            );
+                                            transition (u.count == 1u64 && u.found_idx < 16u64) {
+                                                false -> NO_ID,
+                                                true -> {
+                                                    let f: CompFieldDecl = fields[u.found_idx];
+                                                    transition (f.has_carrier) {
+                                                        true -> {
+                                                            walk_type_tip(types, fields, f.carrier_type, path, path_len, pos + 1u64, fuel - 1u64)
+                                                        },
+                                                        false -> NO_ID
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            transition (row.shape == SHAPE_FIXED_ARRAY) {
+                                                true -> {
+                                                    walk_type_tip(types, fields, row.element_type, path, path_len, pos + 1u64, fuel - 1u64)
+                                                },
+                                                false -> NO_ID
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine reference_matches(
+    types: @[CompTypeRow; 16],
+    fields: @[CompFieldDecl; 16],
+    result_type: u64,
+    field_path: @[CompPathSeg; 4],
+    field_len: u64,
+    param_type: u64,
+    param_path: @[CompPathSeg; 4],
+    param_len: u64
+) -> bool {
+    let desc_id: u64 = walk_type_tip(types, fields, result_type, field_path, field_len, 0u64, 5u64);
+    transition (desc_id < 16u64) {
+        false -> false,
+        true -> {
+            let desc: CompTypeRow = types[desc_id];
+            transition (desc.present && desc.shape == SHAPE_REFERENCE && desc.ref_access == ACCESS_SHARED) {
+                false -> false,
+                true -> {
+                    let src_id: u64 = walk_type_tip(types, fields, param_type, param_path, param_len, 0u64, 5u64);
+                    src_id == desc.referent_type
+                }
+            }
+        }
+    }
+}

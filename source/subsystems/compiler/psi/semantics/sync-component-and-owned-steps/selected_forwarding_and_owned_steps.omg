@@ -1,0 +1,315 @@
+// 1:1 Omega port of `storage/synchronization/{selected.rs, private_cells/owned_steps.rs}`:
+// - `owes_import_progress`: SelectedCall import progress obligation rules.
+// - `resolve_forwarded_wait`: iterative cycle-breaking forwarding-chain
+//   resolution with lazy visited bitmask and reverse wait remapping.
+// - `is_owned_activation_step` & `classify_owned_step_transfer`: owned
+//   activation Prepare / StepFixed / StepSplit transfer classification,
+//   split-arm dispatch, and worker/parameter validation.
+
+public const CALL_LOCAL: u64 = 0u64;
+public const CALL_PENDING_PROVIDER: u64 = 1u64;
+public const CALL_IMPORTED_WAIT: u64 = 2u64;
+public const CALL_IMPORTED_EFFECTS: u64 = 3u64;
+public const CALL_IMPORTED_LOCK_ORDER: u64 = 4u64;
+public const CALL_UNRESOLVED_IMPORT: u64 = 5u64;
+
+public const NODE_ABSENT: u64 = 0u64;
+public const NODE_LEAF_WAIT: u64 = 1u64;
+public const NODE_NON_FORWARDER: u64 = 2u64;
+public const NODE_FORWARD_LOCAL: u64 = 3u64;
+public const NODE_FORWARD_IMPORTED_WAIT: u64 = 4u64;
+public const NODE_FORWARD_OTHER_BOUNDARY: u64 = 5u64;
+
+public const ACT_NONE: u64 = 0u64;
+public const ACT_PREPARE: u64 = 1u64;
+public const ACT_STEP_FIXED: u64 = 2u64;
+public const ACT_STEP_FIXED_PROGRESS: u64 = 3u64;
+public const ACT_STEP_SPLIT: u64 = 4u64;
+public const ACT_STEP_SPLIT_PROGRESS: u64 = 5u64;
+public const ACT_OTHER: u64 = 6u64;
+
+public const TRANSFER_NOT_ACTIVATION: u64 = 0u64;
+public const TRANSFER_UNPROVED: u64 = 1u64;
+public const TRANSFER_CONTINUE: u64 = 2u64;
+public const TRANSFER_SPLIT: u64 = 3u64;
+public const TRANSFER_ENTER: u64 = 4u64;
+
+public const ARM_NONE: u64 = 0u64;
+public const ARM_EXECUTE: u64 = 1u64;
+public const ARM_REJECT: u64 = 2u64;
+public const ARM_INVALID: u64 = 3u64;
+
+public data SelectedCallSpec [copy] {
+    kind: u64;
+    effects_require_progress: bool;
+    lock_order_has_progress: bool;
+}
+
+public data ForwardNode [copy] {
+    kind: u64;
+    // For NODE_LEAF_WAIT or NODE_FORWARD_IMPORTED_WAIT: initial wait tag (e.g. parameter index).
+    wait_tag: u64;
+    // For NODE_FORWARD_LOCAL: target local machine index (0..15).
+    callee_id: u64;
+    // Remapping rule on reverse unwind: if remap_ok, maps wait_tag -> wait_tag + remap_delta.
+    remap_ok: bool;
+    remap_delta: u64;
+}
+
+public data WaitResolveResult [copy] {
+    found: bool;
+    wait_tag: u64;
+    hops: u64;
+    cycle_detected: bool;
+}
+
+public data OwnedTransferSpec [copy] {
+    action: u64;
+    has_structural_result: bool;
+    // Prepare inputs:
+    has_backing_arg: bool;
+    scalar_arg_count: u64;
+    extra_structural_arg_count: u64;
+    // Step inputs:
+    has_owner_arg: bool;
+    token_is_ready: bool;
+    shape_matches_worker: bool;
+    has_rejected_case: bool;
+    selected_arm: u64;
+    worker_scalar_param_count: u64;
+    worker_structural_param_count: u64;
+}
+
+public machine owes_import_progress(
+    spec: SelectedCallSpec
+) -> bool {
+    transition (spec.kind == CALL_IMPORTED_EFFECTS) {
+        true -> {
+            spec.effects_require_progress || spec.lock_order_has_progress
+        },
+        false -> {
+            transition (spec.kind == CALL_IMPORTED_LOCK_ORDER) {
+                true -> spec.lock_order_has_progress,
+                false -> {
+                    spec.kind == CALL_IMPORTED_WAIT || spec.kind == CALL_UNRESOLVED_IMPORT
+                }
+            }
+        }
+    }
+}
+
+machine bit_of(
+    idx: u64
+) -> u64 {
+    transition (idx < 64u64) {
+        true -> {
+            1u64 << idx
+        },
+        false -> 0u64
+    }
+}
+
+machine resolve_chain_loop(
+    nodes: @[ForwardNode; 16],
+    current: u64,
+    visiting_mask: u64,
+    accum_ok: bool,
+    accum_delta: u64,
+    hops: u64,
+    fuel: u64
+) -> WaitResolveResult
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            WaitResolveResult {
+                found: false,
+                wait_tag: 0u64,
+                hops: hops,
+                cycle_detected: true
+            }
+        },
+        false -> {
+            transition (current < 16u64 && hops <= 16u64) {
+                false -> {
+                    WaitResolveResult {
+                        found: false,
+                        wait_tag: 0u64,
+                        hops: hops,
+                        cycle_detected: false
+                    }
+                },
+                true -> {
+                    let node: ForwardNode = nodes[current];
+                    transition (node.kind == NODE_LEAF_WAIT) {
+                        true -> {
+                            transition (accum_ok && node.wait_tag <= 1000000u64 && accum_delta <= 1000000u64) {
+                                true -> {
+                                    WaitResolveResult {
+                                        found: true,
+                                        wait_tag: node.wait_tag + accum_delta,
+                                        hops: hops,
+                                        cycle_detected: false
+                                    }
+                                },
+                                false -> {
+                                    WaitResolveResult {
+                                        found: false,
+                                        wait_tag: 0u64,
+                                        hops: hops,
+                                        cycle_detected: false
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition (node.kind == NODE_FORWARD_IMPORTED_WAIT) {
+                                true -> {
+                                    let all_ok: bool = accum_ok && node.remap_ok && node.wait_tag <= 1000000u64 && accum_delta <= 1000000u64 && node.remap_delta <= 1000000u64;
+                                    transition (all_ok) {
+                                        true -> {
+                                            WaitResolveResult {
+                                                found: true,
+                                                wait_tag: node.wait_tag + accum_delta + node.remap_delta,
+                                                hops: hops + 1u64,
+                                                cycle_detected: false
+                                            }
+                                        },
+                                        false -> {
+                                            WaitResolveResult {
+                                                found: false,
+                                                wait_tag: 0u64,
+                                                hops: hops + 1u64,
+                                                cycle_detected: false
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition (node.kind == NODE_FORWARD_LOCAL) {
+                                        false -> {
+                                            WaitResolveResult {
+                                                found: false,
+                                                wait_tag: 0u64,
+                                                hops: hops,
+                                                cycle_detected: false
+                                            }
+                                        },
+                                        true -> {
+                                            let next_id: u64 = node.callee_id;
+                                            let cbit: u64 = bit_of(current);
+                                            let nbit: u64 = bit_of(next_id);
+                                            let is_cycle: bool = next_id == current || ((visiting_mask & nbit) != 0u64);
+                                            transition (is_cycle) {
+                                                true -> {
+                                                    WaitResolveResult {
+                                                        found: false,
+                                                        wait_tag: 0u64,
+                                                        hops: hops + 1u64,
+                                                        cycle_detected: true
+                                                    }
+                                                },
+                                                false -> {
+                                                    let next_ok: bool = accum_ok && node.remap_ok && accum_delta <= 1000000u64 && node.remap_delta <= 1000000u64;
+                                                    transition (next_ok) {
+                                                        true -> {
+                                                            resolve_chain_loop(
+                                                                nodes,
+                                                                next_id,
+                                                                visiting_mask | cbit,
+                                                                true,
+                                                                accum_delta + node.remap_delta,
+                                                                hops + 1u64,
+                                                                fuel - 1u64
+                                                            )
+                                                        },
+                                                        false -> {
+                                                            resolve_chain_loop(nodes, next_id, visiting_mask | cbit, false, 0u64, hops + 1u64, fuel - 1u64)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_forwarded_wait(
+    nodes: @[ForwardNode; 16],
+    entry: u64
+) -> WaitResolveResult {
+    resolve_chain_loop(nodes, entry, 0u64, true, 0u64, 0u64, 17u64)
+}
+
+public machine is_owned_activation_step(
+    action: u64
+) -> bool {
+    action == ACT_STEP_FIXED || action == ACT_STEP_FIXED_PROGRESS || action == ACT_STEP_SPLIT || action == ACT_STEP_SPLIT_PROGRESS
+}
+
+public machine classify_owned_step_transfer(
+    spec: OwnedTransferSpec
+) -> u64 {
+    transition (spec.action == ACT_PREPARE) {
+        true -> {
+            let single_input: bool = (spec.scalar_arg_count == 1u64 && spec.extra_structural_arg_count == 0u64) || (spec.scalar_arg_count == 0u64
+                && spec.extra_structural_arg_count == 1u64);
+            transition (spec.has_structural_result && spec.has_backing_arg && single_input) {
+                true -> TRANSFER_CONTINUE,
+                false -> TRANSFER_UNPROVED
+            }
+        },
+        false -> {
+            transition (is_owned_activation_step(spec.action)) {
+                false -> TRANSFER_NOT_ACTIVATION,
+                true -> {
+                    transition (spec.has_structural_result && spec.has_owner_arg && spec.token_is_ready && spec.shape_matches_worker) {
+                        false -> TRANSFER_UNPROVED,
+                        true -> {
+                            transition (spec.has_rejected_case) {
+                                true -> {
+                                    transition (spec.selected_arm == ARM_NONE) {
+                                        true -> TRANSFER_SPLIT,
+                                        false -> {
+                                            transition (spec.selected_arm == ARM_REJECT) {
+                                                true -> TRANSFER_CONTINUE,
+                                                false -> {
+                                                    transition (spec.selected_arm == ARM_EXECUTE) {
+                                                        false -> TRANSFER_UNPROVED,
+                                                        true -> {
+                                                            let worker_arity_ok: bool = (spec.worker_scalar_param_count == 1u64 && spec.worker_structural_param_count == 0u64)
+                                                                || (spec.worker_scalar_param_count == 0u64 && spec.worker_structural_param_count == 1u64);
+                                                            transition (worker_arity_ok) {
+                                                                true -> TRANSFER_ENTER,
+                                                                false -> TRANSFER_UNPROVED
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let worker_arity_ok: bool = (spec.worker_scalar_param_count == 1u64 && spec.worker_structural_param_count == 0u64)
+                                        || (spec.worker_scalar_param_count == 0u64 && spec.worker_structural_param_count == 1u64);
+                                    transition (worker_arity_ok) {
+                                        true -> TRANSFER_ENTER,
+                                        false -> TRANSFER_UNPROVED
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

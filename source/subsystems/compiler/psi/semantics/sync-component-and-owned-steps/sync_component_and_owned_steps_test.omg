@@ -1,0 +1,596 @@
+use component_translation.omg as ct;
+use selected_forwarding_and_owned_steps.omg as sf;
+
+public trait SyncComponentAndOwnedStepsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_type(
+) -> |ct|::CompTypeRow {
+    |ct|::CompTypeRow {
+        present: false,
+        identity_tag: 0u64,
+        decl_identity_tag: 0u64,
+        shape: |ct|::SHAPE_OTHER,
+        field_start: 0u64,
+        field_len: 0u64,
+        element_type: 0u64,
+        array_has_literal_len: false,
+        array_len: 0u64,
+        referent_type: 0u64,
+        ref_access: |ct|::ACCESS_SHARED,
+        atomic_cell_tag: 0u64
+    }
+}
+
+machine empty_field(
+) -> |ct|::CompFieldDecl {
+    |ct|::CompFieldDecl {
+        local_identity: 0u64,
+        identity_tag: 0u64,
+        decl_identity_tag: 0u64,
+        erased: false,
+        has_carrier: false,
+        carrier_type: 0u64,
+        has_atomic_cell: false,
+        atomic_cell_tag: 0u64
+    }
+}
+
+machine empty_seg(
+) -> |ct|::CompPathSeg {
+    |ct|::CompPathSeg { kind: |ct|::SEG_OTHER, a: 0u64, b: 0u64 }
+}
+
+machine empty_param(
+) -> |ct|::ParamSig {
+    |ct|::ParamSig {
+        present: false,
+        structural_type: 0u64,
+        access: |ct|::ACCESS_SHARED
+    }
+}
+
+machine empty_node(
+) -> |sf|::ForwardNode {
+    |sf|::ForwardNode {
+        kind: |sf|::NODE_ABSENT,
+        wait_tag: 0u64,
+        callee_id: 0u64,
+        remap_ok: false,
+        remap_delta: 0u64
+    }
+}
+
+public machine test_component_path_and_cell_translation()
+    satisfies SyncComponentAndOwnedStepsTests::run
+    crashes? Trap
+    terminates?
+{
+    let t0: |ct|::CompTypeRow = empty_type();
+    let f0: |ct|::CompFieldDecl = empty_field();
+    let s0: |ct|::CompPathSeg = empty_seg();
+    let p0: |ct|::ParamSig = empty_param();
+
+    // Producer: type 0 = Signal record (field local_id=10, tag=100, decl=200, atomic_cell_tag=77)
+    //           type 1 = FixedArray<Signal; 4>
+    //           type 2 = Reference(&Signal)
+    let prod_types: [|ct|::CompTypeRow; 16] = [
+        |ct|::CompTypeRow {
+            present: true,
+            identity_tag: 50u64,
+            decl_identity_tag: 60u64,
+            shape: |ct|::SHAPE_RECORD,
+            field_start: 0u64,
+            field_len: 1u64,
+            element_type: 0u64,
+            array_has_literal_len: false,
+            array_len: 0u64,
+            referent_type: 0u64,
+            ref_access: |ct|::ACCESS_SHARED,
+            atomic_cell_tag: 0u64
+        },
+        |ct|::CompTypeRow {
+            present: true,
+            identity_tag: 51u64,
+            decl_identity_tag: 61u64,
+            shape: |ct|::SHAPE_FIXED_ARRAY,
+            field_start: 0u64,
+            field_len: 0u64,
+            element_type: 0u64,
+            array_has_literal_len: true,
+            array_len: 4u64,
+            referent_type: 0u64,
+            ref_access: |ct|::ACCESS_SHARED,
+            atomic_cell_tag: 0u64
+        },
+        |ct|::CompTypeRow {
+            present: true,
+            identity_tag: 52u64,
+            decl_identity_tag: 62u64,
+            shape: |ct|::SHAPE_REFERENCE,
+            field_start: 0u64,
+            field_len: 0u64,
+            element_type: 0u64,
+            array_has_literal_len: false,
+            array_len: 0u64,
+            referent_type: 0u64,
+            ref_access: |ct|::ACCESS_SHARED,
+            atomic_cell_tag: 0u64
+        },
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0
+    ];
+    let prod_fields: [|ct|::CompFieldDecl; 16] = [
+        |ct|::CompFieldDecl {
+            local_identity: 10u64,
+            identity_tag: 100u64,
+            decl_identity_tag: 200u64,
+            erased: false,
+            has_carrier: false,
+            carrier_type: 0u64,
+            has_atomic_cell: true,
+            atomic_cell_tag: 77u64
+        },
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0
+    ];
+
+    // Receiver has DIFFERENT local identity (99 instead of 10), same tags, extent 4 at type 1 and wrong extent 3 at type 2.
+    let recv_types: [|ct|::CompTypeRow; 16] = [
+        |ct|::CompTypeRow {
+            present: true,
+            identity_tag: 50u64,
+            decl_identity_tag: 60u64,
+            shape: |ct|::SHAPE_RECORD,
+            field_start: 0u64,
+            field_len: 1u64,
+            element_type: 0u64,
+            array_has_literal_len: false,
+            array_len: 0u64,
+            referent_type: 0u64,
+            ref_access: |ct|::ACCESS_SHARED,
+            atomic_cell_tag: 0u64
+        },
+        |ct|::CompTypeRow {
+            present: true,
+            identity_tag: 51u64,
+            decl_identity_tag: 61u64,
+            shape: |ct|::SHAPE_FIXED_ARRAY,
+            field_start: 0u64,
+            field_len: 0u64,
+            element_type: 0u64,
+            array_has_literal_len: true,
+            array_len: 4u64,
+            referent_type: 0u64,
+            ref_access: |ct|::ACCESS_SHARED,
+            atomic_cell_tag: 0u64
+        },
+        |ct|::CompTypeRow {
+            present: true,
+            identity_tag: 51u64,
+            decl_identity_tag: 61u64,
+            shape: |ct|::SHAPE_FIXED_ARRAY,
+            field_start: 0u64,
+            field_len: 0u64,
+            element_type: 0u64,
+            array_has_literal_len: true,
+            array_len: 3u64,
+            referent_type: 0u64,
+            ref_access: |ct|::ACCESS_SHARED,
+            atomic_cell_tag: 0u64
+        },
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0,
+        t0
+    ];
+    let recv_fields: [|ct|::CompFieldDecl; 16] = [
+        |ct|::CompFieldDecl {
+            local_identity: 99u64,
+            identity_tag: 100u64,
+            decl_identity_tag: 200u64,
+            erased: false,
+            has_carrier: false,
+            carrier_type: 0u64,
+            has_atomic_cell: true,
+            atomic_cell_tag: 77u64
+        },
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0,
+        f0
+    ];
+
+    // Path [FixedRange(0..4), Field(10)] translates to [FixedRange(0..4), Field(99)] on extent 4, fails on extent 3
+    let path: [|ct|::CompPathSeg; 4] = [
+        |ct|::CompPathSeg { kind: |ct|::SEG_FIXED_RANGE, a: 0u64, b: 4u64 },
+        |ct|::CompPathSeg { kind: |ct|::SEG_FIELD, a: 10u64, b: 0u64 },
+        s0,
+        s0
+    ];
+    let ok_res: |ct|::TranslateOutcome = |ct|::translate_cell(@prod_types, @prod_fields, @recv_types, @recv_fields, 1u64, 1u64, @path, 2u64);
+    assert_true(ok_res.ok);
+    assert_true(ok_res.len == 2u64);
+    assert_true(ok_res.out0_kind == |ct|::SEG_FIXED_RANGE && ok_res.out0_b == 4u64);
+    assert_true(ok_res.out1_kind == |ct|::SEG_FIELD && ok_res.out1_a == 99u64);
+
+    let bad_extent: |ct|::TranslateOutcome = |ct|::translate_cell(@prod_types, @prod_fields, @recv_types, @recv_fields, 1u64, 2u64, @path, 2u64);
+    assert_true(!bad_extent.ok);
+
+    // translate_subject checks access agreement
+    let prod_params: [|ct|::ParamSig; 8] = [
+        |ct|::ParamSig {
+            present: true,
+            structural_type: 1u64,
+            access: |ct|::ACCESS_SHARED
+        },
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0
+    ];
+    let recv_params_ok: [|ct|::ParamSig; 8] = [
+        |ct|::ParamSig {
+            present: true,
+            structural_type: 1u64,
+            access: |ct|::ACCESS_SHARED
+        },
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0
+    ];
+    let recv_params_bad: [|ct|::ParamSig; 8] = [
+        |ct|::ParamSig {
+            present: true,
+            structural_type: 1u64,
+            access: |ct|::ACCESS_MUTABLE
+        },
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0
+    ];
+    assert_true(|ct|::translate_subject(@prod_params, @recv_params_ok, 0u64, @prod_types, @prod_fields, @recv_types, @recv_fields, @path, 2u64).ok);
+    assert_true(!|ct|::translate_subject(@prod_params, @recv_params_bad, 0u64, @prod_types, @prod_fields, @recv_types, @recv_fields, @path, 2u64).ok);
+
+    // reference_matches: result type 2 is &Signal, input param type 1 with [FixedIndex(2)] has tip Signal (type 0)
+    let empty_path: [|ct|::CompPathSeg; 4] = [s0, s0, s0, s0];
+    let idx_path: [|ct|::CompPathSeg; 4] = [
+        |ct|::CompPathSeg { kind: |ct|::SEG_FIXED_INDEX, a: 2u64, b: 0u64 },
+        s0,
+        s0,
+        s0
+    ];
+    assert_true(|ct|::reference_matches(@prod_types, @prod_fields, 2u64, @empty_path, 0u64, 1u64, @idx_path, 1u64));
+    assert_true(!|ct|::reference_matches(@prod_types, @prod_fields, 2u64, @empty_path, 0u64, 1u64, @empty_path, 0u64));
+}
+
+public machine test_selected_call_progress_and_forwarding_chains()
+    satisfies SyncComponentAndOwnedStepsTests::run
+    crashes? Trap
+    terminates?
+{
+    // owes_import_progress classification
+    assert_true(!|sf|::owes_import_progress(|sf|::SelectedCallSpec { kind: |sf|::CALL_LOCAL, effects_require_progress: true, lock_order_has_progress: true }));
+    assert_true(!|sf|::owes_import_progress(|sf|::SelectedCallSpec {
+        kind: |sf|::CALL_PENDING_PROVIDER,
+        effects_require_progress: true,
+        lock_order_has_progress: true
+    }));
+    assert_true(|sf|::owes_import_progress(|sf|::SelectedCallSpec {
+        kind: |sf|::CALL_IMPORTED_WAIT,
+        effects_require_progress: false,
+        lock_order_has_progress: false
+    }));
+    assert_true(|sf|::owes_import_progress(|sf|::SelectedCallSpec {
+        kind: |sf|::CALL_UNRESOLVED_IMPORT,
+        effects_require_progress: false,
+        lock_order_has_progress: false
+    }));
+    assert_true(!|sf|::owes_import_progress(|sf|::SelectedCallSpec {
+        kind: |sf|::CALL_IMPORTED_EFFECTS,
+        effects_require_progress: false,
+        lock_order_has_progress: false
+    }));
+    assert_true(|sf|::owes_import_progress(|sf|::SelectedCallSpec {
+        kind: |sf|::CALL_IMPORTED_EFFECTS,
+        effects_require_progress: false,
+        lock_order_has_progress: true
+    }));
+    assert_true(|sf|::owes_import_progress(|sf|::SelectedCallSpec {
+        kind: |sf|::CALL_IMPORTED_LOCK_ORDER,
+        effects_require_progress: false,
+        lock_order_has_progress: true
+    }));
+    assert_true(!|sf|::owes_import_progress(|sf|::SelectedCallSpec {
+        kind: |sf|::CALL_IMPORTED_LOCK_ORDER,
+        effects_require_progress: true,
+        lock_order_has_progress: false
+    }));
+
+    let n0: |sf|::ForwardNode = empty_node();
+    // Graph:
+    // 0 -> local 1 (+10) -> local 2 (+20) -> leaf wait_tag=5 => resolved tag = 35, hops = 2
+    // 3 -> self-loop 3 => cycle_detected = true
+    // 4 -> local 5 -> local 4 => 2-hop cycle => cycle_detected = true
+    // 6 -> imported wait (tag=7, remap +3) => tag=10, hops=1
+    // 7 -> non-forwarder => found=false, cycle=false
+    let nodes: [|sf|::ForwardNode; 16] = [
+        |sf|::ForwardNode {
+            kind: |sf|::NODE_FORWARD_LOCAL,
+            wait_tag: 0u64,
+            callee_id: 1u64,
+            remap_ok: true,
+            remap_delta: 10u64
+        },
+        |sf|::ForwardNode {
+            kind: |sf|::NODE_FORWARD_LOCAL,
+            wait_tag: 0u64,
+            callee_id: 2u64,
+            remap_ok: true,
+            remap_delta: 20u64
+        },
+        |sf|::ForwardNode {
+            kind: |sf|::NODE_LEAF_WAIT,
+            wait_tag: 5u64,
+            callee_id: 0u64,
+            remap_ok: true,
+            remap_delta: 0u64
+        },
+        |sf|::ForwardNode {
+            kind: |sf|::NODE_FORWARD_LOCAL,
+            wait_tag: 0u64,
+            callee_id: 3u64,
+            remap_ok: true,
+            remap_delta: 1u64
+        },
+        |sf|::ForwardNode {
+            kind: |sf|::NODE_FORWARD_LOCAL,
+            wait_tag: 0u64,
+            callee_id: 5u64,
+            remap_ok: true,
+            remap_delta: 1u64
+        },
+        |sf|::ForwardNode {
+            kind: |sf|::NODE_FORWARD_LOCAL,
+            wait_tag: 0u64,
+            callee_id: 4u64,
+            remap_ok: true,
+            remap_delta: 1u64
+        },
+        |sf|::ForwardNode {
+            kind: |sf|::NODE_FORWARD_IMPORTED_WAIT,
+            wait_tag: 7u64,
+            callee_id: 0u64,
+            remap_ok: true,
+            remap_delta: 3u64
+        },
+        |sf|::ForwardNode {
+            kind: |sf|::NODE_NON_FORWARDER,
+            wait_tag: 0u64,
+            callee_id: 0u64,
+            remap_ok: true,
+            remap_delta: 0u64
+        },
+        n0,
+        n0,
+        n0,
+        n0,
+        n0,
+        n0,
+        n0,
+        n0
+    ];
+
+    let r0: |sf|::WaitResolveResult = |sf|::resolve_forwarded_wait(@nodes, 0u64);
+    assert_true(r0.found && r0.wait_tag == 35u64 && r0.hops == 2u64 && !r0.cycle_detected);
+
+    let r3: |sf|::WaitResolveResult = |sf|::resolve_forwarded_wait(@nodes, 3u64);
+    assert_true(!r3.found && r3.cycle_detected && r3.hops == 1u64);
+
+    let r4: |sf|::WaitResolveResult = |sf|::resolve_forwarded_wait(@nodes, 4u64);
+    assert_true(!r4.found && r4.cycle_detected && r4.hops == 2u64);
+
+    let r6: |sf|::WaitResolveResult = |sf|::resolve_forwarded_wait(@nodes, 6u64);
+    assert_true(r6.found && r6.wait_tag == 10u64 && r6.hops == 1u64 && !r6.cycle_detected);
+
+    let r7: |sf|::WaitResolveResult = |sf|::resolve_forwarded_wait(@nodes, 7u64);
+    assert_true(!r7.found && !r7.cycle_detected);
+}
+
+public machine test_owned_activation_prepare_and_step_transfers()
+    satisfies SyncComponentAndOwnedStepsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(!|sf|::is_owned_activation_step(|sf|::ACT_PREPARE));
+    assert_true(|sf|::is_owned_activation_step(|sf|::ACT_STEP_FIXED));
+    assert_true(|sf|::is_owned_activation_step(|sf|::ACT_STEP_SPLIT_PROGRESS));
+
+    // Prepare with 1 scalar input + backing succeeds; 2 inputs fails (Unproved)
+    let prep_ok: |sf|::OwnedTransferSpec = |sf|::OwnedTransferSpec {
+        action: |sf|::ACT_PREPARE,
+        has_structural_result: true,
+        has_backing_arg: true,
+        scalar_arg_count: 1u64,
+        extra_structural_arg_count: 0u64,
+        has_owner_arg: false,
+        token_is_ready: false,
+        shape_matches_worker: false,
+        has_rejected_case: false,
+        selected_arm: |sf|::ARM_NONE,
+        worker_scalar_param_count: 0u64,
+        worker_structural_param_count: 0u64
+    };
+    assert_true(|sf|::classify_owned_step_transfer(prep_ok) == |sf|::TRANSFER_CONTINUE);
+
+    let prep_bad: |sf|::OwnedTransferSpec = |sf|::OwnedTransferSpec {
+        action: |sf|::ACT_PREPARE,
+        has_structural_result: true,
+        has_backing_arg: true,
+        scalar_arg_count: 1u64,
+        extra_structural_arg_count: 1u64,
+        has_owner_arg: false,
+        token_is_ready: false,
+        shape_matches_worker: false,
+        has_rejected_case: false,
+        selected_arm: |sf|::ARM_NONE,
+        worker_scalar_param_count: 0u64,
+        worker_structural_param_count: 0u64
+    };
+    assert_true(|sf|::classify_owned_step_transfer(prep_bad) == |sf|::TRANSFER_UNPROVED);
+
+    // Split step: ARM_NONE -> Split, ARM_REJECT -> Continue, ARM_EXECUTE -> Enter
+    let split_none: |sf|::OwnedTransferSpec = |sf|::OwnedTransferSpec {
+        action: |sf|::ACT_STEP_SPLIT,
+        has_structural_result: true,
+        has_backing_arg: false,
+        scalar_arg_count: 0u64,
+        extra_structural_arg_count: 0u64,
+        has_owner_arg: true,
+        token_is_ready: true,
+        shape_matches_worker: true,
+        has_rejected_case: true,
+        selected_arm: |sf|::ARM_NONE,
+        worker_scalar_param_count: 1u64,
+        worker_structural_param_count: 0u64
+    };
+    assert_true(|sf|::classify_owned_step_transfer(split_none) == |sf|::TRANSFER_SPLIT);
+
+    let split_reject: |sf|::OwnedTransferSpec = |sf|::OwnedTransferSpec {
+        action: |sf|::ACT_STEP_SPLIT,
+        has_structural_result: true,
+        has_backing_arg: false,
+        scalar_arg_count: 0u64,
+        extra_structural_arg_count: 0u64,
+        has_owner_arg: true,
+        token_is_ready: true,
+        shape_matches_worker: true,
+        has_rejected_case: true,
+        selected_arm: |sf|::ARM_REJECT,
+        worker_scalar_param_count: 1u64,
+        worker_structural_param_count: 0u64
+    };
+    assert_true(|sf|::classify_owned_step_transfer(split_reject) == |sf|::TRANSFER_CONTINUE);
+
+    let split_exec: |sf|::OwnedTransferSpec = |sf|::OwnedTransferSpec {
+        action: |sf|::ACT_STEP_SPLIT,
+        has_structural_result: true,
+        has_backing_arg: false,
+        scalar_arg_count: 0u64,
+        extra_structural_arg_count: 0u64,
+        has_owner_arg: true,
+        token_is_ready: true,
+        shape_matches_worker: true,
+        has_rejected_case: true,
+        selected_arm: |sf|::ARM_EXECUTE,
+        worker_scalar_param_count: 0u64,
+        worker_structural_param_count: 1u64
+    };
+    assert_true(|sf|::classify_owned_step_transfer(split_exec) == |sf|::TRANSFER_ENTER);
+
+    // Fixed step with wrong worker arity fails; non-activation returns NOT_ACTIVATION
+    let fixed_bad_arity: |sf|::OwnedTransferSpec = |sf|::OwnedTransferSpec {
+        action: |sf|::ACT_STEP_FIXED,
+        has_structural_result: true,
+        has_backing_arg: false,
+        scalar_arg_count: 0u64,
+        extra_structural_arg_count: 0u64,
+        has_owner_arg: true,
+        token_is_ready: true,
+        shape_matches_worker: true,
+        has_rejected_case: false,
+        selected_arm: |sf|::ARM_NONE,
+        worker_scalar_param_count: 2u64,
+        worker_structural_param_count: 0u64
+    };
+    assert_true(|sf|::classify_owned_step_transfer(fixed_bad_arity) == |sf|::TRANSFER_UNPROVED);
+
+    let non_act: |sf|::OwnedTransferSpec = |sf|::OwnedTransferSpec {
+        action: |sf|::ACT_OTHER,
+        has_structural_result: true,
+        has_backing_arg: false,
+        scalar_arg_count: 0u64,
+        extra_structural_arg_count: 0u64,
+        has_owner_arg: false,
+        token_is_ready: false,
+        shape_matches_worker: false,
+        has_rejected_case: false,
+        selected_arm: |sf|::ARM_NONE,
+        worker_scalar_param_count: 0u64,
+        worker_structural_param_count: 0u64
+    };
+    assert_true(|sf|::classify_owned_step_transfer(non_act) == |sf|::TRANSFER_NOT_ACTIVATION);
+}
