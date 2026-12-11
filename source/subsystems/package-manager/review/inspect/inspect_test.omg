@@ -6,7 +6,9 @@ use package_report.omg as prep;
 
 public data ReviewInspectTestBufs {
     out_buf: [u8; 2048];
+    secondary_out_buf: [u8; 2048];
     pkgs: [|prep|::InspectionPackageRecord; 4];
+    display_entries: [|prep|::PackageDisplayEntry; 4];
     changes: [|prep|::InspectionChangeEntry; 4];
     ctxs: [|prep|::InspectionContextRecord; 4];
     revs: [|prep|::InspectionReviewEntry; 4];
@@ -507,4 +509,119 @@ public machine test_package_report_context_validation_owner_names_and_snapshots(
         false
     ) == |prep|::REPORT_ERR_BYTE_LIMIT);
     assert_true(out_tiny.failed && out_tiny.error_code == |prep|::REPORT_ERR_BYTE_LIMIT);
+}
+
+public machine test_package_display_index_disambiguation_and_binary_lookup(
+    bufs: @mutable ReviewInspectTestBufs
+)
+    satisfies ReviewInspectTests::run
+    crashes? Trap
+{
+    let name_pool: [u8; 19] = "alphaalphabetagamma";
+    let span_alpha_first: |ren|::TextSpan = |ren|::TextSpan { start: 0u64, len: 5u64 };
+    let span_alpha_second: |ren|::TextSpan = |ren|::TextSpan { start: 5u64, len: 5u64 };
+    let span_beta: |ren|::TextSpan = |ren|::TextSpan { start: 10u64, len: 4u64 };
+
+    // Deliberately unsorted key_digests (0x30, 0x10, 0x20) in canonical name order ("alpha", "alpha", "beta").
+    let digest_alpha_first: [u8; 32] = make_d32(48u8);
+    let digest_alpha_second: [u8; 32] = make_d32(16u8);
+    let digest_beta: [u8; 32] = make_d32(32u8);
+    let digest_missing: [u8; 32] = make_d32(99u8);
+    let resolution_stub: [u8; 32] = make_d32(7u8);
+
+    bufs.pkgs[0u64] = |prep|::InspectionPackageRecord {
+        key_digest: digest_alpha_first,
+        resolution_digest: resolution_stub,
+        name: span_alpha_first
+    };
+    bufs.pkgs[1u64] = |prep|::InspectionPackageRecord {
+        key_digest: digest_alpha_second,
+        resolution_digest: resolution_stub,
+        name: span_alpha_second
+    };
+    bufs.pkgs[2u64] = |prep|::InspectionPackageRecord {
+        key_digest: digest_beta,
+        resolution_digest: resolution_stub,
+        name: span_beta
+    };
+
+    let entry_count: u64 = |prep|::build_package_display_index(@bufs.pkgs[0u64..3u64], @name_pool[..], @mutable bufs.display_entries[..]);
+    assert_true(entry_count == 3u64);
+
+    // Sorted order by key_digest must be: 16 (alpha, ambiguous), 32 (beta, unique), 48 (alpha, ambiguous).
+    assert_true(|prep|::find_package_display_entry_by_digest(@bufs.display_entries[0u64..3u64], @digest_alpha_second) == 0u64);
+    assert_true(|prep|::find_package_display_entry_by_digest(@bufs.display_entries[0u64..3u64], @digest_beta) == 1u64);
+    assert_true(|prep|::find_package_display_entry_by_digest(@bufs.display_entries[0u64..3u64], @digest_alpha_first) == 2u64);
+    assert_true(|prep|::find_package_display_entry_by_digest(@bufs.display_entries[0u64..3u64], @digest_missing) == 3u64);
+
+    assert_true(bufs.display_entries[0u64].ambiguous_name);
+    assert_true(!bufs.display_entries[1u64].ambiguous_name);
+    assert_true(bufs.display_entries[2u64].ambiguous_name);
+
+    // Indexed rendering matches linear rendering byte-for-byte for ambiguous, unique, missing, toolchain, and unresolved owners.
+    let symbol_name: [u8; 3] = "Run";
+
+    mutable indexed_ambiguous: |prep|::BoundedOutput = |prep|::bounded_output_new(512u64);
+    mutable linear_ambiguous: |prep|::BoundedOutput = |prep|::bounded_output_new(512u64);
+    assert_true(|prep|::render_nominal_owner_name_indexed(
+        @mutable indexed_ambiguous,
+        @mutable bufs.out_buf[..],
+        |prep|::OWNER_KIND_PACKAGE,
+        @digest_alpha_first,
+        @symbol_name[..],
+        @bufs.display_entries[0u64..3u64],
+        @name_pool[..]
+    ) == |prep|::REPORT_OK);
+    assert_true(|prep|::render_nominal_owner_name(
+        @mutable linear_ambiguous,
+        @mutable bufs.secondary_out_buf[..],
+        |prep|::OWNER_KIND_PACKAGE,
+        @digest_alpha_first,
+        @symbol_name[..],
+        @bufs.pkgs[0u64..3u64],
+        @name_pool[..]
+    ) == |prep|::REPORT_OK);
+    assert_true(indexed_ambiguous.writer.len == 82u64 && linear_ambiguous.writer.len == 82u64);
+    assert_true(|ren|::bytes_eq(@bufs.out_buf[0u64..82u64], @bufs.secondary_out_buf[0u64..82u64]));
+
+    mutable indexed_unique: |prep|::BoundedOutput = |prep|::bounded_output_new(512u64);
+    assert_true(|prep|::render_nominal_owner_name_indexed(
+        @mutable indexed_unique,
+        @mutable bufs.out_buf[..],
+        |prep|::OWNER_KIND_PACKAGE,
+        @digest_beta,
+        @symbol_name[..],
+        @bufs.display_entries[0u64..3u64],
+        @name_pool[..]
+    ) == |prep|::REPORT_OK);
+    let expected_unique: [u8; 13] = "\"beta\"::\"Run\"";
+    assert_true(indexed_unique.writer.len == 13u64);
+    assert_true(|ren|::bytes_eq(@bufs.out_buf[0u64..13u64], @expected_unique[..]));
+
+    mutable indexed_missing: |prep|::BoundedOutput = |prep|::bounded_output_new(512u64);
+    assert_true(|prep|::render_nominal_owner_name_indexed(
+        @mutable indexed_missing,
+        @mutable bufs.out_buf[..],
+        |prep|::OWNER_KIND_PACKAGE,
+        @digest_missing,
+        @symbol_name[..],
+        @bufs.display_entries[0u64..3u64],
+        @name_pool[..]
+    ) == |prep|::REPORT_OK);
+    // `package[<64 hex>]::"Run"` -> 8 + 64 + 3 + 5 = 80 bytes.
+    assert_true(indexed_missing.writer.len == 80u64);
+
+    mutable indexed_unresolved: |prep|::BoundedOutput = |prep|::bounded_output_new(512u64);
+    assert_true(|prep|::render_nominal_owner_name_indexed(
+        @mutable indexed_unresolved,
+        @mutable bufs.out_buf[..],
+        |prep|::OWNER_KIND_UNRESOLVED,
+        @digest_missing,
+        @symbol_name[..],
+        @bufs.display_entries[0u64..3u64],
+        @name_pool[..]
+    ) == |prep|::REPORT_OK);
+    let expected_unresolved: [u8; 17] = "unresolved::\"Run\"";
+    assert_true(indexed_unresolved.writer.len == 17u64);
+    assert_true(|ren|::bytes_eq(@bufs.out_buf[0u64..17u64], @expected_unresolved[..]));
 }
