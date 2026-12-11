@@ -8253,6 +8253,356 @@ machine main() -> u8 terminates? { mutable b: [u8; 16]; (bad(@mutable b[..]) & 2
     )
 
 
+
+def match_diff_upper_difference_ranking_and_arm_tail_calls_cases():
+    pos_match_diff = rb"""
+machine claim_chunk(start: u64, total: u64, step: u64) -> u64 {
+    let eff: u64 = match step == 0u64 { true -> 1u64, _ -> step };
+    match start >= total {
+        true -> total,
+        _ -> {
+            let rem: u64 = total - start;
+            let take: u64 = match eff < rem { true -> eff, _ -> rem };
+            start + take
+        }
+    }
+}
+machine claim_swapped(start: u64, total: u64, eff: u64) -> u64 {
+    match start >= total {
+        true -> total,
+        _ -> {
+            let rem: u64 = total - start;
+            let take: u64 = match rem <= eff { true -> rem, _ -> eff };
+            take + start
+        }
+    }
+}
+machine slice_tail_sum(src: @[u8], start: u64, step: u64) -> u64 {
+    match start <= src.length {
+        true -> {
+            let rem: u64 = src.length - start;
+            let take: u64 = match step < rem { true -> step, _ -> rem };
+            let end_direct: u64 = start + rem;
+            let end_clamped: u64 = start + take;
+            let sub: @[u8] = @src[start..end_clamped];
+            match end_direct == src.length { true -> sub.length, _ -> 99u64 }
+        },
+        _ -> 0u64
+    }
+}
+public machine main() -> u8 {
+    let a: u64 = claim_chunk(0u64, 10u64, 4u64);
+    let b: u64 = claim_chunk(8u64, 10u64, 4u64);
+    let c: u64 = claim_swapped(6u64, 10u64, 7u64);
+    let d: u64 = claim_swapped(2u64, 10u64, 3u64);
+    let buf: [u8; 5] = [1u8, 2u8, 3u8, 4u8, 5u8];
+    let e: u64 = slice_tail_sum(@buf[..], 2u64, 10u64);
+    let f: u64 = slice_tail_sum(@buf[..], 1u64, 2u64);
+    match a == 4u64 && b == 10u64 && c == 10u64 && d == 5u64 && e == 3u64 && f == 2u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    pos_diff_rank = rb"""
+const LIMIT_CONST: u64 = 6u64;
+machine sum_to_lit(i: u64, acc: u64) -> u64
+    requires i <= 8u64
+    terminates by 8u64 - i
+{
+    transition i < 8u64 {
+        true -> sum_to_lit(i + 1u64, acc +% i),
+        _ -> acc
+    }
+}
+machine sum_to_const(i: u64, acc: u64) -> u64
+    requires i <= LIMIT_CONST
+    terminates by LIMIT_CONST - i
+{
+    transition i < LIMIT_CONST {
+        true -> sum_to_const(i + 1u64, acc +% i),
+        _ -> acc
+    }
+}
+machine sum_to_param(limit: u64, i: u64, acc: u64) -> u64
+    requires i <= limit
+    terminates by limit - i
+{
+    transition i < limit {
+        true -> sum_to_param(limit, i + 1u64, acc +% i),
+        _ -> acc
+    }
+}
+machine shrink_hi(lo: u64, hi: u64, acc: u64) -> u64
+    requires lo <= hi
+    terminates by hi - lo
+{
+    transition hi > lo {
+        true -> shrink_hi(lo, hi - 1u64, acc +% hi),
+        _ -> acc
+    }
+}
+machine copy_slice(out: @mutable [u8], pos: u64, src: @[u8], i: u64) -> u64
+    requires i <= src.length
+    terminates by src.length - i
+{
+    transition i < src.length {
+        true -> match pos < out.length {
+            true -> {
+                out[pos] = src[i];
+                copy_slice(out, pos + 1u64, src, i + 1u64)
+            },
+            _ -> pos
+        },
+        _ -> pos
+    }
+}
+machine match_expr_tail(src: @[u8], i: u64) -> u64
+    requires i <= src.length
+    terminates by src.length - i
+{
+    transition i < src.length {
+        true -> match src[i] != 0u8 {
+            true -> match_expr_tail(src, i + 1u64),
+            _ -> i
+        },
+        _ -> i
+    }
+}
+public machine main() -> u8 {
+    let a: u64 = sum_to_lit(0u64, 0u64);
+    let b: u64 = sum_to_const(0u64, 0u64);
+    let c: u64 = sum_to_param(5u64, 0u64, 0u64);
+    let d: u64 = shrink_hi(2u64, 5u64, 0u64);
+    mutable out: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let src: [u8; 3] = [10u8, 20u8, 0u8];
+    let n: u64 = copy_slice(@mutable out[..], 0u64, @src[..], 0u64);
+    let z: u64 = match_expr_tail(@src[..], 0u64);
+    match a == 28u64 && b == 15u64 && c == 10u64 && d == 12u64 &&
+          n == 3u64 && out[0u64] == 10u8 && out[1u64] == 20u8 && z == 2u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_match_wrong_dir = rb"""
+machine bad(start: u64, total: u64, eff: u64) -> u64 {
+    match start >= total {
+        true -> total,
+        _ -> {
+            let rem: u64 = total - start;
+            let take: u64 = match eff > rem { true -> eff, _ -> rem };
+            start + take
+        }
+    }
+}
+public machine main() -> u8 { let _x: u64 = bad(1u64, 10u64, 5u64); 42u8 }
+"""
+    neg_match_mut_start = rb"""
+machine bad(s0: u64, total: u64, eff: u64) -> u64 {
+    mutable start: u64 = s0;
+    match start >= total {
+        true -> total,
+        _ -> {
+            let rem: u64 = total - start;
+            let take: u64 = match eff < rem { true -> eff, _ -> rem };
+            start = total;
+            start + take
+        }
+    }
+}
+public machine main() -> u8 { let _x: u64 = bad(1u64, 10u64, 5u64); 42u8 }
+"""
+    neg_match_mut_take = rb"""
+machine bad(start: u64, total: u64, eff: u64) -> u64 {
+    match start >= total {
+        true -> total,
+        _ -> {
+            let rem: u64 = total - start;
+            mutable take: u64 = match eff < rem { true -> eff, _ -> rem };
+            take = total;
+            start + take
+        }
+    }
+}
+public machine main() -> u8 { let _x: u64 = bad(1u64, 10u64, 5u64); 42u8 }
+"""
+    neg_match_wrong_sub = rb"""
+machine bad(start: u64, other: u64, total: u64, eff: u64) -> u64 {
+    match other >= total {
+        true -> total,
+        _ -> {
+            let rem: u64 = total - other;
+            let take: u64 = match eff < rem { true -> eff, _ -> rem };
+            start + take
+        }
+    }
+}
+public machine main() -> u8 { let _x: u64 = bad(1u64, 1u64, 10u64, 5u64); 42u8 }
+"""
+    neg_direct_diff_strict_idx = rb"""
+machine bad(src: @[u8], start: u64) -> u8 {
+    match start < src.length {
+        true -> {
+            let rem: u64 = src.length - start;
+            let end: u64 = start + rem;
+            src[end]
+        },
+        _ -> 0u8
+    }
+}
+public machine main() -> u8 { let a: [u8; 2] = [1u8, 2u8]; bad(@a[..], 0u64) }
+"""
+    neg_rank_const_no_req = rb"""
+machine loop_bad(i: u64) -> u64
+    terminates by 16u64 - i
+{
+    transition i < 16u64 {
+        true -> loop_bad(i + 1u64),
+        _ -> i
+    }
+}
+public machine main() -> u8 { let _x: u64 = loop_bad(0u64); 42u8 }
+"""
+    neg_rank_param_no_req = rb"""
+machine loop_bad(limit: u64, i: u64) -> u64
+    terminates by limit - i
+{
+    transition i < limit {
+        true -> loop_bad(limit, i + 1u64),
+        _ -> i
+    }
+}
+public machine main() -> u8 { let _x: u64 = loop_bad(10u64, 0u64); 42u8 }
+"""
+    neg_rank_slice_no_req = rb"""
+machine loop_bad(src: @[u8], i: u64) -> u64
+    terminates by src.length - i
+{
+    transition i < src.length {
+        true -> loop_bad(src, i + 1u64),
+        _ -> i
+    }
+}
+public machine main() -> u8 { let a: [u8; 2] = [1u8, 2u8]; let _x: u64 = loop_bad(@a[..], 0u64); 42u8 }
+"""
+    neg_rank_slice_stalled = rb"""
+machine loop_bad(src: @[u8], i: u64) -> u64
+    requires i <= src.length
+    terminates by src.length - i
+{
+    transition i < src.length {
+        true -> loop_bad(src, i),
+        _ -> i
+    }
+}
+public machine main() -> u8 { let a: [u8; 2] = [1u8, 2u8]; let _x: u64 = loop_bad(@a[..], 0u64); 42u8 }
+"""
+    neg_rank_slice_swapped = rb"""
+machine loop_bad(a: @[u8], b: @[u8], i: u64) -> u64
+    requires i <= a.length && i <= b.length
+    terminates by a.length - i
+{
+    transition i < a.length && i < b.length {
+        true -> loop_bad(b, a, i + 1u64),
+        _ -> i
+    }
+}
+public machine main() -> u8 { let x: [u8; 2] = [1u8, 2u8]; let _r: u64 = loop_bad(@x[..], @x[..], 0u64); 42u8 }
+"""
+    neg_rank_shrink_stalled = rb"""
+machine loop_bad(lo: u64, hi: u64) -> u64
+    requires lo <= hi
+    terminates by hi - lo
+{
+    transition hi > lo {
+        true -> loop_bad(lo, hi),
+        _ -> lo
+    }
+}
+public machine main() -> u8 { let _x: u64 = loop_bad(0u64, 5u64); 42u8 }
+"""
+    neg_nontail_arm_call = rb"""
+machine bad(src: @[u8], i: u64) -> u64
+    requires i <= src.length
+    terminates by src.length - i
+{
+    transition i < src.length {
+        true -> {
+            1u64 +% bad(src, i + 1u64)
+        },
+        _ -> 0u64
+    }
+}
+public machine main() -> u8 { let a: [u8; 2] = [1u8, 2u8]; let _x: u64 = bad(@a[..], 0u64); 42u8 }
+"""
+    neg_nonterminal_match_call = rb"""
+machine bad(src: @[u8], i: u64) -> u64
+    requires i <= src.length
+    terminates by src.length - i
+{
+    let x: u64 = match i < src.length {
+        true -> bad(src, i + 1u64),
+        _ -> 0u64
+    };
+    x +% 1u64
+}
+public machine main() -> u8 { let a: [u8; 2] = [1u8, 2u8]; let _x: u64 = bad(@a[..], 0u64); 42u8 }
+"""
+    neg_tail_local_borrow = rb"""
+machine bad(src: @[u8], i: u64) -> u64
+    requires i <= src.length
+    terminates by src.length - i
+{
+    transition i < src.length {
+        true -> {
+            let local_arr: [u8; 2] = [1u8, 2u8];
+            bad(@local_arr[..], 0u64)
+        },
+        _ -> 0u64
+    }
+}
+public machine main() -> u8 { let a: [u8; 2] = [1u8, 2u8]; let _x: u64 = bad(@a[..], 0u64); 42u8 }
+"""
+    return (
+        [
+            ("match-and-direct-exact-subtraction-upper-bounds",
+             encode([("app", 0)], [], [(0, pos_match_diff)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("difference-termination-measures-and-arm-tail-calls",
+             encode([("app", 0)], [], [(0, pos_diff_rank)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("match-diff-wrong-direction-refused",
+             encode([("app", 0)], [], [(0, neg_match_wrong_dir)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("match-diff-mutable-start-refused",
+             encode([("app", 0)], [], [(0, neg_match_mut_start)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("match-diff-mutable-take-refused",
+             encode([("app", 0)], [], [(0, neg_match_mut_take)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("match-diff-wrong-subtrahend-refused",
+             encode([("app", 0)], [], [(0, neg_match_wrong_sub)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("direct-diff-strict-slice-index-refused",
+             encode([("app", 0)], [], [(0, neg_direct_diff_strict_idx)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("difference-rank-const-missing-requires-refused",
+             encode([("app", 0)], [], [(0, neg_rank_const_no_req)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("difference-rank-param-missing-requires-refused",
+             encode([("app", 0)], [], [(0, neg_rank_param_no_req)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("difference-rank-slice-missing-requires-refused",
+             encode([("app", 0)], [], [(0, neg_rank_slice_no_req)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("difference-rank-slice-stalled-refused",
+             encode([("app", 0)], [], [(0, neg_rank_slice_stalled)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("difference-rank-slice-swapped-refused",
+             encode([("app", 0)], [], [(0, neg_rank_slice_swapped)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("difference-rank-shrink-stalled-refused",
+             encode([("app", 0)], [], [(0, neg_rank_shrink_stalled)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("nontail-arm-recursive-call-refused",
+             encode([("app", 0)], [], [(0, neg_nontail_arm_call)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("nonterminal-match-recursive-call-refused",
+             encode([("app", 0)], [], [(0, neg_nonterminal_match_call)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("tail-arm-call-borrowing-local-refused",
+             encode([("app", 0)], [], [(0, neg_tail_local_borrow)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -8430,4 +8780,8 @@ if __name__ == "__main__":
     za_pr58_pos, za_pr58_neg = mut_slice_write_after_call_and_zero_length_array_cases()
     programs.extend(za_pr58_pos)
     refusals.extend(za_pr58_neg)
+    md_pr59_pos, md_pr59_neg = match_diff_upper_difference_ranking_and_arm_tail_calls_cases()
+    programs.extend(md_pr59_pos)
+    refusals.extend(md_pr59_neg)
     run_cases(__doc__, programs, refusals)
+
