@@ -1,0 +1,206 @@
+// Unit & parity tests for `signature_tables.omg`.
+
+use signature_tables.omg as st;
+
+public data SigTablesTestBufs {
+    sig: |st|::FlatSignatureTables;
+    graph: |st|::ClosureGraph;
+    scratch: |st|::ClosureScratch;
+}
+
+public trait SignatureTablesTests {
+    machine run(
+        bufs: @mutable SigTablesTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data SigTablesTestFn = machine(bufs: @mutable SigTablesTestBufs) crashes? Trap terminates?;
+
+public machine with_sig_tables_bufs<const Test: SigTablesTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: SigTablesTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_check(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_flat_signature_tables_insert_lookup_and_prefix(
+    bufs: @mutable SigTablesTestBufs
+)
+    satisfies SignatureTablesTests::run
+    crashes? Trap
+    terminates?
+{
+    |st|::st_tables_reset(@mutable bufs.sig, 20u32);
+
+    // Insert constructors out of order to verify sorted binary search + overwrite.
+    assert_check(|st|::st_register_constructor(
+        @mutable bufs.sig,
+        |st|::CtorMeta {
+            decl_index: 12u32,
+            inductive: 10u32,
+            constructor_index: 1u32,
+            num_params: 2u32
+        }
+    ) == |st|::ST_OK);
+    assert_check(|st|::st_register_constructor(
+        @mutable bufs.sig,
+        |st|::CtorMeta {
+            decl_index: 4u32,
+            inductive: 3u32,
+            constructor_index: 0u32,
+            num_params: 1u32
+        }
+    ) == |st|::ST_OK);
+    assert_check(|st|::st_register_constructor(
+        @mutable bufs.sig,
+        |st|::CtorMeta {
+            decl_index: 11u32,
+            inductive: 10u32,
+            constructor_index: 0u32,
+            num_params: 2u32
+        }
+    ) == |st|::ST_OK);
+    assert_check(|st|::st_register_recursor(@mutable bufs.sig, |st|::RecMeta { decl_index: 13u32, inductive: 10u32, num_params: 2u32, num_minors: 2u32 }) == |st|::ST_OK);
+    assert_check(|st|::st_register_recursor(@mutable bufs.sig, |st|::RecMeta { decl_index: 5u32, inductive: 3u32, num_params: 1u32, num_minors: 1u32 }) == |st|::ST_OK);
+
+    // Positive lookups.
+    let c4: |st|::CtorLookup = |st|::st_get_constructor(@bufs.sig, 4u32);
+    let c11: |st|::CtorLookup = |st|::st_get_constructor(@bufs.sig, 11u32);
+    let c12: |st|::CtorLookup = |st|::st_get_constructor(@bufs.sig, 12u32);
+    let r5: |st|::RecLookup = |st|::st_get_recursor(@bufs.sig, 5u32);
+    let r13: |st|::RecLookup = |st|::st_get_recursor(@bufs.sig, 13u32);
+    assert_check(c4.found && c4.meta.inductive == 3u32);
+    assert_check(c11.found && c11.meta.constructor_index == 0u32);
+    assert_check(c12.found && c12.meta.constructor_index == 1u32);
+    assert_check(r5.found && r5.meta.num_minors == 1u32);
+    assert_check(r13.found && r13.meta.num_minors == 2u32);
+
+    // Negative lookup.
+    assert_check(!|st|::st_get_constructor(@bufs.sig, 9u32).found);
+    assert_check(!|st|::st_get_recursor(@bufs.sig, 9u32).found);
+
+    // Prefix cut at len=10 keeps declarations < 10 (ctor 4, rec 5) and drops >= 10 (ctors 11/12, rec 13).
+    |st|::st_prefix_in_place(@mutable bufs.sig, 10u32);
+    assert_check(bufs.sig.decl_len == 10u32);
+    assert_check(bufs.sig.ctors_len == 1u64 && |st|::st_get_constructor(@bufs.sig, 4u32).found);
+    assert_check(!|st|::st_get_constructor(@bufs.sig, 11u32).found);
+    assert_check(bufs.sig.recs_len == 1u64 && |st|::st_get_recursor(@bufs.sig, 5u32).found);
+    assert_check(!|st|::st_get_recursor(@bufs.sig, 13u32).found);
+}
+
+public machine test_assumption_closure_beyond_prefix_and_inductive_search(
+    bufs: @mutable SigTablesTestBufs
+)
+    satisfies SignatureTablesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Declarations:
+    //   0: assumption (in closed prefix < 2)
+    //   1: definition referencing decl 0
+    //   2: assumption (beyond prefix)
+    //   3: definition referencing decl 1 (in prefix) and decl 2 (beyond prefix)
+    // Terms:
+    //   0: Const(0)
+    //   1: Const(1)
+    //   2: Const(2)
+    //   3: Apply(term 1, term 2)
+    //   4: Const(3)
+    bufs.graph.terms[0u64] = |st|::SimpleTermRow {
+        kind: |st|::ST_TERM_CONST,
+        declaration: 0u32,
+        child_a: 0u32,
+        has_a: false,
+        child_b: 0u32,
+        has_b: false
+    };
+    bufs.graph.terms[1u64] = |st|::SimpleTermRow {
+        kind: |st|::ST_TERM_CONST,
+        declaration: 1u32,
+        child_a: 0u32,
+        has_a: false,
+        child_b: 0u32,
+        has_b: false
+    };
+    bufs.graph.terms[2u64] = |st|::SimpleTermRow {
+        kind: |st|::ST_TERM_CONST,
+        declaration: 2u32,
+        child_a: 0u32,
+        has_a: false,
+        child_b: 0u32,
+        has_b: false
+    };
+    bufs.graph.terms[3u64] = |st|::SimpleTermRow {
+        kind: |st|::ST_TERM_OTHER,
+        declaration: 0u32,
+        child_a: 1u32,
+        has_a: true,
+        child_b: 2u32,
+        has_b: true
+    };
+    bufs.graph.terms[4u64] = |st|::SimpleTermRow {
+        kind: |st|::ST_TERM_CONST,
+        declaration: 3u32,
+        child_a: 0u32,
+        has_a: false,
+        child_b: 0u32,
+        has_b: false
+    };
+    bufs.graph.terms_len = 5u64;
+
+    bufs.graph.decls[0u64] = |st|::SimpleDeclRow {
+        is_assumption: true,
+        ty_term: 0u32,
+        has_body: false,
+        body_term: 0u32
+    };
+    bufs.graph.decls[1u64] = |st|::SimpleDeclRow {
+        is_assumption: false,
+        ty_term: 0u32,
+        has_body: true,
+        body_term: 0u32
+    };
+    bufs.graph.decls[2u64] = |st|::SimpleDeclRow {
+        is_assumption: true,
+        ty_term: 0u32,
+        has_body: false,
+        body_term: 0u32
+    };
+    bufs.graph.decls[3u64] = |st|::SimpleDeclRow {
+        is_assumption: false,
+        ty_term: 3u32,
+        has_body: false,
+        body_term: 0u32
+    };
+    bufs.graph.decls_len = 4u64;
+
+    // Full walk (prefix=0,0): reaches BOTH assumptions 0 and 2.
+    let full_cnt: u64 = |st|::st_assumption_closure_beyond_prefix(@bufs.graph, 4u32, 0u32, 0u32, @mutable bufs.scratch);
+    assert_check(full_cnt == 2u64);
+
+    // Beyond prefix (prefix_terms=2, prefix_decls=2): skips decls 0..2, counts ONLY assumption 2.
+    let beyond_cnt: u64 = |st|::st_assumption_closure_beyond_prefix(@bufs.graph, 4u32, 2u32, 2u32, @mutable bufs.scratch);
+    assert_check(beyond_cnt == 1u64 && bufs.scratch.assumptions[0u64] == 2u32);
+
+    // contains_any_inductive: term 3 contains Const(1) and Const(2).
+    assert_check(|st|::st_contains_any_inductive(@bufs.graph, 3u32, 2u32, 2u32, @mutable bufs.scratch));
+    assert_check(!|st|::st_contains_any_inductive(@bufs.graph, 3u32, 4u32, 2u32, @mutable bufs.scratch));
+}
