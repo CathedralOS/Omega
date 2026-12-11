@@ -667,11 +667,16 @@ impl compiler::ComponentSuppliers for PlannedProduct {
         package: semantic_vocabulary::PackageKeyIdentity,
         profile: TargetProfile,
     ) -> Result<compiler::ComponentSourcePublication, Vec<Diagnostic>> {
-        let supplier = self.suppliers.get(&package).ok_or_else(|| {
-            vec![Diagnostic::error(
-                "independent provider is outside the receiving Product's captured package graph",
-            ).with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid)]
-        })?;
+        let supplier = self
+            .suppliers
+            .binary_search_by_key(&package, |(key, _)| *key)
+            .ok()
+            .map(|index| &self.suppliers[index].1)
+            .ok_or_else(|| {
+                vec![Diagnostic::error(
+                    "independent provider is outside the receiving Product's captured package graph",
+                ).with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid)]
+            })?;
         let mut stage = supplier.product_stage(&[profile])?;
         // Dependencies cannot increase the root Build's proof-work grant
         // (wiki/spec/build/configuration.md#proof-work-policy).

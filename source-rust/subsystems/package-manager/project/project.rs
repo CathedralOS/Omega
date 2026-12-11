@@ -1042,7 +1042,7 @@ fn open_products_with(
                     let planned = planned
                         .with_dependency_timings(dependency_timings)
                         .with_handoff_timings(handoff_timings)
-                        .with_component_suppliers(suppliers.into_iter().collect());
+                        .with_component_suppliers(suppliers);
                     Ok(Rc::new(if accepted.is_some() {
                         planned.with_runtime_consents(Arc::clone(&policies))
                     } else {

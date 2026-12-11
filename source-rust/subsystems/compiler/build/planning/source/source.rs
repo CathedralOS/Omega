@@ -89,8 +89,7 @@ pub struct PlannedProduct {
     pub(crate) runtime_consents: Option<Arc<[RuntimePolicyDecision]>>,
     pub(crate) source: AssembledSyntax,
     pub(crate) package_inputs: Option<PackageCompilationInputs>,
-    pub(crate) suppliers:
-        std::collections::BTreeMap<semantic_vocabulary::PackageKeyIdentity, PlannedProduct>,
+    pub(crate) suppliers: Vec<(semantic_vocabulary::PackageKeyIdentity, PlannedProduct)>,
     pub(crate) preparation: SourcePreparation,
     pub(crate) timings: CompileTimings,
     /// Build work spent opening the dependency Products this one was formed from.
@@ -109,8 +108,33 @@ impl PlannedProduct {
     /// Captured Products from the same resolver traversal as the receiving Build.
     pub fn with_component_suppliers(
         mut self,
-        suppliers: std::collections::BTreeMap<semantic_vocabulary::PackageKeyIdentity, Self>,
+        mut suppliers: Vec<(semantic_vocabulary::PackageKeyIdentity, Self)>,
     ) -> Self {
+        if suppliers.len() > 1 {
+            let mut strictly_sorted = true;
+            for pair in suppliers.windows(2) {
+                if pair[0].0 >= pair[1].0 {
+                    strictly_sorted = false;
+                    break;
+                }
+            }
+            if !strictly_sorted {
+                // Stable sort + last-wins compaction preserves `BTreeMap::from_iter` semantics.
+                suppliers.sort_by_key(|(package, _)| *package);
+                let mut write_index = 0usize;
+                for read_index in 0..suppliers.len() {
+                    if write_index > 0 && suppliers[write_index - 1].0 == suppliers[read_index].0 {
+                        suppliers.swap(write_index - 1, read_index);
+                    } else {
+                        if write_index != read_index {
+                            suppliers.swap(write_index, read_index);
+                        }
+                        write_index += 1;
+                    }
+                }
+                suppliers.truncate(write_index);
+            }
+        }
         self.suppliers = suppliers;
         self
     }
@@ -256,7 +280,7 @@ impl PlannedProduct {
     /// Fold all prepared dependencies into the same invocation's import warnings.
     pub fn collect_file_imports(&self, uses: &mut source_compiler::FileImportAdvisories) {
         uses.extend(&self.file_imports);
-        for supplier in self.suppliers.values() {
+        for (_, supplier) in &self.suppliers {
             supplier.collect_file_imports(uses);
         }
     }
@@ -277,7 +301,7 @@ impl PlannedProduct {
     /// dependency suppliers once Product checking starts.
     pub fn release_frontend_caches(&self) {
         self.preparation.release_retained_frontends();
-        for supplier in self.suppliers.values() {
+        for (_, supplier) in &self.suppliers {
             supplier.release_frontend_caches();
         }
     }

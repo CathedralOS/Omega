@@ -49,8 +49,7 @@ impl HandoffSources<'_> {
             let recheck_timings = rechecks.settle()?;
             parent_products.extend_timings(&recheck_timings);
             parent_products.extend_timings(&dependencies.take_timings());
-            let validated = validated
-                .with_component_suppliers(dependencies.into_suppliers().into_iter().collect());
+            let validated = validated.with_component_suppliers(dependencies.into_suppliers());
             let mut timings = super::planning_timings(self.timings);
             let result = validated
                 .product_stage(&[deployment])?
