@@ -39,15 +39,13 @@ public trait ArenaTests {
     machine run(
         bufs: @mutable ArenaTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ArenaTestFn = machine(bufs: @mutable ArenaTestBufs) crashes? Trap terminates?;
+public data ArenaTestFn = machine(bufs: @mutable ArenaTestBufs) crashes? Trap;
 
 public machine with_arena_bufs<const Test: ArenaTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ArenaTestBufs;
     Test(@mutable bufs);
@@ -76,7 +74,6 @@ public machine test_handles_and_spans(
 )
     satisfies ArenaTests::run
     crashes? Trap
-    terminates?
 {
     let inv: |h|::Handle = |h|::handle_invalid();
     require_true(!|h|::handle_is_valid(inv));
@@ -121,7 +118,6 @@ public machine test_handle_set_inline_spill_and_unique_order(
 )
     satisfies ArenaTests::run
     crashes? Trap
-    terminates?
 {
     |hs|::hset_reset(@mutable bufs.hset_a);
     // Insert 24 handles to trigger inline -> spilled transition at 16.
@@ -159,19 +155,19 @@ public machine test_handle_set_inline_spill_and_unique_order(
 
     machine insert_range(
         set: @mutable |hs|::HandleSet,
-        cur: u32,
+        current_index: u32,
         end: u32,
-        gen: u32
+        generation: u32
     )
-        requires cur <= end
+        requires current_index <= end
         crashes? Trap
-        terminates?
+        terminates by end - current_index
     {
-        transition cur < end {
+        transition current_index < end {
             true -> {
-                let r: |hs|::HandleInsertResult = |hs|::hset_insert(set, |h|::handle_from_parts(cur, gen));
-                require_true(r.ok && r.inserted);
-                insert_range(set, cur + 1u32, end, gen)
+                let inserted: |hs|::HandleInsertResult = |hs|::hset_insert(set, |h|::handle_from_parts(current_index, generation));
+                require_true(inserted.ok && inserted.inserted);
+                insert_range(set, current_index + 1u32, end, generation)
             },
             _ -> {
             }
@@ -184,7 +180,6 @@ public machine test_slot_arena_generations_spans_and_hierarchy(
 )
     satisfies ArenaTests::run
     crashes? Trap
-    terminates?
 {
     |sa|::slot_arena_init(@mutable bufs.arena);
     require_true(bufs.arena.implicit_slot_metadata && bufs.arena.active_count == 0u64);
@@ -236,7 +231,6 @@ public machine test_id_table_id_set_and_index_hasher(
 )
     satisfies ArenaTests::run
     crashes? Trap
-    terminates?
 {
     // Dense IdTable validation and lookup.
     let dense_ids: [u64; 3] = [4u64, 5u64, 6u64];
@@ -295,7 +289,6 @@ public machine test_normalized_identity_set(
 )
     satisfies ArenaTests::run
     crashes? Trap
-    terminates?
 {
     let raw_a: [u64; 5] = [9u64, 3u64, 9u64, 1u64, 5u64];
     let raw_b: [u64; 4] = [7u64, 3u64, 11u64, 5u64];
@@ -323,7 +316,6 @@ public machine test_hierarchy_arena(
 )
     satisfies ArenaTests::run
     crashes? Trap
-    terminates?
 {
     |hi|::hierarchy_init(@mutable bufs.hier);
     require_true(|hi|::hierarchy_is_empty(@bufs.hier));
@@ -362,7 +354,6 @@ public machine test_ordered_root_arena(
 )
     satisfies ArenaTests::run
     crashes? Trap
-    terminates?
 {
     |ord|::ordered_roots_init(@mutable bufs.ordered);
     require_true(|ord|::ordered_roots_is_empty(@bufs.ordered));
@@ -403,7 +394,6 @@ public machine test_retained_arena_and_rows(
 )
     satisfies ArenaTests::run
     crashes? Trap
-    terminates?
 {
     mutable pages: [|ret|::RetainedPageMeta; 4];
     mutable page_count: u64 = 0u64;
@@ -533,7 +523,6 @@ public machine test_paged_arena_and_text_interner(
 )
     satisfies ArenaTests::run
     crashes? Trap
-    terminates?
 {
     // Frontier containment and span_since across same-page and new-page transitions.
     let f0: |pg|::PagedArenaFrontier = |pg|::frontier_default();
@@ -681,7 +670,6 @@ public machine test_rooted_arena_and_rows(
 )
     satisfies ArenaTests::run
     crashes? Trap
-    terminates?
 {
     // Page coordinate mapping and association handles across 128-slot page boundaries.
     require_true(|rt|::association_page_count(0u64) == 0u64);

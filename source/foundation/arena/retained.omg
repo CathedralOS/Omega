@@ -86,18 +86,17 @@ public machine span_to_absolute(
 
 machine fill_slot_map_loop(
     page_by_slot: @mutable [u32],
-    start: u64,
     end: u64,
-    page_pos: u32,
-    idx: u64
+    page_position: u32,
+    slot_index: u64
 )
-    requires end <= page_by_slot.length
-    terminates?
+    requires slot_index <= end && end <= page_by_slot.length
+    terminates by end - slot_index
 {
-    match idx < end {
+    match slot_index < end {
         true -> {
-            page_by_slot[idx] = page_pos;
-            fill_slot_map_loop(page_by_slot, start, end, page_pos, idx + 1u64)
+            page_by_slot[slot_index] = page_position;
+            fill_slot_map_loop(page_by_slot, end, page_position, slot_index + 1u64)
         },
         false -> {
         }
@@ -116,40 +115,38 @@ public machine finish_append_page_meta(
     fresh_generation: u32,
     max_generation: u32,
     page_identity: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match appended_len == 0u64 {
         true -> RET_OK,
         false -> {
-            let cur_start: u64 = $start;
-            let cur_pages: u64 = $page_count;
-            match cur_start <= U32_MAX_U64 {
+            let current_start: u64 = $start;
+            let current_pages: u64 = $page_count;
+            match current_start <= U32_MAX_U64 {
                 false -> RET_ERR_OVERFLOW,
                 true ->
-                    match appended_len <= U32_MAX_U64 - cur_start {
+                    match appended_len <= U32_MAX_U64 - current_start {
                         false -> RET_ERR_OVERFLOW,
                         true -> {
-                            let end: u64 = cur_start + appended_len;
-                            match cur_pages < pages.length {
+                            let end: u64 = current_start + appended_len;
+                            match current_pages < pages.length {
                                 false -> RET_ERR_CAPACITY,
                                 true ->
                                     match end <= page_by_slot.length {
                                         false -> RET_ERR_CAPACITY,
                                         true ->
-                                            match cur_pages <= U32_MAX_U64 {
+                                            match current_pages <= U32_MAX_U64 {
                                                 false -> RET_ERR_OVERFLOW,
                                                 true -> {
-                                                    pages[cur_pages] = RetainedPageMeta {
-                                                        start: cur_start,
+                                                    pages[current_pages] = RetainedPageMeta {
+                                                        start: current_start,
                                                         len: appended_len,
                                                         live_count: appended_live,
                                                         fresh_generation: fresh_generation,
                                                         max_generation: max_generation,
                                                         page_identity: page_identity
                                                     };
-                                                    fill_slot_map_loop(page_by_slot, cur_start, end, cur_pages as u32, cur_start);
-                                                    $page_count = cur_pages + 1u64;
+                                                    fill_slot_map_loop(page_by_slot, end, current_pages as u32, current_start);
+                                                    $page_count = current_pages + 1u64;
                                                     $start = end;
                                                     RET_OK
                                                 }
@@ -190,15 +187,16 @@ public machine lookup_handle_page(
                 false ->
                     match slot < page_by_slot.length {
                         true -> {
-                            let p_idx: u64 = page_by_slot[slot] as u64;
-                            match p_idx < page_count {
+                            let page_index: u64 = page_by_slot[slot] as u64;
+                            match page_index < page_count {
                                 true ->
-                                    match p_idx < pages.length {
-                                        true -> PageLookupResult {
+                                    match page_index < pages.length {
+                                        true ->
+                                            PageLookupResult {
                                                 found: true,
                                                 in_appended: false,
-                                                page_index: p_idx,
-                                                page_start: pages[p_idx].start
+                                                page_index: page_index,
+                                                page_start: pages[page_index].start
                                             },
                                         false -> PageLookupResult {
                                                 found: false,
@@ -230,31 +228,42 @@ public machine lookup_handle_page(
 // O(log P) partition point finding the first retained page with `start + len > slot`.
 machine first_overlapping_page_bsearch(
     pages: @[RetainedPageMeta],
-    lo: u64,
-    hi: u64,
+    low: u64,
+    high: u64,
     slot: u64
 ) -> u64
-    requires hi <= pages.length
-    terminates?
+    requires low <= high && high <= pages.length
+    terminates by high - low
 {
-    match lo < hi {
+    match low < high {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let p: RetainedPageMeta = pages[mid];
-            let p_end: u64 = match p.len <= U32_MAX_U64 {
+            let mid: u64 = low + ((high - low) / 2u64);
+            let page_meta: RetainedPageMeta = pages[mid];
+            let page_end: u64 = match page_meta.len <= U32_MAX_U64 {
                 true ->
-                    match p.start <= U32_MAX_U64 {
-                        true -> p.start + p.len,
+                    match page_meta.start <= U32_MAX_U64 {
+                        true -> page_meta.start + page_meta.len,
                         false -> U32_MAX_U64
                     },
                 false -> U32_MAX_U64
             };
-            match p_end <= slot {
-                true -> first_overlapping_page_bsearch(pages, mid + 1u64, hi, slot),
-                false -> first_overlapping_page_bsearch(pages, lo, mid, slot)
+            match page_end <= slot {
+                true -> {
+                    let next_low: u64 = mid + 1u64;
+                    transition high - next_low < high - low {
+                        true -> first_overlapping_page_bsearch(pages, next_low, high, slot),
+                        _ -> next_low
+                    }
+                },
+                false -> {
+                    transition mid - low < high - low {
+                        true -> first_overlapping_page_bsearch(pages, low, mid, slot),
+                        _ -> mid
+                    }
+                }
             }
         },
-        false -> lo
+        false -> low
     }
 }
 
@@ -262,9 +271,7 @@ public machine first_page_for_slot(
     pages: @[RetainedPageMeta],
     page_count: u64,
     slot: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match page_count <= pages.length {
         true -> first_overlapping_page_bsearch(pages, 0u64, page_count, slot),
         false -> page_count
@@ -309,15 +316,15 @@ machine check_pages_fit_loop(
     pages: @[RetainedPageMeta],
     count: u64,
     max_rows: u64,
-    idx: u64
+    page_index: u64
 ) -> bool
-    requires count <= pages.length
-    terminates?
+    requires page_index <= count && count <= pages.length
+    terminates by count - page_index
 {
-    match idx < count {
+    match page_index < count {
         true ->
-            match pages[idx].len <= max_rows {
-                true -> check_pages_fit_loop(pages, count, max_rows, idx + 1u64),
+            match pages[page_index].len <= max_rows {
+                true -> check_pages_fit_loop(pages, count, max_rows, page_index + 1u64),
                 false -> false
             },
         false -> true
@@ -329,9 +336,7 @@ public machine retained_pages_fit(
     page_count: u64,
     appended_len: u64,
     max_rows: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match appended_len <= max_rows {
         true ->
             match page_count <= pages.length {
@@ -345,26 +350,26 @@ public machine retained_pages_fit(
 machine max_generation_loop(
     pages: @[RetainedPageMeta],
     count: u64,
-    idx: u64,
-    best: u32
+    page_index: u64,
+    best_generation: u32
 ) -> u32
-    requires count <= pages.length
-    terminates?
+    requires page_index <= count && count <= pages.length
+    terminates by count - page_index
 {
-    match idx < count {
+    match page_index < count {
         true -> {
-            let p: RetainedPageMeta = pages[idx];
-            let cand: u32 = match p.max_generation > p.fresh_generation {
-                true -> p.max_generation,
-                false -> p.fresh_generation
+            let page_meta: RetainedPageMeta = pages[page_index];
+            let candidate: u32 = match page_meta.max_generation > page_meta.fresh_generation {
+                true -> page_meta.max_generation,
+                false -> page_meta.fresh_generation
             };
-            let next_best: u32 = match cand > best {
-                true -> cand,
-                false -> best
+            let next_best: u32 = match candidate > best_generation {
+                true -> candidate,
+                false -> best_generation
             };
-            max_generation_loop(pages, count, idx + 1u64, next_best)
+            max_generation_loop(pages, count, page_index + 1u64, next_best)
         },
-        false -> best
+        false -> best_generation
     }
 }
 
@@ -373,9 +378,7 @@ public machine next_retired_generation(
     pages: @[RetainedPageMeta],
     page_count: u64,
     appended_max_generation: u32
-) -> NextGenResult
-    terminates?
-{
+) -> NextGenResult {
     match page_count <= pages.length {
         false -> NextGenResult { status: RET_ERR_CAPACITY, generation: 0u32 },
         true -> {

@@ -27,9 +27,7 @@ public data RetainResult [copy] {
 public machine init_dense_roster(
     order: @mutable [|h|::Handle],
     count: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match count <= order.length {
         false -> ROWS_ERR_CAPACITY,
         true ->
@@ -45,16 +43,16 @@ public machine init_dense_roster(
     machine fill_dense_loop(
         order: @mutable [|h|::Handle],
         count: u64,
-        idx: u64
+        row_index: u64
     )
-        requires count <= order.length
+        requires row_index <= count && count <= order.length
         requires count <= 4294967295u64
-        terminates?
+        terminates by count - row_index
     {
-        match idx < count {
+        match row_index < count {
             true -> {
-                order[idx] = |h|::handle_from_parts((idx + 1u64) as u32, 1u32);
-                fill_dense_loop(order, count, idx + 1u64)
+                order[row_index] = |h|::handle_from_parts((row_index + 1u64) as u32, 1u32);
+                fill_dense_loop(order, count, row_index + 1u64)
             },
             false -> {
             }
@@ -64,16 +62,16 @@ public machine init_dense_roster(
 
 machine shift_roster_right_loop(
     order: @mutable [|h|::Handle],
-    pos: u64,
-    cur: u64
+    insert_position: u64,
+    current_index: u64
 )
-    requires cur < order.length
-    terminates?
+    requires insert_position <= current_index && current_index < order.length
+    terminates by current_index - insert_position
 {
-    match cur > pos {
+    match current_index > insert_position {
         true -> {
-            order[cur] = order[cur - 1u64];
-            shift_roster_right_loop(order, pos, cur - 1u64)
+            order[current_index] = order[current_index - 1u64];
+            shift_roster_right_loop(order, insert_position, current_index - 1u64)
         },
         false -> {
         }
@@ -85,19 +83,17 @@ public machine roster_insert_handle(
     len: @mutable u64,
     position: u64,
     handle: |h|::Handle
-) -> u8
-    terminates?
-{
-    let cur_len: u64 = $len;
-    match position > cur_len {
+) -> u8 {
+    let current_len: u64 = $len;
+    match position > current_len {
         true -> ROWS_ERR_OUT_OF_RANGE,
         false ->
-            match cur_len < order.length {
+            match current_len < order.length {
                 false -> ROWS_ERR_CAPACITY,
                 true -> {
-                    shift_roster_right_loop(order, position, cur_len);
+                    shift_roster_right_loop(order, position, current_len);
                     order[position] = handle;
-                    $len = cur_len + 1u64;
+                    $len = current_len + 1u64;
                     ROWS_OK
                 }
             }
@@ -141,27 +137,38 @@ machine resolve_row_cell_id(
 machine bsearch_roster_loop(
     records: @[RowEntry],
     order: @[|h|::Handle],
-    lo: u64,
-    hi: u64,
+    low: u64,
+    high: u64,
     key: u64
 ) -> SearchResult
-    requires hi <= order.length
-    terminates?
+    requires low <= high && high <= order.length
+    terminates by high - low
 {
-    match lo < hi {
+    match low < high {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let v: u64 = resolve_row_value(records, order[mid]);
-            match v == key {
+            let mid: u64 = low + ((high - low) / 2u64);
+            let value: u64 = resolve_row_value(records, order[mid]);
+            match value == key {
                 true -> SearchResult { found: true, index: mid },
                 false ->
-                    match v < key {
-                        true -> bsearch_roster_loop(records, order, mid + 1u64, hi, key),
-                        false -> bsearch_roster_loop(records, order, lo, mid, key)
+                    match value < key {
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            transition high - next_low < high - low {
+                                true -> bsearch_roster_loop(records, order, next_low, high, key),
+                                _ -> SearchResult { found: false, index: next_low }
+                            }
+                        },
+                        false -> {
+                            transition mid - low < high - low {
+                                true -> bsearch_roster_loop(records, order, low, mid, key),
+                                _ -> SearchResult { found: false, index: mid }
+                            }
+                        }
                     }
             }
         },
-        false -> SearchResult { found: false, index: lo }
+        false -> SearchResult { found: false, index: low }
     }
 }
 
@@ -170,9 +177,7 @@ public machine roster_binary_search(
     order: @[|h|::Handle],
     len: u64,
     key: u64
-) -> SearchResult
-    terminates?
-{
+) -> SearchResult {
     match len <= order.length {
         true -> bsearch_roster_loop(records, order, 0u64, len, key),
         false -> SearchResult { found: false, index: 0u64 }
@@ -185,35 +190,36 @@ machine starts_with_shared_loop(
     right_records: @[RowEntry],
     right_order: @[|h|::Handle],
     prefix_len: u64,
-    idx: u64,
+    row_index: u64,
     comparisons: @mutable u64
 ) -> bool
+    requires row_index <= prefix_len
     requires prefix_len <= left_order.length
     requires prefix_len <= right_order.length
-    terminates?
+    terminates by prefix_len - row_index
 {
-    match idx < prefix_len {
+    match row_index < prefix_len {
         true -> {
-            let lh: |h|::Handle = left_order[idx];
-            let rh: |h|::Handle = right_order[idx];
-            let lid: u64 = resolve_row_cell_id(left_records, lh);
-            let rid: u64 = resolve_row_cell_id(right_records, rh);
-            let same_cell: bool = lid != 0u64 && lid == rid;
+            let left_handle: |h|::Handle = left_order[row_index];
+            let right_handle: |h|::Handle = right_order[row_index];
+            let left_cell_id: u64 = resolve_row_cell_id(left_records, left_handle);
+            let right_cell_id: u64 = resolve_row_cell_id(right_records, right_handle);
+            let same_cell: bool = left_cell_id != 0u64 && left_cell_id == right_cell_id;
             match same_cell {
-                true -> starts_with_shared_loop(left_records, left_order, right_records, right_order, prefix_len, idx + 1u64, comparisons),
+                true -> starts_with_shared_loop(left_records, left_order, right_records, right_order, prefix_len, row_index + 1u64, comparisons),
                 false -> {
-                    let cur_cmp: u64 = $comparisons;
-                    match cur_cmp < 18446744073709551615u64 {
+                    let current_comparisons: u64 = $comparisons;
+                    match current_comparisons < 18446744073709551615u64 {
                         true -> {
-                            $comparisons = cur_cmp + 1u64;
+                            $comparisons = current_comparisons + 1u64;
                         },
                         false -> {
                         }
                     };
-                    let lv: u64 = resolve_row_value(left_records, lh);
-                    let rv: u64 = resolve_row_value(right_records, rh);
-                    match lv == rv {
-                        true -> starts_with_shared_loop(left_records, left_order, right_records, right_order, prefix_len, idx + 1u64, comparisons),
+                    let left_value: u64 = resolve_row_value(left_records, left_handle);
+                    let right_value: u64 = resolve_row_value(right_records, right_handle);
+                    match left_value == right_value {
+                        true -> starts_with_shared_loop(left_records, left_order, right_records, right_order, prefix_len, row_index + 1u64, comparisons),
                         false -> false
                     }
                 }
@@ -237,9 +243,7 @@ public machine roster_starts_with_shared(
     right_order: @[|h|::Handle],
     right_len: u64,
     comparisons: @mutable u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match left_len < right_len {
         true -> false,
         false -> {
@@ -263,17 +267,16 @@ public machine roster_starts_with_shared(
 machine retire_tail_loop(
     records: @mutable [RowEntry],
     order: @[|h|::Handle],
-    new_len: u64,
     old_len: u64,
-    idx: u64
+    row_index: u64
 )
-    requires old_len <= order.length
-    terminates?
+    requires row_index <= old_len && old_len <= order.length
+    terminates by old_len - row_index
 {
-    match idx < old_len {
+    match row_index < old_len {
         true -> {
-            let hnd: |h|::Handle = order[idx];
-            let raw_idx: u64 = hnd.arena_index as u64;
+            let row_handle: |h|::Handle = order[row_index];
+            let raw_idx: u64 = row_handle.arena_index as u64;
             match raw_idx > 0u64 {
                 true -> {
                     let slot: u64 = raw_idx - 1u64;
@@ -288,7 +291,7 @@ machine retire_tail_loop(
                 false -> {
                 }
             };
-            retire_tail_loop(records, order, new_len, old_len, idx + 1u64)
+            retire_tail_loop(records, order, old_len, row_index + 1u64)
         },
         false -> {
         }
@@ -301,15 +304,13 @@ public machine roster_truncate(
     order: @[|h|::Handle],
     len: @mutable u64,
     new_len: u64
-)
-    terminates?
-{
-    let cur_len: u64 = $len;
-    match new_len < cur_len {
+) {
+    let current_len: u64 = $len;
+    match new_len < current_len {
         true ->
-            match cur_len <= order.length {
+            match current_len <= order.length {
                 true -> {
-                    retire_tail_loop(records, order, new_len, cur_len, new_len);
+                    retire_tail_loop(records, order, current_len, new_len);
                     $len = new_len;
                 },
                 false -> {
@@ -328,64 +329,62 @@ public machine roster_retain_excluding(
     len: @mutable u64,
     exclude_value: u64,
     removed_out: @mutable [|h|::Handle]
-) -> RetainResult
-    terminates?
-{
-    let cur_len: u64 = $len;
-    match cur_len <= order.length {
+) -> RetainResult {
+    let current_len: u64 = $len;
+    match current_len <= order.length {
         false -> RetainResult { kept_count: 0u64, removed_count: 0u64 },
         true -> {
             mutable kept: u64 = 0u64;
-            mutable rem: u64 = 0u64;
-            partition_loop(@records[..], order, cur_len, exclude_value, removed_out, 0u64, @mutable kept, @mutable rem);
-            retire_removed_loop(records, @removed_out[..], rem, 0u64);
+            mutable removed_count: u64 = 0u64;
+            partition_loop(@records[..], order, current_len, exclude_value, removed_out, 0u64, @mutable kept, @mutable removed_count);
+            retire_removed_loop(records, @removed_out[..], removed_count, 0u64);
             $len = kept;
-            RetainResult { kept_count: kept, removed_count: rem }
+            RetainResult { kept_count: kept, removed_count: removed_count }
         }
     }
 
     machine partition_loop(
         records: @[RowEntry],
         order: @mutable [|h|::Handle],
-        cur_len: u64,
+        current_len: u64,
         exclude_value: u64,
         removed_out: @mutable [|h|::Handle],
-        idx: u64,
+        row_index: u64,
         kept: @mutable u64,
-        rem: @mutable u64
+        removed_count: @mutable u64
     )
-        requires cur_len <= order.length
-        terminates?
+        requires row_index <= current_len && current_len <= order.length
+        terminates by current_len - row_index
     {
-        match idx < cur_len {
+        match row_index < current_len {
             true -> {
-                let hnd: |h|::Handle = order[idx];
-                let v: u64 = resolve_row_value(records, hnd);
-                match v == exclude_value {
+                let row_handle: |h|::Handle = order[row_index];
+                let row_value: u64 = resolve_row_value(records, row_handle);
+                match row_value == exclude_value {
                     true -> {
-                        let r: u64 = $rem;
-                        match r < removed_out.length {
+                        let next_removed: u64 = $removed_count;
+                        match next_removed < removed_out.length {
                             true -> {
-                                removed_out[r] = hnd;
-                                $rem = r + 1u64;
+                                removed_out[next_removed] = row_handle;
+                                $removed_count = next_removed + 1u64;
                             },
                             false -> {
                             }
                         };
                     },
                     false -> {
-                        let k: u64 = $kept;
-                        match k < order.length {
+                        let next_kept: u64 = $kept;
+                        match next_kept < order.length {
                             true -> {
-                                order[k] = hnd;
-                                $kept = k + 1u64;
+                                order[next_kept] = row_handle;
+                                $kept = next_kept + 1u64;
                             },
                             false -> {
                             }
                         };
                     }
                 };
-                partition_loop(records, order, cur_len, exclude_value, removed_out, idx + 1u64, kept, rem)
+                partition_loop(records, order, current_len, exclude_value, removed_out, row_index + 1u64, kept, removed_count)
             },
             false -> {
             }
@@ -395,17 +394,18 @@ public machine roster_retain_excluding(
     machine retire_removed_loop(
         records: @mutable [RowEntry],
         removed: @[|h|::Handle],
-        rem_count: u64,
-        idx: u64
+        removed_count: u64,
+        removed_index: u64
     )
-        terminates?
+        requires removed_index <= removed_count
+        terminates by removed_count - removed_index
     {
-        match idx < rem_count {
+        match removed_index < removed_count {
             true ->
-                match idx < removed.length {
+                match removed_index < removed.length {
                     true -> {
-                        let hnd: |h|::Handle = removed[idx];
-                        let raw_idx: u64 = hnd.arena_index as u64;
+                        let row_handle: |h|::Handle = removed[removed_index];
+                        let raw_idx: u64 = row_handle.arena_index as u64;
                         match raw_idx > 0u64 {
                             true -> {
                                 let slot: u64 = raw_idx - 1u64;
@@ -420,7 +420,7 @@ public machine roster_retain_excluding(
                             false -> {
                             }
                         };
-                        retire_removed_loop(records, removed, rem_count, idx + 1u64)
+                        retire_removed_loop(records, removed, removed_count, removed_index + 1u64)
                     },
                     false -> {
                     }

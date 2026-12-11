@@ -65,9 +65,7 @@ public machine id_table_identity_at(
 // Validates a strictly consecutive run of IDs (`IdTable::from_rows`).
 public machine id_table_validate_dense(
     ids: @[u64]
-) -> IdTableCheckResult
-    terminates?
-{
+) -> IdTableCheckResult {
     match ids.length == 0u64 {
         true -> IdTableCheckResult {
                 status: IDTABLE_OK,
@@ -81,24 +79,24 @@ public machine id_table_validate_dense(
     machine check_dense(
         ids: @[u64],
         first: u64,
-        i: u64
+        entry_index: u64
     ) -> IdTableCheckResult
-        requires i <= ids.length
-        terminates?
+        requires entry_index <= ids.length
+        terminates by ids.length - entry_index
     {
-        transition i < ids.length {
+        transition entry_index < ids.length {
             true ->
-                match i <= 18446744073709551615u64 - first {
+                match entry_index <= 18446744073709551615u64 - first {
                     true -> {
-                        let expected: u64 = first + i;
-                        match ids[i] == expected {
-                            true -> check_dense(ids, first, i + 1u64),
+                        let expected: u64 = first + entry_index;
+                        match ids[entry_index] == expected {
+                            true -> check_dense(ids, first, entry_index + 1u64),
                             _ ->
                                 IdTableCheckResult {
                                     status: IDTABLE_ERR_NON_DENSE,
                                     range: id_table_empty(),
                                     expected_or_prev: expected,
-                                    found_or_span: ids[i]
+                                    found_or_span: ids[entry_index]
                                 }
                         }
                     },
@@ -107,7 +105,7 @@ public machine id_table_validate_dense(
                             status: IDTABLE_ERR_NON_DENSE,
                             range: id_table_empty(),
                             expected_or_prev: 18446744073709551615u64,
-                            found_or_span: ids[i]
+                            found_or_span: ids[entry_index]
                         }
                 },
             _ -> IdTableCheckResult {
@@ -124,9 +122,7 @@ public machine id_table_validate_dense(
 public machine id_table_validate_with_gaps(
     ids: @[u64],
     max_span: u64
-) -> IdTableCheckResult
-    terminates?
-{
+) -> IdTableCheckResult {
     match ids.length == 0u64 {
         true -> IdTableCheckResult {
                 status: IDTABLE_OK,
@@ -149,22 +145,22 @@ public machine id_table_validate_with_gaps(
     machine check_gaps(
         ids: @[u64],
         first: u64,
-        prev: u64,
-        i: u64,
+        previous_id: u64,
+        entry_index: u64,
         max_span: u64
     ) -> IdTableCheckResult
-        requires i <= ids.length && prev >= first
-        terminates?
+        requires entry_index <= ids.length && previous_id >= first
+        terminates by ids.length - entry_index
     {
-        transition i < ids.length {
+        transition entry_index < ids.length {
             true -> {
-                let raw: u64 = ids[i];
-                match raw <= prev || raw < first {
+                let raw: u64 = ids[entry_index];
+                match raw <= previous_id || raw < first {
                     true ->
                         IdTableCheckResult {
                             status: IDTABLE_ERR_REPEATED_OR_UNORDERED,
                             range: id_table_empty(),
-                            expected_or_prev: prev,
+                            expected_or_prev: previous_id,
                             found_or_span: raw
                         },
                     _ -> {
@@ -187,7 +183,7 @@ public machine id_table_validate_with_gaps(
                                             expected_or_prev: max_span,
                                             found_or_span: span
                                         },
-                                    _ -> check_gaps(ids, first, raw, i + 1u64, max_span)
+                                    _ -> check_gaps(ids, first, raw, entry_index + 1u64, max_span)
                                 }
                             }
                         }
@@ -195,7 +191,7 @@ public machine id_table_validate_with_gaps(
                 }
             },
             _ -> {
-                let diff: u64 = prev - first;
+                let diff: u64 = previous_id - first;
                 match diff <= 18446744073709551614u64 {
                     true ->
                         IdTableCheckResult {
@@ -208,7 +204,7 @@ public machine id_table_validate_with_gaps(
                             status: IDTABLE_ERR_SPAN_OVERFLOW,
                             range: id_table_empty(),
                             expected_or_prev: first,
-                            found_or_span: prev
+                            found_or_span: previous_id
                         }
                 }
             }
@@ -218,22 +214,20 @@ public machine id_table_validate_with_gaps(
 
 public machine idset_clear(
     set: @mutable IdSet
-)
-    terminates?
-{
+) {
     zero_loop(set, 0u64)
 
     machine zero_loop(
         set: @mutable IdSet,
-        i: u64
+        word_index: u64
     )
-        requires i <= IDSET_WORDS
-        terminates?
+        requires word_index <= IDSET_WORDS
+        terminates by IDSET_WORDS - word_index
     {
-        transition i < IDSET_WORDS {
+        transition word_index < IDSET_WORDS {
             true -> {
-                set.words[i] = 0u64;
-                zero_loop(set, i + 1u64)
+                set.words[word_index] = 0u64;
+                zero_loop(set, word_index + 1u64)
             },
             _ -> {
             }
@@ -247,9 +241,9 @@ public machine idset_contains(
 ) -> bool {
     match id < IDSET_MAX_ID {
         true -> {
-            let word: u64 = id / 64u64;
-            let bit: u64 = id % 64u64;
-            (set.words[word] & (1u64 << bit)) != 0u64
+            let word_index: u64 = id / 64u64;
+            let bit_index: u64 = id & 63u64;
+            (set.words[word_index] & (1u64 << bit_index)) != 0u64
         },
         _ -> false
     }
@@ -261,10 +255,10 @@ public machine idset_insert(
 ) -> bool {
     match id < IDSET_MAX_ID {
         true -> {
-            let word: u64 = id / 64u64;
-            let mask: u64 = 1u64 << (id % 64u64);
-            let absent: bool = (set.words[word] & mask) == 0u64;
-            set.words[word] = set.words[word] | mask;
+            let word_index: u64 = id / 64u64;
+            let mask: u64 = 1u64 << (id & 63u64);
+            let absent: bool = (set.words[word_index] & mask) == 0u64;
+            set.words[word_index] = set.words[word_index] | mask;
             absent
         },
         _ -> false
@@ -277,10 +271,10 @@ public machine idset_remove(
 ) -> bool {
     match id < IDSET_MAX_ID {
         true -> {
-            let word: u64 = id / 64u64;
-            let mask: u64 = 1u64 << (id % 64u64);
-            let present: bool = (set.words[word] & mask) != 0u64;
-            set.words[word] = set.words[word] & ~mask;
+            let word_index: u64 = id / 64u64;
+            let mask: u64 = 1u64 << (id & 63u64);
+            let present: bool = (set.words[word_index] & mask) != 0u64;
+            set.words[word_index] = set.words[word_index] & ~mask;
             present
         },
         _ -> false
@@ -290,23 +284,21 @@ public machine idset_remove(
 public machine idset_union_with(
     dst: @mutable IdSet,
     other: @IdSet
-)
-    terminates?
-{
+) {
     or_loop(dst, other, 0u64)
 
     machine or_loop(
         dst: @mutable IdSet,
         other: @IdSet,
-        i: u64
+        word_index: u64
     )
-        requires i <= IDSET_WORDS
-        terminates?
+        requires word_index <= IDSET_WORDS
+        terminates by IDSET_WORDS - word_index
     {
-        transition i < IDSET_WORDS {
+        transition word_index < IDSET_WORDS {
             true -> {
-                dst.words[i] = dst.words[i] | other.words[i];
-                or_loop(dst, other, i + 1u64)
+                dst.words[word_index] = dst.words[word_index] | other.words[word_index];
+                or_loop(dst, other, word_index + 1u64)
             },
             _ -> {
             }

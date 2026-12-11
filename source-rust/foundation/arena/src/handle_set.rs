@@ -403,16 +403,32 @@ where
         &self,
         writer: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
-        let mut handles: Vec<Handle<T>> = self.iter().copied().collect();
-        handles.sort_unstable_by_key(|handle| (handle.arena_index(), handle.generation()));
-        handles.write(writer)
+        let handles = self.as_slice();
+        if handles.is_sorted_by_key(|handle| (handle.arena_index(), handle.generation())) {
+            return writer.record(|writer| {
+                writer.sequence(handles.len())?;
+                for handle in handles {
+                    handle.write(writer)?;
+                }
+                Ok(())
+            });
+        }
+        let mut sorted_handles = handles.to_vec();
+        sorted_handles.sort_unstable_by_key(|handle| (handle.arena_index(), handle.generation()));
+        sorted_handles.write(writer)
     }
 
     fn read<Context>(
         reader: &mut record_storage::RecordReader<'_, Context>,
     ) -> Result<Self, record_storage::RecordError> {
-        let handles = Vec::<Handle<T>>::read(reader)?;
-        Ok(handles.into_iter().collect())
+        reader.record(|reader| {
+            let length = reader.sequence::<Handle<T>>()?;
+            let mut set = Self::with_capacity(length);
+            for _ in 0..length {
+                set.insert(Handle::<T>::read(reader)?);
+            }
+            Ok(set)
+        })
     }
 }
 
