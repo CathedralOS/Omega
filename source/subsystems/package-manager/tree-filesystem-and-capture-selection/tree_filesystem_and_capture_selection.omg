@@ -384,3 +384,117 @@ public machine batch_count_for_leaves(
         }
     }
 }
+
+public const POLICY_EXACT_MATERIALIZED: u64 = 0u64;
+public const POLICY_LOCAL_PACKAGE: u64 = 1u64;
+
+public const EXCLUDE_NONE: u64 = 0u64;
+public const EXCLUDE_METADATA: u64 = 1u64;
+public const EXCLUDE_BUILD_OUTPUT: u64 = 2u64;
+
+machine lowercase_ascii_byte(
+    byte: u8
+) -> u8 {
+    transition (byte >= 65u8 && byte <= 90u8) {
+        true -> {
+            byte + 32u8
+        },
+        false -> byte
+    }
+}
+
+machine segment_is_dot_git(
+    segment: @[u8]
+) -> bool {
+    transition (segment.length == 4u64) {
+        true -> {
+            segment[0u64] == 46u8 && segment[1u64] == 103u8 && segment[2u64] == 105u8 && segment[3u64] == 116u8
+        },
+        false -> false
+    }
+}
+
+machine segment_is_build_output_dir(
+    segment: @[u8]
+) -> bool {
+    transition (segment.length == 5u64) {
+        true -> {
+            segment[0u64] == 98u8 && segment[1u64] == 117u8 && segment[2u64] == 105u8 && segment[3u64] == 108u8 && segment[4u64] == 100u8
+        },
+        false -> false
+    }
+}
+
+machine segment_is_omega_lock_ascii(
+    segment: @[u8]
+) -> bool {
+    transition (segment.length == 10u64) {
+        true -> {
+            lowercase_ascii_byte(segment[0u64]) == 111u8 && lowercase_ascii_byte(segment[1u64]) == 109u8 && lowercase_ascii_byte(segment[2u64]) == 101u8
+                && lowercase_ascii_byte(segment[3u64]) == 103u8 && lowercase_ascii_byte(segment[4u64]) == 97u8 && segment[5u64] == 46u8 && lowercase_ascii_byte(segment[6u64]) == 108u8
+                && lowercase_ascii_byte(segment[7u64]) == 111u8 && lowercase_ascii_byte(segment[8u64]) == 99u8 && lowercase_ascii_byte(segment[9u64]) == 107u8
+        },
+        false -> false
+    }
+}
+
+machine classify_excluded_path_loop(
+    bytes: @[u8],
+    segment_start: u64,
+    scan_index: u64,
+    is_root_segment: bool,
+    first_is_build_output: bool
+) -> u64
+    requires segment_start <= scan_index
+    requires scan_index <= bytes.length
+    terminates by bytes.length - scan_index
+{
+    transition (scan_index == bytes.length) {
+        true -> {
+            let segment: @[u8] = bytes[segment_start..scan_index];
+            transition (segment_is_dot_git(segment) || (is_root_segment && segment_is_omega_lock_ascii(segment))) {
+                true -> EXCLUDE_METADATA,
+                false -> {
+                    transition (first_is_build_output || (is_root_segment && segment_is_build_output_dir(segment))) {
+                        true -> EXCLUDE_BUILD_OUTPUT,
+                        false -> EXCLUDE_NONE
+                    }
+                }
+            }
+        },
+        false -> {
+            transition (bytes[scan_index] == 47u8) {
+                true -> {
+                    let segment: @[u8] = bytes[segment_start..scan_index];
+                    transition (segment_is_dot_git(segment) || (is_root_segment && segment_is_omega_lock_ascii(segment))) {
+                        true -> EXCLUDE_METADATA,
+                        false -> {
+                            let next_build_flag: bool = first_is_build_output || (is_root_segment && segment_is_build_output_dir(segment));
+                            classify_excluded_path_loop(bytes, scan_index + 1u64, scan_index + 1u64, false, next_build_flag)
+                        }
+                    }
+                },
+                false -> classify_excluded_path_loop(bytes, segment_start, scan_index + 1u64, is_root_segment, first_is_build_output)
+            }
+        }
+    }
+}
+
+// Mirrors `selection.rs::path_is_excluded` and `traversal.rs::read_and_validate_symlink_target`
+// in a single zero-allocation scan over slash-separated relative path bytes.
+public machine classify_relative_path_exclusion(
+    policy: u64,
+    bytes: @[u8]
+) -> u64 {
+    transition (policy != POLICY_LOCAL_PACKAGE || bytes.length == 0u64) {
+        true -> EXCLUDE_NONE,
+        false -> classify_excluded_path_loop(bytes, 0u64, 0u64, true, false)
+    }
+}
+
+public machine relative_path_is_excluded(
+    policy: u64,
+    bytes: @[u8]
+) -> bool {
+    classify_relative_path_exclusion(policy, bytes) != EXCLUDE_NONE
+}

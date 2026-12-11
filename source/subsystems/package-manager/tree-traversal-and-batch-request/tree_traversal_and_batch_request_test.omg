@@ -74,6 +74,8 @@ public machine test_directory_handle_eviction_and_closing_sweep_names()
     assert_eq_u64(|ttbr|::verify_directory_member_names(@listed, 3u64, @closed_same, 3u64), |ttbr|::STATUS_OK);
     assert_eq_u64(|ttbr|::verify_directory_member_names(@listed, 3u64, @closed_same, 2u64), |ttbr|::ERR_SOURCE_CHANGED);
     assert_eq_u64(|ttbr|::verify_directory_member_names(@listed, 3u64, @closed_diff, 3u64), |ttbr|::ERR_SOURCE_CHANGED);
+    assert_eq_u64(|ttbr|::verify_directory_member_names(@listed, 0u64, @closed_same, 0u64), |ttbr|::STATUS_OK);
+    assert_eq_u64(|ttbr|::verify_directory_member_names(@listed, 0u64, @closed_same, 1u64), |ttbr|::ERR_SOURCE_CHANGED);
 }
 
 public machine test_batch_request_identity_and_retry_budget()

@@ -6,7 +6,8 @@
 //! worker pool so there are no per-level thread-spawn barriers, while opening
 //! regular files and subdirectories directly with no-follow handles.
 
-use std::ffi::OsString;
+use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -133,6 +134,8 @@ fn selection_io_error(root: &Path, reason: SourceSelectionError) -> SourceResolv
 
 struct ActiveDirectory {
     relative_path: PathBuf,
+    relative_bytes: Vec<u8>,
+    depth: usize,
     directory: Arc<CapabilityDirectory>,
     metadata: platform_custody::capability::fs::Metadata,
 }
@@ -148,6 +151,8 @@ struct ChildWork {
     parent_directory: Arc<CapabilityDirectory>,
     parent_relative: PathBuf,
     relative_path: PathBuf,
+    relative_bytes: Vec<u8>,
+    depth: usize,
     leaf_name: OsString,
     hint: ChildKindHint,
     expected_opening: Option<platform_custody::capability::fs::Metadata>,
@@ -183,7 +188,8 @@ pub(super) fn capture_members(
     }
     let root_arc = Arc::new(root_directory.try_clone().at(root)?);
     let budget = SharedBudget::new(root, limits);
-    let mut seen_scoped: Vec<Vec<u8>> = vec![Vec::new()];
+    let mut seen_scoped: HashMap<Vec<u8>, bool> =
+        HashMap::with_capacity(request.entries().size_hint().0);
     let mut partial_ancestors: Vec<(PathBuf, platform_custody::capability::fs::Metadata)> =
         Vec::new();
     let mut initial_dirs: Vec<ActiveDirectory> = Vec::new();
@@ -196,6 +202,8 @@ pub(super) fn capture_members(
             enumerated_root = true;
             initial_dirs.push(ActiveDirectory {
                 relative_path: PathBuf::new(),
+                relative_bytes: Vec::new(),
+                depth: 0,
                 directory: Arc::clone(&root_arc),
                 metadata: root_metadata.clone(),
             });
@@ -216,21 +224,16 @@ pub(super) fn capture_members(
         }
 
         let mut reachable = true;
+        let mut ancestor_depth = 0usize;
         for (end, _) in declared
             .iter()
             .enumerate()
             .filter(|(_, byte)| **byte == b'/')
         {
+            ancestor_depth += 1;
             let ancestor_bytes = &declared[..end];
-            if seen_scoped
-                .binary_search_by(|path| path.as_slice().cmp(ancestor_bytes))
-                .is_ok()
-            {
-                let ancestor_path = source_path(ancestor_bytes, root)?;
-                if partial_ancestors
-                    .binary_search_by(|(path, _)| path.as_path().cmp(ancestor_path.as_path()))
-                    .is_err()
-                {
+            if let Some(&is_partial_ancestor) = seen_scoped.get(ancestor_bytes) {
+                if !is_partial_ancestor {
                     reachable = false;
                     break;
                 }
@@ -254,31 +257,29 @@ pub(super) fn capture_members(
                 reachable = false;
                 break;
             }
-            if ancestor_path.components().count() > limits.max_depth {
+            if ancestor_depth > limits.max_depth {
                 return Err(SourceResolveError::TooDeep {
                     path: root.join(&ancestor_path),
                     limit: limits.max_depth,
                 });
             }
             budget.admit_path(ancestor_bytes)?;
-            if let Err(pos) =
-                seen_scoped.binary_search_by(|path| path.as_slice().cmp(ancestor_bytes))
-            {
-                seen_scoped.insert(pos, ancestor_bytes.to_vec());
-            }
+            seen_scoped.insert(ancestor_bytes.to_vec(), true);
             observations.members.push(CapturedMemberObservation {
                 relative_path: ancestor_path.clone(),
                 metadata: metadata.clone(),
             });
-            match partial_ancestors
-                .binary_search_by(|(path, _)| path.as_path().cmp(ancestor_path.as_path()))
-            {
-                Ok(pos) => partial_ancestors[pos].1 = metadata,
-                Err(pos) => partial_ancestors.insert(pos, (ancestor_path.clone(), metadata)),
-            }
-            push_entry(entries, ancestor_path, SourceEntryKind::Directory, limits)?;
+            partial_ancestors.push((ancestor_path.clone(), metadata));
+            push_entry(
+                entries,
+                ancestor_path,
+                ancestor_bytes.to_vec(),
+                SourceEntryKind::Directory,
+                limits,
+            )?;
         }
 
+        let declared_depth = ancestor_depth + 1;
         let metadata = if reachable {
             let parent = declared_path.parent().unwrap_or(Path::new(""));
             let leaf = declared_path
@@ -301,23 +302,21 @@ pub(super) fn capture_members(
 
         match metadata {
             Some((parent_dir, parent_relative, leaf_name, opening)) => {
-                if opening.is_dir() && declared_path.components().count() > limits.max_depth {
+                if opening.is_dir() && declared_depth > limits.max_depth {
                     return Err(SourceResolveError::TooDeep {
                         path: root.join(&declared_path),
                         limit: limits.max_depth,
                     });
                 }
-                match seen_scoped.binary_search_by(|path| path.as_slice().cmp(declared)) {
-                    Ok(_) => {
-                        return Err(selection_io_error(
-                            root,
-                            SourceSelectionError::DuplicatePath {
-                                path: declared.to_vec(),
-                            },
-                        ));
-                    }
-                    Err(pos) => seen_scoped.insert(pos, declared.to_vec()),
+                if seen_scoped.contains_key(declared) {
+                    return Err(selection_io_error(
+                        root,
+                        SourceSelectionError::DuplicatePath {
+                            path: declared.to_vec(),
+                        },
+                    ));
                 }
+                seen_scoped.insert(declared.to_vec(), false);
                 budget.admit_path(declared)?;
                 if opening.is_dir() {
                     let display = root.join(&declared_path);
@@ -331,11 +330,14 @@ pub(super) fn capture_members(
                     push_entry(
                         entries,
                         declared_path.clone(),
+                        declared.to_vec(),
                         SourceEntryKind::Directory,
                         limits,
                     )?;
                     initial_dirs.push(ActiveDirectory {
                         relative_path: declared_path,
+                        relative_bytes: declared.to_vec(),
+                        depth: declared_depth,
                         directory: child_dir,
                         metadata: dir_meta,
                     });
@@ -349,6 +351,8 @@ pub(super) fn capture_members(
                         parent_directory: parent_dir,
                         parent_relative,
                         relative_path: declared_path,
+                        relative_bytes: declared.to_vec(),
+                        depth: declared_depth,
                         leaf_name,
                         hint,
                         expected_opening: Some(opening),
@@ -369,13 +373,7 @@ pub(super) fn capture_members(
     drop(open_dirs);
 
     if !enumerated_root {
-        let root_path = PathBuf::new();
-        match partial_ancestors
-            .binary_search_by(|(path, _)| path.as_path().cmp(root_path.as_path()))
-        {
-            Ok(pos) => partial_ancestors[pos].1 = root_metadata,
-            Err(pos) => partial_ancestors.insert(pos, (root_path, root_metadata)),
-        }
+        partial_ancestors.push((PathBuf::new(), root_metadata));
     }
     for (relative_path, metadata) in partial_ancestors {
         observations.directories.push(CapturedDirectoryObservation {
@@ -537,29 +535,31 @@ fn list_and_partition_directory(
         let file_type = entry.file_type().ok();
         raw_entries.push((name, file_type));
     }
-    raw_entries.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
-    let all_names: Vec<OsString> = raw_entries.iter().map(|(name, _)| name.clone()).collect();
-    for pair in all_names.windows(2) {
-        if pair[0] == pair[1] {
-            let child_bytes = canonical_relative_path_bytes(&dir.relative_path.join(&pair[0]));
+    if !raw_entries.is_sorted_by(|(left, _), (right, _)| left <= right) {
+        raw_entries.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+    }
+    for pair in raw_entries.windows(2) {
+        if pair[0].0 == pair[1].0 {
+            let child_bytes = canonical_relative_path_bytes(&dir.relative_path.join(&pair[0].0));
             return Err(selection_io_error(
                 root,
                 SourceSelectionError::DuplicatePath { path: child_bytes },
             ));
         }
     }
+    let all_names: Vec<OsString> = raw_entries.iter().map(|(name, _)| name.clone()).collect();
     output.directories.push(CapturedDirectoryObservation {
         relative_path: dir.relative_path.clone(),
         metadata: dir.metadata,
         listed_names: Some(all_names),
     });
 
-    let child_depth = dir.relative_path.components().count() + 1;
+    let child_depth = dir.depth + 1;
     let mut child_dirs = Vec::new();
-    let mut child_leaves = Vec::new();
+    let mut child_leaves = Vec::with_capacity(raw_entries.len());
     for (name, file_type) in raw_entries {
         let child_path = dir.relative_path.join(&name);
-        let child_bytes = canonical_relative_path_bytes(&child_path);
+        let child_bytes = join_canonical_child_bytes(&dir.relative_bytes, &child_path, &name);
         budget.admit_path(&child_bytes)?;
         let hint = match file_type {
             Some(ft) if ft.is_symlink() => ChildKindHint::Other,
@@ -579,6 +579,8 @@ fn list_and_partition_directory(
             parent_directory: Arc::clone(&dir.directory),
             parent_relative: dir.relative_path.clone(),
             relative_path: child_path,
+            relative_bytes: child_bytes,
+            depth: child_depth,
             leaf_name: name,
             hint,
             expected_opening: None,
@@ -691,7 +693,7 @@ fn process_child(
                 metadata,
             });
             output.entries.push(SourceEntry {
-                relative_bytes: canonical_relative_path_bytes(&item.relative_path),
+                relative_bytes: item.relative_bytes,
                 relative_path: item.relative_path,
                 kind: SourceEntryKind::File { bytes, executable },
             });
@@ -708,12 +710,14 @@ fn process_child(
                 metadata: dir_meta.clone(),
             });
             output.entries.push(SourceEntry {
-                relative_bytes: canonical_relative_path_bytes(&item.relative_path),
+                relative_bytes: item.relative_bytes.clone(),
                 relative_path: item.relative_path.clone(),
                 kind: SourceEntryKind::Directory,
             });
             queue.push(CaptureTask::Directory(ActiveDirectory {
                 relative_path: item.relative_path,
+                relative_bytes: item.relative_bytes,
+                depth: item.depth,
                 directory: child_dir,
                 metadata: dir_meta,
             }));
@@ -745,7 +749,7 @@ fn process_child(
                     metadata: opening,
                 });
                 output.entries.push(SourceEntry {
-                    relative_bytes: canonical_relative_path_bytes(&item.relative_path),
+                    relative_bytes: item.relative_bytes,
                     relative_path: item.relative_path,
                     kind: SourceEntryKind::Symlink {
                         target_bytes: crate::source_acquisition::tree::filesystem::raw_os_bytes(
@@ -755,7 +759,7 @@ fn process_child(
                 });
                 Ok(())
             } else if opening.is_dir() {
-                if item.relative_path.components().count() > limits.max_depth {
+                if item.depth > limits.max_depth {
                     return Err(SourceResolveError::TooDeep {
                         path: display,
                         limit: limits.max_depth,
@@ -770,12 +774,14 @@ fn process_child(
                     metadata: dir_meta.clone(),
                 });
                 output.entries.push(SourceEntry {
-                    relative_bytes: canonical_relative_path_bytes(&item.relative_path),
+                    relative_bytes: item.relative_bytes.clone(),
                     relative_path: item.relative_path.clone(),
                     kind: SourceEntryKind::Directory,
                 });
                 queue.push(CaptureTask::Directory(ActiveDirectory {
                     relative_path: item.relative_path,
+                    relative_bytes: item.relative_bytes,
+                    depth: item.depth,
                     directory: child_dir,
                     metadata: dir_meta,
                 }));
@@ -795,7 +801,7 @@ fn process_child(
                     metadata,
                 });
                 output.entries.push(SourceEntry {
-                    relative_bytes: canonical_relative_path_bytes(&item.relative_path),
+                    relative_bytes: item.relative_bytes,
                     relative_path: item.relative_path,
                     kind: SourceEntryKind::File { bytes, executable },
                 });
@@ -807,7 +813,38 @@ fn process_child(
     }
 }
 
+#[cfg(unix)]
+fn join_canonical_child_bytes(
+    parent_bytes: &[u8],
+    _child_path: &Path,
+    leaf_name: &OsStr,
+) -> Vec<u8> {
+    use std::os::unix::ffi::OsStrExt;
+    let leaf_bytes = leaf_name.as_bytes();
+    let mut encoded = Vec::with_capacity(
+        parent_bytes.len() + usize::from(!parent_bytes.is_empty()) + leaf_bytes.len(),
+    );
+    if !parent_bytes.is_empty() {
+        encoded.extend_from_slice(parent_bytes);
+        encoded.push(b'/');
+    }
+    encoded.extend_from_slice(leaf_bytes);
+    encoded
+}
+
+#[cfg(not(unix))]
+fn join_canonical_child_bytes(
+    _parent_bytes: &[u8],
+    child_path: &Path,
+    _leaf_name: &OsStr,
+) -> Vec<u8> {
+    canonical_relative_path_bytes(child_path)
+}
+
 fn path_is_excluded(policy: SourceTreePolicy, path: &Path) -> bool {
+    if policy != SourceTreePolicy::LocalPackage {
+        return false;
+    }
     let mut components = path.components();
     let Some(first) = components.next() else {
         return false;
@@ -815,21 +852,7 @@ fn path_is_excluded(policy: SourceTreePolicy, path: &Path) -> bool {
     if excluded_from_capture(policy, Path::new(""), first.as_os_str()) {
         return true;
     }
-    let Some(second) = components.next() else {
-        return false;
-    };
-    let mut prefix = PathBuf::from(first.as_os_str());
-    if excluded_from_capture(policy, &prefix, second.as_os_str()) {
-        return true;
-    }
-    prefix.push(second.as_os_str());
-    for component in components {
-        if excluded_from_capture(policy, &prefix, component.as_os_str()) {
-            return true;
-        }
-        prefix.push(component.as_os_str());
-    }
-    false
+    components.any(|component| component.as_os_str() == ".git")
 }
 
 fn native_capture_path_is_canonical(path: &[u8]) -> bool {
