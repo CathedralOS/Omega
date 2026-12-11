@@ -1976,7 +1976,7 @@ machine lower_borrow_index(
         let d: |ptab|::Decl = prog.decls[cid];
         let ty: u16 = |lcor|::resolve_builtin_type(src, d.ret_type_start, d.ret_type_len);
         let eligible: bool = d.kind == |arena|::DECL_MACHINE && d.param_count == 0 && d.gparam_count == 0 && d.body_len > 0 && (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) == 0
-            && (prog.decl_proof_flags[cid] & |arena|::FLAG_IS_THEOREM) == 0 && ty == |psi|::TY_U64;
+            && (prog.decl_proof_flags[cid] & |arena|::FLAG_IS_THEOREM) == 0 && (ty == |psi|::TY_U64 || |psi|::is_signed_type(ty));
         // As in commit_call_args, slot one is the sentinel for an empty argument list.
         let first: u64 = 1;
         let required: bool = eligible && emit_decl_contracts(src, prog, cid, |arena|::CONTRACT_REQUIRES, |psi|::OP_ASSERT_REQ, cid, first, 0, pos, ir)
@@ -1989,7 +1989,17 @@ machine lower_borrow_index(
             _ -> |lcor|::err_expr_d(ir, 125, pos)
         };
         ir.old_snap_count = saved;
-        result
+        transition result.val_id > 0 && ty != |psi|::TY_U64 {
+            true -> {
+                let value: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CAST, |psi|::TY_U64, result.val_id, 0, 0, pos, ir);
+                |lcor|::ExprResult {
+                    val_id: value,
+                    type_id: |psi|::TY_U64,
+                    next_tok: result.next_tok
+                }
+            },
+            _ -> result
+        }
     }
 }
 
@@ -5604,6 +5614,10 @@ public machine apply_cast(
         let len: u64 = |lcor|::tok_len(ts, name);
         transition |lcor|::tok_kind(ts, name) == |lex|::TOK_IDENT && |lcor|::span_eq(src, start, len, "Nat") {
             true -> {
+                let core_import: bool = match qualified && i < 4089 {
+                    true -> is_core_nat_import(src, prog, file, |lcor|::tok_abs_start(ts, i + 1, base), |lcor|::tok_len(ts, i + 1)),
+                    _ -> false
+                };
                 let did: u64 = match qualified && i < 4089 {
                     true ->
                         |lcor|::lookup_qualified_decl(
@@ -5623,20 +5637,16 @@ public machine apply_cast(
                         let fid: u64 = prog.decls[did].file_id;
                         transition fid > 0 && fid < |arena|::MAX_FILES {
                             true ->
-                                (prog.mods.file_pkg_id[fid] == |arena|::PKG_OMEGA && |lcor|::span_eq(
+                                (prog.mods.file_pkg_id[fid] == |arena|::PKG_OMEGA && (core_import || |lcor|::span_eq(
                                     src,
                                     prog.files[fid].path_start,
                                     prog.files[fid].path_len,
                                     "language/core/math/nat.omg"
-                                )),
+                                ))),
                             _ -> false
                         }
                     },
-                    _ ->
-                        match qualified && i < 4089 {
-                            true -> is_core_nat_import(src, prog, file, |lcor|::tok_abs_start(ts, i + 1, base), |lcor|::tok_len(ts, i + 1)),
-                            _ -> false
-                        }
+                    _ -> core_import
                 }
             },
             _ -> false

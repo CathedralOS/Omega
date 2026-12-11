@@ -214,7 +214,7 @@ machine lower_contract_atom(
         terminates?
     {
         let is_nested_lp: bool = inner_i < 4093 && |lcor|::ctok_kind(ts, inner_i) == |lex|::TOK_LPAREN;
-        let has_as: bool = inner_i < 4093 && |lcor|::ctok_kind(ts, inner_i + 1) == |lex|::TOK_AS;
+        let has_as: bool = inner_i < 4093 && has_postfix_cast(ts, inner_i + 1);
         let has_op: bool = inner_i < 4093 && |lcor|::contract_arithmetic_operator(|lcor|::ctok_kind(ts, inner_i + 1));
         let leaf_exp: u16 = match has_as || is_nested_lp {
             true -> |psi|::TY_NONE,
@@ -1023,48 +1023,9 @@ machine find_qp_lparen(
             42 -> (i + 5),
             71 ->
                 match i < 4080 && |lcor|::ctok_kind(ts, i + 6) == |lex|::TOK_LT {
-                    true -> chk_gen(ts, i),
+                    true -> |lidx|::contract_type_args_lparen(ts, i + 7, 1),
                     _ -> 0
                 },
-            _ -> 0
-        }
-    }
-    machine chk_gen(
-        ts: @|lex|::SmallTokenStream,
-        i: u64
-    ) -> u64
-        requires i < 4080
-        terminates?
-    {
-        let k7: u16 = |lcor|::ctok_kind(ts, i + 7);
-        transition k7 {
-            1 -> chk_plain(ts, i),
-            51 -> chk_qual(ts, i),
-            _ -> 0
-        }
-    }
-    machine chk_plain(
-        ts: @|lex|::SmallTokenStream,
-        i: u64
-    ) -> u64
-        requires i < 4080
-        terminates?
-    {
-        transition |lcor|::ctok_kind(ts, i + 8) == |lex|::TOK_GT && |lcor|::ctok_kind(ts, i + 9) == |lex|::TOK_LPAREN {
-            true -> (i + 9),
-            _ -> 0
-        }
-    }
-    machine chk_qual(
-        ts: @|lex|::SmallTokenStream,
-        i: u64
-    ) -> u64
-        requires i < 4080
-        terminates?
-    {
-        transition |lcor|::ctok_kind(ts, i + 8) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, i + 9) == |lex|::TOK_PIPE && |lcor|::ctok_kind(ts, i + 10) == |lex|::TOK_COLON2
-                && |lcor|::ctok_kind(ts, i + 11) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, i + 12) == |lex|::TOK_GT && |lcor|::ctok_kind(ts, i + 13) == |lex|::TOK_LPAREN {
-            true -> (i + 13),
             _ -> 0
         }
     }
@@ -1102,7 +1063,11 @@ machine hash_pred_tf_args(
     transition i < 123 && tf_lp > i + 3 && tf_lp < 127 {
         true -> {
             let gs: u64 = |lcor|::ctok_abs_start(ts, i + 3, base);
-            let ge: u64 = |lcor|::ctok_abs_start(ts, tf_lp - 1, base);
+            let end: u64 = |lcor|::ctok_abs_start(ts, tf_lp - 1, base);
+            let ge: u64 = match |lcor|::ctok_kind(ts, tf_lp - 1) == |lex|::TOK_SHR && end < src.length {
+                true -> end + 1,
+                _ -> end
+            };
             match ge >= gs && ge <= src.length {
                 true -> |arena|::fnv1a_span(src, gs, ge - gs),
                 _ -> 0
@@ -2626,42 +2591,25 @@ machine lower_predicate_atom(
     let plain: bool = i < 127 && |lcor|::ctok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_LPAREN;
     let plain_tf_lp: u64 = match i < 123 && |lcor|::ctok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_COLON2
             && |lcor|::ctok_kind(ts, i + 2) == |lex|::TOK_LT {
-        true -> scan_tf_lp(ts, i + 3, 1),
+        true -> |lidx|::contract_type_args_lparen(ts, i + 3, 1),
         _ -> 0
     };
-    let qualified: bool = i < 122 && |lcor|::ctok_kind(ts, i) == |lex|::TOK_PIPE && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_IDENT && |lcor|::ctok_kind(
-        ts,
-        i + 2
-    ) == |lex|::TOK_PIPE && |lcor|::ctok_kind(ts, i + 3) == |lex|::TOK_COLON2 && |lcor|::ctok_kind(ts, i + 4) == |lex|::TOK_IDENT && |lcor|::ctok_kind(
-        ts,
-        i + 5
-    ) == |lex|::TOK_LPAREN;
+    let qualified_lp: u64 = find_qp_lparen(ts, i);
+    let qualified: bool = i < 122 && qualified_lp > 0 && qualified_lp < 127;
+    let tf_lp: u64 = match qualified {
+        true ->
+            match qualified_lp > i + 5 {
+                true -> qualified_lp,
+                _ -> 0
+            },
+        _ -> plain_tf_lp
+    };
     transition {
         (plain || qualified || plain_tf_lp > 0) && i < 127 -> {
-            let r: |lcor|::ExprResult = resolve(src, prog, ts, i, plain_tf_lp, base, owner, actuals, result, qualified, rval_sub, ir);
+            let r: |lcor|::ExprResult = resolve(src, prog, ts, i, tf_lp, base, owner, actuals, result, qualified, rval_sub, ir);
             maybe_cmp_bool_lit(ts, r, |lcor|::ctok_abs_start(ts, i, base), ir)
         },
         _ -> lower_contract_arith_cmp(src, prog, ts, i, base, owner, actuals, result, rval_sub, ir)
-    }
-    machine scan_tf_lp(
-        ts: @|lex|::SmallTokenStream,
-        cur: u64,
-        d: u64
-    ) -> u64
-        terminates?
-    {
-        let tk: u16 = |lcor|::ctok_kind(ts, cur);
-        transition {
-            cur >= 126 || cur > ts.count || tk == |lex|::TOK_EOF -> 0,
-            tk == |lex|::TOK_LT && d < 16 -> scan_tf_lp(ts, cur + 1, d + 1),
-            tk == |lex|::TOK_GT && d == 1 ->
-                match |lcor|::ctok_kind(ts, cur + 1) == |lex|::TOK_LPAREN {
-                    true -> cur + 1,
-                    _ -> 0
-                },
-            tk == |lex|::TOK_GT && d > 1 -> scan_tf_lp(ts, cur + 1, d - 1),
-            _ -> scan_tf_lp(ts, cur + 1, d)
-        }
     }
     machine maybe_cmp_bool_lit(
         ts: @|lex|::SmallTokenStream,
@@ -2975,9 +2923,9 @@ machine lower_predicate_atom(
             true -> tf_lp + 1,
             _ -> name + 2
         };
-        let tf_hash: u64 = hash_pred_tf_args(src, ts, i, tf_lp, base);
+        let tf_hash: u64 = hash_pred_tf_args(src, ts, name, tf_lp, base);
         transition {
-            obs_bit > 0 && name < 126 -> resolve_bobs_pred(src, prog, ts, name + 2, base, owner, actuals, result, obs_bit, pos, ir),
+            obs_bit > 0 && tf_lp == 0 && name < 126 -> resolve_bobs_pred(src, prog, ts, name + 2, base, owner, actuals, result, obs_bit, pos, ir),
             did > 0 && did < |arena|::MAX_DECLS && is_bool_m && tf_lp == 0 && name < 127 ->
                 apply(src, prog, ts, name + 2, base, owner, actuals, result, did, pos, ir),
             qualified && did > 0 && did < |arena|::MAX_DECLS && !is_bool_m && tf_lp == 0 && name < 126 ->

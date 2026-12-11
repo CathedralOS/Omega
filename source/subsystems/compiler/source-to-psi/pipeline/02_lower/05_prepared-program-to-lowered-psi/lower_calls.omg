@@ -30,7 +30,7 @@ machine lower_slice_lit(
 ) -> |lcor|::ExprResult
     terminates?
 {
-    lower_sequence_lit(src, prog, mono, ts, lb_i, want_elem, want_mut, 0, pos, base, ir)
+    lower_sequence_lit(src, prog, mono, ts, lb_i, want_elem, want_mut, 0, false, pos, base, ir)
 }
 
 machine lower_sequence_lit(
@@ -42,6 +42,7 @@ machine lower_sequence_lit(
     want_elem: u16,
     want_mut: bool,
     const_array_count: u64,
+    closed_constant: bool,
     pos: u64,
     base: u64,
     ir: @mutable |psi|::TerminalMachine
@@ -49,7 +50,7 @@ machine lower_sequence_lit(
     terminates?
 {
     transition lb_i < 4092 && |lcor|::tok_kind(ts, lb_i) == |lex|::TOK_LBRACKET {
-        true -> check_empty(src, prog, mono, ts, lb_i, want_elem, want_mut, const_array_count, pos, base, ir),
+        true -> check_empty(src, prog, mono, ts, lb_i, want_elem, want_mut, const_array_count, closed_constant, pos, base, ir),
         _ -> |lcor|::err_expr_d(ir, 127, pos)
     }
     machine check_empty(
@@ -61,6 +62,7 @@ machine lower_sequence_lit(
         want_elem: u16,
         want_mut: bool,
         const_array_count: u64,
+        closed_constant: bool,
         pos: u64,
         base: u64,
         ir: @mutable |psi|::TerminalMachine
@@ -151,7 +153,7 @@ machine lower_sequence_lit(
             _ -> {
                 mutable evs: [u64; 32];
                 mutable ety_out: u16 = eff_elem;
-                let end_cnt: u64 = gather_elems(src, prog, mono, ts, lb_i + 1, want_elem, @mutable evs, @mutable ety_out, const_array_count > 0, 0, base, ir);
+                let end_cnt: u64 = gather_elems(src, prog, mono, ts, lb_i + 1, want_elem, @mutable evs, @mutable ety_out, closed_constant, 0, base, ir);
                 let cnt: u64 = end_cnt & 65535;
                 let end_i: u64 = end_cnt >> 16;
                 let felem: u16 = match ety_out != |psi|::TY_NONE {
@@ -160,15 +162,19 @@ machine lower_sequence_lit(
                 };
                 let stride: u64 = slice_elem_sz(prog, felem);
                 let eal: u64 = slice_elem_al(prog, felem);
-                let arr_pid: u64 = match end_i > 0 && cnt > 0 && cnt <= 32 && stride <= 1048576 && (const_array_count == 0 || (cnt == const_array_count
-                        && |lcor|::tok_kind(ts, end_i) == |lex|::TOK_EOF)) {
+                let array_ck: u8 = match const_array_count > 0 {
+                    true -> |lcor|::type_copy_kind(prog, felem),
+                    _ -> sck
+                };
+                let arr_pid: u64 = match end_i > 0 && cnt > 0 && cnt <= 32 && stride <= 1048576 && (const_array_count == 0 || cnt == const_array_count)
+                        && (!closed_constant || |lcor|::tok_kind(ts, end_i) == |lex|::TOK_EOF) {
                     true ->
                         |psi|::push_place_sized(
                             ir,
                             |psi|::Place {
                                 kind: |psi|::PLACE_LOCAL,
                                 mutable_flag: mflag,
-                                copy_kind: sck,
+                                copy_kind: array_ck,
                                 lifetime_origin: 255,
                                 type_id: |psi|::TY_ARRAY,
                                 elem_type: felem,
@@ -208,6 +214,8 @@ machine lower_sequence_lit(
                 };
                 let vid: u64 = match {
                     hdr_pid > 0 -> |lcor|::emit_val_inst_local(|psi|::OP_MAKE_SLICE, |psi|::TY_SLICE, arr_pid, hdr_pid, cnt, pos, ir),
+                    wr_ok && const_array_count > 0 && array_ck != |arena|::COPY_COPY ->
+                        |lcor|::emit_val_inst_local(|psi|::OP_MOVE, |psi|::TY_ARRAY, arr_pid, |psi|::FIELD_WHOLE, 0, pos, ir),
                     wr_ok && const_array_count > 0 -> |lcor|::emit_val_inst_local(|psi|::OP_READ, |psi|::TY_ARRAY, arr_pid, 0, 0, pos, ir),
                     _ -> 0
                 };
@@ -323,10 +331,12 @@ machine lower_sequence_lit(
             ) || (|lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_IDENT
                 && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_LPAREN);
             let token: u16 = |lcor|::tok_kind(ts, cur);
+            let record: bool = token == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_LBRACE;
             let integer: bool = token == |lex|::TOK_INT || (token == |lex|::TOK_MINUS && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_INT);
             let er: |lcor|::ExprResult = match {
                 literal_only && integer -> |llfp|::lower_leaf(src, ts, cur, base, want_elem, ir),
                 literal_only -> |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 },
+                record -> |lcac|::lower_nested_inline_rec(src, prog, mono, ts, cur, base, want_elem, ir),
                 is_c -> |lcac|::lower_acyclic_call(src, prog, mono, ts, cur, base, want_elem, ir),
                 _ -> |lcac|::lower_acyclic_val_expr(src, prog, ts, cur, base, want_elem, ir)
             };
@@ -343,7 +353,8 @@ machine lower_sequence_lit(
                 _ -> er.next_tok
             };
             let end_token: u16 = |lcor|::tok_kind(ts, er.next_tok);
-            transition er.val_id > 0 && nxt > cur && (!literal_only || (er.type_id == want_elem && (end_token == |lex|::TOK_COMMA || end_token == |lex|::TOK_RBRACKET))) {
+            transition er.val_id > 0 && nxt > cur && (want_elem == |psi|::TY_NONE || er.type_id == want_elem) && (end_token == |lex|::TOK_COMMA
+                    || end_token == |lex|::TOK_RBRACKET) {
                 true -> gather_elems(src, prog, mono, ts, nxt, want_elem, evs, ety_out, literal_only, k + 1, base, ir),
                 _ -> 0
             }
@@ -1281,6 +1292,10 @@ public machine lower_inline_record_lit_by_did(
         let natural: NaturalLiteral = read_record_natural_literal(src, prog, mono.cur_subst.template_decl, ts, vi, base, fi.type_id);
         let raw_val: |lcor|::ExprResult = match {
             !fi.found -> |lcor|::ExprResult { val_id: 0, type_id: |psi|::TY_NONE, next_tok: 0 },
+            fi.type_id == |psi|::TY_ARRAY && vi < 4093 && |lcor|::tok_kind(ts, vi) == |lex|::TOK_LBRACKET && |lcor|::tok_kind(ts, vi + 1) == |lex|::TOK_RBRACKET ->
+                |llfp|::lower_empty_array_member(prog, ts, fi.member_slot, vi, f_pos, ir),
+            fi.type_id == |psi|::TY_ARRAY && vi < 4092 && |lcor|::tok_kind(ts, vi) == |lex|::TOK_LBRACKET && |lcor|::tok_kind(ts, vi + 1) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, vi + 2) == |lex|::TOK_LBRACE ->
+                lower_fixed_array_field(src, prog, mono, ts, fi.member_slot, vi, f_pos, base, ir),
             fw_k == |arena|::SOME_FW_CALLABLE -> cal_res.er,
             natural.next_tok > vi -> {
                 let value: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_NAT, 0, 0, natural.value, f_pos, ir);
@@ -1374,6 +1389,40 @@ public machine lower_inline_record_lit_by_did(
             },
             iid > 0 && next_i > cur -> walk_f(src, prog, mono, prov, ts, next_i, pid, did, ty, ck, next_wty, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 134, pos)
+        }
+        machine lower_fixed_array_field(
+            src: @[u8],
+            prog: @mutable |pops|::ProgramArena,
+            mono: @mutable |mcor|::MonoTable,
+            ts: @|lex|::TokenStream,
+            member_slot: u64,
+            i: u64,
+            pos: u64,
+            base: u64,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> |lcor|::ExprResult
+            terminates?
+        {
+            let tid: u64 = match member_slot > 0 && member_slot < |arena|::MAX_MEMBERS {
+                true -> prog.members[member_slot].type_id as u64,
+                _ -> 0
+            };
+            transition tid > 0 && tid < |arena|::MAX_TYPES {
+                true -> {
+                    let array: |ptab|::TypeEntry = prog.types[tid];
+                    transition array.kind == |arena|::TYK_ARRAY && array.array_len > 0 && array.array_len <= 32 && array.elem_ty > 0 && (array.elem_ty as u64) < |arena|::MAX_TYPES {
+                        true -> {
+                            let elem: u16 = |lcor|::resolve_type_entry_to_psi(prog, array.elem_ty as u64);
+                            transition elem != |psi|::TY_NONE {
+                                true -> lower_sequence_lit(src, prog, mono, ts, i, elem, false, array.array_len, false, pos, base, ir),
+                                _ -> |lcor|::err_expr_d(ir, 134, pos)
+                            }
+                        },
+                        _ -> |lcor|::err_expr_d(ir, 134, pos)
+                    }
+                },
+                _ -> |lcor|::err_expr_d(ir, 134, pos)
+            }
         }
         machine lower_array_view_field(
             src: @[u8],
@@ -6538,7 +6587,7 @@ public machine lower_nonscalar_const_ref(
         let int_width: u64 = |psi|::int_bit_width(decl.elem_type);
         let res: |lcor|::ExprResult = match {
             array_literal && decl.ok && decl_ty == |psi|::TY_ARRAY && decl.array_len > 0 && decl.array_len <= 32 && int_width > 1 && (expected_ty == |psi|::TY_NONE || expected_ty == |psi|::TY_ARRAY) ->
-                lower_sequence_lit(src, prog, mono, @cts, 1, decl.elem_type, false, decl.array_len, pos, s, ir),
+                lower_sequence_lit(src, prog, mono, @cts, 1, decl.elem_type, false, decl.array_len, true, pos, s, ir),
             type_ok && is_q_sum && q_sdid > 0 && q_sdid < |arena|::MAX_DECLS && closed_const_case(@cts, 8) ->
                 lower_inline_sum_case_by_did(src, prog, mono, prov, @cts, q_sdid, 7, pos, s, decl_ty, ir),
             type_ok && ((is_q_rec && closed_const_fields(@cts, 7)) || (is_u_rec && closed_const_fields(@cts, 3))) ->

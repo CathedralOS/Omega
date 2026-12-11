@@ -391,7 +391,7 @@ machine lower_contract_plain_leaf(
             transition {
                 cur >= 127 || cur > ts.count || tk == |lex|::TOK_EOF -> 0,
                 tk == |lex|::TOK_LT && d < 16 -> scan_gt_c(ts, cur + 1, d + 1),
-                tk == |lex|::TOK_GT && d == 1 -> cur,
+                ((tk == |lex|::TOK_GT && d == 1) || (tk == |lex|::TOK_SHR && d == 2)) -> cur,
                 tk == |lex|::TOK_GT && d > 1 -> scan_gt_c(ts, cur + 1, d - 1),
                 _ -> scan_gt_c(ts, cur + 1, d)
             }
@@ -1132,7 +1132,7 @@ machine lower_contract_plain_leaf(
             let valid: bool = fi.found && fi.type_id != |psi|::TY_NONE && leaf_acc < 255 && fi.leaf_slot < 255 - leaf_acc && off_acc <= 10000000
                 && fi.byte_off <= 10000000 - off_acc;
             let is_sl_f: bool = valid && |psi|::strip_domains(prog, fi.type_id) == |psi|::TY_SLICE;
-            let is_sl_len: bool = is_sl_f && cur_i < 4091 && |lcor|::ctok_kind(ts, cur_i + 2) == |lex|::TOK_DOT && |lcor|::ctok_kind(ts, cur_i + 3) == |lex|::TOK_IDENT
+            let has_length: bool = cur_i < 4091 && |lcor|::ctok_kind(ts, cur_i + 2) == |lex|::TOK_DOT && |lcor|::ctok_kind(ts, cur_i + 3) == |lex|::TOK_IDENT
                 && |lcor|::span_eq(src, |lcor|::ctok_abs_start(ts, cur_i + 3, base), |lcor|::ctok_len(ts, cur_i + 3), "length");
             let is_sl_idx: bool = is_sl_f && cur_i < 4092 && |lcor|::ctok_kind(ts, cur_i + 2) == |lex|::TOK_LBRACKET;
             transition {
@@ -1152,7 +1152,9 @@ machine lower_contract_plain_leaf(
                         actuals,
                         ir
                     ),
-                is_sl_len ->
+                valid && has_length && |psi|::strip_domains(prog, fi.type_id) == |psi|::TY_ARRAY ->
+                    emit_array_member_length(prog, fi.member_slot, cur_i + 4, exp_ty, pos, ir),
+                is_sl_f && has_length ->
                     slice_field_access(
                         src,
                         prog,
@@ -1415,6 +1417,32 @@ machine lower_contract_plain_leaf(
                 true -> ret_res(prog, next_i, vid, exp_ty, pos, ir),
                 _ -> |lcor|::err_expr_d(ir, 112, pos)
             }
+        }
+    }
+    machine emit_array_member_length(
+        prog: @|pops|::ProgramArena,
+        member: u64,
+        next_i: u64,
+        exp_ty: u16,
+        pos: u64,
+        ir: |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let raw: u64 = match member > 0 && member < |arena|::MAX_MEMBERS {
+            true -> prog.members[member].type_id as u64,
+            _ -> 0
+        };
+        let expected: u16 = |psi|::strip_domains(prog, exp_ty);
+        transition raw > 0 && raw < |arena|::MAX_TYPES && prog.types[raw].kind == |arena|::TYK_ARRAY && (expected == |psi|::TY_NONE || expected == |psi|::TY_U64) {
+            true -> {
+                let vid: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, prog.types[raw].array_len, pos, ir);
+                match vid > 0 && vid < 1024 {
+                    true -> ret_res(prog, next_i, vid, exp_ty, pos, ir),
+                    _ -> |lcor|::err_expr_d(ir, 112, pos)
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 112, pos)
         }
     }
     machine ret_res(
@@ -2343,11 +2371,13 @@ machine lower_contract_plain_leaf(
                 _ -> off_acc
             };
             let is_sl_f: bool = fi.found && |psi|::strip_domains(prog, fi.type_id) == |psi|::TY_SLICE;
-            let is_sl_len: bool = is_sl_f && cur_i < 4091 && |lcor|::ctok_kind(ts, cur_i + 2) == |lex|::TOK_DOT && |lcor|::ctok_kind(ts, cur_i + 3) == |lex|::TOK_IDENT
+            let has_length: bool = cur_i < 4091 && |lcor|::ctok_kind(ts, cur_i + 2) == |lex|::TOK_DOT && |lcor|::ctok_kind(ts, cur_i + 3) == |lex|::TOK_IDENT
                 && |lcor|::span_eq(src, |lcor|::ctok_abs_start(ts, cur_i + 3, base), |lcor|::ctok_len(ts, cur_i + 3), "length");
             let is_sl_idx: bool = is_sl_f && cur_i < 4092 && |lcor|::ctok_kind(ts, cur_i + 2) == |lex|::TOK_LBRACKET;
             transition {
-                is_sl_len -> rc_slice_access(src, prog, ts, cur_i + 2, cur_pid, nl, noff, fi.member_slot, true, exp_ty, pos, base, ir),
+                fi.found && has_length && |psi|::strip_domains(prog, fi.type_id) == |psi|::TY_ARRAY ->
+                    emit_array_member_length(prog, fi.member_slot, cur_i + 4, exp_ty, pos, ir),
+                is_sl_f && has_length -> rc_slice_access(src, prog, ts, cur_i + 2, cur_pid, nl, noff, fi.member_slot, true, exp_ty, pos, base, ir),
                 is_sl_idx -> rc_slice_access(src, prog, ts, cur_i + 2, cur_pid, nl, noff, fi.member_slot, false, exp_ty, pos, base, ir),
                 sub_is_rec -> walk_rc(src, prog, ts, cur_i + 2, cur_pid, carrier, nl, noff, exp_ty, pos, base, ir),
                 fi.found -> emit_rec_f(src, prog, ts, cur_i, cur_pid, fi.type_id, nl, noff, has_more, exp_ty, pos, base, ir),
@@ -2770,15 +2800,22 @@ machine lower_contract_plain_leaf(
             true -> local_cid,
             _ -> |arena|::lookup_decl_scoped(src, prog, 0, scope_file, |arena|::DECL_CONST, false, pos, len)
         };
-        let template: u64 = rval_sub.template_decl;
-        let owns_subst: bool = template > 0 && template < |arena|::MAX_DECLS && owner_did > 0 && owner_did < |arena|::MAX_DECLS && (owner_did == template
-            || prog.decls[owner_did].mono_origin_decl == template);
-        let slot: u64 = match owns_subst && template < |arena|::MAX_DECLS {
+        let origin: u64 = match owner_did > 0 && owner_did < |arena|::MAX_DECLS {
+            true -> prog.decls[owner_did].mono_origin_decl,
+            _ -> 0
+        };
+        let template: u64 = match origin > 0 {
+            true -> origin,
+            _ -> owner_did
+        };
+        let slot: u64 = match template > 0 && template < |arena|::MAX_DECLS {
             true -> const_param_slot(src, prog, template, pos, len),
             _ -> 0
         };
         transition {
-            slot > 0 && template < |arena|::MAX_DECLS -> try_rval_gparam(src, prog, i, pos, slot, exp_ty, rval_sub, ir),
+            slot > 0 && template < |arena|::MAX_DECLS && rval_sub.template_decl == template -> try_rval_gparam(src, prog, i, pos, slot, exp_ty, rval_sub, ir),
+            slot > 0 && origin > 0 && local_cid > 0 && local_cid < |arena|::MAX_DECLS -> emit_c(src, prog, i + 1, local_cid, exp_ty, pos, ir),
+            slot > 0 -> |lcor|::err_expr_d(ir, 112, pos),
             cid > 0 && cid < |arena|::MAX_DECLS -> emit_c(src, prog, i + 1, cid, exp_ty, pos, ir),
             _ -> |lcor|::err_expr_d(ir, 112, pos)
         }
@@ -3870,7 +3907,8 @@ public machine lower_contract_leaf_sub(
         && |lcor|::ctok_kind(ts, i + 3) == |lex|::TOK_COLON2 && |lcor|::ctok_kind(ts, i + 4) == |lex|::TOK_IDENT;
     let qc_lp: u64 = match {
         is_q_hdr && |lcor|::ctok_kind(ts, i + 5) == |lex|::TOK_LPAREN -> i + 5,
-        is_q_hdr && i < 4085 && |lcor|::ctok_kind(ts, i + 5) == |lex|::TOK_COLON2 && |lcor|::ctok_kind(ts, i + 6) == |lex|::TOK_LT -> skip_q_tf_lp(ts, i + 7, 1),
+        is_q_hdr && i < 4085 && |lcor|::ctok_kind(ts, i + 5) == |lex|::TOK_COLON2 && |lcor|::ctok_kind(ts, i + 6) == |lex|::TOK_LT ->
+            contract_type_args_lparen(ts, i + 7, 1),
         _ -> 0
     };
     let is_uc: bool = !domain_owner && k == |lex|::TOK_IDENT && i < 4093 && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_LPAREN && !|lcor|::span_eq(
@@ -3885,25 +3923,29 @@ public machine lower_contract_leaf_sub(
         is_uc -> try_unqual_call(src, prog, ts, i, expected_ty, pos, base, subst_did, subst_ca, res_vid, rval_sub, ir),
         _ -> lower_contract_plain_leaf(src, prog, ts, i, base, expected_ty, subst_did, subst_ca, res_vid, rval_sub, ir)
     }
-    machine skip_q_tf_lp(
-        ts: @|lex|::SmallTokenStream,
-        cur: u64,
-        d: u64
-    ) -> u64
-        terminates?
-    {
-        let tk: u16 = |lcor|::ctok_kind(ts, cur);
-        transition {
-            cur >= 126 || cur > ts.count || tk == |lex|::TOK_EOF -> 0,
-            tk == |lex|::TOK_LT && d < 16 -> skip_q_tf_lp(ts, cur + 1, d + 1),
-            tk == |lex|::TOK_GT && d == 1 ->
-                match |lcor|::ctok_kind(ts, cur + 1) == |lex|::TOK_LPAREN {
-                    true -> cur + 1,
-                    _ -> 0
-                },
-            tk == |lex|::TOK_GT && d > 1 -> skip_q_tf_lp(ts, cur + 1, d - 1),
-            _ -> skip_q_tf_lp(ts, cur + 1, d)
-        }
+}
+
+public machine contract_type_args_lparen(
+    ts: @|lex|::SmallTokenStream,
+    cur: u64,
+    d: u64
+) -> u64
+    terminates?
+{
+    let tk: u16 = |lcor|::ctok_kind(ts, cur);
+    transition {
+        cur >= 126 || cur > ts.count || tk == |lex|::TOK_EOF -> 0,
+        tk == |lex|::TOK_LT && d < 16 -> contract_type_args_lparen(ts, cur + 1, d + 1),
+        tk == |lex|::TOK_LT || d == 0 || d > 16 -> 0,
+        tk == |lex|::TOK_GT && d == 1 ->
+            match |lcor|::ctok_kind(ts, cur + 1) == |lex|::TOK_LPAREN {
+                true -> cur + 1,
+                _ -> 0
+            },
+        tk == |lex|::TOK_GT && d > 1 -> contract_type_args_lparen(ts, cur + 1, d - 1),
+        tk == |lex|::TOK_SHR && d > 2 -> contract_type_args_lparen(ts, cur + 1, d - 2),
+        tk == |lex|::TOK_SHR -> 0,
+        _ -> contract_type_args_lparen(ts, cur + 1, d)
     }
 }
 

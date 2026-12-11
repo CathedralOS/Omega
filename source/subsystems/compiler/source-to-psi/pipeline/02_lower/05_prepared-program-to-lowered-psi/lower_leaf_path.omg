@@ -125,6 +125,88 @@ public machine push_named_place_typed(
     }
 }
 
+// A closed zero-length array has no element values. The scratch byte only
+// marks the anonymous array place initialized, as for an empty slice backing.
+public machine lower_empty_array_member(
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    member_slot: u64,
+    i: u64,
+    pos: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    let tid: u64 = match member_slot > 0 && member_slot < |arena|::MAX_MEMBERS {
+        true -> prog.members[member_slot].type_id as u64,
+        _ -> 0
+    };
+    transition tid > 0 && tid < |arena|::MAX_TYPES && i < 4093 && |lcor|::tok_kind(ts, i) == |lex|::TOK_LBRACKET && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_RBRACKET {
+        true -> {
+            let array: |ptab|::TypeEntry = prog.types[tid];
+            transition array.kind == |arena|::TYK_ARRAY && array.array_len == 0 && array.elem_ty > 0 && (array.elem_ty as u64) < |arena|::MAX_TYPES {
+                true -> emit_empty(|lcor|::resolve_type_entry_to_psi(prog, array.elem_ty as u64), i + 2, pos, ir),
+                _ -> |lcor|::err_expr_d(ir, 123, pos)
+            }
+        },
+        _ -> |lcor|::err_expr_d(ir, 123, pos)
+    }
+    machine emit_empty(
+        elem: u16,
+        next_i: u64,
+        pos: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let place: u64 = match elem != |psi|::TY_NONE {
+            true ->
+                |psi|::push_place_sized(
+                    ir,
+                    |psi|::Place {
+                        kind: |psi|::PLACE_LOCAL,
+                        type_id: |psi|::TY_ARRAY,
+                        elem_type: elem,
+                        copy_kind: |arena|::COPY_COPY,
+                        field_count: 0,
+                        ..
+                    },
+                    1,
+                    1,
+                    pos
+                ),
+            _ -> 0
+        };
+        let zero: u64 = match place > 0 {
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U8, 0, 0, 0, pos, ir),
+            _ -> 0
+        };
+        let initialized: bool = zero > 0 && |psi|::push_inst(
+            ir,
+            |psi|::Inst {
+                op: |psi|::OP_STORE,
+                type_id: |psi|::TY_ARRAY,
+                dst: place,
+                arg0: zero,
+                src_tok: pos,
+                ..
+            },
+            pos
+        ) > 0;
+        let value: u64 = match initialized {
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_READ, |psi|::TY_ARRAY, place, 0, 0, pos, ir),
+            _ -> 0
+        };
+        transition value > 0 && value < |psi|::MAX_VALS {
+            true -> {
+                ir.val_elem_types[value] = elem;
+                |lcor|::ExprResult { val_id: value, type_id: |psi|::TY_ARRAY, next_tok: next_i }
+            },
+            _ -> |lcor|::err_expr_d(ir, 123, pos)
+        }
+    }
+}
+
 public machine resolve_type_in_file(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -2218,9 +2300,36 @@ public machine lower_leaf_slice(
     ) -> |lcor|::ExprResult
         terminates?
     {
-        transition ir.inst_count < |psi|::MAX_INSTS - 1 && ir.val_count < |psi|::MAX_VALS - 1 {
-            true -> write_c(next_i, pos, imm, neg_flag, ty, ir),
+        let reusable: u64 = match ir.erased_mode != 0 && ir.cur_blk_start > 0 {
+            true -> find_erased_constant(ir, ir.inst_count, imm, neg_flag, ty, 32),
+            _ -> 0
+        };
+        transition {
+            reusable > 0 -> |lcor|::ExprResult { val_id: reusable, type_id: ty, next_tok: next_i },
+            ir.inst_count < |psi|::MAX_INSTS - 1 && ir.val_count < |psi|::MAX_VALS - 1 -> write_c(next_i, pos, imm, neg_flag, ty, ir),
             _ -> |lcor|::err_expr_d(ir, 216, pos)
+        }
+    }
+    machine find_erased_constant(
+        ir: @|psi|::TerminalMachine,
+        at: u64,
+        imm: u64,
+        neg_flag: u64,
+        ty: u16,
+        remaining: u64
+    ) -> u64
+        terminates?
+    {
+        transition at > 0 && at >= ir.cur_blk_start && at < |psi|::MAX_INSTS && remaining > 0 {
+            true -> {
+                let ins: |psi|::Inst = ir.insts[at];
+                transition ins.op == |psi|::OP_CONST_INT && ins.type_id == ty && ins.arg0 == neg_flag && ins.arg1 == 0 && ins.imm == imm && ir.inst_flags[at] == ir.erased_mode
+                        && ins.dst > 0 && ins.dst < |psi|::MAX_VALS {
+                    true -> ins.dst,
+                    _ -> find_erased_constant(ir, at - 1, imm, neg_flag, ty, remaining - 1)
+                }
+            },
+            _ -> 0
         }
     }
     machine write_c(
