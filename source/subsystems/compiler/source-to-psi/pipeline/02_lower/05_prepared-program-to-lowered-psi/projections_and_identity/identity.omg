@@ -1,0 +1,217 @@
+// Stage 05 Identity call input validation and transparent Identity wrapper
+// checking. Mirrors `read/clauses/contracts/identity.rs` with lazy
+// copied-requirement gating for ordinary in-call written types.
+
+use projections.omg as pr;
+
+public const TYPE_ARG_NAMED: u64 = 0u64;
+public const TYPE_ARG_GENERIC: u64 = 1u64;
+public const TYPE_ARG_NON_NOMINAL: u64 = 2u64;
+
+public const BINDER_LEVEL: u64 = 0u64;
+public const BINDER_TYPE: u64 = 1u64;
+public const BINDER_OTHER: u64 = 2u64;
+
+public data IdentityInputsCheck [copy] {
+    has_receiver_evidence_or_ack: bool;
+    has_special_invocation_flags: bool;
+    machine_arg_count: u64;
+    type_ref_valid: bool;
+    type_arg_kind: u64;
+    named_path_non_empty_and_matches: bool;
+    generic_path_empty_and_no_sym: bool;
+    subject_symbol_valid: bool;
+    has_extra_arg_metadata: bool;
+    attached_call: bool;
+    has_written_type: bool;
+    written_within_call_after_head: bool;
+    written_target_matches_subject: bool;
+    parameter_in_scope: bool;
+    supplied_type: bool;
+    has_specialized_type: bool;
+    copied_requirement: bool;
+    realized_requirement: bool;
+    value_arg_count: u64;
+}
+
+public data IdentityInputsResult [copy] {
+    status: u64;
+    applied: bool;
+    needs_copied_req_scan: bool;
+}
+
+public data WrappedIdentityResult [copy] {
+    status: u64;
+    arg_index: u64;
+}
+
+// Decides whether copied_requirement even needs to be queried: when
+// written_type is present and sits strictly inside the call after the call
+// head, copied_requirement has no effect on acceptance.
+public machine needs_copied_requirement_check(
+    has_written_type: bool,
+    written_within_call_after_head: bool,
+    parameter_in_scope: bool,
+    supplied_type: bool,
+    has_specialized_type: bool
+) -> bool {
+    !parameter_in_scope && !supplied_type && !has_specialized_type && (!has_written_type || !written_within_call_after_head)
+}
+
+// Mirrors Program::identity_inputs validation and classification.
+public machine validate_identity_inputs(
+    input: IdentityInputsCheck
+) -> IdentityInputsResult {
+    match input.has_receiver_evidence_or_ack {
+        true -> IdentityInputsResult {
+                status: |pr|::STATUS_VIOLATION,
+                applied: false,
+                needs_copied_req_scan: false
+            },
+        false ->
+            match input.has_special_invocation_flags {
+                true -> IdentityInputsResult {
+                        status: |pr|::STATUS_FOREIGN,
+                        applied: false,
+                        needs_copied_req_scan: false
+                    },
+                false ->
+                    match input.machine_arg_count != 1u64 {
+                        true -> IdentityInputsResult {
+                                status: |pr|::STATUS_VIOLATION,
+                                applied: false,
+                                needs_copied_req_scan: false
+                            },
+                        false ->
+                            match !input.type_ref_valid {
+                                true -> IdentityInputsResult {
+                                        status: |pr|::STATUS_FOREIGN,
+                                        applied: false,
+                                        needs_copied_req_scan: false
+                                    },
+                                false ->
+                                    match input.type_arg_kind == TYPE_ARG_NON_NOMINAL {
+                                        true -> IdentityInputsResult {
+                                                status: |pr|::STATUS_UNSERVED,
+                                                applied: false,
+                                                needs_copied_req_scan: false
+                                            },
+                                        false -> {
+                                            let applied: bool = input.type_arg_kind == TYPE_ARG_GENERIC;
+                                            let shape_ok: bool = match applied {
+                                                true -> input.generic_path_empty_and_no_sym,
+                                                false -> input.named_path_non_empty_and_matches
+                                            };
+                                            match !shape_ok || !input.subject_symbol_valid || input.has_extra_arg_metadata {
+                                                true -> IdentityInputsResult {
+                                                        status: |pr|::STATUS_FOREIGN,
+                                                        applied: applied,
+                                                        needs_copied_req_scan: false
+                                                    },
+                                                false -> {
+                                                    let needs_copied: bool = needs_copied_requirement_check(
+                                                        input.has_written_type,
+                                                        input.written_within_call_after_head,
+                                                        input.parameter_in_scope,
+                                                        input.supplied_type,
+                                                        input.has_specialized_type
+                                                    );
+                                                    let copied_effective: bool = needs_copied && input.copied_requirement;
+                                                    let written_ok: bool = match input.has_written_type {
+                                                        true ->
+                                                            input.written_target_matches_subject && (copied_effective || input.written_within_call_after_head),
+                                                        false ->
+                                                            input.parameter_in_scope || input.supplied_type || input.has_specialized_type || copied_effective
+                                                                || input.realized_requirement
+                                                    };
+                                                    match !input.attached_call || !written_ok {
+                                                        true ->
+                                                            IdentityInputsResult {
+                                                                status: |pr|::STATUS_FOREIGN,
+                                                                applied: applied,
+                                                                needs_copied_req_scan: needs_copied
+                                                            },
+                                                        false ->
+                                                            match input.value_arg_count != 2u64 {
+                                                                true ->
+                                                                    IdentityInputsResult {
+                                                                        status: |pr|::STATUS_VIOLATION,
+                                                                        applied: applied,
+                                                                        needs_copied_req_scan: needs_copied
+                                                                    },
+                                                                false ->
+                                                                    IdentityInputsResult {
+                                                                        status: |pr|::STATUS_OK,
+                                                                        applied: applied,
+                                                                        needs_copied_req_scan: needs_copied
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine all_leading_levels_loop(
+    binder_kinds: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires idx <= count && count <= binder_kinds.length
+    terminates?
+{
+    match idx >= count {
+        true -> true,
+        false ->
+            match binder_kinds[idx] != BINDER_LEVEL {
+                true -> false,
+                false -> all_leading_levels_loop(binder_kinds, count, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors Program::wrapped_identity binder elision and argument selection.
+public machine resolve_wrapped_identity_arg(
+    binder_kinds: @[u64],
+    target_binder_pos: u64,
+    supplied_arg_count: u64,
+    arg_has_const_or_evidence: bool,
+    arg_type_ref_valid: bool
+) -> WrappedIdentityResult
+    terminates?
+{
+    match target_binder_pos >= binder_kinds.length {
+        true -> WrappedIdentityResult { status: |pr|::STATUS_VIOLATION, arg_index: 0u64 },
+        false ->
+            match binder_kinds[target_binder_pos] != BINDER_TYPE {
+                true -> WrappedIdentityResult { status: |pr|::STATUS_VIOLATION, arg_index: 0u64 },
+                false ->
+                    match supplied_arg_count > binder_kinds.length {
+                        true -> WrappedIdentityResult { status: |pr|::STATUS_VIOLATION, arg_index: 0u64 },
+                        false -> {
+                            let elided: u64 = binder_kinds.length - supplied_arg_count;
+                            match !all_leading_levels_loop(binder_kinds, elided, 0u64) || target_binder_pos < elided {
+                                true -> WrappedIdentityResult { status: |pr|::STATUS_VIOLATION, arg_index: 0u64 },
+                                false ->
+                                    match arg_has_const_or_evidence {
+                                        true -> WrappedIdentityResult { status: |pr|::STATUS_VIOLATION, arg_index: 0u64 },
+                                        false ->
+                                            match !arg_type_ref_valid {
+                                                true -> WrappedIdentityResult { status: |pr|::STATUS_FOREIGN, arg_index: 0u64 },
+                                                false -> WrappedIdentityResult {
+                                                        status: |pr|::STATUS_OK,
+                                                        arg_index: target_binder_pos - elided
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}

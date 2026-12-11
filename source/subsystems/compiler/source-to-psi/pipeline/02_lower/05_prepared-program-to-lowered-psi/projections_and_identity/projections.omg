@@ -1,0 +1,203 @@
+// Stage 05 clause storage projections, stored shared-referent crossings,
+// region peeling, and alignment observations.
+// Mirrors `read/clauses/contracts/projections.rs` with empty-path and
+// single-lifetime fast paths.
+
+public const STATUS_OK: u64 = 0u64;
+public const STATUS_FOREIGN: u64 = 1u64;
+public const STATUS_VIOLATION: u64 = 2u64;
+public const STATUS_UNSERVED: u64 = 3u64;
+
+public const PROJ_FIELD: u64 = 0u64;
+public const PROJ_CASE: u64 = 1u64;
+public const PROJ_FIXED_INDEX: u64 = 2u64;
+public const PROJ_REFERENT: u64 = 3u64;
+public const PROJ_DYNAMIC_INDEX: u64 = 4u64;
+public const PROJ_ALIGNMENT: u64 = 5u64;
+
+public const ACCESS_NONE: u64 = 0u64;
+public const ACCESS_SHARED: u64 = 1u64;
+public const ACCESS_WRITE_ONLY: u64 = 2u64;
+public const ACCESS_MUTABLE: u64 = 3u64;
+public const ACCESS_OWNED: u64 = 4u64;
+
+public data ReadProjStep [copy] {
+    kind: u64;
+    id_or_index: u64;
+}
+
+public data StaticPathResult [copy] {
+    is_static: bool;
+    count: u64;
+    used_empty_fast_path: bool;
+}
+
+public data StoredRefResult [copy] {
+    status: u64;
+    has_referent: bool;
+    referent_id: u64;
+}
+
+public data RegionPeelResult [copy] {
+    needs_intern: bool;
+    inner_len: u64;
+}
+
+public data AlignmentObsResult [copy] {
+    status: u64;
+    out_len: u64;
+}
+
+machine extract_static_loop(
+    path: @[ReadProjStep],
+    idx: u64,
+    out: @mutable [ReadProjStep]
+) -> StaticPathResult
+    requires idx <= path.length && path.length <= out.length
+    ensures result.count <= out.length
+    terminates?
+{
+    match idx >= path.length {
+        true -> StaticPathResult {
+                is_static: true,
+                count: path.length,
+                used_empty_fast_path: false
+            },
+        false -> {
+            let step: ReadProjStep = path[idx];
+            match step.kind == PROJ_DYNAMIC_INDEX || step.kind == PROJ_ALIGNMENT {
+                true -> StaticPathResult { is_static: false, count: 0u64, used_empty_fast_path: false },
+                false -> {
+                    out[idx] = step;
+                    extract_static_loop(path, idx + 1u64, out)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors static_read_path with an O(1) empty fast path.
+public machine extract_static_read_path(
+    path: @[ReadProjStep],
+    out: @mutable [ReadProjStep]
+) -> StaticPathResult
+    ensures result.count <= out.length
+    terminates?
+{
+    match path.length == 0u64 {
+        true -> StaticPathResult { is_static: true, count: 0u64, used_empty_fast_path: true },
+        false ->
+            match path.length > out.length {
+                true -> StaticPathResult { is_static: false, count: 0u64, used_empty_fast_path: false },
+                false -> extract_static_loop(path, 0u64, out)
+            }
+    }
+}
+
+// Mirrors Program::stored_shared_referent.
+public machine check_stored_shared_referent(
+    is_reference_shape: bool,
+    access_kind: u64,
+    referent_id: u64
+) -> StoredRefResult {
+    match !is_reference_shape {
+        true -> StoredRefResult { status: STATUS_OK, has_referent: false, referent_id: 0u64 },
+        false ->
+            match access_kind == ACCESS_SHARED {
+                true -> StoredRefResult {
+                        status: STATUS_OK,
+                        has_referent: true,
+                        referent_id: referent_id
+                    },
+                false ->
+                    match access_kind == ACCESS_WRITE_ONLY {
+                        true -> StoredRefResult {
+                                status: STATUS_VIOLATION,
+                                has_referent: false,
+                                referent_id: 0u64
+                            },
+                        false ->
+                            match access_kind == ACCESS_MUTABLE {
+                                true -> StoredRefResult {
+                                        status: STATUS_UNSERVED,
+                                        has_referent: false,
+                                        referent_id: 0u64
+                                    },
+                                false -> StoredRefResult {
+                                        status: STATUS_FOREIGN,
+                                        has_referent: false,
+                                        referent_id: 0u64
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors single-lifetime region peeling: skips interning when the remaining
+// region tuple after splitting off the outer lifetime is empty.
+public machine peel_outer_region(
+    region_tuple_len: u64
+) -> RegionPeelResult {
+    match region_tuple_len <= 1u64 {
+        true -> RegionPeelResult { needs_intern: false, inner_len: 0u64 },
+        false -> RegionPeelResult { needs_intern: true, inner_len: region_tuple_len - 1u64 }
+    }
+}
+
+// Mirrors Program::alignment_observation suffix planning.
+public machine append_alignment_steps(
+    path: @mutable [ReadProjStep],
+    cur_len: u64,
+    is_record: bool,
+    is_reference: bool,
+    ref_access: u64,
+    is_alignment_view: bool
+) -> AlignmentObsResult
+    requires cur_len <= path.length
+    ensures result.out_len <= path.length
+{
+    match is_record && is_reference {
+        true ->
+            match ref_access == ACCESS_WRITE_ONLY {
+                true -> AlignmentObsResult { status: STATUS_VIOLATION, out_len: 0u64 },
+                false ->
+                    match cur_len < path.length {
+                        false -> AlignmentObsResult { status: STATUS_FOREIGN, out_len: 0u64 },
+                        true ->
+                            match cur_len + 1u64 < path.length {
+                                false -> AlignmentObsResult { status: STATUS_FOREIGN, out_len: 0u64 },
+                                true -> {
+                                    path[cur_len] = ReadProjStep { kind: PROJ_REFERENT, id_or_index: 0u64 };
+                                    path[cur_len + 1u64] = ReadProjStep { kind: PROJ_ALIGNMENT, id_or_index: 0u64 };
+                                    AlignmentObsResult { status: STATUS_OK, out_len: cur_len + 2u64 }
+                                }
+                            }
+                    }
+            },
+        false ->
+            match is_record && is_alignment_view {
+                true ->
+                    match cur_len < path.length {
+                        false -> AlignmentObsResult { status: STATUS_FOREIGN, out_len: 0u64 },
+                        true ->
+                            match cur_len + 1u64 < path.length {
+                                false -> AlignmentObsResult { status: STATUS_FOREIGN, out_len: 0u64 },
+                                true -> {
+                                    path[cur_len] = ReadProjStep { kind: PROJ_FIXED_INDEX, id_or_index: 0u64 };
+                                    path[cur_len + 1u64] = ReadProjStep { kind: PROJ_ALIGNMENT, id_or_index: 0u64 };
+                                    AlignmentObsResult { status: STATUS_OK, out_len: cur_len + 2u64 }
+                                }
+                            }
+                    },
+                false ->
+                    match cur_len < path.length {
+                        false -> AlignmentObsResult { status: STATUS_FOREIGN, out_len: 0u64 },
+                        true -> {
+                            path[cur_len] = ReadProjStep { kind: PROJ_ALIGNMENT, id_or_index: 0u64 };
+                            AlignmentObsResult { status: STATUS_OK, out_len: cur_len + 1u64 }
+                        }
+                    }
+            }
+    }
+}
