@@ -90,7 +90,8 @@ pub(crate) fn retain<'a>(
             "descriptor backing graph is unresolved",
         )
     })?;
-    let mut analysis = DescriptorAnalysis::new(&source.structural_types, &graph);
+    let mut analysis =
+        DescriptorAnalysis::for_native_returned_views(&source.structural_types, &graph);
     for function in &mut target.functions {
         for operation in function
             .graph

@@ -142,6 +142,14 @@ impl<'a> Replay<'a> {
         prepared
     }
 
+    fn stops_at_direct_call(&mut self, call: Option<&DescriptorInvocation>, depth: usize) -> bool {
+        self.follows_current_returns
+            && call
+                .and_then(DescriptorInvocation::callee)
+                .and_then(|callee| self.summary(callee, depth))
+                .is_some_and(|summary| summary.result.is_unobserved())
+    }
+
     pub(super) fn prepare_state_rows(
         &mut self,
         identity: MachineId,
@@ -234,6 +242,9 @@ impl<'a> Replay<'a> {
                 &[]
             };
             let direct_call = direct_call_in(calls_at_pos);
+            if self.stops_at_direct_call(direct_call, depth + 1) {
+                continue;
+            }
             let after = {
                 let history = HistoryStates::Ranked {
                     states: &states_by_rank,
@@ -753,6 +764,9 @@ impl<'a> Replay<'a> {
                 &[]
             };
             let direct_call = direct_call_in(calls_at_pos);
+            if self.stops_at_direct_call(direct_call, depth + 1) {
+                continue;
+            }
             let Some(after) = (|| {
                 let reads =
                     DescriptorReadDepth::at_with_fallback(machine, &before, reachable, &pruned);

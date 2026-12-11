@@ -256,6 +256,17 @@ impl<'a> DescriptorAnalysis<'a> {
         }
     }
 
+    /// Native returned-view analysis follows normal exits in current direct
+    /// callees. Source contract replay also checks declared continuations.
+    pub fn for_native_returned_views(
+        types: &'a [StructuralTypeDeclaration],
+        machines: impl Into<crate::module_analyses::DescriptorRowView<'a>>,
+    ) -> Self {
+        let mut analysis = Self::new(types, machines);
+        analysis.replay.follows_current_returns = true;
+        analysis
+    }
+
     /// An analysis that reads a type index built elsewhere over `types`,
     /// such as a `ModuleAnalyses` bundle's, instead of building its own.
     pub(crate) fn with_type_index(
@@ -520,7 +531,8 @@ impl<'a> DescriptorAnalysis<'a> {
         summaries: &'a super::ModuleSummaries<'a>,
         nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     ) -> bool {
-        let shares = self.replay.summaries.is_empty()
+        let shares = !self.replay.follows_current_returns
+            && self.replay.summaries.is_empty()
             && self.replay.snapshots.is_empty()
             && summaries.serves(
                 self.replay.types,

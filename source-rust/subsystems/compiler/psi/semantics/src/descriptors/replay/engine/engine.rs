@@ -260,6 +260,7 @@ pub(crate) struct Replay<'a> {
     pub(crate) types: &'a [StructuralTypeDeclaration],
     pub(crate) type_index: ReplayTypeIndex<'a>,
     pub(crate) slot_kind: DescriptorSlotKind,
+    pub(crate) follows_current_returns: bool,
     /// Exact Boolean inputs for a call whose possible returned loans depend on them.
     call_inputs: Option<CallInputs<'a>>,
     pub(crate) machines: crate::module_analyses::DescriptorRowView<'a>,
@@ -460,6 +461,7 @@ impl<'a> Replay<'a> {
             types,
             type_index: ReplayTypeIndex::Borrowed(type_index),
             slot_kind,
+            follows_current_returns: false,
             call_inputs: None,
             slice_rows: Some(ReplaySliceRows::Borrowed(slice_rows)),
             machines,
@@ -483,6 +485,7 @@ impl<'a> Replay<'a> {
             types,
             type_index,
             slot_kind,
+            follows_current_returns: false,
             call_inputs: None,
             slice_rows: machines
                 .as_slice()

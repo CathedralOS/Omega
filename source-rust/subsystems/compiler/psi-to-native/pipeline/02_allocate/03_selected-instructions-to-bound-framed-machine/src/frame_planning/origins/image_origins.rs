@@ -18,7 +18,8 @@ pub fn capture<'input>(
                 if !ImageAddressOrigins::indexes(reference) {
                     continue;
                 }
-                let [operation] = instruction.provenance.operations.as_slice() else {
+                // Selection and rewrites prepend absorbed operations before the owner.
+                let [.., operation] = instruction.provenance.operations.as_slice() else {
                     return Err("current image address has no exact source occurrence");
                 };
                 let output = instruction

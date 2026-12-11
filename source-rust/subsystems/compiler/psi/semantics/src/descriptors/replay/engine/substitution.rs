@@ -88,6 +88,7 @@ impl<'a> Replay<'a> {
         }
         let mut specialized =
             Replay::with_type_index(self.types, &self.type_index, self.machines, self.slot_kind);
+        specialized.follows_current_returns = self.follows_current_returns;
         specialized.call_inputs = Some(CallInputs {
             machine: callee,
             values: inputs,
