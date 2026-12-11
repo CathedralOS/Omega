@@ -580,21 +580,20 @@ machine cleanup_moved_value(
         _ -> {
             let argument: u64 = |psi|::push_call_arg(ir, value, position);
             argument > 0 && emit_decl_contracts(src, prog, cleanup, |arena|::CONTRACT_REQUIRES, |psi|::OP_ASSERT_REQ, cleanup, argument, 0, position, ir)
-                && |psi|::push_inst(
-                ir,
-                |psi|::Inst {
-                    op: |psi|::OP_CALL,
-                    type_id: |psi|::TY_UNIT,
-                    arg0: cleanup,
-                    arg1: argument,
-                    imm: 1,
-                    src_tok: position,
-                    ..
-                },
-                position
-            ) > 0
+                && emit_cleanup_call(cleanup, argument, position, ir)
         }
     }
+}
+
+machine emit_cleanup_call(
+    cleanup: u64,
+    argument: u64,
+    position: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> bool
+    terminates?
+{
+    |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CALL, type_id: |psi|::TY_UNIT, arg0: cleanup, arg1: argument, imm: 1, src_tok: position,.. }, position) > 0
 }
 
 // Stage 05 keeps a temporary owner's cleanup attached to the call that borrows it.
@@ -830,10 +829,7 @@ machine retire_call_result_residual(
                 let field: |lcor|::FieldInfo = |llfp|::find_data_field(src, prog, declaration, member.name_start, member.name_len);
                 let cleanup: u64 = |psi|::type_cleanup_decl(prog, field.type_id);
                 let settled: bool = field.found && field.member_slot == first + ordinal && match field.leaf_slot != moved_field && cleanup != 0 {
-                    true -> {
-                        let value: u64 = |lcor|::emit_val_inst_local(|psi|::OP_MOVE, field.type_id, owner, field.leaf_slot, field.byte_off, position, ir);
-                        cleanup != ir.decl_id && cleanup_moved_value(src, prog, value, cleanup, position, ir)
-                    },
+                    true -> cleanup != ir.decl_id && retire_projected_member(src, prog, owner, field, cleanup, position, ir),
                     _ -> true
                 };
                 transition settled {
@@ -843,6 +839,51 @@ machine retire_call_result_residual(
             },
             _ -> |psi|::fail_machine(ir, position)
         }
+    }
+}
+
+// Check the contract on the exact live sibling before moving it. The proof
+// observation and the runtime move address the same field of the same owner.
+machine retire_projected_member(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    owner: u64,
+    field: |lcor|::FieldInfo,
+    cleanup: u64,
+    position: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> bool
+    terminates?
+{
+    let previous_mode: u8 = ir.erased_mode;
+    ir.erased_mode = |psi|::INST_ERASED | |psi|::INST_CONTRACT_OBSERVATION;
+    let observation: u64 = |lcor|::emit_val_inst_local(|psi|::OP_FIELD_READ, field.type_id, owner, field.leaf_slot, field.byte_off, position, ir);
+    ir.erased_mode = previous_mode;
+    let proof_argument: u64 = match observation > 0 {
+        true -> |psi|::push_call_arg(ir, observation, position),
+        _ -> 0
+    };
+    transition proof_argument > 0 && emit_decl_contracts(
+            src,
+            prog,
+            cleanup,
+            |arena|::CONTRACT_REQUIRES,
+            |psi|::OP_ASSERT_REQ,
+            cleanup,
+            proof_argument,
+            0,
+            position,
+            ir
+        ) {
+        true -> {
+            let value: u64 = |lcor|::emit_val_inst_local(|psi|::OP_MOVE, field.type_id, owner, field.leaf_slot, field.byte_off, position, ir);
+            let argument: u64 = match value > 0 {
+                true -> |psi|::push_call_arg(ir, value, position),
+                _ -> 0
+            };
+            argument > 0 && emit_cleanup_call(cleanup, argument, position, ir)
+        },
+        _ -> false
     }
 }
 
