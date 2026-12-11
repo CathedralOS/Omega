@@ -1,5 +1,7 @@
 use super::Error;
-use native_object::{ObjectPlan, RelocationOrigin, RelocationPlan, RelocationRecord, SectionKind};
+#[cfg(test)]
+use native_object::RelocationRecord;
+use native_object::{ObjectPlan, RelocationOrigin, RelocationPlan, SectionKind};
 pub(crate) use published_object::{
     ObjectCodeDescriptorPool, code_descriptor_address_source as address_source,
     code_descriptor_target_entries as target_entries,
@@ -68,7 +70,11 @@ pub(crate) fn validate_image_data_relocations(
     object: &ObjectPlan,
     relocations: &RelocationPlan,
 ) -> Result<(), Error> {
-    let mut expected = Vec::new();
+    let mut actual_data = relocations
+        .records()
+        .filter(|(_, record)| record.section == SectionKind::Data)
+        .map(|(_, record)| record);
+    let mut relocations_match = true;
     for namespace in crate::object::private_object_composition::namespaces(artifact) {
         let local = namespace.artifact;
         let issued = local.emission_input.sections();
@@ -118,21 +124,41 @@ pub(crate) fn validate_image_data_relocations(
             .records()
             .filter(|(_, record)| record.section == SectionKind::Data)
         {
-            let mut rebased = record.clone();
-            rebased.symbol_handle = namespace.symbol(rebased.symbol_handle)?;
-            rebased.origin = RelocationOrigin::Materialization {
-                object_symbol_handle: namespace.symbol(rebased.origin.symbol_handle())?,
+            let symbol_handle = namespace.symbol(record.symbol_handle)?;
+            let origin = RelocationOrigin::Materialization {
+                object_symbol_handle: namespace.symbol(record.origin.symbol_handle())?,
             };
-            rebased.offset = rebased
+            let offset = record
                 .offset
                 .checked_add(namespace.data_offset)
                 .ok_or(Error::Overflow)?;
-            expected.push(rebased);
+            if relocations_match {
+                let Some(actual) = actual_data.next() else {
+                    relocations_match = false;
+                    continue;
+                };
+                if actual.origin != origin
+                    || actual.section != SectionKind::Data
+                    || actual.offset != offset
+                    || actual.byte_width != record.byte_width
+                    || actual.symbol_handle != symbol_handle
+                    || actual.addend != record.addend
+                    || actual.kind != record.kind
+                {
+                    relocations_match = false;
+                }
+            }
         }
     }
-    validate_data_relocation_roster(&expected, relocations)
+    if !relocations_match || actual_data.next().is_some() {
+        return Err(Error::Mismatch(
+            "initialized image data relocations differ from exact code descriptor cells",
+        ));
+    }
+    Ok(())
 }
 
+#[cfg(test)]
 fn validate_data_relocation_roster(
     expected: &[RelocationRecord],
     actual: &RelocationPlan,

@@ -1,0 +1,526 @@
+// Internal call instruction span indexing, copy-argument extent checks, and data relocation matching.
+// 1:1 port of image-emission/src/function_fragments/{evidence/internal_calls/internal_calls,layout/code_descriptors/code_descriptors}.rs.
+
+public const MAX_U64: u64 = 0xffffffffffffffffu64;
+
+public const STATUS_OK: u64 = 0u64;
+public const ERR_MISSING_SPAN: u64 = 1u64;
+public const ERR_DUPLICATE_SPAN: u64 = 2u64;
+public const ERR_INVALID_COPY: u64 = 3u64;
+public const ERR_OVERFLOW: u64 = 4u64;
+public const ERR_SCRATCH_CAPACITY: u64 = 5u64;
+
+public data InstructionSpanEntry [copy] {
+    instruction_id: u64;
+    row_index: u64;
+    code_offset: u64;
+    byte_count: u64;
+}
+
+public data LookupResult [copy] {
+    status: u64;
+    row_index: u64;
+    code_offset: u64;
+    byte_count: u64;
+}
+
+public data ByteSpan [copy] {
+    offset: u64;
+    size: u64;
+}
+
+public data TransferRow [copy] {
+    row_index: u64;
+    offset: u64;
+    size: u64;
+}
+
+public data ExtentResult [copy] {
+    status: u64;
+    start_offset: u64;
+    byte_count: u64;
+}
+
+public data DataRelocationRow [copy] {
+    is_data_section: bool;
+    origin_symbol: u64;
+    offset: u64;
+    byte_width: u64;
+    target_symbol: u64;
+    addend: u64;
+    kind: u64;
+}
+
+data BoundCheck [copy] {
+    status: u64;
+    end_offset: u64;
+}
+
+data TransferCheck [copy] {
+    status: u64;
+    has_first: bool;
+    first_offset: u64;
+    end_offset: u64;
+}
+
+machine partition_point_loop(
+    entries: @[InstructionSpanEntry],
+    instruction_id: u64,
+    lo: u64,
+    hi: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= entries.length
+    ensures result <= entries.length
+    terminates by hi - lo
+{
+    match lo >= hi {
+        true -> lo,
+        false -> {
+            let half: u64 = (hi - lo) / 2u64;
+            let mid: u64 = lo + half;
+            match entries[mid].instruction_id < instruction_id {
+                true ->
+                    match hi - (mid + 1u64) < hi - lo {
+                        true -> partition_point_loop(entries, instruction_id, mid + 1u64, hi),
+                        false -> lo
+                    },
+                false ->
+                    match mid - lo < hi - lo {
+                        true -> partition_point_loop(entries, instruction_id, lo, mid),
+                        false -> lo
+                    }
+            }
+        }
+    }
+}
+
+public machine lookup_unique_instruction(
+    sorted_entries: @[InstructionSpanEntry],
+    instruction_id: u64
+) -> LookupResult {
+    let pos: u64 = partition_point_loop(sorted_entries, instruction_id, 0u64, sorted_entries.length);
+    match pos >= sorted_entries.length {
+        true -> LookupResult {
+                status: ERR_MISSING_SPAN,
+                row_index: 0u64,
+                code_offset: 0u64,
+                byte_count: 0u64
+            },
+        false -> {
+            let found: InstructionSpanEntry = sorted_entries[pos];
+            match found.instruction_id != instruction_id {
+                true -> LookupResult {
+                        status: ERR_MISSING_SPAN,
+                        row_index: 0u64,
+                        code_offset: 0u64,
+                        byte_count: 0u64
+                    },
+                false -> {
+                    let next_pos: u64 = pos + 1u64;
+                    let is_dup: bool = match next_pos < sorted_entries.length {
+                        true -> sorted_entries[next_pos].instruction_id == instruction_id,
+                        false -> false
+                    };
+                    match is_dup {
+                        true -> LookupResult {
+                                status: ERR_DUPLICATE_SPAN,
+                                row_index: 0u64,
+                                code_offset: 0u64,
+                                byte_count: 0u64
+                            },
+                        false -> LookupResult {
+                                status: STATUS_OK,
+                                row_index: found.row_index,
+                                code_offset: found.code_offset,
+                                byte_count: found.byte_count
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine gather_extents_loop(
+    sorted_entries: @[InstructionSpanEntry],
+    extent_ids: @[u64],
+    index: u64,
+    seen_mask: u64,
+    out_spans: @mutable [ByteSpan]
+) -> u64
+    requires index <= extent_ids.length
+    requires extent_ids.length <= out_spans.length
+    terminates by extent_ids.length - index
+{
+    match index >= extent_ids.length {
+        true -> STATUS_OK,
+        false -> {
+            let hit: LookupResult = lookup_unique_instruction(sorted_entries, extent_ids[index]);
+            match hit.status != STATUS_OK {
+                true -> hit.status,
+                false ->
+                    match hit.row_index >= 64u64 {
+                        true -> ERR_OVERFLOW,
+                        false -> {
+                            let bit: u64 = 1u64 << hit.row_index;
+                            match (seen_mask & bit) != 0u64 {
+                                true -> ERR_INVALID_COPY,
+                                false -> {
+                                    out_spans[index] = ByteSpan { offset: hit.code_offset, size: hit.byte_count };
+                                    gather_extents_loop(sorted_entries, extent_ids, index + 1u64, seen_mask | bit, out_spans)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine byte_span_lt(
+    a: ByteSpan,
+    b: ByteSpan
+) -> bool {
+    a.offset < b.offset || (a.offset == b.offset && a.size < b.size)
+}
+
+machine insert_span_shift(
+    rows: @mutable [ByteSpan],
+    j: u64,
+    key: ByteSpan
+) -> u64
+    requires j < rows.length
+    ensures result <= j
+    terminates by j
+{
+    match j == 0u64 {
+        true -> 0u64,
+        false -> {
+            let prev: ByteSpan = rows[j - 1u64];
+            match byte_span_lt(key, prev) {
+                false -> j,
+                true -> {
+                    rows[j] = prev;
+                    insert_span_shift(rows, j - 1u64, key)
+                }
+            }
+        }
+    }
+}
+
+machine sort_spans_loop(
+    rows: @mutable [ByteSpan],
+    count: u64,
+    index: u64
+)
+    requires count <= rows.length
+    requires index <= count
+    terminates by count - index
+{
+    match index >= count {
+        true -> {
+        },
+        false -> {
+            let key: ByteSpan = rows[index];
+            let pos: u64 = insert_span_shift(rows, index, key);
+            rows[pos] = key;
+            sort_spans_loop(rows, count, index + 1u64)
+        }
+    }
+}
+
+machine check_monotone_spans_loop(
+    rows: @[ByteSpan],
+    count: u64,
+    index: u64,
+    cur_end: u64
+) -> BoundCheck
+    requires count <= rows.length
+    requires index <= count
+    terminates by count - index
+{
+    match index >= count {
+        true -> BoundCheck { status: STATUS_OK, end_offset: cur_end },
+        false -> {
+            let row: ByteSpan = rows[index];
+            match row.offset < cur_end {
+                true -> BoundCheck { status: ERR_INVALID_COPY, end_offset: 0u64 },
+                false ->
+                    match row.size > MAX_U64 - row.offset {
+                        true -> BoundCheck { status: ERR_OVERFLOW, end_offset: 0u64 },
+                        false -> check_monotone_spans_loop(rows, count, index + 1u64, row.offset + row.size)
+                    }
+            }
+        }
+    }
+}
+
+machine gather_transfers_loop(
+    sorted_entries: @[InstructionSpanEntry],
+    transfer_ids: @[u64],
+    index: u64,
+    out_transfers: @mutable [TransferRow]
+) -> u64
+    requires index <= transfer_ids.length
+    requires transfer_ids.length <= out_transfers.length
+    terminates by transfer_ids.length - index
+{
+    match index >= transfer_ids.length {
+        true -> STATUS_OK,
+        false -> {
+            let hit: LookupResult = lookup_unique_instruction(sorted_entries, transfer_ids[index]);
+            match hit.status != STATUS_OK || hit.byte_count == 0u64 {
+                true -> ERR_INVALID_COPY,
+                false -> {
+                    out_transfers[index] = TransferRow {
+                        row_index: hit.row_index,
+                        offset: hit.code_offset,
+                        size: hit.byte_count
+                    };
+                    gather_transfers_loop(sorted_entries, transfer_ids, index + 1u64, out_transfers)
+                }
+            }
+        }
+    }
+}
+
+machine insert_transfer_shift(
+    rows: @mutable [TransferRow],
+    j: u64,
+    key: TransferRow
+) -> u64
+    requires j < rows.length
+    ensures result <= j
+    terminates by j
+{
+    match j == 0u64 {
+        true -> 0u64,
+        false -> {
+            let prev: TransferRow = rows[j - 1u64];
+            match key.row_index < prev.row_index {
+                false -> j,
+                true -> {
+                    rows[j] = prev;
+                    insert_transfer_shift(rows, j - 1u64, key)
+                }
+            }
+        }
+    }
+}
+
+machine sort_transfers_loop(
+    rows: @mutable [TransferRow],
+    count: u64,
+    index: u64
+)
+    requires count <= rows.length
+    requires index <= count
+    terminates by count - index
+{
+    match index >= count {
+        true -> {
+        },
+        false -> {
+            let key: TransferRow = rows[index];
+            let pos: u64 = insert_transfer_shift(rows, index, key);
+            rows[pos] = key;
+            sort_transfers_loop(rows, count, index + 1u64)
+        }
+    }
+}
+
+machine check_transfers_loop(
+    rows: @[TransferRow],
+    count: u64,
+    index: u64,
+    has_prev: bool,
+    prev_row: u64,
+    first_offset: u64,
+    transfer_end: u64
+) -> TransferCheck
+    requires count <= rows.length
+    requires index <= count
+    terminates by count - index
+{
+    match index >= count {
+        true -> TransferCheck {
+                status: STATUS_OK,
+                has_first: has_prev,
+                first_offset: first_offset,
+                end_offset: transfer_end
+            },
+        false -> {
+            let row: TransferRow = rows[index];
+            match (has_prev && prev_row == row.row_index) || (has_prev && row.offset < transfer_end) {
+                true -> TransferCheck {
+                        status: ERR_INVALID_COPY,
+                        has_first: false,
+                        first_offset: 0u64,
+                        end_offset: 0u64
+                    },
+                false ->
+                    match row.size > MAX_U64 - row.offset {
+                        true -> TransferCheck {
+                                status: ERR_OVERFLOW,
+                                has_first: false,
+                                first_offset: 0u64,
+                                end_offset: 0u64
+                            },
+                        false -> {
+                            let next_first: u64 = match has_prev {
+                                true -> first_offset,
+                                false -> row.offset
+                            };
+                            check_transfers_loop(rows, count, index + 1u64, true, row.row_index, next_first, row.offset + row.size)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine compute_copy_argument_extent(
+    sorted_entries: @[InstructionSpanEntry],
+    extent_ids: @[u64],
+    transfer_ids: @[u64],
+    scratch_extents: @mutable [ByteSpan],
+    scratch_transfers: @mutable [TransferRow]
+) -> ExtentResult {
+    match extent_ids.length == 0u64 {
+        true -> ExtentResult {
+                status: ERR_INVALID_COPY,
+                start_offset: 0u64,
+                byte_count: 0u64
+            },
+        false ->
+            match scratch_extents.length < extent_ids.length || scratch_transfers.length < transfer_ids.length {
+                true -> ExtentResult {
+                        status: ERR_SCRATCH_CAPACITY,
+                        start_offset: 0u64,
+                        byte_count: 0u64
+                    },
+                false -> {
+                    let g1: u64 = gather_extents_loop(sorted_entries, extent_ids, 0u64, 0u64, scratch_extents);
+                    match g1 != STATUS_OK {
+                        true -> ExtentResult { status: g1, start_offset: 0u64, byte_count: 0u64 },
+                        false -> {
+                            sort_spans_loop(scratch_extents, extent_ids.length, 0u64);
+                            let start: u64 = scratch_extents[0u64].offset;
+                            let ext_check: BoundCheck = check_monotone_spans_loop(scratch_extents, extent_ids.length, 0u64, start);
+                            match ext_check.status != STATUS_OK {
+                                true -> ExtentResult {
+                                        status: ext_check.status,
+                                        start_offset: 0u64,
+                                        byte_count: 0u64
+                                    },
+                                false -> {
+                                    let g2: u64 = gather_transfers_loop(sorted_entries, transfer_ids, 0u64, scratch_transfers);
+                                    match g2 != STATUS_OK {
+                                        true -> ExtentResult { status: g2, start_offset: 0u64, byte_count: 0u64 },
+                                        false -> {
+                                            sort_transfers_loop(scratch_transfers, transfer_ids.length, 0u64);
+                                            let tr_check: TransferCheck = check_transfers_loop(
+                                                scratch_transfers,
+                                                transfer_ids.length,
+                                                0u64,
+                                                false,
+                                                0u64,
+                                                0u64,
+                                                0u64
+                                            );
+                                            match tr_check.status != STATUS_OK {
+                                                true -> ExtentResult {
+                                                        status: tr_check.status,
+                                                        start_offset: 0u64,
+                                                        byte_count: 0u64
+                                                    },
+                                                false ->
+                                                    match !tr_check.has_first || tr_check.first_offset != start || tr_check.end_offset != ext_check.end_offset
+                                                            || ext_check.end_offset < start {
+                                                        true -> ExtentResult {
+                                                                status: ERR_INVALID_COPY,
+                                                                start_offset: 0u64,
+                                                                byte_count: 0u64
+                                                            },
+                                                        false ->
+                                                            ExtentResult {
+                                                                status: STATUS_OK,
+                                                                start_offset: start,
+                                                                byte_count: ext_check.end_offset - start
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine next_data_reloc_loop(
+    rows: @[DataRelocationRow],
+    index: u64
+) -> u64
+    requires index <= rows.length
+    ensures result <= rows.length
+    terminates by rows.length - index
+{
+    match index >= rows.length {
+        true -> rows.length,
+        false ->
+            match rows[index].is_data_section {
+                true -> index,
+                false -> next_data_reloc_loop(rows, index + 1u64)
+            }
+    }
+}
+
+machine data_reloc_eq(
+    a: DataRelocationRow,
+    b: DataRelocationRow
+) -> bool {
+    a.origin_symbol == b.origin_symbol && a.offset == b.offset && a.byte_width == b.byte_width && a.target_symbol == b.target_symbol && a.addend == b.addend
+        && a.kind == b.kind
+}
+
+machine compare_data_relocs_loop(
+    expected: @[DataRelocationRow],
+    actual: @[DataRelocationRow],
+    exp_idx: u64,
+    act_idx: u64
+) -> bool
+    requires exp_idx <= expected.length
+    requires act_idx <= actual.length
+    terminates by expected.length - exp_idx
+{
+    let next_exp: u64 = next_data_reloc_loop(expected, exp_idx);
+    let next_act: u64 = next_data_reloc_loop(actual, act_idx);
+    match next_exp >= expected.length {
+        true -> next_act >= actual.length,
+        false ->
+            match next_act >= actual.length {
+                true -> false,
+                false ->
+                    match !data_reloc_eq(expected[next_exp], actual[next_act]) {
+                        true -> false,
+                        false ->
+                            match expected.length - (next_exp + 1u64) < expected.length - exp_idx {
+                                false -> false,
+                                true -> compare_data_relocs_loop(expected, actual, next_exp + 1u64, next_act + 1u64)
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_streaming_data_relocations(
+    expected_records: @[DataRelocationRow],
+    actual_records: @[DataRelocationRow]
+) -> bool {
+    compare_data_relocs_loop(expected_records, actual_records, 0u64, 0u64)
+}

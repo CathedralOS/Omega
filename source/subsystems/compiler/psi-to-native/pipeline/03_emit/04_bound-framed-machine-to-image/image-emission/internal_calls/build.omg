@@ -1,0 +1,8 @@
+use internal_calls_test.omg as ictest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "image_emission_internal_calls" };
+    _ = builder.tests.group::<|ictest|::InternalCallsTests::run>();
+}
