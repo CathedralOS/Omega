@@ -1545,6 +1545,37 @@ machine pending_provider_request(
     }
 }
 
+public data PendingNativeProviderSignature [copy] {
+    signature: |pw_cod|::NativeProviderSignature;
+    result_type: u16;
+}
+
+// Match the checked requirement against the pending operation before using
+// its parameter types to construct a native call interface.
+public machine pending_native_provider_signature(
+    module: @|pw_cod|::PsiModule,
+    state: @|pw_cod|::PsiExecState,
+    request: |pw_cod|::PsiHostStep,
+    request_step: u64
+) -> PendingNativeProviderSignature
+    terminates?
+{
+    mutable absent: PendingNativeProviderSignature;
+    transition request.cid > 0 && request.cid <= 32 && request.oidx < |pw_cod|::PSI_MAX_OPS && pending_provider_request(module, state, request, request_step) {
+        true -> {
+            let signature: |pw_cod|::NativeProviderSignature = module.native_provider_signatures[request.cid - 1];
+            transition signature.requirement > 0 && signature.requirement == module.op_arg0[request.oidx] && signature.parameter_count == module.op_imm[request.oidx] {
+                true -> PendingNativeProviderSignature {
+                        signature: signature,
+                        result_type: module.op_res_ty[request.oidx]
+                    },
+                _ -> absent
+            }
+        },
+        _ -> absent
+    }
+}
+
 public const PROVIDER_ARGUMENT_SCALAR: u8 = 1;
 public const PROVIDER_ARGUMENT_AGGREGATE: u8 = 2;
 public const PROVIDER_ARGUMENT_BORROW: u8 = 3;

@@ -1210,16 +1210,18 @@ machine native_provider_record_writeback(
     _ = |psi|::push_block(terminal, |psi|::Block { first_inst: 1, inst_count: return_operation, term_inst: return_operation }, 0);
     let appended: bool = |psi_wire|::append_checked_ir_to_psi(program, terminal, check_state, module);
     transition appended && call_operation > 0 && call_operation < |pw_cod|::PSI_MAX_OPS && second_call > 0 && second_call < |pw_cod|::PSI_MAX_OPS {
-        true -> check_writeback(module, state, call_operation, second_call, destination),
+        true -> check_writeback(program, module, state, call_operation, second_call, destination, record_type),
         _ -> require_true(false)
     }
 
     machine check_writeback(
+        program: @mutable |pops|::ProgramArena,
         module: @mutable |pw_cod|::PsiModule,
         state: @mutable |pw_cod|::PsiExecState,
         call_operation: u64,
         second_call: u64,
-        destination: u64
+        destination: u64,
+        record_type: u16
     )
         requires call_operation < |pw_cod|::PSI_MAX_OPS, second_call < |pw_cod|::PSI_MAX_OPS
         crashes? Trap
@@ -1228,6 +1230,13 @@ machine native_provider_record_writeback(
         module.has_native_provider_calls = true;
         module.op_native_provider_import[call_operation] = 3;
         module.op_native_provider_import[second_call] = 4;
+        module.native_provider_signatures[2].requirement = 77;
+        program.decls[78].kind = |arena|::DECL_MACHINE;
+        program.callables.ret_ty[78] = |psi|::TY_UNIT;
+        program.decls[78].param_count = 1;
+        program.decls[78].first_param = 1;
+        program.params[1].type_id = record_type;
+        module.native_provider_signatures[3] = |pw_cod|::checked_native_provider_signature(program, 78);
         mutable memory: |pmem|::PsiMemArena;
         mutable environment: |phost|::PsiHostEnv;
         |pmem|::reset_psi_mem_arena(@mutable memory);
@@ -1252,6 +1261,10 @@ machine native_provider_record_writeback(
         );
         let replayed: u8 = |phost|::complete_native_provider_result(module, state, request, request_step, "ZYXWVUTSzyxwvuts");
         let second_request: |pw_cod|::PsiHostStep = |psi_wire|::psi_exec_step_or_host(module, state);
+        let signature: |phost|::PendingNativeProviderSignature = |phost|::pending_native_provider_signature(module, state, second_request, state.steps);
+        let stale_signature: |phost|::PendingNativeProviderSignature = |phost|::pending_native_provider_signature(module, state, request, request_step);
+        let signature_checked: bool = signature.signature.requirement == 78 && signature.signature.parameter_count == 1 && signature.signature.parameter_types[0] == record_type
+            && signature.result_type == |psi|::TY_UNIT && stale_signature.signature.requirement == 0;
         mutable observed: [u8; 16];
         let wrong_size: |phost|::ProviderArgument = |phost|::read_native_provider_argument(
             module,
@@ -1282,7 +1295,7 @@ machine native_provider_record_writeback(
             @mutable memory,
             @mutable environment
         );
-        require_true(suspended.host_err == |phost|::CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE && request.status == |pw_cod|::PSI_STEP_NATIVE_PROVIDER
+        require_true(signature_checked && suspended.host_err == |phost|::CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE && request.status == |pw_cod|::PSI_STEP_NATIVE_PROVIDER
             && request.cid == 3 && stable_request && refused_without_allocation && completed.host_err == |phost|::CHK_HOST_NATIVE_PROVIDER_UNAVAILABLE
             && replayed == |phost|::CHK_HOST_DENIED && second_request.cid == 4 && returned.host_err == |phost|::CHK_HOST_OK && wrong_size.status == |phost|::CHK_HOST_DENIED
             && copied.status == |phost|::CHK_HOST_OK && copied.guest_address == 0 && observed[0] == 97 && observed[7] == 104 && observed[8] == 65
