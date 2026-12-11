@@ -104,6 +104,7 @@ impl TerminalExecution<'_> {
             return Err(reject());
         }
         let root = StructuralRuntimePlace::from(value);
+        let mapping = self.component_contents_mapping(provider);
         let mut cells = Vec::with_capacity(description.leaves.len());
         for leaf in description.leaves {
             let StorageLeafKind::Scalar {
@@ -137,12 +138,9 @@ impl TerminalExecution<'_> {
                 })
                 .collect::<Result<_, _>>()?;
             cells.push(PreparedScalarCell {
-                path: self.component_storage_path(
-                    value.structural_type,
-                    destination_type,
-                    provider,
-                    &leaf.path,
-                )?,
+                path: mapping
+                    .rehome_path(value.structural_type, destination_type, &leaf.path)?
+                    .0,
                 scalar,
                 stored_scalar,
                 restriction,
@@ -162,11 +160,19 @@ impl TerminalExecution<'_> {
 
 impl PreparedScalarArgument {
     pub(crate) fn mutated_home(&self) -> Option<&StructuralRuntimePlace> {
-        let may_write = self
-            .cells
-            .iter()
-            .any(|cell| cell.loan_access(self.access).writable());
-        may_write.then_some(&self.root)
+        if self.cells.is_empty() {
+            return None;
+        }
+        if self.access == StructuralAccess::MutableBorrow
+            || self
+                .cells
+                .iter()
+                .any(|cell| cell.loan_access(self.access).writable())
+        {
+            Some(&self.root)
+        } else {
+            None
+        }
     }
 
     pub(crate) fn lend(
@@ -214,9 +220,9 @@ impl LentScalarArgument {
         if parameter.access != self.access {
             return Err(malformed());
         }
-        let value = child.structural_value(parameter.place)?.clone();
-        let root = StructuralRuntimePlace::from(&value);
-        let description = contents::describe_loan(child, &value, self.access)?;
+        let value = child.structural_value(parameter.place)?;
+        let root = StructuralRuntimePlace::from(value);
+        let description = contents::describe_loan(child, value, self.access)?;
         if description.requires_erased_establishment || description.leaves.len() != self.cells.len()
         {
             return Err(reject());

@@ -1,4 +1,5 @@
 use call_dispatch.omg as cd;
+use component_contents_and_scalars.omg as ccs;
 use component_dispatch.omg as comp;
 
 public trait CallsAndComponentsTests {
@@ -131,4 +132,96 @@ machine test_component_result_custody_and_empty_argument()
         42u64,
         42u64
     ) == |comp|::EMPTY_ARG_OK && |comp|::shared_empty_argument_establish(true, true, true, 42u64, 99u64) == |comp|::EMPTY_ARG_CONFLICT);
+}
+
+machine test_component_contents_rehome_and_scalar_loans()
+    satisfies CallsAndComponentsTests::run
+    crashes? Trap
+{
+    assert_true(|ccs|::component_contents_leaves_capturable(false, false, false, false));
+    assert_true(!|ccs|::component_contents_leaves_capturable(true, false, false, false));
+    assert_true(!|ccs|::component_contents_leaves_capturable(false, true, false, false));
+
+    let case_then_scalar_field: [|ccs|::RehomeSegmentStep; 2] = [
+        |ccs|::RehomeSegmentStep {
+            segment_kind: |ccs|::SEGMENT_CASE,
+            type_identities_match: true,
+            owner_identities_match: true,
+            member_is_erased: false,
+            source_field_is_structural: false,
+            destination_field_is_structural: false,
+            array_lengths_match: false,
+            element_index: 0u64,
+            array_length: 0u64
+        },
+        |ccs|::RehomeSegmentStep {
+            segment_kind: |ccs|::SEGMENT_FIELD,
+            type_identities_match: true,
+            owner_identities_match: true,
+            member_is_erased: false,
+            source_field_is_structural: false,
+            destination_field_is_structural: false,
+            array_lengths_match: false,
+            element_index: 0u64,
+            array_length: 0u64
+        }
+    ];
+    let dangling_case: [|ccs|::RehomeSegmentStep; 1] = [case_then_scalar_field[0u64]];
+    let referent_step: [|ccs|::RehomeSegmentStep; 1] = [|ccs|::RehomeSegmentStep { segment_kind: |ccs|::SEGMENT_REFERENT, type_identities_match: true, owner_identities_match: true, member_is_erased: false, source_field_is_structural: false, destination_field_is_structural: false, array_lengths_match: false, element_index: 0u64, array_length: 0u64 }];
+    assert_true(|ccs|::validate_component_rehome_path(true, true, @case_then_scalar_field[..]) == |ccs|::REHOME_OK);
+    assert_true(|ccs|::validate_component_rehome_path(true, true, @dangling_case[..]) == |ccs|::REHOME_MALFORMED);
+    assert_true(|ccs|::validate_component_rehome_path(true, true, @referent_step[..]) == |ccs|::REHOME_UNSUPPORTED_REFERENCE);
+
+    let plain_cells: [|ccs|::ScalarCellLoanInfo; 2] = [
+        |ccs|::ScalarCellLoanInfo {
+            is_atomic_cell: false,
+            scalar_type_matches: true,
+            stored_scalar_matches: true,
+            restriction_matches: true
+        },
+        |ccs|::ScalarCellLoanInfo {
+            is_atomic_cell: false,
+            scalar_type_matches: true,
+            stored_scalar_matches: true,
+            restriction_matches: true
+        }
+    ];
+    let atomic_cells: [|ccs|::ScalarCellLoanInfo; 2] = [
+        plain_cells[0u64],
+        |ccs|::ScalarCellLoanInfo {
+            is_atomic_cell: true,
+            scalar_type_matches: true,
+            stored_scalar_matches: true,
+            restriction_matches: true
+        }
+    ];
+    assert_true(!|ccs|::component_scalar_argument_may_mutate(|ccs|::SCALAR_ACCESS_SHARED, @plain_cells[..]));
+    assert_true(|ccs|::component_scalar_argument_may_mutate(|ccs|::SCALAR_ACCESS_SHARED, @atomic_cells[..]));
+    assert_true(|ccs|::component_scalar_argument_may_mutate(|ccs|::SCALAR_ACCESS_MUTABLE, @plain_cells[..]));
+
+    assert_true(|ccs|::component_scalar_loans_may_alias(|ccs|::SCALAR_ACCESS_SHARED, false, |ccs|::SCALAR_ACCESS_SHARED, false));
+    assert_true(!|ccs|::component_scalar_loans_may_alias(|ccs|::SCALAR_ACCESS_MUTABLE, false, |ccs|::SCALAR_ACCESS_SHARED, false));
+
+    let establish_shared_ok: |ccs|::EstablishCellCheck = |ccs|::EstablishCellCheck {
+        parameter_access: |ccs|::SCALAR_ACCESS_SHARED,
+        loan_access: |ccs|::SCALAR_ACCESS_SHARED,
+        has_existing_binding: true,
+        existing_binding_matches: true,
+        has_existing_address: true,
+        existing_address_matches: true,
+        parent_root_matches: true,
+        parent_depth_matches: true
+    };
+    let establish_mut_conflict: |ccs|::EstablishCellCheck = |ccs|::EstablishCellCheck {
+        parameter_access: |ccs|::SCALAR_ACCESS_MUTABLE,
+        loan_access: |ccs|::SCALAR_ACCESS_MUTABLE,
+        has_existing_binding: true,
+        existing_binding_matches: true,
+        has_existing_address: false,
+        existing_address_matches: true,
+        parent_root_matches: true,
+        parent_depth_matches: true
+    };
+    assert_true(|ccs|::validate_component_scalar_establish_cell(plain_cells[0u64], establish_shared_ok) == |ccs|::ESTABLISH_OK);
+    assert_true(|ccs|::validate_component_scalar_establish_cell(plain_cells[0u64], establish_mut_conflict) == |ccs|::ESTABLISH_MALFORMED);
 }
