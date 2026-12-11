@@ -145,9 +145,9 @@ impl Program<'_> {
         found: Option<ValueType>,
         unserved: &'static str,
     ) -> Refusal {
-        let refused = refuse_at(id, Unserved::Typing(unserved));
+        let refused = || refuse_at(id, Unserved::Typing(unserved));
         let (Some(expected), Some(found)) = (expected, found) else {
-            return refused;
+            return refused();
         };
         if found.scalar().is_some()
             && let Some(rejection) = self.scalar_in_reference_place(id, at, expected)
@@ -234,7 +234,10 @@ impl Program<'_> {
         }
         let (wanted, carried) = (expected.qualification(), found.qualification());
         let carrier = |value_type: ValueType| value_type.erased().qualified(Qualification::NONE);
-        if wanted != carried && carrier(expected).is_some() && carrier(expected) == carrier(found) {
+        if wanted != carried
+            && let Some(expected_carrier) = carrier(expected)
+            && Some(expected_carrier) == carrier(found)
+        {
             return reject(
                 id,
                 at,
@@ -313,8 +316,9 @@ impl Program<'_> {
         if expected.erased() == found.erased() {
             let declared = self.region_tuple(expected.regions());
             let supplied = self.region_tuple(found.regions());
-            if declared.len() == supplied.len()
-                && let Some(rejection) =
+            if declared.len() == supplied.len() {
+                let borrowed_view = self.is_borrowed_view(found);
+                if let Some(rejection) =
                     declared
                         .iter()
                         .zip(supplied)
@@ -325,39 +329,38 @@ impl Program<'_> {
                                 *required,
                                 *actual,
                                 destination,
-                                self.is_borrowed_view(found),
+                                borrowed_view,
                             )
                         })
-            {
-                return rejection;
+                {
+                    return rejection;
+                }
+            }
+            // Two lifetime parameters of one machine are unrelated wherever the
+            // value goes: a result, a field of a record literal, a local or an
+            // argument that names the other lifetime.
+            if let Some(source) = self.unrelated_input_region(expected, found) {
+                let message = match (source, destination) {
+                    (Region::Variable(_), _) => format!(
+                        "this view may borrow from an input with a different lifetime than the one \
+                         declared for {}. Every possible source must outlive the declared lifetime",
+                        destination.named()
+                    ),
+                    (_, Destination::Result) => String::from(
+                        "this view is of the region of another lifetime of the machine than its \
+                         result names: a result lifetime relates the returned view to the input \
+                         of that lifetime, and nothing relates two lifetimes of one machine",
+                    ),
+                    (_, other) => format!(
+                        "this view is of the region of another lifetime of the machine than {} \
+                         names: nothing relates two lifetimes of one machine",
+                        other.named()
+                    ),
+                };
+                return reject(id, at, message);
             }
         }
-        // Two lifetime parameters of one machine are unrelated wherever the
-        // value goes: a result, a field of a record literal, a local or an
-        // argument that names the other lifetime.
-        if expected.erased() == found.erased()
-            && let Some(source) = self.unrelated_input_region(expected, found)
-        {
-            let message = match (source, destination) {
-                (Region::Variable(_), _) => format!(
-                    "this view may borrow from an input with a different lifetime than the one \
-                     declared for {}. Every possible source must outlive the declared lifetime",
-                    destination.named()
-                ),
-                (_, Destination::Result) => String::from(
-                    "this view is of the region of another lifetime of the machine than its \
-                     result names: a result lifetime relates the returned view to the input \
-                     of that lifetime, and nothing relates two lifetimes of one machine",
-                ),
-                (_, other) => format!(
-                    "this view is of the region of another lifetime of the machine than {} \
-                     names: nothing relates two lifetimes of one machine",
-                    other.named()
-                ),
-            };
-            return reject(id, at, message);
-        }
-        refused
+        refused()
     }
 
     /// Identify a concrete type that cannot satisfy a rigid parameter, including
@@ -371,6 +374,9 @@ impl Program<'_> {
         expected: ValueType,
         found: ValueType,
     ) -> Option<(String, String, bool)> {
+        if !self.rigid && self.alternative.is_none() {
+            return None;
+        }
         let unconstrained = self.rigid
             && self.alternative.is_none()
             && self.static_truths.is_empty()

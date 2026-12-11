@@ -106,7 +106,7 @@ impl Program<'_> {
             .id_for_symbol(owner.symbol)
             .ok_or_else(|| foreign(id, "assembly operation has no applied service identity"))?;
         if let Some(ceiling) =
-            crate::publication::reach::written_ceiling(typed, id, self.machine_symbol(id)?)?
+            crate::publication::reach::written_ceiling(typed, id, machine_symbol)?
             && !ceiling.contains(&source_service)
         {
             return Err(reject(
