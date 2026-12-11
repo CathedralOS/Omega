@@ -146,40 +146,41 @@ pub(crate) fn strip_line_comments_and_strings(line: &str) -> String {
 /// Extract normalized attribute payloads (`#[...]` / `#![...]`) from one cleaned line.
 fn rust_attributes_on_line(clean_line: &str) -> Vec<String> {
     let bytes = clean_line.as_bytes();
-    let mut attrs = Vec::new();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let body_start = if bytes[i..].starts_with(b"#![") {
-            Some(i + 3)
-        } else if bytes[i..].starts_with(b"#[") {
-            Some(i + 2)
+    let mut attribute_payloads = Vec::new();
+    let mut attribute_scan_index = 0usize;
+    while attribute_scan_index < bytes.len() {
+        let body_start = if bytes[attribute_scan_index..].starts_with(b"#![") {
+            Some(attribute_scan_index + 3)
+        } else if bytes[attribute_scan_index..].starts_with(b"#[") {
+            Some(attribute_scan_index + 2)
         } else {
             None
         };
-        if let Some(start) = body_start {
-            let mut depth = 1i32;
-            let mut pos = start;
-            while depth > 0 && pos < bytes.len() {
-                match bytes[pos] {
-                    b'[' => depth += 1,
-                    b']' => depth -= 1,
+        if let Some(payload_start_index) = body_start {
+            let mut bracket_depth = 1i32;
+            let mut payload_scan_index = payload_start_index;
+            while bracket_depth > 0 && payload_scan_index < bytes.len() {
+                match bytes[payload_scan_index] {
+                    b'[' => bracket_depth += 1,
+                    b']' => bracket_depth -= 1,
                     _ => {}
                 }
-                pos += 1;
+                payload_scan_index += 1;
             }
-            if depth == 0 {
-                let inner: String = clean_line[start..pos - 1]
+            if bracket_depth == 0 {
+                let normalized_payload: String = clean_line
+                    [payload_start_index..payload_scan_index - 1]
                     .chars()
                     .filter(|c| !c.is_ascii_whitespace())
                     .collect();
-                attrs.push(inner);
-                i = pos;
+                attribute_payloads.push(normalized_payload);
+                attribute_scan_index = payload_scan_index;
                 continue;
             }
         }
-        i += 1;
+        attribute_scan_index += 1;
     }
-    attrs
+    attribute_payloads
 }
 
 fn parse_hunk_new_start(header: &str) -> Option<usize> {
