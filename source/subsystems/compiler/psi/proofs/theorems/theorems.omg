@@ -117,22 +117,22 @@ public machine theorem_source_is_formal(
 machine check_data_subjects_numbered_step(
     subjects: @[TheoremDataSubject],
     start: u64,
-    idx: u64,
+    subject_index: u64,
     len: u64
 ) -> bool
     requires start <= subjects.length
     requires len <= subjects.length - start
-    requires idx <= len
-    terminates?
+    requires subject_index <= len
+    terminates by len - subject_index
 {
-    transition idx == len {
+    transition subject_index == len {
         true -> true,
         false -> {
-            let subj: TheoremDataSubject = subjects[start + idx];
-            let expected_place: u64 = idx + 1u64;
+            let subj: TheoremDataSubject = subjects[start + subject_index];
+            let expected_place: u64 = subject_index + 1u64;
             transition subj.place == expected_place {
                 false -> false,
-                true -> check_data_subjects_numbered_step(subjects, start, idx + 1u64, len)
+                true -> check_data_subjects_numbered_step(subjects, start, subject_index + 1u64, len)
             }
         }
     }
@@ -145,7 +145,6 @@ public machine theorem_data_subjects_well_numbered(
 ) -> bool
     requires contract.data_subjects_start <= subjects.length
     requires contract.data_subjects_len <= subjects.length - contract.data_subjects_start
-    terminates?
 {
     check_data_subjects_numbered_step(subjects, contract.data_subjects_start, 0u64, contract.data_subjects_len)
 }

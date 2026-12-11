@@ -50,22 +50,22 @@ public data ScopeDeclarationLookup [copy] {
 
 machine find_callable_decl_step(
     callables: @[ProofCallableAssociationRow],
-    idx: u64,
+    row_index: u64,
     len: u64,
     target_kind: u8,
     target_id: u64
 ) -> ProofDeclarationLookup
-    requires idx <= len
+    requires row_index <= len
     requires len <= callables.length
-    terminates?
+    terminates by len - row_index
 {
-    transition idx == len {
+    transition row_index == len {
         true -> ProofDeclarationLookup { found: false, declaration_id: 0u32 },
         false -> {
-            let row: ProofCallableAssociationRow = callables[idx];
+            let row: ProofCallableAssociationRow = callables[row_index];
             transition row.present && row.target_kind == target_kind && row.target_id == target_id {
                 true -> ProofDeclarationLookup { found: true, declaration_id: row.declaration_id },
-                false -> find_callable_decl_step(callables, idx + 1u64, len, target_kind, target_id)
+                false -> find_callable_decl_step(callables, row_index + 1u64, len, target_kind, target_id)
             }
         }
     }
@@ -79,7 +79,6 @@ public machine scope_callable_declaration(
     target_id: u64
 ) -> ProofDeclarationLookup
     requires len <= callables.length
-    terminates?
 {
     find_callable_decl_step(callables, 0u64, len, target_kind, target_id)
 }

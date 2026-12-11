@@ -10,21 +10,21 @@ public const CLAUSE_TYPE_PROJECTION: u8 = 2u8;
 
 machine type_params_strictly_ascending_step(
     params: @[u32],
-    idx: u64,
+    param_index: u64,
     len: u64
 ) -> bool
-    requires idx <= len
+    requires param_index <= len
     requires len <= params.length
-    terminates?
+    terminates by len - param_index
 {
-    transition idx == len {
+    transition param_index == len {
         true -> true,
         false -> {
-            let next: u64 = idx + 1u64;
+            let next: u64 = param_index + 1u64;
             transition next == len {
                 true -> true,
                 false -> {
-                    transition params[idx] < params[next] {
+                    transition params[param_index] < params[next] {
                         false -> false,
                         true -> type_params_strictly_ascending_step(params, next, len)
                     }
@@ -36,27 +36,43 @@ machine type_params_strictly_ascending_step(
 
 machine contains_u32_sorted_step(
     params: @[u32],
-    lo: u64,
-    hi: u64,
+    low_index: u64,
+    remaining_span: u64,
     target: u32
 ) -> bool
-    requires lo <= hi
-    requires hi <= params.length
-    terminates?
+    requires low_index <= params.length
+    requires remaining_span <= params.length - low_index
+    terminates by remaining_span
 {
-    transition lo == hi {
+    transition remaining_span == 0u64 {
         true -> false,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let v: u32 = params[mid];
-            transition v == target {
-                true -> true,
-                false -> {
-                    transition v < target {
-                        true -> contains_u32_sorted_step(params, mid + 1u64, hi, target),
-                        false -> contains_u32_sorted_step(params, lo, mid, target)
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= params.length - low_index {
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    transition mid_index < params.length {
+                        true -> {
+                            let v: u32 = params[mid_index];
+                            transition v == target {
+                                true -> true,
+                                false -> {
+                                    transition v < target {
+                                        true -> {
+                                            let next_low: u64 = mid_index + 1u64;
+                                            let consumed_span: u64 = half_span + 1u64;
+                                            let right_span: u64 = remaining_span - consumed_span;
+                                            contains_u32_sorted_step(params, next_low, right_span, target)
+                                        },
+                                        false -> contains_u32_sorted_step(params, low_index, half_span, target)
+                                    }
+                                }
+                            }
+                        },
+                        false -> false
                     }
-                }
+                },
+                false -> false
             }
         }
     }
@@ -73,7 +89,6 @@ public machine validate_scalar_predicate_clause_body(
     requires type_param_count <= type_params.length
     requires scalar_param_count <= 1000000u64
     requires type_param_count <= 1000000u64
-    terminates?
 {
     let arity: u64 = scalar_param_count + type_param_count;
     transition !type_params_strictly_ascending_step(type_params, 0u64, type_param_count) {

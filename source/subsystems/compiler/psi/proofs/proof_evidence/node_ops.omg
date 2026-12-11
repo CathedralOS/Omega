@@ -51,26 +51,27 @@ machine push_optional_pair(
 
 machine push_children_slice_step(
     children: @[u64],
-    l_start: u64,
-    r_start: u64,
+    l_end: u64,
+    r_end: u64,
     remaining: u64,
     st: @mutable PairStack
 ) -> bool
-    requires l_start <= children.length
-    requires remaining <= children.length - l_start
-    requires r_start <= children.length
-    requires remaining <= children.length - r_start
-    terminates?
+    requires remaining <= l_end
+    requires l_end <= children.length
+    requires remaining <= r_end
+    requires r_end <= children.length
+    terminates by remaining
 {
     transition remaining == 0u64 {
         true -> true,
         false -> {
-            let off: u64 = remaining - 1u64;
-            let lc: u64 = children[l_start + off];
-            let rc: u64 = children[r_start + off];
+            let next_l: u64 = l_end - 1u64;
+            let next_r: u64 = r_end - 1u64;
+            let lc: u64 = children[next_l];
+            let rc: u64 = children[next_r];
             transition push_pair(st, lc, rc) {
                 false -> false,
-                true -> push_children_slice_step(children, l_start, r_start, off, st)
+                true -> push_children_slice_step(children, next_l, next_r, remaining - 1u64, st)
             }
         }
     }
@@ -83,9 +84,7 @@ machine push_children_slice(
     r_start: u64,
     r_len: u64,
     st: @mutable PairStack
-) -> bool
-    terminates?
-{
+) -> bool {
     transition l_len != r_len {
         true -> false,
         false -> {
@@ -103,7 +102,7 @@ machine push_children_slice(
                                         true -> {
                                             transition l_len <= children.length - r_start {
                                                 false -> false,
-                                                true -> push_children_slice_step(children, l_start, r_start, l_len, st)
+                                                true -> push_children_slice_step(children, l_start + l_len, r_start + l_len, l_len, st)
                                             }
                                         }
                                     }
@@ -122,9 +121,7 @@ machine compare_rules_step(
     r: |evidence|::ProofNode,
     children: @[u64],
     st: @mutable PairStack
-) -> bool
-    terminates?
-{
+) -> bool {
     transition l.rule_kind != r.rule_kind || l.aux0 != r.aux0 || l.aux1 != r.aux1 {
         true -> false,
         false -> {
@@ -159,7 +156,7 @@ machine equal_loop(
     fuel: u64
 ) -> bool
     requires nodes_len <= nodes.length
-    terminates?
+    terminates by fuel
 {
     let n: u64 = st.len;
     transition n == 0u64 {
@@ -218,7 +215,6 @@ public machine proof_nodes_equal(
     right_idx: u64
 ) -> bool
     requires nodes_len <= nodes.length
-    terminates?
 {
     transition left_idx == right_idx {
         true -> true,
