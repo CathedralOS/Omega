@@ -323,32 +323,36 @@ machine digit_ascii(
 
 machine decimal_digit_count_loop(
     value: u64,
-    digits: u64,
-    rem: u64
+    digits: u64
 ) -> u64
-    terminates by rem
+    requires digits <= 20u64
+    ensures result <= 20u64
+    terminates by 20u64 - digits
 {
-    transition (rem > 0u64 && value >= 10u64 && digits < 20u64) {
-        true -> decimal_digit_count_loop(value / 10u64, digits + 1u64, rem - 1u64),
+    transition (value >= 10u64 && digits < 20u64) {
+        true -> decimal_digit_count_loop(value / 10u64, digits + 1u64),
         false -> digits
     }
 }
 
 public machine decimal_digit_count(
     value: u64
-) -> u64 {
-    decimal_digit_count_loop(value, 1u64, 20u64)
+) -> u64
+    ensures result <= 20u64
+{
+    decimal_digit_count_loop(value, 1u64)
 }
 
 machine format_dec_loop(
     buf: @mutable [u8; 20],
     cursor: u64,
-    value: u64,
-    rem: u64
+    value: u64
 ) -> u64
-    terminates by rem
+    requires cursor <= 20u64
+    ensures result <= 20u64
+    terminates by cursor
 {
-    transition (rem > 0u64 && cursor > 0u64 && cursor <= 20u64) {
+    transition (cursor > 0u64) {
         true -> {
             let next_cur: u64 = cursor - 1u64;
             let d: u64 = value % 10u64;
@@ -356,7 +360,7 @@ machine format_dec_loop(
             let q: u64 = value / 10u64;
             transition (q == 0u64) {
                 true -> next_cur,
-                false -> format_dec_loop(buf, next_cur, q, rem - 1u64)
+                false -> format_dec_loop(buf, next_cur, q)
             }
         },
         false -> cursor
@@ -367,11 +371,8 @@ public machine format_decimal_u64(
     value: u64
 ) -> Decimal20 {
     mutable buf: [u8; 20] = zero20();
-    let start: u64 = format_dec_loop(@mutable buf, 20u64, value, 20u64) & 31u64;
-    transition (start <= 20u64) {
-        true -> Decimal20 { bytes: buf, start: start, len: 20u64 - start },
-        false -> Decimal20 { bytes: buf, start: 20u64, len: 0u64 }
-    }
+    let start: u64 = format_dec_loop(@mutable buf, 20u64, value);
+    Decimal20 { bytes: buf, start: start, len: 20u64 - start }
 }
 
 machine git_batch_output_limit_loop(
@@ -380,30 +381,30 @@ machine git_batch_output_limit_loop(
     count: u64,
     max_bytes: u64,
     payload_bytes: u64,
-    output_bytes: u64,
-    rem: u64
+    output_bytes: u64
 ) -> BatchLimitResult
-    terminates by rem
+    requires idx <= count && count <= 4u64
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 4u64) {
+    transition (idx >= count) {
         true -> BatchLimitResult { err: ERR_OK, output_bytes: output_bytes },
         false -> {
             let entry: BatchEntry = entries[idx];
             transition (carries_blob(entry.kind)) {
-                false -> git_batch_output_limit_loop(entries, idx + 1u64, count, max_bytes, payload_bytes, output_bytes, rem - 1u64),
+                false -> git_batch_output_limit_loop(entries, idx + 1u64, count, max_bytes, payload_bytes, output_bytes),
                 true -> {
                     transition (entry.size > max_bytes || payload_bytes > max_bytes - entry.size) {
                         true -> BatchLimitResult { err: ERR_TOO_MANY_BYTES, output_bytes: 0u64 },
                         false -> {
                             let next_payload: u64 = payload_bytes + entry.size;
-                            let digits: u64 = decimal_digit_count(entry.size) & 31u64;
+                            let digits: u64 = decimal_digit_count(entry.size);
                             let oid_len: u64 = entry.oid_len & 127u64;
                             let frame_overhead: u64 = oid_len + 8u64 + digits;
                             transition (output_bytes > 1000000000000u64 || entry.size > 1000000000000u64) {
                                 true -> BatchLimitResult { err: ERR_OVERFLOW, output_bytes: 0u64 },
                                 false -> {
                                     let next_output: u64 = output_bytes + frame_overhead + entry.size;
-                                    git_batch_output_limit_loop(entries, idx + 1u64, count, max_bytes, next_payload, next_output, rem - 1u64)
+                                    git_batch_output_limit_loop(entries, idx + 1u64, count, max_bytes, next_payload, next_output)
                                 }
                             }
                         }
@@ -421,7 +422,7 @@ public machine git_batch_output_limit(
 ) -> BatchLimitResult {
     transition (count > 4u64) {
         true -> BatchLimitResult { err: ERR_OVERFLOW, output_bytes: 0u64 },
-        false -> git_batch_output_limit_loop(entries, 0u64, count, max_bytes, 0u64, 0u64, count)
+        false -> git_batch_output_limit_loop(entries, 0u64, count, max_bytes, 0u64, 0u64)
     }
 }
 
@@ -429,21 +430,21 @@ machine sum_request_capacity_loop(
     entries: @[BatchEntry; 4],
     idx: u64,
     count: u64,
-    acc: u64,
-    rem: u64
+    acc: u64
 ) -> u64
-    terminates by rem
+    requires idx <= count && count <= 4u64
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 4u64) {
+    transition (idx >= count) {
         true -> acc,
         false -> {
             let entry: BatchEntry = entries[idx];
             transition (carries_blob(entry.kind)) {
-                false -> sum_request_capacity_loop(entries, idx + 1u64, count, acc, rem - 1u64),
+                false -> sum_request_capacity_loop(entries, idx + 1u64, count, acc),
                 true -> {
                     let oid_len: u64 = entry.oid_len & 127u64;
                     transition (acc <= 512u64) {
-                        true -> sum_request_capacity_loop(entries, idx + 1u64, count, acc + oid_len + 1u64, rem - 1u64),
+                        true -> sum_request_capacity_loop(entries, idx + 1u64, count, acc + oid_len + 1u64),
                         false -> acc
                     }
                 }
@@ -457,12 +458,12 @@ machine copy_oid_to_request(
     oid_len: u64,
     pos: u64,
     out: @mutable [u8; 128],
-    dst_base: u64,
-    rem: u64
+    dst_base: u64
 )
-    terminates by rem
+    requires pos <= oid_len && oid_len <= 64u64 && dst_base <= 128u64
+    terminates by oid_len - pos
 {
-    transition (rem == 0u64 || pos >= oid_len || pos >= 64u64 || dst_base >= 128u64) {
+    transition (pos >= oid_len) {
         true -> {
         },
         false -> {
@@ -470,7 +471,7 @@ machine copy_oid_to_request(
             transition (dst < 128u64) {
                 true -> {
                     out[dst] = oid[pos];
-                    copy_oid_to_request(oid, oid_len, pos + 1u64, out, dst_base, rem - 1u64)
+                    copy_oid_to_request(oid, oid_len, pos + 1u64, out, dst_base)
                 },
                 false -> {
                 }
@@ -484,28 +485,28 @@ machine git_batch_request_loop(
     idx: u64,
     count: u64,
     out: @mutable [u8; 128],
-    cur: u64,
-    rem: u64
+    cur: u64
 ) -> u64
-    terminates by rem
+    requires idx <= count && count <= 4u64
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 4u64) {
+    transition (idx >= count) {
         true -> cur,
         false -> {
             let entry: BatchEntry = entries[idx];
             transition (carries_blob(entry.kind)) {
-                false -> git_batch_request_loop(entries, idx + 1u64, count, out, cur, rem - 1u64),
+                false -> git_batch_request_loop(entries, idx + 1u64, count, out, cur),
                 true -> {
                     let oid_len: u64 = entry.oid_len & 127u64;
                     transition (oid_len > 64u64 || cur > 128u64 || oid_len + 1u64 > 128u64 - cur) {
                         true -> 999u64,
                         false -> {
-                            copy_oid_to_request(@entry.oid, oid_len, 0u64, out, cur, oid_len);
+                            copy_oid_to_request(@entry.oid, oid_len, 0u64, out, cur);
                             let nl_pos: u64 = cur + oid_len;
                             transition (nl_pos < 128u64) {
                                 true -> {
                                     out[nl_pos] = 10u8;
-                                    git_batch_request_loop(entries, idx + 1u64, count, out, nl_pos + 1u64, rem - 1u64)
+                                    git_batch_request_loop(entries, idx + 1u64, count, out, nl_pos + 1u64)
                                 },
                                 false -> 999u64
                             }
@@ -530,8 +531,8 @@ public machine git_batch_request_bytes(
                 reallocs: 0u64
             },
         false -> {
-            let cap: u64 = sum_request_capacity_loop(entries, 0u64, count, 0u64, count);
-            let written: u64 = git_batch_request_loop(entries, 0u64, count, @mutable bytes, 0u64, count);
+            let cap: u64 = sum_request_capacity_loop(entries, 0u64, count, 0u64);
+            let written: u64 = git_batch_request_loop(entries, 0u64, count, @mutable bytes, 0u64);
             BatchRequestBuffer {
                 bytes: bytes,
                 len: written,
@@ -546,18 +547,18 @@ machine count_blob_entries_loop(
     entries: @mutable [BatchEntry; 4],
     idx: u64,
     count: u64,
-    acc: u64,
-    rem: u64
+    acc: u64
 ) -> u64
-    terminates by rem
+    requires idx <= count && count <= 4u64
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 4u64) {
+    transition (idx >= count) {
         true -> acc,
         false -> {
             let entry: BatchEntry = entries[idx];
             transition (carries_blob(entry.kind) && acc < 4u64) {
-                true -> count_blob_entries_loop(entries, idx + 1u64, count, acc + 1u64, rem - 1u64),
-                false -> count_blob_entries_loop(entries, idx + 1u64, count, acc, rem - 1u64)
+                true -> count_blob_entries_loop(entries, idx + 1u64, count, acc + 1u64),
+                false -> count_blob_entries_loop(entries, idx + 1u64, count, acc)
             }
         }
     }
@@ -566,17 +567,18 @@ machine count_blob_entries_loop(
 machine find_newline(
     buf: @[u8; 128],
     pos: u64,
-    len: u64,
-    rem: u64
+    len: u64
 ) -> u64
-    terminates by rem
+    requires pos <= len && len <= 128u64
+    ensures result <= 128u64
+    terminates by len - pos
 {
-    transition (rem == 0u64 || pos >= len || pos >= 128u64) {
+    transition (pos >= len) {
         true -> 128u64,
         false -> {
             transition (buf[pos] == 10u8) {
                 true -> pos,
-                false -> find_newline(buf, pos + 1u64, len, rem - 1u64)
+                false -> find_newline(buf, pos + 1u64, len)
             }
         }
     }
@@ -587,19 +589,19 @@ machine slice_eq_oid(
     offset: u64,
     oid: @[u8; 64],
     oid_len: u64,
-    pos: u64,
-    rem: u64
+    pos: u64
 ) -> bool
-    terminates by rem
+    requires pos <= oid_len && oid_len <= 64u64 && offset <= 128u64
+    terminates by oid_len - pos
 {
-    transition (rem == 0u64 || pos >= oid_len || pos >= 64u64 || offset >= 128u64) {
+    transition (pos >= oid_len) {
         true -> true,
         false -> {
             let idx: u64 = offset + pos;
             transition (idx < 128u64) {
                 true -> {
                     transition (buf[idx] == oid[pos]) {
-                        true -> slice_eq_oid(buf, offset, oid, oid_len, pos + 1u64, rem - 1u64),
+                        true -> slice_eq_oid(buf, offset, oid, oid_len, pos + 1u64),
                         false -> false
                     }
                 },
@@ -615,12 +617,12 @@ machine slice_eq_digits(
     digits: @[u8; 20],
     digits_start: u64,
     digits_len: u64,
-    pos: u64,
-    rem: u64
+    pos: u64
 ) -> bool
-    terminates by rem
+    requires pos <= digits_len && digits_len <= 20u64 && offset <= 128u64 && digits_start <= 20u64
+    terminates by digits_len - pos
 {
-    transition (rem == 0u64 || pos >= digits_len || pos >= 20u64 || offset >= 128u64 || digits_start >= 20u64) {
+    transition (pos >= digits_len) {
         true -> true,
         false -> {
             let b_idx: u64 = offset + pos;
@@ -628,7 +630,7 @@ machine slice_eq_digits(
             transition (b_idx < 128u64 && d_idx < 20u64) {
                 true -> {
                     transition (buf[b_idx] == digits[d_idx]) {
-                        true -> slice_eq_digits(buf, offset, digits, digits_start, digits_len, pos + 1u64, rem - 1u64),
+                        true -> slice_eq_digits(buf, offset, digits, digits_start, digits_len, pos + 1u64),
                         false -> false
                     }
                 },
@@ -664,7 +666,7 @@ public machine matches_blob_header(
     let digits_start: u64 = dec.start & 31u64;
     let digits_len: u64 = dec.len & 31u64;
     let safe_oid_len: u64 = oid_len & 127u64;
-    transition (start > header_end || header_end >= 128u64 || safe_oid_len > 64u64 || digits_len == 0u64 || digits_len > 20u64) {
+    transition (start > header_end || header_end >= 128u64 || safe_oid_len > 64u64 || digits_start > 20u64 || digits_len == 0u64 || digits_len > 20u64) {
         true -> false,
         false -> {
             let header_body_len: u64 = header_end - start;
@@ -672,13 +674,19 @@ public machine matches_blob_header(
             transition (header_body_len != expected_body_len) {
                 true -> false,
                 false -> {
-                    transition (slice_eq_oid(buf, start, oid, safe_oid_len, 0u64, safe_oid_len)) {
+                    transition (slice_eq_oid(buf, start, oid, safe_oid_len, 0u64)) {
                         false -> false,
                         true -> {
                             let tag_start: u64 = start + safe_oid_len;
                             transition (tag_start <= 121u64 && matches_blob_tag(buf, tag_start)) {
                                 false -> false,
-                                true -> slice_eq_digits(buf, tag_start + 6u64, @dec.bytes, digits_start, digits_len, 0u64, digits_len)
+                                true -> {
+                                    let digits_offset: u64 = tag_start + 6u64;
+                                    transition (digits_offset <= 128u64) {
+                                        true -> slice_eq_digits(buf, digits_offset, @dec.bytes, digits_start, digits_len, 0u64),
+                                        false -> false
+                                    }
+                                }
                             }
                         }
                     }
@@ -695,13 +703,13 @@ machine assign_git_batch_loop(
     output: @[u8; 128],
     offset: u64,
     output_len: u64,
-    blob_entries: u64,
-    rem: u64
+    blob_entries: u64
 ) -> BatchAssignResult
-    terminates by rem
+    requires idx <= count, count <= 4u64, offset <= output_len, output_len <= 128u64
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 4u64) {
-        true -> {
+    transition (idx < count) {
+        false -> {
             transition (offset == output_len) {
                 true -> BatchAssignResult {
                         err: ERR_OK,
@@ -717,13 +725,12 @@ machine assign_git_batch_loop(
                     }
             }
         },
-        false -> {
+        true -> {
             let entry: BatchEntry = entries[idx];
             transition (carries_blob(entry.kind)) {
-                false -> assign_git_batch_loop(entries, idx + 1u64, count, output, offset, output_len, blob_entries, rem - 1u64),
+                false -> assign_git_batch_loop(entries, idx + 1u64, count, output, offset, output_len, blob_entries),
                 true -> {
-                    let scan_rem: u64 = 128u64;
-                    let header_end: u64 = find_newline(output, offset, output_len, scan_rem) & 255u64;
+                    let header_end: u64 = find_newline(output, offset, output_len);
                     transition (header_end >= output_len || header_end >= 128u64) {
                         true -> BatchAssignResult {
                                 err: ERR_TRUNCATED_HEADER,
@@ -742,7 +749,7 @@ machine assign_git_batch_loop(
                                     },
                                 true -> {
                                     let payload_start: u64 = header_end + 1u64;
-                                    transition (payload_start > output_len || output_len > 128u64 || entry.size > 128u64 || entry.size > output_len - payload_start) {
+                                    transition (payload_start > output_len || entry.size > 128u64 || entry.size > output_len - payload_start) {
                                         true ->
                                             BatchAssignResult {
                                                 err: ERR_TRUNCATED_BLOB,
@@ -752,15 +759,15 @@ machine assign_git_batch_loop(
                                             },
                                         false -> {
                                             let payload_end: u64 = payload_start + entry.size;
-                                            transition (payload_end >= output_len || payload_end >= 128u64) {
-                                                true ->
+                                            transition (payload_end < output_len && payload_end < 128u64) {
+                                                false ->
                                                     BatchAssignResult {
                                                         err: ERR_MISSING_SEPARATOR,
                                                         blob_entries: blob_entries,
                                                         header_heap_allocs: 0u64,
                                                         skipped_arc_alloc: false
                                                     },
-                                                false -> {
+                                                true -> {
                                                     transition (output[payload_end] != 10u8) {
                                                         true ->
                                                             BatchAssignResult {
@@ -778,16 +785,26 @@ machine assign_git_batch_loop(
                                                                 payload_start: payload_start,
                                                                 payload_end: payload_end
                                                             };
-                                                            assign_git_batch_loop(
-                                                                entries,
-                                                                idx + 1u64,
-                                                                count,
-                                                                output,
-                                                                payload_end + 1u64,
-                                                                output_len,
-                                                                blob_entries,
-                                                                rem - 1u64
-                                                            )
+                                                            let next_offset: u64 = payload_end + 1u64;
+                                                            transition (next_offset <= output_len) {
+                                                                true ->
+                                                                    assign_git_batch_loop(
+                                                                        entries,
+                                                                        idx + 1u64,
+                                                                        count,
+                                                                        output,
+                                                                        next_offset,
+                                                                        output_len,
+                                                                        blob_entries
+                                                                    ),
+                                                                false ->
+                                                                    BatchAssignResult {
+                                                                        err: ERR_MISSING_SEPARATOR,
+                                                                        blob_entries: blob_entries,
+                                                                        header_heap_allocs: 0u64,
+                                                                        skipped_arc_alloc: false
+                                                                    }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -818,7 +835,7 @@ public machine assign_git_batch_output(
                 skipped_arc_alloc: false
             },
         false -> {
-            let blob_entries: u64 = count_blob_entries_loop(entries, 0u64, count, 0u64, count);
+            let blob_entries: u64 = count_blob_entries_loop(entries, 0u64, count, 0u64);
             transition (blob_entries == 0u64) {
                 true -> {
                     transition (output_len == 0u64) {
@@ -836,7 +853,7 @@ public machine assign_git_batch_output(
                             }
                     }
                 },
-                false -> assign_git_batch_loop(entries, 0u64, count, output, 0u64, output_len, blob_entries, count)
+                false -> assign_git_batch_loop(entries, 0u64, count, output, 0u64, output_len, blob_entries)
             }
         }
     }
@@ -851,16 +868,16 @@ machine is_lower_hex(
 machine validate_requested_oid_loop(
     oid: @[u8; 64],
     oid_len: u64,
-    pos: u64,
-    rem: u64
+    pos: u64
 ) -> bool
-    terminates by rem
+    requires pos <= oid_len && oid_len <= 64u64
+    terminates by oid_len - pos
 {
-    transition (rem == 0u64 || pos >= oid_len || pos >= 64u64) {
+    transition (pos >= oid_len) {
         true -> true,
         false -> {
             transition (is_lower_hex(oid[pos])) {
-                true -> validate_requested_oid_loop(oid, oid_len, pos + 1u64, rem - 1u64),
+                true -> validate_requested_oid_loop(oid, oid_len, pos + 1u64),
                 false -> false
             }
         }
@@ -873,24 +890,25 @@ public machine validate_requested_oid(
 ) -> bool {
     transition (oid_len == 40u64 || oid_len == 64u64) {
         false -> false,
-        true -> validate_requested_oid_loop(oid, oid_len, 0u64, oid_len)
+        true -> validate_requested_oid_loop(oid, oid_len, 0u64)
     }
 }
 
 machine find_space(
     buf: @[u8; 128],
     pos: u64,
-    end: u64,
-    rem: u64
+    end: u64
 ) -> u64
-    terminates by rem
+    requires pos <= end && end <= 128u64
+    ensures result <= 128u64
+    terminates by end - pos
 {
-    transition (rem == 0u64 || pos >= end || pos >= 128u64) {
+    transition (pos >= end) {
         true -> 128u64,
         false -> {
             transition (buf[pos] == 32u8) {
                 true -> pos,
-                false -> find_space(buf, pos + 1u64, end, rem - 1u64)
+                false -> find_space(buf, pos + 1u64, end)
             }
         }
     }
@@ -970,18 +988,18 @@ machine parse_strict_decimal_loop(
     buf: @[u8; 128],
     pos: u64,
     end: u64,
-    acc: u64,
-    rem: u64
+    acc: u64
 ) -> SizeParseResult
-    terminates by rem
+    requires pos <= end && end <= 128u64
+    terminates by end - pos
 {
-    transition (rem == 0u64 || pos >= end || pos >= 128u64) {
+    transition (pos >= end) {
         true -> SizeParseResult { ok: true, value: acc },
         false -> {
             let d: u64 = ascii_digit_to_u64(buf[pos]) & 15u64;
             transition (d <= 9u64 && acc <= 1000000000000000000u64) {
                 false -> SizeParseResult { ok: false, value: 0u64 },
-                true -> parse_strict_decimal_loop(buf, pos + 1u64, end, acc * 10u64 + d, rem - 1u64)
+                true -> parse_strict_decimal_loop(buf, pos + 1u64, end, acc * 10u64 + d)
             }
         }
     }
@@ -998,7 +1016,7 @@ machine parse_strict_decimal(
             let len: u64 = end - start;
             transition (len > 1u64 && buf[start] == 48u8) {
                 true -> SizeParseResult { ok: false, value: 0u64 },
-                false -> parse_strict_decimal_loop(buf, start, end, 0u64, len)
+                false -> parse_strict_decimal_loop(buf, start, end, 0u64)
             }
         }
     }
@@ -1008,8 +1026,10 @@ machine parse_present_availability(
     stdout: @[u8; 128],
     tail_start: u64,
     line_end: u64
-) -> AvailabilityResult {
-    let sep: u64 = find_space(stdout, tail_start, line_end, 128u64) & 255u64;
+) -> AvailabilityResult
+    requires tail_start <= line_end && line_end <= 128u64
+{
+    let sep: u64 = find_space(stdout, tail_start, line_end);
     transition (sep >= line_end || sep >= 127u64) {
         true -> AvailabilityResult {
                 err: ERR_INVALID_AVAILABILITY,
@@ -1107,7 +1127,7 @@ public machine parse_availability_response(
                                                 size: 0u64
                                             },
                                         false -> {
-                                            transition (slice_eq_oid(stdout, 0u64, oid, safe_oid_len, 0u64, safe_oid_len) && stdout[safe_oid_len] == 32u8) {
+                                            transition (slice_eq_oid(stdout, 0u64, oid, safe_oid_len, 0u64) && stdout[safe_oid_len] == 32u8) {
                                                 false -> AvailabilityResult {
                                                         err: ERR_INVALID_AVAILABILITY,
                                                         present: false,
