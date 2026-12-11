@@ -1,0 +1,285 @@
+// Ported from:
+//   - source-rust/subsystems/compiler/build/planning/package_review/policy.rs
+//   - source-rust/subsystems/compiler/build/planning/package_review/preparations.rs
+//   - source-rust/subsystems/compiler/build/planning/package_review/package_review.rs
+//
+// Pure package-policy activation validation, authority/declaration inventory
+// screening, representation target projection, and preparation stage checks.
+
+public const MODULE_INVENTORY_OK: u8 = 0u8;
+public const MODULE_INVENTORY_REFUSED_BOUNDARY_AUTHORITY: u8 = 1u8;
+public const MODULE_INVENTORY_REFUSED_REGISTER_ACCESS: u8 = 2u8;
+
+public const DATA_INVENTORY_IGNORE: u8 = 0u8;
+public const DATA_INVENTORY_RECORD_OPAQUE: u8 = 1u8;
+public const DATA_INVENTORY_REFUSE_BUILD_PUBLIC: u8 = 2u8;
+
+public const TARGET_PROFILE_LINUX_ARM64: u8 = 0u8;
+public const TARGET_PROFILE_LINUX_X64: u8 = 1u8;
+public const TARGET_PROFILE_MACOS_ARM64: u8 = 2u8;
+public const TARGET_PROFILE_MACOS_X64: u8 = 3u8;
+public const TARGET_PROFILE_WINDOWS_X64: u8 = 4u8;
+public const TARGET_PROFILE_WINDOWS_ARM64: u8 = 5u8;
+public const TARGET_PROFILE_UEFI_X64: u8 = 6u8;
+public const TARGET_PROFILE_CROSS_PLATFORM_CLI: u8 = 7u8;
+public const TARGET_PROFILE_LOCAL_UNCHECKED: u8 = 8u8;
+public const TARGET_PROFILE_WASM32_WASI: u8 = 9u8;
+public const TARGET_PROFILE_WASM32_FREESTANDING: u8 = 10u8;
+public const TARGET_PROFILE_WASM32_WASI_P2: u8 = 11u8;
+public const TARGET_PROFILE_WASM64_WASI: u8 = 12u8;
+public const TARGET_PROFILE_WASM64_FREESTANDING: u8 = 13u8;
+public const TARGET_PROFILE_ALPHA_BOOTSTRAP: u8 = 14u8;
+
+public const REPRESENTATION_ARCH_AARCH64: u8 = 0u8;
+public const REPRESENTATION_ARCH_X86_64: u8 = 1u8;
+public const REPRESENTATION_ARCH_WASM32: u8 = 2u8;
+public const REPRESENTATION_ARCH_WASM64: u8 = 3u8;
+
+public const REPRESENTATION_FORMAT_ELF: u8 = 0u8;
+public const REPRESENTATION_FORMAT_MACHO: u8 = 1u8;
+public const REPRESENTATION_FORMAT_COFF: u8 = 2u8;
+public const REPRESENTATION_FORMAT_WASM_MODULE: u8 = 3u8;
+public const REPRESENTATION_FORMAT_WASM_COMPONENT: u8 = 4u8;
+
+public data RepresentationTargetProjection [copy] {
+    admitted: bool;
+    architecture: u8;
+    object_format: u8;
+    pointer_size: u16;
+    pointer_alignment: u16;
+}
+
+public machine validate_policy_activation_match(
+    package_matches: bool,
+    published_program_matches: bool,
+    target_profile_matches: bool,
+    native_target_matches: bool
+) -> bool
+    terminates?
+{
+    package_matches && published_program_matches && target_profile_matches && native_target_matches
+}
+
+public machine validate_build_config_inventory(
+    has_default_provider_selections: bool,
+    has_wire_compatibility_demands: bool,
+    has_grants: bool,
+    has_behavior_exclusions: bool
+) -> bool
+    terminates?
+{
+    !has_default_provider_selections && !has_wire_compatibility_demands && !has_grants && !has_behavior_exclusions
+}
+
+public machine is_unowned_toolchain_sealed_intrinsic(
+    has_sealed_intrinsic: bool,
+    is_compiler_intrinsic_binding: bool,
+    has_requirement_package: bool,
+    has_realization_package: bool,
+    has_provider_owner: bool,
+    provider_owner_has_package: bool
+) -> bool
+    terminates?
+{
+    has_sealed_intrinsic && is_compiler_intrinsic_binding && !has_requirement_package && !has_realization_package && has_provider_owner && !provider_owner_has_package
+}
+
+public machine is_retained_native_callback_application(
+    entry_admitted: bool,
+    has_inbound_boundary: bool,
+    inbound_boundary_exists: bool,
+    registrar_machine_exists: bool,
+    has_matching_boundary_call: bool
+) -> bool
+    terminates?
+{
+    entry_admitted && has_inbound_boundary && inbound_boundary_exists && registrar_machine_exists && has_matching_boundary_call
+}
+
+public machine validate_module_authority_inventory(
+    has_provider_instance_requirements: bool,
+    has_boundary_application_candidates: bool,
+    has_boundary_application_demands: bool,
+    has_interrupt_registrations: bool,
+    has_unretained_external_providers: bool,
+    has_unretained_callback_applications: bool,
+    has_service_register_access: bool
+) -> u8
+    terminates?
+{
+    match has_provider_instance_requirements || has_boundary_application_candidates || has_boundary_application_demands || has_interrupt_registrations
+            || has_unretained_external_providers || has_unretained_callback_applications {
+        true -> MODULE_INVENTORY_REFUSED_BOUNDARY_AUTHORITY,
+        false ->
+            match has_service_register_access {
+                true -> MODULE_INVENTORY_REFUSED_REGISTER_ACCESS,
+                false -> MODULE_INVENTORY_OK
+            }
+    }
+}
+
+public machine classify_declaration_inventory_data(
+    is_boundary_opaque: bool,
+    is_public: bool,
+    in_product_scope: bool,
+    in_build_scope: bool
+) -> u8
+    terminates?
+{
+    match is_public && in_build_scope {
+        true -> DATA_INVENTORY_REFUSE_BUILD_PUBLIC,
+        false ->
+            match is_boundary_opaque && (in_product_scope || in_build_scope) {
+                true -> DATA_INVENTORY_RECORD_OPAQUE,
+                false -> DATA_INVENTORY_IGNORE
+            }
+    }
+}
+
+public machine declaration_inventory_machine_is_refused(
+    is_selected_build: bool,
+    is_public: bool,
+    supplies_checked_body: bool,
+    in_product_scope: bool,
+    in_build_scope: bool
+) -> bool
+    terminates?
+{
+    !is_selected_build && (is_public || !supplies_checked_body) && !in_product_scope && in_build_scope
+}
+
+public machine project_representation_target(
+    target_profile_code: u8
+) -> RepresentationTargetProjection
+    terminates?
+{
+    match target_profile_code == TARGET_PROFILE_LINUX_ARM64 {
+        true ->
+            RepresentationTargetProjection {
+                admitted: true,
+                architecture: REPRESENTATION_ARCH_AARCH64,
+                object_format: REPRESENTATION_FORMAT_ELF,
+                pointer_size: 8u16,
+                pointer_alignment: 8u16
+            },
+        false ->
+            match target_profile_code == TARGET_PROFILE_LINUX_X64 {
+                true ->
+                    RepresentationTargetProjection {
+                        admitted: true,
+                        architecture: REPRESENTATION_ARCH_X86_64,
+                        object_format: REPRESENTATION_FORMAT_ELF,
+                        pointer_size: 8u16,
+                        pointer_alignment: 8u16
+                    },
+                false ->
+                    match target_profile_code == TARGET_PROFILE_MACOS_ARM64 {
+                        true ->
+                            RepresentationTargetProjection {
+                                admitted: true,
+                                architecture: REPRESENTATION_ARCH_AARCH64,
+                                object_format: REPRESENTATION_FORMAT_MACHO,
+                                pointer_size: 8u16,
+                                pointer_alignment: 8u16
+                            },
+                        false ->
+                            match target_profile_code == TARGET_PROFILE_MACOS_X64 {
+                                true ->
+                                    RepresentationTargetProjection {
+                                        admitted: true,
+                                        architecture: REPRESENTATION_ARCH_X86_64,
+                                        object_format: REPRESENTATION_FORMAT_MACHO,
+                                        pointer_size: 8u16,
+                                        pointer_alignment: 8u16
+                                    },
+                                false ->
+                                    match target_profile_code == TARGET_PROFILE_WINDOWS_X64 || target_profile_code == TARGET_PROFILE_UEFI_X64 {
+                                        true ->
+                                            RepresentationTargetProjection {
+                                                admitted: true,
+                                                architecture: REPRESENTATION_ARCH_X86_64,
+                                                object_format: REPRESENTATION_FORMAT_COFF,
+                                                pointer_size: 8u16,
+                                                pointer_alignment: 8u16
+                                            },
+                                        false ->
+                                            match target_profile_code == TARGET_PROFILE_WINDOWS_ARM64 {
+                                                true ->
+                                                    RepresentationTargetProjection {
+                                                        admitted: true,
+                                                        architecture: REPRESENTATION_ARCH_AARCH64,
+                                                        object_format: REPRESENTATION_FORMAT_COFF,
+                                                        pointer_size: 8u16,
+                                                        pointer_alignment: 8u16
+                                                    },
+                                                false ->
+                                                    match target_profile_code == TARGET_PROFILE_WASM32_WASI || target_profile_code == TARGET_PROFILE_WASM32_FREESTANDING {
+                                                        true ->
+                                                            RepresentationTargetProjection {
+                                                                admitted: true,
+                                                                architecture: REPRESENTATION_ARCH_WASM32,
+                                                                object_format: REPRESENTATION_FORMAT_WASM_MODULE,
+                                                                pointer_size: 4u16,
+                                                                pointer_alignment: 4u16
+                                                            },
+                                                        false ->
+                                                            match target_profile_code == TARGET_PROFILE_WASM32_WASI_P2 {
+                                                                true ->
+                                                                    RepresentationTargetProjection {
+                                                                        admitted: true,
+                                                                        architecture: REPRESENTATION_ARCH_WASM32,
+                                                                        object_format: REPRESENTATION_FORMAT_WASM_COMPONENT,
+                                                                        pointer_size: 4u16,
+                                                                        pointer_alignment: 4u16
+                                                                    },
+                                                                false ->
+                                                                    match target_profile_code == TARGET_PROFILE_WASM64_WASI || target_profile_code == TARGET_PROFILE_WASM64_FREESTANDING {
+                                                                        true ->
+                                                                            RepresentationTargetProjection {
+                                                                                admitted: true,
+                                                                                architecture: REPRESENTATION_ARCH_WASM64,
+                                                                                object_format: REPRESENTATION_FORMAT_WASM_MODULE,
+                                                                                pointer_size: 8u16,
+                                                                                pointer_alignment: 8u16
+                                                                            },
+                                                                        false ->
+                                                                            RepresentationTargetProjection {
+                                                                                admitted: false,
+                                                                                architecture: 0u8,
+                                                                                object_format: 0u8,
+                                                                                pointer_size: 0u16,
+                                                                                pointer_alignment: 0u16
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_preparation_stage(
+    has_executed_entry: bool,
+    has_observation_summary: bool,
+    has_accepted_build: bool,
+    entry_is_machine: bool,
+    has_callable_contract: bool,
+    callable_identity_matches: bool
+) -> bool
+    terminates?
+{
+    has_executed_entry && has_observation_summary && has_accepted_build && entry_is_machine && has_callable_contract && callable_identity_matches
+}
+
+public machine validate_restricted_build_request_target(
+    has_selected_target: bool,
+    selected_target_id: u64,
+    reviewed_target_id: u64
+) -> bool
+    terminates?
+{
+    !has_selected_target || selected_target_id == reviewed_target_id
+}

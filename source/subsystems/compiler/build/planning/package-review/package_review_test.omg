@@ -6,6 +6,7 @@ use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
 use {compiler_build_providers}/acceptance.omg as acc;
 use authority_review.omg as ar;
 use declaration_review.omg as dr;
+use policy_and_preparations.omg as pp;
 
 public data PackageReviewTestBufs {
     graph: |ar|::CsrCallGraph;
@@ -348,4 +349,55 @@ public machine test_carried_types_exposure_promotion_and_service_joins(
     let lk4: |dr|::ReviewedServiceLookup = |dr|::reviewed_service_lookup(@svcs[..], 4u32);
     require_true(lk4.found && lk4.slot == 1u64);
     require_true(!|dr|::reviewed_service_lookup(@svcs[..], 5u32).found);
+}
+
+public machine test_policy_inventory_target_projection_and_preparations(
+    bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|pp|::validate_policy_activation_match(true, true, true, true));
+    require_true(!|pp|::validate_policy_activation_match(true, false, true, true));
+
+    require_true(|pp|::validate_build_config_inventory(false, false, false, false));
+    require_true(!|pp|::validate_build_config_inventory(false, true, false, false));
+
+    require_true(|pp|::is_unowned_toolchain_sealed_intrinsic(true, true, false, false, true, false));
+    require_true(!|pp|::is_unowned_toolchain_sealed_intrinsic(true, true, true, false, true, false));
+    require_true(!|pp|::is_unowned_toolchain_sealed_intrinsic(true, true, false, false, true, true));
+
+    require_true(|pp|::is_retained_native_callback_application(true, true, true, true, true));
+    require_true(!|pp|::is_retained_native_callback_application(false, true, true, true, true));
+    require_true(!|pp|::is_retained_native_callback_application(true, true, true, true, false));
+
+    require_true(|pp|::validate_module_authority_inventory(false, false, false, false, false, false, false) == |pp|::MODULE_INVENTORY_OK);
+    require_true(|pp|::validate_module_authority_inventory(true, false, false, false, false, false, false) == |pp|::MODULE_INVENTORY_REFUSED_BOUNDARY_AUTHORITY);
+    require_true(|pp|::validate_module_authority_inventory(false, false, false, false, false, false, true) == |pp|::MODULE_INVENTORY_REFUSED_REGISTER_ACCESS);
+
+    require_true(|pp|::classify_declaration_inventory_data(true, false, true, false) == |pp|::DATA_INVENTORY_RECORD_OPAQUE);
+    require_true(|pp|::classify_declaration_inventory_data(true, true, false, true) == |pp|::DATA_INVENTORY_REFUSE_BUILD_PUBLIC);
+    require_true(|pp|::classify_declaration_inventory_data(false, false, true, false) == |pp|::DATA_INVENTORY_IGNORE);
+
+    require_true(|pp|::declaration_inventory_machine_is_refused(false, true, true, false, true));
+    require_true(|pp|::declaration_inventory_machine_is_refused(false, false, false, false, true));
+    require_true(!|pp|::declaration_inventory_machine_is_refused(false, false, true, false, true));
+    require_true(!|pp|::declaration_inventory_machine_is_refused(true, true, true, false, true));
+    require_true(!|pp|::declaration_inventory_machine_is_refused(false, true, true, true, true));
+
+    let mac_arm: |pp|::RepresentationTargetProjection = |pp|::project_representation_target(|pp|::TARGET_PROFILE_MACOS_ARM64);
+    require_true(mac_arm.admitted && mac_arm.architecture == |pp|::REPRESENTATION_ARCH_AARCH64 && mac_arm.object_format == |pp|::REPRESENTATION_FORMAT_MACHO
+        && mac_arm.pointer_size == 8u16);
+    let wasm32_p2: |pp|::RepresentationTargetProjection = |pp|::project_representation_target(|pp|::TARGET_PROFILE_WASM32_WASI_P2);
+    require_true(wasm32_p2.admitted && wasm32_p2.architecture == |pp|::REPRESENTATION_ARCH_WASM32 && wasm32_p2.object_format == |pp|::REPRESENTATION_FORMAT_WASM_COMPONENT
+        && wasm32_p2.pointer_size == 4u16);
+    let alpha: |pp|::RepresentationTargetProjection = |pp|::project_representation_target(|pp|::TARGET_PROFILE_ALPHA_BOOTSTRAP);
+    require_true(!alpha.admitted);
+
+    require_true(|pp|::validate_preparation_stage(true, true, true, true, true, true));
+    require_true(!|pp|::validate_preparation_stage(true, false, true, true, true, true));
+    require_true(|pp|::validate_restricted_build_request_target(false, 99u64, 7u64));
+    require_true(|pp|::validate_restricted_build_request_target(true, 7u64, 7u64));
+    require_true(!|pp|::validate_restricted_build_request_target(true, 8u64, 7u64));
 }
