@@ -396,15 +396,39 @@ machine x64_case_payload_keeps_tag(
     cs.ok = true;
     let implicit: bool = |emit|::emit_x64(prog, ir, cs, |obuf|::ABI_SYSV64, out);
     let implicit_len: u64 = out.len;
-    let implicit_bytes: [u8; 65536] = out.bytes;
+    mutable implicit_bytes: [u8; 128];
+    save_code(@out.bytes[..], @mutable implicit_bytes[..], implicit_len, 0);
     transition arg > 0 && arg < 512 {
         true -> {
             ir.call_arg_offs[arg] = 8;
             let explicit: bool = |emit|::emit_x64(prog, ir, cs, |obuf|::ABI_SYSV64, out);
-            require_true(implicit && explicit && out.len > 0 && out.len == implicit_len && same_code(@implicit_bytes[..], @out.bytes[..], out.len, 0))
+            require_true(implicit && explicit && out.len > 0 && out.len <= 128 && out.len == implicit_len && same_code(
+                @implicit_bytes[..],
+                @out.bytes[..],
+                out.len,
+                0
+            ))
         },
         _ -> require_true(false)
     }
+    machine save_code(
+        a: @[u8],
+        b: @mutable [u8],
+        size: u64,
+        i: u64
+    )
+        terminates?
+    {
+        transition i < size && i < a.length && i < b.length {
+            true -> {
+                b[i] = a[i];
+                save_code(a, b, size, i + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+
     machine same_code(
         a: @[u8],
         b: @[u8],
