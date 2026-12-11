@@ -432,9 +432,7 @@ public machine encode_aapcs64_frame_protocol(
     epilogue_out: @mutable [u8],
     prologue_steps_out: @mutable [|fu|::FrameProtocolStep],
     epilogue_steps_out: @mutable [|fu|::FrameProtocolStep]
-) -> EncodedFrameResult
-    terminates?
-{
+) -> EncodedFrameResult {
     let model_ok: bool = |af|::digest32_eq(model_identity, canonical_model_identity);
     let plan: |tfp|::Aarch64FramePlanResult = |tfp|::plan_aapcs64_frame_protocol(model_ok, frame_size_bytes, probe, slots);
     transition plan.error != |tfp|::FRAME_OK {
@@ -806,7 +804,6 @@ public machine encode_aarch64_frame_memory(
     out: @mutable [u8]
 ) -> SmallEncodedResult
     ensures result.len <= out.length
-    terminates?
 {
     transition |af|::digest32_eq(model_identity, canonical_model_identity) {
         true -> {
@@ -837,7 +834,6 @@ public machine encode_aarch64_pointer_memory(
     out: @mutable [u8]
 ) -> SmallEncodedResult
     ensures result.len <= out.length
-    terminates?
 {
     transition |af|::digest32_eq(model_identity, canonical_model_identity) {
         true -> {
@@ -865,7 +861,6 @@ public machine encode_aarch64_frame_address(
     out: @mutable [u8]
 ) -> SmallEncodedResult
     ensures result.len <= out.length
-    terminates?
 {
     transition |af|::digest32_eq(model_identity, canonical_model_identity) {
         true -> {
@@ -895,7 +890,6 @@ public machine encode_aarch64_aligned_frame_address(
     out: @mutable [u8]
 ) -> SmallEncodedResult
     ensures result.len <= out.length
-    terminates?
 {
     transition |af|::digest32_eq(model_identity, canonical_model_identity) {
         true -> {
@@ -923,7 +917,6 @@ public machine encode_aarch64_integer_constant(
     out: @mutable [u8]
 ) -> SmallEncodedResult
     ensures result.len <= out.length
-    terminates?
 {
     transition |af|::digest32_eq(model_identity, canonical_model_identity) {
         true -> {
