@@ -110,20 +110,22 @@ pub(super) fn lower_integer_math_relation_with_carrier(
 /// a relation between two bare literals, such as `160 <= 0` derived under the
 /// impossible case `224 == 0`, names no carrier to lower into, and only the
 /// claimed `u8` relation does.
-fn is_fixed_relation(proposition: &Proposition) -> bool {
-    matches!(
-        proposition,
-        Proposition::Equal(..) | Proposition::LessThan(..) | Proposition::LessOrEqual(..)
-    )
+fn fixed_relation_tag(proposition: &Proposition) -> Option<u8> {
+    match proposition {
+        Proposition::Equal(..) => Some(0),
+        Proposition::LessThan(..) => Some(1),
+        Proposition::LessOrEqual(..) => Some(2),
+        _ => None,
+    }
 }
 
-fn is_math_relation(proposition: &Proposition) -> bool {
-    matches!(
-        proposition,
-        Proposition::IntegerMathEqual(..)
-            | Proposition::IntegerMathLessThan(..)
-            | Proposition::IntegerMathLessOrEqual(..)
-    )
+fn math_relation_tag(proposition: &Proposition) -> Option<u8> {
+    match proposition {
+        Proposition::IntegerMathEqual(..) => Some(0),
+        Proposition::IntegerMathLessThan(..) => Some(1),
+        Proposition::IntegerMathLessOrEqual(..) => Some(2),
+        _ => None,
+    }
 }
 
 pub(crate) fn propositions_match_under_integer_math_normalization(
@@ -133,20 +135,33 @@ pub(crate) fn propositions_match_under_integer_math_normalization(
     if retained == requested {
         return true;
     }
-    if is_fixed_relation(retained) && is_math_relation(requested) {
-        return lift_fixed_integer_relation(retained).as_ref() == Some(requested);
+    if let (Some(rk), Some(qk)) = (fixed_relation_tag(retained), math_relation_tag(requested)) {
+        return rk == qk && lift_fixed_integer_relation(retained).as_ref() == Some(requested);
     }
-    if is_math_relation(retained) && is_fixed_relation(requested) {
-        return lift_fixed_integer_relation(requested).as_ref() == Some(retained)
-            || lower_integer_math_relation(retained).as_ref() == Some(requested);
+    if let (Some(rk), Some(qk)) = (math_relation_tag(retained), fixed_relation_tag(requested)) {
+        return rk == qk
+            && (lift_fixed_integer_relation(requested).as_ref() == Some(retained)
+                || lower_integer_math_relation(retained).as_ref() == Some(requested));
     }
     false
 }
 
 fn lift_fixed_integer_term(term: &ScalarTerm) -> Option<IntegerMathTerm> {
-    exact_ring_carrier(&term.scalar_type().as_integer()?)
-        .then(|| IntegerMathTerm::embed(term.clone()))
-        .flatten()
+    let integer = term.scalar_type().as_integer()?;
+    if !exact_ring_carrier(&integer) {
+        return None;
+    }
+    Some(match term {
+        ScalarTerm::Value {
+            id,
+            scalar_type: ScalarType::Integer(source_type),
+        } => IntegerMathTerm::MathValue {
+            source_type: *source_type,
+            value: *id,
+        },
+        ScalarTerm::Integer { value, .. } => IntegerMathTerm::literal(*value),
+        _ => IntegerMathTerm::Embed(Box::new(term.clone())),
+    })
 }
 
 fn exact_ring_carrier(scalar_type: &IntegerType) -> bool {

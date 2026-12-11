@@ -8,7 +8,10 @@ const SMALL_CHAIN_CYCLE_LIMIT: usize = 16;
 const DENSE_VALUE_ID_BITSET_LIMIT: usize = 4096;
 
 enum SeenValueIds {
-    Small(Vec<ValueId>),
+    Small {
+        ids: [u64; SMALL_CHAIN_CYCLE_LIMIT + 1],
+        len: usize,
+    },
     Dense {
         words: Vec<u64>,
         overflow: Vec<ValueId>,
@@ -18,7 +21,10 @@ enum SeenValueIds {
 impl SeenValueIds {
     fn with_root(steps_len: usize, root: ValueId) -> Self {
         let mut seen = if steps_len <= SMALL_CHAIN_CYCLE_LIMIT {
-            Self::Small(Vec::with_capacity(steps_len + 1))
+            Self::Small {
+                ids: [0; SMALL_CHAIN_CYCLE_LIMIT + 1],
+                len: 0,
+            }
         } else {
             Self::Dense {
                 words: Vec::new(),
@@ -32,11 +38,13 @@ impl SeenValueIds {
 
     fn insert(&mut self, id: ValueId) -> bool {
         match self {
-            Self::Small(ids) => {
-                if ids.contains(&id) {
+            Self::Small { ids, len } => {
+                let raw = id.get();
+                if ids[..*len].contains(&raw) {
                     false
                 } else {
-                    ids.push(id);
+                    ids[*len] = raw;
+                    *len += 1;
                     true
                 }
             }

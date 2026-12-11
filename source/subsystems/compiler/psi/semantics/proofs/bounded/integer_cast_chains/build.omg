@@ -1,0 +1,8 @@
+use integer_cast_chains_test.omg as icctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_bounded_integer_cast_chains" };
+    _ = builder.tests.group::<|icctest|::IntegerCastChainsTests::run>();
+}

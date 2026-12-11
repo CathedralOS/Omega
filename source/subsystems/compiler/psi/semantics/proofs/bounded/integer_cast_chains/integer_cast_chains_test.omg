@@ -1,0 +1,243 @@
+use integer_cast_chains.omg as icc;
+
+public trait IntegerCastChainsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_cast_chain_intervals_and_cycles()
+    satisfies IntegerCastChainsTests::run
+    crashes? Trap
+{
+    let i16_c: |icc|::CastCarrier = |icc|::CastCarrier {
+        kind: |icc|::CARRIER_FIXED,
+        is_signed: true,
+        bits: 16u32,
+        param_id: 0u32
+    };
+    let u8_c: |icc|::CastCarrier = |icc|::CastCarrier {
+        kind: |icc|::CARRIER_FIXED,
+        is_signed: false,
+        bits: 8u32,
+        param_id: 0u32
+    };
+    let i8_c: |icc|::CastCarrier = |icc|::CastCarrier {
+        kind: |icc|::CARRIER_FIXED,
+        is_signed: true,
+        bits: 8u32,
+        param_id: 0u32
+    };
+    let i32_c: |icc|::CastCarrier = |icc|::CastCarrier {
+        kind: |icc|::CARRIER_FIXED,
+        is_signed: true,
+        bits: 32u32,
+        param_id: 0u32
+    };
+
+    // Valid chain: i16 -> exact_cast u8 -> exact_cast i8 -> widen i32
+    // Surviving root interval: [-32768,32767] & [0,255] & [-128,127] & [-2^31,2^31-1] = [0, 127]
+    mutable steps: [|icc|::CastStepAxiom; 3];
+    steps[0u64] = |icc|::CastStepAxiom {
+        axiom_idx: 1u32,
+        next_val_id: 2u32,
+        operand_val_id: 1u32,
+        source_carrier: i16_c,
+        target_carrier: u8_c,
+        is_exact_cast: true
+    };
+    steps[1u64] = |icc|::CastStepAxiom {
+        axiom_idx: 2u32,
+        next_val_id: 3u32,
+        operand_val_id: 2u32,
+        source_carrier: u8_c,
+        target_carrier: i8_c,
+        is_exact_cast: true
+    };
+    steps[2u64] = |icc|::CastStepAxiom {
+        axiom_idx: 5u32,
+        next_val_id: 4u32,
+        operand_val_id: 3u32,
+        source_carrier: i8_c,
+        target_carrier: i32_c,
+        is_exact_cast: false
+    };
+
+    let ch: |icc|::CheckedCastChain = |icc|::check_integer_cast_chain_witness(1u32, i16_c, 4u32, @steps[..]);
+    require_true(ch.ok && ch.has_surviving);
+    require_true(ch.surviving_min == 0i64 && ch.surviving_max == 127i64);
+
+    // Non-canonical axiom order rejected
+    steps[1u64].axiom_idx = 1u32;
+    let bad_ord: |icc|::CheckedCastChain = |icc|::check_integer_cast_chain_witness(1u32, i16_c, 4u32, @steps[..]);
+    require_true(!bad_ord.ok && bad_ord.err_code == |icc|::ERR_NON_CANONICAL_ORDER);
+
+    // Cycle back to root rejected
+    steps[1u64].axiom_idx = 2u32;
+    steps[2u64].next_val_id = 1u32;
+    let bad_cyc: |icc|::CheckedCastChain = |icc|::check_integer_cast_chain_witness(1u32, i16_c, 1u32, @steps[..]);
+    require_true(!bad_cyc.ok && bad_cyc.err_code == |icc|::ERR_CYCLIC_VALUE);
+}
+
+public machine test_param_width_and_cast_bound_conversion()
+    satisfies IntegerCastChainsTests::run
+    crashes? Trap
+{
+    let u32_c: |icc|::CastCarrier = |icc|::CastCarrier {
+        kind: |icc|::CARRIER_FIXED,
+        is_signed: false,
+        bits: 32u32,
+        param_id: 0u32
+    };
+    let u8_c: |icc|::CastCarrier = |icc|::CastCarrier {
+        kind: |icc|::CARRIER_FIXED,
+        is_signed: false,
+        bits: 8u32,
+        param_id: 0u32
+    };
+    let param_c: |icc|::CastCarrier = |icc|::CastCarrier {
+        kind: |icc|::CARRIER_PARAM_WIDTH,
+        is_signed: false,
+        bits: 0u32,
+        param_id: 7u32
+    };
+
+    // Parameter-width target preserves root interval without narrowing
+    require_true(|icc|::parameter_width_target(u32_c, param_c));
+    require_true(|icc|::partial_cast(u32_c, param_c));
+
+    mutable psteps: [|icc|::CastStepAxiom; 1];
+    psteps[0u64] = |icc|::CastStepAxiom {
+        axiom_idx: 0u32,
+        next_val_id: 2u32,
+        operand_val_id: 1u32,
+        source_carrier: u32_c,
+        target_carrier: param_c,
+        is_exact_cast: true
+    };
+    let pch: |icc|::CheckedCastChain = |icc|::check_integer_cast_chain_witness(1u32, u32_c, 2u32, @psteps[..]);
+    require_true(pch.ok && pch.has_surviving && pch.surviving_min == 0i64 && pch.surviving_max == 4294967295i64);
+
+    // Narrowing cast u32 -> u8 transports v1 <= 42 to v2 <= 42, rejects strengthening to 41
+    mutable nsteps: [|icc|::CastStepAxiom; 1];
+    nsteps[0u64] = |icc|::CastStepAxiom {
+        axiom_idx: 0u32,
+        next_val_id: 2u32,
+        operand_val_id: 1u32,
+        source_carrier: u32_c,
+        target_carrier: u8_c,
+        is_exact_cast: true
+    };
+    let nch: |icc|::CheckedCastChain = |icc|::check_integer_cast_chain_witness(1u32, u32_c, 2u32, @nsteps[..]);
+    require_true(nch.ok);
+
+    let root_b: |icc|::SimpleRel = |icc|::SimpleRel {
+        is_math: false,
+        kind: |icc|::REL_LE,
+        left: |icc|::RelEndpoint { is_value: true, val_id: 1u32, lit_val: 0i64, carrier: u32_c },
+        right: |icc|::RelEndpoint {
+            is_value: false,
+            val_id: 0u32,
+            lit_val: 42i64,
+            carrier: u32_c
+        }
+    };
+    let target_ok: |icc|::SimpleRel = |icc|::SimpleRel {
+        is_math: false,
+        kind: |icc|::REL_LE,
+        left: |icc|::RelEndpoint { is_value: true, val_id: 2u32, lit_val: 0i64, carrier: u8_c },
+        right: |icc|::RelEndpoint { is_value: false, val_id: 0u32, lit_val: 42i64, carrier: u8_c }
+    };
+    let target_strong: |icc|::SimpleRel = |icc|::SimpleRel {
+        is_math: false,
+        kind: |icc|::REL_LE,
+        left: |icc|::RelEndpoint { is_value: true, val_id: 2u32, lit_val: 0i64, carrier: u8_c },
+        right: |icc|::RelEndpoint { is_value: false, val_id: 0u32, lit_val: 41i64, carrier: u8_c }
+    };
+    require_true(|icc|::check_integer_cast_bound_conversion(nch, root_b, target_ok));
+    require_true(!|icc|::check_integer_cast_bound_conversion(nch, root_b, target_strong));
+}
+
+public machine test_math_normalization_matching()
+    satisfies IntegerCastChainsTests::run
+    crashes? Trap
+{
+    let u8_c: |icc|::CastCarrier = |icc|::CastCarrier {
+        kind: |icc|::CARRIER_FIXED,
+        is_signed: false,
+        bits: 8u32,
+        param_id: 0u32
+    };
+    let math_c: |icc|::CastCarrier = |icc|::CastCarrier {
+        kind: |icc|::CARRIER_UNBOUNDED,
+        is_signed: true,
+        bits: 0u32,
+        param_id: 0u32
+    };
+
+    let fixed_le: |icc|::SimpleRel = |icc|::SimpleRel {
+        is_math: false,
+        kind: |icc|::REL_LE,
+        left: |icc|::RelEndpoint { is_value: true, val_id: 1u32, lit_val: 0i64, carrier: u8_c },
+        right: |icc|::RelEndpoint { is_value: false, val_id: 0u32, lit_val: 10i64, carrier: u8_c }
+    };
+    let math_le: |icc|::SimpleRel = |icc|::SimpleRel {
+        is_math: true,
+        kind: |icc|::REL_LE,
+        left: |icc|::RelEndpoint { is_value: true, val_id: 1u32, lit_val: 0i64, carrier: u8_c },
+        right: |icc|::RelEndpoint {
+            is_value: false,
+            val_id: 0u32,
+            lit_val: 10i64,
+            carrier: math_c
+        }
+    };
+    let math_lt: |icc|::SimpleRel = |icc|::SimpleRel {
+        is_math: true,
+        kind: |icc|::REL_LT,
+        left: |icc|::RelEndpoint { is_value: true, val_id: 1u32, lit_val: 0i64, carrier: u8_c },
+        right: |icc|::RelEndpoint {
+            is_value: false,
+            val_id: 0u32,
+            lit_val: 10i64,
+            carrier: math_c
+        }
+    };
+    // Symmetric equality matches across fixed/math
+    let fixed_eq: |icc|::SimpleRel = |icc|::SimpleRel {
+        is_math: false,
+        kind: |icc|::REL_EQ,
+        left: |icc|::RelEndpoint { is_value: true, val_id: 1u32, lit_val: 0i64, carrier: u8_c },
+        right: |icc|::RelEndpoint { is_value: false, val_id: 0u32, lit_val: 10i64, carrier: u8_c }
+    };
+    let math_eq_rev: |icc|::SimpleRel = |icc|::SimpleRel {
+        is_math: true,
+        kind: |icc|::REL_EQ,
+        left: |icc|::RelEndpoint {
+            is_value: false,
+            val_id: 0u32,
+            lit_val: 10i64,
+            carrier: math_c
+        },
+        right: |icc|::RelEndpoint { is_value: true, val_id: 1u32, lit_val: 0i64, carrier: u8_c }
+    };
+
+    require_true(|icc|::propositions_match_under_math_normalization(fixed_le, math_le));
+    require_true(|icc|::propositions_match_under_math_normalization(math_le, fixed_le));
+    require_true(!|icc|::propositions_match_under_math_normalization(fixed_le, math_lt));
+    require_true(|icc|::propositions_match_under_math_normalization(fixed_eq, math_eq_rev));
+}
