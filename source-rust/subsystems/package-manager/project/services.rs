@@ -69,12 +69,15 @@ impl SourceServices<'_, '_, '_> {
         ordinal: usize,
     ) -> Result<usize, CompileFailure> {
         let key = (purpose, ordinal);
-        if let Ok(prepared_request_index) = self
+        let request_insertion_index = match self
             .requests
             .binary_search_by_key(&key, |(entry, _)| *entry)
         {
-            return Ok(self.requests[prepared_request_index].1.settled);
-        }
+            Ok(prepared_request_index) => {
+                return Ok(self.requests[prepared_request_index].1.settled);
+            }
+            Err(insertion_index) => insertion_index,
+        };
         let (backing, alias) = issued
             .iter()
             .filter_map(|issued| match issued.request() {
@@ -125,18 +128,11 @@ impl SourceServices<'_, '_, '_> {
             settled: settled_source_index,
             acquisition: child,
         };
-        if self.requests.last().is_none_or(|(last, _)| *last < key) {
+        if request_insertion_index == self.requests.len() {
             self.requests.push((key, prepared));
         } else {
-            match self
-                .requests
-                .binary_search_by_key(&key, |(entry, _)| *entry)
-            {
-                Ok(prepared_request_index) => self.requests[prepared_request_index].1 = prepared,
-                Err(request_insertion_index) => self
-                    .requests
-                    .insert(request_insertion_index, (key, prepared)),
-            }
+            self.requests
+                .insert(request_insertion_index, (key, prepared));
         }
         Ok(settled_source_index)
     }
@@ -647,16 +643,13 @@ impl PlanningServices for SourceServices<'_, '_, '_> {
         &mut self,
         handoff: &PackageBuildHandoff,
     ) -> Result<project_build::PlannedProduct, CompileFailure> {
-        let matching: Vec<usize> = self
-            .host
-            .settled
-            .iter()
-            .enumerate()
-            .filter(|(_, settled)| settled.declaration.identity() == handoff.package())
-            .map(|(index, _)| index)
-            .collect();
-        for index in matching {
-            self.host.ensure_live_settled(index).map_err(failure)?;
+        let initial_settled_count = self.host.settled.len();
+        for settled_index in 0..initial_settled_count {
+            if self.host.settled[settled_index].declaration.identity() == handoff.package() {
+                self.host
+                    .ensure_live_settled(settled_index)
+                    .map_err(failure)?;
+            }
         }
         self.host.with_live_handoffs(|sources| {
             for settled in sources
@@ -1071,19 +1064,28 @@ impl HandoffSources<'_> {
         let target = self.profile;
         project_build::with_build_rechecks(|| {
             let mut products = DependencyProducts::default();
-            if child
-                .stored_handoffs
-                .iter()
-                .any(|((stored_purpose, stored_target, _), _)| {
-                    *stored_purpose == purpose && *stored_target == target
-                })
-            {
+            if let Some(first_slot_index) = first_stored_handoff_slot(child, purpose, target) {
                 let inputs = self.dependency_inputs(&child.build, purpose, target, &mut products);
                 products.settle()?;
                 let inputs = inputs?;
-                if let Some(handoff) = stored_handoff(child, purpose, target, &inputs)? {
+                if let Some(handoff) =
+                    stored_handoff_from(child, first_slot_index, purpose, target, &inputs)?
+                {
                     return Ok((inputs, handoff.clone()));
                 }
+                if !child.build.has_live_source() {
+                    return Err(HandoffFailure::NeedsLiveBuild(index));
+                }
+                // Reuse the already-computed `inputs` rather than re-walking dependencies.
+                let pending = child.build.open_pending_for_handoff(inputs)?;
+                let mut handoff_timings = super::planning_timings(self.timings);
+                let handoff = pending.build_handoff_with_timings(target, &mut handoff_timings);
+                let product = pending.settle()?;
+                let handoff = handoff?;
+                let inputs = product
+                    .package_inputs()
+                    .ok_or_else(|| refused("prepared dependency lost its package source"))?;
+                return Ok((inputs.clone(), handoff));
             }
             if !child.build.has_live_source() {
                 return Err(HandoffFailure::NeedsLiveBuild(index));
@@ -1191,24 +1193,43 @@ impl HandoffSources<'_> {
     }
 }
 
+fn first_stored_handoff_slot(
+    child: &SettledSource,
+    purpose: DependencyPurpose,
+    target: target::TargetProfile,
+) -> Option<usize> {
+    child
+        .stored_handoffs
+        .iter()
+        .position(|((stored_purpose, stored_target, _), _)| {
+            *stored_purpose == purpose && *stored_target == target
+        })
+}
+
+fn stored_handoff_from<'a>(
+    child: &'a SettledSource,
+    first_slot_index: usize,
+    purpose: DependencyPurpose,
+    target: target::TargetProfile,
+    inputs: &PackageCompilationInputs,
+) -> Result<Option<&'a PackageBuildHandoff>, CompileFailure> {
+    let digest = super::bundled_store::compilation_inputs_digest(inputs).map_err(refused)?;
+    Ok(child.stored_handoffs[first_slot_index..]
+        .iter()
+        .find(|((stored_purpose, stored_target, stored_digest), _)| {
+            *stored_purpose == purpose && *stored_target == target && *stored_digest == digest
+        })
+        .map(|(_, handoff)| handoff))
+}
+
 fn stored_handoff<'a>(
     child: &'a SettledSource,
     purpose: DependencyPurpose,
     target: target::TargetProfile,
     inputs: &PackageCompilationInputs,
 ) -> Result<Option<&'a PackageBuildHandoff>, CompileFailure> {
-    let mut candidates = child
-        .stored_handoffs
-        .iter()
-        .filter(|((stored_purpose, stored_target, _), _)| {
-            *stored_purpose == purpose && *stored_target == target
-        })
-        .peekable();
-    if candidates.peek().is_none() {
+    let Some(first_slot_index) = first_stored_handoff_slot(child, purpose, target) else {
         return Ok(None);
-    }
-    let digest = super::bundled_store::compilation_inputs_digest(inputs).map_err(refused)?;
-    Ok(candidates
-        .find(|((_, _, stored_digest), _)| *stored_digest == digest)
-        .map(|(_, handoff)| handoff))
+    };
+    stored_handoff_from(child, first_slot_index, purpose, target, inputs)
 }
