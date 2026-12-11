@@ -10,8 +10,8 @@ fn integer() -> IntegerType {
     IntegerType::new(IntegerSign::Unsigned, 64).unwrap()
 }
 
-fn literal(n: u64) -> ScalarTerm {
-    ScalarTerm::integer(integer(), IntegerValue::Unsigned(n.into())).unwrap()
+fn literal(value: u64) -> ScalarTerm {
+    ScalarTerm::integer(integer(), IntegerValue::Unsigned(value.into())).unwrap()
 }
 
 fn on_small_stack(test: fn()) {
@@ -27,11 +27,11 @@ fn on_small_stack(test: fn()) {
 fn cloning_a_deep_arithmetic_premise_preserves_every_operand() {
     on_small_stack(|| {
         let mut sum = literal(0);
-        for n in 1..=DEPTH {
+        for operand_value in 1..=DEPTH {
             sum = ScalarTerm::ExactIntegerAdd {
                 scalar_type: integer(),
                 left: Box::new(sum),
-                right: Box::new(literal(n)),
+                right: Box::new(literal(operand_value)),
             };
         }
         let original = Proposition::Equal(sum, literal(7));
@@ -44,7 +44,7 @@ fn cloning_a_deep_arithmetic_premise_preserves_every_operand() {
             };
             assert_eq!(*other, literal(7));
             let mut sum = std::mem::replace(sum_slot, ScalarTerm::Boolean(false));
-            for n in (1..=DEPTH).rev() {
+            for operand_value in (1..=DEPTH).rev() {
                 let ScalarTerm::ExactIntegerAdd {
                     scalar_type,
                     left,
@@ -54,7 +54,7 @@ fn cloning_a_deep_arithmetic_premise_preserves_every_operand() {
                     panic!("expected addition")
                 };
                 assert_eq!(*scalar_type, integer());
-                assert_eq!(right.as_ref(), &literal(n));
+                assert_eq!(right.as_ref(), &literal(operand_value));
                 sum = std::mem::replace(left.as_mut(), ScalarTerm::Boolean(false));
             }
             assert_eq!(sum, literal(0));
@@ -145,11 +145,11 @@ fn deep_scalar_terms_compare_order_and_hash_on_one_megabyte_stack() {
     on_one_megabyte_stack(|| {
         let build_add = |seed: u64| {
             let mut sum = literal(seed);
-            for n in 1..=DEPTH {
+            for operand_value in 1..=DEPTH {
                 sum = ScalarTerm::ExactIntegerAdd {
                     scalar_type: integer(),
                     left: Box::new(sum),
-                    right: Box::new(literal(n)),
+                    right: Box::new(literal(operand_value)),
                 };
             }
             sum
@@ -237,11 +237,11 @@ fn deep_propositions_order_and_hash_on_one_megabyte_stack() {
     on_one_megabyte_stack(|| {
         let build_prop = |seed: u64| {
             let mut sum = literal(seed);
-            for n in 1..=DEPTH {
+            for operand_value in 1..=DEPTH {
                 sum = ScalarTerm::ExactIntegerAdd {
                     scalar_type: integer(),
                     left: Box::new(sum),
-                    right: Box::new(literal(n)),
+                    right: Box::new(literal(operand_value)),
                 };
             }
             let mut prop = Proposition::Equal(sum, literal(7));
@@ -285,8 +285,8 @@ fn deep_proof_terms_clone_compare_order_and_hash_on_one_megabyte_stack() {
     on_one_megabyte_stack(|| {
         let build_term = |seed: u32| {
             let mut term = ProofTerm::Formal { position: seed };
-            for i in 0..DEPTH {
-                if i % 2 == 0 {
+            for nesting_level in 0..DEPTH {
+                if nesting_level % 2 == 0 {
                     term = ProofTerm::Array {
                         type_identity: "A".into(),
                         elements: vec![term],
@@ -325,8 +325,8 @@ fn deep_content_scalars_clone_compare_order_hash_and_fingerprint_on_one_megabyte
     on_one_megabyte_stack(|| {
         let build_scalar = |seed: &str| {
             let mut scalar = ContentProjectionScalar::Natural(seed.into());
-            for i in 0..DEPTH {
-                if i % 2 == 0 {
+            for nesting_level in 0..DEPTH {
+                if nesting_level % 2 == 0 {
                     scalar = ContentProjectionScalar::Successor(Box::new(scalar));
                 } else {
                     scalar = ContentProjectionScalar::Add(
