@@ -9,8 +9,8 @@ use crate::lowering::{
 };
 use arena::{IdTable, NumericId};
 use proof_admission::{
-    AcceptedFactRoute, EvidenceRoute, MathematicalCoreDecision, Obligation, ObligationClass,
-    ProofEvidenceEnvelope, verify_obligation,
+    AcceptedFactRoute, ProofEvidenceEnvelope, EvidenceRoute, MathematicalCoreDecision, Obligation,
+    ObligationClass, verify_obligation,
 };
 use semantic_vocabulary::{
     IntegerSign, IntegerType, IntegerValue, MachineId, ObligationId, Proposition,
@@ -3021,12 +3021,7 @@ fn a_scalar_local_without_an_initializer_is_established_as_zero() {
     assert_eq!(read_equals(tables, home_read(&elaboration)), Some(zero));
     let required = verdicts_of(&elaboration, &result);
     assert_eq!(required.len(), 1);
-    assert_kernel_checked(
-        &elaboration,
-        1,
-        required[0].0,
-        proof_evidence(required[0].1),
-    );
+    assert_kernel_checked(&elaboration, 1, required[0].0, proof_evidence(required[0].1));
     // f() -> u32 { mutable x: u32; x = 3; x }: the store replaces the zero,
     // and the read equals the stored value.
     let (elaboration, result) = run_places(vec![unwritten(vec![
@@ -4034,12 +4029,7 @@ fn a_sum_local_without_an_initializer_is_its_first_case_with_a_zeroed_payload() 
     assert_eq!(*held, number(0));
     let required = verdicts_of(&elaboration, &result);
     assert_eq!(required.len(), 1);
-    assert_kernel_checked(
-        &elaboration,
-        1,
-        required[0].0,
-        proof_evidence(required[0].1),
-    );
+    assert_kernel_checked(&elaboration, 1, required[0].0, proof_evidence(required[0].1));
     // A payload of a case the zero value is not is not established: the
     // zero value of `Shape` is `Dot`, never `Pair`.
     let (_, _, verdicts) = sum_uses(
@@ -4606,12 +4596,7 @@ fn a_data_local_without_an_initializer_is_established_as_zero_when_zero_satisfie
     let tables = elaboration.tables.machines.get(id(1)).unwrap();
     assert_read_equation(tables, field_reads(&elaboration)[0], number(0));
     let required = verdicts_of(&elaboration, &result);
-    assert_kernel_checked(
-        &elaboration,
-        1,
-        required[0].0,
-        proof_evidence(required[0].1),
-    );
+    assert_kernel_checked(&elaboration, 1, required[0].0, proof_evidence(required[0].1));
 }
 
 #[test]
@@ -4748,12 +4733,7 @@ fn a_read_of_an_established_value_carries_the_clause_of_the_one_field_it_reads()
         [at_most_value(observed.1, 5)]
     );
     let required = verdicts_of(&elaboration, &result);
-    assert_kernel_checked(
-        &elaboration,
-        1,
-        required[0].0,
-        proof_evidence(required[0].1),
-    );
+    assert_kernel_checked(&elaboration, 1, required[0].0, proof_evidence(required[0].1));
 
     // g(s: Span, p: Paired) -> u32 { s.low & p.neighbor & p.value }
     // `low <= high` relates two fields and is no premise on one read; the
@@ -4898,12 +4878,7 @@ fn a_dispatched_payload_of_an_established_value_carries_its_clause_under_the_sel
         [(edge, at_most_value(value, 255))]
     );
     let required = verdicts_of(&elaboration, &result);
-    assert_kernel_checked(
-        &elaboration,
-        1,
-        required[0].0,
-        proof_evidence(required[0].1),
-    );
+    assert_kernel_checked(&elaboration, 1, required[0].0, proof_evidence(required[0].1));
 }
 
 #[test]
@@ -4998,12 +4973,7 @@ fn a_place_this_machine_wrote_lends_no_clause_to_a_read() {
         [at_most_value(observed.1, 5)]
     );
     let required = verdicts_of(&elaboration, &result);
-    assert_kernel_checked(
-        &elaboration,
-        1,
-        required[0].0,
-        proof_evidence(required[0].1),
-    );
+    assert_kernel_checked(&elaboration, 1, required[0].0, proof_evidence(required[0].1));
 }
 
 #[test]
@@ -5090,12 +5060,7 @@ fn a_read_of_what_a_call_returned_carries_its_types_clause() {
         [at_most_value(observed.1, 5)]
     );
     let required = verdicts_of(&elaboration, &result);
-    assert_kernel_checked(
-        &elaboration,
-        1,
-        required[0].0,
-        proof_evidence(required[0].1),
-    );
+    assert_kernel_checked(&elaboration, 1, required[0].0, proof_evidence(required[0].1));
 }
 
 // Entry clauses over a field of a record formal.
@@ -5250,12 +5215,7 @@ fn an_entry_clause_over_a_formals_field_is_known_of_its_entry_content() {
         .collect();
     assert_eq!(stated, [at_most_value(entry, 7)]);
     let required = verdicts_of(&elaboration, &result);
-    assert_kernel_checked(
-        &elaboration,
-        1,
-        required[0].0,
-        proof_evidence(required[0].1),
-    );
+    assert_kernel_checked(&elaboration, 1, required[0].0, proof_evidence(required[0].1));
     // Without the clause nothing bounds the field.
     let (elaboration, result) = reading(Vec::new());
     assert_unproved(verdicts_of(&elaboration, &result)[0].1);
@@ -6269,14 +6229,8 @@ mod reuse {
         let mut consumer = lower(vec![add(10)]).unwrap();
         let mut replay = prepare_replay(&mut consumer, &mut activity).unwrap();
         let started = activity.started();
-        let evidence = reverify(
-            &mut replay,
-            id(1),
-            obligation,
-            &proof_evidence,
-            &mut activity,
-        )
-        .unwrap();
+        let evidence =
+            reverify(&mut replay, id(1), obligation, &proof_evidence, &mut activity).unwrap();
         assert_eq!(activity.started(), started, "reuse started a prover");
         assert!(matches!(
             evidence.fact.route,
@@ -6294,16 +6248,7 @@ mod reuse {
         let mut consumer = lower(program(9)).unwrap();
         let mut activity = ProofSearchActivity::default();
         let mut replay = prepare_replay(&mut consumer, &mut activity).unwrap();
-        assert!(
-            reverify(
-                &mut replay,
-                id(1),
-                obligation,
-                &proof_evidence,
-                &mut activity,
-            )
-            .is_err()
-        );
+        assert!(reverify(&mut replay, id(1), obligation, &proof_evidence, &mut activity,).is_err());
         // The new program's own goal is provable; only the stale proof fails.
         let (_, result) = run(program(9));
         let verdicts = &result.machines.get(id(1)).unwrap().verdicts;
@@ -6318,16 +6263,7 @@ mod reuse {
         let mut consumer = lower(vec![add_of_formals(vec![at_most(2, 100)])]).unwrap();
         let mut activity = ProofSearchActivity::default();
         let mut replay = prepare_replay(&mut consumer, &mut activity).unwrap();
-        assert!(
-            reverify(
-                &mut replay,
-                id(1),
-                obligation,
-                &proof_evidence,
-                &mut activity,
-            )
-            .is_err()
-        );
+        assert!(reverify(&mut replay, id(1), obligation, &proof_evidence, &mut activity,).is_err());
     }
 
     #[test]
@@ -6380,28 +6316,10 @@ mod reuse {
         let mut looser = lower(program(100)).unwrap();
         let mut activity = ProofSearchActivity::default();
         let mut replay = prepare_replay(&mut looser, &mut activity).unwrap();
-        assert!(
-            reverify(
-                &mut replay,
-                id(3),
-                obligation,
-                &proof_evidence,
-                &mut activity,
-            )
-            .is_err()
-        );
+        assert!(reverify(&mut replay, id(3), obligation, &proof_evidence, &mut activity,).is_err());
         let mut same = lower(program(10)).unwrap();
         let mut replay = prepare_replay(&mut same, &mut activity).unwrap();
-        assert!(
-            reverify(
-                &mut replay,
-                id(3),
-                obligation,
-                &proof_evidence,
-                &mut activity,
-            )
-            .is_ok()
-        );
+        assert!(reverify(&mut replay, id(3), obligation, &proof_evidence, &mut activity,).is_ok());
     }
 
     #[test]

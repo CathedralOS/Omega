@@ -2275,7 +2275,8 @@ Psi's semantic format and identity are unchanged by this companion.
 A checked-machine declaration encodes `u32` identity-table indices for the
 exact-owner machine, initial state and semantic declaration; counted `u32`
 parameter-type identity indices; `u32` callable and result-type identity indices;
-a 32-byte contract commitment; then a specialization-presence Boolean. A present
+a 32-byte contract commitment; then the suspension and blocking Booleans and the
+checked machine extension byte described below. A present
 specialization encodes the template nominal identity, original template entry,
 exact authored template callable and template semantic declaration (four `u32`
 identity indices), then its 32-byte commitment. The original template entry is
