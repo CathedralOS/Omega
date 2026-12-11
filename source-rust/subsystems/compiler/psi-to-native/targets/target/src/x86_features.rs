@@ -14,7 +14,7 @@ const X86_DEPLOYMENT_FEATURES_SCHEMA: &[u8] = b"omega.x86-deployment-features.v1
 const X86_SCALAR_FMA_DIFFERENTIAL_SCHEMA: &[u8] = b"omega.x86-scalar-fma-differential.v1";
 const X86_SCALAR_FMA_PROVIDER_SCHEMA: &[u8] = b"omega.x86-scalar-fma-provider.v1";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum X86TargetFeature {
     Sse2,
     Sse3,
@@ -38,6 +38,30 @@ pub enum X86TargetFeature {
 }
 
 impl X86TargetFeature {
+    pub const fn source_case(self) -> &'static str {
+        match self {
+            Self::Sse2 => "Sse2",
+            Self::Sse3 => "Sse3",
+            Self::Ssse3 => "Ssse3",
+            Self::Sse4_1 => "Sse4_1",
+            Self::Sse4_2 => "Sse4_2",
+            Self::Avx => "Avx",
+            Self::Avx2 => "Avx2",
+            Self::Fma3 => "Fma",
+            Self::Pclmulqdq => "Pclmulqdq",
+            Self::Avx512f => "Avx512f",
+            Self::Avx512bw => "Avx512bw",
+            Self::Avx512dq => "Avx512dq",
+            Self::Avx512vl => "Avx512vl",
+            Self::F16c => "F16c",
+            Self::AvxVnni => "AvxVnni",
+            Self::AesNi => "AesNi",
+            Self::ShaNi => "ShaNi",
+            Self::CompareExchange16Bytes => "CompareExchange16Bytes",
+            Self::Avx512Vnni => "Avx512Vnni",
+        }
+    }
+
     pub const ALL: [Self; 19] = [
         Self::Sse2,
         Self::Sse3,
@@ -143,6 +167,10 @@ impl X86FeatureSet {
 
     pub const fn with(self, feature: X86TargetFeature) -> Self {
         Self(self.0 | feature.bit())
+    }
+
+    pub(crate) const fn without(self, feature: X86TargetFeature) -> Self {
+        Self(self.0 & !feature.bit())
     }
 
     pub const fn union(self, other: Self) -> Self {

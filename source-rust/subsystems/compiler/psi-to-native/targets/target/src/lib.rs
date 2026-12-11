@@ -42,6 +42,7 @@ pub use image_request::{
 };
 pub use linux_filesystem::LinuxFilesystemOperation;
 mod aarch64_features;
+mod cpu_feature_policies;
 mod explicit_target_set;
 mod float_realization;
 mod foreign_locator;
@@ -51,6 +52,7 @@ mod target_semantics;
 mod x86_features;
 
 pub use aarch64_features::{Aarch64FeatureRequirement, Aarch64FeatureSet, Aarch64TargetFeature};
+pub use cpu_feature_policies::{CpuFeature, CpuFeaturePolicy, TargetCpuFeaturePolicies};
 
 pub use component_locator::{
     ImportLocatorIdentityDigest, NormalizedComponentLocator, NormalizedImportLocator,

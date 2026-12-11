@@ -1,0 +1,20 @@
+use main.omg as app;
+use {omega}/language/core/hardware/x86_64.omg as x86;
+use {omega}/language/core/hardware/aarch64.omg as arm;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "feature_policies" };
+    builder.cpu_features.linux_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: |x86|::Feature::Avx2,
+        policy: CpuFeaturePolicy::Guaranteed
+    };
+    builder.cpu_features.windows_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: |x86|::Feature::Avx2,
+        policy: CpuFeaturePolicy::Disabled
+    };
+    builder.cpu_features.linux_arm64[0] = CpuFeatureSetting::<|arm|::Feature>::Set {
+        feature: |arm|::Feature::DotProd,
+        policy: CpuFeaturePolicy::Runtime
+    };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}

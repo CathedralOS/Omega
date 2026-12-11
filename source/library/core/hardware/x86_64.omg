@@ -1,0 +1,26 @@
+// Closed CPU features for the x86_64 instruction catalog.
+public data Feature [copy] {
+    case Sse2;
+    case Sse3;
+    case Ssse3;
+    case Sse4_1;
+    case Sse4_2;
+    case Avx;
+    case Avx2;
+    case Fma;
+    case Pclmulqdq;
+    case Avx512f;
+    case Avx512bw;
+    case Avx512dq;
+    case Avx512vl;
+    case F16c;
+    case AvxVnni;
+    case AesNi;
+    case ShaNi;
+    case CompareExchange16Bytes;
+}
+
+public machine cpu_supports(
+    feature: Feature
+) -> bool
+    reaches none;

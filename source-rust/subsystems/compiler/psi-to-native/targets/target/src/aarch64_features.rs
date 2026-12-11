@@ -9,7 +9,7 @@ use crate::{Architecture, TargetProfile};
 
 const AARCH64_FEATURE_REQUIREMENT_SCHEMA: &[u8] = b"omega.aarch64-feature-requirement.v1";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum Aarch64TargetFeature {
     Neon,
     DotProd,
@@ -19,6 +19,16 @@ pub enum Aarch64TargetFeature {
 }
 
 impl Aarch64TargetFeature {
+    pub const fn source_case(self) -> &'static str {
+        match self {
+            Self::Neon => "Neon",
+            Self::DotProd => "DotProd",
+            Self::Pmull => "Pmull",
+            Self::Sha3 => "Sha3",
+            Self::Sve => "Sve",
+        }
+    }
+
     pub const ALL: [Self; 5] = [
         Self::Neon,
         Self::DotProd,
@@ -88,6 +98,10 @@ impl Aarch64FeatureSet {
 
     pub const fn with(self, feature: Aarch64TargetFeature) -> Self {
         Self(self.0 | feature.bit())
+    }
+
+    pub(crate) const fn without(self, feature: Aarch64TargetFeature) -> Self {
+        Self(self.0 & !feature.bit())
     }
 
     pub const fn union(self, other: Self) -> Self {

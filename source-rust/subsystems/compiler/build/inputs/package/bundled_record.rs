@@ -388,6 +388,7 @@ pub fn write_evaluated_build_settings(
             opt.build_case_name().to_owned().write(output)
         })?;
         settings.x86_deployment_claim.write(output)?;
+        settings.cpu_features.write(output)?;
         write_slice_with(
             settings.elf_interpreters.explicit_plans(),
             output,
@@ -430,6 +431,11 @@ pub fn read_evaluated_build_settings<Context>(
         let optimizations =
             OptimizationSelections::new(opts).map_err(|_| input.error("duplicate Optimization"))?;
         let x86_deployment_claim = X86DeploymentClaim::read(input)?;
+        let cpu_features = Vec::<crate::normalized_build_settings::CpuFeatureRow>::read(input)?;
+        for row in &cpu_features {
+            row.policies(x86_deployment_claim)
+                .map_err(|reason| input.error(reason))?;
+        }
         let interpreter_rows = read_vec_with(input, |input| {
             input.record(|input| {
                 let target = TargetProfile::read(input)?;
@@ -450,6 +456,7 @@ pub fn read_evaluated_build_settings<Context>(
             subsystem,
             optimizations,
             x86_deployment_claim,
+            cpu_features,
             elf_interpreters,
             tests_disabled,
             proof_index_expansion_terms,

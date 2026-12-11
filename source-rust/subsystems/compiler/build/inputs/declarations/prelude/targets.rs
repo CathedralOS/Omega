@@ -33,5 +33,25 @@ pub(super) fn declarations() -> String {
         .unwrap();
     }
     declarations.push_str("    }\n}\n");
+    declarations.push_str("public data CpuFeaturePolicies {\n");
+    for profile in target::TargetProfile::ALL {
+        let (feature_module, feature_count) =
+            match target::target_profile_baseline_features(profile) {
+                Some(target::TargetBaselineFeatures::X86_64(_)) => {
+                    ("x86_features", target::X86TargetFeature::ALL.len())
+                }
+                Some(target::TargetBaselineFeatures::Aarch64(_)) => {
+                    ("aarch64_features", target::Aarch64TargetFeature::ALL.len())
+                }
+                None => continue,
+            };
+        writeln!(
+            declarations,
+            "    {}: [CpuFeatureSetting<|{feature_module}|::Feature>; {feature_count}];",
+            profile.target_name(),
+        )
+        .unwrap();
+    }
+    declarations.push_str("}\n");
     declarations
 }

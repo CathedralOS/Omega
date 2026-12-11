@@ -1,0 +1,13 @@
+// Closed CPU features for the aarch64 instruction catalog.
+public data Feature [copy] {
+    case Neon;
+    case DotProd;
+    case Pmull;
+    case Sha3;
+    case Sve;
+}
+
+public machine cpu_supports(
+    feature: Feature
+) -> bool
+    reaches none;

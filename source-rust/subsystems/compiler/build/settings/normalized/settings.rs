@@ -15,9 +15,47 @@ pub struct EvaluatedBuildSettings {
     pub subsystem: u16, // PE optional-header Subsystem word (console 3 when unstated).
     pub optimizations: OptimizationSelections, // Exact root-build optimization selections.
     pub x86_deployment_claim: X86DeploymentClaim, // Authored x86 deployment-feature claim admitted per realized x86 profile.
+    pub cpu_features: Vec<CpuFeatureRow>,
     pub elf_interpreters: ElfInterpreterSelections, // Authored per-target ELF loader selections (`PT_INTERP`).
     pub tests_disabled: bool, // Authored `builder.tests.disabled`: registered groups stay checked but are reported disabled, never run or passed.
     pub proof_index_expansion_terms: u64, // Authored `builder.proof.index_expansion_terms` (positive, default 64).
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+pub struct CpuFeatureRow {
+    pub profile: target::TargetProfile,
+    pub features: Vec<(target::CpuFeature, target::CpuFeaturePolicy)>,
+}
+
+impl CpuFeatureRow {
+    pub fn policies(
+        &self,
+        preset: X86DeploymentClaim,
+    ) -> Result<Option<target::TargetCpuFeaturePolicies>, String> {
+        target::TargetCpuFeaturePolicies::for_profile(
+            self.profile,
+            preset.x86_features(self.profile),
+            &self.features,
+        )
+    }
+}
+
+impl EvaluatedBuildSettings {
+    pub fn cpu_feature_policies_for(
+        &self,
+        profile: target::TargetProfile,
+    ) -> Result<Option<target::TargetCpuFeaturePolicies>, String> {
+        let overrides = self
+            .cpu_features
+            .iter()
+            .find(|row| row.profile == profile)
+            .map_or(&[][..], |row| row.features.as_slice());
+        target::TargetCpuFeaturePolicies::for_profile(
+            profile,
+            self.x86_deployment_claim.x86_features(profile),
+            overrides,
+        )
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -67,6 +105,7 @@ impl Default for EvaluatedBuildSettings {
             subsystem: 3,
             optimizations: OptimizationSelections::default(),
             x86_deployment_claim: X86DeploymentClaim::Baseline,
+            cpu_features: Vec::new(),
             elf_interpreters: ElfInterpreterSelections::default(),
             tests_disabled: false,
             proof_index_expansion_terms: DEFAULT_PROOF_INDEX_EXPANSION_TERMS,

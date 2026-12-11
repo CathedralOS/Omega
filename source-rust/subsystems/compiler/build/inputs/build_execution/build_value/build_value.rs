@@ -3,6 +3,7 @@
 
 mod activation;
 mod configuration;
+mod cpu_features;
 mod initial;
 mod optimization;
 mod vocabulary;
@@ -20,6 +21,7 @@ pub struct BuildValueAdmission {
     log: bool,
     declarations: bool,
     elf_interpreter: bool,
+    cpu_features: bool,
     tests: bool,
     proof: bool,
 }
@@ -36,6 +38,7 @@ impl BuildValueAdmission {
             log: has("BuildLog"),
             declarations: has("BuildDeclarations"),
             elf_interpreter: has("ElfInterpreterSelection"),
+            cpu_features: has("CpuFeaturePolicies"),
             tests: has("BuildTests"),
             proof: has("ProofWorkPolicy"),
         })

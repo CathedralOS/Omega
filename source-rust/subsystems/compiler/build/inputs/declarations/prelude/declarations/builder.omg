@@ -92,6 +92,7 @@ public data BuildPlan<'storage> {
     directories: BuildDirectories;
     seal: BuildSeal in Issued;
     x86_deployment_features: X86DeploymentFeatures;
+    cpu_features: CpuFeaturePolicies;
     subsystem: Subsystem;
     // Authored application identifier (wiki/spec/build/macos_application.md):
     // supplies the GUI CodeDirectory signing identity and CFBundleIdentifier.
