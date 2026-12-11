@@ -53,24 +53,38 @@ pub(crate) fn derive_validated_optimization_scope(
         .map(|reference| D29ReferenceCoordinate {
             terminal: reference.terminal(),
             operation: reference.terminal_operation(),
-        })
-        .collect::<Vec<_>>();
-    derive_optimized_scope(
+        });
+    derive_optimized_scope_iter(
         ValidatedProjectionCoordinates {
             terminal,
             selection,
             final_unit,
         },
         final_plan,
-        &references,
+        references,
         boundary_application_coverage_identity,
     )
 }
 
+#[cfg(test)]
 fn derive_optimized_scope(
     authority: ValidatedProjectionCoordinates,
     final_plan: &EmissionProgramFacts,
     d29_references: &[D29ReferenceCoordinate],
+    boundary_application_coverage_identity: [u8; 32],
+) -> Result<ValidatedOptimizedNativePhysicalEvidenceScope, &'static str> {
+    derive_optimized_scope_iter(
+        authority,
+        final_plan,
+        d29_references.iter().copied(),
+        boundary_application_coverage_identity,
+    )
+}
+
+fn derive_optimized_scope_iter(
+    authority: ValidatedProjectionCoordinates,
+    final_plan: &EmissionProgramFacts,
+    d29_references: impl ExactSizeIterator<Item = D29ReferenceCoordinate>,
     boundary_application_coverage_identity: [u8; 32],
 ) -> Result<ValidatedOptimizedNativePhysicalEvidenceScope, &'static str> {
     if final_plan.psi != authority.terminal {
@@ -92,7 +106,12 @@ fn derive_optimized_scope(
     // Ordinary operation numbers belong to their machine. D29 demands have a
     // stricter module-wide unique-source contract, established by Terminal
     // admission; keep that constraint when deriving surviving occurrences.
-    let mut final_operations = Vec::new();
+    let total_occurrences = final_plan
+        .functions
+        .iter()
+        .map(|function| function.source_occurrences.len())
+        .sum();
+    let mut final_operations = Vec::with_capacity(total_occurrences);
     let mut surviving_d29 = vec![false; d29_operations.len()];
     for function in &final_plan.functions {
         for operation in function.source_occurrences.iter() {

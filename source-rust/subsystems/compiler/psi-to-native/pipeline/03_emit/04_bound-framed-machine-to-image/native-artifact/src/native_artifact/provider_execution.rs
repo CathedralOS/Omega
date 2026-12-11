@@ -159,7 +159,7 @@ pub(super) fn replay_provider_executions(
     }
     required_executions.sort_unstable();
     required_executions.dedup();
-    validate_provider_execution_reports(
+    validate_provider_execution_reports_borrowed(
         selected_provider_plans,
         provider_executions,
         &required_executions,
@@ -510,13 +510,13 @@ impl ProviderExecutionReplayError {
     }
 }
 
-type ProviderExecutionReportKey = (String, u64, u64, u64, u64, u64);
+type ProviderExecutionReportKey<'a> = (&'a str, u64, u64, u64, u64, u64);
 
-fn required_report_key(
-    requirement: &str,
+fn required_report_key<'a>(
+    requirement: &'a str,
     execution: machine_code::ProviderExecutionRecord,
-    selected_provider_plans: &[NativeSelectedProviderPlan],
-) -> Result<ProviderExecutionReportKey, ProviderExecutionReplayError> {
+    selected_provider_plans: &'a [NativeSelectedProviderPlan],
+) -> Result<ProviderExecutionReportKey<'a>, ProviderExecutionReplayError> {
     let selected_plan = selected_provider_plans
         .iter()
         .find(|plan| plan.report_identity() == execution.provider_plan_report_identity)
@@ -524,9 +524,7 @@ fn required_report_key(
             "native execution names an unselected provider plan",
         ))?;
     Ok((
-        selected_plan
-            .selected_requirement_identity(requirement)
-            .to_owned(),
+        selected_plan.selected_requirement_identity(requirement),
         execution.provider_plan_report_identity,
         execution.provider_execution_report_identity,
         execution.provider_execution_report_fingerprint,
@@ -535,10 +533,23 @@ fn required_report_key(
     ))
 }
 
+#[cfg(test)]
 pub(super) fn validate_provider_execution_reports(
     selected_provider_plans: &[NativeSelectedProviderPlan],
     provider_executions: &[NativeProviderExecution],
-    required_executions: &[ProviderExecutionReportKey],
+    required_executions: &[(String, u64, u64, u64, u64, u64)],
+) -> Result<(), &'static str> {
+    validate_provider_execution_reports_borrowed(
+        selected_provider_plans,
+        provider_executions,
+        required_executions,
+    )
+}
+
+fn validate_provider_execution_reports_borrowed<S: AsRef<str>>(
+    selected_provider_plans: &[NativeSelectedProviderPlan],
+    provider_executions: &[NativeProviderExecution],
+    required_executions: &[(S, u64, u64, u64, u64, u64)],
 ) -> Result<(), &'static str> {
     let mut prior_plan = None;
     for plan in selected_provider_plans {
@@ -562,7 +573,6 @@ pub(super) fn validate_provider_execution_reports(
     }
 
     let mut prior_execution: Option<(&str, u64, u64)> = None;
-    let mut reported_executions = Vec::with_capacity(provider_executions.len());
     for execution in provider_executions {
         let key = (
             execution.requirement_identity(),
@@ -589,16 +599,19 @@ pub(super) fn validate_provider_execution_reports(
         }) {
             return Err("native artifact provider execution is absent from its selected plan");
         }
-        reported_executions.push((
-            execution.requirement_identity().to_owned(),
-            execution.provider_plan_report_identity(),
-            execution.provider_execution_report_identity(),
-            execution.provider_execution_report_fingerprint(),
-            execution.normalized_root_report_identity(),
-            execution.boundary_contract_report_fingerprint(),
-        ));
     }
-    if reported_executions.as_slice() != required_executions {
+    if provider_executions.len() != required_executions.len()
+        || provider_executions.iter().zip(required_executions).any(
+            |(execution, (requirement, plan_id, exec_id, exec_fp, root_id, contract_fp))| {
+                execution.requirement_identity() != requirement.as_ref()
+                    || execution.provider_plan_report_identity() != *plan_id
+                    || execution.provider_execution_report_identity() != *exec_id
+                    || execution.provider_execution_report_fingerprint() != *exec_fp
+                    || execution.normalized_root_report_identity() != *root_id
+                    || execution.boundary_contract_report_fingerprint() != *contract_fp
+            },
+        )
+    {
         return Err("native artifact provider execution reports disagree with its image");
     }
     Ok(())
