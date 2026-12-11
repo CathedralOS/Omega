@@ -1152,7 +1152,7 @@ public machine format_asm_body(
     ob: @mutable OutBuf
 ) {
     transition start < end {
-        true -> walk(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, start, end, end - start, indent, true, out, ob),
+        true -> walk(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, start, end, indent, true, out, ob),
         _ -> {
         }
     }
@@ -1166,14 +1166,13 @@ public machine format_asm_body(
         rules: |rl|::FormatRules,
         pos: u64,
         end: u64,
-        rem: u64,
         indent: u64,
         first: bool,
         out: @mutable [u8],
         ob: @mutable OutBuf
     )
-        requires pos <= end, rem == end - pos
-        terminates by rem
+        requires pos <= end
+        terminates by end - pos
     {
         transition pos < end && !ob.overflow {
             true -> {
@@ -1195,9 +1194,8 @@ public machine format_asm_body(
                     true -> seg_end,
                     _ -> pos + 1
                 };
-                let next_rem: u64 = end - next_p;
-                transition next_rem < rem {
-                    true -> walk(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, next_p, end, next_rem, indent, false, out, ob),
+                transition next_p <= end && end - next_p < end - pos {
+                    true -> walk(src, tokens, tok_cnt, comments, delim_match, generic_close, rules, next_p, end, indent, false, out, ob),
                     _ -> {
                     }
                 }

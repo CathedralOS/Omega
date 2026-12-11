@@ -1057,7 +1057,7 @@ public machine build_token_model(
                 err_code: STREAM_OK,
                 ok: true
             };
-            loop_scan(src, tokens, comments, init, src.length)
+            loop_scan(src, tokens, comments, init)
         }
     }
 
@@ -1102,11 +1102,10 @@ public machine build_token_model(
         src: @[u8],
         tokens: @mutable [CodeToken],
         comments: @mutable [Comment],
-        st: ModelState,
-        rem: u64
+        st: ModelState
     ) -> TokenModelMeta
-        requires st.pos <= src.length, rem == src.length - st.pos
-        terminates by rem
+        requires st.pos <= src.length
+        terminates by src.length - st.pos
     {
         transition st.pos < src.length {
             true -> {
@@ -1114,14 +1113,8 @@ public machine build_token_model(
                 let next_pos: u64 = next_st.pos;
                 transition next_st.ok {
                     true -> {
-                        transition next_pos <= src.length {
-                            true -> {
-                                let next_rem: u64 = src.length - next_pos;
-                                transition next_rem < rem {
-                                    true -> loop_scan(src, tokens, comments, next_st, next_rem),
-                                    _ -> finish_ok(next_st)
-                                }
-                            },
+                        transition next_pos <= src.length && src.length - next_pos < src.length - st.pos {
+                            true -> loop_scan(src, tokens, comments, next_st),
                             _ -> finish_ok(next_st)
                         }
                     },
