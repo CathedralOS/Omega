@@ -3,7 +3,6 @@ pub mod field_identities {
     use crate::materialization_records::MaterializationDiagnostic;
 
     use std::cmp::Ordering;
-    use std::collections::BTreeMap;
 
     #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
     pub enum MaterializationFieldKey {
@@ -34,21 +33,58 @@ pub mod field_identities {
         }
     }
 
-    pub fn planned_entries_by_key(
-        layout: &LayoutPlanReport,
-    ) -> BTreeMap<MaterializationFieldKey, Vec<&LayoutFieldEntryReport>> {
-        let mut planned: BTreeMap<MaterializationFieldKey, Vec<&LayoutFieldEntryReport>> =
-            BTreeMap::new();
-        for entry in &layout.entries {
-            planned
-                .entry(materialization_field_key(
-                    &entry.field,
-                    entry.member_identity,
-                ))
-                .or_default()
-                .push(entry);
+    fn cmp_entry_keys(lhs: &LayoutFieldEntryReport, rhs: &LayoutFieldEntryReport) -> Ordering {
+        match (lhs.member_identity, rhs.member_identity) {
+            (Some(left), Some(right)) => left.cmp(&right),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => lhs.field.cmp(&rhs.field),
         }
-        planned
+    }
+
+    /// Flat sorted view of `LayoutPlanReport::entries` grouped by canonical
+    /// `MaterializationFieldKey` without allocating per-field maps, keys, or vectors.
+    pub struct PlannedFieldEntries<'layout> {
+        entries: Vec<&'layout LayoutFieldEntryReport>,
+    }
+
+    impl<'layout> PlannedFieldEntries<'layout> {
+        fn range(&self, key: &MaterializationFieldKey) -> std::ops::Range<usize> {
+            let start = self.entries.partition_point(|entry| {
+                cmp_field_key_parts(key, &entry.field, entry.member_identity) == Ordering::Greater
+            });
+            let end = start
+                + self.entries[start..].partition_point(|entry| {
+                    cmp_field_key_parts(key, &entry.field, entry.member_identity) == Ordering::Equal
+                });
+            start..end
+        }
+
+        pub fn get(
+            &self,
+            key: &MaterializationFieldKey,
+        ) -> Option<&[&'layout LayoutFieldEntryReport]> {
+            let range = self.range(key);
+            (!range.is_empty()).then_some(&self.entries[range])
+        }
+
+        pub fn get_mut(
+            &mut self,
+            key: &MaterializationFieldKey,
+        ) -> Option<&mut [&'layout LayoutFieldEntryReport]> {
+            let range = self.range(key);
+            (!range.is_empty()).then_some(&mut self.entries[range])
+        }
+    }
+
+    pub fn planned_entries_by_key(layout: &LayoutPlanReport) -> PlannedFieldEntries<'_> {
+        let mut entries: Vec<&LayoutFieldEntryReport> = layout.entries.iter().collect();
+        if entries.len() > 1
+            && !entries.is_sorted_by(|lhs, rhs| cmp_entry_keys(lhs, rhs) != Ordering::Greater)
+        {
+            entries.sort_by(|lhs, rhs| cmp_entry_keys(lhs, rhs));
+        }
+        PlannedFieldEntries { entries }
     }
 
     struct SuppliedField<'fields, Field> {
@@ -841,6 +877,62 @@ mod tests {
         assert!(
             validate_supplied_field_coverage(&plan_missing_one, &indexed, "value", "field")
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn planned_entries_by_key_groups_fragments_in_canonical_order() {
+        let plan = LayoutPlanReport {
+            schema_report_fingerprint: 7,
+            entries: vec![
+                LayoutFieldEntryReport {
+                    field: "pos_b".into(),
+                    member_identity: None,
+                    placement: LayoutPlacementReport::At { offset: 16 },
+                },
+                LayoutFieldEntryReport {
+                    field: "id_2".into(),
+                    member_identity: Some(2),
+                    placement: LayoutPlacementReport::At { offset: 8 },
+                },
+                LayoutFieldEntryReport {
+                    field: "pos_a".into(),
+                    member_identity: None,
+                    placement: LayoutPlacementReport::At { offset: 0 },
+                },
+                LayoutFieldEntryReport {
+                    field: "id_2".into(),
+                    member_identity: Some(2),
+                    placement: LayoutPlacementReport::At { offset: 12 },
+                },
+            ],
+            offsets: None,
+            size: Some(24),
+            align: 8,
+        };
+        let mut planned = super::field_identities::planned_entries_by_key(&plan);
+        let id2 = planned
+            .get_mut(&MaterializationFieldKey::Numbered(2))
+            .expect("numbered field #2");
+        assert_eq!(id2.len(), 2);
+        assert_eq!(id2[0].placement, LayoutPlacementReport::At { offset: 8 });
+        assert_eq!(id2[1].placement, LayoutPlacementReport::At { offset: 12 });
+
+        let pos_a = planned
+            .get(&MaterializationFieldKey::Positional("pos_a".into()))
+            .expect("positional field pos_a");
+        assert_eq!(pos_a.len(), 1);
+        assert_eq!(pos_a[0].placement, LayoutPlacementReport::At { offset: 0 });
+
+        assert!(
+            planned
+                .get(&MaterializationFieldKey::Numbered(99))
+                .is_none()
+        );
+        assert!(
+            planned
+                .get(&MaterializationFieldKey::Positional("absent".into()))
+                .is_none()
         );
     }
 }
