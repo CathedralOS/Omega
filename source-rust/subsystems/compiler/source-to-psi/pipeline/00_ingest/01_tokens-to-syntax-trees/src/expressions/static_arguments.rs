@@ -17,8 +17,10 @@ pub(crate) fn parse_static_argument_expression<'tokens, 'source>(
     let attempt = scratch.append_checkpoint();
     match parse_const_integer_expression_handle(scratch, input) {
         Ok((expression, rest))
-            if rest.at_punctuation(PunctuationKind::Comma)
-                || rest.at_punctuation(PunctuationKind::Greater) =>
+            if matches!(
+                rest.first_punctuation(),
+                Some(PunctuationKind::Comma | PunctuationKind::Greater)
+            ) =>
         {
             Ok(Some((expression, rest)))
         }
