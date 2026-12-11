@@ -1,0 +1,89 @@
+public data AccessContentShape [copy] {
+    case Resident;
+    case Run;
+}
+
+public data AccessLifecycleOperation [copy] {
+    case Initialize;
+    case MoveOut;
+    case View;
+    case Relocate;
+}
+
+public data AccessorPrimitive [copy] {
+    case Read;
+    case Write;
+    case Take;
+    case Swap;
+}
+
+public machine lifecycle_expected_type_params(
+    content: AccessContentShape,
+    operation: AccessLifecycleOperation
+) -> u64 {
+    match content {
+        AccessContentShape::Resident ->
+            match operation {
+                AccessLifecycleOperation::View -> 2u64,
+                AccessLifecycleOperation::Initialize -> 4u64,
+                AccessLifecycleOperation::MoveOut -> 4u64,
+                AccessLifecycleOperation::Relocate -> 0u64
+            },
+        AccessContentShape::Run ->
+            match operation {
+                AccessLifecycleOperation::Initialize -> 3u64,
+                AccessLifecycleOperation::MoveOut -> 3u64,
+                AccessLifecycleOperation::Relocate -> 4u64,
+                AccessLifecycleOperation::View -> 0u64
+            }
+    }
+}
+
+public machine lifecycle_expected_state_params(
+    operation: AccessLifecycleOperation
+) -> u64 {
+    match operation {
+        AccessLifecycleOperation::Initialize -> 3u64,
+        AccessLifecycleOperation::MoveOut -> 2u64,
+        AccessLifecycleOperation::View -> 2u64,
+        AccessLifecycleOperation::Relocate -> 4u64
+    }
+}
+
+public machine lifecycle_expected_lifetimes(
+    operation: AccessLifecycleOperation
+) -> u64 {
+    match operation {
+        AccessLifecycleOperation::View -> 1u64,
+        AccessLifecycleOperation::Initialize -> 0u64,
+        AccessLifecycleOperation::MoveOut -> 0u64,
+        AccessLifecycleOperation::Relocate -> 0u64
+    }
+}
+
+public machine accessor_requires_exclusive(
+    primitive: AccessorPrimitive
+) -> bool {
+    match primitive {
+        AccessorPrimitive::Read -> false,
+        AccessorPrimitive::Write -> true,
+        AccessorPrimitive::Take -> true,
+        AccessorPrimitive::Swap -> true
+    }
+}
+
+public machine accessor_signature_valid(
+    primitive: AccessorPrimitive,
+    param_count: u64,
+    second_is_mutable: bool,
+    second_matches_value: bool,
+    return_matches_value: bool,
+    return_is_unit: bool
+) -> bool {
+    match primitive {
+        AccessorPrimitive::Read -> param_count == 1u64 && return_matches_value,
+        AccessorPrimitive::Take -> param_count == 1u64 && return_matches_value,
+        AccessorPrimitive::Swap -> param_count == 2u64 && !second_is_mutable && second_matches_value && return_matches_value,
+        AccessorPrimitive::Write -> param_count == 2u64 && !second_is_mutable && second_matches_value && return_is_unit
+    }
+}

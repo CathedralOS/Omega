@@ -1,0 +1,8 @@
+use type_queries_and_access_views_test.omg as tqavt;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_type_queries_and_access_views" };
+    _ = builder.tests.group::<|tqavt|::TypeQueriesAndAccessViewsTests::run>();
+}

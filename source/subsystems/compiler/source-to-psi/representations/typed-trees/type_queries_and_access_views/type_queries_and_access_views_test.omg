@@ -1,0 +1,141 @@
+use type_reference_queries.omg as trq;
+use access_view_contracts.omg as avc;
+
+public trait TypeQueriesAndAccessViewsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine is_unrestricted(
+    m: |trq|::Multiplicity
+) -> bool {
+    match m {
+        |trq|::Multiplicity::Unrestricted -> true,
+        |trq|::Multiplicity::Affine -> false
+    }
+}
+
+public machine test_type_reference_queries()
+    satisfies TypeQueriesAndAccessViewsTests::run
+    crashes? Trap
+{
+    // 0: Slice
+    // 1: Constrained -> 0 (Slice)
+    // 2: Mutable Reference -> 0
+    // 3: Shared Reference -> 0
+    // 4: FixedArray -> 2 (mutable ref element -> affine!)
+    // 5: FixedArray -> 3 (shared ref element -> unrestricted!)
+    // 6: Named BuiltinSlice (0 words)
+    // 7: Named Data (1 word, Unrestricted)
+    let nodes: [|trq|::QueryTypeNode; 8] = [
+        |trq|::QueryTypeNode {
+            kind: |trq|::TypeNodeKind::Slice,
+            valid: true,
+            inner: 0u32,
+            is_shared_ref: false,
+            flavor: |trq|::SymbolFlavor::Unknown,
+            decl_multiplicity: |trq|::Multiplicity::Affine
+        },
+        |trq|::QueryTypeNode {
+            kind: |trq|::TypeNodeKind::Constrained,
+            valid: true,
+            inner: 0u32,
+            is_shared_ref: false,
+            flavor: |trq|::SymbolFlavor::Unknown,
+            decl_multiplicity: |trq|::Multiplicity::Affine
+        },
+        |trq|::QueryTypeNode {
+            kind: |trq|::TypeNodeKind::Reference,
+            valid: true,
+            inner: 0u32,
+            is_shared_ref: false,
+            flavor: |trq|::SymbolFlavor::Unknown,
+            decl_multiplicity: |trq|::Multiplicity::Affine
+        },
+        |trq|::QueryTypeNode {
+            kind: |trq|::TypeNodeKind::Reference,
+            valid: true,
+            inner: 0u32,
+            is_shared_ref: true,
+            flavor: |trq|::SymbolFlavor::Unknown,
+            decl_multiplicity: |trq|::Multiplicity::Affine
+        },
+        |trq|::QueryTypeNode {
+            kind: |trq|::TypeNodeKind::FixedArray,
+            valid: true,
+            inner: 2u32,
+            is_shared_ref: false,
+            flavor: |trq|::SymbolFlavor::Unknown,
+            decl_multiplicity: |trq|::Multiplicity::Affine
+        },
+        |trq|::QueryTypeNode {
+            kind: |trq|::TypeNodeKind::FixedArray,
+            valid: true,
+            inner: 3u32,
+            is_shared_ref: false,
+            flavor: |trq|::SymbolFlavor::Unknown,
+            decl_multiplicity: |trq|::Multiplicity::Affine
+        },
+        |trq|::QueryTypeNode {
+            kind: |trq|::TypeNodeKind::Named,
+            valid: true,
+            inner: 0u32,
+            is_shared_ref: false,
+            flavor: |trq|::SymbolFlavor::BuiltinSlice,
+            decl_multiplicity: |trq|::Multiplicity::Affine
+        },
+        |trq|::QueryTypeNode {
+            kind: |trq|::TypeNodeKind::Named,
+            valid: true,
+            inner: 0u32,
+            is_shared_ref: false,
+            flavor: |trq|::SymbolFlavor::Data,
+            decl_multiplicity: |trq|::Multiplicity::Unrestricted
+        }
+    ];
+
+    require_true(|trq|::reference_descriptor_word_count(@nodes[..], 0u32) == 2u64);
+    require_true(|trq|::reference_descriptor_word_count(@nodes[..], 1u32) == 2u64);
+    require_true(|trq|::reference_descriptor_word_count(@nodes[..], 2u32) == 1u64);
+    require_true(|trq|::reference_descriptor_word_count(@nodes[..], 6u32) == 0u64);
+    require_true(|trq|::reference_descriptor_word_count(@nodes[..], 7u32) == 1u64);
+
+    require_true(is_unrestricted(|trq|::type_multiplicity(@nodes[..], 2u32)));
+    require_true(!is_unrestricted(|trq|::stored_value_multiplicity(@nodes[..], 2u32)));
+    require_true(!is_unrestricted(|trq|::type_multiplicity(@nodes[..], 4u32)));
+    require_true(is_unrestricted(|trq|::type_multiplicity(@nodes[..], 5u32)));
+    require_true(is_unrestricted(|trq|::type_multiplicity(@nodes[..], 7u32)));
+}
+
+public machine test_access_view_contracts()
+    satisfies TypeQueriesAndAccessViewsTests::run
+    crashes? Trap
+{
+    require_true(|avc|::lifecycle_expected_type_params(|avc|::AccessContentShape::Resident, |avc|::AccessLifecycleOperation::View) == 2u64);
+    require_true(|avc|::lifecycle_expected_type_params(|avc|::AccessContentShape::Resident, |avc|::AccessLifecycleOperation::Relocate) == 0u64);
+    require_true(|avc|::lifecycle_expected_type_params(|avc|::AccessContentShape::Run, |avc|::AccessLifecycleOperation::Relocate) == 4u64);
+    require_true(|avc|::lifecycle_expected_state_params(|avc|::AccessLifecycleOperation::Initialize) == 3u64);
+    require_true(|avc|::lifecycle_expected_lifetimes(|avc|::AccessLifecycleOperation::View) == 1u64);
+    require_true(|avc|::lifecycle_expected_lifetimes(|avc|::AccessLifecycleOperation::MoveOut) == 0u64);
+
+    require_true(!|avc|::accessor_requires_exclusive(|avc|::AccessorPrimitive::Read));
+    require_true(|avc|::accessor_requires_exclusive(|avc|::AccessorPrimitive::Write));
+    require_true(|avc|::accessor_signature_valid(|avc|::AccessorPrimitive::Swap, 2u64, false, true, true, false));
+    require_true(|avc|::accessor_signature_valid(|avc|::AccessorPrimitive::Write, 2u64, false, true, false, true));
+    require_true(!|avc|::accessor_signature_valid(|avc|::AccessorPrimitive::Write, 2u64, true, true, false, true));
+}
