@@ -1,0 +1,443 @@
+// Tests for Native Stage 03 foreign and internal call plan custody.
+
+use foreign_calls.omg as fc;
+use internal_calls.omg as ic;
+
+public trait CallPlansTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_floating_control_plan_validates_envelope_alignment_and_spans()
+    satisfies CallPlansTests::run
+    crashes? Trap
+    terminates?
+{
+    let block_inst_ids: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
+    let homes: [|fc|::BoundaryLocalSlot; 1] = [|fc|::BoundaryLocalSlot { is_boundary: true, operation: 77u64, byte_size: 8u64, alignment: 8u64 }];
+    let placements: [|fc|::FrameLocalPlacement; 1] = [|fc|::FrameLocalPlacement { is_boundary: true, operation: 77u64, size_bytes: 8u64, alignment_bytes: 8u64, frame_offset_bytes: 32u64 }];
+    let frame: |fc|::FrameGeometrySummary = |fc|::FrameGeometrySummary {
+        frame_size_bytes: 64u64,
+        outgoing_abi_area_bytes: 16u64,
+        red_zone_resident_bytes: 8u64
+    };
+    let req: |fc|::FloatingControlRequest = |fc|::FloatingControlRequest {
+        has_operation: true,
+        operation: 77u64,
+        call_inst_id: 20u64,
+        has_transport: true,
+        call_position: 1u64,
+        has_restore_position: true,
+        restore_position: 3u64,
+        has_save_position: true,
+        save_position: 0u64
+    };
+    mutable spans: [|fc|::SpanObligationRecord; 4] = [
+        |fc|::empty_span_obligation(),
+        |fc|::empty_span_obligation(),
+        |fc|::empty_span_obligation(),
+        |fc|::empty_span_obligation()
+    ];
+    mutable seq_ids: [u64; 8];
+    let res: |fc|::FloatingControlPlanResult = |fc|::derive_floating_control_plan(
+        req,
+        frame,
+        @block_inst_ids[..],
+        5u64,
+        @homes[..],
+        1u64,
+        @placements[..],
+        1u64,
+        @mutable spans[..],
+        0u64,
+        @mutable seq_ids[..],
+        0u64
+    );
+    assert_true(res.error_code == |fc|::FC_OK);
+    assert_true(res.saved_slot_byte_offset == 24u64);
+    assert_true(res.save_inst_id == 10u64 && res.restore_inst_id == 40u64);
+    assert_true(res.span_count == 2u64 && res.seq_len == 3u64);
+    assert_true(spans[0u64].kind == |fc|::SPAN_BEFORE && spans[0u64].first_inst_id == 10u64 && spans[0u64].second_inst_id == 20u64);
+    assert_true(spans[1u64].kind == |fc|::SPAN_CONTIGUOUS_RANGE && spans[1u64].range_len == 3u64);
+    assert_true(seq_ids[0u64] == 20u64 && seq_ids[1u64] == 30u64 && seq_ids[2u64] == 40u64);
+
+    // Negative: unaligned frame placement inside outgoing ABI area fails extent/alignment check.
+    let bad_placements: [|fc|::FrameLocalPlacement; 1] = [|fc|::FrameLocalPlacement { is_boundary: true, operation: 77u64, size_bytes: 8u64, alignment_bytes: 8u64, frame_offset_bytes: 12u64 }];
+    let bad_res: |fc|::FloatingControlPlanResult = |fc|::derive_floating_control_plan(
+        req,
+        frame,
+        @block_inst_ids[..],
+        5u64,
+        @homes[..],
+        1u64,
+        @bad_placements[..],
+        1u64,
+        @mutable spans[..],
+        0u64,
+        @mutable seq_ids[..],
+        0u64
+    );
+    assert_true(bad_res.error_code == |fc|::FC_ERR_SLOT_EXTENT_OR_ALIGN);
+}
+
+public machine test_foreign_scalar_argument_spans_cover_register_and_remat_stack_paths()
+    satisfies CallPlansTests::run
+    crashes? Trap
+    terminates?
+{
+    let call_ops: [|fc|::CallOperandMeta; 1] = [|fc|::CallOperandMeta { operand_slot: 0u64, virtual_register: 0u64, fixed_view_matches: true }];
+    let vregs: [|fc|::ArgVirtualRegMeta; 3] = [
+        |fc|::ArgVirtualRegMeta {
+            origin_kind: |fc|::VREG_INSTRUCTION_RESULT,
+            origin_inst_id: 100u64,
+            origin_source_value: 500u64
+        },
+        |fc|::ArgVirtualRegMeta {
+            origin_kind: |fc|::VREG_SCALAR_ABI_ADDRESS,
+            origin_inst_id: 200u64,
+            origin_source_value: 501u64
+        },
+        |fc|::ArgVirtualRegMeta {
+            origin_kind: |fc|::VREG_INSTRUCTION_RESULT,
+            origin_inst_id: 201u64,
+            origin_source_value: 501u64
+        }
+    ];
+    let outgoing: [|fc|::OutgoingArgSlotMeta; 1] = [|fc|::OutgoingArgSlotMeta { invocation_site: 9u64, argument_index: 1u64, is_argument_role: true, abi_stack_byte_offset: 32u64, byte_size: 8u64, alignment: 8u64 }];
+    let block_insts: [|fc|::ArgBlockInst; 3] = [
+        |fc|::ArgBlockInst {
+            id: 200u64,
+            kind: |fc|::INST_FRAME_ADDR_OUTGOING,
+            outgoing_invocation_site: 9u64,
+            outgoing_argument_index: 1u64,
+            outgoing_is_argument_role: true,
+            byte_offset: 0u64,
+            byte_size: 8u64,
+            invocation_prov_matches: true,
+            single_prov_value_matches: true,
+            single_prov_value: 501u64,
+            has_op0: true,
+            op0_vreg: 1u64,
+            has_op1: false,
+            op1_vreg: 0u64,
+            rematerializes_expected_arg: false
+        },
+        |fc|::ArgBlockInst {
+            id: 201u64,
+            kind: |fc|::INST_REMAT_ARG,
+            outgoing_invocation_site: 0u64,
+            outgoing_argument_index: 0u64,
+            outgoing_is_argument_role: false,
+            byte_offset: 0u64,
+            byte_size: 8u64,
+            invocation_prov_matches: true,
+            single_prov_value_matches: true,
+            single_prov_value: 501u64,
+            has_op0: true,
+            op0_vreg: 2u64,
+            has_op1: false,
+            op1_vreg: 0u64,
+            rematerializes_expected_arg: true
+        },
+        |fc|::ArgBlockInst {
+            id: 202u64,
+            kind: |fc|::INST_STORE,
+            outgoing_invocation_site: 0u64,
+            outgoing_argument_index: 0u64,
+            outgoing_is_argument_role: false,
+            byte_offset: 0u64,
+            byte_size: 8u64,
+            invocation_prov_matches: true,
+            single_prov_value_matches: true,
+            single_prov_value: 501u64,
+            has_op0: true,
+            op0_vreg: 1u64,
+            has_op1: true,
+            op1_vreg: 2u64,
+            rematerializes_expected_arg: false
+        }
+    ];
+    mutable out_ids: [u64; 4];
+
+    // Register argument span returns [100].
+    let reg_arg: |fc|::ScalarArgSpec = |fc|::ScalarArgSpec {
+        invocation_site: 9u64,
+        parameter_index: 0u64,
+        source_value: 500u64,
+        location_kind: |fc|::LOC_REGISTER,
+        value_byte_offset: 0u64,
+        location_byte_size: 8u64,
+        shape_byte_size: 8u64,
+        stack_byte_offset: 0u64,
+        alignment: 8u64,
+        register_operand_index: 0u64
+    };
+    let reg_res: |fc|::ArgSpanResult = |fc|::derive_scalar_argument_span(
+        reg_arg,
+        @call_ops[..],
+        1u64,
+        @vregs[..],
+        3u64,
+        @outgoing[..],
+        1u64,
+        @block_insts[..],
+        3u64,
+        @mutable out_ids[..]
+    );
+    assert_true(reg_res.valid && reg_res.span_len == 1u64 && out_ids[0u64] == 100u64);
+
+    // Stack argument span with rematerialization returns [200, 201, 202].
+    let stack_arg: |fc|::ScalarArgSpec = |fc|::ScalarArgSpec {
+        invocation_site: 9u64,
+        parameter_index: 1u64,
+        source_value: 501u64,
+        location_kind: |fc|::LOC_STACK,
+        value_byte_offset: 0u64,
+        location_byte_size: 8u64,
+        shape_byte_size: 8u64,
+        stack_byte_offset: 32u64,
+        alignment: 8u64,
+        register_operand_index: 0u64
+    };
+    let stack_res: |fc|::ArgSpanResult = |fc|::derive_scalar_argument_span(
+        stack_arg,
+        @call_ops[..],
+        1u64,
+        @vregs[..],
+        3u64,
+        @outgoing[..],
+        1u64,
+        @block_insts[..],
+        3u64,
+        @mutable out_ids[..]
+    );
+    assert_true(stack_res.valid && stack_res.span_len == 3u64);
+    assert_true(out_ids[0u64] == 200u64 && out_ids[1u64] == 201u64 && out_ids[2u64] == 202u64);
+
+    // Negative: wrong stack byte offset is rejected.
+    let bad_stack_arg: |fc|::ScalarArgSpec = |fc|::ScalarArgSpec {
+        invocation_site: 9u64,
+        parameter_index: 1u64,
+        source_value: 501u64,
+        location_kind: |fc|::LOC_STACK,
+        value_byte_offset: 0u64,
+        location_byte_size: 8u64,
+        shape_byte_size: 8u64,
+        stack_byte_offset: 40u64,
+        alignment: 8u64,
+        register_operand_index: 0u64
+    };
+    let bad_res: |fc|::ArgSpanResult = |fc|::derive_scalar_argument_span(
+        bad_stack_arg,
+        @call_ops[..],
+        1u64,
+        @vregs[..],
+        3u64,
+        @outgoing[..],
+        1u64,
+        @block_insts[..],
+        3u64,
+        @mutable out_ids[..]
+    );
+    assert_true(!bad_res.valid);
+}
+
+public machine test_internal_scalar_call_result_validates_authored_tail_and_call_scalar()
+    satisfies CallPlansTests::run
+    crashes? Trap
+    terminates?
+{
+    let machine_rows: [|ic|::MachineIndexRow; 3] = [
+        |ic|::MachineIndexRow { machine_id: 1u64, payload_index: 10u64 },
+        |ic|::MachineIndexRow { machine_id: 2u64, payload_index: 20u64 },
+        |ic|::MachineIndexRow { machine_id: 2u64, payload_index: 21u64 }
+    ];
+    let hit1: |ic|::UniqueMachineHit = |ic|::find_unique_machine(@machine_rows[..], 3u64, 1u64);
+    assert_true(hit1.found_unique && hit1.payload_index == 10u64);
+    let hit2: |ic|::UniqueMachineHit = |ic|::find_unique_machine(@machine_rows[..], 3u64, 2u64);
+    assert_true(!hit2.found_unique);
+
+    let abstract_rows: [|ic|::AbstractScalarCallRow; 2] = [
+        |ic|::AbstractScalarCallRow {
+            operation: 50u64,
+            origin_kind: |ic|::CALL_ORIGIN_AUTHORED,
+            authored_callee: 7u64,
+            boundary_id: 0u64,
+            result_scalar_type: 64u64,
+            result_value: 900u64
+        },
+        |ic|::AbstractScalarCallRow {
+            operation: 51u64,
+            origin_kind: |ic|::CALL_ORIGIN_BOUNDARY,
+            authored_callee: 0u64,
+            boundary_id: 12u64,
+            result_scalar_type: 32u64,
+            result_value: 901u64
+        }
+    ];
+    let callee_abi: |ic|::CalleeScalarAbiSpec = |ic|::CalleeScalarAbiSpec {
+        callee_result_is_scalar: true,
+        callee_result_scalar_type: 64u64,
+        has_mixed_structural_scalar: true,
+        abi_result_scalar_type: 64u64,
+        abi_result_placement_tag: 3u64,
+        abi_call_plan_tag: 5u64
+    };
+    let insts: [|ic|::SelectedCallInstMeta; 2] = [
+        |ic|::SelectedCallInstMeta {
+            id: 70u64,
+            kind: |ic|::CALL_INST_CALL_SCALAR,
+            target_machine: 7u64,
+            has_output_vreg: true,
+            output_vreg_scalar_type: 64u64,
+            output_vreg_is_inst_result: true,
+            output_vreg_defining_inst: 70u64,
+            output_vreg_source_value: 900u64
+        },
+        |ic|::SelectedCallInstMeta {
+            id: 71u64,
+            kind: |ic|::CALL_INST_TAIL_CALL,
+            target_machine: 7u64,
+            has_output_vreg: false,
+            output_vreg_scalar_type: 0u64,
+            output_vreg_is_inst_result: false,
+            output_vreg_defining_inst: 0u64,
+            output_vreg_source_value: 0u64
+        }
+    ];
+    let call_contract: |ic|::CallContractSpec = |ic|::CallContractSpec {
+        has_callee_machine: true,
+        callee_machine: 7u64,
+        has_result_placement: true,
+        result_placement_tag: 3u64,
+        call_plan_tag: 5u64,
+        owner_is_operation: true,
+        owner_operation: 50u64,
+        is_installed_boundary: false,
+        boundary_id: 0u64,
+        instruction_id: 70u64
+    };
+    let ok_call: |ic|::ScalarCallResultCheck = |ic|::validate_scalar_call_result(call_contract, @abstract_rows[..], 2u64, callee_abi, @insts[..], 2u64);
+    assert_true(ok_call.error_code == |ic|::IC_OK && ok_call.has_result && ok_call.result_value == 900u64);
+
+    // Tail call skips output vreg check and succeeds.
+    let tail_contract: |ic|::CallContractSpec = |ic|::CallContractSpec {
+        has_callee_machine: true,
+        callee_machine: 7u64,
+        has_result_placement: true,
+        result_placement_tag: 3u64,
+        call_plan_tag: 5u64,
+        owner_is_operation: true,
+        owner_operation: 50u64,
+        is_installed_boundary: false,
+        boundary_id: 0u64,
+        instruction_id: 71u64
+    };
+    let ok_tail: |ic|::ScalarCallResultCheck = |ic|::validate_scalar_call_result(tail_contract, @abstract_rows[..], 2u64, callee_abi, @insts[..], 2u64);
+    assert_true(ok_tail.error_code == |ic|::IC_OK && ok_tail.has_result);
+
+    // Negative: mismatched ABI call plan tag fails.
+    let bad_abi: |ic|::CalleeScalarAbiSpec = |ic|::CalleeScalarAbiSpec {
+        callee_result_is_scalar: true,
+        callee_result_scalar_type: 64u64,
+        has_mixed_structural_scalar: true,
+        abi_result_scalar_type: 64u64,
+        abi_result_placement_tag: 3u64,
+        abi_call_plan_tag: 99u64
+    };
+    let bad_res: |ic|::ScalarCallResultCheck = |ic|::validate_scalar_call_result(call_contract, @abstract_rows[..], 2u64, bad_abi, @insts[..], 2u64);
+    assert_true(bad_res.error_code == |ic|::IC_ERR_SCALAR_RESULT_MISMATCH);
+}
+
+public machine test_established_and_block_view_custody_validates_carriers_and_rejects_red_zone()
+    satisfies CallPlansTests::run
+    crashes? Trap
+    terminates?
+{
+    let arg: |ic|::ViewArgumentSpec = |ic|::ViewArgumentSpec {
+        place: 4u64,
+        root_structural_type: 12u64,
+        structural_type: 12u64,
+        access: |ic|::ACCESS_SHARED_BORROW,
+        carrier_kind: |ic|::CARRIER_BORROWED_VIEW,
+        has_path: false,
+        path_segments_valid: true,
+        shape_byte_size: 16u64,
+        shape_alignment: 8u64,
+        source_byte_offset: 0u64,
+        has_fixed_array_length: false,
+        has_element_stride: false,
+        referent_unchanged: true
+    };
+    let producers: [|ic|::DescriptorProducerRow; 1] = [|ic|::DescriptorProducerRow { operation: 80u64, kind: |ic|::DESC_ELEMENT_VIEW, place: 4u64, structural_type: 12u64, is_nonlinear_multiplicity: true, qualifications_empty: true, projected_qualifications_empty: false, projected_qualifications_valid: true, claims_empty: true }];
+    let prod_ok: u64 = |ic|::validate_established_view_producer(@producers[..], 1u64, 80u64, arg);
+    assert_true(prod_ok == |ic|::IC_OK);
+
+    // Block parameter MutableBorrow can be read as SharedBorrow.
+    let bparam: |ic|::BlockParamViewSpec = |ic|::BlockParamViewSpec {
+        place: 4u64,
+        structural_type: 12u64,
+        param_access: |ic|::ACCESS_MUTABLE_BORROW,
+        descriptor_access: |ic|::ACCESS_MUTABLE_BORROW,
+        owned_transfer_matches: false,
+        qualifications_empty: true
+    };
+    assert_true(|ic|::validate_block_view_parameter(bparam, arg) == |ic|::IC_OK);
+
+    let local_slots: [|ic|::LocalViewSlotMeta; 1] = [|ic|::LocalViewSlotMeta { slot_id: 5u64, byte_size: 16u64, alignment: 8u64 }];
+    let frame_slots: [|ic|::LocalViewFrameSlot; 1] = [|ic|::LocalViewFrameSlot { slot_id: 5u64, size_bytes: 16u64, alignment_bytes: 8u64, frame_offset_bytes: 16u64 }];
+    let accesses: [|ic|::ViewMemoryAccessMeta; 1] = [|ic|::ViewMemoryAccessMeta { origin_kind: |ic|::ORIGIN_OPERATION, origin_id: 80u64, place: 4u64, is_address_local: true, slot_id: 5u64, byte_offset: 0u64, byte_count: 16u64, instruction_id: 300u64 }];
+    let insts: [|ic|::ViewFrameAddrInst; 1] = [|ic|::ViewFrameAddrInst { id: 300u64, is_local_frame_address: true, slot_id: 5u64, byte_offset: 0u64, last_prov_op_matches: true, prov_is_empty: false, belongs_to_owner_block: false }];
+    let loc_ok: |ic|::ViewLocationResult = |ic|::validate_local_view_location(
+        arg,
+        5u64,
+        |ic|::ORIGIN_OPERATION,
+        80u64,
+        64u64,
+        0u64,
+        @local_slots[..],
+        1u64,
+        @frame_slots[..],
+        1u64,
+        @accesses[..],
+        1u64,
+        @insts[..],
+        1u64
+    );
+    assert_true(loc_ok.error_code == |ic|::IC_OK && loc_ok.frame_offset_bytes == 16u64 && loc_ok.byte_size == 16u64);
+
+    // Negative: non-zero red-zone residency must fail frame check.
+    let loc_rz: |ic|::ViewLocationResult = |ic|::validate_local_view_location(
+        arg,
+        5u64,
+        |ic|::ORIGIN_OPERATION,
+        80u64,
+        64u64,
+        16u64,
+        @local_slots[..],
+        1u64,
+        @frame_slots[..],
+        1u64,
+        @accesses[..],
+        1u64,
+        @insts[..],
+        1u64
+    );
+    assert_true(loc_rz.error_code == |ic|::IC_ERR_LOCAL_VIEW_FRAME);
+}
