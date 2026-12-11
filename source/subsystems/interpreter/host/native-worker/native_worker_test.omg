@@ -5,6 +5,7 @@ use {wire}/codec_bytes.omg as cb;
 use ipc_wire.omg as wire;
 use private_fs_abi.omg as fs;
 use pointer_links_and_occurrences.omg as plo;
+use private_fs_operations.omg as pfo;
 
 public trait NativeWorkerTests {
     machine run()
@@ -316,4 +317,59 @@ public machine test_pointer_links_dense_homes_and_provider_occurrences()
     require_true(|plo|::retire_provider_reference_occurrence(7u64, false, @mutable slots[..], 2u64, handle) == |plo|::REF_STATUS_OK);
     require_true(|plo|::retire_provider_reference_occurrence(7u64, false, @mutable slots[..], 2u64, handle) == |plo|::REF_STATUS_ABSENT_OR_RETIRED);
     require_true(|plo|::validate_provider_reference_read(7u64, false, @slots[..], 2u64, handle, 0u64, 4u64) == |plo|::REF_STATUS_ABSENT_OR_RETIRED);
+}
+
+public machine test_private_fs_freelists_resize_lseek_flock_and_ancestry()
+    satisfies NativeWorkerTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. O(1) free-list allocation & recycling.
+    mutable free_stack: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let s0: |pfo|::FreeListState = |pfo|::FreeListState { allocated_slot_count: 1u64, free_count: 0u64 };
+    let a1: |pfo|::SlotAllocationResult = |pfo|::allocate_slot_from_free_list(s0, @free_stack[..], 4u64);
+    let a2: |pfo|::SlotAllocationResult = |pfo|::allocate_slot_from_free_list(a1.state, @free_stack[..], 4u64);
+    require_true(a1.slot_index == 1u64 && a2.slot_index == 2u64);
+    let s_freed: |pfo|::FreeListState = |pfo|::recycle_slot_to_free_list(a2.state, @mutable free_stack[..], 1u64);
+    let a3: |pfo|::SlotAllocationResult = |pfo|::allocate_slot_from_free_list(s_freed, @free_stack[..], 4u64);
+    require_true(a3.slot_index == 1u64 && a3.state.allocated_slot_count == 3u64 && a3.state.free_count == 0u64);
+
+    // 2. 64 MiB tmpfs capacity accounting (EFBIG vs ENOSPC).
+    let r_ok: |pfo|::ResizeResult = |pfo|::evaluate_file_resize(1000u64, 400u64, 1400u64);
+    require_true(r_ok.errno == |pfo|::FS_OK && r_ok.next_stored_bytes == 2000u64);
+    let r_big: |pfo|::ResizeResult = |pfo|::evaluate_file_resize(0u64, 0u64, |pfo|::TMPFS_CAPACITY_BYTES + 1u64);
+    require_true(r_big.errno == |pfo|::FS_EFBIG);
+    let r_nospc: |pfo|::ResizeResult = |pfo|::evaluate_file_resize(|pfo|::TMPFS_CAPACITY_BYTES - 10u64, 0u64, 20u64);
+    require_true(r_nospc.errno == |pfo|::FS_ENOSPC);
+
+    // 3. lseek offset calculation across SEEK_SET/CUR/END & negative rejection.
+    let sk_set: |pfo|::SeekResult = |pfo|::compute_lseek_offset(10i64, 100i64, 25i64, |pfo|::SEEK_SET);
+    require_true(sk_set.errno == |pfo|::FS_OK && sk_set.next_offset == 25i64);
+    let sk_end: |pfo|::SeekResult = |pfo|::compute_lseek_offset(10i64, 100i64, -15i64, |pfo|::SEEK_END);
+    require_true(sk_end.errno == |pfo|::FS_OK && sk_end.next_offset == 85i64);
+    let sk_neg: |pfo|::SeekResult = |pfo|::compute_lseek_offset(10i64, 100i64, -11i64, |pfo|::SEEK_CUR);
+    require_true(sk_neg.errno == |pfo|::FS_EINVAL);
+
+    // 4. BSD flock conflict matrix & utimens decoding.
+    let fl_sh: |pfo|::FlockDecision = |pfo|::evaluate_flock_request(|pfo|::LOCK_KIND_SHARED, true, |pfo|::LOCK_OP_SH);
+    require_true(fl_sh.errno == |pfo|::FS_OK && fl_sh.next_lock_kind == |pfo|::LOCK_KIND_SHARED);
+    let fl_nb: |pfo|::FlockDecision = |pfo|::evaluate_flock_request(|pfo|::LOCK_KIND_SHARED, true, |pfo|::LOCK_OP_EX | |pfo|::LOCK_OP_NB);
+    require_true(fl_nb.errno == |pfo|::FS_EAGAIN);
+    let fl_blk: |pfo|::FlockDecision = |pfo|::evaluate_flock_request(|pfo|::LOCK_KIND_EXCLUSIVE, true, |pfo|::LOCK_OP_SH);
+    require_true(fl_blk.errno == |pfo|::FS_EDEADLK);
+
+    require_true(|pfo|::resolve_utimens_entry(|pfo|::UTIME_OMIT) == |pfo|::UTIME_DECISION_OMIT);
+    require_true(|pfo|::resolve_utimens_entry(|pfo|::UTIME_NOW) == |pfo|::UTIME_DECISION_SET_NOW);
+    require_true(|pfo|::resolve_utimens_entry(999999999i64) == |pfo|::UTIME_DECISION_SET_EXPLICIT);
+    require_true(|pfo|::resolve_utimens_entry(1000000000i64) == |pfo|::UTIME_DECISION_INVALID);
+
+    // 5. Directory rename ancestry cycle detection: 0 (root) -> 1 -> 2, 0 -> 3.
+    let tree: [|pfo|::DirectoryParentEntry; 4] = [
+        |pfo|::DirectoryParentEntry { is_directory: true, parent_node_id: 0u64 },
+        |pfo|::DirectoryParentEntry { is_directory: true, parent_node_id: 0u64 },
+        |pfo|::DirectoryParentEntry { is_directory: true, parent_node_id: 1u64 },
+        |pfo|::DirectoryParentEntry { is_directory: true, parent_node_id: 0u64 }
+    ];
+    require_true(|pfo|::directory_is_ancestor_of(@tree[..], 4u64, 1u64, 2u64));
+    require_true(!|pfo|::directory_is_ancestor_of(@tree[..], 4u64, 1u64, 3u64));
 }

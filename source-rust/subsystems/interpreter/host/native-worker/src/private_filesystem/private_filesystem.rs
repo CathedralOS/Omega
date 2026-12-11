@@ -141,7 +141,9 @@ enum PrivatePosixAbi {
 pub struct PrivateLinuxFilesystem {
     abi: PrivatePosixAbi,
     nodes: Vec<Option<Node>>,
+    free_nodes: Vec<NodeId>,
     descriptions: Vec<Option<Description>>,
+    free_descriptions: Vec<usize>,
     guests: Vec<Guest>,
     stored: usize,
 }
@@ -181,7 +183,9 @@ impl PrivateLinuxFilesystem {
                 changed: now,
                 flock: None,
             })],
+            free_nodes: Vec::new(),
             descriptions: Vec::new(),
+            free_descriptions: Vec::new(),
             guests: (0..3).map(|_| Guest::ModeledStandard).collect(),
             stored: 0,
         }

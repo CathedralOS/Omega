@@ -322,7 +322,7 @@ impl PrivateLinuxFilesystem {
             changed: now,
             flock: None,
         };
-        if let Some(free) = self.nodes.iter().position(Option::is_none) {
+        if let Some(free) = self.free_nodes.pop() {
             self.nodes[free] = Some(node);
             free
         } else {
@@ -376,12 +376,12 @@ impl PrivateLinuxFilesystem {
         if entry.links == 0
             && entry.descriptions == 0
             && node != ROOT
-            && let Some(Node {
-                contents: Contents::File(bytes),
-                ..
-            }) = self.nodes[node].take()
+            && let Some(removed) = self.nodes[node].take()
         {
-            self.stored -= bytes.len();
+            if let Contents::File(bytes) = removed.contents {
+                self.stored -= bytes.len();
+            }
+            self.free_nodes.push(node);
         }
     }
 }
