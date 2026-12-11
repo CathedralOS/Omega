@@ -3,8 +3,6 @@ pub use terminal_psi::{
     IntegerCorrelatedForbiddenRootWitness,
 };
 
-use std::collections::BTreeSet;
-
 use crate::integer_rules::fixed_integer::{
     fixed_integer_as_i128, fixed_native, fixed_native_interval,
 };
@@ -26,7 +24,8 @@ pub struct CheckedIntegerCorrelatedForbiddenRoots {
     lower_bound_axiom: usize,
     upper_bound_axiom: usize,
     interval: (i128, i128),
-    forbidden_roots: BTreeSet<i128>,
+    forbidden_roots: [i128; 2],
+    forbidden_root_count: u8,
     conclusion: Proposition,
 }
 
@@ -63,12 +62,34 @@ impl CheckedIntegerCorrelatedForbiddenRoots {
         self.interval
     }
 
-    pub const fn forbidden_roots(&self) -> &BTreeSet<i128> {
-        &self.forbidden_roots
+    pub fn forbidden_roots(&self) -> &[i128] {
+        &self.forbidden_roots[..usize::from(self.forbidden_root_count)]
     }
 
     pub const fn conclusion(&self) -> &Proposition {
         &self.conclusion
+    }
+}
+
+fn insert_forbidden_root(roots: &mut [i128; 2], count: &mut u8, root: i128) {
+    match *count {
+        0 => {
+            roots[0] = root;
+            *count = 1;
+        }
+        1 => match root.cmp(&roots[0]) {
+            std::cmp::Ordering::Equal => {}
+            std::cmp::Ordering::Less => {
+                roots[1] = roots[0];
+                roots[0] = root;
+                *count = 2;
+            }
+            std::cmp::Ordering::Greater => {
+                roots[1] = root;
+                *count = 2;
+            }
+        },
+        _ => unreachable!("at most two affine forbidden roots exist"),
     }
 }
 
@@ -135,17 +156,18 @@ pub fn check_integer_correlated_forbidden_root_witness(
         return Err(IntegerCorrelatedForbiddenRootWitnessError::BoundIdentityMismatch);
     }
 
-    let mut forbidden_roots = BTreeSet::new();
+    let mut forbidden_roots = [0i128; 2];
+    let mut forbidden_root_count = 0u8;
     if let Some(root) = affine_equation_root(divisor.coefficient, divisor.offset, 0)?
         && in_interval(root, bounds.interval)
     {
-        forbidden_roots.insert(root);
+        insert_forbidden_root(&mut forbidden_roots, &mut forbidden_root_count, root);
     }
     if let Some(root) = affine_equation_root(divisor.coefficient, divisor.offset, -1)?
         && in_interval(root, bounds.interval)
         && affine_value(dividend.coefficient, dividend.offset, root)? == bounds.carrier_minimum
     {
-        forbidden_roots.insert(root);
+        insert_forbidden_root(&mut forbidden_roots, &mut forbidden_root_count, root);
     }
     let interval_size = bounds
         .interval
@@ -153,16 +175,13 @@ pub fn check_integer_correlated_forbidden_root_witness(
         .checked_sub(bounds.interval.0)
         .and_then(|span| span.checked_add(1))
         .ok_or(IntegerCorrelatedForbiddenRootWitnessError::ArithmeticOverflow)?;
-    let conclusion_matches = if forbidden_roots.is_empty() {
+    let conclusion_matches = if forbidden_root_count == 0 {
         matches!(
             &witness.conclusion,
             Proposition::Conjunction(parts)
                 if parts.len() == 2 && &parts[0] == bounds.lower && &parts[1] == bounds.upper
         )
-    } else if interval_size
-        == i128::try_from(forbidden_roots.len())
-            .map_err(|_| IntegerCorrelatedForbiddenRootWitnessError::ArithmeticOverflow)?
-    {
+    } else if interval_size == i128::from(forbidden_root_count) {
         witness.conclusion == Proposition::Falsehood
     } else {
         return Err(IntegerCorrelatedForbiddenRootWitnessError::PartiallyUnsafeInterval);
@@ -187,6 +206,7 @@ pub fn check_integer_correlated_forbidden_root_witness(
         upper_bound_axiom: bounds.upper_axiom,
         interval: bounds.interval,
         forbidden_roots,
+        forbidden_root_count,
         conclusion: witness.conclusion.clone(),
     })
 }
@@ -195,7 +215,7 @@ pub fn check_integer_correlated_forbidden_root_conversion(
     checked: &CheckedIntegerCorrelatedForbiddenRoots,
     conclusion: &Proposition,
 ) -> Result<(), IntegerCorrelatedForbiddenRootConversionError> {
-    if !checked.forbidden_roots.is_empty() {
+    if checked.forbidden_root_count != 0 {
         return Err(IntegerCorrelatedForbiddenRootConversionError::ForbiddenRoots);
     }
     let Proposition::Disjunction(branches) = conclusion else {

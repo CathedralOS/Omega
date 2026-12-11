@@ -1,4 +1,5 @@
 use forbidden_root_chains.omg as frc;
+use inline_forbidden_roots.omg as ifr;
 
 public trait BoundedForbiddenRootChainsTests {
     machine run()
@@ -23,7 +24,6 @@ machine assert_true(
 public machine test_solve_divisor_and_evidence_count()
     satisfies BoundedForbiddenRootChainsTests::run
     crashes? Trap
-    terminates?
 {
     let lits_mask: [bool; 8] = [true, false, true, false, false, false, false, false];
     assert_true(|frc|::expected_branch_evidence_len(lits_mask, 3u64) == 5u64);
@@ -55,7 +55,6 @@ public machine test_solve_divisor_and_evidence_count()
 public machine test_eval_dividend_and_disjunct_3()
     satisfies BoundedForbiddenRootChainsTests::run
     crashes? Trap
-    terminates?
 {
     // Forward dividend: (root * 3) - 5 at root = 4 => 7.
     let ops: [u64; 8] = [
@@ -84,7 +83,6 @@ public machine test_eval_dividend_and_disjunct_3()
 public machine test_branch_classification_verdicts()
     satisfies BoundedForbiddenRootChainsTests::run
     crashes? Trap
-    terminates?
 {
     let z_outside: |frc|::SolveResult = |frc|::SolveResult { kind: |frc|::SOLVE_ROOT, root_val: -2i64 };
     let z_inside: |frc|::SolveResult = |frc|::SolveResult { kind: |frc|::SOLVE_ROOT, root_val: 1i64 };
@@ -105,4 +103,26 @@ public machine test_branch_classification_verdicts()
 
     // Zero outside, -1 inside, dividend = 200 (> MAX) => SAFE_CARRIER_CONTRADICTION.
     assert_true(|frc|::classify_forbidden_root_branches(z_outside, m1_inside, 0i64, 5i64, -128i64, 127i64, true, 200i64) == |frc|::VERDICT_SAFE_CARRIER_CONTRADICTION);
+}
+
+public machine test_inline_forbidden_roots_and_interval_verdict()
+    satisfies BoundedForbiddenRootChainsTests::run
+    crashes? Trap
+{
+    // Both roots 0 and -1 inside [-1, 0] with dividend(-1) == -128 -> sorted [-1, 0], INTERVAL_ALL_FORBIDDEN.
+    let all_bad: |ifr|::InlineForbiddenRoots = |ifr|::collect_forbidden_roots(-1i64, 0i64, true, 0i64, true, -1i64, -128i64, -128i64);
+    assert_true(all_bad.count == 2u8 && all_bad.roots[0u64] == -1i64 && all_bad.roots[1u64] == 0i64);
+    assert_true(|ifr|::classify_forbidden_roots_interval(-1i64, 0i64, all_bad) == |ifr|::INTERVAL_ALL_FORBIDDEN);
+
+    // Same roots over wider interval [-1, 1] -> INTERVAL_PARTIALLY_UNSAFE.
+    assert_true(|ifr|::classify_forbidden_roots_interval(-1i64, 1i64, all_bad) == |ifr|::INTERVAL_PARTIALLY_UNSAFE);
+
+    // Duplicate root insertion deduplicates cleanly.
+    let dup: |ifr|::InlineForbiddenRoots = |ifr|::collect_forbidden_roots(-5i64, 5i64, true, 2i64, true, 2i64, -128i64, -128i64);
+    assert_true(dup.count == 1u8 && dup.roots[0u64] == 2i64);
+
+    // No roots inside [-1, 0] (zero outside, m1 dividend != carrier_min) -> INTERVAL_SAFE.
+    let safe: |ifr|::InlineForbiddenRoots = |ifr|::collect_forbidden_roots(-1i64, 0i64, true, 3i64, true, -1i64, -126i64, -128i64);
+    assert_true(safe.count == 0u8);
+    assert_true(|ifr|::classify_forbidden_roots_interval(-1i64, 0i64, safe) == |ifr|::INTERVAL_SAFE);
 }

@@ -1,0 +1,86 @@
+// 1:1 Omega port of inline 2-slot sorted forbidden-root collection and interval
+// verdict classification from
+// `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/integer_forbidden_root/integer_forbidden_root.rs`.
+
+public const INTERVAL_SAFE: u8 = 0u8;
+public const INTERVAL_ALL_FORBIDDEN: u8 = 1u8;
+public const INTERVAL_PARTIALLY_UNSAFE: u8 = 2u8;
+
+public data InlineForbiddenRoots [copy] {
+    roots: [i64; 2];
+    count: u8;
+}
+
+/// Inserts a forbidden root into an inline 2-slot sorted unique array.
+/// Mirrors `integer_forbidden_root::insert_forbidden_root`.
+public machine insert_forbidden_root(
+    set: InlineForbiddenRoots,
+    root: i64
+) -> InlineForbiddenRoots {
+    match set.count == 0u8 {
+        true -> InlineForbiddenRoots { roots: [root, 0i64], count: 1u8 },
+        false ->
+            match set.count == 1u8 {
+                true ->
+                    match root == set.roots[0u64] {
+                        true -> set,
+                        false ->
+                            match root < set.roots[0u64] {
+                                true -> InlineForbiddenRoots { roots: [root, set.roots[0u64]], count: 2u8 },
+                                false -> InlineForbiddenRoots { roots: [set.roots[0u64], root], count: 2u8 }
+                            }
+                    },
+                false -> set
+            }
+    }
+}
+
+/// Collects the at-most-two affine forbidden roots inside `[lo, hi]`:
+/// 1. `divisor == 0` when `has_zero_root && lo <= zero_root && zero_root <= hi`
+/// 2. `divisor == -1 && dividend == carrier_min` when `has_m1_root && lo <= m1_root && m1_root <= hi && dividend_at_m1 == carrier_min`
+public machine collect_forbidden_roots(
+    lo: i64,
+    hi: i64,
+    has_zero_root: bool,
+    zero_root: i64,
+    has_m1_root: bool,
+    m1_root: i64,
+    dividend_at_m1: i64,
+    carrier_min: i64
+) -> InlineForbiddenRoots {
+    let empty: InlineForbiddenRoots = InlineForbiddenRoots { roots: [0i64, 0i64], count: 0u8 };
+    let after_zero: InlineForbiddenRoots = match has_zero_root && zero_root >= lo && zero_root <= hi {
+        true -> insert_forbidden_root(empty, zero_root),
+        false -> empty
+    };
+    match has_m1_root && m1_root >= lo && m1_root <= hi && dividend_at_m1 == carrier_min {
+        true -> insert_forbidden_root(after_zero, m1_root),
+        false -> after_zero
+    }
+}
+
+/// Classifies an interval `[lo, hi]` against its inline forbidden roots:
+/// - `count == 0` => `INTERVAL_SAFE`
+/// - `lo <= hi && (hi - lo) + 1 == count` => `INTERVAL_ALL_FORBIDDEN` (Falsehood conclusion)
+/// - otherwise => `INTERVAL_PARTIALLY_UNSAFE`
+public machine classify_forbidden_roots_interval(
+    lo: i64,
+    hi: i64,
+    set: InlineForbiddenRoots
+) -> u8 {
+    match set.count == 0u8 {
+        true -> INTERVAL_SAFE,
+        false ->
+            match lo <= hi && lo >= -1000000i64 && hi <= 1000000i64 {
+                true -> {
+                    let span: i64 = (hi - lo) + 1i64;
+                    let cnt: i64 = set.count as i64;
+                    match span == cnt {
+                        true -> INTERVAL_ALL_FORBIDDEN,
+                        false -> INTERVAL_PARTIALLY_UNSAFE
+                    }
+                },
+                false -> INTERVAL_PARTIALLY_UNSAFE
+            }
+    }
+}
