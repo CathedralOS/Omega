@@ -73,6 +73,10 @@ impl<K: std::fmt::Debug, V: std::fmt::Debug> std::fmt::Debug for HashIndexMap<K,
 }
 
 impl<K: Eq + Hash, V> HashIndexMap<K, V> {
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
     fn with_capacity(cap: usize) -> Self {
         if cap == 0 {
             return Self::default();
