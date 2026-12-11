@@ -4,6 +4,7 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use cli/standalone_core.omg as sa_cor;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
 use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
 
 // Post-check TerminalMachine normalization helpers owned by the CLI driver:
@@ -637,12 +638,13 @@ public machine rewrite_psi_mod_nat_ffi(
     prog: @|pops|::ProgramArena,
     req_dids: @[u64; 32],
     syms: @[u8; 32],
-    cnt: u64
+    cnt: u64,
+    imports: @|elf64|::ElfImportBindings
 )
     terminates?
 {
-    transition cnt > 0 {
-        true -> walk_o(src, pm, prog, req_dids, syms, cnt, 1),
+    transition cnt > 0 || imports.spec.import_count > 0 {
+        true -> walk_o(src, pm, prog, req_dids, syms, cnt, imports, 1),
         _ -> {
         }
     }
@@ -653,12 +655,13 @@ public machine rewrite_psi_mod_nat_ffi(
         req_dids: @[u64; 32],
         syms: @[u8; 32],
         cnt: u64,
+        imports: @|elf64|::ElfImportBindings,
         o: u64
     )
         terminates?
     {
         transition o <= pm.op_count && o < |pw_cod|::PSI_MAX_OPS {
-            true -> step_o(src, pm, prog, req_dids, syms, cnt, o),
+            true -> step_o(src, pm, prog, req_dids, syms, cnt, imports, o),
             _ -> {
             }
         }
@@ -670,6 +673,7 @@ public machine rewrite_psi_mod_nat_ffi(
         req_dids: @[u64; 32],
         syms: @[u8; 32],
         cnt: u64,
+        imports: @|elf64|::ElfImportBindings,
         o: u64
     )
         requires o < |pw_cod|::PSI_MAX_OPS
@@ -699,6 +703,18 @@ public machine rewrite_psi_mod_nat_ffi(
             sym > 0 -> |pw_cod|::HOST_SVC_FOREIGN_BASE + (sym as u64),
             _ -> 0
         };
+        let import_row: u8 = match is_call && service == 0 {
+            true -> find_native_provider_import(imports, pm.op_arg0[o], 0),
+            _ -> 0
+        };
+        match import_row > 0 {
+            true -> {
+                pm.op_native_provider_import[o] = import_row;
+                pm.has_native_provider_calls = true;
+            },
+            _ -> {
+            }
+        };
         match service > 0 {
             true -> {
                 pm.op_arg0[o] = service;
@@ -714,7 +730,7 @@ public machine rewrite_psi_mod_nat_ffi(
             _ -> {
             }
         };
-        walk_o(src, pm, prog, req_dids, syms, cnt, o + 1)
+        walk_o(src, pm, prog, req_dids, syms, cnt, imports, o + 1)
     }
     machine find_sym(
         req_dids: @[u64; 32],
@@ -733,6 +749,24 @@ public machine rewrite_psi_mod_nat_ffi(
                 },
             _ -> 0
         }
+    }
+}
+
+machine find_native_provider_import(
+    imports: @|elf64|::ElfImportBindings,
+    requirement_id: u64,
+    import_index: u64
+) -> u8
+    terminates?
+{
+    transition requirement_id > 0 && import_index < 32 && import_index < (imports.spec.import_count as u64) {
+        true -> {
+            transition imports.decls[import_index] == requirement_id {
+                true -> (import_index + 1) as u8,
+                _ -> find_native_provider_import(imports, requirement_id, import_index + 1)
+            }
+        },
+        _ -> 0
     }
 }
 

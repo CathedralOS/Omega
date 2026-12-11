@@ -2581,6 +2581,14 @@ machine step_external_call(
                     exit_code: 0
                 },
             !m.build_invocation && tag == |pw_cod|::P_OP_IO_CALL -> yield_host(st, f, oidx, |pw_cod|::HOST_SVC_IO_CALL),
+            !m.build_invocation && is_call && m.has_native_provider_calls && m.op_native_provider_import[oidx] != 0 ->
+                |pw_cod|::PsiHostStep {
+                    status: |pw_cod|::PSI_STEP_NATIVE_PROVIDER,
+                    exit_code: 0,
+                    frame: f,
+                    oidx: oidx,
+                    cid: m.op_native_provider_import[oidx] as u64
+                },
             !m.build_invocation && is_call && is_service -> yield_host(st, f, oidx, cid),
             _ -> run_plain(m, st, f)
         }
