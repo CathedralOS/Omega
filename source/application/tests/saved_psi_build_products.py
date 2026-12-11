@@ -14,14 +14,22 @@ LEAF = "public machine leaf(x: u64) -> u64 { x +% 1u64 }"
 SECOND = "public machine second(y: u32) -> u32 { y }"
 
 
-def library(exports):
+def library(exports, supplier=None):
+    imports = "use main.omg;\n"
+    registration = ""
+    if supplier:
+        imports = "use {omega}/build/dependency.omg;\nuse {checked}/main.omg as main;\n"
+        registration = (
+            f'mutable dep: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "{supplier}" }});\n'
+            '|dependency|::with_alias(@mutable dep, "checked");\n_ = Build::dependency(builder, dep);\n'
+        )
     bindings = "".join(
         f'Build::export_native::<|main|::{name}>(builder, linux_x86_64, '
         f'|native|::ForeignExport::ElfVersioned {{ symbol: "{name}", version: "", section: "" }});\n'
         for name in exports
     )
-    return ('use {omega}/language/core/process/external_binding.omg as native;\nuse main.omg;\n'
-            f'machine build(builder: @mutable BuildPlan) {{ {LIBRARY}\n{bindings}}}\n')
+    return ('use {omega}/language/core/process/external_binding.omg as native;\n'
+            f'{imports}machine build(builder: @mutable BuildPlan) {{ {LIBRARY}\n{registration}{bindings}}}\n')
 
 
 def check_build_products(producer, receiver, root, run, inspected, republish):
@@ -99,3 +107,46 @@ def check_build_products(producer, receiver, root, run, inspected, republish):
     raw, payload = artifacts["exports"]
     edge = only(payload, struct.pack("<BQQI", 2, 1, 1, 0))
     control("absent-independent-return-value", raw, payload[:edge + 9] + struct.pack("<Q", 77) + payload[edge + 17:], 1)
+
+
+def check_integer_equality(producer, receiver, root, run, inspected, republish):
+    """Export an existing package function through its declared Build dependency."""
+    supplier = Path(__file__).resolve().parents[3] / "samples/spec/support/checked_dependency_reuse"
+    for name in ("equal", "count", "project"):
+        authored = root / f"checked-export-{name}"
+        authored.mkdir()
+        (authored / "build.omg").write_text(library([name], supplier))
+        path = authored / "published.psi"
+        run(producer, authored, ["--emit-psi", path, "--target", "linux_x86_64", "build.omg"], 0)
+        reference = inspected(producer, path)
+        if name == "equal":
+            if ("kind=IntegerEqual { left: ValueId(1), right: ValueId(3) }" not in reference
+                    or reference.count("kind=Return {") != 1 or inspected(receiver, path) != reference):
+                raise AssertionError("existing integer equality export differs from Rust")
+            raw = path.read_bytes()
+        elif receiver != producer:
+            # These sibling exports have a nonempty postcondition and a structural result.
+            inspected(receiver, path, expected=1)
+
+    payload = raw[35:35 + struct.unpack_from("<Q", raw, 10)[0]]
+    equal = only(payload, struct.pack("<BQQ", 11, 1, 3))
+    bool_result = only(payload, struct.pack("<QBQ", 4, 1, 0))
+    bool_formal = only(payload, struct.pack("<QBQ", 2, 1, 0))
+    right = only(payload, struct.pack("<QBBHQ", 3, 2, 2, 64, 0))
+    u1 = struct.pack("<BBH", 2, 2, 1)
+    mutations = {
+        "comparison-result-is-integer": (bool_result + 8, 1, u1),
+        "formal-result-is-integer": (bool_formal + 8, 1, u1),
+        "second-operand-has-other-width": (right + 10, 2, struct.pack("<H", 32)),
+        "missing-comparison-operand": (equal + 9, 8, struct.pack("<Q", 99)),
+        "integer-add-has-boolean-result": (equal, 1, bytes([3])),
+    }
+    for name, (at, size, replacement) in mutations.items():
+        path = root / f"checked-equal-{name}.psi"
+        path.write_bytes(republish(raw, payload[:at] + replacement + payload[at + size:]))
+        # The current Rust inspector checks the returned scalar type. It can
+        # reopen the other disagreements in operation operands and results.
+        rust_exit = 1 if name in ("comparison-result-is-integer", "formal-result-is-integer") else None
+        inspected(producer, path, expected=rust_exit)
+        if receiver != producer:
+            inspected(receiver, path, expected=1)

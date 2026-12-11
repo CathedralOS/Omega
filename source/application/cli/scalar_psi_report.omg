@@ -172,9 +172,16 @@ machine print_parameters(
             };
             |console|::Console::write("ValueDeclaration { id: ValueId(");
             |output|::write_u64(values[i].id);
-            |console|::Console::write("), scalar_type: Integer(IntegerType { kind: Fixed(Bits(");
-            |output|::write_u64(values[i].width as u64);
-            |console|::Console::write(")), sign: Unsigned }), qualifications: ScalarQualificationSetId(0) }");
+            |console|::Console::write("), scalar_type: ");
+            match |scalar|::is_boolean(values[i].scalar_type) {
+                true -> |console|::Console::write("Boolean"),
+                _ -> {
+                    |console|::Console::write("Integer(IntegerType { kind: Fixed(Bits(");
+                    |output|::write_u64(values[i].scalar_type.width as u64);
+                    |console|::Console::write(")), sign: Unsigned })");
+                }
+            };
+            |console|::Console::write(", qualifications: ScalarQualificationSetId(0) }");
             print_parameters(values, i + 1)
         },
         _ -> {
@@ -211,7 +218,10 @@ machine print_operations(
                     |console|::Console::write_line("], erased_arguments: [], erased_proof_arguments: [], requirement_obligations: [], crash_continuations: [] }");
                 },
                 _ -> {
-                    |console|::Console::write(" kind=WrappingIntegerAdd { left: ValueId(");
+                    match ops[i].kind == |scalar|::INTEGER_EQUAL {
+                        true -> |console|::Console::write(" kind=IntegerEqual { left: ValueId("),
+                        _ -> |console|::Console::write(" kind=WrappingIntegerAdd { left: ValueId(")
+                    };
                     |output|::write_u64(ops[i].left);
                     |console|::Console::write("), right: ValueId(");
                     |output|::write_u64(ops[i].right);

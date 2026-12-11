@@ -21,9 +21,11 @@ portable PSIART v3/v4 envelopes through EOF. The current Omega inspector support
 a selected scalar machine and its acyclic graph of direct calls. It also reads
 ordinary Package and SharedLibrary products containing scalar machines and no
 process entry, including empty packages. Each machine
-has one effect-free block with a return, unqualified fixed-width unsigned
-integer parameters and result, and may use integer constants or wrapping
-addition. The reader binds each call's arguments and result to its callee's
+has one effect-free block with a return. Parameters and results may be
+booleans or unqualified fixed-width unsigned integers. Scalar operations include
+unsigned integer constants, wrapping addition, and integer equality. The two
+operands of an integer equality must have the same integer type and its result
+must be boolean. The reader binds each call's arguments and result to its callee's
 checked declaration. It compares every executable call with its authored
 formation, scope call summary and unoptimized behavior record. All machine
 bodies must be reachable when an entry is selected. Without an entry, the
