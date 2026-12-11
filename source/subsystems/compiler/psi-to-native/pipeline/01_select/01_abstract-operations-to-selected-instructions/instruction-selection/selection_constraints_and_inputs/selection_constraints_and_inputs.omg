@@ -1,0 +1,443 @@
+// 1:1 port of instruction-selection:
+//   - `register_constraints.rs`: fixed-input ABI parameter pinning (hardware
+//     syscall entries and normal Register/Indirect-Register placements) with
+//     per-function O(P) deduplication.
+//   - `selection/constraints.rs`: required constraint key validation,
+//     instruction operand binding, unique fixed-input lookup, and store
+//     register + early-clobber scratch validation.
+//   - `selection/identity.rs`: validation receipt projection.
+
+public const HW_ENTRY_NONE: u64 = 0u64;
+public const HW_ENTRY_SYSCALL: u64 = 1u64;
+public const HW_ENTRY_OTHER: u64 = 2u64;
+
+public const REG_X86_RCX: u64 = 101u64;
+public const REG_X86_R11: u64 = 111u64;
+
+public const LOC_REGISTER: u64 = 0u64;
+public const LOC_INDIRECT_REGISTER: u64 = 1u64;
+public const LOC_STACK: u64 = 2u64;
+
+public const ACCESS_USE: u64 = 0u64;
+public const ACCESS_DEF: u64 = 1u64;
+public const ACCESS_USE_DEF: u64 = 2u64;
+
+public const NO_VIEW: u64 = 18446744073709551615u64;
+
+public data ParamLocation [copy] {
+    param_index: u64;
+    source_value: u64;
+    loc_kind: u64;
+    register_id: u64;
+    required: bool;
+}
+
+public data RegViewBinding [copy] {
+    register_id: u64;
+    fixed_view: u64;
+}
+
+public data FixedInputConstraint [copy] {
+    machine_id: u64;
+    source_value: u64;
+    parameter_index: u64;
+    register_id: u64;
+    fixed_view: u64;
+}
+
+public data FixedInputLookup [copy] {
+    found: bool;
+    fixed_view: u64;
+}
+
+public data ConstraintOperandSpec [copy] {
+    operand: u64;
+    access: u64;
+    class_id: u64;
+    fixed_view: u64;
+    has_tied: bool;
+    early_clobber: bool;
+}
+
+public data BoundOperandRow [copy] {
+    operand: u64;
+    vreg: u64;
+    access: u64;
+    class_id: u64;
+    fixed_view: u64;
+    has_tied: bool;
+    early_clobber: bool;
+}
+
+public data StoreRegResult [copy] {
+    ok: bool;
+    count: u64;
+    reg0: u64;
+    reg1: u64;
+    next_vreg: u64;
+}
+
+public data ValidationReceipt [copy] {
+    optimization_unit: u64;
+    work_schedule: u64;
+}
+
+public machine build_validation_receipt(
+    optimization_unit: u64,
+    work_schedule: u64
+) -> ValidationReceipt {
+    ValidationReceipt {
+        optimization_unit: optimization_unit,
+        work_schedule: work_schedule
+    }
+}
+
+machine lookup_fixed_view_loop(
+    views: @[RegViewBinding],
+    idx: u64,
+    register_id: u64
+) -> u64
+    requires idx <= views.length
+    terminates by views.length - idx
+{
+    match idx >= views.length {
+        true -> NO_VIEW,
+        false ->
+            match views[idx].register_id == register_id {
+                true -> views[idx].fixed_view,
+                false -> lookup_fixed_view_loop(views, idx + 1u64, register_id)
+            }
+    }
+}
+
+machine dup_fixed_input_in_slice_loop(
+    inputs: @[FixedInputConstraint],
+    idx: u64,
+    limit: u64,
+    machine_id: u64,
+    source_value: u64,
+    parameter_index: u64,
+    register_id: u64
+) -> bool
+    requires limit <= inputs.length && idx <= limit
+    terminates by limit - idx
+{
+    match idx >= limit {
+        true -> false,
+        false -> {
+            let cur: FixedInputConstraint = inputs[idx];
+            match cur.machine_id == machine_id && cur.source_value == source_value && cur.parameter_index == parameter_index && cur.register_id == register_id {
+                true -> true,
+                false -> dup_fixed_input_in_slice_loop(inputs, idx + 1u64, limit, machine_id, source_value, parameter_index, register_id)
+            }
+        }
+    }
+}
+
+machine push_fixed_input(
+    inputs: @mutable [FixedInputConstraint],
+    fn_start: u64,
+    out_len: u64,
+    views: @[RegViewBinding],
+    machine_id: u64,
+    source_value: u64,
+    parameter_index: u64,
+    register_id: u64
+) -> u64
+    requires fn_start <= out_len && out_len <= inputs.length
+{
+    match dup_fixed_input_in_slice_loop(inputs, fn_start, out_len, machine_id, source_value, parameter_index, register_id) {
+        true -> out_len,
+        false -> {
+            let fixed_view: u64 = lookup_fixed_view_loop(views, 0u64, register_id);
+            match fixed_view == NO_VIEW || out_len >= inputs.length {
+                true -> out_len,
+                false -> {
+                    inputs[out_len] = FixedInputConstraint {
+                        machine_id: machine_id,
+                        source_value: source_value,
+                        parameter_index: parameter_index,
+                        register_id: register_id,
+                        fixed_view: fixed_view
+                    };
+                    out_len + 1u64
+                }
+            }
+        }
+    }
+}
+
+machine collect_normal_params_loop(
+    params: @[ParamLocation],
+    idx: u64,
+    views: @[RegViewBinding],
+    machine_id: u64,
+    inputs: @mutable [FixedInputConstraint],
+    fn_start: u64,
+    out_len: u64
+) -> u64
+    requires idx <= params.length && fn_start <= out_len && out_len <= inputs.length
+    terminates by params.length - idx
+{
+    match idx >= params.length {
+        true -> out_len,
+        false -> {
+            let p: ParamLocation = params[idx];
+            let next_len: u64 = match p.required && (p.loc_kind == LOC_REGISTER || p.loc_kind == LOC_INDIRECT_REGISTER) {
+                true -> push_fixed_input(inputs, fn_start, out_len, views, machine_id, p.source_value, p.param_index, p.register_id),
+                false -> out_len
+            };
+            match fn_start <= next_len && next_len <= inputs.length {
+                true -> collect_normal_params_loop(params, idx + 1u64, views, machine_id, inputs, fn_start, next_len),
+                false -> out_len
+            }
+        }
+    }
+}
+
+public machine collect_function_fixed_inputs(
+    machine_id: u64,
+    hw_entry: u64,
+    param_count: u64,
+    params: @[ParamLocation],
+    views: @[RegViewBinding],
+    inputs: @mutable [FixedInputConstraint],
+    out_len: u64
+) -> u64 {
+    match out_len > inputs.length {
+        true -> inputs.length,
+        false -> {
+            let fn_start: u64 = out_len;
+            match hw_entry != HW_ENTRY_NONE {
+                true ->
+                    match hw_entry == HW_ENTRY_SYSCALL && param_count == 3u64 && params.length >= 2u64 {
+                        false -> out_len,
+                        true -> {
+                            let p0: ParamLocation = params[0u64];
+                            let len1: u64 = match p0.required {
+                                true -> push_fixed_input(inputs, fn_start, out_len, views, machine_id, p0.source_value, 0u64, REG_X86_RCX),
+                                false -> out_len
+                            };
+                            match fn_start <= len1 && len1 <= inputs.length {
+                                false -> out_len,
+                                true -> {
+                                    let p1: ParamLocation = params[1u64];
+                                    match p1.required {
+                                        true -> push_fixed_input(inputs, fn_start, len1, views, machine_id, p1.source_value, 1u64, REG_X86_R11),
+                                        false -> len1
+                                    }
+                                }
+                            }
+                        }
+                    },
+                false -> collect_normal_params_loop(params, 0u64, views, machine_id, inputs, fn_start, out_len)
+            }
+        }
+    }
+}
+
+machine count_matching_fixed_inputs_loop(
+    inputs: @[FixedInputConstraint],
+    len: u64,
+    idx: u64,
+    machine_id: u64,
+    source_value: u64,
+    parameter_index: u64,
+    register_id: u64,
+    matches: u64,
+    first_view: u64
+) -> FixedInputLookup
+    requires len <= inputs.length && idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true ->
+            FixedInputLookup {
+                found: matches == 1u64,
+                fixed_view: match matches == 1u64 {
+                    true -> first_view,
+                    false -> NO_VIEW
+                }
+            },
+        false -> {
+            let cur: FixedInputConstraint = inputs[idx];
+            match cur.machine_id == machine_id && cur.source_value == source_value && cur.parameter_index == parameter_index && cur.register_id == register_id {
+                true ->
+                    match matches == 0u64 {
+                        true ->
+                            count_matching_fixed_inputs_loop(
+                                inputs,
+                                len,
+                                idx + 1u64,
+                                machine_id,
+                                source_value,
+                                parameter_index,
+                                register_id,
+                                1u64,
+                                cur.fixed_view
+                            ),
+                        false -> FixedInputLookup { found: false, fixed_view: NO_VIEW }
+                    },
+                false -> count_matching_fixed_inputs_loop(inputs, len, idx + 1u64, machine_id, source_value, parameter_index, register_id, matches, first_view)
+            }
+        }
+    }
+}
+
+public machine find_unique_fixed_input_constraint(
+    inputs: @[FixedInputConstraint],
+    len: u64,
+    machine_id: u64,
+    source_value: u64,
+    parameter_index: u64,
+    register_id: u64
+) -> FixedInputLookup {
+    let limit: u64 = match len <= inputs.length {
+        true -> len,
+        false -> inputs.length
+    };
+    count_matching_fixed_inputs_loop(inputs, limit, 0u64, machine_id, source_value, parameter_index, register_id, 0u64, NO_VIEW)
+}
+
+machine catalog_contains_key_loop(
+    catalog_keys: @[u64],
+    idx: u64,
+    key: u64
+) -> bool
+    requires idx <= catalog_keys.length
+    terminates by catalog_keys.length - idx
+{
+    match idx >= catalog_keys.length {
+        true -> false,
+        false ->
+            match catalog_keys[idx] == key {
+                true -> true,
+                false -> catalog_contains_key_loop(catalog_keys, idx + 1u64, key)
+            }
+    }
+}
+
+machine validate_keys_loop(
+    required_keys: @[u64],
+    idx: u64,
+    catalog_keys: @[u64]
+) -> bool
+    requires idx <= required_keys.length
+    terminates by required_keys.length - idx
+{
+    match idx >= required_keys.length {
+        true -> true,
+        false ->
+            match catalog_contains_key_loop(catalog_keys, 0u64, required_keys[idx]) {
+                false -> false,
+                true -> validate_keys_loop(required_keys, idx + 1u64, catalog_keys)
+            }
+    }
+}
+
+public machine require_key_rows(
+    required_keys: @[u64],
+    catalog_keys: @[u64]
+) -> bool {
+    validate_keys_loop(required_keys, 0u64, catalog_keys)
+}
+
+machine bind_operands_loop(
+    specs: @[ConstraintOperandSpec],
+    regs: @[u64],
+    idx: u64,
+    out: @mutable [BoundOperandRow]
+)
+    requires specs.length == regs.length && specs.length <= out.length && idx <= specs.length
+    terminates by specs.length - idx
+{
+    match idx >= specs.length {
+        true -> {
+        },
+        false -> {
+            let s: ConstraintOperandSpec = specs[idx];
+            out[idx] = BoundOperandRow {
+                operand: s.operand,
+                vreg: regs[idx],
+                access: s.access,
+                class_id: s.class_id,
+                fixed_view: s.fixed_view,
+                has_tied: s.has_tied,
+                early_clobber: s.early_clobber
+            };
+            bind_operands_loop(specs, regs, idx + 1u64, out)
+        }
+    }
+}
+
+public machine build_instruction_operands(
+    specs: @[ConstraintOperandSpec],
+    regs: @[u64],
+    out: @mutable [BoundOperandRow]
+) -> bool {
+    match specs.length == regs.length && specs.length <= out.length {
+        false -> false,
+        true -> {
+            bind_operands_loop(specs, regs, 0u64, out);
+            true
+        }
+    }
+}
+
+public machine build_store_registers(
+    inputs: @[u64],
+    row_specs: @[ConstraintOperandSpec],
+    next_vreg: u64
+) -> StoreRegResult {
+    match inputs.length != 1u64 || (row_specs.length != 1u64 && row_specs.length != 2u64) {
+        true -> StoreRegResult {
+                ok: false,
+                count: 0u64,
+                reg0: 0u64,
+                reg1: 0u64,
+                next_vreg: next_vreg
+            },
+        false -> {
+            let op0: ConstraintOperandSpec = row_specs[0u64];
+            match op0.operand != 0u64 || op0.access != ACCESS_USE {
+                true -> StoreRegResult {
+                        ok: false,
+                        count: 0u64,
+                        reg0: 0u64,
+                        reg1: 0u64,
+                        next_vreg: next_vreg
+                    },
+                false ->
+                    match row_specs.length == 1u64 {
+                        true -> StoreRegResult {
+                                ok: true,
+                                count: 1u64,
+                                reg0: inputs[0u64],
+                                reg1: 0u64,
+                                next_vreg: next_vreg
+                            },
+                        false -> {
+                            let scratch: ConstraintOperandSpec = row_specs[1u64];
+                            match scratch.operand != 1u64 || scratch.access != ACCESS_DEF || !scratch.early_clobber || scratch.has_tied || scratch.fixed_view != NO_VIEW
+                                    || next_vreg >= 1000000000u64 {
+                                true -> StoreRegResult {
+                                        ok: false,
+                                        count: 0u64,
+                                        reg0: 0u64,
+                                        reg1: 0u64,
+                                        next_vreg: next_vreg
+                                    },
+                                false -> StoreRegResult {
+                                        ok: true,
+                                        count: 2u64,
+                                        reg0: inputs[0u64],
+                                        reg1: next_vreg,
+                                        next_vreg: next_vreg + 1u64
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}

@@ -10,29 +10,27 @@ pub(crate) fn selection_constraints(
     legalized: &BoundExecutionPlan<'_>,
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> SelectedSelectionConstraints {
+    let plan = legalized.plan();
     let mut fixed_inputs = Vec::new();
-    for function in &legalized.plan().scalar_functions {
-        let assembly_values: Vec<semantic_vocabulary::ValueId> = legalized
-            .plan()
-            .function_abi(function.machine)
-            .map(|abi| {
+    let mut assembly_values = Vec::new();
+    for function in &plan.scalar_functions {
+        let abi = plan.function_abi(function.machine);
+        assembly_values.clear();
+        if let Some(abi) = abi {
+            assembly_values.extend(
                 abi.assembly_register_versions
                     .iter()
-                    .map(|version| version.value)
-                    .collect()
-            })
-            .unwrap_or_default();
+                    .map(|version| version.value),
+            );
+        }
         let required =
             crate::instruction_selection::selection::value_transport::required_values_with_publication(
                 function,
                 &assembly_values,
-                legalized.plan().publication.function(function.machine),
+                plan.publication.function(function.machine),
             );
-        if let Some(hardware_entry) = legalized
-            .plan()
-            .function_abi(function.machine)
-            .and_then(|abi| abi.assembly_hardware_entry)
-        {
+        let fn_start = fixed_inputs.len();
+        if let Some(hardware_entry) = abi.and_then(|abi| abi.assembly_hardware_entry) {
             if hardware_entry == terminal_psi::AssemblyHardwareEntry::Syscall
                 && function.parameters.len() == 3
             {
@@ -44,6 +42,7 @@ pub(crate) fn selection_constraints(
                     if required.contains(&parameter.value) {
                         push_fixed_input(
                             &mut fixed_inputs,
+                            fn_start,
                             environment,
                             function.machine,
                             parameter.value,
@@ -68,6 +67,7 @@ pub(crate) fn selection_constraints(
                     } => {
                         push_fixed_input(
                             &mut fixed_inputs,
+                            fn_start,
                             environment,
                             function.machine,
                             parameter.value,
@@ -88,13 +88,14 @@ pub(crate) fn selection_constraints(
 
 fn push_fixed_input(
     inputs: &mut Vec<SelectedFixedInputConstraint>,
+    fn_start: usize,
     environment: &ValidatedTargetRegisterEnvironment,
     machine: MachineId,
     source_value: semantic_vocabulary::ValueId,
     parameter_index: usize,
     register: MachineRegister,
 ) {
-    if inputs.iter().any(|input| {
+    if inputs[fn_start..].iter().any(|input| {
         input.machine == machine
             && input.source_value == source_value
             && input.parameter_index == parameter_index

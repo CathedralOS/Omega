@@ -120,7 +120,8 @@ pub(crate) fn store_registers(
     {
         return Err(reject());
     }
-    let mut operands = vec![*value];
+    let mut operands = Vec::with_capacity(row.operands.len());
+    operands.push(*value);
     if let Some(scratch) = row.operands.get(1) {
         if scratch.operand != 1
             || scratch.access != RegisterOperandAccess::Def
