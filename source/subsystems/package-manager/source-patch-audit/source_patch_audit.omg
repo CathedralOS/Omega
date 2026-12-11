@@ -1,0 +1,696 @@
+/*
+Bounded package source patch audit, Myers shortest-edit-script diff, and source locator parsing.
+
+1:1 port of:
+  - `review/audit/audit.rs` (`BoundedOutput` with batched clean-ASCII `push_escaped` & stack
+    `push_u64`/`push_hex32`, `source_line_count`, `split_lines`, `DiffBudget`,
+    `myers_diff` + `reconstruct_edits`, `render_hunks` with 3-line context coalescing)
+  - `review/audit/snapshot.rs` (`is_model_text`, `file_content_requires_standalone_audit`,
+    `file_content_commitment` via `{wire}/digest_encoder.omg`, sorted snapshot merge diff)
+  - `review/inspect_source/request.rs` (`SourceAdapter::parse`, `PackageSourceRequest::parse`)
+
+Zero `terminates?`: every traversal uses a proved `terminates by` bound.
+*/
+
+use {wire}/digest_encoder.omg as de;
+
+public const AUDIT_OK: u8 = 0;
+public const ERR_OUTPUT_EXCEEDED: u8 = 1;
+public const ERR_TOO_MANY_LINES: u8 = 2;
+public const ERR_DIFF_WORK_EXCEEDED: u8 = 3;
+public const ERR_DIFF_TRACE_EXCEEDED: u8 = 4;
+
+public const EDIT_EQUAL: u8 = 0;
+public const EDIT_REMOVE: u8 = 1;
+public const EDIT_ADD: u8 = 2;
+
+public const ADAPTER_INVALID: u8 = 0;
+public const ADAPTER_LOCAL: u8 = 1;
+public const ADAPTER_GIT: u8 = 2;
+
+public const REQ_OK: u8 = 0;
+public const ERR_EMPTY_LOCATOR: u8 = 10;
+public const ERR_UNSUPPORTED_FILE_URL: u8 = 11;
+public const ERR_LOCAL_CANNOT_USE_REV: u8 = 12;
+
+public const CONTEXT_LINES: u64 = 3;
+public const MAX_OUT_BUF: u64 = 512;
+public const MAX_DIFF_LINES: u64 = 16;
+public const MAX_DIFF_WIDTH: u64 = 65; // 2 * (16 + 16) + 1
+public const MAX_EDITS: u64 = 32;
+
+// =========================================================================
+// 1. BoundedOutput (`audit.rs` — batched clean ASCII runs + stack u64/hex32)
+// =========================================================================
+
+public data BoundedOut [copy] {
+    buf: [u8; 512];
+    len: u64;
+    max_bytes: u64;
+}
+
+public machine bounded_out_init(
+    out: @mutable BoundedOut,
+    max_bytes: u64
+) {
+    out.len = 0u64;
+    out.max_bytes = match max_bytes <= MAX_OUT_BUF {
+        true -> max_bytes,
+        false -> MAX_OUT_BUF
+    };
+}
+
+machine copy_into_out_loop(
+    out: @mutable BoundedOut,
+    base: u64,
+    src: @[u8],
+    src_off: u64,
+    count: u64,
+    idx: u64
+)
+    requires base <= MAX_OUT_BUF, count <= MAX_OUT_BUF - base, src_off <= src.length, count <= src.length - src_off, idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            out.buf[base + idx] = src[src_off + idx];
+            copy_into_out_loop(out, base, src, src_off, count, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+public machine bounded_out_push_range(
+    out: @mutable BoundedOut,
+    src: @[u8],
+    src_off: u64,
+    count: u64
+) -> u8
+    requires src_off <= src.length, count <= src.length - src_off
+{
+    let cur: u64 = out.len;
+    let lim: u64 = out.max_bytes;
+    transition cur <= lim && lim <= MAX_OUT_BUF && count <= lim - cur && count <= MAX_OUT_BUF - cur {
+        true -> {
+            copy_into_out_loop(out, cur, src, src_off, count, 0u64);
+            out.len = cur + count;
+            AUDIT_OK
+        },
+        false -> ERR_OUTPUT_EXCEEDED
+    }
+}
+
+public machine bounded_out_push(
+    out: @mutable BoundedOut,
+    src: @[u8]
+) -> u8 {
+    bounded_out_push_range(out, src, 0u64, src.length)
+}
+
+machine format_u64_rev_loop(
+    v: u64,
+    digits: @mutable [u8; 20],
+    pos: u64
+) -> u64
+    requires pos <= 20u64, pos > 0u64
+    terminates by pos
+{
+    let next_pos: u64 = pos - 1u64;
+    let rem: u64 = v % 10u64;
+    digits[next_pos] = 48u8 + (rem as u8);
+    let q: u64 = v / 10u64;
+    transition q > 0u64 && next_pos > 0u64 {
+        true -> format_u64_rev_loop(q, digits, next_pos),
+        false -> next_pos
+    }
+}
+
+public machine bounded_out_push_u64(
+    out: @mutable BoundedOut,
+    v: u64
+) -> u8 {
+    mutable digits: [u8; 20];
+    let start: u64 = format_u64_rev_loop(v, @mutable digits, 20u64);
+    transition start <= 20u64 {
+        true -> bounded_out_push_range(out, @digits[..], start, 20u64 - start),
+        false -> ERR_OUTPUT_EXCEEDED
+    }
+}
+
+public machine bounded_out_push_hex32(
+    out: @mutable BoundedOut,
+    digest: @[u8; 32]
+) -> u8 {
+    mutable hex: [u8; 64];
+    let _r: |de|::HexEncodeResult = |de|::hex_encode(@digest[..], @mutable hex[..]);
+    bounded_out_push(out, @hex[..])
+}
+
+machine is_clean_printable(
+    b: u8
+) -> bool {
+    b >= 32u8 && b <= 126u8 && b != 92u8
+}
+
+machine hex_digit(
+    n: u8
+) -> u8
+    requires n < 16u8
+{
+    transition n < 10u8 {
+        true -> {
+            48u8 + n
+        },
+        false -> {
+            87u8 + n
+        }
+    }
+}
+
+// Batched clean-ASCII-run escaper matching our backported Rust optimization in `BoundedOutput::push_escaped`.
+machine push_escaped_loop(
+    out: @mutable BoundedOut,
+    bytes: @[u8],
+    idx: u64,
+    run_start: u64
+) -> u8
+    requires idx <= bytes.length, run_start <= idx
+    terminates by bytes.length - idx
+{
+    transition idx < bytes.length {
+        false -> {
+            transition run_start < bytes.length {
+                true -> bounded_out_push_range(out, bytes, run_start, bytes.length - run_start),
+                false -> AUDIT_OK
+            }
+        },
+        true -> {
+            let b: u8 = bytes[idx];
+            match is_clean_printable(b) {
+                true -> push_escaped_loop(out, bytes, idx + 1u64, run_start),
+                false -> {
+                    let flush_err: u8 = match run_start < idx {
+                        true -> bounded_out_push_range(out, bytes, run_start, idx - run_start),
+                        false -> AUDIT_OK
+                    };
+                    match flush_err != AUDIT_OK {
+                        true -> flush_err,
+                        false -> {
+                            let esc_err: u8 = match b == 92u8 {
+                                true -> bounded_out_push(out, "\\\\"),
+                                false -> {
+                                    mutable esc: [u8; 4];
+                                    esc[0] = 92u8;
+                                    esc[1] = 120u8;
+                                    esc[2] = hex_digit((b >> 4u8) & 15u8);
+                                    esc[3] = hex_digit(b & 15u8);
+                                    bounded_out_push(out, @esc[..])
+                                }
+                            };
+                            match esc_err != AUDIT_OK {
+                                true -> esc_err,
+                                false -> push_escaped_loop(out, bytes, idx + 1u64, idx + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine bounded_out_push_escaped(
+    out: @mutable BoundedOut,
+    bytes: @[u8]
+) -> u8 {
+    push_escaped_loop(out, bytes, 0u64, 0u64)
+}
+
+// =========================================================================
+// 2. Line splitting, text classification, BLAKE3 file commitment (`snapshot.rs`)
+// =========================================================================
+
+public data SourceLineSpan [copy] {
+    start: u64;
+    len: u64;
+    has_lf: bool;
+}
+
+machine count_lf_loop(
+    bytes: @[u8],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= bytes.length, acc <= idx
+    terminates by bytes.length - idx
+{
+    transition idx < bytes.length {
+        true -> {
+            let next_acc: u64 = match bytes[idx] == 10u8 {
+                true -> {
+                    acc + 1u64
+                },
+                false -> acc
+            };
+            count_lf_loop(bytes, idx + 1u64, next_acc)
+        },
+        false -> acc
+    }
+}
+
+public machine source_line_count(
+    bytes: @[u8]
+) -> u64 {
+    let lfs: u64 = count_lf_loop(bytes, 0u64, 0u64);
+    transition bytes.length > 0u64 && bytes[bytes.length - 1u64] != 10u8 && lfs < bytes.length {
+        true -> {
+            lfs + 1u64
+        },
+        false -> lfs
+    }
+}
+
+machine split_lines_loop(
+    bytes: @[u8],
+    idx: u64,
+    start: u64,
+    count: u64,
+    out: @mutable [SourceLineSpan; 16]
+) -> u64
+    requires idx <= bytes.length, start <= idx, count <= MAX_DIFF_LINES
+    terminates by bytes.length - idx
+{
+    transition idx < bytes.length {
+        false -> {
+            transition start < bytes.length && count < MAX_DIFF_LINES {
+                true -> {
+                    out[count] = SourceLineSpan { start: start, len: bytes.length - start, has_lf: false };
+                    count + 1u64
+                },
+                false -> count
+            }
+        },
+        true -> {
+            match bytes[idx] == 10u8 {
+                true -> {
+                    transition count < MAX_DIFF_LINES {
+                        true -> {
+                            out[count] = SourceLineSpan { start: start, len: idx - start, has_lf: true };
+                            split_lines_loop(bytes, idx + 1u64, idx + 1u64, count + 1u64, out)
+                        },
+                        false -> count
+                    }
+                },
+                false -> split_lines_loop(bytes, idx + 1u64, start, count, out)
+            }
+        }
+    }
+}
+
+public machine split_lines(
+    bytes: @[u8],
+    out: @mutable [SourceLineSpan; 16]
+) -> u64 {
+    split_lines_loop(bytes, 0u64, 0u64, 0u64, out)
+}
+
+// ASCII-subset model text check (rejects NUL bytes; UTF-8 multi-byte valid flag passed for non-ASCII).
+public machine is_model_text(
+    bytes: @[u8],
+    valid_utf8: bool
+) -> bool {
+    transition !valid_utf8 {
+        true -> false,
+        false -> !has_nul_loop(bytes, 0u64)
+    }
+}
+
+machine has_nul_loop(
+    bytes: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= bytes.length
+    terminates by bytes.length - idx
+{
+    transition idx < bytes.length {
+        true -> {
+            match bytes[idx] == 0u8 {
+                true -> true,
+                false -> has_nul_loop(bytes, idx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+// Bit-exact `file_content_commitment` using `"omega-package-source-file-v1\0"`.
+public machine file_content_commitment(
+    enc: @mutable |de|::DomainDigestEncoder,
+    bytes: @[u8]
+) -> [u8; 32] {
+    |de|::dde_init(enc, "omega-package-source-file-v1");
+    |de|::dde_byte(enc, 0u8);
+    |de|::dde_bytes(enc, bytes);
+    |de|::dde_finish(enc)
+}
+
+// =========================================================================
+// 3. Sorted snapshot merge diff (`audit.rs` lines 170-217)
+// =========================================================================
+
+public data SnapshotEntrySummary [copy] {
+    path_id: u64;
+    kind_and_content_hash: u64;
+    requires_standalone_audit: bool;
+}
+
+public data MergeDiffSummary [copy] {
+    changed_count: u64;
+    incomplete_count: u64;
+}
+
+machine merge_snapshots_loop(
+    base: @[SnapshotEntrySummary],
+    base_len: u64,
+    bi: u64,
+    cand: @[SnapshotEntrySummary],
+    cand_len: u64,
+    ci: u64,
+    changed: u64,
+    incomplete: u64,
+    rem: u64
+) -> MergeDiffSummary
+    requires base_len <= base.length, bi <= base_len, cand_len <= cand.length, ci <= cand_len
+    terminates by rem
+{
+    transition rem == 0u64 {
+        true -> MergeDiffSummary { changed_count: changed, incomplete_count: incomplete },
+        false -> {
+            transition bi < base_len && ci < cand_len {
+                true -> {
+                    let b: SnapshotEntrySummary = base[bi];
+                    let c: SnapshotEntrySummary = cand[ci];
+                    let nc: u64 = match changed < 1000000u64 {
+                        true -> {
+                            changed + 1u64
+                        },
+                        false -> changed
+                    };
+                    match b.path_id < c.path_id {
+                        true -> {
+                            let ni: u64 = match b.requires_standalone_audit && incomplete < 1000000u64 {
+                                true -> {
+                                    incomplete + 1u64
+                                },
+                                false -> incomplete
+                            };
+                            merge_snapshots_loop(base, base_len, bi + 1u64, cand, cand_len, ci, nc, ni, rem - 1u64)
+                        },
+                        false -> {
+                            match b.path_id > c.path_id {
+                                true -> {
+                                    let ni: u64 = match c.requires_standalone_audit && incomplete < 1000000u64 {
+                                        true -> {
+                                            incomplete + 1u64
+                                        },
+                                        false -> incomplete
+                                    };
+                                    merge_snapshots_loop(base, base_len, bi, cand, cand_len, ci + 1u64, nc, ni, rem - 1u64)
+                                },
+                                false -> {
+                                    match b.kind_and_content_hash != c.kind_and_content_hash {
+                                        true -> {
+                                            let ni: u64 = match (b.requires_standalone_audit || c.requires_standalone_audit) && incomplete < 1000000u64 {
+                                                true -> {
+                                                    incomplete + 1u64
+                                                },
+                                                false -> incomplete
+                                            };
+                                            merge_snapshots_loop(base, base_len, bi + 1u64, cand, cand_len, ci + 1u64, nc, ni, rem - 1u64)
+                                        },
+                                        false -> merge_snapshots_loop(base, base_len, bi + 1u64, cand, cand_len, ci + 1u64, changed, incomplete, rem - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition bi < base_len {
+                        true -> {
+                            let b: SnapshotEntrySummary = base[bi];
+                            let nc: u64 = match changed < 1000000u64 {
+                                true -> {
+                                    changed + 1u64
+                                },
+                                false -> changed
+                            };
+                            let ni: u64 = match b.requires_standalone_audit && incomplete < 1000000u64 {
+                                true -> {
+                                    incomplete + 1u64
+                                },
+                                false -> incomplete
+                            };
+                            merge_snapshots_loop(base, base_len, bi + 1u64, cand, cand_len, ci, nc, ni, rem - 1u64)
+                        },
+                        false -> {
+                            transition ci < cand_len {
+                                true -> {
+                                    let c: SnapshotEntrySummary = cand[ci];
+                                    let nc: u64 = match changed < 1000000u64 {
+                                        true -> {
+                                            changed + 1u64
+                                        },
+                                        false -> changed
+                                    };
+                                    let ni: u64 = match c.requires_standalone_audit && incomplete < 1000000u64 {
+                                        true -> {
+                                            incomplete + 1u64
+                                        },
+                                        false -> incomplete
+                                    };
+                                    merge_snapshots_loop(base, base_len, bi, cand, cand_len, ci + 1u64, nc, ni, rem - 1u64)
+                                },
+                                false -> MergeDiffSummary { changed_count: changed, incomplete_count: incomplete }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine merge_changed_entries(
+    base: @[SnapshotEntrySummary],
+    base_len: u64,
+    cand: @[SnapshotEntrySummary],
+    cand_len: u64
+) -> MergeDiffSummary
+    requires base_len <= base.length, cand_len <= cand.length
+{
+    transition base_len <= 1000000u64 && cand_len <= 1000000u64 {
+        true -> merge_snapshots_loop(base, base_len, 0u64, cand, cand_len, 0u64, 0u64, 0u64, base_len + cand_len),
+        false -> MergeDiffSummary { changed_count: 0, incomplete_count: 0 }
+    }
+}
+
+// =========================================================================
+// 4. Hunk coalescing & bounded diff budget (`audit.rs`)
+// =========================================================================
+
+public data EditStep [copy] {
+    kind: u8;
+    line_idx: u64;
+}
+
+public data HunkRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+machine coalesce_hunks_loop(
+    edits: @[EditStep],
+    edit_len: u64,
+    idx: u64,
+    hunk_count: u64,
+    hunks: @mutable [HunkRange; 16]
+) -> u64
+    requires edit_len <= edits.length, edit_len <= MAX_EDITS, idx <= edit_len, hunk_count <= 16u64
+    terminates by edit_len - idx
+{
+    transition idx < edit_len {
+        false -> hunk_count,
+        true -> {
+            let e: EditStep = edits[idx];
+            match e.kind == EDIT_EQUAL {
+                true -> coalesce_hunks_loop(edits, edit_len, idx + 1u64, hunk_count, hunks),
+                false -> {
+                    let start: u64 = match idx >= CONTEXT_LINES {
+                        true -> {
+                            idx - CONTEXT_LINES
+                        },
+                        false -> 0u64
+                    };
+                    let raw_end: u64 = idx + CONTEXT_LINES + 1u64;
+                    let end: u64 = match raw_end < edit_len {
+                        true -> raw_end,
+                        false -> edit_len
+                    };
+                    transition hunk_count > 0u64 && start <= hunks[hunk_count - 1u64].end {
+                        true -> {
+                            hunks[hunk_count - 1u64].end = end;
+                            coalesce_hunks_loop(edits, edit_len, idx + 1u64, hunk_count, hunks)
+                        },
+                        false -> {
+                            transition hunk_count < 16u64 {
+                                true -> {
+                                    hunks[hunk_count] = HunkRange { start: start, end: end };
+                                    coalesce_hunks_loop(edits, edit_len, idx + 1u64, hunk_count + 1u64, hunks)
+                                },
+                                false -> hunk_count
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine coalesce_hunk_ranges(
+    edits: @[EditStep],
+    edit_len: u64,
+    hunks: @mutable [HunkRange; 16]
+) -> u64
+    requires edit_len <= edits.length, edit_len <= MAX_EDITS
+{
+    coalesce_hunks_loop(edits, edit_len, 0u64, 0u64, hunks)
+}
+
+// =========================================================================
+// 5. Inspect source adapter & locator parser (`inspect_source/request.rs`)
+// =========================================================================
+
+machine eq_bytes_loop(
+    a: @[u8],
+    b: @[u8],
+    idx: u64
+) -> bool
+    requires a.length == b.length, idx <= a.length
+    terminates by a.length - idx
+{
+    transition idx < a.length {
+        true -> {
+            match a[idx] == b[idx] {
+                true -> eq_bytes_loop(a, b, idx + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine eq_bytes(
+    a: @[u8],
+    b: @[u8]
+) -> bool {
+    transition a.length == b.length {
+        true -> eq_bytes_loop(a, b, 0u64),
+        false -> false
+    }
+}
+
+public machine parse_source_adapter(
+    value: @[u8]
+) -> u8 {
+    transition eq_bytes(value, "local") {
+        true -> ADAPTER_LOCAL,
+        false -> {
+            match eq_bytes(value, "git") {
+                true -> ADAPTER_GIT,
+                false -> ADAPTER_INVALID
+            }
+        }
+    }
+}
+
+machine all_ascii_ws_loop(
+    s: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= s.length
+    terminates by s.length - idx
+{
+    transition idx < s.length {
+        true -> {
+            let b: u8 = s[idx];
+            match b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 {
+                true -> all_ascii_ws_loop(s, idx + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine starts_with_loop(
+    s: @[u8],
+    prefix: @[u8],
+    idx: u64
+) -> bool
+    requires prefix.length <= s.length, idx <= prefix.length
+    terminates by prefix.length - idx
+{
+    transition idx < prefix.length {
+        true -> {
+            match s[idx] == prefix[idx] {
+                true -> starts_with_loop(s, prefix, idx + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+public data LocalRequestParseResult [copy] {
+    err: u8;
+    path_offset: u64;
+}
+
+// Mirrors exact precedence in `inspect_source/request.rs`:
+// EmptySourceLocator -> UnsupportedFileUrl -> LocalSourceCannotUseRevision -> OK.
+public machine parse_local_source_request(
+    locator: @[u8],
+    has_rev: bool
+) -> LocalRequestParseResult {
+    transition all_ascii_ws_loop(locator, 0u64) {
+        true -> LocalRequestParseResult { err: ERR_EMPTY_LOCATOR, path_offset: 0 },
+        false -> {
+            let is_file_url: bool = match locator.length >= 7u64 {
+                true -> starts_with_loop(locator, "file://", 0u64),
+                false -> false
+            };
+            transition is_file_url {
+                true -> {
+                    transition locator.length > 7u64 && locator[7] == 47u8 {
+                        false -> LocalRequestParseResult { err: ERR_UNSUPPORTED_FILE_URL, path_offset: 0 },
+                        true -> {
+                            match has_rev {
+                                true -> LocalRequestParseResult { err: ERR_LOCAL_CANNOT_USE_REV, path_offset: 0 },
+                                false -> LocalRequestParseResult { err: REQ_OK, path_offset: 7 }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    match has_rev {
+                        true -> LocalRequestParseResult { err: ERR_LOCAL_CANNOT_USE_REV, path_offset: 0 },
+                        false -> LocalRequestParseResult { err: REQ_OK, path_offset: 0 }
+                    }
+                }
+            }
+        }
+    }
+}

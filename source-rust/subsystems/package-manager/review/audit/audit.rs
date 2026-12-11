@@ -15,7 +15,6 @@
 
 mod snapshot;
 
-use crate::Hex;
 use crate::resolution::source::{PackageSourceCustody, PackageSourceSelectionEvidenceError};
 use crate::review::timings;
 use build_consent::source_acquisition::SourceResolveError;
@@ -234,12 +233,12 @@ pub(crate) fn render_package_source_patch(
     output.push("\n")?;
     output.push("baseline_key ")?;
     match baseline {
-        Some(baseline) => output.push(&Hex(&baseline.key().identity().digest()).to_string())?,
+        Some(baseline) => output.push_hex_32(&baseline.key().identity().digest())?,
         None => output.push("none")?,
     }
     output.push("\n")?;
     output.push("candidate_key ")?;
-    output.push(&Hex(&candidate.key().identity().digest()).to_string())?;
+    output.push_hex_32(&candidate.key().identity().digest())?;
     output.push("\n")?;
     render_resolution(
         &mut output,
@@ -307,29 +306,58 @@ impl BoundedOutput {
         Ok(())
     }
 
-    pub(super) fn push_usize(&mut self, value: usize) -> Result<(), PackageSourcePatchError> {
-        self.push(&value.to_string())
+    pub(super) fn push_usize(&mut self, mut value: usize) -> Result<(), PackageSourcePatchError> {
+        let mut buf = [0u8; 20];
+        let mut start = buf.len();
+        loop {
+            start -= 1;
+            buf[start] = b'0' + (value % 10) as u8;
+            value /= 10;
+            if value == 0 {
+                break;
+            }
+        }
+        self.push(std::str::from_utf8(&buf[start..]).expect("decimal digits are ASCII"))
+    }
+
+    pub(super) fn push_hex_32(&mut self, digest: &[u8; 32]) -> Result<(), PackageSourcePatchError> {
+        const DIGITS: &[u8; 16] = b"0123456789abcdef";
+        let mut buf = [0u8; 64];
+        for (i, &byte) in digest.iter().enumerate() {
+            buf[i * 2] = DIGITS[usize::from(byte >> 4)];
+            buf[i * 2 + 1] = DIGITS[usize::from(byte & 0x0f)];
+        }
+        self.push(std::str::from_utf8(&buf).expect("hex digits are ASCII"))
     }
 
     pub(super) fn push_escaped(&mut self, bytes: &[u8]) -> Result<(), PackageSourcePatchError> {
         const DIGITS: &[u8; 16] = b"0123456789abcdef";
-        for byte in bytes {
-            match *byte {
-                b'\\' => self.push("\\\\")?,
-                0x20..=0x7e => {
-                    let literal = [*byte];
-                    self.push(std::str::from_utf8(&literal).expect("printable ASCII is UTF-8"))?;
-                }
-                byte => {
-                    let escaped = [
-                        b'\\',
-                        b'x',
-                        DIGITS[usize::from(byte >> 4)],
-                        DIGITS[usize::from(byte & 0x0f)],
-                    ];
-                    self.push(std::str::from_utf8(&escaped).expect("hex escape is ASCII"))?;
-                }
+        let mut run_start = 0usize;
+        for (index, &byte) in bytes.iter().enumerate() {
+            if (0x20..=0x7e).contains(&byte) && byte != b'\\' {
+                continue;
             }
+            if run_start < index {
+                self.push(
+                    std::str::from_utf8(&bytes[run_start..index])
+                        .expect("printable ASCII is UTF-8"),
+                )?;
+            }
+            if byte == b'\\' {
+                self.push("\\\\")?;
+            } else {
+                let escaped = [
+                    b'\\',
+                    b'x',
+                    DIGITS[usize::from(byte >> 4)],
+                    DIGITS[usize::from(byte & 0x0f)],
+                ];
+                self.push(std::str::from_utf8(&escaped).expect("hex escape is ASCII"))?;
+            }
+            run_start = index + 1;
+        }
+        if run_start < bytes.len() {
+            self.push(std::str::from_utf8(&bytes[run_start..]).expect("printable ASCII is UTF-8"))?;
         }
         Ok(())
     }

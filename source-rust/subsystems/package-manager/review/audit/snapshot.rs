@@ -7,7 +7,6 @@ use super::{
     MAXIMUM_METADATA_BYTES_PER_SNAPSHOT, PackageSourcePatchError, PackageSourcePatchSide,
     myers_diff, render_hunks, source_line_count, split_lines,
 };
-use crate::Hex;
 use crate::resolution::source::PackageSourceCustody;
 use build_consent::source_acquisition::local::operations::{
     capture_verified_package_source_snapshot, verify_package_source_snapshot,
@@ -146,7 +145,7 @@ fn captured_entries(
 {
     use build_consent::source_acquisition::SourceResolveError;
     use build_consent::source_acquisition::capture::CapturedSourceNode;
-    let mut entries = Vec::new();
+    let mut entries = Vec::with_capacity(tree.entries().size_hint().0.min(limits.max_entries));
     let mut payload_bytes = 0u64;
     for (path, node) in tree.entries() {
         if entries.len() >= limits.max_entries {
@@ -185,11 +184,13 @@ fn captured_entries(
                 target_bytes: target.as_os_str().as_encoded_bytes().to_vec(),
             },
         };
-        let relative_path = path
-            .components()
-            .map(|component| component.as_os_str().as_encoded_bytes())
-            .collect::<Vec<_>>()
-            .join(&b'/');
+        let mut relative_path = Vec::with_capacity(path.as_os_str().len());
+        for (idx, component) in path.components().enumerate() {
+            if idx > 0 {
+                relative_path.push(b'/');
+            }
+            relative_path.extend_from_slice(component.as_os_str().as_encoded_bytes());
+        }
         entries.push(VerifiedPackageSourceEntry {
             relative_path,
             kind,
@@ -314,7 +315,7 @@ fn render_file_summary(
     output.push(side)?;
     output.push("_content_commitment ")?;
     match bytes {
-        Some(bytes) => output.push(&Hex(&file_content_commitment(bytes)).to_string())?,
+        Some(bytes) => output.push_hex_32(&file_content_commitment(bytes))?,
         None => output.push("absent")?,
     }
     output.push("\n")

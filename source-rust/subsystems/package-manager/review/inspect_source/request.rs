@@ -1,6 +1,8 @@
 // Adapter and locator parsing (`SourceAdapter` and `PackageSourceRequest`) for read-only package-source inspection.
 
-use build_consent::source_acquisition::{GitSourceRequest, GitSourceRequestError, SourceResolveError};
+use build_consent::source_acquisition::{
+    GitSourceRequest, GitSourceRequestError, SourceResolveError,
+};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,8 +50,9 @@ impl PackageSourceRequest {
         }
         match adapter {
             SourceAdapter::Local => {
-                let path = file_url_path(&locator)?.unwrap_or_else(|| PathBuf::from(&locator));
+                let parsed_url = file_url_path(&locator)?;
                 reject_local_rev(&locator, &rev)?;
+                let path = parsed_url.unwrap_or_else(|| PathBuf::from(locator));
                 Ok(Self::LocalPath(path))
             }
             SourceAdapter::Git => GitSourceRequest::new(locator, rev)
