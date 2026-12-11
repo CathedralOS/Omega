@@ -2444,8 +2444,8 @@ machine lower_one_field_init(
                 true -> |lcor|::resolve_type_entry_to_psi(prog, et_idx),
                 _ -> |psi|::TY_NONE
             };
-            transition te.kind == |arena|::TYK_ARRAY && ety != |psi|::TY_NONE && te.array_len > 0 && te.array_len <= 128 && stride > 0 && stride <= 65536
-                    && byte_off <= 4194304 {
+            transition te.kind == |arena|::TYK_ARRAY && ety != |psi|::TY_NONE && te.array_len > 0 && te.array_len < |psi|::MAX_INSTS && stride > 0
+                    && stride <= 65536 && byte_off <= 4194304 {
                 true -> walk_alf(src, prog, mono, prov, ts, cur_i, 0, te.array_len, stride, ety, pid, leaf_slot, byte_off, f_pos, base, ir),
                 _ -> 0
             }
@@ -2468,7 +2468,7 @@ machine lower_one_field_init(
             base: u64,
             ir: @mutable |psi|::TerminalMachine
         ) -> u64
-            requires alen <= 128, stride <= 65536, byte_off <= 4194304
+            requires alen < |psi|::MAX_INSTS, stride <= 65536, byte_off <= 4194304
             terminates?
         {
             transition {
@@ -2495,7 +2495,7 @@ machine lower_one_field_init(
             base: u64,
             ir: @mutable |psi|::TerminalMachine
         ) -> u64
-            requires k < 128, alen <= 128, stride <= 65536, byte_off <= 4194304
+            requires k < alen, alen < |psi|::MAX_INSTS, stride <= 65536, byte_off <= 4194304
             terminates?
         {
             let er: |lcor|::ExprResult = lower_expr(src, prog, mono, prov, ts, cur_i, base, ety, ir);
@@ -2557,7 +2557,7 @@ machine lower_one_field_init(
             base: u64,
             ir: @mutable |psi|::TerminalMachine
         ) -> u64
-            requires alen <= 128, stride <= 65536, byte_off <= 4194304
+            requires alen < |psi|::MAX_INSTS, stride <= 65536, byte_off <= 4194304
             terminates?
         {
             let cur_s: |mcor|::TypeSubst = mono.cur_subst;
@@ -2582,10 +2582,10 @@ machine lower_one_field_init(
                 f_pos: u64,
                 ir: @mutable |psi|::TerminalMachine
             ) -> bool
-                requires alen <= 128, stride <= 65536, byte_off <= 4194304
+                requires alen < |psi|::MAX_INSTS, stride <= 65536, byte_off <= 4194304
                 terminates?
             {
-                transition k < alen && k < 128 {
+                transition k < alen {
                     true -> {
                         let iid: u64 = |psi|::push_inst(
                             ir,
@@ -6489,8 +6489,8 @@ public machine lower_field_assign(
                 true -> |psi|::OP_DEREF_FIELD_WRITE,
                 _ -> |psi|::OP_FIELD_WRITE
             };
-            transition te.kind == |arena|::TYK_ARRAY && ety != |psi|::TY_NONE && te.array_len > 0 && te.array_len <= 128 && stride > 0 && stride <= 65536
-                    && byte_off <= 4194304 {
+            transition te.kind == |arena|::TYK_ARRAY && ety != |psi|::TY_NONE && te.array_len > 0 && te.array_len < |psi|::MAX_INSTS && stride > 0
+                    && stride <= 65536 && byte_off <= 4194304 {
                 true -> walk_af(src, prog, mono, prov, ts, cur_i, 0, te.array_len, stride, ety, op, pid, leaf_slot, byte_off, n_pos, base, ir),
                 _ -> |lcor|::fail_zero_d(ir, 194, n_pos)
             }
@@ -6514,7 +6514,7 @@ public machine lower_field_assign(
             base: u64,
             ir: @mutable |psi|::TerminalMachine
         ) -> u64
-            requires alen <= 128, stride <= 65536, byte_off <= 4194304
+            requires alen < |psi|::MAX_INSTS, stride <= 65536, byte_off <= 4194304
             terminates?
         {
             transition {
@@ -6543,7 +6543,7 @@ public machine lower_field_assign(
             base: u64,
             ir: @mutable |psi|::TerminalMachine
         ) -> u64
-            requires k < 128, alen <= 128, stride <= 65536, byte_off <= 4194304
+            requires k < alen, alen < |psi|::MAX_INSTS, stride <= 65536, byte_off <= 4194304
             terminates?
         {
             let er: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, cur_i, base, ety, ir);
