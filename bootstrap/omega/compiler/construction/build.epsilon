@@ -40,6 +40,10 @@ data ConstructionBuildResult {
     successor_expression: i32;
     checking_scope: i32;
     product_parse_failed: i32;
+    // Indexed by the current Build's checked Product implementation rows.
+    // A valid ProcessExit signature can have a body the Alpha backend cannot supply.
+    deferred_exit_body: [OmegaRelativeSpan; 4096];
+    terminal_failure_code: i32;
     registrations: [GroundSource; 256];
     ceilings: [GroundServiceRange; 256];
     services: [GroundServiceReference; 16384];
@@ -486,6 +490,17 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
     }
     machine alpha_console() { self.build.console_installed = 1; return 1; }
     machine selected_exit(target: i32, implementation: i32) {
+        transition (target == 0) && (self.build.deferred_exit_body[implementation].end > 0) {
+            true -> unserved(self.build.deferred_exit_body[implementation].start)
+            _ -> available_exit(target, implementation)
+        }
+    }
+    machine unserved(coordinate: i32) {
+        self.build.terminal_failure_code = 2;
+        self.record_incomplete(4, coordinate);
+        return 0;
+    }
+    machine available_exit(target: i32, implementation: i32) {
         self.build.selected_targets[target] = 1;
         transition target { 0 -> alpha(implementation) _ -> return 1 }
     }
@@ -589,6 +604,7 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
     self.build.preparing_stage = 0;
     self.build.successor_expression = -1;
     self.build.product_parse_failed = 0;
+    self.build.terminal_failure_code = 0;
     self.build.test_group_count = 0;
     self.build.pending_test_group = -1;
     self.build.invalid_test_group = -1;

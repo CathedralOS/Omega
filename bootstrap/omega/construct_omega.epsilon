@@ -113,6 +113,7 @@ machine Main::construct_standalone(@mutable self, deployment: @[u8]) {
 machine Main::construct_deployment(@mutable self, deployment: @[u8], roots: @[u8]) {
     self.compiler.dependency_reach.active = 0;
     self.compiler.build.product_parse_failed = 0;
+    self.compiler.build.terminal_failure_code = 0;
     self.compiler.build.unapplied_optimization = -1;
     self.compiler.build.external_test_trait.end = 0;
     self.compiler.build.invalid_test_group = -1;
@@ -348,6 +349,12 @@ machine Main::construct_deployment(@mutable self, deployment: @[u8], roots: @[u8
         }
     }
     machine pending_build(requester: i32) {
+        transition self.compiler.build.terminal_failure_code > 0 {
+            true -> refusal(self.compiler.build.terminal_failure_code, self.compiler.outcome_coordinate, 0)
+            _ -> pending_test(requester)
+        }
+    }
+    machine pending_test(requester: i32) {
         transition self.compiler.build.invalid_test_group >= 0 {
             true -> refusal(1, self.compiler.build.invalid_test_group, 0)
             _ -> pending_group(requester)
