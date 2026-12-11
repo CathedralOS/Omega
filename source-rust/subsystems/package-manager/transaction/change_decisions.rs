@@ -9,7 +9,7 @@ use crate::review::{
     render_package_policy_review,
 };
 use platform_custody::record_file::{RecordFileRoot, RootRecordRead};
-use state::{LIMITS, read, review_name, review_path, text, write};
+use state::{LIMITS, read, review_name, state_document_path, text, write};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
@@ -90,7 +90,7 @@ pub(super) fn prepare<'a>(
             }
         }
         result.reads.push(read);
-        result.paths.push(review_path(transaction, review.target()));
+        result.paths.push(state_document_path(transaction, &name));
         let _ = writeln!(
             result.report,
             "{}: checked {} source packages.",

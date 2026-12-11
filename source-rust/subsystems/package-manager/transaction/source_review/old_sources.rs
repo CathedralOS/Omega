@@ -11,7 +11,9 @@ use crate::resolution::source::{
     recover_recorded_git_source,
 };
 use build_consent::source_acquisition::git::resolution::GitExactRevisionAcquisition;
-use build_consent::source_acquisition::{GitSourceRequest, ImmutableSourceResolution, SourceResolver};
+use build_consent::source_acquisition::{
+    GitSourceRequest, ImmutableSourceResolution, SourceResolver,
+};
 
 pub(super) fn recover(
     subject: &CanonicalSourceClosureSubject,
@@ -24,8 +26,9 @@ pub(super) fn recover(
     let current = candidate
         .custody(expected.key())
         .expect("candidate package selected by key");
+    let expected_navigation = subject.package_navigation(expected.key());
     if current.resolution() == expected.resolution()
-        && Some(current.navigation()) == subject.package_navigation(expected.key())
+        && Some(current.navigation()) == expected_navigation
     {
         return Ok(current.clone());
     }
@@ -69,9 +72,8 @@ pub(super) fn recover(
                     .ok_or("no recorded Git acquisition request is available")?;
                 let request = GitSourceRequest::new(repository.clone(), Some(revision.clone()))
                     .map_err(|_| "recorded Git request is unavailable")?;
-                let navigation = subject
-                    .package_navigation(expected.key())
-                    .ok_or("recorded package navigation is unavailable")?;
+                let navigation =
+                    expected_navigation.ok_or("recorded package navigation is unavailable")?;
                 let dependencies = subject
                     .package_dependency_projection(expected.key())
                     .ok_or("recorded old Build dependency ledger is unavailable")?;
@@ -101,7 +103,7 @@ pub(super) fn recover(
     };
     if recovered.key() != expected.key()
         || recovered.resolution() != expected.resolution()
-        || Some(recovered.navigation()) != subject.package_navigation(expected.key())
+        || Some(recovered.navigation()) != expected_navigation
     {
         return Err("recovered source does not match the accepted key, resolution, and navigation");
     }

@@ -1,0 +1,182 @@
+use transaction_review_and_state.omg as trs;
+
+public trait TransactionReviewAndStateTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_eq_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_change_decisions_prepare_and_resume_budgets()
+    satisfies TransactionReviewAndStateTests::run
+    crashes? Trap
+    terminates?
+{
+    let pad: |trs|::TargetReviewRow = |trs|::TargetReviewRow {
+        rendered_bytes: 0u64,
+        disk_present: true,
+        disk_bytes: 0u64,
+        recovery_outcome: |trs|::RECOVER_ALL_ACCEPTED
+    };
+    let rows_ok: [|trs|::TargetReviewRow; 8] = [
+        |trs|::TargetReviewRow {
+            rendered_bytes: 200u64,
+            disk_present: true,
+            disk_bytes: 200u64,
+            recovery_outcome: |trs|::RECOVER_ALL_ACCEPTED
+        },
+        |trs|::TargetReviewRow {
+            rendered_bytes: 300u64,
+            disk_present: true,
+            disk_bytes: 300u64,
+            recovery_outcome: |trs|::RECOVER_ALL_ACCEPTED
+        },
+        pad,
+        pad,
+        pad,
+        pad,
+        pad,
+        pad
+    ];
+    let ok: |trs|::DecisionsOutcome = |trs|::prepare_change_decisions(@rows_ok, 2u64, false, 1000u64);
+    assert_eq_u64(ok.status, |trs|::STATUS_OK);
+    assert_eq_bool(ok.blocked, false);
+    assert_eq_u64(ok.total_bytes, 500u64);
+    assert_eq_u64(ok.resolutions_count, 2u64);
+    assert_eq_u64(ok.reads_count, 2u64);
+
+    // Combined byte limit exceeded
+    let over: |trs|::DecisionsOutcome = |trs|::prepare_change_decisions(@rows_ok, 2u64, false, 400u64);
+    assert_eq_u64(over.status, |trs|::ERR_BYTE_LIMIT_EXCEEDED);
+
+    // Unresolved decision blocks publication without pushing a resolution
+    let rows_unres: [|trs|::TargetReviewRow; 8] = [
+        |trs|::TargetReviewRow {
+            rendered_bytes: 100u64,
+            disk_present: true,
+            disk_bytes: 120u64,
+            recovery_outcome: |trs|::RECOVER_UNRESOLVED
+        },
+        pad,
+        pad,
+        pad,
+        pad,
+        pad,
+        pad,
+        pad
+    ];
+    let unres: |trs|::DecisionsOutcome = |trs|::prepare_change_decisions(@rows_unres, 1u64, true, 1000u64);
+    assert_eq_u64(unres.status, |trs|::STATUS_OK);
+    assert_eq_bool(unres.blocked, true);
+    assert_eq_u64(unres.total_bytes, 120u64);
+    assert_eq_u64(unres.resolutions_count, 0u64);
+    assert_eq_u64(unres.reads_count, 1u64);
+}
+
+public machine test_source_diff_document_budgeting()
+    satisfies TransactionReviewAndStateTests::run
+    crashes? Trap
+    terminates?
+{
+    let pad: |trs|::SourceDiffPatchRow = |trs|::SourceDiffPatchRow { patch_ok: true, patch_bytes: 0u64, fallback_bytes: 0u64 };
+    let rows: [|trs|::SourceDiffPatchRow; 8] = [
+        // Fits within 500-byte limit: 100 header + 250 = 350
+        |trs|::SourceDiffPatchRow { patch_ok: true, patch_bytes: 250u64, fallback_bytes: 60u64 },
+        // Patch 200 would overflow 500 -> fallback 60 fits (350 + 60 = 410)
+        |trs|::SourceDiffPatchRow { patch_ok: true, patch_bytes: 200u64, fallback_bytes: 60u64 },
+        // Patch error + fallback 120 would overflow 500 -> fallback omitted from document
+        |trs|::SourceDiffPatchRow { patch_ok: false, patch_bytes: 0u64, fallback_bytes: 120u64 },
+        pad,
+        pad,
+        pad,
+        pad,
+        pad
+    ];
+    let res: |trs|::SourceDiffBudgetOutcome = |trs|::budget_source_diff_document(100u64, @rows, 3u64, 500u64);
+    assert_eq_u64(res.document_bytes, 410u64);
+    assert_eq_u64(res.appended_patches, 1u64);
+    assert_eq_u64(res.fallback_count, 2u64);
+}
+
+public machine test_old_source_recovery_routing()
+    satisfies TransactionReviewAndStateTests::run
+    crashes? Trap
+    terminates?
+{
+    // Exact candidate match reuses candidate without touching cache or Git
+    let reuse: |trs|::OldSourceRecoveryResult = |trs|::plan_old_source_recovery(|trs|::OldSourceRecoveryInput {
+        candidate_matches_resolution: true,
+        candidate_matches_navigation: true,
+        resolution_kind: |trs|::RES_GIT,
+        local_cache_hit: false,
+        has_git_edge: false,
+        recovered_matches_expected: false
+    });
+    assert_eq_u64(reuse.status, |trs|::STATUS_OK);
+    assert_eq_u64(reuse.source_path, |trs|::RECOVERY_REUSE_CANDIDATE);
+
+    // Local cache hit verified
+    let local_ok: |trs|::OldSourceRecoveryResult = |trs|::plan_old_source_recovery(|trs|::OldSourceRecoveryInput {
+        candidate_matches_resolution: false,
+        candidate_matches_navigation: true,
+        resolution_kind: |trs|::RES_LOCAL,
+        local_cache_hit: true,
+        has_git_edge: false,
+        recovered_matches_expected: true
+    });
+    assert_eq_u64(local_ok.status, |trs|::STATUS_OK);
+    assert_eq_u64(local_ok.source_path, |trs|::RECOVERY_LOCAL_CACHE);
+
+    // Git pin recovered but post-check fails -> mismatch error
+    let git_bad: |trs|::OldSourceRecoveryResult = |trs|::plan_old_source_recovery(|trs|::OldSourceRecoveryInput {
+        candidate_matches_resolution: false,
+        candidate_matches_navigation: false,
+        resolution_kind: |trs|::RES_GIT,
+        local_cache_hit: false,
+        has_git_edge: true,
+        recovered_matches_expected: false
+    });
+    assert_eq_u64(git_bad.status, |trs|::ERR_RECOVERY_MISMATCH);
+
+    // Local cache miss -> baseline unavailable
+    let local_miss: |trs|::OldSourceRecoveryResult = |trs|::plan_old_source_recovery(|trs|::OldSourceRecoveryInput {
+        candidate_matches_resolution: false,
+        candidate_matches_navigation: false,
+        resolution_kind: |trs|::RES_LOCAL,
+        local_cache_hit: false,
+        has_git_edge: false,
+        recovered_matches_expected: false
+    });
+    assert_eq_u64(local_miss.status, |trs|::ERR_BASELINE_UNAVAILABLE);
+}
