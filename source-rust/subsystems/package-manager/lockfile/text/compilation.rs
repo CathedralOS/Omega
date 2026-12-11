@@ -20,36 +20,33 @@ pub(super) fn write(
     context: PackageCheckedContext,
 ) -> Result<String, Error> {
     let mut writer = Writer::new(&LOCK, MAXIMUM_POLICY_TEXT_BYTES);
-    writer.row("compiler", crate::Hex(&value.compiler_identity()))?;
-    writer.row("package", crate::Hex(&package.digest()))?;
-    writer.row("purpose", context.purpose().name())?;
-    writer.row("target", context.target().identity().as_str())?;
-    writer.row(
+    writer.row_hex("compiler", &value.compiler_identity())?;
+    writer.row_hex("package", &package.digest())?;
+    writer.row_str("purpose", context.purpose().name())?;
+    writer.row_str("target", context.target().identity().as_str())?;
+    writer.row_str(
         "execution",
         context
             .build_execution_profile()
             .map(|target| target.identity().as_str())
             .unwrap_or("none"),
     )?;
-    writer.row("bindings", value.semantic_bindings().len())?;
+    writer.row_usize("bindings", value.semantic_bindings().len())?;
     for binding in value.semantic_bindings() {
-        writer.row("role", binding.role().canonical_tag())?;
-        writer.row("owner", crate::Hex(&binding.package().digest()))?;
+        writer.row_usize("role", usize::from(binding.role().canonical_tag()))?;
+        writer.row_hex("owner", &binding.package().digest())?;
         writer.section("declaration", binding.declaration_path())?;
-        writer.row(
-            "schema",
-            crate::Hex(binding.normalized_schema_digest().as_bytes()),
-        )?;
+        writer.row_hex("schema", binding.normalized_schema_digest().as_bytes())?;
         match binding.selected_provider_plan_digest() {
-            Some(plan) => writer.row("plan", crate::Hex(plan.as_bytes()))?,
-            None => writer.row("plan", "none")?,
+            Some(plan) => writer.row_hex("plan", plan.as_bytes())?,
+            None => writer.row_str("plan", "none")?,
         }
-        writer.row(
+        writer.row_usize(
             "permissions",
             binding.terminal_authority_permissions().len(),
         )?;
         for permission in binding.terminal_authority_permissions() {
-            writer.row("schema", crate::Hex(permission.service_schema().as_bytes()))?;
+            writer.row_hex("schema", permission.service_schema().as_bytes())?;
             writer.section(
                 "requirement",
                 binding
@@ -57,9 +54,9 @@ pub(super) fn write(
                     .text(permission.requirement_identity())
                     .unwrap_or_default(),
             )?;
-            writer.row("classes", permission.permitted().classes().len())?;
+            writer.row_usize("classes", permission.permitted().classes().len())?;
             for class in permission.permitted().classes() {
-                writer.row("class", class.canonical_tag())?;
+                writer.row_usize("class", usize::from(class.canonical_tag()))?;
             }
         }
     }
@@ -72,7 +69,7 @@ pub(super) fn write(
             },
         )
         .map_err(|error| Error::NativeBindings(error.to_string()))?;
-        writer.row("native_bindings_v1", crate::Hex(&bytes))?;
+        writer.row_hex("native_bindings_v1", &bytes)?;
     }
     writer.append("end_compilation\n")?;
     writer.finish()

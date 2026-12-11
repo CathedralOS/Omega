@@ -30,6 +30,7 @@ pub(crate) struct Framing<E: 'static> {
 }
 
 const INITIAL_BUFFER_CAPACITY: usize = 256;
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
 
 pub(crate) struct Writer<E: Clone + 'static> {
     output: String,
@@ -81,6 +82,58 @@ impl<E: Clone + 'static> Writer<E> {
     pub(crate) fn append(&mut self, text: &str) -> Result<(), E> {
         self.reserve_additional(text.len())?;
         self.output.push_str(text);
+        Ok(())
+    }
+
+    #[inline]
+    pub(crate) fn row_str(&mut self, label: &str, value: &str) -> Result<(), E> {
+        let Some(total) = label
+            .len()
+            .checked_add(1)
+            .and_then(|count| count.checked_add(value.len()))
+            .and_then(|count| count.checked_add(1))
+        else {
+            return Err(self.framing.errors.byte_limit.clone());
+        };
+        self.reserve_additional(total)?;
+        self.output.push_str(label);
+        self.output.push(' ');
+        self.output.push_str(value);
+        self.output.push('\n');
+        Ok(())
+    }
+
+    #[inline]
+    pub(crate) fn row_usize(&mut self, label: &str, value: usize) -> Result<(), E> {
+        let mut decimal_buffer = [0u8; 20];
+        let text = format_usize(value, &mut decimal_buffer);
+        self.row_str(label, text)
+    }
+
+    #[inline]
+    pub(crate) fn row_hex(&mut self, label: &str, bytes: &[u8]) -> Result<(), E> {
+        let Some(total) = bytes
+            .len()
+            .checked_mul(2)
+            .and_then(|hex_len| label.len().checked_add(1)?.checked_add(hex_len))
+            .and_then(|count| count.checked_add(1))
+        else {
+            return Err(self.framing.errors.byte_limit.clone());
+        };
+        self.reserve_additional(total)?;
+        self.output.push_str(label);
+        self.output.push(' ');
+        let mut hex_buf = [0u8; 64];
+        for chunk in bytes.chunks(32) {
+            for (index, &byte) in chunk.iter().enumerate() {
+                hex_buf[index * 2] = HEX_LOWER[usize::from(byte >> 4)];
+                hex_buf[index * 2 + 1] = HEX_LOWER[usize::from(byte & 0x0f)];
+            }
+            let text = std::str::from_utf8(&hex_buf[..chunk.len() * 2])
+                .expect("ASCII hex digits are valid UTF-8");
+            self.output.push_str(text);
+        }
+        self.output.push('\n');
         Ok(())
     }
 
@@ -346,5 +399,34 @@ mod tests {
         assert_eq!(overflow.count("n", usize::MAX), Err(TestErr::Overflow));
         let mut max_ok = Reader::new(&PLAIN, "n 18446744073709551615\n");
         assert_eq!(max_ok.count("n", usize::MAX), Ok(usize::MAX));
+    }
+
+    #[test]
+    fn direct_row_writers_match_display_output_and_enforce_limits() {
+        let digest = [0x0au8; 32];
+        let long_bytes: Vec<u8> = (0u8..40u8).collect();
+
+        let mut direct = Writer::new(&PLAIN, 512);
+        direct.row_str("kind", "update").unwrap();
+        direct.row_usize("count", 42).unwrap();
+        direct.row_hex("empty", &[]).unwrap();
+        direct.row_hex("digest", &digest).unwrap();
+        direct.row_hex("long", &long_bytes).unwrap();
+        let encoded = direct.finish().unwrap();
+
+        let mut expected = Writer::new(&PLAIN, 512);
+        expected.row("kind", "update").unwrap();
+        expected.row("count", 42usize).unwrap();
+        expected.row("empty", crate::Hex(&[])).unwrap();
+        expected.row("digest", crate::Hex(&digest)).unwrap();
+        expected.row("long", crate::Hex(&long_bytes)).unwrap();
+        assert_eq!(encoded, expected.finish().unwrap());
+
+        let mut tight_str = Writer::new(&PLAIN, 6);
+        assert_eq!(tight_str.row_str("k", "12345"), Err(TestErr::ByteLimit));
+        let mut tight_usize = Writer::new(&PLAIN, 4);
+        assert_eq!(tight_usize.row_usize("n", 100), Err(TestErr::ByteLimit));
+        let mut tight_hex = Writer::new(&PLAIN, 5);
+        assert_eq!(tight_hex.row_hex("h", &[1, 2]), Err(TestErr::ByteLimit));
     }
 }

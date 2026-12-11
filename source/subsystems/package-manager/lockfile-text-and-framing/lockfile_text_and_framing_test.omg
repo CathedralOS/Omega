@@ -20,6 +20,24 @@ machine assert_true(
     }
 }
 
+machine assert_hex_0aff00(
+    buf: @[u8; 256],
+    h0: u64
+)
+    crashes? Trap
+{
+    transition (h0 <= 250u64) {
+        true -> {
+            assert_true(buf[h0] == 48u8 && buf[h0 + 1u64] == 97u8); // "0a"
+            assert_true(buf[h0 + 2u64] == 102u8 && buf[h0 + 3u64] == 102u8); // "ff"
+            assert_true(buf[h0 + 4u64] == 48u8 && buf[h0 + 5u64] == 48u8); // "00"
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
 public machine test_framed_writer_doubling_and_reader_roundtrip()
     satisfies LockfileTextAndFramingTests::run
     crashes? Trap
@@ -183,6 +201,287 @@ public machine test_framed_writer_doubling_and_reader_roundtrip()
     // Tight writer byte limit stops append cleanly.
     mutable w_tight: |tf|::FramedWriter = |tf|::writer_new(4u64, false);
     assert_true(|tf|::writer_append(@mutable w_tight, @hdr, 6u64) == |tf|::ERR_BYTE_LIMIT);
+}
+
+public machine test_framed_writer_direct_rows_and_sections()
+    satisfies LockfileTextAndFramingTests::run
+    crashes? Trap
+{
+    let lbl_kind: [u8; 32] = [
+        107u8,
+        105u8,
+        110u8,
+        100u8, // "kind"
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let val_upd: [u8; 32] = [
+        117u8,
+        112u8,
+        100u8, // "upd"
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let lbl_cnt: [u8; 32] = [
+        99u8,
+        110u8,
+        116u8, // "cnt"
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let lbl_hex: [u8; 32] = [
+        107u8,
+        101u8,
+        121u8, // "key"
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let raw_key: [u8; 32] = [
+        10u8,
+        255u8,
+        0u8, // 0aff00
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let lbl_sec: [u8; 32] = [
+        115u8,
+        101u8,
+        99u8, // "sec"
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let payload: [u8; 32] = [
+        104u8,
+        105u8, // "hi"
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+
+    mutable w: |tf|::FramedWriter = |tf|::writer_new(128u64, true);
+    assert_true(|tf|::writer_row_bytes(@mutable w, @lbl_kind, 4u64, @val_upd, 3u64) == |tf|::FRM_OK);
+    // Single upfront reservation for the full row ("kind upd\n" = 9 bytes).
+    assert_true(w.realloc_count == 1u64);
+    assert_true(|tf|::writer_row_u64(@mutable w, @lbl_cnt, 3u64, 42u64) == |tf|::FRM_OK);
+    assert_true(|tf|::writer_row_hex(@mutable w, @lbl_hex, 3u64, @raw_key, 3u64) == |tf|::FRM_OK);
+    assert_true(|tf|::writer_section(@mutable w, @lbl_sec, 3u64, @payload, 2u64) == |tf|::FRM_OK);
+
+    mutable r: |tf|::FramedReader = |tf|::reader_new(w.len, true);
+    let f_kind: |tf|::SliceOutcome = |tf|::reader_field(@mutable r, @w.buf, @lbl_kind, 4u64);
+    assert_true(f_kind.status == |tf|::FRM_OK && f_kind.len == 3u64);
+    let c_cnt: |tf|::CountOutcome = |tf|::reader_count(@mutable r, @w.buf, @lbl_cnt, 3u64, 100u64);
+    assert_true(c_cnt.status == |tf|::FRM_OK && c_cnt.value == 42u64);
+    let f_hex: |tf|::SliceOutcome = |tf|::reader_field(@mutable r, @w.buf, @lbl_hex, 3u64);
+    assert_true(f_hex.status == |tf|::FRM_OK && f_hex.len == 6u64);
+    assert_hex_0aff00(@w.buf, f_hex.start);
+    let s_sec: |tf|::SliceOutcome = |tf|::reader_section(@mutable r, @w.buf, @lbl_sec, 3u64, 16u64);
+    assert_true(s_sec.status == |tf|::FRM_OK && s_sec.len == 2u64);
+    assert_true(|tf|::reader_finish(r) == |tf|::FRM_OK);
+
+    // Zero value and plain (unterminated) section roundtrip cleanly.
+    mutable w_plain: |tf|::FramedWriter = |tf|::writer_new(64u64, false);
+    assert_true(|tf|::writer_row_u64(@mutable w_plain, @lbl_cnt, 3u64, 0u64) == |tf|::FRM_OK);
+    assert_true(|tf|::writer_section(@mutable w_plain, @lbl_sec, 3u64, @payload, 0u64) == |tf|::FRM_OK);
+    mutable r_plain: |tf|::FramedReader = |tf|::reader_new(w_plain.len, false);
+    let c0: |tf|::CountOutcome = |tf|::reader_count(@mutable r_plain, @w_plain.buf, @lbl_cnt, 3u64, 10u64);
+    assert_true(c0.status == |tf|::FRM_OK && c0.value == 0u64);
+    let s0: |tf|::SliceOutcome = |tf|::reader_section(@mutable r_plain, @w_plain.buf, @lbl_sec, 3u64, 10u64);
+    assert_true(s0.status == |tf|::FRM_OK && s0.len == 0u64);
+    assert_true(|tf|::reader_finish(r_plain) == |tf|::FRM_OK);
+
+    // Tight byte limits refuse direct rows and sections cleanly.
+    mutable w_tight_hex: |tf|::FramedWriter = |tf|::writer_new(8u64, false);
+    assert_true(|tf|::writer_row_hex(@mutable w_tight_hex, @lbl_hex, 3u64, @raw_key, 3u64) == |tf|::ERR_BYTE_LIMIT);
+    mutable w_tight_sec: |tf|::FramedWriter = |tf|::writer_new(7u64, true);
+    assert_true(|tf|::writer_section(@mutable w_tight_sec, @lbl_sec, 3u64, @payload, 2u64) == |tf|::ERR_BYTE_LIMIT);
 }
 
 public machine test_acceptance_row_schema_and_ordering()

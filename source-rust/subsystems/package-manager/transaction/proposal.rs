@@ -130,33 +130,33 @@ impl PendingPackageChange {
         let mut writer = Writer::new(&PROPOSAL, MAXIMUM_TEXT_BYTES);
         writer.append(HEADER)?;
         writer.append("\n")?;
-        writer.row(
+        writer.row_str(
             "kind",
             match self.kind {
                 PackageCommandKind::Install => "install",
                 PackageCommandKind::Update => "update",
             },
         )?;
-        writer.row("before-build", crate::Hex(&self.before_build))?;
+        writer.row_hex("before-build", &self.before_build)?;
         match self.before_lock {
-            Some(digest) => writer.row("before-lock", crate::Hex(&digest))?,
-            None => writer.row("before-lock", "absent")?,
+            Some(digest) => writer.row_hex("before-lock", &digest)?,
+            None => writer.row_str("before-lock", "absent")?,
         }
-        writer.row("original-content", crate::Hex(&self.original_content))?;
-        writer.row("targets", self.targets.len())?;
+        writer.row_hex("original-content", &self.original_content)?;
+        writer.row_usize("targets", self.targets.len())?;
         for target in &self.targets {
-            writer.row("target", target.identity().as_str())?;
+            writer.row_str("target", target.identity().as_str())?;
         }
         match &self.refresh {
-            None => writer.row("refresh", "all")?,
+            None => writer.row_str("refresh", "all")?,
             Some(keys) => {
                 if keys.len() > CanonicalSourceClosureSubjectLimits::default().maximum_packages {
                     return Err("package update selection exceeds package limit".into());
                 }
-                writer.row("refresh", "selected")?;
-                writer.row("refresh-count", keys.len())?;
+                writer.row_str("refresh", "selected")?;
+                writer.row_usize("refresh-count", keys.len())?;
                 for key in keys {
-                    writer.row("refresh-key", crate::Hex(key))?;
+                    writer.row_hex("refresh-key", key)?;
                 }
             }
         }
@@ -165,9 +165,9 @@ impl PendingPackageChange {
         if self.build_requests.len() > super::restricted_build::MAX_REQUESTS {
             return Err("too many restricted Build requests".into());
         }
-        writer.row("build-requests", self.build_requests.len())?;
+        writer.row_usize("build-requests", self.build_requests.len())?;
         for (key, description) in &self.build_requests {
-            writer.row("build-request", crate::Hex(key))?;
+            writer.row_hex("build-request", key)?;
             writer.section("description", description)?;
         }
         writer.section("source", source.as_deref().unwrap_or(""))?;
@@ -294,7 +294,7 @@ fn write_build_inputs(
     request: Option<&BuildSourceCaptureRequest>,
 ) -> Result<(), String> {
     let Some(request) = request else {
-        return Ok(writer.row("build-inputs", "absent")?);
+        return Ok(writer.row_str("build-inputs", "absent")?);
     };
     let entries = request.entries();
     let count = match entries.size_hint() {
@@ -304,8 +304,8 @@ fn write_build_inputs(
     if count > MAXIMUM_BUILD_INPUTS {
         return Err("package proposal build input count exceeds limit".into());
     }
-    writer.row("build-inputs", "present")?;
-    writer.row("build-input-count", count)?;
+    writer.row_str("build-inputs", "present")?;
+    writer.row_usize("build-input-count", count)?;
     let mut remaining_path_bytes = MAXIMUM_BUILD_INPUT_PATH_BYTES;
     for (path, obligation) in entries {
         remaining_path_bytes = remaining_path_bytes
@@ -313,7 +313,7 @@ fn write_build_inputs(
             .ok_or("package proposal build input paths exceed byte limit")?;
         let path = std::str::from_utf8(path)
             .map_err(|_| "package proposal build input path must be UTF-8")?;
-        writer.row(
+        writer.row_str(
             "build-input",
             match obligation {
                 BuildSourceCaptureObligation::Required => "required",
