@@ -52,8 +52,10 @@ fn selected_memory_rules(
     let keys = environment.selected_keys();
     [
         (keys.copy_bytes, MachineSemanticKind::CopyBytes),
+        (keys.vector_copy_bytes, MachineSemanticKind::VectorCopyBytes),
         (keys.streaming_copy, MachineSemanticKind::StreamingCopy),
         (keys.zero_bytes, MachineSemanticKind::ZeroBytes),
+        (keys.vector_zero_bytes, MachineSemanticKind::VectorZeroBytes),
         (keys.store, MachineSemanticKind::Store),
         (keys.address_offset, MachineSemanticKind::AddressOffset),
         (keys.load64, MachineSemanticKind::Load64),
@@ -307,7 +309,7 @@ fn memory_contract(semantic: MachineSemanticKind) -> MemoryContract {
     use MachineSemanticKind::*;
     use RegisterOperandAccess::{Def, Use};
     match semantic {
-        CopyBytes | StreamingCopy => MemoryContract {
+        CopyBytes | VectorCopyBytes | StreamingCopy => MemoryContract {
             accesses: &[Use, Use, Use, Def, Def],
             early_clobbers: &[3, 4],
             reads: &[0, 1, 2],
@@ -317,7 +319,7 @@ fn memory_contract(semantic: MachineSemanticKind) -> MemoryContract {
             uses_stack_pointer: false,
             defines_flags: false,
         },
-        ZeroBytes => MemoryContract {
+        ZeroBytes | VectorZeroBytes => MemoryContract {
             accesses: &[Use, Use, Def],
             early_clobbers: &[2],
             reads: &[0, 1],
@@ -525,8 +527,10 @@ fn memory_contract(semantic: MachineSemanticKind) -> MemoryContract {
 fn row_clobbers_flags(semantic: MachineSemanticKind, architecture: Architecture) -> bool {
     match semantic {
         MachineSemanticKind::CopyBytes
+        | MachineSemanticKind::VectorCopyBytes
         | MachineSemanticKind::StreamingCopy
-        | MachineSemanticKind::ZeroBytes => true,
+        | MachineSemanticKind::ZeroBytes
+        | MachineSemanticKind::VectorZeroBytes => true,
         MachineSemanticKind::LoadPacked3
         | MachineSemanticKind::LoadPacked5
         | MachineSemanticKind::LoadPacked6
@@ -575,12 +579,12 @@ fn expected_encoded_memory(
 ) -> MachineEncodedMemoryEffect {
     use MachineSemanticKind::*;
     match semantic {
-        CopyBytes | StreamingCopy => MachineEncodedMemoryEffect::CopyBytesV1 {
+        CopyBytes | VectorCopyBytes | StreamingCopy => MachineEncodedMemoryEffect::CopyBytesV1 {
             source_pointer_operand: 0,
             destination_pointer_operand: 1,
             count_operand: 2,
         },
-        ZeroBytes => MachineEncodedMemoryEffect::ZeroBytesV1 {
+        ZeroBytes | VectorZeroBytes => MachineEncodedMemoryEffect::ZeroBytesV1 {
             destination_pointer_operand: 0,
             count_operand: 1,
         },
@@ -707,9 +711,11 @@ fn expected_size(
     };
     match architecture {
         Architecture::X86_64 => match semantic {
-            CopyBytes => MachineSizeKnowledge::ExactBytes(94),
+            CopyBytes => MachineSizeKnowledge::ExactBytes(60),
+            VectorCopyBytes => MachineSizeKnowledge::ExactBytes(94),
             StreamingCopy => resolved(154, 200),
-            ZeroBytes => MachineSizeKnowledge::ExactBytes(85),
+            ZeroBytes => MachineSizeKnowledge::ExactBytes(54),
+            VectorZeroBytes => MachineSizeKnowledge::ExactBytes(85),
             LoadPacked3 | LoadPacked5 | LoadPacked6 | LoadPacked7 => {
                 let width = packed_load_width(semantic);
                 resolved(width * 8 + (width - 1) * 7, width * 9 + (width - 1) * 7)
@@ -902,7 +908,7 @@ fn every_selected_memory_rule_binds_the_declared_abi_memory_contract() {
                     units_for_names(model, &["condition_flags", "ymm0", "xmm1"])
                 } else if matches!(
                     *semantic,
-                    MachineSemanticKind::CopyBytes | MachineSemanticKind::ZeroBytes
+                    MachineSemanticKind::VectorCopyBytes | MachineSemanticKind::VectorZeroBytes
                 ) && model.architecture == Architecture::X86_64
                 {
                     units_for_names(model, &["condition_flags", "ymm0"])

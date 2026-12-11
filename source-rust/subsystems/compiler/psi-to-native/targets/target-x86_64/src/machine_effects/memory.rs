@@ -170,8 +170,10 @@ macro_rules! declared_semantics {
             | Semantic::PackedLoad128Indexed
             | Semantic::PackedStore128Indexed
             | Semantic::CopyBytes
+            | Semantic::VectorCopyBytes
             | Semantic::StreamingCopy
             | Semantic::ZeroBytes
+            | Semantic::VectorZeroBytes
             | Semantic::LoadEncodedScalar
             | Semantic::StoreEncodedScalar
             | Semantic::ScanByteSequence
@@ -850,7 +852,7 @@ pub(super) fn declaration(
             },
             crate::encoder_resolved(25, Some(33)),
         ),
-        Semantic::CopyBytes | Semantic::StreamingCopy => (
+        Semantic::CopyBytes | Semantic::VectorCopyBytes | Semantic::StreamingCopy => (
             MachineMemoryEffect::CopyBytesV1,
             MachineTrapBehavior::MayArchitecturalFaultV1,
             vec![0, 1, 2],
@@ -860,13 +862,13 @@ pub(super) fn declaration(
                 destination_pointer_operand: 1,
                 count_operand: 2,
             },
-            if semantic == Semantic::StreamingCopy {
-                crate::encoder_resolved(154, Some(200))
-            } else {
-                Size::ExactBytes(94)
+            match semantic {
+                Semantic::StreamingCopy => crate::encoder_resolved(154, Some(200)),
+                Semantic::VectorCopyBytes => Size::ExactBytes(94),
+                _ => Size::ExactBytes(60),
             },
         ),
-        Semantic::ZeroBytes => (
+        Semantic::ZeroBytes | Semantic::VectorZeroBytes => (
             MachineMemoryEffect::ZeroBytesV1,
             MachineTrapBehavior::MayArchitecturalFaultV1,
             vec![0, 1],
@@ -875,7 +877,11 @@ pub(super) fn declaration(
                 destination_pointer_operand: 0,
                 count_operand: 1,
             },
-            Size::ExactBytes(85),
+            if semantic == Semantic::VectorZeroBytes {
+                Size::ExactBytes(85)
+            } else {
+                Size::ExactBytes(54)
+            },
         ),
         Semantic::LoadEncodedScalar => (
             MachineMemoryEffect::ReadEncodedScalarV1,

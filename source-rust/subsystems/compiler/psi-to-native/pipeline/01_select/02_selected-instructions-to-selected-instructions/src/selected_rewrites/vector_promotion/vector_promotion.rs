@@ -186,8 +186,35 @@ pub(crate) fn promote_and_simplify_with_contracts(
     } else {
         functions.iter_mut().try_for_each(run)?;
     }
+    promote_avx_byte_loops(functions, &keys);
     insert_module_late_vzeroupper(functions, contracts, environment, &keys);
     Ok(())
+}
+
+/// Upgrade surviving scalar byte-copy and zero-fill loops to their 256-bit AVX
+/// forms when the target provides them. Runs only inside `promote_and_simplify`
+/// (which is gated on `allows_opportunistic_vector_registers()` and
+/// `SelectedPackedVectorPromotion`), keeping `UefiX64`, interrupt handlers,
+/// and no-vector builds free of VEX instructions and YMM clobbers.
+fn promote_avx_byte_loops(functions: &mut [SelectedFunction], keys: &SelectedConstraintKeys) {
+    let (Some(vector_copy_key), Some(vector_zero_key)) =
+        (keys.vector_copy_bytes, keys.vector_zero_bytes)
+    else {
+        return;
+    };
+    for func in functions {
+        for block in &mut func.blocks {
+            for inst in &mut block.instructions {
+                if inst.kind == SelectedInstructionKind::CopyBytes {
+                    inst.kind = SelectedInstructionKind::VectorCopyBytes;
+                    inst.constraint = vector_copy_key;
+                } else if inst.kind == SelectedInstructionKind::ZeroBytes {
+                    inst.kind = SelectedInstructionKind::VectorZeroBytes;
+                    inst.constraint = vector_zero_key;
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -2910,8 +2937,8 @@ fn insert_module_late_vzeroupper(
             || func.instructions().any(|inst| {
                 matches!(
                     inst.kind,
-                    SelectedInstructionKind::ZeroBytes
-                        | SelectedInstructionKind::CopyBytes
+                    SelectedInstructionKind::VectorZeroBytes
+                        | SelectedInstructionKind::VectorCopyBytes
                         | SelectedInstructionKind::StreamingCopy
                 )
             });

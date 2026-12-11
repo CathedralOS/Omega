@@ -436,8 +436,10 @@ fn keys() -> SelectedConstraintKeys {
             packed_neg_f32x4_reg: Some(instruction(1233)),
             packed_bit_select_f32x4_reg: Some(instruction(1234)),
             copy_bytes: Some(instruction(40)),
+            vector_copy_bytes: Some(instruction(1908)),
             streaming_copy: Some(instruction(1907)),
             zero_bytes: Some(instruction(60)),
+            vector_zero_bytes: Some(instruction(1909)),
             scan_byte_sequence: Some(instruction(41)),
             load_encoded_scalar: Some(instruction(61)),
             store_encoded_scalar: Some(instruction(62)),
@@ -1134,7 +1136,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 631] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 633] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::CpuPause, 1902),
@@ -1723,6 +1725,7 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 631] = [
     (MachineAlternativeFamily::PackedLoad128Pair, 649),
     (MachineAlternativeFamily::PackedStore128Pair, 650),
     (MachineAlternativeFamily::CopyBytes, 59),
+    (MachineAlternativeFamily::VectorCopyBytes, 1949),
     (MachineAlternativeFamily::StreamingCopy, 1904),
     (MachineAlternativeFamily::BitwiseAndI64, 51),
     (MachineAlternativeFamily::BitwiseXorI64, 52),
@@ -1814,6 +1817,7 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 631] = [
     (MachineAlternativeFamily::ScanByteSequence, 233),
     (MachineAlternativeFamily::CompareByteSequences, 234),
     (MachineAlternativeFamily::ZeroBytes, 235),
+    (MachineAlternativeFamily::VectorZeroBytes, 1950),
     (MachineAlternativeFamily::LoadEncodedScalar, 236),
     (MachineAlternativeFamily::StoreEncodedScalar, 237),
     (MachineAlternativeFamily::CallUnit, 19),

@@ -908,7 +908,7 @@ fn late_vzeroupper_preserves_normalized_foreign_call_floating_control_envelope_a
     assert_eq!(
         kinds,
         vec![
-            SelectedInstructionKind::ZeroBytes,
+            SelectedInstructionKind::VectorZeroBytes,
             SelectedInstructionKind::AtomicFence,
             SelectedInstructionKind::VZeroUpper,
             SelectedInstructionKind::SaveFloatingControl { slot: control_slot },

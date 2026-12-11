@@ -1054,7 +1054,9 @@ impl SelectedConstraintKeys {
             }
             MachineSemanticKind::StreamingCopy => return self.rows.streaming_copy,
             MachineSemanticKind::CopyBytes => return self.rows.copy_bytes,
+            MachineSemanticKind::VectorCopyBytes => return self.rows.vector_copy_bytes,
             MachineSemanticKind::ZeroBytes => return self.rows.zero_bytes,
+            MachineSemanticKind::VectorZeroBytes => return self.rows.vector_zero_bytes,
             MachineSemanticKind::ScanByteSequence => return self.rows.scan_byte_sequence,
             MachineSemanticKind::LoadEncodedScalar => return self.rows.load_encoded_scalar,
             MachineSemanticKind::StoreEncodedScalar => return self.rows.store_encoded_scalar,

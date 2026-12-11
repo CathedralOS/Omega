@@ -755,7 +755,11 @@ impl SelectedInstructionKind {
                 control_flow: false,
                 rematerialization: RematerializationClass::None,
             },
-            Self::CopyBytes | Self::StreamingCopy | Self::ZeroBytes => InstructionEffect {
+            Self::CopyBytes
+            | Self::VectorCopyBytes
+            | Self::StreamingCopy
+            | Self::ZeroBytes
+            | Self::VectorZeroBytes => InstructionEffect {
                 memory: MemoryEffect::Write,
                 may_trap: false,
                 touches_flags: true,
@@ -1561,8 +1565,10 @@ impl SelectedInstructionKind {
             | Self::PackedInterleave4U8x16RegsToMem
             | Self::PackedInterleave4U8x8RegsToMem
             | Self::CopyBytes
+            | Self::VectorCopyBytes
             | Self::StreamingCopy
             | Self::ZeroBytes
+            | Self::VectorZeroBytes
             | Self::LoadEncodedScalar
             | Self::StoreEncodedScalar
             | Self::ScanByteSequence { .. }

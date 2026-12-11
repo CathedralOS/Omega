@@ -626,7 +626,9 @@ pub(super) fn validate_encoded_effects(
     }
     if matches!(
         declaration.semantic,
-        MachineSemanticKind::CopyBytes | MachineSemanticKind::StreamingCopy
+        MachineSemanticKind::CopyBytes
+            | MachineSemanticKind::VectorCopyBytes
+            | MachineSemanticKind::StreamingCopy
     ) && (declaration.memory != crate::MachineMemoryEffect::CopyBytesV1
         || !matches!(
             encoded.memory,
@@ -639,16 +641,18 @@ pub(super) fn validate_encoded_effects(
     {
         return Err(());
     }
-    if declaration.semantic == MachineSemanticKind::ZeroBytes
-        && (declaration.memory != crate::MachineMemoryEffect::ZeroBytesV1
-            || !matches!(
-                encoded.memory,
-                MachineEncodedMemoryEffect::ZeroBytesV1 { .. }
-            )
-            || declaration.call != crate::MachineCallEffect::NoneV1
-            || !constraint.implicit_uses.is_empty()
-            || !constraint.implicit_defs.is_empty()
-            || constraint.clobbers.is_empty())
+    if matches!(
+        declaration.semantic,
+        MachineSemanticKind::ZeroBytes | MachineSemanticKind::VectorZeroBytes
+    ) && (declaration.memory != crate::MachineMemoryEffect::ZeroBytesV1
+        || !matches!(
+            encoded.memory,
+            MachineEncodedMemoryEffect::ZeroBytesV1 { .. }
+        )
+        || declaration.call != crate::MachineCallEffect::NoneV1
+        || !constraint.implicit_uses.is_empty()
+        || !constraint.implicit_defs.is_empty()
+        || constraint.clobbers.is_empty())
     {
         return Err(());
     }

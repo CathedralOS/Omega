@@ -1495,3 +1495,120 @@ fn baseline_simd_inlines_packed_leaf_and_promotes_to_vector_registers_with_empty
     assert_eq!(**run.output(), *before_restricted);
     assert_eq!(validate_structural_rewrites(&run), Ok(()));
 }
+
+#[test]
+fn byte_loops_promote_to_avx_only_when_opportunistic_vectors_and_promotion_are_enabled() {
+    let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let keys = environment.selected_keys();
+    let copy_row = environment.constraint(keys.copy_bytes.unwrap()).unwrap();
+    let zero_row = environment.constraint(keys.zero_bytes.unwrap()).unwrap();
+    let gpr_class = zero_row.operands[0].class;
+
+    let CallerAndCallee { mut callee, .. } = caller_and_callee(&environment);
+    let base_vreg = callee.virtual_registers.len() as u32;
+    let src = VirtualRegisterId(0);
+    let dst = VirtualRegisterId(0);
+    let count = VirtualRegisterId(0);
+    let cursor = VirtualRegisterId(base_vreg);
+    let tmp = VirtualRegisterId(base_vreg + 1);
+    let zero_id = SelectedInstructionId(10);
+    let copy_id = SelectedInstructionId(11);
+    let u64_type = semantic_vocabulary::ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+            .unwrap(),
+    );
+    let callee_contracts = Arc::make_mut(&mut callee.contracts);
+    for (id, inst, operand) in [(cursor, zero_id, 2), (tmp, copy_id, 4)] {
+        callee_contracts.virtual_registers.push(VirtualRegister {
+            id,
+            scalar_type: u64_type,
+            class: gpr_class,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: inst,
+                operand,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        });
+    }
+    callee.blocks[0].instructions.extend([
+        build_inst(
+            zero_id,
+            SelectedInstructionKind::ZeroBytes,
+            zero_row,
+            &[dst, count, cursor],
+        ),
+        build_inst(
+            copy_id,
+            SelectedInstructionKind::CopyBytes,
+            copy_row,
+            &[src, dst, count, cursor, tmp],
+        ),
+    ]);
+    selected_instructions::compaction::renumber_function(&mut callee);
+
+    // Positive: hosted x86-64 with opportunistic vector registers and
+    // SelectedPackedVectorPromotion upgrades both byte loops to AVX and emits VZeroUpper.
+    let hosted = program(NativeTarget::linux_x64(), vec![callee.clone()]);
+    let promo_sel = selections(&[Optimization::SelectedPackedVectorPromotion]);
+    let run = run_structural_rewrites(
+        &hosted,
+        custody(&environment, &hosted),
+        &environment,
+        &promo_sel,
+    )
+    .unwrap()
+    .unwrap();
+    let hosted_kinds: Vec<_> = run.output().functions[0].blocks[0]
+        .instructions
+        .iter()
+        .map(|inst| inst.kind)
+        .collect();
+    assert!(hosted_kinds.contains(&SelectedInstructionKind::VectorZeroBytes));
+    assert!(hosted_kinds.contains(&SelectedInstructionKind::VectorCopyBytes));
+    assert!(hosted_kinds.contains(&SelectedInstructionKind::VZeroUpper));
+    assert!(!hosted_kinds.contains(&SelectedInstructionKind::ZeroBytes));
+    assert!(!hosted_kinds.contains(&SelectedInstructionKind::CopyBytes));
+    assert_eq!(validate_structural_rewrites(&run), Ok(()));
+
+    // Negative twin 1: UefiX64 / no-vector interrupt contract keeps both loops
+    // scalar and VEX-free even when SelectedPackedVectorPromotion is requested.
+    let mut restricted = program(NativeTarget::linux_x64(), vec![callee]);
+    let restricted_plan = Arc::make_mut(&mut restricted.plan);
+    restricted_plan.contracts = Arc::new(
+        (*restricted_plan.contracts)
+            .clone()
+            .with_opportunistic_vector_registers(false),
+    );
+    let restricted_run = run_structural_rewrites(
+        &restricted,
+        custody(&environment, &restricted),
+        &environment,
+        &promo_sel,
+    )
+    .unwrap()
+    .unwrap();
+    let restricted_kinds: Vec<_> = restricted_run.output().functions[0].blocks[0]
+        .instructions
+        .iter()
+        .map(|inst| inst.kind)
+        .collect();
+    assert!(restricted_kinds.contains(&SelectedInstructionKind::ZeroBytes));
+    assert!(restricted_kinds.contains(&SelectedInstructionKind::CopyBytes));
+    assert!(!restricted_kinds.contains(&SelectedInstructionKind::VectorZeroBytes));
+    assert!(!restricted_kinds.contains(&SelectedInstructionKind::VectorCopyBytes));
+    assert!(!restricted_kinds.contains(&SelectedInstructionKind::VZeroUpper));
+    assert_eq!(validate_structural_rewrites(&restricted_run), Ok(()));
+
+    // Negative twin 2: disabling SelectedPackedVectorPromotion leaves both loops scalar.
+    assert!(
+        run_structural_rewrites(
+            &hosted,
+            custody(&environment, &hosted),
+            &environment,
+            &selections(&[]),
+        )
+        .unwrap()
+        .is_none()
+    );
+}

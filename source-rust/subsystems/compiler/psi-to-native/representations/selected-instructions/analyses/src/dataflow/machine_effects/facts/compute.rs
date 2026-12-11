@@ -1464,10 +1464,12 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             MachineSemanticKind::PackedInterleave4U8x8RegsToMem
         }
         SelectedInstructionKind::CopyBytes => MachineSemanticKind::CopyBytes,
+        SelectedInstructionKind::VectorCopyBytes => MachineSemanticKind::VectorCopyBytes,
         SelectedInstructionKind::StreamingCopy => MachineSemanticKind::StreamingCopy,
         SelectedInstructionKind::LoadEncodedScalar => MachineSemanticKind::LoadEncodedScalar,
         SelectedInstructionKind::StoreEncodedScalar => MachineSemanticKind::StoreEncodedScalar,
         SelectedInstructionKind::ZeroBytes => MachineSemanticKind::ZeroBytes,
+        SelectedInstructionKind::VectorZeroBytes => MachineSemanticKind::VectorZeroBytes,
         SelectedInstructionKind::ScanByteSequence { .. } => MachineSemanticKind::ScanByteSequence,
         SelectedInstructionKind::Store { .. } => MachineSemanticKind::Store,
         SelectedInstructionKind::AddressOffset { .. } => MachineSemanticKind::AddressOffset,

@@ -928,7 +928,9 @@ fn validate_non_return_effects(
                 && effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
         }
         (
-            SelectedInstructionKind::CopyBytes | SelectedInstructionKind::StreamingCopy,
+            SelectedInstructionKind::CopyBytes
+            | SelectedInstructionKind::VectorCopyBytes
+            | SelectedInstructionKind::StreamingCopy,
             MachineEncodedMemoryEffect::CopyBytesV1 {
                 source_pointer_operand: 0,
                 destination_pointer_operand: 1,
@@ -1387,7 +1389,7 @@ fn validate_non_return_effects(
                 && effects.external_operand_writes.is_empty()
         }
         (
-            SelectedInstructionKind::ZeroBytes,
+            SelectedInstructionKind::ZeroBytes | SelectedInstructionKind::VectorZeroBytes,
             MachineEncodedMemoryEffect::ZeroBytesV1 {
                 destination_pointer_operand: 0,
                 count_operand: 1,
@@ -1924,8 +1926,10 @@ fn validate_non_return_effects(
         (_, MachineEncodedMemoryEffect::NoneV1, _) => !matches!(
             kind,
             SelectedInstructionKind::CopyBytes
+                | SelectedInstructionKind::VectorCopyBytes
                 | SelectedInstructionKind::StreamingCopy
                 | SelectedInstructionKind::ZeroBytes
+                | SelectedInstructionKind::VectorZeroBytes
                 | SelectedInstructionKind::ScanByteSequence { .. }
                 | SelectedInstructionKind::LoadEncodedScalar
                 | SelectedInstructionKind::StoreEncodedScalar
