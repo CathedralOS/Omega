@@ -17,8 +17,7 @@ mod simd_compact;
 
 pub use bitmask_index::{
     BitmaskTokenCursor, BitmaskTokenIndex, BitmaskTokenScratch, ParallelBitmaskScratch,
-    index_unit_bitmask_reusing, index_units_bitmask_parallel,
-    index_units_bitmask_parallel_reusing,
+    index_unit_bitmask_reusing, index_units_bitmask_parallel, index_units_bitmask_parallel_reusing,
 };
 pub use compact::{CompactTokenKind, CompactTokenScratch, CompactTokenStream, DecodedLiteralEntry};
 pub use simd_compact::{
@@ -27,8 +26,8 @@ pub use simd_compact::{
     lex_units_simd_compact_offsets_parallel_reusing,
 };
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use diagnostics::{Diagnostic, LexRefusalKind};
 use source_files::LoadedSource;
@@ -133,7 +132,8 @@ impl ParallelCompactScratch {
 
     /// Recycles a vector of [`CompactTokenStream`]s back into this scratch pool.
     pub fn recycle(&mut self, streams: Vec<CompactTokenStream<'_>>) {
-        self.slots.resize_with(streams.len(), CompactTokenScratch::default);
+        self.slots
+            .resize_with(streams.len(), CompactTokenScratch::default);
         for (stream, slot) in streams.into_iter().zip(self.slots.iter_mut()) {
             stream.recycle(slot);
         }
@@ -176,12 +176,12 @@ pub fn lex_units_compact_parallel_reusing<'source>(
 
     if worker_count <= 1 {
         let mut out = Vec::with_capacity(count);
-        for (idx, &source) in sources.iter().enumerate() {
-            match lex_unit_compact_reusing(source, &mut scratch.slots[idx]) {
+        for (source_index, &source) in sources.iter().enumerate() {
+            match lex_unit_compact_reusing(source, &mut scratch.slots[source_index]) {
                 Ok(stream) => out.push(stream),
                 Err(err) => {
                     scratch.recycle(out);
-                    return Err((idx, err));
+                    return Err((source_index, err));
                 }
             }
         }
@@ -193,78 +193,81 @@ pub fn lex_units_compact_parallel_reusing<'source>(
         work_order.sort_unstable_by(|&a, &b| sources[b].len().cmp(&sources[a].len()));
     }
 
-    let slot_mutexes: Vec<Mutex<CompactTokenScratch>> = scratch
-        .slots
-        .drain(..count)
-        .map(Mutex::new)
-        .collect();
-    let next_pos = AtomicUsize::new(0);
-    let min_err_idx = AtomicUsize::new(usize::MAX);
-    let first_err: Mutex<Option<(usize, LexError)>> = Mutex::new(None);
+    let slot_mutexes: Vec<Mutex<CompactTokenScratch>> =
+        scratch.slots.drain(..count).map(Mutex::new).collect();
+    let next_work_order_index = AtomicUsize::new(0);
+    let earliest_error_source_index = AtomicUsize::new(usize::MAX);
+    let earliest_source_error: Mutex<Option<(usize, LexError)>> = Mutex::new(None);
 
-    let per_worker: Vec<Vec<(usize, CompactTokenStream<'source>)>> = std::thread::scope(|scope| {
-        let mut handles = Vec::with_capacity(worker_count);
-        for _ in 0..worker_count {
-            let slot_mutexes = &slot_mutexes;
-            let work_order = &work_order;
-            let next_pos = &next_pos;
-            let min_err_idx = &min_err_idx;
-            let first_err = &first_err;
-            handles.push(scope.spawn(move || {
-                let mut local = Vec::with_capacity((count / worker_count) + 8);
-                loop {
-                    let pos = next_pos.fetch_add(1, Ordering::Relaxed);
-                    if pos >= count {
-                        break;
-                    }
-                    let idx = work_order[pos];
-                    if idx >= min_err_idx.load(Ordering::Relaxed) {
-                        continue;
-                    }
-                    let mut guard = slot_mutexes[idx].lock().unwrap();
-                    match lex_unit_compact_reusing(sources[idx], &mut guard) {
-                        Ok(stream) => local.push((idx, stream)),
-                        Err(err) => {
-                            min_err_idx.fetch_min(idx, Ordering::Relaxed);
-                            let mut err_guard = first_err.lock().unwrap();
-                            if err_guard.as_ref().is_none_or(|(prev, _)| idx < *prev) {
-                                *err_guard = Some((idx, err));
+    let streams_by_worker: Vec<Vec<(usize, CompactTokenStream<'source>)>> =
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(worker_count);
+            for _ in 0..worker_count {
+                let slot_mutexes = &slot_mutexes;
+                let work_order = &work_order;
+                let next_work_order_index = &next_work_order_index;
+                let earliest_error_source_index = &earliest_error_source_index;
+                let earliest_source_error = &earliest_source_error;
+                handles.push(scope.spawn(move || {
+                    let mut worker_streams = Vec::with_capacity((count / worker_count) + 8);
+                    loop {
+                        let work_order_index =
+                            next_work_order_index.fetch_add(1, Ordering::Relaxed);
+                        if work_order_index >= count {
+                            break;
+                        }
+                        let source_index = work_order[work_order_index];
+                        if source_index >= earliest_error_source_index.load(Ordering::Relaxed) {
+                            continue;
+                        }
+                        let mut guard = slot_mutexes[source_index].lock().unwrap();
+                        match lex_unit_compact_reusing(sources[source_index], &mut guard) {
+                            Ok(stream) => worker_streams.push((source_index, stream)),
+                            Err(err) => {
+                                earliest_error_source_index
+                                    .fetch_min(source_index, Ordering::Relaxed);
+                                let mut source_error_guard = earliest_source_error.lock().unwrap();
+                                if source_error_guard.as_ref().is_none_or(
+                                    |(previous_error_source_index, _)| {
+                                        source_index < *previous_error_source_index
+                                    },
+                                ) {
+                                    *source_error_guard = Some((source_index, err));
+                                }
                             }
                         }
                     }
-                }
-                local
-            }));
-        }
-        handles
-            .into_iter()
-            .map(|h| h.join().expect("compact lexer worker panicked"))
-            .collect()
-    });
+                    worker_streams
+                }));
+            }
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("compact lexer worker panicked"))
+                .collect()
+        });
 
     // Restore untouched scratch shells (their capacity lives in the returned streams until recycled).
-    scratch.slots.extend(
-        slot_mutexes
-            .into_iter()
-            .map(|m| m.into_inner().unwrap()),
-    );
+    scratch
+        .slots
+        .extend(slot_mutexes.into_iter().map(|m| m.into_inner().unwrap()));
 
-    if let Some(err) = first_err.into_inner().unwrap() {
-        for batch in per_worker {
-            for (idx, stream) in batch {
-                stream.recycle(&mut scratch.slots[idx]);
+    if let Some(err) = earliest_source_error.into_inner().unwrap() {
+        for batch in streams_by_worker {
+            for (source_index, stream) in batch {
+                stream.recycle(&mut scratch.slots[source_index]);
             }
         }
         return Err(err);
     }
 
-    let mut ordered: Vec<Option<CompactTokenStream<'source>>> = (0..count).map(|_| None).collect();
-    for batch in per_worker {
-        for (idx, stream) in batch {
-            ordered[idx] = Some(stream);
+    let mut streams_by_source: Vec<Option<CompactTokenStream<'source>>> =
+        (0..count).map(|_| None).collect();
+    for batch in streams_by_worker {
+        for (source_index, stream) in batch {
+            streams_by_source[source_index] = Some(stream);
         }
     }
-    Ok(ordered
+    Ok(streams_by_source
         .into_iter()
         .map(|slot| slot.expect("every source index lexed"))
         .collect())
@@ -288,10 +291,10 @@ pub fn lex_units_parallel<'source>(
     if worker_count <= 1 {
         let mut out = Vec::with_capacity(count);
         let mut scratch = tokens::TokenScratch::default();
-        for (idx, &source) in sources.iter().enumerate() {
+        for (source_index, &source) in sources.iter().enumerate() {
             match lex_unit_reusing(source, &mut scratch) {
                 Ok(stream) => out.push(stream),
-                Err(err) => return Err((idx, err)),
+                Err(err) => return Err((source_index, err)),
             }
         }
         return Ok(out);
@@ -302,41 +305,45 @@ pub fn lex_units_parallel<'source>(
         work_order.sort_unstable_by(|&a, &b| sources[b].len().cmp(&sources[a].len()));
     }
 
-    let next_pos = AtomicUsize::new(0);
-    let min_err_idx = AtomicUsize::new(usize::MAX);
-    let first_err: Mutex<Option<(usize, LexError)>> = Mutex::new(None);
+    let next_work_order_index = AtomicUsize::new(0);
+    let earliest_error_source_index = AtomicUsize::new(usize::MAX);
+    let earliest_source_error: Mutex<Option<(usize, LexError)>> = Mutex::new(None);
 
-    let per_worker: Vec<Vec<(usize, TokenStream<'source>)>> = std::thread::scope(|scope| {
+    let streams_by_worker: Vec<Vec<(usize, TokenStream<'source>)>> = std::thread::scope(|scope| {
         let mut handles = Vec::with_capacity(worker_count);
         for _ in 0..worker_count {
             let work_order = &work_order;
-            let next_pos = &next_pos;
-            let min_err_idx = &min_err_idx;
-            let first_err = &first_err;
+            let next_work_order_index = &next_work_order_index;
+            let earliest_error_source_index = &earliest_error_source_index;
+            let earliest_source_error = &earliest_source_error;
             handles.push(scope.spawn(move || {
-                let mut local = Vec::with_capacity((count / worker_count) + 8);
+                let mut worker_streams = Vec::with_capacity((count / worker_count) + 8);
                 let mut scratch = tokens::TokenScratch::default();
                 loop {
-                    let pos = next_pos.fetch_add(1, Ordering::Relaxed);
-                    if pos >= count {
+                    let work_order_index = next_work_order_index.fetch_add(1, Ordering::Relaxed);
+                    if work_order_index >= count {
                         break;
                     }
-                    let idx = work_order[pos];
-                    if idx >= min_err_idx.load(Ordering::Relaxed) {
+                    let source_index = work_order[work_order_index];
+                    if source_index >= earliest_error_source_index.load(Ordering::Relaxed) {
                         continue;
                     }
-                    match lex_unit_reusing(sources[idx], &mut scratch) {
-                        Ok(stream) => local.push((idx, stream)),
+                    match lex_unit_reusing(sources[source_index], &mut scratch) {
+                        Ok(stream) => worker_streams.push((source_index, stream)),
                         Err(err) => {
-                            min_err_idx.fetch_min(idx, Ordering::Relaxed);
-                            let mut err_guard = first_err.lock().unwrap();
-                            if err_guard.as_ref().is_none_or(|(prev, _)| idx < *prev) {
-                                *err_guard = Some((idx, err));
+                            earliest_error_source_index.fetch_min(source_index, Ordering::Relaxed);
+                            let mut source_error_guard = earliest_source_error.lock().unwrap();
+                            if source_error_guard.as_ref().is_none_or(
+                                |(previous_error_source_index, _)| {
+                                    source_index < *previous_error_source_index
+                                },
+                            ) {
+                                *source_error_guard = Some((source_index, err));
                             }
                         }
                     }
                 }
-                local
+                worker_streams
             }));
         }
         handles
@@ -345,17 +352,18 @@ pub fn lex_units_parallel<'source>(
             .collect()
     });
 
-    if let Some(err) = first_err.into_inner().unwrap() {
+    if let Some(err) = earliest_source_error.into_inner().unwrap() {
         return Err(err);
     }
 
-    let mut ordered: Vec<Option<TokenStream<'source>>> = (0..count).map(|_| None).collect();
-    for batch in per_worker {
-        for (idx, stream) in batch {
-            ordered[idx] = Some(stream);
+    let mut streams_by_source: Vec<Option<TokenStream<'source>>> =
+        (0..count).map(|_| None).collect();
+    for batch in streams_by_worker {
+        for (source_index, stream) in batch {
+            streams_by_source[source_index] = Some(stream);
         }
     }
-    Ok(ordered
+    Ok(streams_by_source
         .into_iter()
         .map(|slot| slot.expect("every source index lexed"))
         .collect())
@@ -394,13 +402,12 @@ pub(crate) const FAST_TOKEN_KIND: [TokenKind; 256] = {
 
     let mut b = b'0';
     while b <= b'9' {
-        table[b as usize] = TokenKind::NumericLiteral(NumericLiteralKind::Integer(
-            IntegerLiteralKind {
+        table[b as usize] =
+            TokenKind::NumericLiteral(NumericLiteralKind::Integer(IntegerLiteralKind {
                 base: NumericBase::Decimal,
                 empty_digits: false,
                 has_suffix: false,
-            },
-        ));
+            }));
         b += 1;
     }
 
@@ -477,7 +484,10 @@ pub(crate) const fn fast_multi_slot(w16: u16, len: usize) -> usize {
 
 const FAST_MULTI_ENTRIES: &[(&[u8], TokenKind)] = &[
     (b"as", TokenKind::Keyword(KeywordKind::As)),
-    (b"calling_convention", TokenKind::Keyword(KeywordKind::CallingConvention)),
+    (
+        b"calling_convention",
+        TokenKind::Keyword(KeywordKind::CallingConvention),
+    ),
     (b"capability", TokenKind::Keyword(KeywordKind::Capability)),
     (b"contains", TokenKind::Keyword(KeywordKind::Contains)),
     (b"data", TokenKind::Keyword(KeywordKind::Data)),
@@ -507,26 +517,62 @@ const FAST_MULTI_ENTRIES: &[(&[u8], TokenKind)] = &[
     // All 24 unambiguous two-byte punctuation operators (`<<` and `..` can extend to 3 bytes)
     (b"::", TokenKind::Punctuation(PunctuationKind::ColonColon)),
     (b"==", TokenKind::Punctuation(PunctuationKind::EqualEqual)),
-    (b"!=", TokenKind::Punctuation(PunctuationKind::ExclamationEqual)),
+    (
+        b"!=",
+        TokenKind::Punctuation(PunctuationKind::ExclamationEqual),
+    ),
     (b">=", TokenKind::Punctuation(PunctuationKind::GreaterEqual)),
     (b"&&", TokenKind::Punctuation(PunctuationKind::AndAnd)),
     (b"||", TokenKind::Punctuation(PunctuationKind::PipePipe)),
     (b"+%", TokenKind::Punctuation(PunctuationKind::PlusWrapping)),
-    (b"+|", TokenKind::Punctuation(PunctuationKind::PlusSaturating)),
+    (
+        b"+|",
+        TokenKind::Punctuation(PunctuationKind::PlusSaturating),
+    ),
     (b"+!", TokenKind::Punctuation(PunctuationKind::PlusTrapping)),
     (b"+=", TokenKind::Punctuation(PunctuationKind::PlusEqual)),
     (b"->", TokenKind::Punctuation(PunctuationKind::Arrow)),
-    (b"-%", TokenKind::Punctuation(PunctuationKind::MinusWrapping)),
-    (b"-|", TokenKind::Punctuation(PunctuationKind::MinusSaturating)),
-    (b"-!", TokenKind::Punctuation(PunctuationKind::MinusTrapping)),
+    (
+        b"-%",
+        TokenKind::Punctuation(PunctuationKind::MinusWrapping),
+    ),
+    (
+        b"-|",
+        TokenKind::Punctuation(PunctuationKind::MinusSaturating),
+    ),
+    (
+        b"-!",
+        TokenKind::Punctuation(PunctuationKind::MinusTrapping),
+    ),
     (b"-=", TokenKind::Punctuation(PunctuationKind::MinusEqual)),
-    (b"*%", TokenKind::Punctuation(PunctuationKind::AsteriskWrapping)),
-    (b"*|", TokenKind::Punctuation(PunctuationKind::AsteriskSaturating)),
-    (b"*!", TokenKind::Punctuation(PunctuationKind::AsteriskTrapping)),
-    (b"*=", TokenKind::Punctuation(PunctuationKind::AsteriskEqual)),
-    (b"%%", TokenKind::Punctuation(PunctuationKind::PercentWrapping)),
-    (b"%|", TokenKind::Punctuation(PunctuationKind::PercentSaturating)),
-    (b"%!", TokenKind::Punctuation(PunctuationKind::PercentTrapping)),
+    (
+        b"*%",
+        TokenKind::Punctuation(PunctuationKind::AsteriskWrapping),
+    ),
+    (
+        b"*|",
+        TokenKind::Punctuation(PunctuationKind::AsteriskSaturating),
+    ),
+    (
+        b"*!",
+        TokenKind::Punctuation(PunctuationKind::AsteriskTrapping),
+    ),
+    (
+        b"*=",
+        TokenKind::Punctuation(PunctuationKind::AsteriskEqual),
+    ),
+    (
+        b"%%",
+        TokenKind::Punctuation(PunctuationKind::PercentWrapping),
+    ),
+    (
+        b"%|",
+        TokenKind::Punctuation(PunctuationKind::PercentSaturating),
+    ),
+    (
+        b"%!",
+        TokenKind::Punctuation(PunctuationKind::PercentTrapping),
+    ),
     (b"%=", TokenKind::Punctuation(PunctuationKind::PercentEqual)),
     (b"<=", TokenKind::Punctuation(PunctuationKind::LessEqual)),
 ];
@@ -538,7 +584,10 @@ pub(crate) const KEYWORD_HASH_TABLE: [KeywordSlot; 128] = {
         let (bytes, kind) = FAST_MULTI_ENTRIES[i];
         let w16 = u16::from_le_bytes([bytes[0], bytes[1]]);
         let slot = fast_multi_slot(w16, bytes.len());
-        assert!(table[slot].word == u64::MAX, "fast multi perfect hash collision");
+        assert!(
+            table[slot].word == u64::MAX,
+            "fast multi perfect hash collision"
+        );
         let mut word = 0u64;
         let mut j = 0;
         let n = if bytes.len() < 8 { bytes.len() } else { 8 };
@@ -644,10 +693,8 @@ impl<'source> ByteScanner<'source> {
                     let word = simd::load_u64_le(window, bit);
                     let tok_len = next_b.wrapping_sub(bit);
                     let kind = resolve_fast_kind_word(window, bit, word, tok_len);
-                    tokens.push_source_fast(
-                        kind,
-                        Span::new(chunk_start + bit, chunk_start + next_b),
-                    );
+                    tokens
+                        .push_source_fast(kind, Span::new(chunk_start + bit, chunk_start + next_b));
                     s = rest;
                     bit = next_b;
                 }
@@ -760,7 +807,13 @@ impl<'source> ByteScanner<'source> {
             if cur_bit == last_bit as usize && ((rem_bad >> cur_bit) & 1 == 0) {
                 if (((m.maybe_multi | m.colon | m.amp | m.digit) >> cur_bit) & 1) != 0 {
                     self.offset = start;
-                    self.scan_complex_in_chunk_compact(start, first, cur_bit, m.ident_cont, tokens)?;
+                    self.scan_complex_in_chunk_compact(
+                        start,
+                        first,
+                        cur_bit,
+                        m.ident_cont,
+                        tokens,
+                    )?;
                 } else if ((m.ws >> cur_bit) & 1) != 0 {
                     self.offset = chunk_end;
                     if matches!(window[64], b' ' | b'\t' | b'\r' | b'\n') {
@@ -999,14 +1052,8 @@ impl<'source> ByteScanner<'source> {
 
             let mut bit = starts.trailing_zeros() as usize;
             if bit < stop_bit as usize {
-                let (new_s, new_bit) = emit_fast_run(
-                    window,
-                    chunk_start,
-                    starts,
-                    bit,
-                    stop_bit as usize,
-                    tokens,
-                );
+                let (new_s, new_bit) =
+                    emit_fast_run(window, chunk_start, starts, bit, stop_bit as usize, tokens);
                 starts = new_s;
                 bit = new_bit;
             }
@@ -1384,8 +1431,7 @@ fn prepare_chunk(window: &[u8; 72]) -> (simd::ChunkMasks, u64, u64, u32) {
     let other = !(m.ws | m.ident_cont);
     let mut starts = ws_starts | id_starts | other;
 
-    let always_complex =
-        !(m.ws | m.ident_cont | m.simple_punct | m.maybe_multi | m.colon | m.amp);
+    let always_complex = !(m.ws | m.ident_cont | m.simple_punct | m.maybe_multi | m.colon | m.amp);
     let cc = m.colon & (m.colon >> 1);
     let aa = m.amp & (m.amp >> 1);
     let pair_iso = cc | aa;
@@ -1417,11 +1463,8 @@ fn prepare_chunk(window: &[u8; 72]) -> (simd::ChunkMasks, u64, u64, u32) {
         }
     }
     let maybe_pair = m.maybe_multi & ((m.maybe_multi | m.digit) >> 1);
-    let mut bad = always_complex
-        | ((always_complex >> 1) & m.ident_cont)
-        | maybe_pair
-        | bad_digits
-        | bad_iso;
+    let mut bad =
+        always_complex | ((always_complex >> 1) & m.ident_cont) | maybe_pair | bad_digits | bad_iso;
 
     // Pre-merge unambiguous 2-byte punctuation operators (`::`, `->`, `==`, `!=`,
     // `<=`, `>=`, `&&`, `||`, `+=`, `-=`, etc.) branchlessly into `starts` so they
@@ -1437,9 +1480,8 @@ fn prepare_chunk(window: &[u8; 72]) -> (simd::ChunkMasks, u64, u64, u32) {
             let is_single = !is_op2 & (c0 != b'.') & (c0 != b'<');
             let op2_bit = (is_op2 as u64) << p;
             let single_bit = (is_single as u64) << p;
-            let skip_next = is_op2
-                | (w16 == u16::from_le_bytes(*b"<<"))
-                | (w16 == u16::from_le_bytes(*b".."));
+            let skip_next =
+                is_op2 | (w16 == u16::from_le_bytes(*b"<<")) | (w16 == u16::from_le_bytes(*b".."));
             starts &= !(op2_bit << 1);
             bad &= !(op2_bit | (op2_bit << 1) | single_bit);
             pm &= !((skip_next as u64) << (p + 1));
@@ -1729,7 +1771,10 @@ mod tests {
                 .filter(|&bit| ((mask >> bit) & 1) != 0)
                 .map(|bit| 1024 + bit)
                 .collect();
-            assert_eq!(out, expected, "compact_mask64_into mismatch for mask={mask:#018x}");
+            assert_eq!(
+                out, expected,
+                "compact_mask64_into mismatch for mask={mask:#018x}"
+            );
         }
     }
 
@@ -1905,8 +1950,15 @@ mod tests {
                     ref_prev = true;
                 }
             }
-            assert_eq!(got, ref_escaped, "find_escaped mask mismatch for ({bs_mask:#x}, {init_prev})");
-            assert_eq!(prev, u64::from(ref_prev), "find_escaped carry mismatch for ({bs_mask:#x}, {init_prev})");
+            assert_eq!(
+                got, ref_escaped,
+                "find_escaped mask mismatch for ({bs_mask:#x}, {init_prev})"
+            );
+            assert_eq!(
+                prev,
+                u64::from(ref_prev),
+                "find_escaped carry mismatch for ({bs_mask:#x}, {init_prev})"
+            );
         }
     }
 
@@ -1941,11 +1993,8 @@ mod tests {
                 match (bm_res, sc_res) {
                     (Ok(bm), Ok(sc)) => {
                         let bm_tokens: Vec<_> = bm.cursor().collect();
-                        let sc_tokens: Vec<_> = sc
-                            .as_slice()
-                            .iter()
-                            .map(|t| (t.kind, t.span))
-                            .collect();
+                        let sc_tokens: Vec<_> =
+                            sc.as_slice().iter().map(|t| (t.kind, t.span)).collect();
                         assert_eq!(
                             bm_tokens, sc_tokens,
                             "Wave 5 bitmask vs scalar mismatch at pad={pad}, case={case:?}"

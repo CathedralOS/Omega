@@ -249,7 +249,7 @@ fn parallel_compact_and_standard_lexers_match_scalar_oracle_on_real_omega_source
     assert_eq!(standard_streams.len(), refs.len());
 
     let mut scratch_scalar = TokenScratch::default();
-    for (idx, ((&src, compact), standard)) in refs
+    for (source_index, ((&src, compact), standard)) in refs
         .iter()
         .zip(compact_streams.iter())
         .zip(standard_streams.iter())
@@ -259,23 +259,24 @@ fn parallel_compact_and_standard_lexers_match_scalar_oracle_on_real_omega_source
             .expect("valid corpus file must lex with scalar oracle");
         assert_eq!(
             standard, &scalar,
-            "parallel standard vs scalar mismatch at file index {idx}"
+            "parallel standard vs scalar mismatch at file index {source_index}"
         );
-        assert_compact_matches_scalar(compact, &scalar, &format!("parallel file {idx}"));
+        assert_compact_matches_scalar(compact, &scalar, &format!("parallel file {source_index}"));
         scalar.recycle(&mut scratch_scalar);
     }
 
     // Verify deterministic lowest-index error reporting when multiple files fail in parallel.
     let bad_batch = ["let ok = 1;", "let bad1 = `x`;", "let bad2 = \0;"];
-    let err_compact = lex_units_compact_parallel(&bad_batch, 4).unwrap_err();
-    let err_std = lex_units_parallel(&bad_batch, 4).unwrap_err();
-    let err_bitmask = index_units_bitmask_parallel(&bad_batch, 4).unwrap_err();
-    let err_offsets = lex_units_simd_compact_offsets_parallel(&bad_batch, 4).unwrap_err();
-    let expected = lex_unit_scalar_oracle(bad_batch[1], &mut scratch_scalar).unwrap_err();
-    assert_eq!(err_compact, (1, expected.clone()));
-    assert_eq!(err_std, (1, expected.clone()));
-    assert_eq!(err_bitmask, (1, expected.clone()));
-    assert_eq!(err_offsets, (1, expected));
+    let compact_source_error = lex_units_compact_parallel(&bad_batch, 4).unwrap_err();
+    let standard_source_error = lex_units_parallel(&bad_batch, 4).unwrap_err();
+    let bitmask_source_error = index_units_bitmask_parallel(&bad_batch, 4).unwrap_err();
+    let offset_source_error = lex_units_simd_compact_offsets_parallel(&bad_batch, 4).unwrap_err();
+    let expected_source_error =
+        lex_unit_scalar_oracle(bad_batch[1], &mut scratch_scalar).unwrap_err();
+    assert_eq!(compact_source_error, (1, expected_source_error.clone()));
+    assert_eq!(standard_source_error, (1, expected_source_error.clone()));
+    assert_eq!(bitmask_source_error, (1, expected_source_error.clone()));
+    assert_eq!(offset_source_error, (1, expected_source_error));
 }
 
 #[test]
