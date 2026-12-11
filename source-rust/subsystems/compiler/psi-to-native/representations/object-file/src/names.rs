@@ -67,15 +67,15 @@ pub fn private_function_symbol_name(identity: MachineFunctionIdentity) -> Option
 pub fn normalized_foreign_import_symbol_name(locator: &NormalizedForeignLocator) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     const PREFIX: &[u8; 23] = b"__omega_foreign_import_";
-    let mut buf = [0u8; 39];
-    buf[..23].copy_from_slice(PREFIX);
+    let mut symbol_name_bytes = [0u8; 39];
+    symbol_name_bytes[..23].copy_from_slice(PREFIX);
     let fingerprint = locator.non_authoritative_compatibility_fingerprint();
-    for index in 0..8 {
-        let byte = (fingerprint >> ((7 - index) * 8)) as u8;
-        buf[23 + index * 2] = HEX[(byte >> 4) as usize];
-        buf[23 + index * 2 + 1] = HEX[(byte & 0x0f) as usize];
+    for fingerprint_byte_index in 0..8 {
+        let byte = (fingerprint >> ((7 - fingerprint_byte_index) * 8)) as u8;
+        symbol_name_bytes[23 + fingerprint_byte_index * 2] = HEX[(byte >> 4) as usize];
+        symbol_name_bytes[23 + fingerprint_byte_index * 2 + 1] = HEX[(byte & 0x0f) as usize];
     }
-    String::from_utf8(buf.to_vec()).expect("ASCII hex symbol name")
+    String::from_utf8(symbol_name_bytes.to_vec()).expect("ASCII hex symbol name")
 }
 
 pub fn normalized_import_symbol_name(locator: target::NormalizedImportLocatorRef<'_>) -> String {
@@ -86,13 +86,13 @@ pub fn normalized_import_symbol_name(locator: target::NormalizedImportLocatorRef
         target::NormalizedImportLocatorRef::Component(locator) => {
             const HEX: &[u8; 16] = b"0123456789abcdef";
             const PREFIX: &[u8; 25] = b"__omega_component_import_";
-            let mut buf = [0u8; 89];
-            buf[..25].copy_from_slice(PREFIX);
-            for (i, &byte) in locator.identity_digest().iter().enumerate() {
-                buf[25 + i * 2] = HEX[(byte >> 4) as usize];
-                buf[25 + i * 2 + 1] = HEX[(byte & 0x0f) as usize];
+            let mut symbol_name_bytes = [0u8; 89];
+            symbol_name_bytes[..25].copy_from_slice(PREFIX);
+            for (digest_byte_index, &byte) in locator.identity_digest().iter().enumerate() {
+                symbol_name_bytes[25 + digest_byte_index * 2] = HEX[(byte >> 4) as usize];
+                symbol_name_bytes[25 + digest_byte_index * 2 + 1] = HEX[(byte & 0x0f) as usize];
             }
-            String::from_utf8(buf.to_vec()).expect("ASCII hex symbol name")
+            String::from_utf8(symbol_name_bytes.to_vec()).expect("ASCII hex symbol name")
         }
     }
 }
