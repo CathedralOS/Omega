@@ -1,0 +1,402 @@
+// 1:1 port of instruction-selection aggregate array & zeroed structural input validation
+// (`selection/inputs/aggregates/{scalar_array_input.rs,structural_array_input.rs,zeroed_structural_input.rs}`).
+
+public const ARR_SHAPE_OTHER: u64 = 0u64;
+public const ARR_SHAPE_FIXED_ARRAY: u64 = 1u64;
+public const ARR_SHAPE_OWNED_SEQUENCE: u64 = 2u64;
+
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_BORROWED: u64 = 1u64;
+
+public const LEAF_RECORD_FIELD: u64 = 0u64;
+public const LEAF_EMPTY_BYTE_VIEW: u64 = 1u64;
+public const LEAF_EMPTY_TYPED_VIEW: u64 = 2u64;
+public const LEAF_CASE_FIELD: u64 = 3u64;
+public const LEAF_ARRAY_SCALAR: u64 = 4u64;
+public const LEAF_EMPTY_SCALAR_ARRAY: u64 = 5u64;
+public const LEAF_BYTE_ARRAY: u64 = 6u64;
+public const LEAF_SUM_SELECTION: u64 = 7u64;
+
+public data StructuralArrayElementSpec [copy] {
+    access: u64;
+    place_id: u64;
+    shape_matches: bool;
+}
+
+public data StructuralArrayPlan [copy] {
+    valid: bool;
+    stride: u64;
+    offset_count: u64;
+    has_live_length: bool;
+    live_length: u64;
+}
+
+public data ZeroedLeafSpec [copy] {
+    kind: u64;
+    base_offset: u64;
+    field_offset: u64;
+    width_bytes: u64;
+    has_runtime_elements: bool;
+    has_pointer_slots: bool;
+    has_descriptor_offset: bool;
+    descriptor_offset: u64;
+    length_offset: u64;
+    case_selector: u64;
+    byte_array_length: u64;
+    tag_byte_size: u64;
+}
+
+public data ZeroedStoreOp [copy] {
+    byte_offset: u64;
+    width_bytes: u64;
+}
+
+public data ZeroedStorePlan [copy] {
+    valid: bool;
+    store_count: u64;
+}
+
+public machine validate_scalar_array_storage(
+    has_scalar_result: bool,
+    is_unrestricted: bool,
+    has_claims: bool,
+    storage_matches: bool
+) -> bool {
+    !has_scalar_result && is_unrestricted && !has_claims && storage_matches
+}
+
+public machine compute_aligned_stride(
+    byte_size: u64,
+    alignment: u64
+) -> u64 {
+    match alignment == 0u64 || alignment > 65536u64 || byte_size > 1073741824u64 {
+        true -> 0u64,
+        false -> ((byte_size + (alignment - 1u64)) / alignment) * alignment
+    }
+}
+
+machine plan_array_offsets_loop(
+    args: @[StructuralArrayElementSpec],
+    idx: u64,
+    result_place: u64,
+    base: u64,
+    stride: u64,
+    out_offsets: @mutable [u64]
+) -> bool
+    requires idx <= args.length
+    requires args.length <= out_offsets.length
+    requires base <= 1073741824u64
+    requires stride <= 1073741824u64
+    terminates by args.length - idx
+{
+    match idx >= args.length {
+        true -> true,
+        false -> {
+            let arg: StructuralArrayElementSpec = args[idx];
+            match arg.access != ACCESS_OWNED || arg.place_id == result_place || !arg.shape_matches || idx > 65536u64 {
+                true -> false,
+                false -> {
+                    let prod: u64 = idx * stride;
+                    match prod > 2147483648u64 {
+                        true -> false,
+                        false -> {
+                            out_offsets[idx] = base + prod;
+                            plan_array_offsets_loop(args, idx + 1u64, result_place, base, stride, out_offsets)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine plan_structural_array_elements(
+    shape_kind: u64,
+    literal_length: u64,
+    owned_capacity: u64,
+    elements_offset: u64,
+    element_byte_size: u64,
+    element_alignment: u64,
+    has_scalar_result: bool,
+    shape_matches: bool,
+    result_place: u64,
+    elem_args: @[StructuralArrayElementSpec],
+    out_offsets: @mutable [u64]
+) -> StructuralArrayPlan {
+    let invalid: StructuralArrayPlan = StructuralArrayPlan {
+        valid: false,
+        stride: 0u64,
+        offset_count: 0u64,
+        has_live_length: false,
+        live_length: 0u64
+    };
+    let count: u64 = elem_args.length;
+    match has_scalar_result || !shape_matches || count > out_offsets.length || element_alignment == 0u64 || element_alignment > 65536u64 || element_byte_size > 1073741824u64
+            || elements_offset > 1073741824u64 {
+        true -> invalid,
+        false -> {
+            let stride: u64 = compute_aligned_stride(element_byte_size, element_alignment);
+            match stride > 1073741824u64 {
+                true -> invalid,
+                false ->
+                    match shape_kind == ARR_SHAPE_FIXED_ARRAY {
+                        true ->
+                            match count != literal_length {
+                                true -> invalid,
+                                false ->
+                                    match plan_array_offsets_loop(elem_args, 0u64, result_place, 0u64, stride, out_offsets) {
+                                        true ->
+                                            StructuralArrayPlan {
+                                                valid: true,
+                                                stride: stride,
+                                                offset_count: count,
+                                                has_live_length: false,
+                                                live_length: 0u64
+                                            },
+                                        false -> invalid
+                                    }
+                            },
+                        false ->
+                            match shape_kind == ARR_SHAPE_OWNED_SEQUENCE {
+                                true ->
+                                    match count > owned_capacity {
+                                        true -> invalid,
+                                        false ->
+                                            match plan_array_offsets_loop(elem_args, 0u64, result_place, elements_offset, stride, out_offsets) {
+                                                true ->
+                                                    StructuralArrayPlan {
+                                                        valid: true,
+                                                        stride: stride,
+                                                        offset_count: count,
+                                                        has_live_length: true,
+                                                        live_length: count
+                                                    },
+                                                false -> invalid
+                                            }
+                                    },
+                                false -> invalid
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_zeroed_home(
+    has_scalar_result: bool,
+    is_nonlinear_multiplicity: bool,
+    has_claims: bool,
+    shape_matches: bool,
+    is_zeroed_shape: bool
+) -> bool {
+    !has_scalar_result && is_nonlinear_multiplicity && !has_claims && shape_matches && is_zeroed_shape
+}
+
+machine emit_byte_array_rev_loop(
+    base_offset: u64,
+    rem: u64,
+    out_stores: @mutable [ZeroedStoreOp],
+    out_len: u64
+) -> u64
+    requires base_offset <= 1073741824u64
+    requires rem <= 65536u64
+    requires out_len <= out_stores.length
+    ensures result <= out_stores.length
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> out_len,
+        false -> {
+            let idx: u64 = rem - 1u64;
+            let next_len: u64 = match out_len < out_stores.length {
+                true -> {
+                    out_stores[out_len] = ZeroedStoreOp { byte_offset: base_offset + idx, width_bytes: 1u64 };
+                    out_len + 1u64
+                },
+                false -> out_len
+            };
+            emit_byte_array_rev_loop(base_offset, idx, out_stores, next_len)
+        }
+    }
+}
+
+machine emit_tag_chunks_loop(
+    base_offset: u64,
+    cursor: u64,
+    tag_bytes: u64,
+    out_stores: @mutable [ZeroedStoreOp],
+    out_len: u64
+) -> u64
+    requires base_offset <= 1073741824u64
+    requires cursor <= tag_bytes
+    requires tag_bytes <= 8u64
+    requires out_len <= out_stores.length
+    ensures result <= out_stores.length
+    terminates by tag_bytes - cursor
+{
+    match cursor >= tag_bytes {
+        true -> out_len,
+        false -> {
+            let rem: u64 = tag_bytes - cursor;
+            let w: u64 = match rem >= 8u64 {
+                true -> 8u64,
+                false ->
+                    match rem >= 4u64 {
+                        true -> 4u64,
+                        false ->
+                            match rem >= 2u64 {
+                                true -> 2u64,
+                                false -> 1u64
+                            }
+                    }
+            };
+            let next_len: u64 = match out_len < out_stores.length {
+                true -> {
+                    out_stores[out_len] = ZeroedStoreOp { byte_offset: base_offset + cursor, width_bytes: w };
+                    out_len + 1u64
+                },
+                false -> out_len
+            };
+            emit_tag_chunks_loop(base_offset, cursor + w, tag_bytes, out_stores, next_len)
+        }
+    }
+}
+
+machine plan_zeroed_stores_loop(
+    leaves: @[ZeroedLeafSpec],
+    idx: u64,
+    out_stores: @mutable [ZeroedStoreOp],
+    out_len: u64
+) -> ZeroedStorePlan
+    requires idx <= leaves.length
+    requires out_len <= out_stores.length
+    terminates by leaves.length - idx
+{
+    let invalid: ZeroedStorePlan = ZeroedStorePlan { valid: false, store_count: out_len };
+    match idx >= leaves.length {
+        true -> ZeroedStorePlan { valid: true, store_count: out_len },
+        false -> {
+            let leaf: ZeroedLeafSpec = leaves[idx];
+            match leaf.kind == LEAF_EMPTY_SCALAR_ARRAY {
+                true -> plan_zeroed_stores_loop(leaves, idx + 1u64, out_stores, out_len),
+                false ->
+                    match leaf.kind == LEAF_EMPTY_TYPED_VIEW {
+                        true -> invalid,
+                        false ->
+                            match leaf.kind == LEAF_EMPTY_BYTE_VIEW {
+                                true ->
+                                    match leaf.has_pointer_slots || leaf.has_runtime_elements {
+                                        true -> invalid,
+                                        false -> {
+                                            let after_ptr: u64 = match leaf.has_descriptor_offset {
+                                                true ->
+                                                    match out_len < out_stores.length {
+                                                        true -> {
+                                                            out_stores[out_len] = ZeroedStoreOp { byte_offset: leaf.descriptor_offset, width_bytes: 8u64 };
+                                                            out_len + 1u64
+                                                        },
+                                                        false -> out_len
+                                                    },
+                                                false -> out_len
+                                            };
+                                            let after_len: u64 = match after_ptr < out_stores.length {
+                                                true -> {
+                                                    out_stores[after_ptr] = ZeroedStoreOp { byte_offset: leaf.length_offset, width_bytes: 8u64 };
+                                                    after_ptr + 1u64
+                                                },
+                                                false -> after_ptr
+                                            };
+                                            plan_zeroed_stores_loop(leaves, idx + 1u64, out_stores, after_len)
+                                        }
+                                    },
+                                false ->
+                                    match leaf.kind == LEAF_BYTE_ARRAY {
+                                        true ->
+                                            match leaf.has_runtime_elements || leaf.base_offset > 1073741824u64 || leaf.byte_array_length > 65536u64 {
+                                                true -> invalid,
+                                                false -> {
+                                                    let after_bytes: u64 = emit_byte_array_rev_loop(
+                                                        leaf.base_offset,
+                                                        leaf.byte_array_length,
+                                                        out_stores,
+                                                        out_len
+                                                    );
+                                                    plan_zeroed_stores_loop(leaves, idx + 1u64, out_stores, after_bytes)
+                                                }
+                                            },
+                                        false ->
+                                            match leaf.kind == LEAF_SUM_SELECTION {
+                                                true ->
+                                                    match leaf.has_runtime_elements || leaf.case_selector != 0u64 || leaf.base_offset > 1073741824u64
+                                                            || leaf.field_offset > 1073741824u64 || leaf.tag_byte_size == 0u64 || leaf.tag_byte_size > 8u64 {
+                                                        true -> invalid,
+                                                        false -> {
+                                                            let tag_base: u64 = leaf.base_offset + leaf.field_offset;
+                                                            match tag_base > 1073741824u64 {
+                                                                true -> invalid,
+                                                                false -> {
+                                                                    let after_tag: u64 = emit_tag_chunks_loop(
+                                                                        tag_base,
+                                                                        0u64,
+                                                                        leaf.tag_byte_size,
+                                                                        out_stores,
+                                                                        out_len
+                                                                    );
+                                                                    plan_zeroed_stores_loop(leaves, idx + 1u64, out_stores, after_tag)
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                false ->
+                                                    match leaf.kind == LEAF_CASE_FIELD {
+                                                        true ->
+                                                            match leaf.has_runtime_elements || leaf.case_selector != 0u64 || leaf.base_offset > 1073741824u64
+                                                                    || leaf.field_offset > 1073741824u64 || leaf.width_bytes == 0u64 || leaf.width_bytes > 8u64 {
+                                                                true -> invalid,
+                                                                false -> {
+                                                                    let next_len: u64 = match out_len < out_stores.length {
+                                                                        true -> {
+                                                                            out_stores[out_len] = ZeroedStoreOp {
+                                                                                byte_offset: leaf.base_offset + leaf.field_offset,
+                                                                                width_bytes: leaf.width_bytes
+                                                                            };
+                                                                            out_len + 1u64
+                                                                        },
+                                                                        false -> out_len
+                                                                    };
+                                                                    plan_zeroed_stores_loop(leaves, idx + 1u64, out_stores, next_len)
+                                                                }
+                                                            },
+                                                        false ->
+                                                            match leaf.has_runtime_elements || leaf.width_bytes == 0u64 || leaf.width_bytes > 8u64 {
+                                                                true -> invalid,
+                                                                false -> {
+                                                                    let next_len: u64 = match out_len < out_stores.length {
+                                                                        true -> {
+                                                                            out_stores[out_len] = ZeroedStoreOp {
+                                                                                byte_offset: leaf.base_offset,
+                                                                                width_bytes: leaf.width_bytes
+                                                                            };
+                                                                            out_len + 1u64
+                                                                        },
+                                                                        false -> out_len
+                                                                    };
+                                                                    plan_zeroed_stores_loop(leaves, idx + 1u64, out_stores, next_len)
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine plan_zeroed_stores(
+    leaves: @[ZeroedLeafSpec],
+    out_stores: @mutable [ZeroedStoreOp]
+) -> ZeroedStorePlan {
+    plan_zeroed_stores_loop(leaves, 0u64, out_stores, 0u64)
+}

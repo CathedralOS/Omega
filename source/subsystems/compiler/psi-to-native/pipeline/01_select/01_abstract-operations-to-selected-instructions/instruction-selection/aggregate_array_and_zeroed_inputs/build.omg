@@ -1,0 +1,8 @@
+use aggregate_array_and_zeroed_inputs_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "aggregate_array_and_zeroed_inputs" };
+    _ = builder.tests.group::<|tests|::AggregateArrayAndZeroedInputsTests::run>();
+}
