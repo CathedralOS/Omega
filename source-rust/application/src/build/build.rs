@@ -973,8 +973,10 @@ fn compile_target(
                     let module = program.psi_artifact().semantic_module();
                     if let Some(terminal_psi::TargetMachineCallable::Machine(entry)) = module.entry
                     {
+                        // Reports describe the checked executable, whose direct callees
+                        // can exclude a return even when their contracts admit one.
                         unit_return_excluded = matches!(
-                            terminal_semantics::control_graph::normal_completion_possible(
+                            terminal_semantics::control_graph::normal_return_possible_through_direct_calls(
                                 module, entry
                             ),
                             Ok(false)

@@ -1,6 +1,6 @@
-//! Determine whether a checked root can return before entering a particular
-//! synchronous callee. A caller only resumes past an ordinary direct call if
-//! that callee has a path back that still avoids the required invocation.
+//! Summarize finite paths through the ordinary direct calls of a checked root.
+//! A caller only resumes past a call if its callee has a normal path back.
+//! When tracking a required invocation, paths stop when they enter that callee.
 
 use super::{
     CompletionGraphError, NormalCompletionDisposition, completion_disposition,
@@ -33,6 +33,32 @@ pub fn invocation_on_return(
     root: MachineId,
     required: MachineId,
 ) -> Result<InvocationOnReturn, CompletionGraphError> {
+    let answer = summarize_direct_paths(module, root, Some(required))?;
+    Ok(if !answer.enters {
+        InvocationOnReturn::Unreached
+    } else if answer.returns {
+        InvocationOnReturn::Bypassed
+    } else {
+        InvocationOnReturn::Required
+    })
+}
+
+/// Whether the published body has a finite normal return path when ordinary
+/// direct calls are followed into their callees. Opaque calls may return.
+/// Use this for execution evidence on checked Psi. Callers still owe the
+/// normal-continuation obligations of their callee's declared contract.
+pub fn normal_return_possible_through_direct_calls(
+    module: &TerminalModule,
+    root: MachineId,
+) -> Result<bool, CompletionGraphError> {
+    Ok(summarize_direct_paths(module, root, None)?.returns)
+}
+
+fn summarize_direct_paths(
+    module: &TerminalModule,
+    root: MachineId,
+    required: Option<MachineId>,
+) -> Result<BeforeInvocation, CompletionGraphError> {
     // Keep execution state indexed by catalog position. Decoded modules may
     // use sparse identities; their numeric magnitude never controls allocation.
     let mut machines: Vec<_> = module.machines.iter().collect();
@@ -46,14 +72,16 @@ pub fn invocation_on_return(
             .map_err(|_| CompletionGraphError::UnknownMachine(id))
     };
     let root = position(root)?;
-    let required = position(required)?;
-    let target = machines[required];
-    validate_control_graph(target).map_err(|error| CompletionGraphError::InvalidControl {
-        machine: target.id,
-        error,
-    })?;
+    let required = required.map(position).transpose()?;
+    if let Some(required) = required {
+        let target = machines[required];
+        validate_control_graph(target).map_err(|error| CompletionGraphError::InvalidControl {
+            machine: target.id,
+            error,
+        })?;
+    }
 
-    // Index only the direct call closure that can precede the selected call.
+    // Index the direct call closure, stopping at the required invocation.
     let mut callers = vec![Vec::new(); machines.len()];
     let mut summaries = vec![BeforeInvocation::default(); machines.len()];
     let mut bodies: Vec<Option<DirectBody>> = (0..machines.len()).map(|_| None).collect();
@@ -64,10 +92,11 @@ pub fn invocation_on_return(
             continue;
         }
         let machine = machines[index];
-        if index == required || machine.blocks.is_empty() {
+        let is_required = Some(index) == required;
+        if is_required || machine.blocks.is_empty() {
             summaries[index] = BeforeInvocation {
-                enters: index == required,
-                returns: index != required,
+                enters: is_required,
+                returns: !is_required,
             };
             continue;
         }
@@ -139,14 +168,7 @@ pub fn invocation_on_return(
             }
         }
     }
-    let answer = summaries[root];
-    Ok(if !answer.enters {
-        InvocationOnReturn::Unreached
-    } else if answer.returns {
-        InvocationOnReturn::Bypassed
-    } else {
-        InvocationOnReturn::Required
-    })
+    Ok(summaries[root])
 }
 
 struct DirectBody {
@@ -275,6 +297,53 @@ mod tests {
                 when_false: successor(5, 3),
             },
         )
+    }
+
+    #[test]
+    fn process_exit_in_an_ordinary_callee_excludes_entry_return() {
+        let root = MachineId::new(1).unwrap();
+        let helper = MachineId::new(2).unwrap();
+        let mut module = TerminalModule::declarations();
+        let mut exit = returning(2, &[]);
+        exit.terminator = Terminator::ExternalCompletion {
+            edge: EdgeId::new(2).unwrap(),
+            boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+            kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+            arguments: vec![],
+            structural_arguments: vec![],
+            requirement_obligations: vec![],
+            frontier_lower_bound: vec![],
+        };
+        module.machines = vec![
+            machine(root, vec![returning(1, &[helper])]),
+            machine(helper, vec![returning(1, &[helper])]),
+        ];
+        assert_eq!(
+            super::super::normal_completion_possible(&module, root),
+            Ok(true)
+        );
+        assert_eq!(
+            normal_return_possible_through_direct_calls(&module, root),
+            Ok(false)
+        );
+
+        module.machines[1] = machine(helper, vec![split(), exit, returning(3, &[helper])]);
+        assert_eq!(
+            normal_return_possible_through_direct_calls(&module, root),
+            Ok(false)
+        );
+
+        module.machines[1].blocks[2] = returning(3, &[]);
+        assert_eq!(
+            normal_return_possible_through_direct_calls(&module, root),
+            Ok(true)
+        );
+
+        module.machines[1].blocks.clear();
+        assert_eq!(
+            normal_return_possible_through_direct_calls(&module, root),
+            Ok(true)
+        );
     }
 
     #[test]
