@@ -527,6 +527,9 @@ impl<'t> Program<'t> {
                 }
             }
         }
+        if signature.parameters.len() != arguments.len() + const_values.len() {
+            return Err(crate::reject(id, source, "argument count"));
+        }
         let formals: Vec<_> = signature
             .parameters
             .iter()
@@ -540,9 +543,6 @@ impl<'t> Program<'t> {
             })
             .collect();
         let declared_result = signature.result;
-        if formals.len() != arguments.len() + const_values.len() {
-            return Err(crate::reject(id, source, "argument count"));
-        }
         if !free.is_empty()
             && let (Some(result), Some(expected)) = (declared_result, expected)
         {
@@ -585,6 +585,7 @@ impl<'t> Program<'t> {
             };
             // A boundary requirement has no `MachineNames` of its own, so
             // the caller records the name it called.
+            let typed = self.typed;
             let callee = match &callee {
                 CallTarget::Machine(machine) => self.symbols.get(*machine).copied(),
                 CallTarget::Boundary { boundary, .. } => {
@@ -593,8 +594,7 @@ impl<'t> Program<'t> {
                 CallTarget::Selected { .. } => None,
             }
             .filter(|symbol| symbol.is_valid())
-            .map(|symbol| self.typed.symbols.name(symbol).to_owned());
-            let typed = self.typed;
+            .map(|symbol| typed.symbols.name(symbol));
             if let Some(names) = self.machine_names_mut(id) {
                 names
                     .callee_requires
@@ -606,33 +606,55 @@ impl<'t> Program<'t> {
                         .map(|argument| typed.expression_table.display_name(*argument)),
                 );
                 if let Some(name) = callee {
-                    names.push_callee(span, &name);
+                    names.push_callee(span, name);
                 }
             }
         }
-        let mut read = Vec::with_capacity(arguments.len());
-        let mut emitted_results = Vec::with_capacity(arguments.len());
+        let total_arguments = arguments.len() + const_values.len();
+        let mut read = Vec::with_capacity(total_arguments);
+        let mut emitted_results = Vec::with_capacity(total_arguments);
         let mut lenders = Vec::new();
+        let mut runtime_actuals = 0usize;
         for (argument, (declared, erased, borrowed)) in arguments.iter().zip(&formals) {
             // An earlier shared operand's inferred lifetime supplies no fixed
             // result type for a nested call. The enclosing call still unifies
             // all actuals after it reads them.
-            let contextual_bound: Vec<_> = bound
-                .iter()
-                .copied()
-                .filter(|(parameter, region)| {
-                    fixed.contains(parameter)
-                        || !matches!(
-                            self.resolved(*region),
-                            crate::read::regions::Region::Parameter(_)
-                        )
-                })
-                .collect();
-            let formal = self.substitute(*declared, &contextual_bound);
-            let context = self
-                .instantiated_call_type(id, &callee, formal, const_sources)?
-                .unwrap_or(formal);
-            let formal = &self.argument_context(context, &free, &contextual_bound);
+            let formal = if bound.is_empty() {
+                let context = self
+                    .instantiated_call_type(id, &callee, *declared, const_sources)?
+                    .unwrap_or(*declared);
+                if free.is_empty() {
+                    context
+                } else {
+                    self.argument_context(context, &free, &bound)
+                }
+            } else {
+                let contextual_bound: Vec<_> = bound
+                    .iter()
+                    .copied()
+                    .filter(|(parameter, region)| {
+                        fixed.contains(parameter)
+                            || !matches!(
+                                self.resolved(*region),
+                                crate::read::regions::Region::Parameter(_)
+                            )
+                    })
+                    .collect();
+                let substituted = if contextual_bound.is_empty() {
+                    *declared
+                } else {
+                    self.substitute(*declared, &contextual_bound)
+                };
+                let context = self
+                    .instantiated_call_type(id, &callee, substituted, const_sources)?
+                    .unwrap_or(substituted);
+                if free.is_empty() {
+                    context
+                } else {
+                    self.argument_context(context, &free, &contextual_bound)
+                }
+            };
+            let formal = &formal;
             // The argument for an erased formal is a term, not a
             // computation; the argument for a borrowed formal is a loan of
             // a place.
@@ -678,11 +700,7 @@ impl<'t> Program<'t> {
                         *home = None;
                     }
                 } else {
-                    let actual = formals[..read.len()]
-                        .iter()
-                        .filter(|(_, erased, _)| !erased)
-                        .count();
-                    lenders.push((actual, lender));
+                    lenders.push((runtime_actuals, lender));
                 }
                 (lent, emitted_result)
             } else {
@@ -690,33 +708,39 @@ impl<'t> Program<'t> {
                 let result = expr.result;
                 (expr, result)
             };
-            let at = argument_source(&expr);
-            read.push(expr);
-            emitted_results.push(emitted_result);
-            let site = Some(crate::read::regions::CallRegionSite {
-                origin: at,
-                fixed: &fixed,
-            });
-            if !free.is_empty()
-                && let Some(borrowed) = borrowed
-                && let Some(Expression {
-                    kind: ExpressionKind::Borrow { place, .. },
-                    ..
-                }) = read.last()
-            {
-                let actual = self.loan_regions(id, slots, place)?;
-                self.unify_regions(id, site, &free, borrowed.regions, actual, &mut bound)?;
+            if !*erased {
+                runtime_actuals += 1;
             }
-            if !free.is_empty()
-                && let Some(actual) = read.last().and_then(|argument| argument.result)
-            {
-                self.unify(id, site, &free, *declared, actual, &mut bound)?;
+            if free.is_empty() {
+                read.push(expr);
+                emitted_results.push(emitted_result);
+            } else {
+                let at = argument_source(&expr);
+                read.push(expr);
+                emitted_results.push(emitted_result);
+                let site = Some(crate::read::regions::CallRegionSite {
+                    origin: at,
+                    fixed: &fixed,
+                });
+                if let Some(borrowed) = borrowed
+                    && let Some(Expression {
+                        kind: ExpressionKind::Borrow { place, .. },
+                        ..
+                    }) = read.last()
+                {
+                    let actual = self.loan_regions(id, slots, place)?;
+                    self.unify_regions(id, site, &free, borrowed.regions, actual, &mut bound)?;
+                }
+                if let Some(actual) = read.last().and_then(|argument| argument.result) {
+                    self.unify(id, site, &free, *declared, actual, &mut bound)?;
+                }
             }
         }
         read.extend_from_slice(const_values);
         emitted_results.extend(const_values.iter().map(|value| value.result));
         self.check_lent_actuals(id, slots, &read)?;
-        if let Some(span) = source.span()
+        if !lenders.is_empty()
+            && let Some(span) = source.span()
             && let Some(names) = self.machine_names_mut(id)
         {
             for (position, lender) in lenders {
@@ -734,7 +758,11 @@ impl<'t> Program<'t> {
         for (((declared, erased, borrowed), actual), emitted_result) in
             formals.iter().zip(&read).zip(&emitted_results)
         {
-            let formal = self.substitute(*declared, &bound);
+            let formal = if bound.is_empty() {
+                *declared
+            } else {
+                self.substitute(*declared, &bound)
+            };
             let mut nominal_agrees = false;
             let mut nominal_entry = None;
             if !erased && (borrowed.is_some() || matches!(formal, ValueType::Record(..))) {
@@ -837,7 +865,11 @@ impl<'t> Program<'t> {
                 bound.push((*parameter, chosen));
             }
         }
-        let mut result = declared_result.map(|result| self.substitute(result, &bound));
+        let mut result = if bound.is_empty() {
+            declared_result
+        } else {
+            declared_result.map(|result| self.substitute(result, &bound))
+        };
         if let Some(declared) = result
             && let Some(instantiated) =
                 self.instantiated_call_type(id, &callee, declared, const_sources)?
@@ -863,17 +895,21 @@ impl<'t> Program<'t> {
         // Binding is an invocation relation, even when a recursive call's
         // actual region has the same declaration identity as a free formal.
         // Test missing bindings on the declared result, before substitution.
-        let unbound: Vec<_> = free
-            .iter()
-            .copied()
-            .filter(|parameter| !bound.iter().any(|(known, _)| known == parameter))
-            .collect();
-        if declared_result.is_some_and(|result| self.names_any(result, &unbound)) {
-            return Err(crate::reject(
-                id,
-                source,
-                "result lifetime that no argument supplies",
-            ));
+        if !free.is_empty()
+            && let Some(result) = declared_result
+        {
+            let unbound: Vec<_> = free
+                .iter()
+                .copied()
+                .filter(|parameter| !bound.iter().any(|(known, _)| known == parameter))
+                .collect();
+            if !unbound.is_empty() && self.names_any(result, &unbound) {
+                return Err(crate::reject(
+                    id,
+                    source,
+                    "result lifetime that no argument supplies",
+                ));
+            }
         }
         if !nominal_types.is_empty() {
             self.nominal_calls
@@ -992,6 +1028,7 @@ impl<'t> Program<'t> {
                     fixed.push(parameter);
                 }
             };
+        let mut visited_records = Vec::new();
         for (declared, _, borrowed) in formals {
             if let Some(borrowed) = borrowed
                 && borrowed.access != language_core::ReferenceAccess::Shared
@@ -1012,7 +1049,6 @@ impl<'t> Program<'t> {
                     }
                 }
             }
-            let mut visited_records = Vec::new();
             self.collect_callable_parameter_lifetimes(*declared, free, fixed, &mut visited_records);
         }
         if callee_symbol.is_valid() {
