@@ -11,6 +11,7 @@ use topology_and_wasm_intrinsics.omg as twi;
 use windows_filesystem_handles.omg as wfh;
 use linux_static_args_and_owned_provider.omg as lsa;
 use hosted_entry_and_execution.omg as hee;
+use wasi_filesystem_and_preview1.omg as wfp;
 
 public trait InterpreterHostImportsTests {
     machine run()
@@ -1273,4 +1274,85 @@ public machine test_hosted_entry_ram_recipes_containment_and_cohort_admission()
     require_true(schedule.first_quantum == 300u64 && schedule.remaining_after_first == 700u64 && schedule.max_suspensions == 3u64);
     let exact_schedule: |hee|::WorkQuantumScheduleSummary = |hee|::compute_work_quantum_schedule(600u64, 300u64);
     require_true(exact_schedule.first_quantum == 300u64 && exact_schedule.remaining_after_first == 300u64 && exact_schedule.max_suspensions == 1u64);
+}
+
+public machine test_wasi_filesystem_codecs_and_preview1_packing()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Linux stat -> WASI filestat translation & 64-byte wire encoding.
+    mutable linux_stat: [u8; 144];
+    // ino = 42 at offset 8
+    linux_stat[8u64] = 42u8;
+    // links = 0 at offset 16 -> clamped to 1
+    // mode = 0o100644 (regular file: 0x81a4 -> 0xa4, 0x81) at offset 24
+    linux_stat[24u64] = 164u8;
+    linux_stat[25u64] = 129u8;
+    // size = 512 (0x0200) at offset 48
+    linux_stat[49u64] = 2u8;
+    // mtime = 2s + 500ns at offsets 88 and 96
+    linux_stat[88u64] = 2u8;
+    linux_stat[96u64] = 244u8;
+    linux_stat[97u64] = 1u8;
+
+    let translated: |wfp|::WasiFilestat = |wfp|::translate_linux_stat_to_wasi(@linux_stat[..]);
+    require_true(translated.dev == 1u64 && translated.ino == 42u64 && translated.filetype == |wfp|::WASI_FILETYPE_REGULAR_FILE);
+    require_true(translated.nlink == 1u64 && translated.size == 512u64 && translated.mtime_ns == 2000000500u64);
+
+    mutable wire_stat: [u8; 64];
+    |wfp|::encode_wasi_filestat(translated, @mutable wire_stat[..]);
+    require_true(wire_stat[0u64] == 1u8 && wire_stat[8u64] == 42u8 && wire_stat[16u64] == |wfp|::WASI_FILETYPE_REGULAR_FILE);
+    require_true(wire_stat[24u64] == 1u8 && wire_stat[33u64] == 2u8);
+
+    // 2. WASI open flags -> Linux openat flags & mode.
+    let open_create_rw: |wfp|::LinuxOpenatTranslation = |wfp|::translate_wasi_open_flags_to_linux(13u16, true, true, true);
+    // 13 = create(1) | excl(4) | trunc(8); rw(2) | creat(64) | excl(128) | trunc(512) | append(1024) = 1730
+    require_true(open_create_rw.needs_write && open_create_rw.flags == 1730u64 && open_create_rw.mode == 420u64);
+    let open_dir: |wfp|::LinuxOpenatTranslation = |wfp|::translate_wasi_open_flags_to_linux(2u16, true, false, false);
+    require_true(!open_dir.needs_write && open_dir.flags == 65536u64 && open_dir.mode == 493u64);
+
+    // 3. WASI utimensat times encoding (ATIM_NOW | MTIM explicit).
+    mutable times_wire: [u8; 32];
+    |wfp|::encode_wasi_utimensat_times(0u64, 3000000007u64, 6u16, @mutable times_wire[..]);
+    require_true(times_wire[0u64] == 0u8 && times_wire[8u64] == 255u8 && times_wire[16u64] == 3u8 && times_wire[24u64] == 7u8);
+
+    // 4. Linux getdents64 parsing (filters "." and decodes regular file "hi").
+    mutable dents: [u8; 48];
+    // Entry 0: reclen=24, dtype=4 (DIR), name=".\0"
+    dents[16u64] = 24u8;
+    dents[18u64] = 4u8;
+    dents[19u64] = 46u8;
+    dents[20u64] = 0u8;
+    // Entry 1 at offset 24: reclen=24, dtype=8 (REG), name="hi\0"
+    dents[40u64] = 24u8;
+    dents[42u64] = 8u8;
+    dents[43u64] = 104u8;
+    dents[44u64] = 105u8;
+    dents[45u64] = 0u8;
+
+    let first_dent: |wfp|::LinuxGetdentsEntry = |wfp|::parse_linux_getdents64_entry(@dents[..], 0u64);
+    require_true(first_dent.status == |wfp|::GETDENTS_SKIP_DOT_ENTRY && first_dent.next_offset == 24u64);
+    let second_dent: |wfp|::LinuxGetdentsEntry = |wfp|::parse_linux_getdents64_entry(@dents[..], 24u64);
+    require_true(second_dent.status == |wfp|::GETDENTS_OK_ENTRY && second_dent.next_offset == 48u64);
+    require_true(second_dent.name_start == 43u64 && second_dent.name_end == 45u64 && second_dent.wasi_filetype == |wfp|::WASI_FILETYPE_REGULAR_FILE);
+
+    // 5. WASI fd_readdir entry packing & truncation.
+    mutable readdir_buf: [u8; 26];
+    let entry_name: [u8; 4] = "file";
+    let packed: |wfp|::WasiReaddirPackResult = |wfp|::pack_wasi_readdir_entry(
+        7u64,
+        @entry_name[..],
+        |wfp|::WASI_FILETYPE_REGULAR_FILE,
+        @mutable readdir_buf[..],
+        0u64
+    );
+    require_true(packed.truncated && packed.new_length == 26u64);
+    require_true(readdir_buf[0u64] == 7u8 && readdir_buf[16u64] == 4u8 && readdir_buf[20u64] == |wfp|::WASI_FILETYPE_REGULAR_FILE);
+    require_true(readdir_buf[24u64] == 102u8 && readdir_buf[25u64] == 105u8);
+
+    // 6. WASI args_sizes_get sizing ("omega-program\0" = 14 bytes + args).
+    let arg_lengths: [u64; 2] = [3u64, 5u64];
+    let argv_sizes: |wfp|::WasiArgvSizes = |wfp|::compute_wasi_argv_sizes(@arg_lengths[..]);
+    require_true(!argv_sizes.overflowed && argv_sizes.argument_count == 3u64 && argv_sizes.total_bytes == 24u64);
 }
