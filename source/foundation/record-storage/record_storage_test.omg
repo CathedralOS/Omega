@@ -346,27 +346,33 @@ machine test_values_codecs_and_canonical_order(
     require_true(|val|::canonical_key_order(@blob[..], @sorted_spans[..], 3u64, @mutable order[..]));
     require_true(order[0u64] == 0u64 && order[1u64] == 1u64 && order[2u64] == 2u64);
 
-    // Bulk u32 and bool slice codecs round-trip and reject truncation / invalid bool bytes.
+    // Bulk u32, u64, and bool slice codecs round-trip and report exact invalid bool byte position.
     let u32_src: [u32; 3] = [10u32, 0x1234_5678u32, 4294967295u32];
+    let u64_src: [u64; 2] = [0x0102_0304_0506_0708u64, 18446744073709551615u64];
     let bool_src: [bool; 4] = [true, false, true, true];
     |wr|::rw_init(@mutable bufs.writer, limits);
     require_true(|val|::rw_write_u32_slice(@mutable bufs.writer, @mutable bufs.buf[..], @u32_src[..]).code == |lim|::REC_OK);
+    require_true(|val|::rw_write_u64_slice(@mutable bufs.writer, @mutable bufs.buf[..], @u64_src[..]).code == |lim|::REC_OK);
     require_true(|val|::rw_write_bool_slice(@mutable bufs.writer, @mutable bufs.buf[..], @bool_src[..]).code == |lim|::REC_OK);
-    require_true(bufs.writer.pos == 18u64);
+    require_true(bufs.writer.pos == 35u64);
 
     mutable u32_dst: [u32; 4];
+    mutable u64_dst: [u64; 4];
     mutable bool_dst: [bool; 4];
-    require_true(|rd|::rr_init(@mutable bufs.reader, 18u64, limits).code == |lim|::REC_OK);
-    let r_u32: |val|::ReadSliceLenRes = |val|::rr_read_u32_slice(@mutable bufs.reader, @bufs.buf[0..18], @mutable u32_dst[..]);
-    let r_bool: |val|::ReadSliceLenRes = |val|::rr_read_bool_slice(@mutable bufs.reader, @bufs.buf[0..18], @mutable bool_dst[..]);
+    require_true(|rd|::rr_init(@mutable bufs.reader, 35u64, limits).code == |lim|::REC_OK);
+    let r_u32: |val|::ReadSliceLenRes = |val|::rr_read_u32_slice(@mutable bufs.reader, @bufs.buf[0..35], @mutable u32_dst[..]);
+    let r_u64: |val|::ReadSliceLenRes = |val|::rr_read_u64_slice(@mutable bufs.reader, @bufs.buf[0..35], @mutable u64_dst[..]);
+    let r_bool: |val|::ReadSliceLenRes = |val|::rr_read_bool_slice(@mutable bufs.reader, @bufs.buf[0..35], @mutable bool_dst[..]);
     require_true(r_u32.status.code == |lim|::REC_OK && r_u32.count == 3u64 && u32_dst[0u64] == 10u32 && u32_dst[1u64] == 0x1234_5678u32 && u32_dst[2u64] == 4294967295u32);
+    require_true(r_u64.status.code == |lim|::REC_OK && r_u64.count == 2u64 && u64_dst[0u64] == 0x0102_0304_0506_0708u64 && u64_dst[1u64] == 18446744073709551615u64);
     require_true(r_bool.status.code == |lim|::REC_OK && r_bool.count == 4u64 && bool_dst[0u64] && !bool_dst[1u64] && bool_dst[2u64] && bool_dst[3u64]);
-    require_true(|rd|::rr_finish(@bufs.reader, @bufs.buf[0..18]).code == |lim|::REC_OK);
+    require_true(|rd|::rr_finish(@bufs.reader, @bufs.buf[0..35]).code == |lim|::REC_OK);
 
-    // Reject invalid bool byte in bulk bool slice.
-    bufs.buf[16u64] = 2u8;
+    // Reject invalid bool byte in bulk bool slice at exact 1-based byte offset (4).
+    bufs.buf[33u64] = 2u8;
     require_true(|rd|::rr_init(@mutable bufs.reader, 5u64, limits).code == |lim|::REC_OK);
-    require_true(|val|::rr_read_bool_slice(@mutable bufs.reader, @bufs.buf[13..18], @mutable bool_dst[..]).status.code == |lim|::REC_ERR_INVALID_BOOL);
+    let bad_bool: |val|::ReadSliceLenRes = |val|::rr_read_bool_slice(@mutable bufs.reader, @bufs.buf[30..35], @mutable bool_dst[..]);
+    require_true(bad_bool.status.code == |lim|::REC_ERR_INVALID_BOOL && bad_bool.status.position == 4u64);
 
     let dup_spans: [|val|::KeyByteSpan; 2] = [
         |val|::KeyByteSpan { start: 0u64, end: 3u64 },

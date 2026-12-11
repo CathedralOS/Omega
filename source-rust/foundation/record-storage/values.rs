@@ -74,6 +74,22 @@ impl Record for i8 {
         Ok(input.take(length)?.iter().map(|&byte| byte as i8).collect())
     }
     #[inline]
+    fn read_boxed_slice<Context>(
+        length: usize,
+        input: &mut RecordReader<'_, Context>,
+    ) -> Result<Box<[Self]>, RecordError> {
+        Ok(input.take(length)?.iter().map(|&byte| byte as i8).collect())
+    }
+    #[inline]
+    fn read_arc_slice<Context>(
+        length: usize,
+        input: &mut RecordReader<'_, Context>,
+    ) -> Result<Arc<[Self]>, RecordError> {
+        Ok(Arc::from_iter(
+            input.take(length)?.iter().map(|&byte| byte as i8),
+        ))
+    }
+    #[inline]
     fn read_array<Context, const N: usize>(
         input: &mut RecordReader<'_, Context>,
     ) -> Result<[Self; N], RecordError> {
@@ -119,6 +135,34 @@ macro_rules! integer {
                 let mut values = Vec::with_capacity(length);
                 values.extend(chunks.iter().map(|chunk| Self::from_le_bytes(*chunk)));
                 Ok(values)
+            }
+            #[inline]
+            fn read_boxed_slice<Context>(
+                length: usize,
+                input: &mut RecordReader<'_, Context>,
+            ) -> Result<Box<[Self]>, RecordError> {
+                const WIDTH: usize = std::mem::size_of::<$kind>();
+                let total_bytes = length
+                    .checked_mul(WIDTH)
+                    .ok_or_else(|| input.error("byte length overflow"))?;
+                let raw = input.take(total_bytes)?;
+                let (chunks, _) = raw.as_chunks::<WIDTH>();
+                Ok(chunks.iter().map(|chunk| Self::from_le_bytes(*chunk)).collect())
+            }
+            #[inline]
+            fn read_arc_slice<Context>(
+                length: usize,
+                input: &mut RecordReader<'_, Context>,
+            ) -> Result<Arc<[Self]>, RecordError> {
+                const WIDTH: usize = std::mem::size_of::<$kind>();
+                let total_bytes = length
+                    .checked_mul(WIDTH)
+                    .ok_or_else(|| input.error("byte length overflow"))?;
+                let raw = input.take(total_bytes)?;
+                let (chunks, _) = raw.as_chunks::<WIDTH>();
+                Ok(Arc::from_iter(
+                    chunks.iter().map(|chunk| Self::from_le_bytes(*chunk)),
+                ))
             }
             #[inline]
             fn read_array<Context, const N: usize>(
@@ -189,6 +233,30 @@ impl Record for bool {
             return Err(input.error_at(start_position + bad_index + 1, "invalid Boolean"));
         }
         Ok(raw.iter().map(|&byte| byte != 0).collect())
+    }
+    #[inline]
+    fn read_boxed_slice<Context>(
+        length: usize,
+        input: &mut RecordReader<'_, Context>,
+    ) -> Result<Box<[Self]>, RecordError> {
+        let start_position = input.position();
+        let raw = input.take(length)?;
+        if let Some(bad_index) = raw.iter().position(|&byte| byte > 1) {
+            return Err(input.error_at(start_position + bad_index + 1, "invalid Boolean"));
+        }
+        Ok(raw.iter().map(|&byte| byte != 0).collect())
+    }
+    #[inline]
+    fn read_arc_slice<Context>(
+        length: usize,
+        input: &mut RecordReader<'_, Context>,
+    ) -> Result<Arc<[Self]>, RecordError> {
+        let start_position = input.position();
+        let raw = input.take(length)?;
+        if let Some(bad_index) = raw.iter().position(|&byte| byte > 1) {
+            return Err(input.error_at(start_position + bad_index + 1, "invalid Boolean"));
+        }
+        Ok(Arc::from_iter(raw.iter().map(|&byte| byte != 0)))
     }
     #[inline]
     fn read_array<Context, const N: usize>(

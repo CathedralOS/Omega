@@ -752,3 +752,51 @@ fn varint_1_byte_2_byte_and_multi_byte_boundaries_roundtrip_and_preserve_error_p
     let mut u32_reader = RecordReader::<()>::new(&u32_over_bytes, limits).unwrap();
     assert!(u32_reader.read_var_u32().is_err());
 }
+
+#[test]
+fn direct_boxed_and_arc_primitive_slices_roundtrip_share_and_report_exact_bool_error_pos() {
+    #[derive(Debug, PartialEq, Record)]
+    struct PrimitiveSlices {
+        signed_box: Box<[i8]>,
+        signed_arc: Arc<[i8]>,
+        words_box: Box<[u32]>,
+        words_arc_a: Arc<[u32]>,
+        words_arc_b: Arc<[u32]>,
+        longs_box: Box<[u64]>,
+        longs_arc: Arc<[u64]>,
+        floats_arc: Arc<[f64]>,
+        flags_box: Box<[bool]>,
+        flags_arc: Arc<[bool]>,
+    }
+
+    let limits = RecordLimits::default();
+    let shared_words: Arc<[u32]> = Arc::from([7u32, 0x1234_5678, u32::MAX]);
+    let original = PrimitiveSlices {
+        signed_box: Box::from([-128i8, -1, 0, 127]),
+        signed_arc: Arc::from([-5i8, 42]),
+        words_box: Box::from([1u32, 2, 3, 4]),
+        words_arc_a: Arc::clone(&shared_words),
+        words_arc_b: shared_words,
+        longs_box: Box::from([0u64, 0x0102_0304_0506_0708, u64::MAX]),
+        longs_arc: Arc::from([11u64, 22, 33]),
+        floats_arc: Arc::from([1.5f64, -2.25, 0.0]),
+        flags_box: Box::from([true, false, true, false]),
+        flags_arc: Arc::from([false, true, true]),
+    };
+
+    let bytes = encode(&original, limits).unwrap();
+    let restored: PrimitiveSlices = decode(&bytes, limits).unwrap();
+    assert_eq!(restored, original);
+    assert!(Arc::ptr_eq(&restored.words_arc_a, &restored.words_arc_b));
+
+    let mut bad_box_bool = encode(&Box::<[bool]>::from([true, false, true, true]), limits).unwrap();
+    bad_box_bool[3] = 2;
+    let err = decode::<Box<[bool]>>(&bad_box_bool, limits).unwrap_err();
+    assert_eq!(err.position, 4);
+
+    let mut bad_arc_bool = encode(&Arc::<[bool]>::from([true, false, true]), limits).unwrap();
+    // Arc<[bool]> wire prefix: 8-byte identity + 1-byte first flag + 1-byte varint len (3) = 10 bytes.
+    bad_arc_bool[12] = 7;
+    let err = decode::<Arc<[bool]>>(&bad_arc_bool, limits).unwrap_err();
+    assert_eq!(err.position, 13);
+}
