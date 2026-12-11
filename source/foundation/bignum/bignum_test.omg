@@ -357,4 +357,19 @@ machine test_shifted_magnitude_comparison(
     let shifted64: |bn|::BigInt = |bn|::bi_shl_bits(base, 64u64);
     require_true(|bo|::bi_cmp_shifted_mag(shifted64, base, 64u64) == |bn|::CMP_EQ);
     require_true(|bo|::bi_cmp_shifted_mag(shifted64, base, 18446744073709551615u64) == |bn|::CMP_LT);
+
+    // Multi-limb +-1 mul/div, equal-magnitude div, and power-of-two limb division fast paths.
+    require_true(|bn|::bi_eq(|bn|::bi_mul(shifted64, one), shifted64));
+    require_true(|bn|::bi_eq(|bn|::bi_mul(|bn|::bi_negate(one), shifted64), |bn|::bi_negate(shifted64)));
+    let d1: |bn|::BigDivRem = |bn|::bi_div_rem(shifted64, |bn|::bi_negate(one));
+    require_true(d1.ok && |bn|::bi_eq(d1.q, |bn|::bi_negate(shifted64)) && |bn|::bi_is_zero(d1.r));
+    let deq: |bn|::BigDivRem = |bn|::bi_div_rem(|bn|::bi_negate(shifted64), shifted64);
+    require_true(deq.ok && |bn|::bi_eq(deq.q, |bn|::bi_negate(one)) && |bn|::bi_is_zero(deq.r));
+    let pow2_d: |bn|::BigInt = |bn|::bi_from_u64(8192u64);
+    let with_rem: |bn|::BigInt = |bn|::bi_add(shifted64, |bn|::bi_from_u64(1234u64));
+    let dpow2: |bn|::BigDivRem = |bn|::bi_div_rem(with_rem, pow2_d);
+    require_true(dpow2.ok && |bn|::bi_eq(dpow2.r, |bn|::bi_from_u64(1234u64)));
+    require_true(|bn|::bi_eq(|bn|::bi_add(|bn|::bi_mul(dpow2.q, pow2_d), dpow2.r), with_rem));
+    let dpow2_neg: |bn|::BigDivRem = |bn|::bi_div_rem(|bn|::bi_negate(with_rem), pow2_d);
+    require_true(dpow2_neg.ok && |bn|::bi_eq(dpow2_neg.r, |bn|::bi_from_i64(-1234i64)) && |bn|::bi_eq(dpow2_neg.q, |bn|::bi_negate(dpow2.q)));
 }

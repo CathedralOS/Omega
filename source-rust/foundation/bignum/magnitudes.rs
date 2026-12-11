@@ -189,6 +189,23 @@ pub(super) fn mul_magnitudes(left_limbs: &[u64], right_limbs: &[u64]) -> Vec<u64
     } else {
         (right_limbs, left_limbs)
     };
+    if let [factor] = outer_limbs {
+        if *factor == 1 {
+            return inner_limbs.to_vec();
+        }
+        let factor = u128::from(*factor);
+        let mut product_limbs = Vec::with_capacity(inner_limbs.len() + 1);
+        let mut carry = 0u128;
+        for &limb in inner_limbs {
+            let product = u128::from(limb) * factor + carry;
+            product_limbs.push(product as u64);
+            carry = product >> 64;
+        }
+        if carry != 0 {
+            product_limbs.push(carry as u64);
+        }
+        return product_limbs;
+    }
     let mut product_limbs = vec![0u64; outer_limbs.len() + inner_limbs.len()];
     for (outer_limb_index, &outer_limb) in outer_limbs.iter().enumerate() {
         if outer_limb == 0 {
@@ -228,6 +245,22 @@ pub(super) fn mul_add_u64_in_place(magnitude: &mut Vec<u64>, factor: u64, addend
         }
         return;
     }
+    if factor == 1 {
+        if addend == 0 {
+            return;
+        }
+        let mut carry = addend;
+        for limb in magnitude.iter_mut() {
+            let (sum, overflow) = limb.overflowing_add(carry);
+            *limb = sum;
+            if !overflow {
+                return;
+            }
+            carry = 1;
+        }
+        magnitude.push(carry);
+        return;
+    }
     let mut carry = u128::from(addend);
     let factor = u128::from(factor);
     for limb in magnitude.iter_mut() {
@@ -245,6 +278,9 @@ pub(super) fn mul_add_u64_in_place(magnitude: &mut Vec<u64>, factor: u64, addend
 
 pub(super) fn div_rem_magnitudes(dividend: &[u64], divisor: &[u64]) -> (Vec<u64>, Vec<u64>) {
     debug_assert!(!divisor.is_empty());
+    if divisor == [1] {
+        return (dividend.to_vec(), Vec::new());
+    }
     if cmp_magnitudes(dividend, divisor) == Ordering::Less {
         return (Vec::new(), dividend.to_vec());
     }
@@ -444,6 +480,9 @@ pub(super) fn divide_by_limb(dividend_limbs: &[u64], divisor_limb: u64) -> (Vec<
 
 pub(super) fn divide_by_limb_in_place(dividend_limbs: &mut Vec<u64>, divisor_limb: u64) -> u64 {
     debug_assert!(divisor_limb != 0);
+    if dividend_limbs.is_empty() || divisor_limb == 1 {
+        return 0;
+    }
     if let [limb] = dividend_limbs.as_mut_slice() {
         let quotient = *limb / divisor_limb;
         let remainder = *limb % divisor_limb;
@@ -451,6 +490,25 @@ pub(super) fn divide_by_limb_in_place(dividend_limbs: &mut Vec<u64>, divisor_lim
             dividend_limbs.clear();
         } else {
             *limb = quotient;
+        }
+        return remainder;
+    }
+    if divisor_limb.is_power_of_two() {
+        let shift = divisor_limb.trailing_zeros();
+        let inv_shift = 64 - shift;
+        let remainder = dividend_limbs[0] & (divisor_limb - 1);
+        let len = dividend_limbs.len();
+        for index in 0..len {
+            let low = dividend_limbs[index] >> shift;
+            let high = if index + 1 < len {
+                dividend_limbs[index + 1] << inv_shift
+            } else {
+                0
+            };
+            dividend_limbs[index] = low | high;
+        }
+        if dividend_limbs.last() == Some(&0) {
+            dividend_limbs.pop();
         }
         return remainder;
     }

@@ -1001,7 +1001,23 @@ public machine bi_mul(
     ) -> BigInt {
         transition a.len == 0 || b.len == 0 {
             true -> bi_zero(),
-            _ -> mul_body(a, b)
+            _ ->
+                match a.len == 1 && a.limbs[0] == 1u64 {
+                    true ->
+                        match a.neg != 0 {
+                            true -> bi_negate(b),
+                            _ -> b
+                        },
+                    _ ->
+                        match b.len == 1 && b.limbs[0] == 1u64 {
+                            true ->
+                                match b.neg != 0 {
+                                    true -> bi_negate(a),
+                                    _ -> a
+                                },
+                            _ -> mul_body(a, b)
+                        }
+                }
         }
     }
     machine mul_body(
@@ -1064,10 +1080,15 @@ public machine bi_mul(
         requires la <= 16, lb <= 16, i < la
         terminates by 2 * (la - i)
     {
-        let ov1: bool = inner(a.limbs[i], b, r, i, 0, lb, 0);
-        transition ov1 {
-            true -> true,
-            _ -> outer(a, b, r, i + 1, la, lb)
+        transition a.limbs[i] == 0u64 {
+            true -> outer(a, b, r, i + 1, la, lb),
+            _ -> {
+                let ov1: bool = inner(a.limbs[i], b, r, i, 0, lb, 0);
+                transition ov1 {
+                    true -> true,
+                    _ -> outer(a, b, r, i + 1, la, lb)
+                }
+            }
         }
     }
     machine inner(
@@ -1489,32 +1510,43 @@ public machine bi_div_rem(
         a: BigInt,
         b: BigInt
     ) -> BigDivRem {
-        transition a.len <= 1 && b.len == 1 && b.limbs[0] != 0 {
-            true -> {
-                let av: u64 = match a.len == 1 {
-                    true -> a.limbs[0],
-                    _ -> 0
-                };
-                let bv: u64 = b.limbs[0];
-                mutable q: BigInt = bi_from_u64(av / bv);
-                mutable rem: BigInt = bi_from_u64(av % bv);
-                match q.len > 0 && a.neg != b.neg {
+        match a.len == 0 {
+            true -> BigDivRem { q: bi_zero(), r: bi_zero(), ok: true },
+            _ ->
+                match b.len == 1 && b.limbs[0] == 1u64 {
                     true -> {
-                        q.neg = 1;
+                        let q_val: BigInt = match b.neg != 0 {
+                            true -> bi_negate(a),
+                            _ -> a
+                        };
+                        BigDivRem { q: q_val, r: bi_zero(), ok: true }
                     },
-                    _ -> {
-                    }
-                };
-                match rem.len > 0 && a.neg != 0 {
-                    true -> {
-                        rem.neg = 1;
-                    },
-                    _ -> {
-                    }
-                };
-                BigDivRem { q: q, r: rem, ok: true }
-            },
-            _ -> check_mag(a, b)
+                    _ ->
+                        match a.len <= 1 && b.len == 1 && b.limbs[0] != 0 {
+                            true -> {
+                                let av: u64 = a.limbs[0];
+                                let bv: u64 = b.limbs[0];
+                                mutable q: BigInt = bi_from_u64(av / bv);
+                                mutable rem: BigInt = bi_from_u64(av % bv);
+                                match q.len > 0 && a.neg != b.neg {
+                                    true -> {
+                                        q.neg = 1;
+                                    },
+                                    _ -> {
+                                    }
+                                };
+                                match rem.len > 0 && a.neg != 0 {
+                                    true -> {
+                                        rem.neg = 1;
+                                    },
+                                    _ -> {
+                                    }
+                                };
+                                BigDivRem { q: q, r: rem, ok: true }
+                            },
+                            _ -> check_mag(a, b)
+                        }
+                }
         }
     }
     machine check_mag(
@@ -1522,9 +1554,67 @@ public machine bi_div_rem(
         b: BigInt
     ) -> BigDivRem {
         let c: u8 = bi_cmp_mag(a, b);
-        transition c == CMP_LT {
+        match c == CMP_LT {
             true -> BigDivRem { q: bi_zero(), r: a, ok: true },
-            _ -> run_div(a, b)
+            _ ->
+                match c == CMP_EQ {
+                    true -> {
+                        mutable q1: BigInt = bi_one();
+                        match a.neg != b.neg {
+                            true -> {
+                                q1.neg = 1;
+                            },
+                            _ -> {
+                            }
+                        };
+                        BigDivRem { q: q1, r: bi_zero(), ok: true }
+                    },
+                    _ ->
+                        match b.len == 1 && b.limbs[0] > 1u64 && (b.limbs[0] & (b.limbs[0] - 1u64)) == 0u64 {
+                            true -> div_pow2_limb(a, b),
+                            _ -> run_div(a, b)
+                        }
+                }
+        }
+    }
+    machine div_pow2_limb(
+        a: BigInt,
+        b: BigInt
+    ) -> BigDivRem {
+        let bv: u64 = b.limbs[0];
+        let shift: u64 = ctz_pow2(bv, 0u64);
+        mutable q: BigInt = bi_shr_bits_mag(a, shift);
+        let mask: u64 = match bv > 0u64 {
+            true -> bv - 1u64,
+            _ -> 0u64
+        };
+        mutable rem: BigInt = bi_from_u64(a.limbs[0] & mask);
+        match q.len > 0 && a.neg != b.neg {
+            true -> {
+                q.neg = 1;
+            },
+            _ -> {
+            }
+        };
+        match rem.len > 0 && a.neg != 0 {
+            true -> {
+                rem.neg = 1;
+            },
+            _ -> {
+            }
+        };
+        BigDivRem { q: q, r: rem, ok: true }
+    }
+    machine ctz_pow2(
+        v: u64,
+        bit: u64
+    ) -> u64
+        requires bit <= 63u64
+        terminates by 63u64 - bit
+    {
+        transition bit < 63u64 && (v & 1u64) == 0u64 {
+            true -> ctz_pow2(v >> 1u64, bit + 1u64),
+            _ -> bit
         }
     }
     machine run_div(

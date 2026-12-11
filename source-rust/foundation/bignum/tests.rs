@@ -700,4 +700,23 @@ fn rational_unit_den_cross_cancel_and_trailing_zero_decimal_fast_paths() {
         ),
         BigInt::from_u64(0b0110)
     );
+
+    // 1xN multiplication, power-of-two multi-limb limb division, and equal-magnitude division.
+    let wide = BigInt::from_u128(0x1234_5678_9abc_def0_fedc_ba98_7654_3211).shl_bits(64);
+    assert_eq!(wide.mul(&BigInt::from_u64(1)), wide);
+    assert_eq!(BigInt::from_u64(1).mul(&wide), wide);
+    let scaled = wide.mul(&BigInt::from_u64(7));
+    assert_eq!(
+        scaled.div_rem(&BigInt::from_u64(7)),
+        Some((wide.clone(), BigInt::zero()))
+    );
+    let pow2_div = BigInt::from_u64(1u64 << 13);
+    let with_rem = wide.add(&BigInt::from_u64(1234));
+    let (q_pow2, r_pow2) = with_rem.div_rem(&pow2_div).unwrap();
+    assert_eq!(r_pow2, BigInt::from_u64(1234));
+    assert_eq!(q_pow2.mul(&pow2_div).add(&r_pow2), with_rem);
+    let high_bit = BigInt::from_u64(1u64 << 63);
+    let (q_hi, r_hi) = with_rem.div_rem(&high_bit).unwrap();
+    assert_eq!(q_hi.mul(&high_bit).add(&r_hi), with_rem);
+    assert!(r_hi < high_bit);
 }
