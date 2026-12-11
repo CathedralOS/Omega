@@ -272,6 +272,23 @@ for selection in wide-capture-import wide-capture-invalid-import wide-capture-un
 done
 ```
 
+A longer control, `wide-capture-retained-import`, adds two subject files
+with 250 constant initializers each. Their 16,500 expression nodes exhaust
+the pooled 16,384-node syntax table. The ordinary compiler then loads the
+imported leaf at original ordinal 513 through the per-file directory. The
+60,203-byte packet has SHA-256
+`3a7df207f1ca9939970c584a9b5d8606b969651b1e3d6af0ba95fb26718baeb9`.
+The complete constructor with SHA-256
+`4a14132dbc3805778499bde4a067930ca938dbea46e67a5d23008a2a108e49af`
+produced the same 91-byte tape as the 515-file control under the seed-native
+Epsilon evaluator. The Linux seed and the independent Alpha interpreter each
+returned 42 with empty output.
+
+```sh
+python3 tests/bootstrap/independent/process_domain.py "$work/retained-import" \
+  --deployment wide-capture-retained-import --evaluator "$work/evaluator-profile/deployed-evaluator"
+```
+
 The Omega construction application has separate limits of 4 MiB of streamed
 input, 192 KiB of retained source, and 64 authored sources. Both its native
 executable and stamped second generation returned status 252 with empty
