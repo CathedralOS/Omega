@@ -1,0 +1,127 @@
+use expression_table_copies.omg as etc;
+
+public trait ExpressionTableCopiesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_sorted_handle_copy_map_lookup_and_upsert()
+    satisfies ExpressionTableCopiesTests::run
+    crashes? Trap
+{
+    let empty_entry: |etc|::HandleCopyEntry = |etc|::HandleCopyEntry {
+        original: |etc|::invalid_handle_key(),
+        copied: |etc|::invalid_handle_key()
+    };
+    mutable entries: [|etc|::HandleCopyEntry; 6] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    mutable len: u64 = 0u64;
+
+    let k1: |etc|::HandleKey = |etc|::HandleKey { arena_index: 5u32, generation: 1u32 };
+    let v1: |etc|::HandleKey = |etc|::HandleKey { arena_index: 50u32, generation: 1u32 };
+    let k2: |etc|::HandleKey = |etc|::HandleKey { arena_index: 2u32, generation: 1u32 };
+    let v2: |etc|::HandleKey = |etc|::HandleKey { arena_index: 20u32, generation: 1u32 };
+    let k3: |etc|::HandleKey = |etc|::HandleKey { arena_index: 5u32, generation: 2u32 };
+    let v3: |etc|::HandleKey = |etc|::HandleKey { arena_index: 52u32, generation: 2u32 };
+    let v1_updated: |etc|::HandleKey = |etc|::HandleKey { arena_index: 55u32, generation: 1u32 };
+
+    let miss_empty: |etc|::HandleLookupResult = |etc|::lookup_sorted_copy_map(@entries[..], len, k1);
+    assert_true(!miss_empty.found);
+
+    len = |etc|::upsert_sorted_copy_map(@mutable entries[..], len, k1, v1);
+    len = |etc|::upsert_sorted_copy_map(@mutable entries[..], len, k2, v2);
+    len = |etc|::upsert_sorted_copy_map(@mutable entries[..], len, k3, v3);
+    assert_true(len == 3u64);
+
+    let hit2: |etc|::HandleLookupResult = |etc|::lookup_sorted_copy_map(@entries[..], len, k2);
+    assert_true(hit2.found && |etc|::handle_key_eq(hit2.copied, v2));
+
+    let hit1: |etc|::HandleLookupResult = |etc|::lookup_sorted_copy_map(@entries[..], len, k1);
+    assert_true(hit1.found && |etc|::handle_key_eq(hit1.copied, v1));
+
+    let hit3: |etc|::HandleLookupResult = |etc|::lookup_sorted_copy_map(@entries[..], len, k3);
+    assert_true(hit3.found && |etc|::handle_key_eq(hit3.copied, v3));
+
+    len = |etc|::upsert_sorted_copy_map(@mutable entries[..], len, k1, v1_updated);
+    assert_true(len == 3u64);
+    let hit1_after: |etc|::HandleLookupResult = |etc|::lookup_sorted_copy_map(@entries[..], len, k1);
+    assert_true(hit1_after.found && |etc|::handle_key_eq(hit1_after.copied, v1_updated));
+
+    let miss_invalid: |etc|::HandleLookupResult = |etc|::lookup_sorted_copy_map(@entries[..], len, |etc|::invalid_handle_key());
+    assert_true(!miss_invalid.found);
+}
+
+public machine test_span_copy_strategy_selection()
+    satisfies ExpressionTableCopiesTests::run
+    crashes? Trap
+{
+    assert_true(
+        match |etc|::choose_span_copy_strategy(|etc|::CopySourceMode::ExternalTable, 0u64) {
+            |etc|::SpanCopyStrategy::SkipEmpty -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |etc|::choose_span_copy_strategy(|etc|::CopySourceMode::Own, 0u64) {
+            |etc|::SpanCopyStrategy::SkipEmpty -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |etc|::choose_span_copy_strategy(|etc|::CopySourceMode::ExternalTable, 4u64) {
+            |etc|::SpanCopyStrategy::BorrowExternalSlice -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |etc|::choose_span_copy_strategy(|etc|::CopySourceMode::Own, 4u64) {
+            |etc|::SpanCopyStrategy::CloneOwnSlice -> true,
+            _ -> false
+        }
+    );
+}
+
+public machine test_saved_subject_disposition_rules()
+    satisfies ExpressionTableCopiesTests::run
+    crashes? Trap
+{
+    assert_true(
+        match |etc|::saved_subject_disposition(|etc|::CopySourceMode::Own, false) {
+            |etc|::SavedSubjectDisposition::KeepOwnCapture -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |etc|::saved_subject_disposition(|etc|::CopySourceMode::Own, true) {
+            |etc|::SavedSubjectDisposition::CopyCaptureAndPatternHead -> true,
+            _ -> false
+        }
+    );
+    assert_true(
+        match |etc|::saved_subject_disposition(|etc|::CopySourceMode::ExternalTable, false) {
+            |etc|::SavedSubjectDisposition::CopyCaptureAndPatternHead -> true,
+            _ -> false
+        }
+    );
+}

@@ -1,0 +1,201 @@
+public data HandleKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data HandleCopyEntry [copy] {
+    original: HandleKey;
+    copied: HandleKey;
+}
+
+public data HandleLookupResult [copy] {
+    found: bool;
+    copied: HandleKey;
+}
+
+public data CopySourceMode [copy] {
+    case Own;
+    case ExternalTable;
+}
+
+public data SpanCopyStrategy [copy] {
+    case SkipEmpty;
+    case BorrowExternalSlice;
+    case CloneOwnSlice;
+}
+
+public data SavedSubjectDisposition [copy] {
+    case KeepOwnCapture;
+    case CopyCaptureAndPatternHead;
+}
+
+public machine invalid_handle_key(
+) -> HandleKey {
+    HandleKey { arena_index: 0u32, generation: 0u32 }
+}
+
+public machine handle_key_is_valid(
+    key: HandleKey
+) -> bool {
+    key.arena_index != 0u32
+}
+
+public machine handle_key_eq(
+    left: HandleKey,
+    right: HandleKey
+) -> bool {
+    left.arena_index == right.arena_index && left.generation == right.generation
+}
+
+public machine handle_key_lt(
+    left: HandleKey,
+    right: HandleKey
+) -> bool {
+    left.arena_index < right.arena_index || (left.arena_index == right.arena_index && left.generation < right.generation)
+}
+
+public machine choose_span_copy_strategy(
+    source_mode: CopySourceMode,
+    count: u64
+) -> SpanCopyStrategy {
+    match count == 0u64 {
+        true -> SpanCopyStrategy::SkipEmpty,
+        false -> {
+            match source_mode {
+                CopySourceMode::ExternalTable -> SpanCopyStrategy::BorrowExternalSlice,
+                CopySourceMode::Own -> SpanCopyStrategy::CloneOwnSlice
+            }
+        }
+    }
+}
+
+public machine saved_subject_disposition(
+    source_mode: CopySourceMode,
+    capture_already_copied: bool
+) -> SavedSubjectDisposition {
+    match !capture_already_copied {
+        true -> {
+            match source_mode {
+                CopySourceMode::Own -> SavedSubjectDisposition::KeepOwnCapture,
+                CopySourceMode::ExternalTable -> SavedSubjectDisposition::CopyCaptureAndPatternHead
+            }
+        },
+        false -> SavedSubjectDisposition::CopyCaptureAndPatternHead
+    }
+}
+
+machine lower_bound_entry_step(
+    entries: @[HandleCopyEntry],
+    len: u64,
+    key: HandleKey,
+    lo: u64,
+    hi: u64,
+    remaining: u64
+) -> u64
+    requires len <= entries.length && lo <= hi && hi <= len
+    ensures result <= len
+    terminates by remaining
+{
+    match remaining == 0u64 || lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi {
+                false -> lo,
+                true -> {
+                    match handle_key_lt(entries[mid].original, key) {
+                        true -> {
+                            lower_bound_entry_step(entries, len, key, mid + 1u64, hi, remaining - 1u64)
+                        },
+                        false -> {
+                            lower_bound_entry_step(entries, len, key, lo, mid, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_sorted_copy_map(
+    entries: @[HandleCopyEntry],
+    len: u64,
+    key: HandleKey
+) -> HandleLookupResult
+    requires len <= entries.length
+{
+    match !handle_key_is_valid(key) || len == 0u64 {
+        true -> HandleLookupResult { found: false, copied: invalid_handle_key() },
+        false -> {
+            let slot: u64 = lower_bound_entry_step(entries, len, key, 0u64, len, len);
+            match slot < len {
+                false -> HandleLookupResult { found: false, copied: invalid_handle_key() },
+                true -> {
+                    match handle_key_eq(entries[slot].original, key) {
+                        true -> HandleLookupResult { found: true, copied: entries[slot].copied },
+                        false -> HandleLookupResult { found: false, copied: invalid_handle_key() }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_entries_right(
+    entries: @mutable [HandleCopyEntry],
+    slot: u64,
+    cursor: u64
+)
+    requires slot <= cursor && cursor < entries.length
+    terminates by cursor - slot
+{
+    match cursor <= slot {
+        true -> {
+        },
+        false -> {
+            entries[cursor] = entries[cursor - 1u64];
+            shift_entries_right(entries, slot, cursor - 1u64)
+        }
+    }
+}
+
+public machine upsert_sorted_copy_map(
+    entries: @mutable [HandleCopyEntry],
+    len: u64,
+    key: HandleKey,
+    copied: HandleKey
+) -> u64
+    requires len <= entries.length
+    ensures result <= entries.length
+{
+    let slot: u64 = lower_bound_entry_step(entries, len, key, 0u64, len, len);
+    match slot < len {
+        true -> {
+            match handle_key_eq(entries[slot].original, key) {
+                true -> {
+                    entries[slot] = HandleCopyEntry { original: key, copied: copied };
+                    len
+                },
+                false -> {
+                    match len < entries.length {
+                        false -> len,
+                        true -> {
+                            shift_entries_right(entries, slot, len);
+                            entries[slot] = HandleCopyEntry { original: key, copied: copied };
+                            len + 1u64
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            match len < entries.length {
+                false -> len,
+                true -> {
+                    entries[len] = HandleCopyEntry { original: key, copied: copied };
+                    len + 1u64
+                }
+            }
+        }
+    }
+}

@@ -176,38 +176,10 @@ impl ExpressionTable {
         }
         let authored_exposure = origin.authored_expression_exposure(expression);
         let compiler_partition = origin.compiler_selection_partition(expression);
-        let copied = match origin.expression(expression).clone() {
+        let copied = match *origin.expression(expression) {
             ExpressionNode::Match(dispatch) => {
-                let originals = source.table(self).match_captures(dispatch).to_vec();
-                let captures = originals
-                    .into_iter()
-                    .map(|capture| self.copy_match_subject(source, capture, copies))
-                    .collect::<Vec<_>>();
-                let subjects = self.insert_match_captures(captures);
-                let source_arms = source.table(self).match_arms(dispatch.arms).to_vec();
-                let mut arms = Vec::with_capacity(source_arms.len());
-                for arm in source_arms {
-                    let components = source.table(self).match_patterns(arm.patterns).to_vec();
-                    let patterns = components
-                        .into_iter()
-                        .map(|component| match component {
-                            MatchPattern::Value(value) => {
-                                MatchPattern::Value(self.copy_graph(source, value, copies))
-                            }
-                            MatchPattern::Wildcard => MatchPattern::Wildcard,
-                            MatchPattern::Destructure(pattern) => MatchPattern::Destructure(
-                                self.copy_destructure_pattern(source, pattern, copies),
-                            ),
-                        })
-                        .collect::<Vec<_>>();
-                    arms.push(TableMatchArm {
-                        patterns: self.insert_match_patterns(patterns),
-                        guard: self.copy_graph(source, arm.guard, copies),
-                        value: self.copy_graph(source, arm.value, copies),
-                        source_span: arm.source_span,
-                    });
-                }
-                let arms = self.insert_match_arms(arms);
+                let subjects = self.copy_match_captures(source, dispatch, copies);
+                let arms = self.copy_match_arms(source, dispatch.arms, copies);
                 self.insert(ExpressionNode::Match(TableMatchExpression {
                     subjects,
                     arms,
@@ -277,37 +249,63 @@ impl ExpressionTable {
                     form: cast.form,
                 }))
             }
-            ExpressionNode::Call(call) => {
-                let callee = self.copy_optional_subtree(source, call.callee, copies);
-                let receiver = self.copy_optional_subtree(source, call.receiver, copies);
-                let arguments = self.copy_expression_span(source, call.arguments, copies);
-                let machine_arguments = call
-                    .machine_arguments
-                    .iter()
-                    .map(|argument| match source {
-                        ExpressionSource::Own => self.copy_static_argument_from_self(argument),
+            ExpressionNode::Call(ref call) => {
+                let call_callee = call.callee;
+                let call_receiver = call.receiver;
+                let call_arguments = call.arguments;
+                let has_machine_arguments = !call.machine_arguments.is_empty();
+                let callee = self.copy_optional_subtree(source, call_callee, copies);
+                let receiver = self.copy_optional_subtree(source, call_receiver, copies);
+                let arguments = self.copy_expression_span(source, call_arguments, copies);
+                let machine_arguments = if !has_machine_arguments {
+                    Box::default()
+                } else {
+                    match source {
                         ExpressionSource::Table(table) => {
-                            self.copy_static_argument_from(table, argument)
+                            let ExpressionNode::Call(call) = table.expression(expression) else {
+                                unreachable!("source call expression remains current")
+                            };
+                            call.machine_arguments
+                                .iter()
+                                .map(|argument| self.copy_static_argument_from(table, argument))
+                                .collect()
                         }
-                    })
-                    .collect();
-                self.insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                        ExpressionSource::Own => {
+                            let ExpressionNode::Call(call) = self.expression(expression) else {
+                                unreachable!("own call expression remains current")
+                            };
+                            let originals = call.machine_arguments.clone();
+                            originals
+                                .iter()
+                                .map(|argument| self.copy_static_argument_from_self(argument))
+                                .collect()
+                        }
+                    }
+                };
+                let ExpressionNode::Call(call) = source.table(self).expression(expression) else {
+                    unreachable!("source call expression remains current")
+                };
+                let node = ExpressionNode::Call(Box::new(TableCallExpression {
                     callee,
                     target_is_static: call.target_is_static,
                     authored_call_binding: call.authored_call_binding,
                     receiver,
                     target_symbol: call.target_symbol,
                     callback_result_relation: call.callback_result_relation,
-                    target: call.target,
+                    target: call.target.clone(),
                     requirement_application: call.requirement_application,
-                    lifetime_arguments: call.lifetime_arguments,
+                    lifetime_arguments: call.lifetime_arguments.clone(),
                     machine_arguments,
                     arguments,
-                    evidence_arguments: call.evidence_arguments,
+                    evidence_arguments: call.evidence_arguments.clone(),
                     operational_acknowledgement: call.operational_acknowledgement,
-                })))
+                }));
+                self.insert(node)
             }
-            ExpressionNode::Float(value) => self.insert(ExpressionNode::Float(value)),
+            ExpressionNode::Float(ref value) => {
+                let value = value.clone();
+                self.insert(ExpressionNode::Float(value))
+            }
             ExpressionNode::UndeterminedNaN(format) => {
                 self.insert(ExpressionNode::UndeterminedNaN(format))
             }
@@ -319,7 +317,10 @@ impl ExpressionTable {
                     index,
                 }))
             }
-            ExpressionNode::Integer(value) => self.insert(ExpressionNode::Integer(value)),
+            ExpressionNode::Integer(ref value) => {
+                let value = value.clone();
+                self.insert(ExpressionNode::Integer(value))
+            }
             ExpressionNode::Membership(membership) => {
                 let value = self.copy_graph(source, membership.value, copies);
                 let domain = self.copy_name_path_members(source, membership.domain);
@@ -333,17 +334,23 @@ impl ExpressionTable {
                     case_symbol: membership.case_symbol,
                 }))
             }
-            ExpressionNode::Member(member) => {
-                let receiver = self.copy_graph(source, member.receiver, copies);
-                self.insert(ExpressionNode::Member(TableMemberExpression {
+            ExpressionNode::Member(ref member) => {
+                let member_receiver = member.receiver;
+                let receiver = self.copy_graph(source, member_receiver, copies);
+                let ExpressionNode::Member(member) = source.table(self).expression(expression)
+                else {
+                    unreachable!("source member expression remains current")
+                };
+                let node = ExpressionNode::Member(TableMemberExpression {
                     receiver,
                     member_symbol: member.member_symbol,
-                    qualifier: member.qualifier,
+                    qualifier: member.qualifier.clone(),
                     qualifier_symbol: member.qualifier_symbol,
-                    member: member.member,
+                    member: member.member.clone(),
                     position: member.position,
-                    case_variant: member.case_variant,
-                }))
+                    case_variant: member.case_variant.clone(),
+                });
+                self.insert(node)
             }
             ExpressionNode::Borrow(borrow) => {
                 let target = self.copy_graph(source, borrow.target, copies);
@@ -354,15 +361,19 @@ impl ExpressionTable {
             }
             ExpressionNode::Name(path) => {
                 let static_application = if path.static_application.is_valid() {
-                    let argument = source
-                        .table(self)
-                        .static_member(path.static_application)
-                        .expect("declaration application belongs to its source expression table")
-                        .clone();
                     let copied = match source {
-                        ExpressionSource::Own => self.copy_static_argument_from_self(&argument),
                         ExpressionSource::Table(table) => {
-                            self.copy_static_argument_from(table, &argument)
+                            let argument = table.static_member(path.static_application).expect(
+                                "declaration application belongs to its source expression table",
+                            );
+                            self.copy_static_argument_from(table, argument)
+                        }
+                        ExpressionSource::Own => {
+                            let argument = self
+                                .static_member(path.static_application)
+                                .expect("declaration application belongs to its source expression table")
+                                .clone();
+                            self.copy_static_argument_from_self(&argument)
                         }
                     };
                     self.insert_static_member(copied)
@@ -390,36 +401,51 @@ impl ExpressionTable {
                     end_inclusive: range.end_inclusive,
                 }))
             }
-            ExpressionNode::RequirementBinding(binding) => {
-                let machine = self.copy_graph(source, binding.machine, copies);
-                self.insert(ExpressionNode::RequirementBinding(Box::new(
+            ExpressionNode::RequirementBinding(ref binding) => {
+                let binding_machine = binding.machine;
+                let machine = self.copy_graph(source, binding_machine, copies);
+                let ExpressionNode::RequirementBinding(binding) =
+                    source.table(self).expression(expression)
+                else {
+                    unreachable!("source requirement binding remains current")
+                };
+                let node = ExpressionNode::RequirementBinding(Box::new(
                     crate::expression::TableRequirementBinding {
                         machine,
-                        trait_name: binding.trait_name,
+                        trait_name: binding.trait_name.clone(),
                         trait_symbol: binding.trait_symbol,
                         declaring_trait_symbol: binding.declaring_trait_symbol,
-                        trait_lifetime_arguments: binding.trait_lifetime_arguments,
+                        trait_lifetime_arguments: binding.trait_lifetime_arguments.clone(),
                         trait_arguments: binding.trait_arguments,
-                        requirement: binding.requirement,
+                        requirement: binding.requirement.clone(),
                         requirement_symbol: binding.requirement_symbol,
                     },
-                )))
+                ));
+                self.insert(node)
             }
-            ExpressionNode::StructLiteral(literal) => {
-                let fields = self.copy_struct_literal_fields(source, literal.fields, copies);
-                self.insert(ExpressionNode::StructLiteral(Box::new(
-                    TableStructLiteral {
-                        zero_omitted_fields: literal.zero_omitted_fields,
-                        application_type: literal.application_type,
-                        type_name: literal.type_name,
-                        type_symbol: literal.type_symbol,
-                        case_name: literal.case_name,
-                        case_symbol: literal.case_symbol,
-                        fields,
-                    },
-                )))
+            ExpressionNode::StructLiteral(ref literal) => {
+                let literal_fields = literal.fields;
+                let fields = self.copy_struct_literal_fields(source, literal_fields, copies);
+                let ExpressionNode::StructLiteral(literal) =
+                    source.table(self).expression(expression)
+                else {
+                    unreachable!("source struct literal remains current")
+                };
+                let node = ExpressionNode::StructLiteral(Box::new(TableStructLiteral {
+                    zero_omitted_fields: literal.zero_omitted_fields,
+                    application_type: literal.application_type,
+                    type_name: literal.type_name.clone(),
+                    type_symbol: literal.type_symbol,
+                    case_name: literal.case_name.clone(),
+                    case_symbol: literal.case_symbol,
+                    fields,
+                }));
+                self.insert(node)
             }
-            ExpressionNode::String(value) => self.insert(ExpressionNode::String(value)),
+            ExpressionNode::String(ref value) => {
+                let value = value.clone();
+                self.insert(ExpressionNode::String(value))
+            }
             ExpressionNode::Unary(unary) => {
                 let operand = self.copy_graph(source, unary.operand, copies);
                 self.insert(ExpressionNode::Unary(TableUnaryExpression {
@@ -434,8 +460,12 @@ impl ExpressionTable {
                 self.insert(ExpressionNode::ZeroValue(type_reference))
             }
         };
-        self.set_source_span(copied, source_span);
-        self.set_unresolved_name(copied, unresolved_name);
+        if source_span != Default::default() {
+            self.set_source_span(copied, source_span);
+        }
+        if unresolved_name != Default::default() {
+            self.set_unresolved_name(copied, unresolved_name);
+        }
         if let Some(exposure) = authored_exposure {
             self.set_authored_expression_exposure(copied, exposure);
         }
@@ -460,6 +490,139 @@ impl ExpressionTable {
         copied
     }
 
+    fn copy_match_captures(
+        &mut self,
+        source: ExpressionSource<'_>,
+        dispatch: TableMatchExpression,
+        copies: &mut CopyGraph,
+    ) -> HandleSpan<Handle<super::MatchSubjectCapture>> {
+        if dispatch.subjects.is_empty() {
+            return HandleSpan::empty();
+        }
+        match source {
+            ExpressionSource::Table(table) => {
+                let originals = table.match_captures(dispatch);
+                if originals.is_empty() {
+                    return HandleSpan::empty();
+                }
+                let captures = originals
+                    .iter()
+                    .map(|&capture| self.copy_match_subject(source, capture, copies))
+                    .collect::<Vec<_>>();
+                self.insert_match_captures(captures)
+            }
+            ExpressionSource::Own => {
+                let originals = self.match_captures(dispatch).to_vec();
+                if originals.is_empty() {
+                    return HandleSpan::empty();
+                }
+                let captures = originals
+                    .into_iter()
+                    .map(|capture| self.copy_match_subject(source, capture, copies))
+                    .collect::<Vec<_>>();
+                self.insert_match_captures(captures)
+            }
+        }
+    }
+
+    fn copy_match_arms(
+        &mut self,
+        source: ExpressionSource<'_>,
+        arms_span: HandleSpan<TableMatchArm>,
+        copies: &mut CopyGraph,
+    ) -> HandleSpan<TableMatchArm> {
+        if arms_span.is_empty() {
+            return HandleSpan::empty();
+        }
+        match source {
+            ExpressionSource::Table(table) => {
+                let source_arms = table.match_arms(arms_span);
+                if source_arms.is_empty() {
+                    return HandleSpan::empty();
+                }
+                let mut arms = Vec::with_capacity(source_arms.len());
+                for &arm in source_arms {
+                    let patterns = self.copy_match_arm_patterns(source, arm.patterns, copies);
+                    arms.push(TableMatchArm {
+                        patterns,
+                        guard: self.copy_graph(source, arm.guard, copies),
+                        value: self.copy_graph(source, arm.value, copies),
+                        source_span: arm.source_span,
+                    });
+                }
+                self.insert_match_arms(arms)
+            }
+            ExpressionSource::Own => {
+                let source_arms = self.match_arms(arms_span).to_vec();
+                if source_arms.is_empty() {
+                    return HandleSpan::empty();
+                }
+                let mut arms = Vec::with_capacity(source_arms.len());
+                for arm in source_arms {
+                    let patterns = self.copy_match_arm_patterns(source, arm.patterns, copies);
+                    arms.push(TableMatchArm {
+                        patterns,
+                        guard: self.copy_graph(source, arm.guard, copies),
+                        value: self.copy_graph(source, arm.value, copies),
+                        source_span: arm.source_span,
+                    });
+                }
+                self.insert_match_arms(arms)
+            }
+        }
+    }
+
+    fn copy_match_arm_patterns(
+        &mut self,
+        source: ExpressionSource<'_>,
+        patterns_span: HandleSpan<MatchPattern>,
+        copies: &mut CopyGraph,
+    ) -> HandleSpan<MatchPattern> {
+        if patterns_span.is_empty() {
+            return HandleSpan::empty();
+        }
+        match source {
+            ExpressionSource::Table(table) => {
+                let components = table.match_patterns(patterns_span);
+                if components.is_empty() {
+                    return HandleSpan::empty();
+                }
+                let patterns = components
+                    .iter()
+                    .map(|&component| match component {
+                        MatchPattern::Value(value) => {
+                            MatchPattern::Value(self.copy_graph(source, value, copies))
+                        }
+                        MatchPattern::Wildcard => MatchPattern::Wildcard,
+                        MatchPattern::Destructure(pattern) => MatchPattern::Destructure(
+                            self.copy_destructure_pattern(source, pattern, copies),
+                        ),
+                    })
+                    .collect::<Vec<_>>();
+                self.insert_match_patterns(patterns)
+            }
+            ExpressionSource::Own => {
+                let components = self.match_patterns(patterns_span).to_vec();
+                if components.is_empty() {
+                    return HandleSpan::empty();
+                }
+                let patterns = components
+                    .into_iter()
+                    .map(|component| match component {
+                        MatchPattern::Value(value) => {
+                            MatchPattern::Value(self.copy_graph(source, value, copies))
+                        }
+                        MatchPattern::Wildcard => MatchPattern::Wildcard,
+                        MatchPattern::Destructure(pattern) => MatchPattern::Destructure(
+                            self.copy_destructure_pattern(source, pattern, copies),
+                        ),
+                    })
+                    .collect::<Vec<_>>();
+                self.insert_match_patterns(patterns)
+            }
+        }
+    }
+
     fn copy_optional_subtree(
         &mut self,
         source: ExpressionSource<'_>,
@@ -479,8 +642,18 @@ impl ExpressionTable {
         expressions: HandleSpan<ExpressionHandle>,
         copies: &mut CopyGraph,
     ) -> HandleSpan<ExpressionHandle> {
-        let expressions = source.table(self).expression_handles(expressions).to_vec();
-        self.copy_expression_list(source, &expressions, copies)
+        if expressions.is_empty() {
+            return HandleSpan::empty();
+        }
+        match source {
+            ExpressionSource::Table(table) => {
+                self.copy_expression_list(source, table.expression_handles(expressions), copies)
+            }
+            ExpressionSource::Own => {
+                let expressions = self.expression_handles(expressions).to_vec();
+                self.copy_expression_list(source, &expressions, copies)
+            }
+        }
     }
 
     fn copy_expression_list(
@@ -489,6 +662,9 @@ impl ExpressionTable {
         expressions: &[ExpressionHandle],
         copies: &mut CopyGraph,
     ) -> HandleSpan<ExpressionHandle> {
+        if expressions.is_empty() {
+            return HandleSpan::empty();
+        }
         let span = self.reserve_expression_handles(
             expressions
                 .len()
@@ -517,8 +693,18 @@ impl ExpressionTable {
         source: ExpressionSource<'_>,
         fields: HandleSpan<super::TableMatchField>,
     ) -> HandleSpan<super::TableMatchField> {
-        let fields = source.table(self).match_fields(fields).to_vec();
-        self.insert_match_fields(fields)
+        if fields.is_empty() {
+            return HandleSpan::empty();
+        }
+        match source {
+            ExpressionSource::Table(table) => {
+                self.insert_match_fields(table.match_fields(fields).iter().cloned())
+            }
+            ExpressionSource::Own => {
+                let fields = self.match_fields(fields).to_vec();
+                self.insert_match_fields(fields)
+            }
+        }
     }
 
     pub(crate) fn copy_transition_pattern(
@@ -550,9 +736,11 @@ impl ExpressionTable {
         if let Some(copied) = copies.subjects.get(capture) {
             return copied;
         }
-        let subject = source.table(self).match_subject(capture).subject;
+        let captured = source.table(self).match_subject(capture);
+        let subject = captured.subject;
+        let purpose = captured.purpose;
         let subject = self.copy_graph(source, subject, copies);
-        let copied = match source.table(self).match_subject(capture).purpose {
+        let copied = match purpose {
             super::SubjectCapturePurpose::Match => self.insert_match_subject(subject),
             super::SubjectCapturePurpose::Transition => self.insert_transition_subject(subject),
         };
@@ -567,20 +755,35 @@ impl ExpressionTable {
         copies: &mut CopyGraph,
     ) -> super::TableDestructurePattern {
         let head = self.copy_graph(source, pattern.head, copies);
-        let mut fields = source.table(self).match_fields(pattern.fields).to_vec();
-        for field in &mut fields {
-            if let super::MatchFieldAction::Equal(value) = &mut field.action {
-                *value = self.copy_graph(source, *value, copies);
+        let fields = if pattern.fields.is_empty() {
+            HandleSpan::empty()
+        } else {
+            let mut fields = source.table(self).match_fields(pattern.fields).to_vec();
+            for field in &mut fields {
+                if let super::MatchFieldAction::Equal(value) = &mut field.action {
+                    *value = self.copy_graph(source, *value, copies);
+                }
             }
-        }
-        let fields = self.insert_match_fields(fields);
+            self.insert_match_fields(fields)
+        };
         let guard = self.copy_graph(source, pattern.guard, copies);
         let condition = self.copy_graph(source, pattern.condition, copies);
-        let selectors = source
-            .table(self)
-            .match_proof_selectors(pattern.proof_selectors)
-            .to_vec();
-        let proof_selectors = self.insert_match_proof_selectors(selectors);
+        let proof_selectors = if pattern.proof_selectors.is_empty() {
+            HandleSpan::empty()
+        } else {
+            match source {
+                ExpressionSource::Table(table) => self.insert_match_proof_selectors(
+                    table
+                        .match_proof_selectors(pattern.proof_selectors)
+                        .iter()
+                        .cloned(),
+                ),
+                ExpressionSource::Own => {
+                    let selectors = self.match_proof_selectors(pattern.proof_selectors).to_vec();
+                    self.insert_match_proof_selectors(selectors)
+                }
+            }
+        };
         super::TableDestructurePattern {
             subject_binding: self.copy_graph(source, pattern.subject_binding, copies),
             application_type: pattern.application_type,
@@ -598,8 +801,19 @@ impl ExpressionTable {
         source: ExpressionSource<'_>,
         members: HandleSpan<DiagnosticName>,
     ) -> HandleSpan<DiagnosticName> {
-        let members = source.table(self).name_path_members(members).to_vec();
-        self.spans.name_path_members.insert_many(members)
+        if members.is_empty() {
+            return HandleSpan::empty();
+        }
+        match source {
+            ExpressionSource::Table(table) => self
+                .spans
+                .name_path_members
+                .insert_many(table.name_path_members(members).iter().cloned()),
+            ExpressionSource::Own => {
+                let members = self.name_path_members(members).to_vec();
+                self.spans.name_path_members.insert_many(members)
+            }
+        }
     }
 
     fn copy_name_path_member_symbols(
@@ -607,13 +821,23 @@ impl ExpressionTable {
         source: ExpressionSource<'_>,
         member_symbols: HandleSpan<SymbolHandle>,
     ) -> HandleSpan<SymbolHandle> {
-        let member_symbols = source
-            .table(self)
-            .name_path_member_symbols(member_symbols)
-            .to_vec();
-        self.spans
-            .name_path_member_symbols
-            .insert_many(member_symbols)
+        if member_symbols.is_empty() {
+            return HandleSpan::empty();
+        }
+        match source {
+            ExpressionSource::Table(table) => self.spans.name_path_member_symbols.insert_many(
+                table
+                    .name_path_member_symbols(member_symbols)
+                    .iter()
+                    .copied(),
+            ),
+            ExpressionSource::Own => {
+                let member_symbols = self.name_path_member_symbols(member_symbols).to_vec();
+                self.spans
+                    .name_path_member_symbols
+                    .insert_many(member_symbols)
+            }
+        }
     }
 
     fn copy_struct_literal_fields(
@@ -622,31 +846,70 @@ impl ExpressionTable {
         fields: HandleSpan<TableStructLiteralField>,
         copies: &mut CopyGraph,
     ) -> HandleSpan<TableStructLiteralField> {
-        let fields = source.table(self).struct_fields(fields).to_vec();
-        let span = self.reserve_struct_fields(
-            fields
-                .len()
-                .try_into()
-                .expect("struct literal field span count overflow"),
-        );
-
-        for (offset, field) in fields.into_iter().enumerate() {
-            let value = self.copy_graph(source, field.value, copies);
-            self.set_struct_field_at_offset(
-                span,
-                offset
-                    .try_into()
-                    .expect("struct literal field span count overflow"),
-                TableStructLiteralField {
-                    qualifier: field.qualifier,
-                    qualifier_symbol: field.qualifier_symbol,
-                    name: field.name,
-                    field_symbol: field.field_symbol,
-                    value,
-                },
-            );
+        if fields.is_empty() {
+            return HandleSpan::empty();
         }
+        match source {
+            ExpressionSource::Table(table) => {
+                let source_fields = table.struct_fields(fields);
+                if source_fields.is_empty() {
+                    return HandleSpan::empty();
+                }
+                let span = self.reserve_struct_fields(
+                    source_fields
+                        .len()
+                        .try_into()
+                        .expect("struct literal field span count overflow"),
+                );
+                for (offset, field) in source_fields.iter().enumerate() {
+                    let value = self.copy_graph(source, field.value, copies);
+                    self.set_struct_field_at_offset(
+                        span,
+                        offset
+                            .try_into()
+                            .expect("struct literal field span count overflow"),
+                        TableStructLiteralField {
+                            qualifier: field.qualifier.clone(),
+                            qualifier_symbol: field.qualifier_symbol,
+                            name: field.name.clone(),
+                            field_symbol: field.field_symbol,
+                            value,
+                        },
+                    );
+                }
+                span
+            }
+            ExpressionSource::Own => {
+                let fields = self.struct_fields(fields).to_vec();
+                if fields.is_empty() {
+                    return HandleSpan::empty();
+                }
+                let span = self.reserve_struct_fields(
+                    fields
+                        .len()
+                        .try_into()
+                        .expect("struct literal field span count overflow"),
+                );
 
-        span
+                for (offset, field) in fields.into_iter().enumerate() {
+                    let value = self.copy_graph(source, field.value, copies);
+                    self.set_struct_field_at_offset(
+                        span,
+                        offset
+                            .try_into()
+                            .expect("struct literal field span count overflow"),
+                        TableStructLiteralField {
+                            qualifier: field.qualifier,
+                            qualifier_symbol: field.qualifier_symbol,
+                            name: field.name,
+                            field_symbol: field.field_symbol,
+                            value,
+                        },
+                    );
+                }
+
+                span
+            }
+        }
     }
 }
