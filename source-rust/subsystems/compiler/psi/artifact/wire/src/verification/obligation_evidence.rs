@@ -21,7 +21,7 @@ use semantic_vocabulary::OperationId;
 use semantic_vocabulary::{
     MachineId, ObligationId, PlaceId, Proposition, StructuralPlaceKind, StructuralTypeId,
 };
-use terminal_psi::{ProofEvidenceEnvelope, ExecutionSite};
+use terminal_psi::{ExecutionSite, ProofEvidenceEnvelope};
 
 use crate::CodecError;
 use crate::semantic_module::{Reader, Writer, decode_proposition, encode_proposition};
