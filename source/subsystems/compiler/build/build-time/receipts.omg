@@ -15,9 +15,7 @@ public data SumResult [copy] {
 
 machine checked_sum_u64(
     values: @[u64]
-) -> SumResult
-    terminates?
-{
+) -> SumResult {
     scan(values, 0, 0)
 
     machine scan(
@@ -27,7 +25,7 @@ machine checked_sum_u64(
     ) -> SumResult
         requires i <= vs.length
         requires acc <= PURE_PSI_WORK_BUDGET
-        terminates?
+        terminates by vs.length - i
     {
         transition i < vs.length {
             true -> {
@@ -53,9 +51,7 @@ public machine validate_scalar_charge(
     total_units: u64,
     attribution_units: @[u64],
     is_evaluate_entry: bool
-) -> u8
-    terminates?
-{
+) -> u8 {
     match !schedule_matches || total_units > PURE_PSI_WORK_BUDGET {
         true -> CHARGE_POLICY_CHANGED,
         _ -> {

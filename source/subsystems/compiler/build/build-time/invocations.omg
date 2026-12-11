@@ -26,9 +26,7 @@ public data InvocationBindSpec [copy] {
 public machine validate_invocation_bind(
     spec: InvocationBindSpec,
     inputs: @[LayoutInputBinding]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match !spec.has_target && spec.has_layout_target {
         true -> INV_OBSERVATION_WITHOUT_TARGET,
         _ ->
@@ -44,7 +42,7 @@ public machine validate_invocation_bind(
         i: u64
     ) -> u8
         requires i <= ins.length
-        terminates?
+        terminates by ins.length - i
     {
         transition i < ins.length {
             true -> {
@@ -68,9 +66,7 @@ public machine same_account(
     expected_id: u64,
     actual_present: bool,
     actual_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match expected_present == actual_present {
         true ->
             match expected_present {
@@ -88,9 +84,7 @@ public machine validate_receipt_inputs(
     expected_account_id: u64,
     actual_account_present: bool,
     actual_account_id: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match !arguments_same || !inputs_same || !same_account(expected_account_present, expected_account_id, actual_account_present, actual_account_id) {
         true -> INV_RECEIPT_INPUTS_CHANGED,
         _ -> INV_OK

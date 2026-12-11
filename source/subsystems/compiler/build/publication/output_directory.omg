@@ -32,7 +32,7 @@ machine copy_bytes(
 )
     requires src.length <= dst.length
     requires i <= src.length
-    terminates?
+    terminates by src.length - i
 {
     transition i < src.length {
         true -> {
@@ -49,9 +49,7 @@ machine copy_bytes(
 public machine format_owner_record(
     root: @[u8],
     out: @mutable [u8]
-) -> |cw|::WriteNameResult
-    terminates?
-{
+) -> |cw|::WriteNameResult {
     let prefix: [u8; 35] = owner_prefix();
     match root.length == 0u64 || out.length < 36u64 || root.length > out.length - 36u64 {
         true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
@@ -69,9 +67,7 @@ public machine format_owner_record(
 public machine check_owner_record(
     contents: @[u8],
     requested_root: @[u8]
-) -> OwnerCheckResult
-    terminates?
-{
+) -> OwnerCheckResult {
     let prefix: [u8; 35] = owner_prefix();
     match contents.length <= 36u64 {
         true -> OwnerCheckResult {
@@ -123,9 +119,7 @@ machine write_u64_decimal(
     value: u64,
     out: @mutable [u8],
     pos: u64
-) -> |cw|::WriteNameResult
-    terminates?
-{
+) -> |cw|::WriteNameResult {
     match pos > out.length {
         true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
         _ -> {
@@ -148,7 +142,7 @@ machine write_u64_decimal(
     ) -> u64
         requires buf.length == 20u64
         requires n <= 20u64
-        terminates?
+        terminates by 20u64 - n
     {
         transition n == 0u64 || (v > 0u64 && n < 20u64) {
             true -> {
@@ -171,7 +165,7 @@ machine write_u64_decimal(
         requires base <= dst.length
         requires count <= dst.length - base
         requires i <= count
-        terminates?
+        terminates by count - i
     {
         transition i < count {
             true -> {
@@ -190,9 +184,7 @@ machine append_literal(
     dst: @mutable [u8],
     pos: u64,
     src: @[u8]
-) -> |cw|::WriteNameResult
-    terminates?
-{
+) -> |cw|::WriteNameResult {
     match pos > dst.length || src.length > dst.length - pos {
         true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
         _ -> {
@@ -210,9 +202,7 @@ public machine format_occupant_record(
     host: @[u8],
     unix_ms: u64,
     out: @mutable [u8]
-) -> |cw|::WriteNameResult
-    terminates?
-{
+) -> |cw|::WriteNameResult {
     let hdr: [u8; 38] = occupant_prefix();
     let pid_lbl: [u8; 5] = "\npid ";
     let host_lbl: [u8; 6] = "\nhost ";
@@ -271,13 +261,11 @@ public machine format_occupant_record(
 public machine format_occupant_detail(
     contents: @[u8],
     out: @mutable [u8]
-) -> |cw|::WriteNameResult
-    terminates?
-{
+) -> |cw|::WriteNameResult {
     let first_nl: u64 = find_nl(contents, 0u64);
     match first_nl >= contents.length {
         true -> |cw|::WriteNameResult { ok: true, len: 0u64 },
-        _ -> join_lines(contents, first_nl + 1u64, out, 0u64, false)
+        _ -> join_lines(@contents[first_nl + 1u64..contents.length], out, 0u64, false)
     }
 
     machine find_nl(
@@ -285,7 +273,8 @@ public machine format_occupant_detail(
         i: u64
     ) -> u64
         requires i <= s.length
-        terminates?
+        ensures result <= s.length
+        terminates by s.length - i
     {
         transition i < s.length {
             true ->
@@ -298,44 +287,37 @@ public machine format_occupant_detail(
     }
 
     machine join_lines(
-        s: @[u8],
-        i: u64,
+        rem: @[u8],
         dst: @mutable [u8],
         pos: u64,
         wrote_any: bool
     ) -> |cw|::WriteNameResult
-        requires i <= s.length
         requires pos <= dst.length
-        terminates?
+        terminates by rem.length
     {
-        transition i < s.length {
+        transition rem.length > 0u64 {
             true -> {
-                let nl_pos: u64 = find_nl(s, i);
-                match nl_pos < i || nl_pos > s.length {
+                let nl_pos: u64 = find_nl(rem, 0u64);
+                let line_end: u64 = match nl_pos > 0u64 && rem[nl_pos - 1u64] == 13u8 {
+                    true -> nl_pos - 1u64,
+                    _ -> nl_pos
+                };
+                let sep: [u8; 2] = ", ";
+                let after_sep: |cw|::WriteNameResult = match wrote_any {
+                    true -> append_literal(dst, pos, @sep[..]),
+                    _ -> |cw|::WriteNameResult { ok: true, len: pos }
+                };
+                match !after_sep.ok || after_sep.len > dst.length {
                     true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
                     _ -> {
-                        let line_end: u64 = match nl_pos > i && s[nl_pos - 1u64] == 13u8 {
-                            true -> nl_pos - 1u64,
-                            _ -> nl_pos
-                        };
-                        let next_i: u64 = match nl_pos < s.length {
-                            true -> nl_pos + 1u64,
-                            _ -> s.length
-                        };
-                        let sep: [u8; 2] = ", ";
-                        let after_sep: |cw|::WriteNameResult = match wrote_any {
-                            true -> append_literal(dst, pos, @sep[..]),
-                            _ -> |cw|::WriteNameResult { ok: true, len: pos }
-                        };
-                        match !after_sep.ok || after_sep.len > dst.length {
+                        let after_line: |cw|::WriteNameResult = append_literal(dst, after_sep.len, @rem[0u64..line_end]);
+                        match !after_line.ok || after_line.len > dst.length {
                             true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
-                            _ -> {
-                                let after_line: |cw|::WriteNameResult = append_literal(dst, after_sep.len, @s[i..line_end]);
-                                match !after_line.ok || after_line.len > dst.length {
-                                    true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
-                                    _ -> join_lines(s, next_i, dst, after_line.len, true)
+                            _ ->
+                                match nl_pos < rem.length {
+                                    true -> join_lines(@rem[nl_pos + 1u64..rem.length], dst, after_line.len, true),
+                                    _ -> |cw|::WriteNameResult { ok: true, len: after_line.len }
                                 }
-                            }
                         }
                     }
                 }
@@ -351,9 +333,7 @@ public machine default_build_dir_path(
     root: @[u8],
     requested: @[u8],
     out: @mutable [u8]
-) -> |cw|::WriteNameResult
-    terminates?
-{
+) -> |cw|::WriteNameResult {
     let build_seg: [u8; 5] = "build";
     let slash_build: [u8; 6] = "/build";
     match requested.length > 0u64 {
@@ -384,7 +364,7 @@ public machine default_build_dir_path(
     ) -> u64
         requires i <= p.length
         requires best <= p.length
-        terminates?
+        terminates by p.length - i
     {
         transition i < p.length {
             true -> {

@@ -148,9 +148,7 @@ public machine plan_scope_execution(
     stack_edge: @mutable [u64],
     order_out: @mutable [u64],
     actions_out: @mutable [u8]
-) -> ScalarScheduleResult
-    terminates?
-{
+) -> ScalarScheduleResult {
     match dep_slices.length < jobs.length || actions_out.length < jobs.length {
         true ->
             ScalarScheduleResult {
@@ -190,7 +188,7 @@ public machine plan_scope_execution(
     )
         requires js.length <= out.length
         requires i <= js.length
-        terminates?
+        terminates by js.length - i
     {
         transition i < js.length {
             true -> {
@@ -224,7 +222,7 @@ public machine plan_scope_execution(
         requires entries <= i
         requires layouts <= i
         requires skipped <= i
-        terminates?
+        terminates by ord.length - i
     {
         transition i < ord.length {
             true -> {
@@ -310,8 +308,6 @@ public machine validate_accounted_entry_receipt(
     total_units: u64,
     attribution_units: @[u64],
     is_evaluate_entry: bool
-) -> u8
-    terminates?
-{
+) -> u8 {
     |rc|::validate_scalar_charge(schedule_matches, total_units, attribution_units, is_evaluate_entry)
 }

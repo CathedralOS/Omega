@@ -50,7 +50,7 @@ machine copy_bytes(
 )
     requires src.length <= dst.length
     requires i <= src.length
-    terminates?
+    terminates by src.length - i
 {
     transition i < src.length {
         true -> {
@@ -66,9 +66,7 @@ machine copy_bytes(
 // Rejects `\t` (9), `\n` (10), `\r` (13) in `omega-components.tsv` requirement fields.
 public machine requirement_is_tsv_safe(
     text: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     scan(text, 0u64)
 
     machine scan(
@@ -76,7 +74,7 @@ public machine requirement_is_tsv_safe(
         i: u64
     ) -> bool
         requires i <= s.length
-        terminates?
+        terminates by s.length - i
     {
         transition i < s.length {
             true ->
@@ -95,9 +93,7 @@ public machine format_component_export_index(
     rows: @[ComponentExportRow],
     pool: @[u8],
     out: @mutable [u8]
-) -> FormatIndexResult
-    terminates?
-{
+) -> FormatIndexResult {
     let hdr: [u8; 27] = index_header();
     match out.length < 27u64 {
         true -> FormatIndexResult { status: PUB_ERR_BUFFER_SMALL, len: 0u64 },
@@ -117,7 +113,7 @@ public machine format_component_export_index(
     ) -> u8
         requires limit <= rows.length
         requires j <= limit
-        terminates?
+        terminates by limit - j
     {
         transition j < limit {
             true ->
@@ -140,7 +136,6 @@ public machine format_component_export_index(
         pos: u64
     ) -> FormatIndexResult
         requires pos <= out.length
-        terminates?
     {
         match s.start <= pool.length && s.len <= pool.length - s.start && s.start <= U64_MAX - s.len {
             false -> FormatIndexResult { status: PUB_ERR_INVALID_TSV_FIELD, len: pos },
@@ -165,7 +160,7 @@ public machine format_component_export_index(
     ) -> FormatIndexResult
         requires i <= rows.length
         requires pos <= out.length
-        terminates?
+        terminates by rows.length - i
     {
         transition i < rows.length {
             true -> {
@@ -224,9 +219,7 @@ public machine check_companion_files(
     component_filenames: @[TextSpan],
     companions: @[CompanionFileRow],
     pool: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     scan(output_filename, component_filenames, companions, pool, 0u64)
 
     machine collides_with_components(
@@ -236,7 +229,7 @@ public machine check_companion_files(
         j: u64
     ) -> bool
         requires j <= comp_names.length
-        terminates?
+        terminates by comp_names.length - j
     {
         transition j < comp_names.length {
             true -> {
@@ -264,7 +257,7 @@ public machine check_companion_files(
     ) -> bool
         requires limit <= comps.length
         requires j <= limit
-        terminates?
+        terminates by limit - j
     {
         transition j < limit {
             true -> {
@@ -290,7 +283,7 @@ public machine check_companion_files(
         i: u64
     ) -> u8
         requires i <= comps.length
-        terminates?
+        terminates by comps.length - i
     {
         transition i < comps.length {
             true -> {

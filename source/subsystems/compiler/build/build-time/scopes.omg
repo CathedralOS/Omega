@@ -55,9 +55,7 @@ public machine scope_key_eq(
 public machine validate_extension_root_targets(
     retained: @[RetainedScopeSlot],
     roots: @[ExtensionRootOverride]
-) -> u8
-    terminates?
-{
+) -> u8 {
     check_roots(retained, roots, 0u64)
 
     machine has_target(
@@ -66,7 +64,7 @@ public machine validate_extension_root_targets(
         j: u64
     ) -> bool
         requires j <= slots.length
-        terminates?
+        terminates by slots.length - j
     {
         transition j < slots.length {
             true ->
@@ -84,7 +82,7 @@ public machine validate_extension_root_targets(
         i: u64
     ) -> u8
         requires i <= rs.length
-        terminates?
+        terminates by rs.length - i
     {
         transition i < rs.length {
             true ->
@@ -104,9 +102,7 @@ public machine take_retained_scope_for_extension(
     retained: @mutable [RetainedScopeSlot],
     requested: ScopeTargetKey,
     roots: @[ExtensionRootOverride]
-) -> TakeScopeResult
-    terminates?
-{
+) -> TakeScopeResult {
     let empty_slot: RetainedScopeSlot = RetainedScopeSlot {
         key: unscoped_key(),
         taken: false,
@@ -153,7 +149,7 @@ public machine take_retained_scope_for_extension(
         i: u64
     ) -> u64
         requires i <= slots.length
-        terminates?
+        terminates by slots.length - i
     {
         transition i < slots.length {
             true ->
@@ -171,7 +167,7 @@ public machine take_retained_scope_for_extension(
         i: u64
     ) -> u64
         requires i <= rs.length
-        terminates?
+        terminates by rs.length - i
     {
         transition i < rs.length {
             true ->

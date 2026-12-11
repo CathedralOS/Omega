@@ -33,13 +33,20 @@ public data PushUniqueResult [copy] {
     new_len: u64;
 }
 
+data DfsSubtreeResult [copy] {
+    ok: bool;
+    status: u8;
+    out_len: u64;
+    budget: u64;
+    cycle_application_id: u32;
+}
+
 public machine push_unique_u32(
     items: @mutable [u32],
     len: u64,
     value: u32
 ) -> PushUniqueResult
     requires len <= items.length
-    terminates?
 {
     match contains (items, len, value, 0) {
         true -> PushUniqueResult { ok: true, inserted: false, new_len: len },
@@ -61,7 +68,7 @@ public machine push_unique_u32(
     ) -> bool
         requires n <= xs.length
         requires i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true ->
@@ -77,9 +84,7 @@ public machine push_unique_u32(
 machine find_job(
     jobs: @[JobDependencySlice],
     app_id: u32
-) -> u64
-    terminates?
-{
+) -> u64 {
     scan(jobs, app_id, 0)
 
     machine scan(
@@ -88,7 +93,7 @@ machine find_job(
         i: u64
     ) -> u64
         requires i <= js.length
-        terminates?
+        terminates by js.length - i
     {
         transition i < js.length {
             true ->
@@ -104,13 +109,26 @@ machine find_job(
 machine fail_order(
     status: u8,
     cycle_id: u32
-) -> ExecutionOrderResult
-    terminates?
-{
+) -> ExecutionOrderResult {
     ExecutionOrderResult {
         ok: false,
         status: status,
         count: 0,
+        cycle_application_id: cycle_id
+    }
+}
+
+machine fail_dfs(
+    status: u8,
+    cycle_id: u32
+) -> DfsSubtreeResult
+    ensures result.out_len == 0u64
+{
+    DfsSubtreeResult {
+        ok: false,
+        status: status,
+        out_len: 0u64,
+        budget: 0u64,
         cycle_application_id: cycle_id
     }
 }
@@ -124,9 +142,7 @@ public machine compute_execution_order(
     stack_pos: @mutable [u64],
     stack_edge: @mutable [u64],
     out_order: @mutable [u64]
-) -> ExecutionOrderResult
-    terminates?
-{
+) -> ExecutionOrderResult {
     let n: u64 = jobs.length;
     match state.length < n || stack_pos.length < n || stack_edge.length < n || out_order.length < n {
         true -> fail_order(ORDER_SCRATCH_TOO_SMALL, 0u32),
@@ -160,7 +176,7 @@ public machine compute_execution_order(
     )
         requires n <= st.length
         requires i <= n
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -189,7 +205,7 @@ public machine compute_execution_order(
         requires js.length <= s_edge.length
         requires js.length <= out.length
         requires out_len <= js.length
-        terminates?
+        terminates by js.length - root
     {
         transition root < js.length {
             true ->
@@ -199,7 +215,11 @@ public machine compute_execution_order(
                         st[root] = STATE_VISITING;
                         s_pos[0] = root;
                         s_edge[0] = 0;
-                        dfs(js, ds, st, s_pos, s_edge, out, root, 1, out_len, budget)
+                        let step: DfsSubtreeResult = dfs(js, ds, st, s_pos, s_edge, out, 1, out_len, budget);
+                        match step.ok {
+                            true -> outer(js, ds, st, s_pos, s_edge, out, root + 1, step.out_len, step.budget),
+                            _ -> fail_order(step.status, step.cycle_application_id)
+                        }
                     }
                 },
             _ -> ExecutionOrderResult {
@@ -218,19 +238,18 @@ public machine compute_execution_order(
         s_pos: @mutable [u64],
         s_edge: @mutable [u64],
         out: @mutable [u64],
-        root: u64,
         sp: u64,
         out_len: u64,
         budget: u64
-    ) -> ExecutionOrderResult
-        requires root < js.length
+    ) -> DfsSubtreeResult
         requires js.length <= st.length
         requires js.length <= s_pos.length
         requires js.length <= s_edge.length
         requires js.length <= out.length
         requires sp <= js.length
         requires out_len <= js.length
-        terminates?
+        ensures result.out_len <= js.length
+        terminates by budget
     {
         transition sp > 0 && budget > 0 {
             true -> {
@@ -246,9 +265,9 @@ public machine compute_execution_order(
                                     true -> {
                                         st[pos] = STATE_COMPLETED;
                                         out[out_len] = pos;
-                                        dfs(js, ds, st, s_pos, s_edge, out, root, top, out_len + 1, budget - 1)
+                                        dfs(js, ds, st, s_pos, s_edge, out, top, out_len + 1, budget - 1)
                                     },
-                                    _ -> fail_order(ORDER_SCRATCH_TOO_SMALL, 0u32)
+                                    _ -> fail_dfs(ORDER_SCRATCH_TOO_SMALL, 0u32)
                                 },
                             _ ->
                                 match edge < job.deps_len && job.deps_start <= ds.length && job.deps_len <= ds.length - job.deps_start && job.deps_start <= U64_MAX - job.deps_len {
@@ -259,36 +278,42 @@ public machine compute_execution_order(
                                         match dep_pos < js.length {
                                             true ->
                                                 match st[dep_pos] == STATE_VISITING {
-                                                    true -> fail_order(ORDER_DEPENDENCY_CYCLE, dep_id),
+                                                    true -> fail_dfs(ORDER_DEPENDENCY_CYCLE, dep_id),
                                                     _ ->
                                                         match st[dep_pos] == STATE_COMPLETED {
-                                                            true -> dfs(js, ds, st, s_pos, s_edge, out, root, sp, out_len, budget - 1),
+                                                            true -> dfs(js, ds, st, s_pos, s_edge, out, sp, out_len, budget - 1),
                                                             _ ->
                                                                 match sp < js.length {
                                                                     true -> {
                                                                         st[dep_pos] = STATE_VISITING;
                                                                         s_pos[sp] = dep_pos;
                                                                         s_edge[sp] = 0;
-                                                                        dfs(js, ds, st, s_pos, s_edge, out, root, sp + 1, out_len, budget - 1)
+                                                                        dfs(js, ds, st, s_pos, s_edge, out, sp + 1, out_len, budget - 1)
                                                                     },
-                                                                    _ -> fail_order(ORDER_DEPENDENCY_CYCLE, dep_id)
+                                                                    _ -> fail_dfs(ORDER_DEPENDENCY_CYCLE, dep_id)
                                                                 }
                                                         }
                                                 },
-                                            _ -> fail_order(ORDER_DEPENDENCY_NOT_DISCOVERED, dep_id)
+                                            _ -> fail_dfs(ORDER_DEPENDENCY_NOT_DISCOVERED, dep_id)
                                         }
                                     },
-                                    _ -> fail_order(ORDER_INVALID_SLICE, 0u32)
+                                    _ -> fail_dfs(ORDER_INVALID_SLICE, 0u32)
                                 }
                         }
                     },
-                    _ -> fail_order(ORDER_INVALID_SLICE, 0u32)
+                    _ -> fail_dfs(ORDER_INVALID_SLICE, 0u32)
                 }
             },
             _ ->
                 match sp == 0 {
-                    true -> outer(js, ds, st, s_pos, s_edge, out, root + 1, out_len, budget),
-                    _ -> fail_order(ORDER_DEPENDENCY_CYCLE, 0u32)
+                    true -> DfsSubtreeResult {
+                            ok: true,
+                            status: ORDER_OK,
+                            out_len: out_len,
+                            budget: budget,
+                            cycle_application_id: 0u32
+                        },
+                    _ -> fail_dfs(ORDER_DEPENDENCY_CYCLE, 0u32)
                 }
         }
     }
