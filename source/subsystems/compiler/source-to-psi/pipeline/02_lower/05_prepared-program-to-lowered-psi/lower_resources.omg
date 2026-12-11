@@ -376,6 +376,10 @@ public machine spill_borrow_arr_field_index(
         true -> prog.types[et_idx].array_len,
         _ -> 0
     };
+    let array_size: u64 = match is_arr && et_idx < |arena|::MAX_TYPES {
+        true -> prog.types[et_idx].byte_size,
+        _ -> 0
+    };
     let tmp_p: u64 = match bv > 0 && is_arr && arr_len > 0 && ety != |psi|::TY_NONE {
         true ->
             |psi|::push_place(
@@ -411,17 +415,76 @@ public machine spill_borrow_arr_field_index(
     transition st > 0 && lb_tok < 4092 {
         true -> {
             let idx_r: |lcor|::ExprResult = |lidx|::lower_idx_expr(src, prog, ts, lb_tok + 1, base, ir);
-            let ok_rb: bool = idx_r.val_id > 0 && idx_r.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, idx_r.next_tok) == |lex|::TOK_RBRACKET
-                && (expected_ty == |psi|::TY_NONE || |psi|::strip_domains(prog, ety) == |psi|::strip_domains(prog, expected_ty));
-            let rv: u64 = match ok_rb {
-                true -> |lcor|::emit_val_inst(|psi|::OP_INDEX_READ, ety, tmp_p, idx_r.val_id, 0, pos, ir),
-                _ -> 0
-            };
-            match rv > 0 {
-                true -> |lcor|::ExprResult { val_id: rv, type_id: ety, next_tok: idx_r.next_tok + 1 },
+            let valid_index: bool = idx_r.val_id > 0 && idx_r.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, idx_r.next_tok) == |lex|::TOK_RBRACKET;
+            let projected: bool = idx_r.next_tok < 4091 && |lcor|::tok_kind(ts, idx_r.next_tok + 1) == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(
+                ts,
+                idx_r.next_tok + 2
+            ));
+            transition {
+                valid_index && projected && idx_r.next_tok < 4091 && arr_len > 0 ->
+                    read_borrowed_array_element_field(src, prog, ts, tmp_p, idx_r, ety, arr_len, array_size / arr_len, expected_ty, pos, base, ir),
+                valid_index && (expected_ty == |psi|::TY_NONE || |psi|::strip_domains(prog, ety) == |psi|::strip_domains(prog, expected_ty)) && idx_r.next_tok < |lex|::TOK_LAST -> {
+                    let value: u64 = |lcor|::emit_val_inst(|psi|::OP_INDEX_READ, ety, tmp_p, idx_r.val_id, 0, pos, ir);
+                    transition value > 0 {
+                        true -> |lcor|::ExprResult { val_id: value, type_id: ety, next_tok: idx_r.next_tok + 1 },
+                        _ -> |lcor|::err_expr_d(ir, 203, pos)
+                    }
+                },
                 _ -> |lcor|::err_expr_d(ir, 203, pos)
             }
         },
         _ -> |lcor|::err_expr_d(ir, 203, pos)
+    }
+}
+
+// Read a copyable leaf in place. The element itself remains in the borrowed array.
+machine read_borrowed_array_element_field(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    collection: u64,
+    index: |lcor|::ExprResult,
+    element_type: u16,
+    length: u64,
+    stride: u64,
+    expected_type: u16,
+    position: u64,
+    base: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    requires index.next_tok < 4091
+    terminates?
+{
+    let declaration: u64 = |psi|::data_decl_id(|psi|::strip_domains(prog, element_type));
+    let name_token: u64 = index.next_tok + 2;
+    transition declaration > 0 && declaration < |arena|::MAX_DECLS && |psi|::type_domain_mask(prog, element_type) == 0 && (prog.decls[declaration].flags & |arena|::FLAG_IS_SUM) == 0 {
+        true -> {
+            let field: |lcor|::FieldInfo = |llfp|::find_data_field(
+                src,
+                prog,
+                declaration,
+                |lcor|::tok_abs_start(ts, name_token, base),
+                |lcor|::tok_len(ts, name_token)
+            );
+            let carrier: u16 = |psi|::strip_domains(prog, field.type_id);
+            let scalar: bool = |psi|::int_bit_width(carrier) > 0 || |psi|::is_float_type(carrier) || carrier == |psi|::TY_BOOL;
+            transition field.found && scalar && field.byte_off < stride {
+                true ->
+                    |llfp|::emit_array_field_read(
+                        name_token + 1,
+                        position,
+                        collection,
+                        index.val_id,
+                        field.byte_off,
+                        stride,
+                        length,
+                        field.type_id,
+                        expected_type,
+                        ir
+                    ),
+                _ -> |lcor|::err_expr_d(ir, 203, position)
+            }
+        },
+        _ -> |lcor|::err_expr_d(ir, 203, position)
     }
 }
