@@ -138,37 +138,59 @@ machine test_index_exact_file_imports_and_refusals(
 }
 
 // Identical trait names in other files cannot replace the selected declaration.
-public machine test_satisfaction_file_owner(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool
+public machine test_satisfaction_file_owner(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
     terminates?
 {
     let src: @[u8] = "group.omgother.omgmain.omgpublic trait Group { machine run(); }public trait Group { machine other(); }use group.omg as selected; machine example() satisfies |selected|::Group::run {}use other.omg as selected; machine example() satisfies |selected|::Group::other {}use other.omg as selected; machine example() satisfies |selected|::Group::run {}use other.omg as selected; machine example() satisfies |absent|::Group::run {}";
-    trial(src, 102, 80, 1, ts, prog)
-        && trial(src, 182, 82, 2, ts, prog)
-        && trial(src, 264, 80, 0, ts, prog)
-        && trial(src, 344, 78, 0, ts, prog)
+    trial(src, 102, 80, 1, ts, prog) && trial(src, 182, 82, 2, ts, prog) && trial(src, 264, 80, 0, ts, prog) && trial(src, 344, 78, 0, ts, prog)
 
-    machine trial(src: @[u8], machine_start: u64, machine_len: u64, owner_file: u64,
-                  ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool
+    machine trial(
+        src: @[u8],
+        machine_start: u64,
+        machine_len: u64,
+        owner_file: u64,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena
+    ) -> bool
         terminates?
     {
         |arena|::reset_program(prog);
-        let supplies: bool = |index|::scan_file_in_pkg_deferred(src, 1, 0, 0, 9, 26, 37, ts, prog)
-            && |index|::scan_file_in_pkg_deferred(src, 1, 0, 9, 9, 63, 39, ts, prog);
+        let supplies: bool = |index|::scan_file_in_pkg_deferred(src, 1, 0, 0, 9, 26, 37, ts, prog) && |index|::scan_file_in_pkg_deferred(
+            src,
+            1,
+            0,
+            9,
+            9,
+            63,
+            39,
+            ts,
+            prog
+        );
         let parsed: bool = supplies && |index|::scan_file_in_pkg_deferred(src, 1, 0, 18, 8, machine_start, machine_len, ts, prog);
         let checked: bool = parsed && |index|::finalize_project_refs(src, prog);
         // In all four source windows the file selector begins at byte 55.
         transition {
             !parsed -> false,
             owner_file == 0 -> !checked && !prog.ok && prog.err_pos >= machine_start && prog.err_pos - machine_start == 55,
-            checked && prog.ok && prog.decl_count > 0 && prog.decl_count < |arena|::MAX_DECLS -> selected_requirement(prog, prog.decls[prog.decl_count].const_val, owner_file),
+            checked && prog.ok && prog.decl_count > 0 && prog.decl_count < |arena|::MAX_DECLS ->
+                selected_requirement(prog, prog.decls[prog.decl_count].const_val, owner_file),
             _ -> false
         }
     }
-    machine selected_requirement(prog: @|pops|::ProgramArena, requirement: u64, owner_file: u64) -> bool
+    machine selected_requirement(
+        prog: @|pops|::ProgramArena,
+        requirement: u64,
+        owner_file: u64
+    ) -> bool
         terminates?
     {
         transition requirement > 0 && requirement <= prog.decl_count && requirement < |arena|::MAX_DECLS {
-            true -> { prog.decls[requirement].file_id == owner_file && prog.decls[requirement].kind == |arena|::DECL_MACHINE },
+            true -> {
+                prog.decls[requirement].file_id == owner_file && prog.decls[requirement].kind == |arena|::DECL_MACHINE
+            },
             _ -> false
         }
     }
@@ -260,7 +282,7 @@ machine test_index_nested_machine_scopes_and_layout(
     terminates?
 {
     // Positive 1: depth-3 nested machines (`outer` -> `mid` -> `inner`) plus sibling `sib` retain exact `parent_decl` chain.
-    let pos_d3: [u8; 152] = "machine outer(x: u64) -> u64 { mid(x) machine mid(y: u64) -> u64 { inner(y) machine inner(z: u64) -> u64 { sib(z) } } machine sib(w: u64) -> u64 { w } }";
+    let pos_d3: [u8; 164] = "machine outer(machine: u64) -> u64 { mid(machine) machine mid(y: u64) -> u64 { inner(y) machine inner(z: u64) -> u64 { sib(z) } } machine sib(w: u64) -> u64 { w } }";
     let ok_d3: bool = |index|::scan_file(@pos_d3[..], ts, prog) && prog.ok && prog.decl_count == 4 && prog.decls[1].parent_decl == 0 && prog.decls[2].parent_decl == 1
         && prog.decls[3].parent_decl == 2 && prog.decls[4].parent_decl == 1;
 
