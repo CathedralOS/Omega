@@ -41,18 +41,13 @@ impl TerminalExecution<'_> {
         };
         let mut path = vec![StructuralPathSegment::Field(field.schema_field)];
         path.extend_from_slice(&ram.projection);
-        let selected = project_structural_value(&self.structural_types(), &ram.source, &path)?;
-        let region = terminal_semantics::reference_storage_region(
-            self.structural_types().values(),
-            ram.source.structural_type,
-            &path,
-        )
-        .ok_or(malformed())?;
-        let (size, _) = terminal_semantics::reference_storage_layout(
-            self.structural_types().values(),
-            value_type,
-        )
-        .ok_or(malformed())?;
+        let types = self.structural_types();
+        let selected = project_structural_value(&types, &ram.source, &path)?;
+        let region =
+            terminal_semantics::reference_storage_region(types, ram.source.structural_type, &path)
+                .ok_or(malformed())?;
+        let (size, _) =
+            terminal_semantics::reference_storage_layout(types, value_type).ok_or(malformed())?;
         let end = region.byte_offset.checked_add(size).ok_or(malformed())?;
         if selected.structural_type != value_type
             || region.scalar.is_some()

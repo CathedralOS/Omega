@@ -1,0 +1,154 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/memory/references/aggregate_views.rs
+//
+// Aggregate view region bounds fitting, subrange translation with overflow
+// protection, single addressable scalar-cell fast-path matching, and
+// bit-interval intersection for scalar storage fragments.
+
+public const AGGREGATE_TIP_INVALID: u8 = 0u8;
+public const AGGREGATE_TIP_SCALAR_CELL: u8 = 1u8;
+public const AGGREGATE_TIP_SCALAR_REGION: u8 = 2u8;
+public const AGGREGATE_TIP_AGGREGATE: u8 = 3u8;
+
+public const U64_MAXIMUM: u64 = 18446744073709551615u64;
+
+public data AggregateViewRegion [copy] {
+    structural_type: u64;
+    byte_offset: u64;
+    byte_length: u64;
+}
+
+public data SelectedSubregion [copy] {
+    byte_offset: u64;
+    byte_length: u64;
+    is_scalar: bool;
+}
+
+public data SingleFragmentMatch [copy] {
+    fragment_count: u64;
+    addressable_cell: bool;
+    fragment_bit_offset: u64;
+    source_bit_offset: u64;
+    fragment_bit_length: u64;
+    stored_scalar_byte_width: u64;
+}
+
+public data TranslatedAggregateRegion [copy] {
+    tip_kind: u8;
+    translated_byte_offset: u64;
+    translated_byte_length: u64;
+}
+
+public data BitOverlapResult [copy] {
+    overlaps: bool;
+    overlap_start_bit: u64;
+    overlap_bit_length: u64;
+}
+
+public machine aggregate_view_region_fits(
+    view_region: AggregateViewRegion,
+    declared_view_size: u64,
+    declared_backing_size: u64
+) -> bool {
+    view_region.byte_length == declared_view_size && view_region.byte_length <= declared_backing_size && view_region.byte_offset <= declared_backing_size - view_region.byte_length
+}
+
+public machine single_fragment_matches_direct_scalar_cell(
+    translated_byte_offset: u64,
+    selected_byte_length: u64,
+    fragment: SingleFragmentMatch
+) -> bool {
+    let max_bytes_for_bits: u64 = U64_MAXIMUM / 8u64;
+    match translated_byte_offset <= max_bytes_for_bits && selected_byte_length <= max_bytes_for_bits {
+        false -> false,
+        true ->
+            fragment.fragment_count == 1u64 && fragment.addressable_cell && fragment.fragment_bit_offset == translated_byte_offset * 8u64 && fragment.source_bit_offset == 0u64
+                && fragment.fragment_bit_length == selected_byte_length * 8u64 && fragment.stored_scalar_byte_width == selected_byte_length
+    }
+}
+
+public machine translate_aggregate_view_region(
+    view_region: AggregateViewRegion,
+    declared_view_size: u64,
+    declared_backing_size: u64,
+    selected_subregion: SelectedSubregion,
+    fragment_match: SingleFragmentMatch
+) -> TranslatedAggregateRegion {
+    let fits_backing: bool = aggregate_view_region_fits(view_region, declared_view_size, declared_backing_size);
+    let fits_view: bool = selected_subregion.byte_length <= view_region.byte_length && selected_subregion.byte_offset <= view_region.byte_length - selected_subregion.byte_length;
+    match fits_backing && fits_view && view_region.byte_offset <= U64_MAXIMUM - selected_subregion.byte_offset {
+        false -> TranslatedAggregateRegion {
+                tip_kind: AGGREGATE_TIP_INVALID,
+                translated_byte_offset: 0u64,
+                translated_byte_length: 0u64
+            },
+        true -> {
+            let translated_offset: u64 = view_region.byte_offset + selected_subregion.byte_offset;
+            match selected_subregion.is_scalar {
+                false ->
+                    TranslatedAggregateRegion {
+                        tip_kind: AGGREGATE_TIP_AGGREGATE,
+                        translated_byte_offset: translated_offset,
+                        translated_byte_length: selected_subregion.byte_length
+                    },
+                true ->
+                    match single_fragment_matches_direct_scalar_cell(translated_offset, selected_subregion.byte_length, fragment_match) {
+                        true ->
+                            TranslatedAggregateRegion {
+                                tip_kind: AGGREGATE_TIP_SCALAR_CELL,
+                                translated_byte_offset: translated_offset,
+                                translated_byte_length: selected_subregion.byte_length
+                            },
+                        false ->
+                            TranslatedAggregateRegion {
+                                tip_kind: AGGREGATE_TIP_SCALAR_REGION,
+                                translated_byte_offset: translated_offset,
+                                translated_byte_length: selected_subregion.byte_length
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine max_u64(
+    left_value: u64,
+    right_value: u64
+) -> u64 {
+    match left_value >= right_value {
+        true -> left_value,
+        false -> right_value
+    }
+}
+
+machine min_u64(
+    left_value: u64,
+    right_value: u64
+) -> u64 {
+    match left_value <= right_value {
+        true -> left_value,
+        false -> right_value
+    }
+}
+
+public machine compute_bit_interval_overlap(
+    region_start_bit: u64,
+    region_end_bit: u64,
+    target_start_bit: u64,
+    target_end_bit: u64
+) -> BitOverlapResult {
+    let overlap_start: u64 = max_u64(region_start_bit, target_start_bit);
+    let overlap_end: u64 = min_u64(region_end_bit, target_end_bit);
+    match overlap_start < overlap_end {
+        false -> BitOverlapResult {
+                overlaps: false,
+                overlap_start_bit: 0u64,
+                overlap_bit_length: 0u64
+            },
+        true -> BitOverlapResult {
+                overlaps: true,
+                overlap_start_bit: overlap_start,
+                overlap_bit_length: overlap_end - overlap_start
+            }
+    }
+}

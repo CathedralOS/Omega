@@ -37,7 +37,7 @@ impl AggregateViewRegion {
         Some(Self {
             structural_type,
             byte_offset: 0,
-            byte_length: reference_storage_size(types.values(), structural_type)?,
+            byte_length: reference_storage_size(*types, structural_type)?,
         })
     }
 
@@ -46,8 +46,8 @@ impl AggregateViewRegion {
         types: &ProgramDeclarations<'_, terminal_psi::StructuralTypeDeclaration>,
         backing: StructuralTypeId,
     ) -> bool {
-        reference_storage_size(types.values(), self.structural_type) == Some(self.byte_length)
-            && reference_storage_size(types.values(), backing).is_some_and(|size| {
+        reference_storage_size(*types, self.structural_type) == Some(self.byte_length)
+            && reference_storage_size(*types, backing).is_some_and(|size| {
                 self.byte_offset
                     .checked_add(self.byte_length)
                     .is_some_and(|end| end <= size)
@@ -64,7 +64,7 @@ pub(crate) fn translate_aggregate_view_path(
     if !view.fits(types, backing) {
         return None;
     }
-    let selected = reference_storage_region(types.values(), view.structural_type, path)?;
+    let selected = reference_storage_region(*types, view.structural_type, path)?;
     if selected.byte_offset.checked_add(selected.byte_length)? > view.byte_length {
         return None;
     }
@@ -196,8 +196,7 @@ fn collect_scalar_fragments(
     if path.len() >= 128 {
         return None;
     }
-    if let Some(selected) = terminal_semantics::reference_scalar_storage(types.values(), root, path)
-    {
+    if let Some(selected) = terminal_semantics::reference_scalar_storage(*types, root, path) {
         let mut append =
             |scalar, bit_offset: u64, source_bit_offset, bit_length: u64, addressable_cell| {
                 let last = bit_offset.checked_add(bit_length)?;
@@ -251,7 +250,7 @@ fn collect_scalar_fragments(
         }
         return Some(());
     }
-    let region = reference_storage_region(types.values(), root, path)?;
+    let region = reference_storage_region(*types, root, path)?;
     let region_start = region.byte_offset.checked_mul(8)?;
     let region_end = region
         .byte_offset
@@ -336,12 +335,12 @@ fn collect_scalar_fragments(
             length: terminal_psi::ArrayExtent::Literal(length),
         } if *length != 0 => {
             path.push(StructuralPathSegment::FixedIndex(0));
-            let first = reference_storage_region(types.values(), root, path)?;
+            let first = reference_storage_region(*types, root, path)?;
             let stride = if *length == 1 {
                 first.byte_length
             } else {
                 *path.last_mut()? = StructuralPathSegment::FixedIndex(1);
-                reference_storage_region(types.values(), root, path)?
+                reference_storage_region(*types, root, path)?
                     .byte_offset
                     .checked_sub(first.byte_offset)?
             };
@@ -379,9 +378,8 @@ pub(crate) fn translate_aggregate_view_field(
     path: &[CanonicalStructuralPathSegment],
     field: StructuralFieldId,
 ) -> Option<(Vec<CanonicalStructuralPathSegment>, StructuralFieldId)> {
-    let carrier = record_field_carrier(types.values(), view.structural_type, path)?;
-    let declaration =
-        observed_field_declaration(types.values(), view.structural_type, path, field)?;
+    let carrier = record_field_carrier(*types, view.structural_type, path)?;
+    let declaration = observed_field_declaration(*types, view.structural_type, path, field)?;
     let mut logical = carrier.path;
     logical.push(StructuralPathSegment::Field(declaration.identity));
     let (translated, _) = translate_aggregate_view_path(types, view, backing, &logical)?;
@@ -407,10 +405,10 @@ pub(crate) fn backing_scalar_path(
         }
         if field.field_type.scalar_type().is_some() {
             let (mut canonical, field) =
-                static_field_projection(types.values(), backing, prefix, field.id)?;
+                static_field_projection(*types, backing, prefix, field.id)?;
             canonical.push(CanonicalStructuralPathSegment::Field(field.id));
             return Some(canonical);
         }
     }
-    terminal_semantics::canonical_primitive_path(types.values(), backing, path)
+    terminal_semantics::canonical_primitive_path(*types, backing, path)
 }

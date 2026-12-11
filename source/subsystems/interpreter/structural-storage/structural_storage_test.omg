@@ -1,6 +1,7 @@
 // Unit tests for interpreter structural storage, original allocation
 // resolution, and scalar array binding retirement/GC.
 
+use aggregate_view_regions.omg as avr;
 use runtime_structural_storage.omg as ss;
 use original_allocation.omg as oa;
 use scalar_array_bindings.omg as sab;
@@ -381,4 +382,54 @@ machine test_leaf_validation_atomic_policy_and_array_range()
         && |sc|::validate_leaf_value(case_mismatch) == |sc|::VALIDATE_KIND_MISMATCH && !|sc|::include_atomic_leaf(false, |sc|::ACCESS_SHARED)
         && |sc|::include_atomic_leaf(true, |sc|::ACCESS_SHARED) && |sc|::include_atomic_leaf(false, |sc|::ACCESS_MUTABLE) && r_all.start == 0u64
         && r_all.end == 10u64 && r_one.start == 4u64 && r_one.end == 5u64 && r_oob.start == 0u64 && r_oob.end == 0u64);
+}
+
+machine test_aggregate_view_region_translation_and_bit_overlap()
+    satisfies InterpreterStructuralStorageTests::run
+    crashes? Trap
+{
+    let view_region: |avr|::AggregateViewRegion = |avr|::AggregateViewRegion {
+        structural_type: 10u64,
+        byte_offset: 8u64,
+        byte_length: 16u64
+    };
+    assert_true(|avr|::aggregate_view_region_fits(view_region, 16u64, 32u64));
+    assert_true(!|avr|::aggregate_view_region_fits(view_region, 16u64, 20u64));
+    assert_true(!|avr|::aggregate_view_region_fits(view_region, 12u64, 32u64));
+
+    let scalar_subregion: |avr|::SelectedSubregion = |avr|::SelectedSubregion { byte_offset: 4u64, byte_length: 4u64, is_scalar: true };
+    let direct_cell: |avr|::SingleFragmentMatch = |avr|::SingleFragmentMatch {
+        fragment_count: 1u64,
+        addressable_cell: true,
+        fragment_bit_offset: 96u64,
+        source_bit_offset: 0u64,
+        fragment_bit_length: 32u64,
+        stored_scalar_byte_width: 4u64
+    };
+    let split_fragments: |avr|::SingleFragmentMatch = |avr|::SingleFragmentMatch {
+        fragment_count: 2u64,
+        addressable_cell: true,
+        fragment_bit_offset: 96u64,
+        source_bit_offset: 0u64,
+        fragment_bit_length: 16u64,
+        stored_scalar_byte_width: 4u64
+    };
+    let cell_tip: |avr|::TranslatedAggregateRegion = |avr|::translate_aggregate_view_region(view_region, 16u64, 32u64, scalar_subregion, direct_cell);
+    assert_true(cell_tip.tip_kind == |avr|::AGGREGATE_TIP_SCALAR_CELL && cell_tip.translated_byte_offset == 12u64 && cell_tip.translated_byte_length == 4u64);
+
+    let region_tip: |avr|::TranslatedAggregateRegion = |avr|::translate_aggregate_view_region(view_region, 16u64, 32u64, scalar_subregion, split_fragments);
+    assert_true(region_tip.tip_kind == |avr|::AGGREGATE_TIP_SCALAR_REGION && region_tip.translated_byte_offset == 12u64 && region_tip.translated_byte_length == 4u64);
+
+    let aggregate_subregion: |avr|::SelectedSubregion = |avr|::SelectedSubregion { byte_offset: 8u64, byte_length: 8u64, is_scalar: false };
+    let agg_tip: |avr|::TranslatedAggregateRegion = |avr|::translate_aggregate_view_region(view_region, 16u64, 32u64, aggregate_subregion, split_fragments);
+    assert_true(agg_tip.tip_kind == |avr|::AGGREGATE_TIP_AGGREGATE && agg_tip.translated_byte_offset == 16u64 && agg_tip.translated_byte_length == 8u64);
+
+    let oob_subregion: |avr|::SelectedSubregion = |avr|::SelectedSubregion { byte_offset: 12u64, byte_length: 8u64, is_scalar: false };
+    let bad_tip: |avr|::TranslatedAggregateRegion = |avr|::translate_aggregate_view_region(view_region, 16u64, 32u64, oob_subregion, split_fragments);
+    assert_true(bad_tip.tip_kind == |avr|::AGGREGATE_TIP_INVALID);
+
+    let overlap: |avr|::BitOverlapResult = |avr|::compute_bit_interval_overlap(16u64, 64u64, 32u64, 96u64);
+    let disjoint: |avr|::BitOverlapResult = |avr|::compute_bit_interval_overlap(0u64, 16u64, 16u64, 32u64);
+    assert_true(overlap.overlaps && overlap.overlap_start_bit == 32u64 && overlap.overlap_bit_length == 32u64);
+    assert_true(!disjoint.overlaps);
 }

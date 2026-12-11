@@ -274,7 +274,7 @@ impl TerminalExecution<'_> {
         }
         let path = [StructuralPathSegment::FixedIndex(index)];
         let Some(structural_type) = terminal_semantics::primitive_projection_declaration(
-            self.structural_types().values(),
+            self.structural_types(),
             source.value.structural_type,
             &path,
         ) else {
@@ -325,9 +325,7 @@ impl TerminalExecution<'_> {
         };
         if let Some(home) = &source.collection_home {
             let types = self.structural_types();
-            if reference_storage_region(types.values(), source.value.structural_type, path)
-                .is_some()
-            {
+            if reference_storage_region(types, source.value.structural_type, path).is_some() {
                 let mut selected_home = home.clone();
                 selected_home.path.extend_from_slice(path);
                 match types
@@ -468,8 +466,7 @@ impl TerminalExecution<'_> {
             return Ok(None);
         };
         let types = self.structural_types();
-        let Some(selected) =
-            reference_storage_region(types.values(), region.value.structural_type, path)
+        let Some(selected) = reference_storage_region(types, region.value.structural_type, path)
         else {
             return Ok(None);
         };

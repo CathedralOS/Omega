@@ -48,7 +48,7 @@ impl TerminalExecution<'_> {
                     }
                     let owner = arguments.get(&parameter.place).ok_or(malformed())?;
                     let binding = terminal_semantics::bind_reference_origin(
-                        self.structural_types().values(),
+                        self.structural_types(),
                         owner.structural_type,
                         source,
                     )
@@ -170,7 +170,7 @@ impl TerminalExecution<'_> {
                     };
                     let referent_type = package_referent.unwrap_or(referent_type);
                     let endpoint = terminal_semantics::reference_origin_type(
-                        self.structural_types().values(),
+                        self.structural_types(),
                         presentation,
                         binding.suffix,
                     );
@@ -402,7 +402,7 @@ impl TerminalExecution<'_> {
                     continue;
                 };
                 let endpoint = terminal_semantics::reference_origin_type(
-                    self.structural_types().values(),
+                    self.structural_types(),
                     *carrier_type,
                     path,
                 )
