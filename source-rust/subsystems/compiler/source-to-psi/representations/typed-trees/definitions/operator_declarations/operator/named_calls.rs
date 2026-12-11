@@ -43,6 +43,9 @@ pub fn resolve_named_expression_call<'program>(
     if call.target_symbol.is_valid() {
         return program.operator_definition_by_symbol(call.target_symbol);
     }
+    if program.operators().is_empty() && program.machine_token_bindings().is_empty() {
+        return None;
+    }
     let static_receiver_segments = expression_static_receiver_segments(program, call);
     let has_value_receiver = call.receiver.is_valid() && static_receiver_segments.is_none();
     let argument_handles = program.expression_table.expression_handles(call.arguments);
@@ -85,6 +88,9 @@ pub fn named_expression_call_candidates<'program>(
             .chain(program.machine_token_bindings_by_symbol(call.target_symbol))
             .collect();
     }
+    if program.operators().is_empty() && program.machine_token_bindings().is_empty() {
+        return Vec::new();
+    }
     let static_receiver_segments = expression_static_receiver_segments(program, call);
     let has_value_receiver = call.receiver.is_valid() && static_receiver_segments.is_none();
     let argument_handles = program.expression_table.expression_handles(call.arguments);
@@ -117,8 +123,13 @@ fn named_operator_is_visible_candidate(
     argument_count: usize,
     has_value_receiver: bool,
 ) -> bool {
-    named_operator_path_matches_call(program, operator, static_receiver_segments, target_name)
-        && named_operator_arity_fits_call(program, operator, argument_count, has_value_receiver)
+    named_operator_arity_fits_call(program, operator, argument_count, has_value_receiver)
+        && named_operator_path_matches_call(
+            program,
+            operator,
+            static_receiver_segments,
+            target_name,
+        )
         && program
             .symbols
             .source_reference_can_see_symbol(use_site, operator.symbol)
@@ -128,12 +139,15 @@ pub fn selected_named_expression_call_has_no_runtime_receiver(
     program: &TypedTrees,
     call: &crate::source_state::expression::TableCallExpression,
 ) -> bool {
+    let arguments = program.expression_table.expression_handles(call.arguments);
+    if arguments.len() != call.arguments.count() as usize {
+        return false;
+    }
     let Some(operator) = resolve_named_expression_call(program, call) else {
         return false;
     };
     let parameters = program.operator_parameters(operator);
-    let arguments = program.expression_table.expression_handles(call.arguments);
-    if arguments.len() != call.arguments.count() as usize || arguments.len() != parameters.len() {
+    if arguments.len() != parameters.len() {
         return false;
     }
     if !call.receiver.is_valid() {
@@ -192,6 +206,9 @@ pub fn named_statement_call_candidates<'program>(
         return program
             .operator_definitions_by_symbol(call.target_symbol)
             .collect();
+    }
+    if program.operators().is_empty() {
+        return Vec::new();
     }
     let static_segments = statement_static_receiver_segments(program, call);
     let has_value_receiver = !program

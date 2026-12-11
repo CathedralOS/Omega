@@ -1,0 +1,142 @@
+// Arity-first named operator candidate filtering and single-pass unique call resolution.
+// Mirrors source-rust/.../typed-trees/definitions/operator_declarations/operator/named_calls.rs.
+
+public data OperatorCandidate [copy] {
+    symbol: u64;
+    param_count: u64;
+    namespace_tag: u64;
+    target_tag: u64;
+    visible_at_site: bool;
+}
+
+public data CallResolution [copy] {
+    // 0 = None, 1 = Unique, 2 = Ambiguous
+    status: u64;
+    symbol: u64;
+}
+
+// Module(1), BuiltinType(2), Data(3), Domain(4), Machine(5), Trait(6)
+public machine is_static_namespace_kind(
+    kind_tag: u64
+) -> bool {
+    kind_tag >= 1u64 && kind_tag <= 6u64
+}
+
+public machine named_operator_arity_fits(
+    param_count: u64,
+    argument_count: u64,
+    has_value_receiver: bool
+) -> bool
+    requires argument_count < 1000000u64
+{
+    match has_value_receiver {
+        true -> param_count == argument_count + 1u64,
+        false -> param_count == argument_count
+    }
+}
+
+// Check cheap O(1) arity first, then target/namespace match, then visibility.
+public machine named_operator_is_visible_candidate(
+    op: OperatorCandidate,
+    has_static_receiver: bool,
+    static_namespace_tag: u64,
+    target_tag: u64,
+    argument_count: u64,
+    has_value_receiver: bool
+) -> bool
+    requires argument_count < 1000000u64
+{
+    match named_operator_arity_fits(op.param_count, argument_count, has_value_receiver) {
+        false -> false,
+        true ->
+            match op.target_tag == target_tag {
+                false -> false,
+                true ->
+                    match has_static_receiver {
+                        true -> op.namespace_tag == static_namespace_tag && op.visible_at_site,
+                        false -> op.visible_at_site
+                    }
+            }
+    }
+}
+
+machine resolve_unique_loop(
+    operators: @[OperatorCandidate],
+    idx: u64,
+    len: u64,
+    has_static_receiver: bool,
+    static_namespace_tag: u64,
+    target_tag: u64,
+    argument_count: u64,
+    has_value_receiver: bool,
+    found_any: bool,
+    found_symbol: u64
+) -> CallResolution
+    requires idx <= len
+    requires len <= operators.length
+    requires argument_count < 1000000u64
+    terminates by len - idx
+{
+    match idx < len {
+        false ->
+            match found_any {
+                true -> CallResolution { status: 1u64, symbol: found_symbol },
+                false -> CallResolution { status: 0u64, symbol: 0u64 }
+            },
+        true -> {
+            let op: OperatorCandidate = operators[idx];
+            match named_operator_is_visible_candidate(op, has_static_receiver, static_namespace_tag, target_tag, argument_count, has_value_receiver) {
+                false ->
+                    resolve_unique_loop(
+                        operators,
+                        idx + 1u64,
+                        len,
+                        has_static_receiver,
+                        static_namespace_tag,
+                        target_tag,
+                        argument_count,
+                        has_value_receiver,
+                        found_any,
+                        found_symbol
+                    ),
+                true ->
+                    match found_any {
+                        true -> CallResolution { status: 2u64, symbol: 0u64 },
+                        false ->
+                            resolve_unique_loop(
+                                operators,
+                                idx + 1u64,
+                                len,
+                                has_static_receiver,
+                                static_namespace_tag,
+                                target_tag,
+                                argument_count,
+                                has_value_receiver,
+                                true,
+                                op.symbol
+                            )
+                    }
+            }
+        }
+    }
+}
+
+public machine resolve_named_expression_call(
+    operators: @[OperatorCandidate],
+    len: u64,
+    is_runtime_call: bool,
+    has_static_receiver: bool,
+    static_namespace_tag: u64,
+    target_tag: u64,
+    argument_count: u64,
+    has_value_receiver: bool
+) -> CallResolution
+    requires len <= operators.length
+    requires argument_count < 1000000u64
+{
+    match is_runtime_call || len == 0u64 {
+        true -> CallResolution { status: 0u64, symbol: 0u64 },
+        false ->
+            resolve_unique_loop(operators, 0u64, len, has_static_receiver, static_namespace_tag, target_tag, argument_count, has_value_receiver, false, 0u64)
+    }
+}

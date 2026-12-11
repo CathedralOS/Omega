@@ -128,6 +128,10 @@ impl ExpressionTable {
         self.build_selection_requests.insert(call)
     }
 
+    pub fn has_build_selection_requests(&self) -> bool {
+        !self.build_selection_requests.is_empty()
+    }
+
     pub fn build_selection_call(
         &self,
         call: Handle<BuildSelectionCall>,

@@ -1,0 +1,126 @@
+use selection_census.omg as cen;
+use named_call_resolution.omg as ncr;
+
+public trait SelectionCensusAndNamedCallsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_selection_census_pre_sized_chain_and_dirty_clear()
+    satisfies SelectionCensusAndNamedCallsTests::run
+    crashes? Trap
+{
+    mutable heads: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let empty_link: |cen|::VisitedLink = |cen|::VisitedLink { arena_index: 0u64, generation: 0u64, previous: 0u64 };
+    mutable visited: [|cen|::VisitedLink; 8] = [
+        empty_link,
+        empty_link,
+        empty_link,
+        empty_link,
+        empty_link,
+        empty_link,
+        empty_link,
+        empty_link
+    ];
+
+    // Insert (slot 2, gen 1)
+    let r1: |cen|::MarkResult = |cen|::census_mark_expression(@mutable heads[..], @mutable visited[..], 0u64, 2u64, 1u64);
+    require_true(r1.inserted);
+    require_true(r1.visited_len == 1u64);
+
+    // Duplicate (slot 2, gen 1) rejected
+    let r2: |cen|::MarkResult = |cen|::census_mark_expression(@mutable heads[..], @mutable visited[..], 1u64, 2u64, 1u64);
+    require_true(!r2.inserted);
+    require_true(r2.visited_len == 1u64);
+
+    // Distinct generation on same page slot (slot 2, gen 2) chains cleanly
+    let r3: |cen|::MarkResult = |cen|::census_mark_expression(@mutable heads[..], @mutable visited[..], 1u64, 2u64, 2u64);
+    require_true(r3.inserted);
+    require_true(r3.visited_len == 2u64);
+
+    // Earlier entry in chain (slot 2, gen 1) is still detected as duplicate
+    let r4: |cen|::MarkResult = |cen|::census_mark_expression(@mutable heads[..], @mutable visited[..], 2u64, 2u64, 1u64);
+    require_true(!r4.inserted);
+
+    // Dirty-only clear resets touched head slot 2
+    |cen|::census_clear_dirty(@mutable heads[..], @visited[..], 2u64);
+    require_true(heads[2u64] == 0u64);
+
+    // After clear, (slot 2, gen 1) inserts fresh
+    let r5: |cen|::MarkResult = |cen|::census_mark_expression(@mutable heads[..], @mutable visited[..], 0u64, 2u64, 1u64);
+    require_true(r5.inserted);
+    require_true(r5.visited_len == 1u64);
+}
+
+public machine test_named_call_arity_first_unique_and_ambiguous_resolution()
+    satisfies SelectionCensusAndNamedCallsTests::run
+    crashes? Trap
+{
+    require_true(|ncr|::is_static_namespace_kind(1u64));
+    require_true(|ncr|::is_static_namespace_kind(6u64));
+    require_true(!|ncr|::is_static_namespace_kind(0u64));
+    require_true(!|ncr|::is_static_namespace_kind(7u64));
+
+    let ops: [|ncr|::OperatorCandidate; 4] = [
+        |ncr|::OperatorCandidate {
+            symbol: 10u64,
+            param_count: 1u64,
+            namespace_tag: 50u64,
+            target_tag: 7u64,
+            visible_at_site: true
+        },
+        |ncr|::OperatorCandidate {
+            symbol: 20u64,
+            param_count: 2u64,
+            namespace_tag: 50u64,
+            target_tag: 7u64,
+            visible_at_site: true
+        },
+        |ncr|::OperatorCandidate {
+            symbol: 30u64,
+            param_count: 2u64,
+            namespace_tag: 60u64,
+            target_tag: 7u64,
+            visible_at_site: true
+        },
+        |ncr|::OperatorCandidate {
+            symbol: 40u64,
+            param_count: 2u64,
+            namespace_tag: 50u64,
+            target_tag: 7u64,
+            visible_at_site: false
+        }
+    ];
+
+    // Value receiver + 1 arg -> arity 2, scoped to namespace 50 -> unique symbol 20 (symbol 40 invisible)
+    let r1: |ncr|::CallResolution = |ncr|::resolve_named_expression_call(@ops[..], 4u64, false, true, 50u64, 7u64, 1u64, true);
+    require_true(r1.status == 1u64);
+    require_true(r1.symbol == 20u64);
+
+    // Unqualified call with 2 args -> matches both symbol 20 and symbol 30 -> ambiguous (2)
+    let r2: |ncr|::CallResolution = |ncr|::resolve_named_expression_call(@ops[..], 4u64, false, false, 0u64, 7u64, 2u64, false);
+    require_true(r2.status == 2u64);
+
+    // Runtime call short-circuits to None (0)
+    let r3: |ncr|::CallResolution = |ncr|::resolve_named_expression_call(@ops[..], 4u64, true, true, 50u64, 7u64, 1u64, true);
+    require_true(r3.status == 0u64);
+
+    // Empty operators fast path returns None (0)
+    let r4: |ncr|::CallResolution = |ncr|::resolve_named_expression_call(@ops[..], 0u64, false, false, 0u64, 7u64, 1u64, false);
+    require_true(r4.status == 0u64);
+}

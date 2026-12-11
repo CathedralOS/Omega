@@ -47,10 +47,13 @@ pub fn visit_build_selection_occurrences<'a>(
     machines: impl IntoIterator<Item = &'a Machine>,
     visit: impl FnMut(SymbolHandle, SymbolHandle, ExpressionHandle, &BuildSelectionRequest),
 ) {
+    if !program.expression_table.has_build_selection_requests() {
+        return;
+    }
     let mut census = Census {
         machine: SymbolHandle::invalid(),
         state: SymbolHandle::invalid(),
-        heads: Vec::new(),
+        heads: vec![0; program.expression_table.expression_count()],
         visited: Vec::new(),
         visit,
     };
@@ -89,6 +92,9 @@ impl<Visit> TypedReferences for Census<Visit>
 where
     Visit: FnMut(SymbolHandle, SymbolHandle, ExpressionHandle, &BuildSelectionRequest),
 {
+    fn collects_symbols(&self) -> bool {
+        false
+    }
     fn expression(&mut self, expression: ExpressionHandle) -> bool {
         let index = expression.arena_index() as usize;
         if self.heads.len() <= index {
