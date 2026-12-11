@@ -1,0 +1,615 @@
+/*
+Compiler/foundation/semantic-records/dependency_reach.omg:
+1:1 Omega port of `DependencyReach` from
+`source-rust/subsystems/compiler/foundation/semantic-records/src/declaration_contracts/dependency_reach.rs`.
+Stores normalized service spans in a flat strictly sorted, deduplicated table
+with O(log N) admission lookup, O(N + M) subset comparison, and fast-path
+deferred service resolution.
+*/
+
+public const MAX_REACH_SERVICES: u64 = 32u64;
+
+public const REACH_OK: u8 = 0u8;
+public const REACH_ERR_CAPACITY_EXCEEDED: u8 = 1u8;
+public const REACH_ERR_UNRESOLVED_DEFERRED: u8 = 2u8;
+public const REACH_ERR_INVALID_SPAN: u8 = 3u8;
+
+const DEFERRED_SERVICE_PREFIX: [u8; 25] = "deferred-product-service(";
+
+public data ServiceByteSpan [copy] {
+    offset: u64;
+    length: u64;
+}
+
+public data DeferredPathSlice [copy] {
+    is_deferred: bool;
+    start_offset: u64;
+    end_offset: u64;
+    length: u64;
+}
+
+public data DeferredServiceMapping [copy] {
+    deferred_path: ServiceByteSpan;
+    resolved_start: u64;
+    resolved_count: u64;
+}
+
+public data DependencyReachTable [copy] {
+    entries: [ServiceByteSpan; 32];
+    entry_count: u64;
+}
+
+machine compare_bytes(
+    left: @[u8],
+    right: @[u8]
+) -> i8
+    reaches none
+{
+    compare_at(left, right, 0u64)
+
+    machine compare_at(
+        left: @[u8],
+        right: @[u8],
+        byte_index: u64
+    ) -> i8
+        requires byte_index <= left.length && byte_index <= right.length
+        reaches none
+        terminates by left.length - byte_index
+    {
+        transition byte_index < left.length && byte_index < right.length {
+            true -> {
+                let left_byte: u8 = left[byte_index];
+                let right_byte: u8 = right[byte_index];
+                transition left_byte < right_byte {
+                    true -> -1i8,
+                    _ -> {
+                        transition left_byte > right_byte {
+                            true -> 1i8,
+                            _ -> compare_at(left, right, byte_index + 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> {
+                transition left.length < right.length {
+                    true -> -1i8,
+                    _ -> {
+                        transition left.length > right.length {
+                            true -> 1i8,
+                            _ -> 0i8
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compare_span_against_bytes(
+    pool: @[u8],
+    span: ServiceByteSpan,
+    target: @[u8]
+) -> i8
+    reaches none
+{
+    let start: u64 = span.offset;
+    let length: u64 = span.length;
+    transition start <= pool.length && length <= pool.length - start {
+        false -> 0i8,
+        true -> {
+            let end: u64 = start + length;
+            compare_bytes(@pool[start..end], target)
+        }
+    }
+}
+
+machine compare_spans(
+    left_pool: @[u8],
+    left_span: ServiceByteSpan,
+    right_pool: @[u8],
+    right_span: ServiceByteSpan
+) -> i8
+    reaches none
+{
+    let right_start: u64 = right_span.offset;
+    let right_length: u64 = right_span.length;
+    transition right_start <= right_pool.length && right_length <= right_pool.length - right_start {
+        false -> 0i8,
+        true -> {
+            let right_end: u64 = right_start + right_length;
+            compare_span_against_bytes(left_pool, left_span, @right_pool[right_start..right_end])
+        }
+    }
+}
+
+/// 1:1 port of `deferred_service_path`: strips `"deferred-product-service("` prefix
+/// and trailing `')'` suffix, returning the inner byte span relative to `entry`.
+public machine extract_deferred_service_path(
+    entry: @[u8]
+) -> DeferredPathSlice
+    reaches none
+{
+    transition entry.length <= 26u64 {
+        true -> DeferredPathSlice {
+                is_deferred: false,
+                start_offset: 0u64,
+                end_offset: 0u64,
+                length: 0u64
+            },
+        _ -> {
+            let prefix_matches: bool = compare_bytes(@entry[0u64..25u64], @DEFERRED_SERVICE_PREFIX[..]) == 0i8;
+            let suffix_matches: bool = entry[entry.length - 1u64] == 41u8;
+            match prefix_matches && suffix_matches {
+                true -> DeferredPathSlice {
+                        is_deferred: true,
+                        start_offset: 25u64,
+                        end_offset: entry.length - 1u64,
+                        length: entry.length - 26u64
+                    },
+                false -> DeferredPathSlice {
+                        is_deferred: false,
+                        start_offset: 0u64,
+                        end_offset: 0u64,
+                        length: 0u64
+                    }
+            }
+        }
+    }
+}
+
+machine find_service_slot(
+    entries: @[ServiceByteSpan],
+    pool: @[u8],
+    target: @[u8],
+    low_index: u64,
+    remaining_span: u64
+) -> u64
+    requires low_index <= entries.length && remaining_span <= entries.length - low_index
+    ensures result <= entries.length
+    reaches none
+    terminates by remaining_span
+{
+    match remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let remaining_minus_one: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            match half_span <= remaining_minus_one && half_span < entries.length - low_index {
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    transition compare_span_against_bytes(pool, entries[middle_index], target) < 0i8 {
+                        true -> find_service_slot(entries, pool, target, middle_index + 1u64, remaining_minus_one - half_span),
+                        _ -> find_service_slot(entries, pool, target, low_index, half_span)
+                    }
+                },
+                false -> low_index
+            }
+        }
+    }
+}
+
+machine shift_entries_right(
+    table: @mutable DependencyReachTable,
+    insert_index: u64,
+    move_index: u64
+)
+    requires insert_index <= move_index && move_index < MAX_REACH_SERVICES
+    reaches none
+    terminates by move_index - insert_index
+{
+    transition move_index > insert_index {
+        true -> {
+            table.entries[move_index] = table.entries[move_index - 1u64];
+            shift_entries_right(table, insert_index, move_index - 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine insert_service_span(
+    table: @mutable DependencyReachTable,
+    pool: @[u8],
+    span: ServiceByteSpan
+) -> u8
+    reaches none
+{
+    let start: u64 = span.offset;
+    let length: u64 = span.length;
+    transition start <= pool.length && length <= pool.length - start {
+        false -> REACH_ERR_INVALID_SPAN,
+        true -> {
+            let end: u64 = start + length;
+            let target: @[u8] = @pool[start..end];
+            let count: u64 = match table.entry_count <= MAX_REACH_SERVICES {
+                true -> table.entry_count,
+                false -> MAX_REACH_SERVICES
+            };
+            let slot_index: u64 = find_service_slot(@table.entries[0u64..count], pool, target, 0u64, count);
+            let already_present: bool = match slot_index < count {
+                true -> compare_span_against_bytes(pool, table.entries[slot_index], target) == 0i8,
+                false -> false
+            };
+            transition already_present {
+                true -> REACH_OK,
+                _ -> {
+                    transition count >= MAX_REACH_SERVICES {
+                        true -> REACH_ERR_CAPACITY_EXCEEDED,
+                        _ -> {
+                            shift_entries_right(table, slot_index, count);
+                            table.entries[slot_index] = span;
+                            table.entry_count = count + 1u64;
+                            REACH_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `DependencyReach::from_checked_services`: builds a strictly sorted,
+/// deduplicated `DependencyReachTable` over `pool`.
+public machine dependency_reach_from_checked(
+    pool: @[u8],
+    raw_spans: @[ServiceByteSpan],
+    output_table: @mutable DependencyReachTable
+) -> u8
+    reaches none
+{
+    output_table.entry_count = 0u64;
+    insert_all(pool, raw_spans, output_table, 0u64)
+
+    machine insert_all(
+        pool: @[u8],
+        raw_spans: @[ServiceByteSpan],
+        output_table: @mutable DependencyReachTable,
+        service_index: u64
+    ) -> u8
+        requires service_index <= raw_spans.length
+        reaches none
+        terminates by raw_spans.length - service_index
+    {
+        transition service_index < raw_spans.length {
+            true -> {
+                let status: u8 = insert_service_span(output_table, pool, raw_spans[service_index]);
+                transition status != REACH_OK {
+                    true -> status,
+                    _ -> insert_all(pool, raw_spans, output_table, service_index + 1u64)
+                }
+            },
+            _ -> REACH_OK
+        }
+    }
+}
+
+/// 1:1 port of `DependencyReach::admits` using O(log N) binary search.
+public machine dependency_reach_admits(
+    table: @DependencyReachTable,
+    pool: @[u8],
+    service: @[u8]
+) -> bool
+    reaches none
+{
+    let count: u64 = match table.entry_count <= MAX_REACH_SERVICES {
+        true -> table.entry_count,
+        false -> MAX_REACH_SERVICES
+    };
+    let slot_index: u64 = find_service_slot(@table.entries[0u64..count], pool, service, 0u64, count);
+    match slot_index < count {
+        true -> compare_span_against_bytes(pool, table.entries[slot_index], service) == 0i8,
+        false -> false
+    }
+}
+
+/// 1:1 port of `DependencyReach::is_subset_of` using an O(N + M) sorted two-pointer merge scan.
+public machine dependency_reach_is_subset_of(
+    candidate: @DependencyReachTable,
+    candidate_pool: @[u8],
+    limit: @DependencyReachTable,
+    limit_pool: @[u8]
+) -> bool
+    reaches none
+{
+    let candidate_count: u64 = match candidate.entry_count <= MAX_REACH_SERVICES {
+        true -> candidate.entry_count,
+        false -> MAX_REACH_SERVICES
+    };
+    let limit_count: u64 = match limit.entry_count <= MAX_REACH_SERVICES {
+        true -> limit.entry_count,
+        false -> MAX_REACH_SERVICES
+    };
+    transition candidate_count > limit_count {
+        true -> false,
+        _ -> check_subset(candidate, candidate_pool, candidate_count, limit, limit_pool, limit_count, 0u64, 0u64)
+    }
+
+    machine advance_limit(
+        candidate_pool: @[u8],
+        service_span: ServiceByteSpan,
+        limit: @DependencyReachTable,
+        limit_pool: @[u8],
+        limit_count: u64,
+        limit_index: u64
+    ) -> u64
+        requires limit_count <= MAX_REACH_SERVICES && limit_index <= limit_count
+        ensures result <= limit_count
+        reaches none
+        terminates by limit_count - limit_index
+    {
+        transition limit_index < limit_count {
+            true -> {
+                transition compare_spans(limit_pool, limit.entries[limit_index], candidate_pool, service_span) < 0i8 {
+                    true -> advance_limit(candidate_pool, service_span, limit, limit_pool, limit_count, limit_index + 1u64),
+                    _ -> limit_index
+                }
+            },
+            _ -> limit_index
+        }
+    }
+
+    machine check_subset(
+        candidate: @DependencyReachTable,
+        candidate_pool: @[u8],
+        candidate_count: u64,
+        limit: @DependencyReachTable,
+        limit_pool: @[u8],
+        limit_count: u64,
+        candidate_index: u64,
+        limit_index: u64
+    ) -> bool
+        requires candidate_count <= MAX_REACH_SERVICES && limit_count <= MAX_REACH_SERVICES && candidate_index <= candidate_count && limit_index <= limit_count
+        reaches none
+        terminates by candidate_count - candidate_index
+    {
+        transition candidate_index < candidate_count {
+            true -> {
+                let service_span: ServiceByteSpan = candidate.entries[candidate_index];
+                let next_limit_index: u64 = advance_limit(candidate_pool, service_span, limit, limit_pool, limit_count, limit_index);
+                transition next_limit_index == limit_count {
+                    true -> false,
+                    _ -> {
+                        transition compare_spans(limit_pool, limit.entries[next_limit_index], candidate_pool, service_span) != 0i8 {
+                            true -> false,
+                            _ ->
+                                check_subset(
+                                    candidate,
+                                    candidate_pool,
+                                    candidate_count,
+                                    limit,
+                                    limit_pool,
+                                    limit_count,
+                                    candidate_index + 1u64,
+                                    next_limit_index + 1u64
+                                )
+                        }
+                    }
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+/// Fast-path scan checking whether any entry in `table` is a deferred product service.
+public machine dependency_reach_has_deferred(
+    table: @DependencyReachTable,
+    pool: @[u8]
+) -> bool
+    reaches none
+{
+    let count: u64 = match table.entry_count <= MAX_REACH_SERVICES {
+        true -> table.entry_count,
+        false -> MAX_REACH_SERVICES
+    };
+    scan_at(table, pool, count, 0u64)
+
+    machine scan_at(
+        table: @DependencyReachTable,
+        pool: @[u8],
+        count: u64,
+        service_index: u64
+    ) -> bool
+        requires count <= MAX_REACH_SERVICES && service_index <= count
+        reaches none
+        terminates by count - service_index
+    {
+        transition service_index < count {
+            true -> {
+                let span: ServiceByteSpan = table.entries[service_index];
+                let start: u64 = span.offset;
+                let length: u64 = span.length;
+                transition start <= pool.length && length <= pool.length - start {
+                    false -> scan_at(table, pool, count, service_index + 1u64),
+                    true -> {
+                        let end: u64 = start + length;
+                        let parsed: DeferredPathSlice = extract_deferred_service_path(@pool[start..end]);
+                        transition parsed.is_deferred {
+                            true -> true,
+                            _ -> scan_at(table, pool, count, service_index + 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+/// 1:1 port of `DependencyReach::resolve_deferred`:
+/// fast-paths when no deferred entries exist, otherwise replaces every deferred entry
+/// with its mapped resolved spans into `output_table` (failing closed if any deferred path is unmapped).
+public machine dependency_reach_resolve_deferred(
+    input_table: @DependencyReachTable,
+    pool: @[u8],
+    mappings: @[DeferredServiceMapping],
+    resolved_spans: @[ServiceByteSpan],
+    output_table: @mutable DependencyReachTable
+) -> u8
+    reaches none
+{
+    let count: u64 = match input_table.entry_count <= MAX_REACH_SERVICES {
+        true -> input_table.entry_count,
+        false -> MAX_REACH_SERVICES
+    };
+    transition !dependency_reach_has_deferred(input_table, pool) {
+        true -> {
+            copy_entries(input_table, output_table, count, 0u64);
+            output_table.entry_count = count;
+            REACH_OK
+        },
+        _ -> {
+            output_table.entry_count = 0u64;
+            resolve_entries(input_table, pool, count, mappings, resolved_spans, output_table, 0u64)
+        }
+    }
+
+    machine copy_entries(
+        source_table: @DependencyReachTable,
+        target_table: @mutable DependencyReachTable,
+        count: u64,
+        service_index: u64
+    )
+        requires count <= MAX_REACH_SERVICES && service_index <= count
+        reaches none
+        terminates by count - service_index
+    {
+        transition service_index < count {
+            true -> {
+                target_table.entries[service_index] = source_table.entries[service_index];
+                copy_entries(source_table, target_table, count, service_index + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine find_mapping_index(
+        pool: @[u8],
+        mappings: @[DeferredServiceMapping],
+        deferred_path: @[u8],
+        mapping_index: u64
+    ) -> u64
+        requires mapping_index <= mappings.length
+        ensures result <= mappings.length
+        reaches none
+        terminates by mappings.length - mapping_index
+    {
+        transition mapping_index < mappings.length {
+            true -> {
+                transition compare_span_against_bytes(pool, mappings[mapping_index].deferred_path, deferred_path) == 0i8 {
+                    true -> mapping_index,
+                    _ -> find_mapping_index(pool, mappings, deferred_path, mapping_index + 1u64)
+                }
+            },
+            _ -> mappings.length
+        }
+    }
+
+    machine insert_resolved_slice(
+        pool: @[u8],
+        resolved_spans: @[ServiceByteSpan],
+        output_table: @mutable DependencyReachTable,
+        resolved_index: u64
+    ) -> u8
+        requires resolved_index <= resolved_spans.length
+        reaches none
+        terminates by resolved_spans.length - resolved_index
+    {
+        transition resolved_index < resolved_spans.length {
+            true -> {
+                let status: u8 = insert_service_span(output_table, pool, resolved_spans[resolved_index]);
+                transition status != REACH_OK {
+                    true -> status,
+                    _ -> insert_resolved_slice(pool, resolved_spans, output_table, resolved_index + 1u64)
+                }
+            },
+            _ -> REACH_OK
+        }
+    }
+
+    machine resolve_entries(
+        input_table: @DependencyReachTable,
+        pool: @[u8],
+        count: u64,
+        mappings: @[DeferredServiceMapping],
+        resolved_spans: @[ServiceByteSpan],
+        output_table: @mutable DependencyReachTable,
+        service_index: u64
+    ) -> u8
+        requires count <= MAX_REACH_SERVICES && service_index <= count
+        reaches none
+        terminates by count - service_index
+    {
+        transition service_index < count {
+            true -> {
+                let span: ServiceByteSpan = input_table.entries[service_index];
+                let start: u64 = span.offset;
+                let length: u64 = span.length;
+                transition start <= pool.length && length <= pool.length - start {
+                    false -> REACH_ERR_INVALID_SPAN,
+                    true -> {
+                        let end: u64 = start + length;
+                        let entry_bytes: @[u8] = @pool[start..end];
+                        let parsed: DeferredPathSlice = extract_deferred_service_path(entry_bytes);
+                        transition !parsed.is_deferred {
+                            true -> {
+                                let status: u8 = insert_service_span(output_table, pool, span);
+                                transition status != REACH_OK {
+                                    true -> status,
+                                    _ -> resolve_entries(input_table, pool, count, mappings, resolved_spans, output_table, service_index + 1u64)
+                                }
+                            },
+                            _ -> {
+                                let path_start: u64 = parsed.start_offset;
+                                let path_end: u64 = parsed.end_offset;
+                                transition path_start <= path_end && path_end <= entry_bytes.length {
+                                    false -> REACH_ERR_INVALID_SPAN,
+                                    true -> {
+                                        let deferred_path: @[u8] = @entry_bytes[path_start..path_end];
+                                        let mapping_index: u64 = find_mapping_index(pool, mappings, deferred_path, 0u64);
+                                        transition mapping_index == mappings.length {
+                                            true -> REACH_ERR_UNRESOLVED_DEFERRED,
+                                            _ -> {
+                                                let mapping: DeferredServiceMapping = mappings[mapping_index];
+                                                let resolved_length: u64 = resolved_spans.length;
+                                                let slice_start: u64 = mapping.resolved_start;
+                                                let slice_count: u64 = mapping.resolved_count;
+                                                transition slice_start <= resolved_length && slice_count <= resolved_length - slice_start {
+                                                    false -> REACH_ERR_INVALID_SPAN,
+                                                    true -> {
+                                                        let slice_end: u64 = slice_start + slice_count;
+                                                        let status: u8 = insert_resolved_slice(
+                                                            pool,
+                                                            @resolved_spans[slice_start..slice_end],
+                                                            output_table,
+                                                            0u64
+                                                        );
+                                                        transition status != REACH_OK {
+                                                            true -> status,
+                                                            _ ->
+                                                                resolve_entries(
+                                                                    input_table,
+                                                                    pool,
+                                                                    count,
+                                                                    mappings,
+                                                                    resolved_spans,
+                                                                    output_table,
+                                                                    service_index + 1u64
+                                                                )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> REACH_OK
+        }
+    }
+}
