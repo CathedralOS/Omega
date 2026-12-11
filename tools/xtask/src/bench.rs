@@ -328,37 +328,49 @@ fn discover_rust_lexer(root: &Path, explicit: Option<&Path>) -> Option<PathBuf> 
         let resolved = resolve_path(root, p);
         return resolved.is_file().then_some(resolved);
     }
-    let deps_dir = root.join("target/release/deps");
-    let entries = fs::read_dir(&deps_dir).ok()?;
-    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
+    let mut search_dirs = vec![root.join("target/release/deps")];
+    if let Ok(build_rd) = fs::read_dir(root.join("target/release/build/source-compiler")) {
+        for ent in build_rd.flatten() {
+            let out = ent.path().join("out");
+            if out.is_dir() {
+                search_dirs.push(out);
+            }
         }
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+    }
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for dir in search_dirs {
+        let Ok(entries) = fs::read_dir(&dir) else {
             continue;
         };
-        if !name.starts_with("lexing_lexer_timing-") {
-            continue;
-        }
-        if name.ends_with(".d")
-            || name.ends_with(".pdb")
-            || name.ends_with(".rlib")
-            || name.ends_with(".rmeta")
-        {
-            continue;
-        }
-        if cfg!(windows) && !name.ends_with(".exe") {
-            continue;
-        }
-        let mtime = entry
-            .metadata()
-            .ok()
-            .and_then(|m| m.modified().ok())
-            .unwrap_or(std::time::UNIX_EPOCH);
-        if best.as_ref().is_none_or(|(prev, _)| mtime > *prev) {
-            best = Some((mtime, path));
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if !name.starts_with("lexing_lexer_timing-") {
+                continue;
+            }
+            if name.ends_with(".d")
+                || name.ends_with(".pdb")
+                || name.ends_with(".rlib")
+                || name.ends_with(".rmeta")
+            {
+                continue;
+            }
+            if cfg!(windows) && !name.ends_with(".exe") {
+                continue;
+            }
+            let mtime = entry
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            if best.as_ref().is_none_or(|(prev, _)| mtime > *prev) {
+                best = Some((mtime, path));
+            }
         }
     }
     best.map(|(_, p)| p)
@@ -650,10 +662,22 @@ fn run_runtime(root: &Path, args: &BenchArgs) -> Result<PathBuf, String> {
         .join("tools/bench/runtime/corpus")
         .canonicalize()
         .map_err(|e| format!("missing tools/bench/runtime/corpus: {e}"))?;
-    let source_dir = root
-        .join("source")
-        .canonicalize()
-        .map_err(|e| format!("missing source: {e}"))?;
+    let wave6_source_mounts: &[&str] = &[
+        "source/subsystems/compiler/source-to-psi",
+        "source/subsystems/compiler/foundation",
+        "source/subsystems/compiler/math-kernel",
+        "source/subsystems/compiler/psi",
+        "source/subsystems/source",
+        "source/foundation",
+    ];
+    let mut wave6_host_dirs = Vec::with_capacity(wave6_source_mounts.len());
+    for rel in wave6_source_mounts {
+        let abs = root
+            .join(rel)
+            .canonicalize()
+            .map_err(|e| format!("missing {rel}: {e}"))?;
+        wave6_host_dirs.push((*rel, abs));
+    }
 
     let mut cmd = Command::new(&omega);
     cmd.current_dir(root)
@@ -668,24 +692,30 @@ fn run_runtime(root: &Path, args: &BenchArgs) -> Result<PathBuf, String> {
             &mount_spec(&runtime_dir, "/tools/bench/runtime"),
             "--run-directories-readonly",
             &mount_spec(&corpus_dir, "/corpus"),
-            "--run-directories-readonly",
-            &mount_spec(&source_dir, "/source"),
-            "--run-directories-readwrite",
-            &mount_spec(&out_dir_abs, "/out"),
-            "--run-allow",
-            "ProgramLaunch",
-            "--run-program",
-            "/tools/omega",
-            omega.to_str().ok_or("non-UTF-8 omega path")?,
-            "--run-program-read",
-            "corpus",
-            "--run-program-read",
-            "tools/bench/runtime",
-            "--run-program-read",
-            "source",
-            "--run-program-timeout",
-            &timeout,
         ]);
+    for (rel, abs) in &wave6_host_dirs {
+        cmd.args([
+            "--run-directories-readonly",
+            &mount_spec(abs, &format!("/{rel}")),
+        ]);
+    }
+    cmd.args([
+        "--run-directories-readwrite",
+        &mount_spec(&out_dir_abs, "/out"),
+        "--run-allow",
+        "ProgramLaunch",
+        "--run-program",
+        "/tools/omega",
+        omega.to_str().ok_or("non-UTF-8 omega path")?,
+        "--run-program-read",
+        "corpus",
+        "--run-program-read",
+        "tools/bench/runtime",
+    ]);
+    for (rel, _) in &wave6_host_dirs {
+        cmd.args(["--run-program-read", *rel]);
+    }
+    cmd.args(["--run-program-timeout", &timeout]);
 
     if let Some(rust_bin) = &staged_rust_lexer {
         cmd.args([
