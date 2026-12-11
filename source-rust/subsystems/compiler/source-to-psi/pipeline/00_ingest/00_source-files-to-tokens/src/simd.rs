@@ -1146,12 +1146,12 @@ mod aarch64_impl {
     /// The two lookups classify the first and second byte respectively.
     /// An intersection identifies a canonical pair from PunctuationKind::matching_prefix.
     /// All table entries fit in b' '..=b'?', with '|' handled separately.
-    const fn operator_table(first: bool) -> [u8; 32] {
+    const fn operator_table(is_first_byte: bool) -> [u8; 32] {
         let mut table = [0; 32];
-        let mut i = 0;
-        while i < table.len() {
-            let byte = b' ' + i as u8;
-            table[i] = if first {
+        let mut table_index = 0;
+        while table_index < table.len() {
+            let byte = b' ' + table_index as u8;
+            table[table_index] = if is_first_byte {
                 match byte {
                     b'+' | b'*' | b'/' | b'%' => OP_POLICY | OP_EQUAL,
                     b'-' => OP_POLICY | OP_EQUAL | OP_ARROW,
@@ -1174,7 +1174,7 @@ mod aarch64_impl {
                     _ => 0,
                 }
             };
-            i += 1;
+            table_index += 1;
         }
         table
     }
