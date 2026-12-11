@@ -62,9 +62,12 @@ impl crate::source_state::TypedTrees {
         domain_full_name: &str,
         domain_arguments: Vec<crate::source_state::types::TypeReferenceHandle>,
     ) -> crate::source_state::signature::SignatureContract {
-        let domain_arguments = self
-            .type_reference_table
-            .insert_type_reference_handles(domain_arguments);
+        let domain_arguments = if domain_arguments.is_empty() {
+            arena::HandleSpan::empty()
+        } else {
+            self.type_reference_table
+                .insert_type_reference_handles(domain_arguments)
+        };
         let mut members = arena::HandleSpan::empty();
         self.expression_table
             .push_name_path_member(&mut members, parameter_name);
@@ -82,30 +85,26 @@ impl crate::source_state::TypedTrees {
                     ),
                 ));
 
-        let mut domain = arena::HandleSpan::empty();
-        for part in domain_full_name.split("::") {
-            self.domain_path_members.append_to_span(
-                &mut domain,
-                crate::source_state::name::Identifier::generated(part),
-            );
-        }
-
-        let mut facts = arena::HandleSpan::empty();
-        self.proof_facts.append_to_span(
-            &mut facts,
-            crate::source_state::domain::ProofFact::Membership(
-                crate::source_state::domain::ProofMembershipFact {
-                    value,
-                    domain,
-                    domain_symbol,
-                    domain_arguments,
-                    // Stage 03 selects the application when the carrier and all
-                    // index types have their final qualifications.
-                    semantic_domain: Default::default(),
-                    authored_domain_selection: None,
-                },
-            ),
+        let domain = self.domain_path_members.insert_many(
+            domain_full_name
+                .split("::")
+                .map(crate::source_state::name::Identifier::generated),
         );
+
+        let facts =
+            self.proof_facts
+                .insert_many([crate::source_state::domain::ProofFact::Membership(
+                    crate::source_state::domain::ProofMembershipFact {
+                        value,
+                        domain,
+                        domain_symbol,
+                        domain_arguments,
+                        // Stage 03 selects the application when the carrier and all
+                        // index types have their final qualifications.
+                        semantic_domain: Default::default(),
+                        authored_domain_selection: None,
+                    },
+                )]);
 
         crate::source_state::signature::SignatureContract {
             kind: crate::source_state::signature::SignatureContractKind::Requires,

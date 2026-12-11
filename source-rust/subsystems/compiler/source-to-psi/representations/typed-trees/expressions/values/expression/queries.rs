@@ -403,28 +403,31 @@ impl ExpressionTable {
         shared: AuthoredDeclarationSelectionOccurrenceId,
         own: AuthoredDeclarationSelectionOccurrenceId,
     ) {
-        if shared == own
-            || !self
-                .authored_selection_occurrences(handle)
-                .any(|occurrence| occurrence == shared)
-        {
+        if shared == own {
             return;
         }
-        let replaced = self
-            .authored_selection_occurrences(handle)
-            .map(|occurrence| {
-                if occurrence == shared {
-                    own
-                } else {
-                    occurrence
-                }
-            })
-            .collect::<Vec<_>>();
-        let retained = self.authored_selection_occurrence_ids.insert_many(
-            replaced
-                .into_iter()
-                .map(StoredAuthoredSelectionOccurrenceId::new),
-        );
+        let span = self.metadata(handle).authored_selection_occurrences;
+        if span.is_empty() {
+            return;
+        }
+        let existing = self.authored_selection_occurrence_ids.span_or_empty(span);
+        let Some(first_match) = existing
+            .iter()
+            .position(|stored| stored.occurrence() == shared)
+        else {
+            return;
+        };
+        let own_stored = StoredAuthoredSelectionOccurrenceId::new(own);
+        let mut replaced = Vec::with_capacity(existing.len());
+        replaced.extend_from_slice(&existing[..first_match]);
+        for &stored in &existing[first_match..] {
+            replaced.push(if stored.occurrence() == shared {
+                own_stored
+            } else {
+                stored
+            });
+        }
+        let retained = self.authored_selection_occurrence_ids.insert_many(replaced);
         self.metadata_mut(handle).authored_selection_occurrences = retained;
     }
 
@@ -659,15 +662,27 @@ impl ExpressionTable {
             return;
         }
         let table = &*self;
-        let retained = table
-            .expression_roots
-            .iter()
-            .map(|(_, handle)| *handle)
-            .filter(|handle| retain(table, *handle))
-            .collect::<Vec<_>>();
-        if retained.len() == original_len {
-            return;
+        let mut retained: Option<Vec<ExpressionHandle>> = None;
+        for (index, (_, &handle)) in table.expression_roots.iter().enumerate() {
+            if retain(table, handle) {
+                if let Some(kept) = &mut retained {
+                    kept.push(handle);
+                }
+            } else if retained.is_none() {
+                let mut kept = Vec::with_capacity(original_len - 1);
+                kept.extend(
+                    table
+                        .expression_roots
+                        .iter()
+                        .take(index)
+                        .map(|(_, &prior)| prior),
+                );
+                retained = Some(kept);
+            }
         }
+        let Some(retained) = retained else {
+            return;
+        };
         self.expression_roots.reset_retain_capacity();
         self.expression_roots.insert_many(retained);
     }

@@ -1,0 +1,8 @@
+use control_flow_and_queries_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_control_flow_and_queries" };
+    _ = builder.tests.group::<|tests|::ControlFlowAndQueriesTests::run>();
+}
