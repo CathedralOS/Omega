@@ -8,11 +8,8 @@
 
 pub const FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT: usize = 16 * 1024 * 1024;
 
-pub fn canonical_filesystem_metadata_path_is_canonical(relative: &[u8], allow_empty: bool) -> bool {
-    if relative.len() > FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT
-        || relative.contains(&0)
-        || relative.contains(&b'\\')
-    {
+fn scan_canonical_path(relative: &[u8], allow_empty: bool, reject_drive_prefix: bool) -> bool {
+    if relative.len() > FILESYSTEM_ROOT_RELATIVE_PATH_BYTE_LIMIT {
         return false;
     }
     if relative.is_empty() {
@@ -21,19 +18,43 @@ pub fn canonical_filesystem_metadata_path_is_canonical(relative: &[u8], allow_em
     if relative[0] == b'/' {
         return false;
     }
-    !relative
-        .split(|byte| *byte == b'/')
-        .any(|component| component.is_empty() || component == b"." || component == b"..")
+    let mut segment_start = 0usize;
+    for (byte_index, &byte) in relative.iter().enumerate() {
+        if byte == 0 || byte == b'\\' {
+            return false;
+        }
+        if byte == b'/' {
+            let segment = &relative[segment_start..byte_index];
+            if segment.is_empty()
+                || segment == b"."
+                || segment == b".."
+                || (reject_drive_prefix
+                    && segment.len() >= 2
+                    && segment[0].is_ascii_alphabetic()
+                    && segment[1] == b':')
+            {
+                return false;
+            }
+            segment_start = byte_index + 1;
+        }
+    }
+    let segment = &relative[segment_start..];
+    !(segment.is_empty()
+        || segment == b"."
+        || segment == b".."
+        || (reject_drive_prefix
+            && segment.len() >= 2
+            && segment[0].is_ascii_alphabetic()
+            && segment[1] == b':'))
+}
+
+pub fn canonical_filesystem_metadata_path_is_canonical(relative: &[u8], allow_empty: bool) -> bool {
+    scan_canonical_path(relative, allow_empty, false)
 }
 
 /// Logical names exposed by an immutable Build snapshot must round-trip as UTF-8.
 pub fn source_snapshot_path_is_canonical(relative: &[u8], allow_root: bool) -> bool {
-    canonical_filesystem_metadata_path_is_canonical(relative, allow_root)
-        && std::str::from_utf8(relative).is_ok()
-        && !relative.split(|byte| *byte == b'/').any(|component| {
-            component.first().is_some_and(u8::is_ascii_alphabetic)
-                && component.get(1) == Some(&b':')
-        })
+    scan_canonical_path(relative, allow_root, true) && std::str::from_utf8(relative).is_ok()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,22 +104,25 @@ impl SourceCaptureRequest {
                 return Err(format!("duplicate source entry: {:?}", pair[1].0));
             }
         }
-        for (relative_path, _) in &request {
-            for (end, _) in relative_path
-                .iter()
-                .enumerate()
-                .filter(|(_, byte)| **byte == b'/')
-            {
-                let prefix = &relative_path[..end];
-                if request
-                    .binary_search_by(|(existing, _)| existing.as_slice().cmp(prefix))
-                    .is_ok()
-                {
-                    return Err(format!(
-                        "source entry {relative_path:?} is nested inside declared entry {:?}",
-                        prefix
-                    ));
+        if request.len() > 1 {
+            let mut prefix_stack: Vec<&[u8]> = Vec::new();
+            for (relative_path, _) in &request {
+                let path = relative_path.as_slice();
+                while let Some(&top) = prefix_stack.last() {
+                    if let Some(&next_byte) = path.strip_prefix(top).and_then(|rest| rest.first()) {
+                        if next_byte == b'/' {
+                            return Err(format!(
+                                "source entry {relative_path:?} is nested inside declared entry {:?}",
+                                top
+                            ));
+                        }
+                        if next_byte < b'/' {
+                            break;
+                        }
+                    }
+                    prefix_stack.pop();
                 }
+                prefix_stack.push(path);
             }
         }
         Ok(Self { entries: request })
@@ -256,7 +280,8 @@ impl<Member> SelectedPathTable<Member> {
     }
 
     fn into_sorted_vec(mut self) -> Vec<(Vec<u8>, Member)> {
-        self.rows.sort_by(|left, right| left.0.cmp(&right.0));
+        self.rows
+            .sort_unstable_by(|left, right| left.0.cmp(&right.0));
         self.rows
     }
 }
@@ -762,5 +787,31 @@ mod tests {
                 SourceCaptureRequest::new([(path, SourceCaptureObligation::Required)]).is_err()
             );
         }
+    }
+
+    #[test]
+    fn nested_entry_detection_handles_ascii_interleaving_before_slash() {
+        let valid = SourceCaptureRequest::new([
+            (b"a".to_vec(), SourceCaptureObligation::Required),
+            (b"a-b".to_vec(), SourceCaptureObligation::Required),
+            (b"a.c".to_vec(), SourceCaptureObligation::Required),
+            (b"a0".to_vec(), SourceCaptureObligation::Required),
+        ]);
+        assert!(valid.is_ok());
+
+        let nested_under_a = SourceCaptureRequest::new([
+            (b"a".to_vec(), SourceCaptureObligation::Required),
+            (b"a-b".to_vec(), SourceCaptureObligation::Required),
+            (b"a.c".to_vec(), SourceCaptureObligation::Required),
+            (b"a/d".to_vec(), SourceCaptureObligation::Required),
+        ]);
+        assert!(nested_under_a.is_err());
+
+        let nested_under_dash = SourceCaptureRequest::new([
+            (b"a".to_vec(), SourceCaptureObligation::Required),
+            (b"a-b".to_vec(), SourceCaptureObligation::Required),
+            (b"a-b/c".to_vec(), SourceCaptureObligation::Required),
+        ]);
+        assert!(nested_under_dash.is_err());
     }
 }

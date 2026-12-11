@@ -353,6 +353,114 @@ public machine register_capture_entry(
     }
 }
 
+// Classification of sorted path `candidate` relative to an earlier `prefix`:
+//   0 = unrelated or strictly greater after `prefix/` (pop `prefix`)
+//   1 = `candidate` starts with `prefix` followed by byte `< '/'` (keep `prefix`, push `candidate`)
+//   2 = `candidate` starts with `prefix/` (nested overlap error)
+const PREFIX_REL_POP: u8 = 0u8;
+const PREFIX_REL_KEEP_BELOW_SLASH: u8 = 1u8;
+const PREFIX_REL_NESTED: u8 = 2u8;
+
+machine span_starts_with_loop(
+    pool: @[u8],
+    candidate: PathSpan,
+    prefix: PathSpan,
+    byte_offset: u64
+) -> bool
+    requires candidate.start <= pool.length
+    requires candidate.len <= pool.length - candidate.start
+    requires prefix.start <= pool.length
+    requires prefix.len <= pool.length - prefix.start
+    requires prefix.len <= candidate.len
+    requires byte_offset <= prefix.len
+    terminates by prefix.len - byte_offset
+{
+    match byte_offset >= prefix.len {
+        true -> true,
+        false ->
+            match pool[candidate.start + byte_offset] == pool[prefix.start + byte_offset] {
+                true -> span_starts_with_loop(pool, candidate, prefix, byte_offset + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine classify_sorted_prefix_relation(
+    pool: @[u8],
+    candidate: PathSpan,
+    prefix: PathSpan
+) -> u8
+    requires candidate.start <= pool.length
+    requires candidate.len <= pool.length - candidate.start
+    requires prefix.start <= pool.length
+    requires prefix.len <= pool.length - prefix.start
+{
+    match candidate.len <= prefix.len {
+        true -> PREFIX_REL_POP,
+        false ->
+            match span_starts_with_loop(pool, candidate, prefix, 0u64) {
+                false -> PREFIX_REL_POP,
+                true -> {
+                    let next_byte: u8 = pool[candidate.start + prefix.len];
+                    match next_byte == 47u8 {
+                        true -> PREFIX_REL_NESTED,
+                        false ->
+                            match next_byte < 47u8 {
+                                true -> PREFIX_REL_KEEP_BELOW_SLASH,
+                                false -> PREFIX_REL_POP
+                            }
+                    }
+                }
+            }
+    }
+}
+
+data PrefixPopOutcome [copy] {
+    nested: bool;
+    stack_len: u64;
+}
+
+machine unwind_prefix_stack(
+    pool: @[u8],
+    entries: @[CaptureEntry],
+    candidate: PathSpan,
+    prefix_stack: @[u64; 32],
+    stack_len: u64
+) -> PrefixPopOutcome
+    requires candidate.start <= pool.length
+    requires candidate.len <= pool.length - candidate.start
+    requires stack_len <= 32u64
+    ensures result.stack_len <= 32u64
+    terminates by stack_len
+{
+    match stack_len == 0u64 {
+        true -> PrefixPopOutcome { nested: false, stack_len: 0u64 },
+        false -> {
+            let top_entry_index: u64 = prefix_stack[stack_len - 1u64];
+            match top_entry_index >= entries.length {
+                true -> unwind_prefix_stack(pool, entries, candidate, prefix_stack, stack_len - 1u64),
+                false -> {
+                    let top_path: PathSpan = entries[top_entry_index].path;
+                    match top_path.start <= pool.length && top_path.len <= pool.length - top_path.start {
+                        false -> unwind_prefix_stack(pool, entries, candidate, prefix_stack, stack_len - 1u64),
+                        true -> {
+                            let relation: u8 = classify_sorted_prefix_relation(pool, candidate, top_path);
+                            match relation == PREFIX_REL_NESTED {
+                                true -> PrefixPopOutcome { nested: true, stack_len: stack_len },
+                                false ->
+                                    match relation == PREFIX_REL_KEEP_BELOW_SLASH {
+                                        true -> PrefixPopOutcome { nested: false, stack_len: stack_len },
+                                        false -> unwind_prefix_stack(pool, entries, candidate, prefix_stack, stack_len - 1u64)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine has_declared_ancestor_from(
     pool: @[u8],
     entries: @[CaptureEntry],
@@ -386,27 +494,46 @@ machine has_declared_ancestor_from(
     }
 }
 
-machine check_no_nested_from(
+// Mirrors `selection.rs::SourceCaptureRequest::new` O(N) monotonic prefix stack
+// over canonically sorted entries (falling back to binary search only if stack
+// nesting exceeds 32 `< '/'`-extended prefixes).
+machine check_no_nested_monotonic_loop(
     pool: @[u8],
     entries: @[CaptureEntry],
-    idx: u64
+    entry_index: u64,
+    prefix_stack: @mutable [u64; 32],
+    stack_len: u64
 ) -> u8
-    requires idx <= entries.length
-    terminates by entries.length - idx
+    requires entry_index <= entries.length
+    requires stack_len <= 32u64
+    terminates by entries.length - entry_index
 {
-    match idx < entries.length {
-        true -> {
-            let p: PathSpan = entries[idx].path;
-            match p.start <= pool.length && p.len <= pool.length - p.start {
-                true ->
-                    match has_declared_ancestor_from(pool, entries, p, 0u64) {
+    match entry_index >= entries.length {
+        true -> REQ_OK,
+        false -> {
+            let candidate: PathSpan = entries[entry_index].path;
+            match candidate.start <= pool.length && candidate.len <= pool.length - candidate.start {
+                false -> REQ_ERR_NONCANONICAL,
+                true -> {
+                    let popped: PrefixPopOutcome = unwind_prefix_stack(pool, entries, candidate, prefix_stack, stack_len);
+                    match popped.nested {
                         true -> REQ_ERR_NESTED,
-                        false -> check_no_nested_from(pool, entries, idx + 1u64)
-                    },
-                false -> REQ_ERR_NONCANONICAL
+                        false ->
+                            match popped.stack_len < 32u64 {
+                                true -> {
+                                    prefix_stack[popped.stack_len] = entry_index;
+                                    check_no_nested_monotonic_loop(pool, entries, entry_index + 1u64, prefix_stack, popped.stack_len + 1u64)
+                                },
+                                false ->
+                                    match has_declared_ancestor_from(pool, entries, candidate, 0u64) {
+                                        true -> REQ_ERR_NESTED,
+                                        false -> check_no_nested_monotonic_loop(pool, entries, entry_index + 1u64, prefix_stack, popped.stack_len)
+                                    }
+                            }
+                    }
+                }
             }
-        },
-        false -> REQ_OK
+        }
     }
 }
 
@@ -417,7 +544,13 @@ public machine validate_no_nested_capture_entries(
 ) -> u8
     requires len <= entries.length
 {
-    check_no_nested_from(pool, @entries[0u64..len], 0u64)
+    match len <= 1u64 {
+        true -> REQ_OK,
+        false -> {
+            mutable prefix_stack: [u64; 32];
+            check_no_nested_monotonic_loop(pool, @entries[0u64..len], 0u64, @mutable prefix_stack, 0u64)
+        }
+    }
 }
 
 machine fnv1a_64_step(
