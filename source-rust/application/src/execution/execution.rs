@@ -214,11 +214,11 @@ fn retain_terminal_observation(
         format_work_tsv(reference, psi_work_budget),
     )
     .map_err(RunError::ReferenceOutput)?;
-    let events = reference
-        .effects
-        .iter()
-        .map(|effect| format!("{effect:?}\n"))
-        .collect::<String>();
+    use std::fmt::Write as _;
+    let mut events = String::with_capacity(reference.effects.len().saturating_mul(32));
+    for effect in &reference.effects {
+        let _ = writeln!(events, "{effect:?}");
+    }
     std::fs::write(build_dir.join("terminal.effects"), events)
         .map_err(RunError::ReferenceOutput)?;
     for (position, contents) in &reference.private_entry_ram {

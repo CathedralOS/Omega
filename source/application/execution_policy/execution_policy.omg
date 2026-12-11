@@ -1,0 +1,201 @@
+public const DEFAULT_PSI_WORK_ALLOWANCE: u64 = 10000000u64;
+public const UNBOUNDED_PSI_WORK_ALLOWANCE: u64 = 18446744073709551615u64;
+
+public const CONTAINED_STDOUT_BYTES: u64 = 16777216u64;
+public const CONTAINED_STDERR_BYTES: u64 = 16777216u64;
+public const CONTAINED_COMBINED_BYTES: u64 = 33554432u64;
+public const CONTAINED_LIVE_STORAGE_CELLS: u64 = 4194304u64;
+public const CONTAINED_LIVE_PAYLOAD_BYTES: u64 = 268435456u64;
+public const CONTAINED_LIVE_WAIT_NANOSECONDS: u64 = 60000000000u64;
+
+public data TerminalOutcomeKind [copy] {
+    case Completed;
+    case Unavailable;
+    case Failed;
+}
+
+public data ExecutionStatusKind [copy] {
+    case CompleteUnit;
+    case CompleteNonUnit;
+    case ExternalCompletion;
+    case Crashed;
+    case SponsorExhausted;
+    case AwaitingEffect;
+    case HostComputationPending;
+}
+
+public data PsiTerminationKind [copy] {
+    case Returned;
+    case Exited;
+    case Crashed;
+    case Incomplete;
+    case Unavailable;
+    case Failed;
+}
+
+public data ContainedPolicyLimits [copy] {
+    stdout_bytes: u64;
+    stderr_bytes: u64;
+    combined_bytes: u64;
+    live_storage_cells: u64;
+    live_payload_bytes: u64;
+    live_wait_nanoseconds: u64;
+}
+
+public machine contained_default_limits(
+) -> ContainedPolicyLimits {
+    ContainedPolicyLimits {
+        stdout_bytes: CONTAINED_STDOUT_BYTES,
+        stderr_bytes: CONTAINED_STDERR_BYTES,
+        combined_bytes: CONTAINED_COMBINED_BYTES,
+        live_storage_cells: CONTAINED_LIVE_STORAGE_CELLS,
+        live_payload_bytes: CONTAINED_LIVE_PAYLOAD_BYTES,
+        live_wait_nanoseconds: CONTAINED_LIVE_WAIT_NANOSECONDS
+    }
+}
+
+public machine resolve_run_work_budget(
+    has_explicit_budget: bool,
+    explicit_budget: u64,
+    is_contained: bool
+) -> u64 {
+    match has_explicit_budget {
+        true -> explicit_budget,
+        false ->
+            match is_contained {
+                true -> DEFAULT_PSI_WORK_ALLOWANCE,
+                false -> UNBOUNDED_PSI_WORK_ALLOWANCE
+            }
+    }
+}
+
+public machine resolve_cases_work_budget(
+    has_explicit_budget: bool,
+    explicit_budget: u64
+) -> u64 {
+    match has_explicit_budget {
+        true -> explicit_budget,
+        false -> DEFAULT_PSI_WORK_ALLOWANCE
+    }
+}
+
+public machine should_stream_live_output(
+    stream_output: bool,
+    keep_artifacts: bool
+) -> bool {
+    stream_output && !keep_artifacts
+}
+
+public machine classify_terminal_outcome(
+    succeeded: bool,
+    unavailable_before_guest_effects: bool
+) -> TerminalOutcomeKind {
+    match succeeded {
+        true -> TerminalOutcomeKind::Completed,
+        false ->
+            match unavailable_before_guest_effects {
+                true -> TerminalOutcomeKind::Unavailable,
+                false -> TerminalOutcomeKind::Failed
+            }
+    }
+}
+
+public machine classify_psi_termination(
+    outcome: TerminalOutcomeKind,
+    status: ExecutionStatusKind
+) -> PsiTerminationKind {
+    match outcome {
+        TerminalOutcomeKind::Unavailable -> PsiTerminationKind::Unavailable,
+        TerminalOutcomeKind::Failed -> PsiTerminationKind::Failed,
+        TerminalOutcomeKind::Completed ->
+            match status {
+                ExecutionStatusKind::CompleteUnit -> PsiTerminationKind::Returned,
+                ExecutionStatusKind::ExternalCompletion -> PsiTerminationKind::Exited,
+                ExecutionStatusKind::Crashed -> PsiTerminationKind::Crashed,
+                ExecutionStatusKind::CompleteNonUnit -> PsiTerminationKind::Incomplete,
+                ExecutionStatusKind::SponsorExhausted -> PsiTerminationKind::Incomplete,
+                ExecutionStatusKind::AwaitingEffect -> PsiTerminationKind::Incomplete,
+                ExecutionStatusKind::HostComputationPending -> PsiTerminationKind::Incomplete
+            }
+    }
+}
+
+public machine is_termination_complete(
+    kind: PsiTerminationKind
+) -> bool {
+    match kind {
+        PsiTerminationKind::Returned -> true,
+        PsiTerminationKind::Exited -> true,
+        PsiTerminationKind::Crashed -> true,
+        PsiTerminationKind::Incomplete -> false,
+        PsiTerminationKind::Unavailable -> false,
+        PsiTerminationKind::Failed -> false
+    }
+}
+
+public machine observation_record_has_detail_column(
+    kind: PsiTerminationKind
+) -> bool {
+    match kind {
+        PsiTerminationKind::Returned -> false,
+        PsiTerminationKind::Exited -> true,
+        PsiTerminationKind::Crashed -> true,
+        PsiTerminationKind::Incomplete -> true,
+        PsiTerminationKind::Unavailable -> true,
+        PsiTerminationKind::Failed -> true
+    }
+}
+
+public machine is_tsv_control_byte(
+    byte: u8
+) -> bool {
+    byte == 9u8 || byte == 10u8 || byte == 13u8
+}
+
+machine contains_tsv_control_loop(
+    bytes: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= bytes.length
+    terminates by bytes.length - idx
+{
+    match idx < bytes.length {
+        false -> false,
+        true ->
+            match is_tsv_control_byte(bytes[idx]) {
+                true -> true,
+                false -> contains_tsv_control_loop(bytes, idx + 1u64)
+            }
+    }
+}
+
+public machine needs_tsv_field_sanitization(
+    bytes: @[u8]
+) -> bool {
+    contains_tsv_control_loop(bytes, 0u64)
+}
+
+public machine is_valid_case_name(
+    bytes: @[u8]
+) -> bool {
+    match bytes.length == 0u64 {
+        true -> false,
+        false -> !contains_tsv_control_loop(bytes, 0u64)
+    }
+}
+
+public machine sanitize_tsv_byte(
+    byte: u8
+) -> u8 {
+    match is_tsv_control_byte(byte) {
+        true -> 32u8,
+        false -> byte
+    }
+}
+
+public machine contained_limits_consistent(
+    limits: ContainedPolicyLimits
+) -> bool {
+    limits.stdout_bytes > 0u64 && limits.stderr_bytes > 0u64 && limits.combined_bytes >= limits.stdout_bytes && limits.combined_bytes >= limits.stderr_bytes
+        && limits.live_storage_cells > 0u64 && limits.live_payload_bytes > 0u64 && limits.live_wait_nanoseconds > 0u64
+}

@@ -62,14 +62,15 @@ impl PsiTermination {
         matches!(self, Self::Returned | Self::Exited(_) | Self::Crashed(_))
     }
 
-    pub fn columns(&self) -> (&'static str, String) {
+    pub fn columns(&self) -> (&'static str, std::borrow::Cow<'_, str>) {
+        use std::borrow::Cow;
         match self {
-            Self::Returned => ("return", String::new()),
-            Self::Exited(code) => ("exit", code.to_string()),
-            Self::Crashed(cause) => ("crash", format!("{cause:?}")),
-            Self::Incomplete(reason) => ("incomplete", reason.clone()),
-            Self::Unavailable(reason) => ("unavailable", reason.clone()),
-            Self::Failed(reason) => ("failed", reason.clone()),
+            Self::Returned => ("return", Cow::Borrowed("")),
+            Self::Exited(code) => ("exit", Cow::Owned(code.to_string())),
+            Self::Crashed(cause) => ("crash", Cow::Owned(format!("{cause:?}"))),
+            Self::Incomplete(reason) => ("incomplete", Cow::Borrowed(reason.as_str())),
+            Self::Unavailable(reason) => ("unavailable", Cow::Borrowed(reason.as_str())),
+            Self::Failed(reason) => ("failed", Cow::Borrowed(reason.as_str())),
         }
     }
 }

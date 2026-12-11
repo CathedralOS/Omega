@@ -19,11 +19,11 @@ pub fn write(directory: &Path, outcome: &TerminalOutcome) -> io::Result<bool> {
     let termination = PsiTermination::of(outcome);
     let (kind, detail) = termination.columns();
     let record = if matches!(termination, PsiTermination::Returned) {
-        format!("psi\t{kind}")
+        format!("psi\t{kind}\n")
     } else {
-        format!("psi\t{kind}\t{detail}")
+        format!("psi\t{kind}\t{detail}\n")
     };
-    fs::write(directory.join("termination.tsv"), format!("{record}\n"))?;
+    fs::write(directory.join("termination.tsv"), record)?;
     Ok(termination.complete())
 }
 
