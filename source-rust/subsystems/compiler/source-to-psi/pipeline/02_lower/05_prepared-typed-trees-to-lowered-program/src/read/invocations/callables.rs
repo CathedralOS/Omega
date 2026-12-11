@@ -109,23 +109,25 @@ impl<'t> Program<'t> {
             .signature_contracts
             .span(declared.contracts)
             .ok_or_else(|| foreign_identity(machine, "callable has a stale contract span"))?;
-        let site = SourceOrigin::of(
-            typed
-                .symbols
-                .symbol_provenance_source_span(declared.symbol)
-                .unwrap_or_default(),
-        );
+        let site = || {
+            SourceOrigin::of(
+                typed
+                    .symbols
+                    .symbol_provenance_source_span(declared.symbol)
+                    .unwrap_or_default(),
+            )
+        };
         if let Err(open_axis) = declared.contract_axes.require_closed() {
             return Err(crate::reject(
                 machine,
-                site,
+                site(),
                 open_axis.closed_position_message(position),
             ));
         }
         if !crate::publication::reach::has_authored_ceiling(typed, machine, declared.symbol)? {
             return Err(crate::reject(
                 machine,
-                site,
+                site(),
                 language_core::OpenContractAxis::Reaches.closed_position_message(position),
             ));
         }
@@ -227,40 +229,57 @@ impl<'t> Program<'t> {
         // Equal semantic contracts share a row, after this occurrence has
         // met formation too. A prior alias cannot admit an unsupported field
         // that the normalized type identity does not describe.
-        let existing =
-            self.callables.contracts.iter().find_map(|(id, row)| {
-                (row.identity == identity).then(|| (id, row.lifetimes.clone()))
-            });
+        let existing = self
+            .callables
+            .contracts
+            .iter()
+            .find_map(|(id, row)| (row.identity == identity).then_some(id));
         let lifetimes = self.machine_lifetimes(declared.symbol);
-        let contract = if let Some((id, retained_lifetimes)) = existing {
-            if lifetimes.len() != retained_lifetimes.len() {
-                return Err(Refusal {
-                    source_span: None,
-                    reason: RefusalReason::ForeignIdentity,
-                    site: terminal_check_tables::RefusalSite::Machine(machine, Construct::Machine),
-                    detail: "equal callable identities lower to different lifetime binders"
-                        .to_owned(),
-                    obligation: None,
-                });
-            }
+        let contract = if let Some(id) = existing {
+            let substitution = {
+                let row = self.callables.contracts.get(id).ok_or_else(|| {
+                    foreign_identity(machine, "canonical callable contract lost its retained row")
+                })?;
+                if lifetimes.len() != row.lifetimes.len() {
+                    return Err(Refusal {
+                        source_span: None,
+                        reason: RefusalReason::ForeignIdentity,
+                        site: terminal_check_tables::RefusalSite::Machine(
+                            machine,
+                            Construct::Machine,
+                        ),
+                        detail: "equal callable identities lower to different lifetime binders"
+                            .to_owned(),
+                        obligation: None,
+                    });
+                }
+                if lifetimes.is_empty() {
+                    Vec::new()
+                } else {
+                    lifetimes
+                        .iter()
+                        .copied()
+                        .zip(row.lifetimes.iter().copied())
+                        .map(|(own, retained)| {
+                            (own, crate::read::regions::Region::Parameter(retained))
+                        })
+                        .collect()
+                }
+            };
             // Each occurrence has now formed its own complete signature. Its
             // lifetime formals are alpha-bound, like the scalar/place formals
             // already read by position, so compare in the retained row's frame.
             // Captured regions are absent from this exact own-binder mapping.
-            let substitution = lifetimes
-                .iter()
-                .copied()
-                .zip(retained_lifetimes)
-                .map(|(own, retained)| (own, crate::read::regions::Region::Parameter(retained)))
-                .collect::<Vec<_>>();
-            for parameter in &mut signature.parameters {
-                *parameter = self.substitute(*parameter, &substitution);
-            }
-            signature.result = signature
-                .result
-                .map(|result| self.substitute(result, &substitution));
-            for borrowed in &mut signature.borrowed {
-                borrowed.regions = self.substituted_regions(borrowed.regions, &substitution);
+            if !substitution.is_empty() {
+                for parameter in &mut signature.parameters {
+                    *parameter = self.substitute(*parameter, &substitution);
+                }
+                signature.result = signature
+                    .result
+                    .map(|result| self.substitute(result, &substitution));
+                for borrowed in &mut signature.borrowed {
+                    borrowed.regions = self.substituted_regions(borrowed.regions, &substitution);
+                }
             }
             let row = self.callables.contracts.get(id).ok_or_else(|| {
                 foreign_identity(machine, "canonical callable contract lost its retained row")

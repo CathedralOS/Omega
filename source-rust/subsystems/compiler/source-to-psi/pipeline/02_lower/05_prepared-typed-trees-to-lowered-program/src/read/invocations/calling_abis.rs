@@ -108,18 +108,16 @@ impl Program<'_> {
                 // Check the boundary parent contract before publication; this
                 // does not grant calling permission on its own.
                 self.require_boundary_parent_contract(entry, &scope)?;
-                let mut applications = Vec::new();
+                let mut has_application = false;
                 for applied in signatures.calling().signatures(instance) {
                     if let Some(reason) = &applied.abi_refusal {
                         return Err(unavailable(entry, reason.clone()));
                     }
-                    for id in &applied.abi_signatures {
-                        if !applications.contains(id) {
-                            applications.push(*id);
-                        }
+                    if !applied.abi_signatures.is_empty() {
+                        has_application = true;
                     }
                 }
-                if applications.is_empty() {
+                if !has_application {
                     return Err(unavailable(
                         entry,
                         "calling policy has no declared ABI application",
@@ -317,14 +315,16 @@ impl Program<'_> {
         row: &crate::source_state::service_declarations::signatures::PreparedBoundaryAbiSignature,
     ) -> Result<PreparedStorage, String> {
         let typed = self.typed;
-        let selected = row.projections_in_context(typed, self.purpose).next();
-        let selected = selected
+        let mut projections = row.projections_in_context(typed, self.purpose);
+        let selected = projections
+            .next()
             .ok_or("calling ABI has no source projection in the selected checked context")?;
         let mut previous: Option<PreparedStorage> = None;
-        for original in row.projections_in_context(typed, self.purpose) {
-            if original.formals != selected.formals
-                || original.default_eligible != selected.default_eligible
-                || original.physical_owner != selected.physical_owner
+        for original in std::iter::once(selected).chain(projections) {
+            if previous.is_some()
+                && (original.formals != selected.formals
+                    || original.default_eligible != selected.default_eligible
+                    || original.physical_owner != selected.physical_owner)
             {
                 return Err("calling ABI source copies disagree on their declaration in the selected checked context".into());
             }
@@ -385,23 +385,22 @@ impl Program<'_> {
                     );
                 Some(self.calling_abi_storage(entry, reference)?)
             };
-            let storage = PreparedStorage {
-                parameters,
-                result,
-                telescope: telescope.clone(),
-            };
             if let Some(previous) = &previous {
-                if previous.parameters != storage.parameters {
+                if previous.parameters != parameters {
                     return Err("calling ABI source copies disagree on parameter storage in the selected checked context".into());
                 }
-                if previous.result != storage.result {
+                if previous.result != result {
                     return Err("calling ABI source copies disagree on declared result storage in the selected checked context".into());
                 }
-                if previous.telescope != storage.telescope {
+                if &previous.telescope != telescope {
                     return Err("calling ABI source copies disagree on callback parameters in the selected checked context".into());
                 }
             } else {
-                previous = Some(storage);
+                previous = Some(PreparedStorage {
+                    parameters,
+                    result,
+                    telescope: telescope.clone(),
+                });
             }
         }
         previous.ok_or_else(|| "calling ABI has no retained source storage projection".into())
@@ -524,76 +523,91 @@ impl PreparedCallingAbis {
     /// Writes ABI declarations into the module under construction without
     /// registering new boundary operations or mutating published storage.
     pub(crate) fn publish(self, module: &mut TerminalModule) -> Checked<()> {
-        let mut identities = std::mem::take(&mut module.identities).into_builder();
-        let rows = self
-            .declarations
-            .into_iter()
-            .map(|prepared| {
-                let id = prepared.identity.id();
-                let storage = prepared.storage.map(|storage| CallingAbiStorage {
-                    parameters: storage.parameters,
-                    result: storage.result,
-                    telescope: intern_telescope(storage.telescope, &mut identities),
-                });
-                CallingAbiDeclaration {
-                    id,
-                    requirement_identity: identities
-                        .intern(&prepared.identity.requirement_identity),
-                    declaring_application: identities
-                        .intern(&prepared.identity.declaring_application),
-                    operands: prepared
-                        .identity
-                        .operands
-                        .iter()
-                        .map(|operand| CallingStaticOperand {
-                            ordinal: operand.ordinal,
-                            kind: operand.kind,
-                            identity: identities.intern(&operand.identity),
-                        })
-                        .collect(),
-                    formals: prepared.formals,
-                    default_eligible: prepared.default_eligible,
-                    physical_owner: prepared.physical_owner,
-                    storage,
-                }
-            })
-            .collect::<Vec<_>>();
-        module.identities = identities.build();
-        module.interfaces.calling_abi_signatures =
-            crate::publication::calling::join_abi_declarations(
-                self.entry,
-                &module.identities,
-                &module.types.structural_types,
-                &module.interfaces.calling_abi_signatures,
-                &rows,
-            )?;
-        for application in self.boundary_applications {
-            if module.boundary_machine(application.boundary).is_none() {
-                return Err(foreign(
+        if !self.declarations.is_empty() {
+            let mut identities = std::mem::take(&mut module.identities).into_builder();
+            let rows = self
+                .declarations
+                .into_iter()
+                .map(|prepared| {
+                    let id = prepared.identity.id();
+                    let storage = prepared.storage.map(|storage| CallingAbiStorage {
+                        parameters: storage.parameters,
+                        result: storage.result,
+                        telescope: intern_telescope(storage.telescope, &mut identities),
+                    });
+                    CallingAbiDeclaration {
+                        id,
+                        requirement_identity: identities
+                            .intern(&prepared.identity.requirement_identity),
+                        declaring_application: identities
+                            .intern(&prepared.identity.declaring_application),
+                        operands: prepared
+                            .identity
+                            .operands
+                            .iter()
+                            .map(|operand| CallingStaticOperand {
+                                ordinal: operand.ordinal,
+                                kind: operand.kind,
+                                identity: identities.intern(&operand.identity),
+                            })
+                            .collect(),
+                        formals: prepared.formals,
+                        default_eligible: prepared.default_eligible,
+                        physical_owner: prepared.physical_owner,
+                        storage,
+                    }
+                })
+                .collect::<Vec<_>>();
+            module.identities = identities.build();
+            module.interfaces.calling_abi_signatures =
+                crate::publication::calling::join_abi_declarations(
                     self.entry,
-                    "calling ABI association lost its exact boundary",
-                ));
-            }
-            if let Some(existing) = module
-                .interfaces
-                .calling_signatures
-                .iter()
-                .find(|row| row.boundary == application.boundary)
-            {
-                if existing != &application {
+                    &module.identities,
+                    &module.types.structural_types,
+                    &module.interfaces.calling_abi_signatures,
+                    &rows,
+                )?;
+        } else if !module.interfaces.calling_abi_signatures.is_empty() {
+            module.interfaces.calling_abi_signatures =
+                crate::publication::calling::join_abi_declarations(
+                    self.entry,
+                    &module.identities,
+                    &module.types.structural_types,
+                    &module.interfaces.calling_abi_signatures,
+                    &[],
+                )?;
+        }
+        if !self.boundary_applications.is_empty() {
+            for application in self.boundary_applications {
+                if module.boundary_machine(application.boundary).is_none() {
                     return Err(foreign(
                         self.entry,
-                        "boundary calling metadata conflicts with its exact ABI application",
+                        "calling ABI association lost its exact boundary",
                     ));
                 }
-            } else {
-                module.interfaces.calling_signatures.push(application);
+                if let Some(existing) = module
+                    .interfaces
+                    .calling_signatures
+                    .iter()
+                    .find(|row| row.boundary == application.boundary)
+                {
+                    if existing != &application {
+                        return Err(foreign(
+                            self.entry,
+                            "boundary calling metadata conflicts with its exact ABI application",
+                        ));
+                    }
+                } else {
+                    module.interfaces.calling_signatures.push(application);
+                }
+            }
+            if module.interfaces.calling_signatures.len() > 1 {
+                module
+                    .interfaces
+                    .calling_signatures
+                    .sort_by_key(|row| row.boundary);
             }
         }
-        module
-            .interfaces
-            .calling_signatures
-            .sort_by_key(|row| row.boundary);
         Ok(())
     }
 }
