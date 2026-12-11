@@ -66,25 +66,26 @@ pub fn field_type_reference(
             arguments,
             ..
         } => {
-            let exact_application = substitutions.is_empty()
-                || program.normalized_type_identity(type_reference)
-                    == program.type_identity(
-                        crate::source_state::type_identity::TypeIdentityRequest {
-                            substitutions,
-                            ..crate::source_state::type_identity::TypeIdentityRequest::ordinary(
-                                type_reference,
-                            )
-                        },
-                    );
             if let Some(instance) = program
                 .data_application_definition(type_reference)
-                .filter(|_| exact_application)
+                .filter(|_| {
+                    substitutions.is_empty()
+                        || program.normalized_type_identity(type_reference)
+                            == program.type_identity(
+                                crate::source_state::type_identity::TypeIdentityRequest {
+                                    substitutions,
+                                    ..crate::source_state::type_identity::TypeIdentityRequest::ordinary(
+                                        type_reference,
+                                    )
+                                },
+                            )
+                })
                 .or_else(|| program.closed_data_definition(type_reference))
             {
                 return data_field_type_reference(program, instance, field_symbol);
             }
             let data = program.unique_data_definition_by_symbol(*base_symbol)?;
-            let bindings: Vec<_> = program
+            let params_and_args = program
                 .data_type_parameters(data)
                 .iter()
                 .zip(
@@ -92,15 +93,24 @@ pub fn field_type_reference(
                         .type_reference_table
                         .type_reference_handles(*arguments),
                 )
-                .filter(|&(parameter, _argument)| matches!(parameter.kind, TypeParameterKind::Type))
-                .map(|(parameter, argument)| {
-                    (
-                        parameter.symbol,
-                        substituted_type_reference(program, *argument, substitutions),
-                    )
-                })
-                .collect();
-            substitutions.extend(bindings);
+                .filter(|&(parameter, _argument)| {
+                    matches!(parameter.kind, TypeParameterKind::Type)
+                });
+            if substitutions.is_empty() {
+                substitutions.extend(
+                    params_and_args.map(|(parameter, argument)| (parameter.symbol, *argument)),
+                );
+            } else {
+                let bindings: Vec<_> = params_and_args
+                    .map(|(parameter, argument)| {
+                        (
+                            parameter.symbol,
+                            substituted_type_reference(program, *argument, substitutions),
+                        )
+                    })
+                    .collect();
+                substitutions.extend(bindings);
+            }
             data_field_type_reference(program, data, field_symbol)
         }
         crate::source_state::types::TypeReferenceNode::Named {
@@ -150,12 +160,12 @@ pub fn indexed_element_type_reference(
     let collection_policy = program
         .type_reference_table
         .arithmetic_domain(type_reference);
-    if program
-        .type_reference_table
-        .element_inherits_collection_arithmetic_policy(element, &program.symbols)
-        && collection_policy != numerics::arithmetic::ArithmeticDomain::Exact
+    if collection_policy != numerics::arithmetic::ArithmeticDomain::Exact
         && program.type_reference_table.arithmetic_domain(element)
             == numerics::arithmetic::ArithmeticDomain::Exact
+        && program
+            .type_reference_table
+            .element_inherits_collection_arithmetic_policy(element, &program.symbols)
     {
         program
             .type_reference_table
@@ -173,6 +183,9 @@ pub fn substituted_type_reference(
         crate::source_state::types::TypeReferenceHandle,
     )],
 ) -> crate::source_state::types::TypeReferenceHandle {
+    if substitutions.is_empty() {
+        return type_reference;
+    }
     let mut remaining = substitutions.len().saturating_add(1);
     while remaining > 0 {
         remaining -= 1;

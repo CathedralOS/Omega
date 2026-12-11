@@ -1,0 +1,191 @@
+use source_projections.omg as sp;
+use type_substitution.omg as ts;
+
+public trait ProjectionsAndSubstitutionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_source_projections_and_policy_inheritance()
+    satisfies ProjectionsAndSubstitutionTests::run
+    crashes? Trap
+{
+    // Nodes:
+    // 0: Named(T=10)
+    // 1: Named(U=20)
+    // 2: Named(u32=30, Exact, inherits_policy=true, policy_qualified=3)
+    // 3: Named(Wrapping<u32>=30, Wrapping)
+    // 4: FixedArray(inner=2, Wrapping)
+    // 5: Reference(inner=4)
+    // 6: Slice(inner=2, Exact)
+    let nodes: [|sp|::ProjTypeNode; 7] = [
+        |sp|::ProjTypeNode {
+            kind: |sp|::ProjTypeKind::Named,
+            symbol: 10u32,
+            inner: 0u64,
+            arith: |sp|::ArithDomain::Exact,
+            inherits_policy: false,
+            policy_qualified: 0u64,
+            arg_start: 0u64,
+            arg_len: 0u64
+        },
+        |sp|::ProjTypeNode {
+            kind: |sp|::ProjTypeKind::Named,
+            symbol: 20u32,
+            inner: 0u64,
+            arith: |sp|::ArithDomain::Exact,
+            inherits_policy: false,
+            policy_qualified: 0u64,
+            arg_start: 0u64,
+            arg_len: 0u64
+        },
+        |sp|::ProjTypeNode {
+            kind: |sp|::ProjTypeKind::Named,
+            symbol: 30u32,
+            inner: 0u64,
+            arith: |sp|::ArithDomain::Exact,
+            inherits_policy: true,
+            policy_qualified: 3u64,
+            arg_start: 0u64,
+            arg_len: 0u64
+        },
+        |sp|::ProjTypeNode {
+            kind: |sp|::ProjTypeKind::Named,
+            symbol: 30u32,
+            inner: 0u64,
+            arith: |sp|::ArithDomain::Wrapping,
+            inherits_policy: false,
+            policy_qualified: 3u64,
+            arg_start: 0u64,
+            arg_len: 0u64
+        },
+        |sp|::ProjTypeNode {
+            kind: |sp|::ProjTypeKind::FixedArray,
+            symbol: 0u32,
+            inner: 2u64,
+            arith: |sp|::ArithDomain::Wrapping,
+            inherits_policy: false,
+            policy_qualified: 0u64,
+            arg_start: 0u64,
+            arg_len: 0u64
+        },
+        |sp|::ProjTypeNode {
+            kind: |sp|::ProjTypeKind::Reference,
+            symbol: 0u32,
+            inner: 4u64,
+            arith: |sp|::ArithDomain::Exact,
+            inherits_policy: false,
+            policy_qualified: 0u64,
+            arg_start: 0u64,
+            arg_len: 0u64
+        },
+        |sp|::ProjTypeNode {
+            kind: |sp|::ProjTypeKind::Slice,
+            symbol: 0u32,
+            inner: 2u64,
+            arith: |sp|::ArithDomain::Exact,
+            inherits_policy: false,
+            policy_qualified: 0u64,
+            arg_start: 0u64,
+            arg_len: 0u64
+        }
+    ];
+    // Substitutions: T -> U, U -> 5 (Ref(Wrapping FixedArray)), plus shadowing T -> 1 -> 5.
+    let subs: [|sp|::TypeSub; 3] = [
+        |sp|::TypeSub { parameter: 10u32, replacement: 6u64 },
+        |sp|::TypeSub { parameter: 10u32, replacement: 1u64 },
+        |sp|::TypeSub { parameter: 20u32, replacement: 5u64 }
+    ];
+
+    // Empty substitution fast path returns handle unchanged.
+    require_true(|sp|::resolve_substituted_type(@nodes[..], @subs[..], 0u64, 0u64) == 0u64);
+    // Reverse lookup picks newest T -> U -> 5!
+    require_true(|sp|::resolve_substituted_type(@nodes[..], @subs[..], 3u64, 0u64) == 5u64);
+
+    // Projecting element of T (= @Wrapping [u32; N]) peels Reference and inherits Wrapping -> node 3!
+    let el_wrap: |sp|::ElementProjResult = |sp|::project_indexed_element(@nodes[..], @subs[..], 3u64, 0u64);
+    require_true(el_wrap.found && el_wrap.element_type == 3u64);
+
+    // Exact slice keeps Exact element -> node 2!
+    let el_exact: |sp|::ElementProjResult = |sp|::project_indexed_element(@nodes[..], @subs[..], 0u64, 6u64);
+    require_true(el_exact.found && el_exact.element_type == 2u64);
+}
+
+public machine test_shared_child_substitution()
+    satisfies ProjectionsAndSubstitutionTests::run
+    crashes? Trap
+{
+    // Nodes:
+    // 0: Named(T=10)
+    // 1: Named(u64=20) (replacement)
+    // 2: Reference(child=0, region_id=7) -> rewritten to child=1
+    // 3: Slice(child=0) -> rewritten to child=1
+    // 4: Generic(args=[0, 1]) -> arg 0 rewritten to 1
+    mutable nodes: [|ts|::SubNode; 5] = [
+        |ts|::SubNode {
+            kind: |ts|::SubNodeKind::Named,
+            symbol: 10u32,
+            child: 0u64,
+            region_id: 0u32,
+            args_start: 0u64,
+            args_len: 0u64
+        },
+        |ts|::SubNode {
+            kind: |ts|::SubNodeKind::Named,
+            symbol: 20u32,
+            child: 0u64,
+            region_id: 0u32,
+            args_start: 0u64,
+            args_len: 0u64
+        },
+        |ts|::SubNode {
+            kind: |ts|::SubNodeKind::Reference,
+            symbol: 0u32,
+            child: 0u64,
+            region_id: 7u32,
+            args_start: 0u64,
+            args_len: 0u64
+        },
+        |ts|::SubNode {
+            kind: |ts|::SubNodeKind::Slice,
+            symbol: 0u32,
+            child: 0u64,
+            region_id: 0u32,
+            args_start: 0u64,
+            args_len: 0u64
+        },
+        |ts|::SubNode {
+            kind: |ts|::SubNodeKind::Generic,
+            symbol: 99u32,
+            child: 0u64,
+            region_id: 3u32,
+            args_start: 0u64,
+            args_len: 2u64
+        }
+    ];
+    mutable generic_args: [u64; 2] = [0u64, 1u64];
+
+    let before_ref: |ts|::SubNode = nodes[2u64];
+    let rewritten: u64 = |ts|::substitute_shared_children(@mutable nodes[..], @mutable generic_args[..], 2u64, 10u32, 1u64);
+    require_true(rewritten == 3u64);
+    require_true(nodes[2u64].child == 1u64);
+    require_true(nodes[3u64].child == 1u64);
+    require_true(generic_args[0u64] == 1u64 && generic_args[1u64] == 1u64);
+    require_true(|ts|::same_region_slots(before_ref, nodes[2u64]));
+    require_true(!|ts|::same_region_slots(before_ref, nodes[4u64]));
+}

@@ -1,0 +1,8 @@
+use projections_and_substitution_test.omg as past;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_projections_and_substitution" };
+    _ = builder.tests.group::<|past|::ProjectionsAndSubstitutionTests::run>();
+}

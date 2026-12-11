@@ -1,0 +1,198 @@
+public data ArithDomain [copy] {
+    case Exact;
+    case Wrapping;
+    case Saturating;
+    case Trapping;
+}
+
+public data ProjTypeKind [copy] {
+    case Named;
+    case Reference;
+    case Constrained;
+    case FixedArray;
+    case Slice;
+    case Generic;
+    case Other;
+}
+
+public data ProjTypeNode [copy] {
+    kind: ProjTypeKind;
+    symbol: u32;
+    inner: u64;
+    arith: ArithDomain;
+    inherits_policy: bool;
+    policy_qualified: u64;
+    arg_start: u64;
+    arg_len: u64;
+}
+
+public data TypeSub [copy] {
+    parameter: u32;
+    replacement: u64;
+}
+
+public data ElementProjResult [copy] {
+    found: bool;
+    element_type: u64;
+}
+
+machine arith_is_exact(
+    d: ArithDomain
+) -> bool {
+    let k: ArithDomain = d;
+    match k {
+        ArithDomain::Exact -> true,
+        ArithDomain::Wrapping -> false,
+        ArithDomain::Saturating -> false,
+        ArithDomain::Trapping -> false
+    }
+}
+
+machine find_sub_rev(
+    subs: @[TypeSub],
+    count: u64,
+    symbol: u32
+) -> u64
+    requires count <= subs.length
+    ensures result <= count
+    terminates by count
+{
+    match count == 0u64 {
+        true -> 0u64,
+        false -> {
+            let idx: u64 = count - 1u64;
+            match subs[idx].parameter == symbol {
+                true -> count,
+                false -> find_sub_rev(subs, idx, symbol)
+            }
+        }
+    }
+}
+
+machine resolve_sub_step(
+    nodes: @[ProjTypeNode],
+    subs: @[TypeSub],
+    subs_len: u64,
+    cur: u64,
+    remaining: u64
+) -> u64
+    requires subs_len <= subs.length
+    terminates by remaining
+{
+    match remaining == 0u64 || cur >= nodes.length {
+        true -> cur,
+        false -> {
+            let n: ProjTypeNode = nodes[cur];
+            let k: ProjTypeKind = n.kind;
+            match k {
+                ProjTypeKind::Named -> {
+                    let hit_plus_one: u64 = find_sub_rev(subs, subs_len, n.symbol);
+                    match hit_plus_one == 0u64 {
+                        true -> cur,
+                        false -> {
+                            let repl: u64 = subs[hit_plus_one - 1u64].replacement;
+                            match repl == cur {
+                                true -> cur,
+                                false -> resolve_sub_step(nodes, subs, subs_len, repl, remaining - 1u64)
+                            }
+                        }
+                    }
+                },
+                ProjTypeKind::Reference -> cur,
+                ProjTypeKind::Constrained -> cur,
+                ProjTypeKind::FixedArray -> cur,
+                ProjTypeKind::Slice -> cur,
+                ProjTypeKind::Generic -> cur,
+                ProjTypeKind::Other -> cur
+            }
+        }
+    }
+}
+
+public machine resolve_substituted_type(
+    nodes: @[ProjTypeNode],
+    subs: @[TypeSub],
+    subs_len: u64,
+    type_ref: u64
+) -> u64 {
+    match subs_len == 0u64 || subs_len > subs.length {
+        true -> type_ref,
+        false -> {
+            let limit: u64 = match subs_len < 18446744073709551615u64 {
+                true -> subs_len + 1u64,
+                false -> subs_len
+            };
+            resolve_sub_step(nodes, subs, subs_len, type_ref, limit)
+        }
+    }
+}
+
+machine project_element_step(
+    nodes: @[ProjTypeNode],
+    subs: @[TypeSub],
+    subs_len: u64,
+    type_ref: u64,
+    fuel: u64
+) -> ElementProjResult
+    requires subs_len <= subs.length
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> ElementProjResult { found: false, element_type: 0u64 },
+        false -> {
+            let resolved: u64 = resolve_substituted_type(nodes, subs, subs_len, type_ref);
+            match resolved >= nodes.length {
+                true -> ElementProjResult { found: false, element_type: 0u64 },
+                false -> {
+                    let n: ProjTypeNode = nodes[resolved];
+                    let k: ProjTypeKind = n.kind;
+                    match k {
+                        ProjTypeKind::Reference -> project_element_step(nodes, subs, subs_len, n.inner, fuel - 1u64),
+                        ProjTypeKind::Constrained -> project_element_step(nodes, subs, subs_len, n.inner, fuel - 1u64),
+                        ProjTypeKind::FixedArray -> {
+                            let elem: u64 = n.inner;
+                            match !arith_is_exact(n.arith) && elem < nodes.length {
+                                true -> {
+                                    let en: ProjTypeNode = nodes[elem];
+                                    match arith_is_exact(en.arith) && en.inherits_policy {
+                                        true -> ElementProjResult { found: true, element_type: en.policy_qualified },
+                                        false -> ElementProjResult { found: true, element_type: elem }
+                                    }
+                                },
+                                false -> ElementProjResult { found: true, element_type: elem }
+                            }
+                        },
+                        ProjTypeKind::Slice -> {
+                            let elem: u64 = n.inner;
+                            match !arith_is_exact(n.arith) && elem < nodes.length {
+                                true -> {
+                                    let en: ProjTypeNode = nodes[elem];
+                                    match arith_is_exact(en.arith) && en.inherits_policy {
+                                        true -> ElementProjResult { found: true, element_type: en.policy_qualified },
+                                        false -> ElementProjResult { found: true, element_type: elem }
+                                    }
+                                },
+                                false -> ElementProjResult { found: true, element_type: elem }
+                            }
+                        },
+                        ProjTypeKind::Named -> ElementProjResult { found: false, element_type: 0u64 },
+                        ProjTypeKind::Generic -> ElementProjResult { found: false, element_type: 0u64 },
+                        ProjTypeKind::Other -> ElementProjResult { found: false, element_type: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine project_indexed_element(
+    nodes: @[ProjTypeNode],
+    subs: @[TypeSub],
+    subs_len: u64,
+    type_ref: u64
+) -> ElementProjResult {
+    match subs_len <= subs.length {
+        true -> project_element_step(nodes, subs, subs_len, type_ref, 32u64),
+        false -> ElementProjResult { found: false, element_type: 0u64 }
+    }
+}

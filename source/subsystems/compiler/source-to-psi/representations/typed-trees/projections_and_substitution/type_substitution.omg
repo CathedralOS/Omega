@@ -1,0 +1,221 @@
+public data SubNodeKind [copy] {
+    case Named;
+    case Reference;
+    case Constrained;
+    case FixedArray;
+    case Slice;
+    case Generic;
+    case Unit;
+}
+
+public data SubNode [copy] {
+    kind: SubNodeKind;
+    symbol: u32;
+    child: u64;
+    region_id: u32;
+    args_start: u64;
+    args_len: u64;
+}
+
+public machine same_region_slots(
+    before: SubNode,
+    after: SubNode
+) -> bool {
+    let kb: SubNodeKind = before.kind;
+    let ka: SubNodeKind = after.kind;
+    match kb {
+        SubNodeKind::Reference ->
+            match ka {
+                SubNodeKind::Reference -> before.region_id == after.region_id,
+                SubNodeKind::Named -> false,
+                SubNodeKind::Constrained -> false,
+                SubNodeKind::FixedArray -> false,
+                SubNodeKind::Slice -> false,
+                SubNodeKind::Generic -> false,
+                SubNodeKind::Unit -> false
+            },
+        SubNodeKind::Generic ->
+            match ka {
+                SubNodeKind::Generic -> before.region_id == after.region_id,
+                SubNodeKind::Named -> false,
+                SubNodeKind::Reference -> false,
+                SubNodeKind::Constrained -> false,
+                SubNodeKind::FixedArray -> false,
+                SubNodeKind::Slice -> false,
+                SubNodeKind::Unit -> false
+            },
+        SubNodeKind::Named -> false,
+        SubNodeKind::Constrained -> false,
+        SubNodeKind::FixedArray -> false,
+        SubNodeKind::Slice -> false,
+        SubNodeKind::Unit -> false
+    }
+}
+
+machine named_child_matches(
+    nodes: @mutable [SubNode],
+    child: u64,
+    param_symbol: u32
+) -> bool {
+    match child < nodes.length {
+        false -> false,
+        true -> {
+            let n: SubNode = nodes[child];
+            let k: SubNodeKind = n.kind;
+            match k {
+                SubNodeKind::Named -> n.symbol == param_symbol,
+                SubNodeKind::Reference -> false,
+                SubNodeKind::Constrained -> false,
+                SubNodeKind::FixedArray -> false,
+                SubNodeKind::Slice -> false,
+                SubNodeKind::Generic -> false,
+                SubNodeKind::Unit -> false
+            }
+        }
+    }
+}
+
+machine rewrite_generic_args(
+    nodes: @mutable [SubNode],
+    generic_args: @mutable [u64],
+    start: u64,
+    count: u64,
+    offset: u64,
+    param_symbol: u32,
+    replacement: u64,
+    acc: u64
+) -> u64
+    requires offset <= count
+    terminates by count - offset
+{
+    match offset == count {
+        true -> acc,
+        false ->
+            match start <= 4294967295u64 && offset <= 4294967295u64 {
+                true -> {
+                    let pos: u64 = start + offset;
+                    match pos < generic_args.length {
+                        true -> {
+                            let child: u64 = generic_args[pos];
+                            let next_acc: u64 = match named_child_matches(nodes, child, param_symbol) {
+                                true -> {
+                                    generic_args[pos] = replacement;
+                                    match acc < 18446744073709551615u64 {
+                                        true -> acc + 1u64,
+                                        false -> acc
+                                    }
+                                },
+                                false -> acc
+                            };
+                            rewrite_generic_args(nodes, generic_args, start, count, offset + 1u64, param_symbol, replacement, next_acc)
+                        },
+                        false -> acc
+                    }
+                },
+                false -> acc
+            }
+    }
+}
+
+machine substitute_children_loop(
+    nodes: @mutable [SubNode],
+    generic_args: @mutable [u64],
+    idx: u64,
+    param_symbol: u32,
+    replacement: u64,
+    rewritten: u64
+) -> u64
+    requires idx <= nodes.length
+    terminates by nodes.length - idx
+{
+    match idx == nodes.length {
+        true -> rewritten,
+        false -> {
+            let n: SubNode = nodes[idx];
+            let k: SubNodeKind = n.kind;
+            let inc: u64 = match k {
+                SubNodeKind::Reference ->
+                    match named_child_matches(nodes, n.child, param_symbol) {
+                        true -> {
+                            nodes[idx] = SubNode {
+                                kind: SubNodeKind::Reference,
+                                symbol: n.symbol,
+                                child: replacement,
+                                region_id: n.region_id,
+                                args_start: n.args_start,
+                                args_len: n.args_len
+                            };
+                            1u64
+                        },
+                        false -> 0u64
+                    },
+                SubNodeKind::Constrained ->
+                    match named_child_matches(nodes, n.child, param_symbol) {
+                        true -> {
+                            nodes[idx] = SubNode {
+                                kind: SubNodeKind::Constrained,
+                                symbol: n.symbol,
+                                child: replacement,
+                                region_id: n.region_id,
+                                args_start: n.args_start,
+                                args_len: n.args_len
+                            };
+                            1u64
+                        },
+                        false -> 0u64
+                    },
+                SubNodeKind::FixedArray ->
+                    match named_child_matches(nodes, n.child, param_symbol) {
+                        true -> {
+                            nodes[idx] = SubNode {
+                                kind: SubNodeKind::FixedArray,
+                                symbol: n.symbol,
+                                child: replacement,
+                                region_id: n.region_id,
+                                args_start: n.args_start,
+                                args_len: n.args_len
+                            };
+                            1u64
+                        },
+                        false -> 0u64
+                    },
+                SubNodeKind::Slice ->
+                    match named_child_matches(nodes, n.child, param_symbol) {
+                        true -> {
+                            nodes[idx] = SubNode {
+                                kind: SubNodeKind::Slice,
+                                symbol: n.symbol,
+                                child: replacement,
+                                region_id: n.region_id,
+                                args_start: n.args_start,
+                                args_len: n.args_len
+                            };
+                            1u64
+                        },
+                        false -> 0u64
+                    },
+                SubNodeKind::Generic -> rewrite_generic_args(nodes, generic_args, n.args_start, n.args_len, 0u64, param_symbol, replacement, 0u64),
+                SubNodeKind::Named -> 0u64,
+                SubNodeKind::Unit -> 0u64
+            };
+            let next_rewritten: u64 = match inc <= 18446744073709551615u64 - rewritten {
+                true -> rewritten + inc,
+                false -> rewritten
+            };
+            substitute_children_loop(nodes, generic_args, idx + 1u64, param_symbol, replacement, next_rewritten)
+        }
+    }
+}
+
+public machine substitute_shared_children(
+    nodes: @mutable [SubNode],
+    generic_args: @mutable [u64],
+    type_start: u64,
+    param_symbol: u32,
+    replacement: u64
+) -> u64 {
+    match type_start <= nodes.length {
+        true -> substitute_children_loop(nodes, generic_args, type_start, param_symbol, replacement, 0u64),
+        false -> 0u64
+    }
+}

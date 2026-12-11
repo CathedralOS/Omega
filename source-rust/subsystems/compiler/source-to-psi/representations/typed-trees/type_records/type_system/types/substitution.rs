@@ -67,10 +67,10 @@ impl TypeReferenceTable {
         complete_applied_view: bool,
     ) -> Result<(), &'static str> {
         self.constant_origins(occurrence)?;
-        let origins = self.constant_origins(replacement)?.to_vec();
         if occurrence == replacement {
             return Ok(());
         }
+        let origins = self.constant_origins(replacement)?.to_vec();
         let argument = self.array_extent_argument(replacement);
         let family_origin = self.raw_integer_family_origin(replacement);
         let node = self.type_reference(replacement).clone();
@@ -111,7 +111,9 @@ impl TypeReferenceTable {
             Vec::new()
         }
         .into_iter();
+        let mut alias_changed = false;
         for application in applications {
+            alias_changed = true;
             let application = crate::source_state::type_aliases::TypeAliasApplication {
                 instance: occurrence,
                 ..application
@@ -122,9 +124,12 @@ impl TypeReferenceTable {
             }
         }
         for handle in previous {
+            alias_changed = true;
             self.type_alias_applications.free(handle);
         }
-        self.alias_applications_by_instance.0.take();
+        if alias_changed {
+            self.alias_applications_by_instance.0.take();
+        }
         Ok(())
     }
 
@@ -160,77 +165,69 @@ impl TypeReferenceTable {
             .collect();
         let mut rewritten = 0;
         for parent in parents {
-            match self.type_references.get(parent).clone() {
+            let replacement_node = match self.type_references.get(parent) {
                 TypeReferenceNode::Reference {
                     referee,
                     access,
                     lifetime,
-                } if self.named_child_matches(referee, parameter_symbol) => {
-                    self.substitute_node(
-                        parent,
-                        TypeReferenceNode::Reference {
-                            referee: replacement,
-                            access,
-                            lifetime,
-                        },
-                    );
-                    rewritten += 1;
+                } if self.named_child_matches(*referee, parameter_symbol) => {
+                    Some(TypeReferenceNode::Reference {
+                        referee: replacement,
+                        access: *access,
+                        lifetime: lifetime.clone(),
+                    })
                 }
                 TypeReferenceNode::Constrained {
                     base_type,
                     constraints,
-                } if self.named_child_matches(base_type, parameter_symbol) => {
-                    self.substitute_node(
-                        parent,
-                        TypeReferenceNode::Constrained {
-                            base_type: replacement,
-                            constraints,
-                        },
-                    );
-                    rewritten += 1;
+                } if self.named_child_matches(*base_type, parameter_symbol) => {
+                    Some(TypeReferenceNode::Constrained {
+                        base_type: replacement,
+                        constraints: *constraints,
+                    })
                 }
                 TypeReferenceNode::FixedArray {
                     element_type,
                     length,
-                } if self.named_child_matches(element_type, parameter_symbol) => {
-                    self.substitute_node(
-                        parent,
-                        TypeReferenceNode::FixedArray {
-                            element_type: replacement,
-                            length,
-                        },
-                    );
-                    rewritten += 1;
+                } if self.named_child_matches(*element_type, parameter_symbol) => {
+                    Some(TypeReferenceNode::FixedArray {
+                        element_type: replacement,
+                        length: length.clone(),
+                    })
                 }
                 TypeReferenceNode::Slice { element_type }
-                    if self.named_child_matches(element_type, parameter_symbol) =>
+                    if self.named_child_matches(*element_type, parameter_symbol) =>
                 {
-                    self.substitute_node(
-                        parent,
-                        TypeReferenceNode::Slice {
-                            element_type: replacement,
-                        },
-                    );
-                    rewritten += 1;
+                    Some(TypeReferenceNode::Slice {
+                        element_type: replacement,
+                    })
                 }
                 TypeReferenceNode::Generic { arguments, .. } => {
-                    for (offset, child) in self
+                    let arguments = *arguments;
+                    if self
                         .type_reference_handles(arguments)
-                        .to_vec()
-                        .into_iter()
-                        .enumerate()
+                        .iter()
+                        .any(|&child| self.named_child_matches(child, parameter_symbol))
                     {
-                        if self.named_child_matches(child, parameter_symbol) {
-                            self.set_type_reference_handle_at_offset(
-                                arguments,
-                                u32::try_from(offset).expect("generic argument offset"),
-                                replacement,
-                            );
-                            rewritten += 1;
+                        let handles = self.type_reference_handles(arguments).to_vec();
+                        for (offset, child) in handles.into_iter().enumerate() {
+                            if self.named_child_matches(child, parameter_symbol) {
+                                self.set_type_reference_handle_at_offset(
+                                    arguments,
+                                    u32::try_from(offset).expect("generic argument offset"),
+                                    replacement,
+                                );
+                                rewritten += 1;
+                            }
                         }
                     }
+                    None
                 }
-                _ => {}
+                _ => None,
+            };
+            if let Some(node) = replacement_node {
+                self.substitute_node(parent, node);
+                rewritten += 1;
             }
         }
         rewritten
@@ -255,13 +252,15 @@ impl TypeReferenceTable {
         if !handle.is_valid() {
             return Ok(handle);
         }
+        if let TypeReferenceNode::Named { symbol, .. } = self.type_reference(handle) {
+            let symbol = *symbol;
+            return Ok(substitutions
+                .iter()
+                .find(|(binder, _)| *binder == symbol)
+                .map_or(handle, |(_, argument)| *argument));
+        }
         let rebuilt = match self.type_reference(handle).clone() {
-            TypeReferenceNode::Named { symbol, .. } => {
-                return Ok(substitutions
-                    .iter()
-                    .find(|(binder, _)| *binder == symbol)
-                    .map_or(handle, |(_, argument)| *argument));
-            }
+            TypeReferenceNode::Named { .. } => unreachable!("handled above"),
             TypeReferenceNode::Reference {
                 referee,
                 access,
