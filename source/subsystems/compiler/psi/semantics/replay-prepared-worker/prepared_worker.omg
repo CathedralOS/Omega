@@ -1,0 +1,255 @@
+/*
+psi/semantics/replay-prepared-worker/prepared_worker.omg:
+1:1 Omega port of prepared-worker summary validation from
+`source-rust/subsystems/compiler/psi/semantics/src/descriptors/replay/engine/prepared_worker.rs`:
+- Origin admissibility check (`IncomingSlot { position: 0 }`, `Literal`, `Empty`),
+- Exact activation-backing coordinate lookup (`(slot_index, origin_index)`),
+- Full worker-result slot coverage, origin filtering, and non-empty result validation.
+*/
+
+public const ORIGIN_KIND_INCOMING_SLOT: u8 = 0u8;
+public const ORIGIN_KIND_LITERAL: u8 = 1u8;
+public const ORIGIN_KIND_EMPTY: u8 = 2u8;
+public const ORIGIN_KIND_PRODUCED_CONTENTS: u8 = 3u8;
+public const ORIGIN_KIND_OTHER: u8 = 4u8;
+
+public const WORKER_SUMMARY_ACCEPTED: u8 = 0u8;
+public const WORKER_SUMMARY_UNKNOWN_RESULT: u8 = 1u8;
+public const WORKER_SUMMARY_NO_ACTIVATION_BACKING: u8 = 2u8;
+public const WORKER_SUMMARY_MISSING_RESULT_PATH: u8 = 3u8;
+public const WORKER_SUMMARY_DISALLOWED_ORIGIN: u8 = 4u8;
+public const WORKER_SUMMARY_EMPTY_RESULT_ENTRY: u8 = 5u8;
+
+public data ActivationBackingCoordinate [copy] {
+    found: bool;
+    slot_index: u64;
+    origin_index: u64;
+}
+
+public data BodyOriginEntry [copy] {
+    origin_kind: u8;
+    incoming_position: u32;
+}
+
+public data BodyResultSlot [copy] {
+    path_id: u64;
+    origin_start: u64;
+    origin_count: u64;
+}
+
+// Only entry-argument position 0, literal, and empty origins can be preserved
+// across worker preparation (1:1 port of lines 42-49 in `prepared_worker.rs`).
+public machine origin_allowed_in_prepared_worker(
+    origin_kind: u8,
+    incoming_position: u32
+) -> bool
+    reaches none
+{
+    (origin_kind == ORIGIN_KIND_INCOMING_SLOT && incoming_position == 0u32) || origin_kind == ORIGIN_KIND_LITERAL || origin_kind == ORIGIN_KIND_EMPTY
+}
+
+// Locate the first `ProducedContents` origin carrying `activation_backing`,
+// recording its exact `(slot_index, origin_index)` coordinate.
+public machine find_activation_backing_coordinate(
+    slot_indices: @[u64],
+    origin_indices: @[u64],
+    origin_kinds: @[u8],
+    has_activation_backing: @[bool]
+) -> ActivationBackingCoordinate
+    reaches none
+    requires slot_indices.length == origin_indices.length
+    requires slot_indices.length == origin_kinds.length
+    requires slot_indices.length == has_activation_backing.length
+{
+    walk(slot_indices, origin_indices, origin_kinds, has_activation_backing, 0u64)
+
+    machine walk(
+        slot_indices: @[u64],
+        origin_indices: @[u64],
+        origin_kinds: @[u8],
+        has_activation_backing: @[bool],
+        entry_index: u64
+    ) -> ActivationBackingCoordinate
+        reaches none
+        requires slot_indices.length == origin_indices.length
+        requires slot_indices.length == origin_kinds.length
+        requires slot_indices.length == has_activation_backing.length
+        requires entry_index <= slot_indices.length
+        terminates by slot_indices.length - entry_index
+    {
+        transition entry_index < slot_indices.length {
+            false -> ActivationBackingCoordinate { found: false, slot_index: 0u64, origin_index: 0u64 },
+            true ->
+                match origin_kinds[entry_index] == ORIGIN_KIND_PRODUCED_CONTENTS && has_activation_backing[entry_index] {
+                    true -> ActivationBackingCoordinate {
+                            found: true,
+                            slot_index: slot_indices[entry_index],
+                            origin_index: origin_indices[entry_index]
+                        },
+                    _ -> walk(slot_indices, origin_indices, origin_kinds, has_activation_backing, entry_index + 1u64)
+                }
+        }
+    }
+}
+
+machine find_worker_result_path(
+    worker_result_paths: @[u64],
+    target_path_id: u64
+) -> u64
+    reaches none
+    ensures result <= worker_result_paths.length
+{
+    walk(worker_result_paths, target_path_id, 0u64)
+
+    machine walk(
+        worker_result_paths: @[u64],
+        target_path_id: u64,
+        path_index: u64
+    ) -> u64
+        reaches none
+        requires path_index <= worker_result_paths.length
+        ensures result <= worker_result_paths.length
+        terminates by worker_result_paths.length - path_index
+    {
+        transition path_index < worker_result_paths.length {
+            false -> worker_result_paths.length,
+            true ->
+                match worker_result_paths[path_index] == target_path_id {
+                    true -> path_index,
+                    _ -> walk(worker_result_paths, target_path_id, path_index + 1u64)
+                }
+        }
+    }
+}
+
+machine all_slot_origins_allowed(
+    body_origins: @[BodyOriginEntry],
+    origin_start: u64,
+    origin_count: u64
+) -> bool
+    reaches none
+    requires origin_start <= body_origins.length
+    requires origin_count <= body_origins.length - origin_start
+{
+    walk(body_origins, origin_start, origin_count, 0u64)
+
+    machine walk(
+        body_origins: @[BodyOriginEntry],
+        origin_start: u64,
+        origin_count: u64,
+        offset_index: u64
+    ) -> bool
+        reaches none
+        requires origin_start <= body_origins.length
+        requires origin_count <= body_origins.length - origin_start
+        requires offset_index <= origin_count
+        terminates by origin_count - offset_index
+    {
+        transition offset_index < origin_count {
+            false -> true,
+            true -> {
+                let entry: BodyOriginEntry = body_origins[origin_start + offset_index];
+                match origin_allowed_in_prepared_worker(entry.origin_kind, entry.incoming_position) {
+                    false -> false,
+                    _ -> walk(body_origins, origin_start, origin_count, offset_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine all_entries_non_empty(
+    entry_has_origins: @[bool]
+) -> bool
+    reaches none
+{
+    walk(entry_has_origins, 0u64)
+
+    machine walk(
+        entry_has_origins: @[bool],
+        entry_index: u64
+    ) -> bool
+        reaches none
+        requires entry_index <= entry_has_origins.length
+        terminates by entry_has_origins.length - entry_index
+    {
+        transition entry_index < entry_has_origins.length {
+            false -> true,
+            true ->
+                match entry_has_origins[entry_index] {
+                    false -> false,
+                    _ -> walk(entry_has_origins, entry_index + 1u64)
+                }
+        }
+    }
+}
+
+// Validate a prepared-worker summary transfer (1:1 port of `prepared_worker_summary`).
+public machine validate_prepared_worker_summary(
+    body_has_unknown: bool,
+    has_activation_backing: bool,
+    worker_result_paths: @[u64],
+    worker_result_non_empty: @mutable [bool],
+    body_slots: @[BodyResultSlot],
+    body_origins: @[BodyOriginEntry]
+) -> u8
+    reaches none
+    requires worker_result_paths.length == worker_result_non_empty.length
+{
+    match body_has_unknown {
+        true -> WORKER_SUMMARY_UNKNOWN_RESULT,
+        _ ->
+            match !has_activation_backing {
+                true -> WORKER_SUMMARY_NO_ACTIVATION_BACKING,
+                _ -> validate_slots(worker_result_paths, worker_result_non_empty, body_slots, body_origins, 0u64)
+            }
+    }
+
+    machine validate_slots(
+        worker_result_paths: @[u64],
+        worker_result_non_empty: @mutable [bool],
+        body_slots: @[BodyResultSlot],
+        body_origins: @[BodyOriginEntry],
+        slot_index: u64
+    ) -> u8
+        reaches none
+        requires worker_result_paths.length == worker_result_non_empty.length
+        requires slot_index <= body_slots.length
+        terminates by body_slots.length - slot_index
+    {
+        transition slot_index < body_slots.length {
+            false ->
+                match all_entries_non_empty(@worker_result_non_empty[..]) {
+                    true -> WORKER_SUMMARY_ACCEPTED,
+                    _ -> WORKER_SUMMARY_EMPTY_RESULT_ENTRY
+                },
+            true -> {
+                let slot: BodyResultSlot = body_slots[slot_index];
+                let matched_path_index: u64 = find_worker_result_path(worker_result_paths, slot.path_id);
+                match matched_path_index < worker_result_paths.length {
+                    false -> WORKER_SUMMARY_MISSING_RESULT_PATH,
+                    _ -> {
+                        let range_valid: bool = slot.origin_start <= body_origins.length && slot.origin_count <= body_origins.length - slot.origin_start;
+                        let origins_valid: bool = match range_valid {
+                            true -> all_slot_origins_allowed(body_origins, slot.origin_start, slot.origin_count),
+                            _ -> false
+                        };
+                        match origins_valid {
+                            false -> WORKER_SUMMARY_DISALLOWED_ORIGIN,
+                            _ -> {
+                                match slot.origin_count > 0u64 {
+                                    true -> {
+                                        worker_result_non_empty[matched_path_index] = true;
+                                    },
+                                    _ -> {
+                                    }
+                                };
+                                validate_slots(worker_result_paths, worker_result_non_empty, body_slots, body_origins, slot_index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

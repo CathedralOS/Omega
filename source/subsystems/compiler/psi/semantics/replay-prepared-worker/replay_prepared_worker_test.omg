@@ -1,0 +1,149 @@
+use prepared_worker.omg;
+
+public trait PsiSemanticsReplayPreparedWorkerTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_activation_backing_lookup_and_origin_admissibility()
+    satisfies PsiSemanticsReplayPreparedWorkerTests::run
+    crashes? Trap
+{
+    // Only position-0 incoming slots, literals, and empty storage are allowed.
+    require_true(|prepared_worker|::origin_allowed_in_prepared_worker(|prepared_worker|::ORIGIN_KIND_INCOMING_SLOT, 0u32));
+    require_true(!|prepared_worker|::origin_allowed_in_prepared_worker(|prepared_worker|::ORIGIN_KIND_INCOMING_SLOT, 1u32));
+    require_true(|prepared_worker|::origin_allowed_in_prepared_worker(|prepared_worker|::ORIGIN_KIND_LITERAL, 99u32));
+    require_true(|prepared_worker|::origin_allowed_in_prepared_worker(|prepared_worker|::ORIGIN_KIND_EMPTY, 0u32));
+    require_true(!|prepared_worker|::origin_allowed_in_prepared_worker(|prepared_worker|::ORIGIN_KIND_OTHER, 0u32));
+
+    // Coordinate lookup returns exact (slot_index, origin_index) for first activation backing.
+    let slot_indices: [u64; 3] = [0u64, 1u64, 1u64];
+    let origin_indices: [u64; 3] = [0u64, 0u64, 1u64];
+    let origin_kinds: [u8; 3] = [
+        |prepared_worker|::ORIGIN_KIND_PRODUCED_CONTENTS,
+        |prepared_worker|::ORIGIN_KIND_LITERAL,
+        |prepared_worker|::ORIGIN_KIND_PRODUCED_CONTENTS
+    ];
+    let has_backing: [bool; 3] = [false, true, true];
+    let found: |prepared_worker|::ActivationBackingCoordinate = |prepared_worker|::find_activation_backing_coordinate(
+        @slot_indices[..],
+        @origin_indices[..],
+        @origin_kinds[..],
+        @has_backing[..]
+    );
+    require_true(found.found && found.slot_index == 1u64 && found.origin_index == 1u64);
+}
+
+public machine test_prepared_worker_summary_validation_cases()
+    satisfies PsiSemanticsReplayPreparedWorkerTests::run
+    crashes? Trap
+{
+    let worker_paths: [u64; 2] = [10u64, 20u64];
+    let valid_slots: [|prepared_worker|::BodyResultSlot; 2] = [
+        |prepared_worker|::BodyResultSlot { path_id: 10u64, origin_start: 0u64, origin_count: 1u64 },
+        |prepared_worker|::BodyResultSlot { path_id: 20u64, origin_start: 1u64, origin_count: 1u64 }
+    ];
+    let valid_origins: [|prepared_worker|::BodyOriginEntry; 2] = [
+        |prepared_worker|::BodyOriginEntry {
+            origin_kind: |prepared_worker|::ORIGIN_KIND_INCOMING_SLOT,
+            incoming_position: 0u32
+        },
+        |prepared_worker|::BodyOriginEntry {
+            origin_kind: |prepared_worker|::ORIGIN_KIND_LITERAL,
+            incoming_position: 0u32
+        }
+    ];
+
+    // 1. Valid worker summary accepted and marks both result entries non-empty.
+    mutable non_empty_ok: [bool; 2] = [false, false];
+    let status_ok: u8 = |prepared_worker|::validate_prepared_worker_summary(
+        false,
+        true,
+        @worker_paths[..],
+        @mutable non_empty_ok[..],
+        @valid_slots[..],
+        @valid_origins[..]
+    );
+    require_true(status_ok == |prepared_worker|::WORKER_SUMMARY_ACCEPTED && non_empty_ok[0u64] && non_empty_ok[1u64]);
+
+    // 2. Unknown result or missing activation backing fail closed.
+    mutable non_empty_unknown: [bool; 2] = [false, false];
+    require_true(|prepared_worker|::validate_prepared_worker_summary(
+        true,
+        true,
+        @worker_paths[..],
+        @mutable non_empty_unknown[..],
+        @valid_slots[..],
+        @valid_origins[..]
+    ) == |prepared_worker|::WORKER_SUMMARY_UNKNOWN_RESULT);
+
+    require_true(|prepared_worker|::validate_prepared_worker_summary(
+        false,
+        false,
+        @worker_paths[..],
+        @mutable non_empty_unknown[..],
+        @valid_slots[..],
+        @valid_origins[..]
+    ) == |prepared_worker|::WORKER_SUMMARY_NO_ACTIVATION_BACKING);
+
+    // 3. Disallowed incoming slot position != 0 fails closed.
+    let bad_origins: [|prepared_worker|::BodyOriginEntry; 2] = [
+        |prepared_worker|::BodyOriginEntry {
+            origin_kind: |prepared_worker|::ORIGIN_KIND_INCOMING_SLOT,
+            incoming_position: 1u32
+        },
+        |prepared_worker|::BodyOriginEntry {
+            origin_kind: |prepared_worker|::ORIGIN_KIND_EMPTY,
+            incoming_position: 0u32
+        }
+    ];
+    mutable non_empty_bad_origin: [bool; 2] = [false, false];
+    require_true(|prepared_worker|::validate_prepared_worker_summary(
+        false,
+        true,
+        @worker_paths[..],
+        @mutable non_empty_bad_origin[..],
+        @valid_slots[..],
+        @bad_origins[..]
+    ) == |prepared_worker|::WORKER_SUMMARY_DISALLOWED_ORIGIN);
+
+    // 4. Missing worker_result path fails closed.
+    let missing_path_slots: [|prepared_worker|::BodyResultSlot; 1] = [|prepared_worker|::BodyResultSlot { path_id: 99u64, origin_start: 0u64, origin_count: 1u64 }];
+    mutable non_empty_missing_path: [bool; 2] = [false, false];
+    require_true(|prepared_worker|::validate_prepared_worker_summary(
+        false,
+        true,
+        @worker_paths[..],
+        @mutable non_empty_missing_path[..],
+        @missing_path_slots[..],
+        @valid_origins[..]
+    ) == |prepared_worker|::WORKER_SUMMARY_MISSING_RESULT_PATH);
+
+    // 5. Unfilled worker_result entry fails closed.
+    let partial_slots: [|prepared_worker|::BodyResultSlot; 1] = [|prepared_worker|::BodyResultSlot { path_id: 10u64, origin_start: 0u64, origin_count: 1u64 }];
+    mutable non_empty_partial: [bool; 2] = [false, false];
+    require_true(|prepared_worker|::validate_prepared_worker_summary(
+        false,
+        true,
+        @worker_paths[..],
+        @mutable non_empty_partial[..],
+        @partial_slots[..],
+        @valid_origins[..]
+    ) == |prepared_worker|::WORKER_SUMMARY_EMPTY_RESULT_ENTRY);
+}
