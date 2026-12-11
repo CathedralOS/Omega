@@ -1,0 +1,370 @@
+// 1:1 Omega port of `invocations/callable_values/sources.rs`:
+// - scalar definition source dispatch (`classify_scalar_source`)
+// - incoming SSA join binding collection (`collect_incoming_scalar_sources`)
+// - fixed-array / element-view wildcard expansion & redirection (`classify_wildcard_storage`)
+// - single-pass predecessor storage transfer (`resolve_predecessor_storage_source`)
+// - callee result query validation (`validate_result_queries`)
+
+public const ERR_OK: u32 = 0u32;
+public const ERR_CONTRACT_MISMATCH: u32 = 1u32;
+public const ERR_UNSUPPORTED_DEF: u32 = 2u32;
+public const ERR_MISSING_ACTUAL: u32 = 3u32;
+public const ERR_AMBIGUOUS_ACTUAL: u32 = 4u32;
+public const ERR_NON_VALUE_ACTUAL: u32 = 5u32;
+public const ERR_NO_FEASIBLE_INCOMING: u32 = 6u32;
+public const ERR_MISSING_STORAGE_BINDING: u32 = 7u32;
+public const ERR_WRITE_NOT_VALUE: u32 = 8u32;
+public const ERR_WRITE_CONTRACT_CHANGED: u32 = 9u32;
+public const ERR_NO_NORMAL_RETURN: u32 = 10u32;
+public const ERR_RESULT_TYPE_MISMATCH: u32 = 11u32;
+
+public const DEF_CONSTRUCTED: u8 = 0u8;
+public const DEF_FORMAL: u8 = 1u8;
+public const DEF_INCOMING: u8 = 2u8;
+public const DEF_STORED: u8 = 3u8;
+public const DEF_INVOCATION: u8 = 4u8;
+public const DEF_OPAQUE: u8 = 5u8;
+public const DEF_UNSUPPORTED: u8 = 6u8;
+
+public const SRC_CONSTRUCTED: u8 = 0u8;
+public const SRC_INPUT: u8 = 1u8;
+public const SRC_INCOMING_JOIN: u8 = 2u8;
+public const SRC_STORAGE: u8 = 3u8;
+public const SRC_INVOCATION: u8 = 4u8;
+public const SRC_CEILING: u8 = 5u8;
+public const SRC_SCALAR_VALUE: u8 = 6u8;
+public const SRC_DERIVED_COPIES: u8 = 7u8;
+public const SRC_WRITTEN_ARG: u8 = 8u8;
+
+public const SHAPE_FIXED_ARRAY: u8 = 0u8;
+public const SHAPE_ELEMENT_VIEW: u8 = 1u8;
+public const SHAPE_OTHER: u8 = 2u8;
+
+public const WILDCARD_NONE: u8 = 0u8;
+public const WILDCARD_EXPAND_ARRAY: u8 = 1u8;
+public const WILDCARD_REDIRECT_VIEW: u8 = 2u8;
+
+public const ORIGIN_BACKING_OTHER: u8 = 0u8;
+public const ORIGIN_STAYS_ON_CONTAINER: u8 = 1u8;
+public const ORIGIN_CEILING: u8 = 2u8;
+
+public const MAX_FIXED_ARRAY_EXPAND: u64 = 4096u64;
+
+public data ScalarSourceDispatch [copy] {
+    status: u32;
+    source_kind: u8;
+}
+
+// Mirrors `CallableValueView::sources` scalar branch.
+public machine classify_scalar_source(
+    scalar_type_matches_contract: bool,
+    def_kind: u8
+) -> ScalarSourceDispatch {
+    match !scalar_type_matches_contract {
+        true -> ScalarSourceDispatch { status: ERR_CONTRACT_MISMATCH, source_kind: SRC_CEILING },
+        false ->
+            match def_kind == DEF_CONSTRUCTED {
+                true -> ScalarSourceDispatch { status: ERR_OK, source_kind: SRC_CONSTRUCTED },
+                false ->
+                    match def_kind == DEF_FORMAL {
+                        true -> ScalarSourceDispatch { status: ERR_OK, source_kind: SRC_INPUT },
+                        false ->
+                            match def_kind == DEF_INCOMING {
+                                true -> ScalarSourceDispatch { status: ERR_OK, source_kind: SRC_INCOMING_JOIN },
+                                false ->
+                                    match def_kind == DEF_STORED {
+                                        true -> ScalarSourceDispatch { status: ERR_OK, source_kind: SRC_STORAGE },
+                                        false ->
+                                            match def_kind == DEF_INVOCATION {
+                                                true -> ScalarSourceDispatch { status: ERR_OK, source_kind: SRC_INVOCATION },
+                                                false ->
+                                                    match def_kind == DEF_OPAQUE {
+                                                        true -> ScalarSourceDispatch { status: ERR_OK, source_kind: SRC_CEILING },
+                                                        false -> ScalarSourceDispatch { status: ERR_UNSUPPORTED_DEF, source_kind: SRC_CEILING }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public data IncomingEdgeSpec [copy] {
+    feasible: bool;
+    matches_target: bool;
+    binding_count: u64;
+    actual_is_value: bool;
+    actual_contract_id: u64;
+    actual_value_id: u64;
+}
+
+public data IncomingResult [copy] {
+    status: u32;
+    count: u64;
+}
+
+// Mirrors `CallableValueView::incoming`.
+public machine collect_incoming_scalar_sources(
+    edges: @[IncomingEdgeSpec],
+    expected_contract: u64,
+    out_values: @mutable [u64]
+) -> IncomingResult {
+    collect_incoming_loop(edges, expected_contract, out_values, 0u64, 0u64)
+}
+
+machine collect_incoming_loop(
+    edges: @[IncomingEdgeSpec],
+    expected_contract: u64,
+    out_values: @mutable [u64],
+    idx: u64,
+    out_len: u64
+) -> IncomingResult
+    requires idx <= edges.length
+    requires out_len <= out_values.length
+    terminates by edges.length - idx
+{
+    match idx >= edges.length {
+        true ->
+            match out_len == 0u64 {
+                true -> IncomingResult { status: ERR_NO_FEASIBLE_INCOMING, count: 0u64 },
+                false -> IncomingResult { status: ERR_OK, count: out_len }
+            },
+        false -> {
+            let e: IncomingEdgeSpec = edges[idx];
+            match !e.matches_target || !e.feasible {
+                true -> collect_incoming_loop(edges, expected_contract, out_values, idx + 1u64, out_len),
+                false ->
+                    match e.binding_count == 0u64 {
+                        true -> IncomingResult { status: ERR_MISSING_ACTUAL, count: out_len },
+                        false ->
+                            match e.binding_count > 1u64 {
+                                true -> IncomingResult { status: ERR_AMBIGUOUS_ACTUAL, count: out_len },
+                                false ->
+                                    match !e.actual_is_value {
+                                        true -> IncomingResult { status: ERR_NON_VALUE_ACTUAL, count: out_len },
+                                        false ->
+                                            match e.actual_contract_id != expected_contract {
+                                                true -> IncomingResult { status: ERR_CONTRACT_MISMATCH, count: out_len },
+                                                false -> {
+                                                    let next_len: u64 = match out_len < out_values.length {
+                                                        true -> {
+                                                            out_values[out_len] = e.actual_value_id;
+                                                            out_len + 1u64
+                                                        },
+                                                        false -> out_len
+                                                    };
+                                                    collect_incoming_loop(edges, expected_contract, out_values, idx + 1u64, next_len)
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public data WildcardDecision [copy] {
+    action: u8;
+    expanded_count: u64;
+    ceiling_count: u64;
+}
+
+// Mirrors fixed-array expansion (<= 4096) and element-view symbolic origin redirection in `stored_sources`.
+public machine classify_wildcard_storage(
+    container_shape: u8,
+    array_literal_len: u64,
+    has_array_literal: bool,
+    at_entry: bool,
+    view_origins: @[u8]
+) -> WildcardDecision {
+    match container_shape == SHAPE_FIXED_ARRAY && has_array_literal && array_literal_len <= MAX_FIXED_ARRAY_EXPAND {
+        true -> WildcardDecision {
+                action: WILDCARD_EXPAND_ARRAY,
+                expanded_count: array_literal_len,
+                ceiling_count: 0u64
+            },
+        false ->
+            match container_shape == SHAPE_ELEMENT_VIEW && !at_entry && view_origins.length > 0u64 {
+                true -> inspect_view_origins_loop(view_origins, 0u64, false, 0u64, 0u64),
+                false -> WildcardDecision {
+                        action: WILDCARD_NONE,
+                        expanded_count: 0u64,
+                        ceiling_count: 0u64
+                    }
+            }
+    }
+}
+
+machine inspect_view_origins_loop(
+    origins: @[u8],
+    idx: u64,
+    stays_on_container: bool,
+    redirect_count: u64,
+    ceiling_count: u64
+) -> WildcardDecision
+    requires idx <= origins.length
+    requires redirect_count <= idx
+    requires ceiling_count <= idx
+    terminates by origins.length - idx
+{
+    match idx >= origins.length {
+        true ->
+            match !stays_on_container && (redirect_count > 0u64 || ceiling_count > 0u64) {
+                true -> WildcardDecision {
+                        action: WILDCARD_REDIRECT_VIEW,
+                        expanded_count: redirect_count,
+                        ceiling_count: ceiling_count
+                    },
+                false -> WildcardDecision {
+                        action: WILDCARD_NONE,
+                        expanded_count: 0u64,
+                        ceiling_count: 0u64
+                    }
+            },
+        false -> {
+            let o: u8 = origins[idx];
+            match o == ORIGIN_STAYS_ON_CONTAINER {
+                true -> inspect_view_origins_loop(origins, idx + 1u64, true, redirect_count, ceiling_count),
+                false ->
+                    match o == ORIGIN_BACKING_OTHER {
+                        true -> inspect_view_origins_loop(origins, idx + 1u64, stays_on_container, redirect_count + 1u64, ceiling_count),
+                        false -> inspect_view_origins_loop(origins, idx + 1u64, stays_on_container, redirect_count, ceiling_count + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public data PredecessorTransferSpec [copy] {
+    binding_matched: bool;
+    binding_unresolved: bool;
+    param_contains_location: bool;
+    overlapping_write_count: u64;
+    single_write_exact: bool;
+    single_write_is_value: bool;
+    single_write_contract_ok: bool;
+    unresolved_address: bool;
+    producer_has_any_writes: bool;
+    is_structural_result_invocation: bool;
+    derivation_copy_count: u64;
+    invalidated: bool;
+    written_arg_available: bool;
+}
+
+public data PredecessorSourceDecision [copy] {
+    status: u32;
+    source_kind: u8;
+}
+
+// Mirrors per-predecessor-edge source resolution inside `CallableValueView::stored_sources`.
+public machine resolve_predecessor_storage_source(
+    spec: PredecessorTransferSpec
+) -> PredecessorSourceDecision {
+    match spec.binding_matched && spec.binding_unresolved {
+        true -> PredecessorSourceDecision { status: ERR_OK, source_kind: SRC_CEILING },
+        false ->
+            match spec.param_contains_location && !spec.binding_matched {
+                true -> PredecessorSourceDecision {
+                        status: ERR_MISSING_STORAGE_BINDING,
+                        source_kind: SRC_CEILING
+                    },
+                false ->
+                    match spec.overlapping_write_count > 0u64 {
+                        true ->
+                            match spec.overlapping_write_count > 1u64 || !spec.single_write_exact {
+                                true -> PredecessorSourceDecision { status: ERR_OK, source_kind: SRC_CEILING },
+                                false ->
+                                    match !spec.single_write_is_value {
+                                        true -> PredecessorSourceDecision { status: ERR_WRITE_NOT_VALUE, source_kind: SRC_CEILING },
+                                        false ->
+                                            match !spec.single_write_contract_ok {
+                                                true -> PredecessorSourceDecision { status: ERR_WRITE_CONTRACT_CHANGED, source_kind: SRC_CEILING },
+                                                false -> PredecessorSourceDecision { status: ERR_OK, source_kind: SRC_SCALAR_VALUE }
+                                            }
+                                    }
+                            },
+                        false ->
+                            match spec.unresolved_address && spec.producer_has_any_writes {
+                                true -> PredecessorSourceDecision { status: ERR_OK, source_kind: SRC_CEILING },
+                                false ->
+                                    match spec.is_structural_result_invocation {
+                                        true -> PredecessorSourceDecision { status: ERR_OK, source_kind: SRC_INVOCATION },
+                                        false ->
+                                            match spec.derivation_copy_count > 0u64 {
+                                                true -> PredecessorSourceDecision { status: ERR_OK, source_kind: SRC_DERIVED_COPIES },
+                                                false ->
+                                                    match spec.invalidated {
+                                                        true ->
+                                                            match !spec.unresolved_address && spec.written_arg_available {
+                                                                true -> PredecessorSourceDecision { status: ERR_OK, source_kind: SRC_WRITTEN_ARG },
+                                                                false -> PredecessorSourceDecision { status: ERR_OK, source_kind: SRC_CEILING }
+                                                            },
+                                                        false -> PredecessorSourceDecision { status: ERR_OK, source_kind: SRC_STORAGE }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `CallableValueView::written_argument` admissibility checks (checking normal_exits first).
+public machine written_argument_admissible(
+    has_normal_exits: bool,
+    sole_mutable_arg: bool,
+    callee_has_formal0_mutable: bool,
+    writes_matching_callable_field: bool
+) -> bool {
+    has_normal_exits && sole_mutable_arg && callee_has_formal0_mutable && writes_matching_callable_field
+}
+
+// Mirrors `CallableValueView::result_queries` contract & return validation.
+public machine validate_result_queries(
+    has_projection: bool,
+    scalar_result_matches: bool,
+    has_structural_result: bool,
+    return_types: @[u64],
+    expected_structural_type: u64
+) -> u32 {
+    match !has_projection {
+        true ->
+            match !scalar_result_matches {
+                true -> ERR_CONTRACT_MISMATCH,
+                false ->
+                    match return_types.length == 0u64 {
+                        true -> ERR_NO_NORMAL_RETURN,
+                        false -> ERR_OK
+                    }
+            },
+        false ->
+            match !has_structural_result {
+                true -> ERR_RESULT_TYPE_MISMATCH,
+                false ->
+                    match return_types.length == 0u64 {
+                        true -> ERR_NO_NORMAL_RETURN,
+                        false -> check_return_types_loop(return_types, expected_structural_type, 0u64)
+                    }
+            }
+    }
+}
+
+machine check_return_types_loop(
+    return_types: @[u64],
+    expected: u64,
+    idx: u64
+) -> u32
+    requires idx <= return_types.length
+    terminates by return_types.length - idx
+{
+    match idx >= return_types.length {
+        true -> ERR_OK,
+        false ->
+            match return_types[idx] == expected {
+                true -> check_return_types_loop(return_types, expected, idx + 1u64),
+                false -> ERR_RESULT_TYPE_MISMATCH
+            }
+    }
+}
