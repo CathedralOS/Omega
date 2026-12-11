@@ -1,0 +1,687 @@
+// Stage 05 loop ranking view selection, carrier checks, distance operand
+// typing, zero-alloc lexicographic path matching, and O(N) iterative measure
+// slot substitution (ported 1:1 from `read/clauses/rankings.rs`).
+
+public const RANK_OK: u64 = 0u64;
+public const RANK_REJECT: u64 = 1u64;
+public const RANK_FOREIGN: u64 = 2u64;
+public const RANK_UNSERVED: u64 = 3u64;
+
+public const VIEW_NONE: u64 = 0u64;
+public const VIEW_NAT_DESCENDING: u64 = 1u64;
+public const VIEW_NAT_BOUNDED_DISTANCE: u64 = 2u64;
+public const VIEW_NAT_INCREASING_TO: u64 = 3u64;
+public const VIEW_SLICE_LENGTH: u64 = 4u64;
+
+public const SEL_UNRESOLVED: u64 = 0u64;
+public const SEL_BUILTIN: u64 = 1u64;
+public const SEL_CANONICAL_DEFAULT: u64 = 2u64;
+public const SEL_DECLARATION: u64 = 3u64;
+
+public const RESOLVED_BUILTIN: u64 = 1u64;
+public const RESOLVED_MEASURE: u64 = 2u64;
+public const RESOLVED_BOUNDED_RANGE: u64 = 3u64;
+
+public const WIDTH_BITS: u64 = 0u64;
+public const WIDTH_PARAMETER: u64 = 1u64;
+public const WIDTH_UNBOUNDED: u64 = 2u64;
+
+public const CARRIER_SCALAR_INT: u64 = 0u64;
+public const CARRIER_SCALAR_OTHER: u64 = 1u64;
+public const CARRIER_RECORD: u64 = 2u64;
+public const CARRIER_NONE: u64 = 3u64;
+
+public const EXPR_SLOT: u64 = 0u64;
+public const EXPR_INT: u64 = 1u64;
+public const EXPR_BOOL: u64 = 2u64;
+public const EXPR_FIELD: u64 = 3u64;
+public const EXPR_INDEX: u64 = 4u64;
+public const EXPR_CALL: u64 = 5u64;
+public const EXPR_COLLECTION_MEASURE: u64 = 6u64;
+public const EXPR_STRICT: u64 = 7u64;
+public const EXPR_REQUALIFY: u64 = 8u64;
+public const EXPR_CAST: u64 = 9u64;
+public const EXPR_OTHER: u64 = 10u64;
+
+public const CTX_NONE: u64 = 0u64;
+public const CTX_CATALOG_U64: u64 = 1u64;
+public const CTX_FROM_LOWER: u64 = 2u64;
+public const CTX_FROM_UPPER: u64 = 3u64;
+
+public data MeasureDecl [copy] {
+    symbol: u64;
+    package_id: u64;
+    lexicographic: bool;
+    body_len: u64;
+}
+
+public data CatalogRankingMachine [copy] {
+    symbol: u64;
+    is_sealed_natural_ranking: bool;
+    catalog_view: u64;
+    catalog_subject_count: u64;
+    is_compiler_provided: bool;
+    body_is_present: bool;
+    has_extra_header_items: bool;
+    has_published_plain_terminates: bool;
+    entry_count: u64;
+    param_count: u64;
+    all_params_plain_u64: bool;
+    return_is_plain_u64: bool;
+    entry_is_empty: bool;
+}
+
+public data ResolvedViewResult [copy] {
+    status: u64;
+    kind: u64;
+    view: u64;
+    is_default: bool;
+    measure_index: u64;
+}
+
+public data CarrierDesc [copy] {
+    kind: u64;
+    is_unsigned: bool;
+    width_kind: u64;
+    bits: u64;
+    is_address: bool;
+    record_id: u64;
+    qual_id: u64;
+}
+
+public data DistanceOrderPlan [copy] {
+    eval_upper_first: bool;
+    lower_context: u64;
+    upper_context: u64;
+}
+
+public data RankExprNode [copy] {
+    kind: u64;
+    value: u64;
+    child0: u64;
+    child1: u64;
+    call_is_plain_machine: bool;
+}
+
+public data SubstResult [copy] {
+    ok: bool;
+    root_id: u64;
+    node_count: u64;
+}
+
+machine resolved_err(
+    status: u64
+) -> ResolvedViewResult {
+    ResolvedViewResult {
+        status: status,
+        kind: 0u64,
+        view: VIEW_NONE,
+        is_default: false,
+        measure_index: 0u64
+    }
+}
+
+public machine is_supported_rank_integer(
+    width_kind: u64,
+    bits: u64
+) -> bool {
+    match width_kind == WIDTH_BITS {
+        true -> bits > 0u64,
+        false -> width_kind == WIDTH_PARAMETER
+    }
+}
+
+public machine classify_rank_carrier(
+    carrier: CarrierDesc
+) -> u64 {
+    match carrier.kind == CARRIER_SCALAR_INT {
+        true ->
+            match is_supported_rank_integer(carrier.width_kind, carrier.bits) {
+                true -> RANK_OK,
+                false -> RANK_UNSERVED
+            },
+        false -> RANK_REJECT
+    }
+}
+
+public machine check_natural_subject(
+    carrier: CarrierDesc,
+    is_default: bool
+) -> u64 {
+    match carrier.kind == CARRIER_SCALAR_INT && carrier.is_unsigned && is_supported_rank_integer(carrier.width_kind, carrier.bits) {
+        false -> RANK_REJECT,
+        true ->
+            match is_default {
+                true -> RANK_OK,
+                false ->
+                    match carrier.is_address || carrier.width_kind != WIDTH_BITS || carrier.bits > 64u64 {
+                        true -> RANK_REJECT,
+                        false -> RANK_OK
+                    }
+            }
+    }
+}
+
+public machine same_measure_type(
+    left: CarrierDesc,
+    right: CarrierDesc
+) -> bool {
+    match left.kind == right.kind {
+        false -> false,
+        true ->
+            match left.kind == CARRIER_RECORD {
+                true -> left.record_id == right.record_id && left.qual_id == right.qual_id,
+                false ->
+                    left.is_unsigned == right.is_unsigned && left.width_kind == right.width_kind && left.bits == right.bits && left.is_address == right.is_address
+                        && left.qual_id == right.qual_id
+            }
+    }
+}
+
+public machine plan_distance_operands(
+    lower_anonymous: bool,
+    upper_anonymous: bool
+) -> DistanceOrderPlan {
+    match lower_anonymous && !upper_anonymous {
+        true -> DistanceOrderPlan {
+                eval_upper_first: true,
+                lower_context: CTX_FROM_UPPER,
+                upper_context: CTX_NONE
+            },
+        false -> {
+            let lower_ctx: u64 = match lower_anonymous {
+                true -> CTX_CATALOG_U64,
+                false -> CTX_NONE
+            };
+            let upper_ctx: u64 = match upper_anonymous {
+                true -> CTX_FROM_LOWER,
+                false -> CTX_NONE
+            };
+            DistanceOrderPlan {
+                eval_upper_first: false,
+                lower_context: lower_ctx,
+                upper_context: upper_ctx
+            }
+        }
+    }
+}
+
+machine find_measure_loop(
+    measures: @[MeasureDecl],
+    symbol: u64,
+    idx: u64
+) -> u64
+    requires idx <= measures.length
+    ensures result <= measures.length
+    terminates?
+{
+    match idx < measures.length {
+        false -> measures.length,
+        true ->
+            match measures[idx].symbol == symbol {
+                true -> idx,
+                false -> find_measure_loop(measures, symbol, idx + 1u64)
+            }
+    }
+}
+
+machine find_catalog_machine_loop(
+    catalog: @[CatalogRankingMachine],
+    symbol: u64,
+    idx: u64
+) -> u64
+    requires idx <= catalog.length
+    ensures result <= catalog.length
+    terminates?
+{
+    match idx < catalog.length {
+        false -> catalog.length,
+        true ->
+            match catalog[idx].symbol == symbol {
+                true -> idx,
+                false -> find_catalog_machine_loop(catalog, symbol, idx + 1u64)
+            }
+    }
+}
+
+public machine validate_catalog_ranking_machine(
+    catalog: @[CatalogRankingMachine],
+    symbol: u64
+) -> ResolvedViewResult
+    terminates?
+{
+    let idx: u64 = find_catalog_machine_loop(catalog, symbol, 0u64);
+    match idx < catalog.length {
+        false -> resolved_err(RANK_FOREIGN),
+        true -> {
+            let decl: CatalogRankingMachine = catalog[idx];
+            match decl.is_sealed_natural_ranking {
+                false -> resolved_err(RANK_REJECT),
+                true ->
+                    match decl.catalog_view == VIEW_NONE {
+                        true -> resolved_err(RANK_FOREIGN),
+                        false -> {
+                            let header_ok: bool = decl.is_compiler_provided && !decl.body_is_present && !decl.has_extra_header_items && decl.has_published_plain_terminates
+                                && decl.entry_count == 1u64 && decl.param_count == decl.catalog_subject_count && decl.all_params_plain_u64 && decl.return_is_plain_u64
+                                && decl.entry_is_empty;
+                            match header_ok {
+                                false -> resolved_err(RANK_FOREIGN),
+                                true ->
+                                    ResolvedViewResult {
+                                        status: RANK_OK,
+                                        kind: RESOLVED_BUILTIN,
+                                        view: decl.catalog_view,
+                                        is_default: false,
+                                        measure_index: 0u64
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine resolve_declaration_view(
+    symbol: u64,
+    machine_package_id: u64,
+    measures: @[MeasureDecl],
+    catalog: @[CatalogRankingMachine]
+) -> ResolvedViewResult
+    terminates?
+{
+    let m_idx: u64 = find_measure_loop(measures, symbol, 0u64);
+    match m_idx < measures.length {
+        true ->
+            match measures[m_idx].package_id != machine_package_id {
+                true -> resolved_err(RANK_REJECT),
+                false -> ResolvedViewResult {
+                        status: RANK_OK,
+                        kind: RESOLVED_MEASURE,
+                        view: VIEW_NONE,
+                        is_default: false,
+                        measure_index: m_idx
+                    }
+            },
+        false -> validate_catalog_ranking_machine(catalog, symbol)
+    }
+}
+
+public machine resolve_selected_view(
+    selection_kind: u64,
+    selection_view_or_symbol: u64,
+    machine_package_id: u64,
+    check_witness_tag: bool,
+    has_witness: bool,
+    witness_view: u64,
+    measures: @[MeasureDecl],
+    catalog: @[CatalogRankingMachine]
+) -> ResolvedViewResult
+    terminates?
+{
+    let base: ResolvedViewResult = match selection_kind == SEL_BUILTIN {
+        true ->
+            match selection_view_or_symbol == VIEW_SLICE_LENGTH {
+                true -> ResolvedViewResult {
+                        status: RANK_OK,
+                        kind: RESOLVED_BUILTIN,
+                        view: VIEW_SLICE_LENGTH,
+                        is_default: false,
+                        measure_index: 0u64
+                    },
+                false -> resolved_err(RANK_REJECT)
+            },
+        false ->
+            match selection_kind == SEL_CANONICAL_DEFAULT {
+                true -> ResolvedViewResult {
+                        status: RANK_OK,
+                        kind: RESOLVED_BUILTIN,
+                        view: selection_view_or_symbol,
+                        is_default: true,
+                        measure_index: 0u64
+                    },
+                false ->
+                    match selection_kind == SEL_DECLARATION {
+                        true -> resolve_declaration_view(selection_view_or_symbol, machine_package_id, measures, catalog),
+                        false -> resolved_err(RANK_REJECT)
+                    }
+            }
+    };
+
+    match base.status != RANK_OK || base.kind == RESOLVED_MEASURE {
+        true -> base,
+        false ->
+            match check_witness_tag && (!has_witness || witness_view != base.view) {
+                true -> resolved_err(RANK_FOREIGN),
+                false -> base
+            }
+    }
+}
+
+// Validates custody view-argument counts and builtin view arity before cloning
+// or lowering expressions.
+public machine check_custody_and_arity(
+    custody_view_args_len: u64,
+    witness_view_args_len: u64,
+    resolved_kind: u64,
+    resolved_view: u64,
+    subject_count: u64
+) -> u64 {
+    match custody_view_args_len != witness_view_args_len {
+        true -> RANK_FOREIGN,
+        false ->
+            match subject_count == 0u64 {
+                true -> RANK_FOREIGN,
+                false ->
+                    match resolved_kind == RESOLVED_BUILTIN {
+                        true ->
+                            match resolved_view != VIEW_NAT_INCREASING_TO && custody_view_args_len > 0u64 {
+                                true -> RANK_REJECT,
+                                false ->
+                                    match resolved_view == VIEW_NAT_BOUNDED_DISTANCE {
+                                        true ->
+                                            match subject_count == 2u64 {
+                                                true -> RANK_OK,
+                                                false -> RANK_REJECT
+                                            },
+                                        false ->
+                                            match resolved_view == VIEW_NAT_INCREASING_TO {
+                                                true ->
+                                                    match subject_count == 1u64 && custody_view_args_len == 1u64 {
+                                                        true -> RANK_OK,
+                                                        false -> RANK_REJECT
+                                                    },
+                                                false ->
+                                                    match resolved_view == VIEW_NAT_DESCENDING || resolved_view == VIEW_SLICE_LENGTH {
+                                                        true ->
+                                                            match subject_count == 1u64 {
+                                                                true -> RANK_OK,
+                                                                false -> RANK_REJECT
+                                                            },
+                                                        false -> RANK_FOREIGN
+                                                    }
+                                            }
+                                    }
+                            },
+                        false ->
+                            match custody_view_args_len > 0u64 {
+                                true -> RANK_REJECT,
+                                false ->
+                                    match resolved_kind == RESOLVED_BOUNDED_RANGE {
+                                        true ->
+                                            match subject_count == 1u64 {
+                                                true -> RANK_OK,
+                                                false -> RANK_REJECT
+                                            },
+                                        false -> RANK_OK
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Zero-alloc path segment match: compares `owner_segments` against the prefix
+// `measure_segments[0..measure_segments.length - 1]` without joining strings.
+machine match_segments_loop(
+    measure_segments: @[u64],
+    owner_segments: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= owner_segments.length
+    requires owner_segments.length <= measure_segments.length
+    terminates?
+{
+    match idx < owner_segments.length {
+        false -> true,
+        true ->
+            match measure_segments[idx] == owner_segments[idx] {
+                false -> false,
+                true -> match_segments_loop(measure_segments, owner_segments, idx + 1u64)
+            }
+    }
+}
+
+public machine measure_owner_prefix_matches(
+    measure_segments: @[u64],
+    owner_segments: @[u64]
+) -> bool
+    terminates?
+{
+    match measure_segments.length < 2u64 {
+        true -> true,
+        false -> {
+            let prefix_len: u64 = measure_segments.length - 1u64;
+            match owner_segments.length != prefix_len {
+                true -> false,
+                false -> match_segments_loop(measure_segments, owner_segments, 0u64)
+            }
+        }
+    }
+}
+
+public machine is_slice_length_path(
+    segments: @[u64],
+    slice_atom: u64,
+    length_atom: u64
+) -> bool {
+    match segments.length == 2u64 {
+        false -> false,
+        true -> segments[0u64] == slice_atom && segments[1u64] == length_atom
+    }
+}
+
+// Iterative single-pass O(N) measure slot substitution using an explicit frame
+// stack, avoiding the O(depth * N) subtree re-cloning of naive recursive clone.
+// Frame phases: 0 = visit node, 1 = build unary after child0, 2 = visit child1,
+// 3 = build binary after child1.
+machine subst_loop(
+    src: @[RankExprNode],
+    subject_id: u64,
+    out: @mutable [RankExprNode],
+    out_len: u64,
+    frame_node: @mutable [u64],
+    frame_phase: @mutable [u64],
+    frame_child0: @mutable [u64],
+    sp: u64,
+    val_stack: @mutable [u64],
+    vp: u64
+) -> SubstResult
+    requires src.length > 0u64
+    requires out.length > 0u64
+    requires out_len <= out.length
+    requires frame_node.length == frame_phase.length
+    requires frame_node.length == frame_child0.length
+    requires sp <= frame_node.length
+    requires vp <= val_stack.length
+    terminates?
+{
+    match sp == 0u64 {
+        true ->
+            match vp > 0u64 {
+                true -> SubstResult { ok: true, root_id: val_stack[vp - 1u64], node_count: out_len },
+                false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len }
+            },
+        false -> {
+            let top: u64 = sp - 1u64;
+            let nid: u64 = frame_node[top];
+            let phase: u64 = frame_phase[top];
+            match nid < src.length {
+                false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len },
+                true -> {
+                    let node: RankExprNode = src[nid];
+                    match phase == 0u64 {
+                        true ->
+                            match node.kind == EXPR_SLOT {
+                                true ->
+                                    match node.value == 0u64 && vp < val_stack.length {
+                                        true -> {
+                                            val_stack[vp] = subject_id;
+                                            subst_loop(src, subject_id, out, out_len, frame_node, frame_phase, frame_child0, top, val_stack, vp + 1u64)
+                                        },
+                                        false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len }
+                                    },
+                                false ->
+                                    match node.kind == EXPR_INT {
+                                        true ->
+                                            match out_len < out.length && vp < val_stack.length {
+                                                true -> {
+                                                    out[out_len] = node;
+                                                    val_stack[vp] = out_len;
+                                                    subst_loop(
+                                                        src,
+                                                        subject_id,
+                                                        out,
+                                                        out_len + 1u64,
+                                                        frame_node,
+                                                        frame_phase,
+                                                        frame_child0,
+                                                        top,
+                                                        val_stack,
+                                                        vp + 1u64
+                                                    )
+                                                },
+                                                false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len }
+                                            },
+                                        false -> {
+                                            let is_unary: bool = node.kind == EXPR_FIELD || node.kind == EXPR_COLLECTION_MEASURE || node.kind == EXPR_REQUALIFY
+                                                || node.kind == EXPR_CAST || (node.kind == EXPR_CALL && node.call_is_plain_machine);
+                                            let is_binary: bool = node.kind == EXPR_INDEX || node.kind == EXPR_STRICT;
+                                            match is_unary {
+                                                true ->
+                                                    match sp < frame_node.length {
+                                                        true -> {
+                                                            frame_phase[top] = 1u64;
+                                                            frame_node[sp] = node.child0;
+                                                            frame_phase[sp] = 0u64;
+                                                            subst_loop(
+                                                                src,
+                                                                subject_id,
+                                                                out,
+                                                                out_len,
+                                                                frame_node,
+                                                                frame_phase,
+                                                                frame_child0,
+                                                                sp + 1u64,
+                                                                val_stack,
+                                                                vp
+                                                            )
+                                                        },
+                                                        false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len }
+                                                    },
+                                                false ->
+                                                    match is_binary && sp < frame_node.length {
+                                                        true -> {
+                                                            frame_phase[top] = 2u64;
+                                                            frame_node[sp] = node.child0;
+                                                            frame_phase[sp] = 0u64;
+                                                            subst_loop(
+                                                                src,
+                                                                subject_id,
+                                                                out,
+                                                                out_len,
+                                                                frame_node,
+                                                                frame_phase,
+                                                                frame_child0,
+                                                                sp + 1u64,
+                                                                val_stack,
+                                                                vp
+                                                            )
+                                                        },
+                                                        false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            },
+                        false ->
+                            match phase == 1u64 {
+                                true ->
+                                    match vp > 0u64 && out_len < out.length {
+                                        true -> {
+                                            let c0: u64 = val_stack[vp - 1u64];
+                                            out[out_len] = RankExprNode {
+                                                kind: node.kind,
+                                                value: node.value,
+                                                child0: c0,
+                                                child1: node.child1,
+                                                call_is_plain_machine: node.call_is_plain_machine
+                                            };
+                                            val_stack[vp - 1u64] = out_len;
+                                            subst_loop(src, subject_id, out, out_len + 1u64, frame_node, frame_phase, frame_child0, top, val_stack, vp)
+                                        },
+                                        false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len }
+                                    },
+                                false ->
+                                    match phase == 2u64 {
+                                        true ->
+                                            match vp > 0u64 && sp < frame_node.length {
+                                                true -> {
+                                                    frame_child0[top] = val_stack[vp - 1u64];
+                                                    frame_phase[top] = 3u64;
+                                                    frame_node[sp] = node.child1;
+                                                    frame_phase[sp] = 0u64;
+                                                    subst_loop(
+                                                        src,
+                                                        subject_id,
+                                                        out,
+                                                        out_len,
+                                                        frame_node,
+                                                        frame_phase,
+                                                        frame_child0,
+                                                        sp + 1u64,
+                                                        val_stack,
+                                                        vp - 1u64
+                                                    )
+                                                },
+                                                false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len }
+                                            },
+                                        false ->
+                                            match vp > 0u64 && out_len < out.length {
+                                                true -> {
+                                                    let c0: u64 = frame_child0[top];
+                                                    let c1: u64 = val_stack[vp - 1u64];
+                                                    out[out_len] = RankExprNode {
+                                                        kind: node.kind,
+                                                        value: node.value,
+                                                        child0: c0,
+                                                        child1: c1,
+                                                        call_is_plain_machine: node.call_is_plain_machine
+                                                    };
+                                                    val_stack[vp - 1u64] = out_len;
+                                                    subst_loop(src, subject_id, out, out_len + 1u64, frame_node, frame_phase, frame_child0, top, val_stack, vp)
+                                                },
+                                                false -> SubstResult { ok: false, root_id: 0u64, node_count: out_len }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine substitute_measure_slot(
+    src: @[RankExprNode],
+    root_id: u64,
+    subject_id: u64,
+    out: @mutable [RankExprNode],
+    frame_node: @mutable [u64],
+    frame_phase: @mutable [u64],
+    frame_child0: @mutable [u64],
+    val_stack: @mutable [u64]
+) -> SubstResult
+    requires src.length > 0u64
+    requires out.length > 0u64
+    requires frame_node.length > 0u64
+    requires frame_node.length == frame_phase.length
+    requires frame_node.length == frame_child0.length
+    requires val_stack.length > 0u64
+    terminates?
+{
+    frame_node[0u64] = root_id;
+    frame_phase[0u64] = 0u64;
+    frame_child0[0u64] = 0u64;
+    subst_loop(src, subject_id, out, 0u64, frame_node, frame_phase, frame_child0, 1u64, val_stack, 0u64)
+}
