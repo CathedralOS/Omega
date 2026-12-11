@@ -1,0 +1,501 @@
+// Functional tests for `pm_dependency_graph_reconcile` (aliases, bounded reconciliation,
+// custody conflicts, cycle detection, and BFS shortest explanation paths).
+
+use reconcile.omg as rec;
+
+public data ReconcileTestBufs {
+    alias_inputs: [|rec|::AliasInput; 8];
+    selected_names: [u32; 8];
+    custodies: [|rec|::PackageCustodyInput; 16];
+    dep_edges: [|rec|::DependencyEdgeInput; 32];
+    nodes: [|rec|::AcceptedNode; 16];
+    out_edges: [|rec|::ResolvedEdge; 32];
+    preds: [|rec|::PredecessorEntry; 16];
+    path_steps: [|rec|::ResolvedEdge; 16];
+}
+
+public trait DependencyGraphReconcileTests {
+    machine run(
+        bufs: @mutable ReconcileTestBufs
+    )
+        crashes? Trap;
+}
+
+public data TestFn = machine(bufs: @mutable ReconcileTestBufs) crashes? Trap;
+
+public machine with_reconcile_bufs<const Test: TestFn>()
+    crashes? Trap
+{
+    mutable bufs: ReconcileTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine default_limits(
+) -> |rec|::ClosureLimits {
+    |rec|::ClosureLimits {
+        max_packages: 16u64,
+        max_dependency_requests: 32u64,
+        max_depth: 16u64
+    }
+}
+
+// Test 1: Requester-local dependency alias uniqueness validation (`aliases.rs`).
+machine test_alias_uniqueness_validation(
+    bufs: @mutable ReconcileTestBufs
+)
+    satisfies DependencyGraphReconcileTests::run
+    crashes? Trap
+{
+    // Count mismatch rejected
+    let mm: |rec|::AliasValidationResult = |rec|::validate_alias_uniqueness(@bufs.alias_inputs[..], 2u64, @bufs.selected_names[..], 1u64);
+    require_true(mm.status == |rec|::ALIAS_ERR_COUNT_MISMATCH);
+
+    // Distinct resolved aliases: occ0 explicit 10, occ1 default 20, occ2 explicit 30 -> OK
+    bufs.alias_inputs[0u64] = |rec|::AliasInput { has_explicit: true, explicit_alias_id: 10u32 };
+    bufs.alias_inputs[1u64] = |rec|::AliasInput { has_explicit: false, explicit_alias_id: 0u32 };
+    bufs.alias_inputs[2u64] = |rec|::AliasInput { has_explicit: true, explicit_alias_id: 30u32 };
+    bufs.selected_names[0u64] = 20u32;
+    bufs.selected_names[1u64] = 20u32;
+    bufs.selected_names[2u64] = 20u32;
+    let ok: |rec|::AliasValidationResult = |rec|::validate_alias_uniqueness(@bufs.alias_inputs[..], 3u64, @bufs.selected_names[..], 3u64);
+    require_true(ok.status == |rec|::ALIAS_OK);
+
+    // Duplicate: occ2 drops explicit alias -> resolves to 20 == occ1 -> reports (1, 2, 20)
+    bufs.alias_inputs[2u64] = |rec|::AliasInput { has_explicit: false, explicit_alias_id: 0u32 };
+    let dup: |rec|::AliasValidationResult = |rec|::validate_alias_uniqueness(@bufs.alias_inputs[..], 3u64, @bufs.selected_names[..], 3u64);
+    require_true(dup.status == |rec|::ALIAS_ERR_DUPLICATE && dup.first_occurrence == 1u64 && dup.conflicting_occurrence == 2u64 && dup.dup_alias_id == 20u32);
+}
+
+// Test 2: Shared diamond custody across Product and Build scopes reconciles cleanly (`reconcile.rs`).
+machine test_shared_diamond_custody_and_scope_order(
+    bufs: @mutable ReconcileTestBufs
+)
+    satisfies DependencyGraphReconcileTests::run
+    crashes? Trap
+{
+    // Custody 0: root (key 1) -> Product(shared=1), Build(shared=1)
+    // Custody 1: shared (key 2) -> Product(leaf=2)
+    // Custody 2: leaf (key 3) -> empty
+    bufs.dep_edges[0u64] = |rec|::DependencyEdgeInput {
+        purpose: |rec|::PURPOSE_PRODUCT,
+        has_explicit_alias: false,
+        explicit_alias_id: 0u32,
+        resolved_custody_idx: 1u64
+    };
+    bufs.dep_edges[1u64] = |rec|::DependencyEdgeInput {
+        purpose: |rec|::PURPOSE_BUILD,
+        has_explicit_alias: false,
+        explicit_alias_id: 0u32,
+        resolved_custody_idx: 1u64
+    };
+    bufs.dep_edges[2u64] = |rec|::DependencyEdgeInput {
+        purpose: |rec|::PURPOSE_PRODUCT,
+        has_explicit_alias: false,
+        explicit_alias_id: 0u32,
+        resolved_custody_idx: 2u64
+    };
+
+    bufs.custodies[0u64] = |rec|::PackageCustodyInput {
+        key_id: 1u32,
+        package_name_id: 1u32,
+        role: |rec|::ROLE_PACKAGE,
+        custody_hash: 100u64,
+        edges_start: 0u64,
+        edges_len: 2u64
+    };
+    bufs.custodies[1u64] = |rec|::PackageCustodyInput {
+        key_id: 2u32,
+        package_name_id: 2u32,
+        role: |rec|::ROLE_PACKAGE,
+        custody_hash: 200u64,
+        edges_start: 2u64,
+        edges_len: 1u64
+    };
+    bufs.custodies[2u64] = |rec|::PackageCustodyInput {
+        key_id: 3u32,
+        package_name_id: 3u32,
+        role: |rec|::ROLE_PACKAGE,
+        custody_hash: 300u64,
+        edges_start: 0u64,
+        edges_len: 0u64
+    };
+
+    let res: |rec|::ReconcileResult = |rec|::reconcile_source_closure(
+        @bufs.custodies[0u64..3u64],
+        0u64,
+        @bufs.dep_edges[0u64..3u64],
+        default_limits(),
+        @mutable bufs.nodes,
+        @mutable bufs.out_edges
+    );
+    require_true(res.status == |rec|::RECONCILE_OK && res.package_count == 3u64 && res.edge_count == 3u64);
+    require_true(bufs.out_edges[0u64].purpose == |rec|::PURPOSE_PRODUCT && bufs.out_edges[0u64].dependency_index == 0u64);
+    require_true(bufs.out_edges[1u64].purpose == |rec|::PURPOSE_BUILD && bufs.out_edges[1u64].dependency_index == 0u64);
+    require_true(bufs.out_edges[2u64].requester_key == 2u32 && bufs.out_edges[2u64].target_key == 3u32);
+}
+
+// Test 3: Limits (packages, requests, depth), non-package role, duplicate alias, conflicting custody, and cycle refusals.
+machine test_reconcile_limits_roles_conflicts_and_cycles(
+    bufs: @mutable ReconcileTestBufs
+)
+    satisfies DependencyGraphReconcileTests::run
+    crashes? Trap
+{
+    bufs.dep_edges[0u64] = |rec|::DependencyEdgeInput {
+        purpose: |rec|::PURPOSE_PRODUCT,
+        has_explicit_alias: false,
+        explicit_alias_id: 0u32,
+        resolved_custody_idx: 1u64
+    };
+    bufs.dep_edges[1u64] = |rec|::DependencyEdgeInput {
+        purpose: |rec|::PURPOSE_PRODUCT,
+        has_explicit_alias: false,
+        explicit_alias_id: 0u32,
+        resolved_custody_idx: 2u64
+    };
+    bufs.custodies[0u64] = |rec|::PackageCustodyInput {
+        key_id: 1u32,
+        package_name_id: 1u32,
+        role: |rec|::ROLE_PACKAGE,
+        custody_hash: 10u64,
+        edges_start: 0u64,
+        edges_len: 2u64
+    };
+    bufs.custodies[1u64] = |rec|::PackageCustodyInput {
+        key_id: 2u32,
+        package_name_id: 2u32,
+        role: |rec|::ROLE_PACKAGE,
+        custody_hash: 20u64,
+        edges_start: 0u64,
+        edges_len: 0u64
+    };
+    bufs.custodies[2u64] = |rec|::PackageCustodyInput {
+        key_id: 3u32,
+        package_name_id: 3u32,
+        role: |rec|::ROLE_PACKAGE,
+        custody_hash: 30u64,
+        edges_start: 0u64,
+        edges_len: 0u64
+    };
+
+    // max_packages == 0
+    let r_p0: |rec|::ReconcileResult = |rec|::reconcile_source_closure(
+        @bufs.custodies[0u64..3u64],
+        0u64,
+        @bufs.dep_edges[0u64..2u64],
+        |rec|::ClosureLimits {
+            max_packages: 0u64,
+            max_dependency_requests: 32u64,
+            max_depth: 16u64
+        },
+        @mutable bufs.nodes,
+        @mutable bufs.out_edges
+    );
+    require_true(r_p0.status == |rec|::RECONCILE_ERR_LIMIT_PACKAGES);
+
+    // max_dependency_requests == 1 (root has 2)
+    let r_req1: |rec|::ReconcileResult = |rec|::reconcile_source_closure(
+        @bufs.custodies[0u64..3u64],
+        0u64,
+        @bufs.dep_edges[0u64..2u64],
+        |rec|::ClosureLimits {
+            max_packages: 16u64,
+            max_dependency_requests: 1u64,
+            max_depth: 16u64
+        },
+        @mutable bufs.nodes,
+        @mutable bufs.out_edges
+    );
+    require_true(r_req1.status == |rec|::RECONCILE_ERR_LIMIT_REQUESTS);
+
+    // max_depth == 0
+    let r_d0: |rec|::ReconcileResult = |rec|::reconcile_source_closure(
+        @bufs.custodies[0u64..3u64],
+        0u64,
+        @bufs.dep_edges[0u64..2u64],
+        |rec|::ClosureLimits {
+            max_packages: 16u64,
+            max_dependency_requests: 32u64,
+            max_depth: 0u64
+        },
+        @mutable bufs.nodes,
+        @mutable bufs.out_edges
+    );
+    require_true(r_d0.status == |rec|::RECONCILE_ERR_LIMIT_DEPTH);
+
+    // Invalid dependency role (Application)
+    bufs.custodies[1u64].role = |rec|::ROLE_APPLICATION;
+    let r_role: |rec|::ReconcileResult = |rec|::reconcile_source_closure(
+        @bufs.custodies[0u64..3u64],
+        0u64,
+        @bufs.dep_edges[0u64..2u64],
+        default_limits(),
+        @mutable bufs.nodes,
+        @mutable bufs.out_edges
+    );
+    require_true(r_role.status == |rec|::RECONCILE_ERR_INVALID_ROLE);
+    bufs.custodies[1u64].role = |rec|::ROLE_PACKAGE;
+
+    // Duplicate Product alias (both custody 1 and 2 have package_name_id == 2)
+    bufs.custodies[2u64].package_name_id = 2u32;
+    let r_alias: |rec|::ReconcileResult = |rec|::reconcile_source_closure(
+        @bufs.custodies[0u64..3u64],
+        0u64,
+        @bufs.dep_edges[0u64..2u64],
+        default_limits(),
+        @mutable bufs.nodes,
+        @mutable bufs.out_edges
+    );
+    require_true(r_alias.status == |rec|::RECONCILE_ERR_INVALID_ALIASES && r_alias.first_dup_occ == 0u64 && r_alias.second_dup_occ == 1u64);
+
+    // Conflicting custody: same key_id=2, different custody_hash, across Product & Build scopes (aliases valid)
+    bufs.dep_edges[1u64].purpose = |rec|::PURPOSE_BUILD;
+    bufs.custodies[2u64].key_id = 2u32;
+    bufs.custodies[2u64].custody_hash = 999u64;
+    let r_conf: |rec|::ReconcileResult = |rec|::reconcile_source_closure(
+        @bufs.custodies[0u64..3u64],
+        0u64,
+        @bufs.dep_edges[0u64..2u64],
+        default_limits(),
+        @mutable bufs.nodes,
+        @mutable bufs.out_edges
+    );
+    require_true(r_conf.status == |rec|::RECONCILE_ERR_CONFLICTING_CUSTODY && r_conf.conflict_key == 2u32);
+
+    // Cycle: root (key 1) -> child (key 2) -> root (key 1)
+    bufs.dep_edges[0u64] = |rec|::DependencyEdgeInput {
+        purpose: |rec|::PURPOSE_PRODUCT,
+        has_explicit_alias: false,
+        explicit_alias_id: 0u32,
+        resolved_custody_idx: 1u64
+    };
+    bufs.dep_edges[1u64] = |rec|::DependencyEdgeInput {
+        purpose: |rec|::PURPOSE_PRODUCT,
+        has_explicit_alias: false,
+        explicit_alias_id: 0u32,
+        resolved_custody_idx: 0u64
+    };
+    bufs.custodies[0u64] = |rec|::PackageCustodyInput {
+        key_id: 1u32,
+        package_name_id: 1u32,
+        role: |rec|::ROLE_PACKAGE,
+        custody_hash: 10u64,
+        edges_start: 0u64,
+        edges_len: 1u64
+    };
+    bufs.custodies[1u64] = |rec|::PackageCustodyInput {
+        key_id: 2u32,
+        package_name_id: 2u32,
+        role: |rec|::ROLE_PACKAGE,
+        custody_hash: 20u64,
+        edges_start: 1u64,
+        edges_len: 1u64
+    };
+    let r_cyc: |rec|::ReconcileResult = |rec|::reconcile_source_closure(
+        @bufs.custodies[0u64..2u64],
+        0u64,
+        @bufs.dep_edges[0u64..2u64],
+        default_limits(),
+        @mutable bufs.nodes,
+        @mutable bufs.out_edges
+    );
+    require_true(r_cyc.status == |rec|::RECONCILE_ERR_CYCLE);
+}
+
+// Test 4: BFS shortest dependency explanation paths & tie-breaking by authored edge order (`dependency_paths.rs`).
+machine test_bfs_shortest_explanation_paths(
+    bufs: @mutable ReconcileTestBufs
+)
+    satisfies DependencyGraphReconcileTests::run
+    crashes? Trap
+{
+    // Diamond: root(1) -> [a(2), b(3)], a(2) -> target(4), b(3) -> target(4), a(2) -> c(5), c(5) -> deep(6)
+    // Shortest path to target(4) must break tie in authored edge order: root -> a -> target!
+    bufs.dep_edges[0u64] = |rec|::DependencyEdgeInput {
+        purpose: |rec|::PURPOSE_PRODUCT,
+        has_explicit_alias: false,
+        explicit_alias_id: 0u32,
+        resolved_custody_idx: 1u64
+    };
+    bufs.dep_edges[1u64] = |rec|::DependencyEdgeInput {
+        purpose: |rec|::PURPOSE_PRODUCT,
+        has_explicit_alias: false,
+        explicit_alias_id: 0u32,
+        resolved_custody_idx: 2u64
+    };
+    bufs.dep_edges[2u64] = |rec|::DependencyEdgeInput {
+        purpose: |rec|::PURPOSE_PRODUCT,
+        has_explicit_alias: false,
+        explicit_alias_id: 0u32,
+        resolved_custody_idx: 3u64
+    };
+    bufs.dep_edges[3u64] = |rec|::DependencyEdgeInput {
+        purpose: |rec|::PURPOSE_PRODUCT,
+        has_explicit_alias: false,
+        explicit_alias_id: 0u32,
+        resolved_custody_idx: 4u64
+    };
+    bufs.dep_edges[4u64] = |rec|::DependencyEdgeInput {
+        purpose: |rec|::PURPOSE_PRODUCT,
+        has_explicit_alias: false,
+        explicit_alias_id: 0u32,
+        resolved_custody_idx: 3u64
+    };
+    bufs.dep_edges[5u64] = |rec|::DependencyEdgeInput {
+        purpose: |rec|::PURPOSE_PRODUCT,
+        has_explicit_alias: false,
+        explicit_alias_id: 0u32,
+        resolved_custody_idx: 5u64
+    };
+
+    bufs.custodies[0u64] = |rec|::PackageCustodyInput {
+        key_id: 1u32,
+        package_name_id: 10u32,
+        role: |rec|::ROLE_PACKAGE,
+        custody_hash: 1u64,
+        edges_start: 0u64,
+        edges_len: 2u64
+    };
+    bufs.custodies[1u64] = |rec|::PackageCustodyInput {
+        key_id: 2u32,
+        package_name_id: 20u32,
+        role: |rec|::ROLE_PACKAGE,
+        custody_hash: 2u64,
+        edges_start: 2u64,
+        edges_len: 2u64
+    };
+    bufs.custodies[2u64] = |rec|::PackageCustodyInput {
+        key_id: 3u32,
+        package_name_id: 30u32,
+        role: |rec|::ROLE_PACKAGE,
+        custody_hash: 3u64,
+        edges_start: 4u64,
+        edges_len: 1u64
+    };
+    bufs.custodies[3u64] = |rec|::PackageCustodyInput {
+        key_id: 4u32,
+        package_name_id: 40u32,
+        role: |rec|::ROLE_PACKAGE,
+        custody_hash: 4u64,
+        edges_start: 0u64,
+        edges_len: 0u64
+    };
+    bufs.custodies[4u64] = |rec|::PackageCustodyInput {
+        key_id: 5u32,
+        package_name_id: 50u32,
+        role: |rec|::ROLE_PACKAGE,
+        custody_hash: 5u64,
+        edges_start: 5u64,
+        edges_len: 1u64
+    };
+    bufs.custodies[5u64] = |rec|::PackageCustodyInput {
+        key_id: 6u32,
+        package_name_id: 60u32,
+        role: |rec|::ROLE_PACKAGE,
+        custody_hash: 6u64,
+        edges_start: 0u64,
+        edges_len: 0u64
+    };
+
+    let res: |rec|::ReconcileResult = |rec|::reconcile_source_closure(
+        @bufs.custodies[0u64..6u64],
+        0u64,
+        @bufs.dep_edges[0u64..6u64],
+        default_limits(),
+        @mutable bufs.nodes,
+        @mutable bufs.out_edges
+    );
+    require_true(res.status == |rec|::RECONCILE_OK && res.package_count == 6u64 && res.edge_count == 6u64);
+
+    let ok_tree: bool = |rec|::build_dependency_request_paths(@bufs.nodes[..], 6u64, @bufs.out_edges[0u64..6u64], 1u32, false, 0u32, @mutable bufs.preds);
+    require_true(ok_tree);
+
+    // Root to root -> 0 steps
+    let p_root: |rec|::PathExtractResult = |rec|::extract_dependency_path(
+        @bufs.nodes[..],
+        6u64,
+        @bufs.out_edges[0u64..6u64],
+        @bufs.preds,
+        1u32,
+        1u32,
+        @mutable bufs.path_steps
+    );
+    require_true(p_root.found && p_root.step_count == 0u64);
+
+    // Root to target(4) -> 2 steps: 1->2, 2->4 (authored-order tie break!)
+    let p_t4: |rec|::PathExtractResult = |rec|::extract_dependency_path(
+        @bufs.nodes[..],
+        6u64,
+        @bufs.out_edges[0u64..6u64],
+        @bufs.preds,
+        1u32,
+        4u32,
+        @mutable bufs.path_steps
+    );
+    require_true(p_t4.found && p_t4.step_count == 2u64);
+    require_true(bufs.path_steps[0u64].requester_key == 1u32 && bufs.path_steps[0u64].target_key == 2u32);
+    require_true(bufs.path_steps[1u64].requester_key == 2u32 && bufs.path_steps[1u64].target_key == 4u32);
+
+    // Root to deep(6) -> 3 steps: 1->2, 2->5, 5->6
+    let p_t6: |rec|::PathExtractResult = |rec|::extract_dependency_path(
+        @bufs.nodes[..],
+        6u64,
+        @bufs.out_edges[0u64..6u64],
+        @bufs.preds,
+        1u32,
+        6u32,
+        @mutable bufs.path_steps
+    );
+    require_true(p_t6.found && p_t6.step_count == 3u64);
+    require_true(bufs.path_steps[2u64].requester_key == 5u32 && bufs.path_steps[2u64].target_key == 6u32);
+
+    // Unknown target returns found == false
+    let p_miss: |rec|::PathExtractResult = |rec|::extract_dependency_path(
+        @bufs.nodes[..],
+        6u64,
+        @bufs.out_edges[0u64..6u64],
+        @bufs.preds,
+        1u32,
+        99u32,
+        @mutable bufs.path_steps
+    );
+    require_true(!p_miss.found);
+
+    // Early stop at target(4): target(4) is found, deep(6) is not yet expanded!
+    let ok_stop: bool = |rec|::build_dependency_request_paths(@bufs.nodes[..], 6u64, @bufs.out_edges[0u64..6u64], 1u32, true, 4u32, @mutable bufs.preds);
+    require_true(ok_stop);
+    let p_stop4: |rec|::PathExtractResult = |rec|::extract_dependency_path(
+        @bufs.nodes[..],
+        6u64,
+        @bufs.out_edges[0u64..6u64],
+        @bufs.preds,
+        1u32,
+        4u32,
+        @mutable bufs.path_steps
+    );
+    require_true(p_stop4.found && p_stop4.step_count == 2u64);
+    let p_stop6: |rec|::PathExtractResult = |rec|::extract_dependency_path(
+        @bufs.nodes[..],
+        6u64,
+        @bufs.out_edges[0u64..6u64],
+        @bufs.preds,
+        1u32,
+        6u32,
+        @mutable bufs.path_steps
+    );
+    require_true(!p_stop6.found);
+}
