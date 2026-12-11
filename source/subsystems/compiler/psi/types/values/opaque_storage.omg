@@ -35,25 +35,36 @@ public data SavedOpaqueShapes [copy] {
 
 machine bsearch_type_id(
     types: @[StructuralTypeRow],
-    lo: u64,
-    hi: u64,
+    low: u64,
+    high: u64,
     id: u64
 ) -> u64
-    requires lo <= hi
-    requires hi <= types.length
-    terminates?
+    requires low <= high
+    requires high <= types.length
+    terminates by high - low
 {
-    transition lo == hi {
+    transition low == high {
         true -> types.length,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let cur: u64 = types[mid].id;
-            transition cur == id {
+            let mid: u64 = low + (high - low) / 2u64;
+            let current: u64 = types[mid].id;
+            transition current == id {
                 true -> mid,
                 false -> {
-                    transition cur < id {
-                        true -> bsearch_type_id(types, mid + 1u64, hi, id),
-                        false -> bsearch_type_id(types, lo, mid, id)
+                    transition current < id {
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            transition high - next_low < high - low {
+                                true -> bsearch_type_id(types, next_low, high, id),
+                                false -> types.length
+                            }
+                        },
+                        false -> {
+                            transition mid - low < high - low {
+                                true -> bsearch_type_id(types, low, mid, id),
+                                false -> types.length
+                            }
+                        }
                     }
                 }
             }
@@ -65,22 +76,22 @@ machine plan_opaque_step(
     types: @[StructuralTypeRow],
     types_len: u64,
     opaque_ids: @[u64],
-    idx: u64,
+    opaque_index: u64,
     opaque_len: u64,
     has_prev: bool,
     prev_index: u64,
-    out: @mutable [SavedOpaqueShape]
+    output: @mutable [SavedOpaqueShape]
 ) -> u8
     requires types_len <= types.length
-    requires idx <= opaque_len
+    requires opaque_index <= opaque_len
     requires opaque_len <= opaque_ids.length
-    requires opaque_len <= out.length
-    terminates?
+    requires opaque_len <= output.length
+    terminates by opaque_len - opaque_index
 {
-    transition idx == opaque_len {
+    transition opaque_index == opaque_len {
         true -> OPAQUE_OK,
         false -> {
-            let target_id: u64 = opaque_ids[idx];
+            let target_id: u64 = opaque_ids[opaque_index];
             let found: u64 = bsearch_type_id(types, 0u64, types_len, target_id);
             transition found < types_len {
                 false -> OPAQUE_ERR_MISSING_DECL,
@@ -92,14 +103,14 @@ machine plan_opaque_step(
                             transition row.requires_len != 0u64 || row.has_quotient_carrier {
                                 true -> OPAQUE_ERR_VISIBLE_CARRIER_OR_PRED,
                                 false -> {
-                                    out[idx] = SavedOpaqueShape {
+                                    output[opaque_index] = SavedOpaqueShape {
                                         index: found,
                                         id: row.id,
                                         shape_kind: row.shape_kind,
                                         has_scalar_restriction: row.has_scalar_restriction,
                                         restriction_tag: row.restriction_tag
                                     };
-                                    plan_opaque_step(types, types_len, opaque_ids, idx + 1u64, opaque_len, true, found, out)
+                                    plan_opaque_step(types, types_len, opaque_ids, opaque_index + 1u64, opaque_len, true, found, output)
                                 }
                             }
                         }
@@ -114,26 +125,26 @@ machine apply_hide_step(
     types: @mutable [StructuralTypeRow],
     types_len: u64,
     saved: @[SavedOpaqueShape],
-    idx: u64,
-    len: u64
+    saved_index: u64,
+    saved_count: u64
 ) -> bool
     requires types_len <= types.length
-    requires idx <= len
-    requires len <= saved.length
-    terminates?
+    requires saved_index <= saved_count
+    requires saved_count <= saved.length
+    terminates by saved_count - saved_index
 {
-    transition idx == len {
+    transition saved_index == saved_count {
         true -> true,
         false -> {
-            let s: SavedOpaqueShape = saved[idx];
-            let slot: u64 = s.index;
+            let entry: SavedOpaqueShape = saved[saved_index];
+            let slot: u64 = entry.index;
             transition slot < types_len {
                 false -> false,
                 true -> {
                     types[slot].shape_kind = SHAPE_OPAQUE;
                     types[slot].has_scalar_restriction = false;
                     types[slot].restriction_tag = 0u32;
-                    apply_hide_step(types, types_len, saved, idx + 1u64, len)
+                    apply_hide_step(types, types_len, saved, saved_index + 1u64, saved_count)
                 }
             }
         }
@@ -150,12 +161,11 @@ public machine take_opaque_storage_shapes(
     requires types_len <= types.length
     requires opaque_len <= opaque_ids.length
     requires opaque_len <= 16u64
-    terminates?
 {
     mutable items: [SavedOpaqueShape; 16];
-    let st: u8 = plan_opaque_step(types, types_len, opaque_ids, 0u64, opaque_len, false, 0u64, @mutable items[..]);
-    transition st != OPAQUE_OK {
-        true -> SavedOpaqueShapes { status: st, len: 0u64, items: items },
+    let status: u8 = plan_opaque_step(types, types_len, opaque_ids, 0u64, opaque_len, false, 0u64, @mutable items[..]);
+    transition status != OPAQUE_OK {
+        true -> SavedOpaqueShapes { status: status, len: 0u64, items: items },
         false -> {
             _ = apply_hide_step(types, types_len, @items[..], 0u64, opaque_len);
             SavedOpaqueShapes { status: OPAQUE_OK, len: opaque_len, items: items }
@@ -167,26 +177,26 @@ machine verify_restore_step(
     types: @[StructuralTypeRow],
     types_len: u64,
     saved: @[SavedOpaqueShape],
-    idx: u64,
-    len: u64
+    saved_index: u64,
+    saved_count: u64
 ) -> bool
     requires types_len <= types.length
-    requires idx <= len
-    requires len <= saved.length
-    terminates?
+    requires saved_index <= saved_count
+    requires saved_count <= saved.length
+    terminates by saved_count - saved_index
 {
-    transition idx == len {
+    transition saved_index == saved_count {
         true -> true,
         false -> {
-            let s: SavedOpaqueShape = saved[idx];
-            let slot: u64 = s.index;
+            let entry: SavedOpaqueShape = saved[saved_index];
+            let slot: u64 = entry.index;
             transition slot < types_len {
                 false -> false,
                 true -> {
                     let row: StructuralTypeRow = types[slot];
-                    transition row.id != s.id || row.shape_kind != SHAPE_OPAQUE || row.has_scalar_restriction {
+                    transition row.id != entry.id || row.shape_kind != SHAPE_OPAQUE || row.has_scalar_restriction {
                         true -> false,
-                        false -> verify_restore_step(types, types_len, saved, idx + 1u64, len)
+                        false -> verify_restore_step(types, types_len, saved, saved_index + 1u64, saved_count)
                     }
                 }
             }
@@ -198,26 +208,26 @@ machine apply_restore_step(
     types: @mutable [StructuralTypeRow],
     types_len: u64,
     saved: @[SavedOpaqueShape],
-    idx: u64,
-    len: u64
+    saved_index: u64,
+    saved_count: u64
 ) -> bool
     requires types_len <= types.length
-    requires idx <= len
-    requires len <= saved.length
-    terminates?
+    requires saved_index <= saved_count
+    requires saved_count <= saved.length
+    terminates by saved_count - saved_index
 {
-    transition idx == len {
+    transition saved_index == saved_count {
         true -> true,
         false -> {
-            let s: SavedOpaqueShape = saved[idx];
-            let slot: u64 = s.index;
+            let entry: SavedOpaqueShape = saved[saved_index];
+            let slot: u64 = entry.index;
             transition slot < types_len {
                 false -> false,
                 true -> {
-                    types[slot].shape_kind = s.shape_kind;
-                    types[slot].has_scalar_restriction = s.has_scalar_restriction;
-                    types[slot].restriction_tag = s.restriction_tag;
-                    apply_restore_step(types, types_len, saved, idx + 1u64, len)
+                    types[slot].shape_kind = entry.shape_kind;
+                    types[slot].has_scalar_restriction = entry.has_scalar_restriction;
+                    types[slot].restriction_tag = entry.restriction_tag;
+                    apply_restore_step(types, types_len, saved, saved_index + 1u64, saved_count)
                 }
             }
         }
@@ -231,16 +241,15 @@ public machine restore_opaque_storage_shapes(
     types_len: u64
 ) -> u8
     requires types_len <= types.length
-    terminates?
 {
-    let n: u64 = saved.len;
-    transition n <= 16u64 {
+    let saved_count: u64 = saved.len;
+    transition saved_count <= 16u64 {
         false -> OPAQUE_ERR_CHANGED_DURING_CHECK,
         true -> {
-            transition !verify_restore_step(types, types_len, @saved.items[..], 0u64, n) {
+            transition !verify_restore_step(types, types_len, @saved.items[..], 0u64, saved_count) {
                 true -> OPAQUE_ERR_CHANGED_DURING_CHECK,
                 false -> {
-                    _ = apply_restore_step(types, types_len, @saved.items[..], 0u64, n);
+                    _ = apply_restore_step(types, types_len, @saved.items[..], 0u64, saved_count);
                     OPAQUE_OK
                 }
             }

@@ -32,35 +32,34 @@ public machine param_is_unqualified_root(
 }
 
 machine find_param_step(
-    params: @[StructuralParamDecl],
-    idx: u64,
-    len: u64,
+    parameters: @[StructuralParamDecl],
+    parameter_index: u64,
+    parameter_count: u64,
     place: u64
 ) -> u64
-    requires idx <= len
-    requires len <= params.length
-    terminates?
+    requires parameter_index <= parameter_count
+    requires parameter_count <= parameters.length
+    terminates by parameter_count - parameter_index
 {
-    transition idx == len {
+    transition parameter_index == parameter_count {
         true -> NOT_FOUND,
         false -> {
-            transition params[idx].place == place {
-                true -> idx,
-                false -> find_param_step(params, idx + 1u64, len, place)
+            transition parameters[parameter_index].place == place {
+                true -> parameter_index,
+                false -> find_param_step(parameters, parameter_index + 1u64, parameter_count, place)
             }
         }
     }
 }
 
 public machine find_param_by_place(
-    params: @[StructuralParamDecl],
-    len: u64,
+    parameters: @[StructuralParamDecl],
+    parameter_count: u64,
     place: u64
 ) -> u64
-    requires len <= params.length
-    terminates?
+    requires parameter_count <= parameters.length
 {
-    find_param_step(params, 0u64, len, place)
+    find_param_step(parameters, 0u64, parameter_count, place)
 }
 
 public data StructuralRefOrigin [copy] {
