@@ -1,0 +1,314 @@
+use contract_forms.omg as cf;
+
+public trait ContractFormsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_equal_clauses_conjunction_and_routes()
+    satisfies ContractFormsTests::run
+    crashes? Trap
+{
+    // Closed boolean equality folds to Truth/Falsehood.
+    let bt: |cf|::ScalarTermSpec = |cf|::ScalarTermSpec {
+        kind: |cf|::TERM_BOOL,
+        scalar_type_id: 1u32,
+        val_or_decl: 0u64,
+        bool_val: true,
+        order_key: 1u64
+    };
+    let bf: |cf|::ScalarTermSpec = |cf|::ScalarTermSpec {
+        kind: |cf|::TERM_BOOL,
+        scalar_type_id: 1u32,
+        val_or_decl: 0u64,
+        bool_val: false,
+        order_key: 0u64
+    };
+    require_true(|cf|::canonical_equal(bt, bt).prop_kind == |cf|::PROP_TRUTH);
+    require_true(|cf|::canonical_equal(bt, bf).prop_kind == |cf|::PROP_FALSEHOOD);
+
+    // Value equality normalizes order_key ascending.
+    let v9: |cf|::ScalarTermSpec = |cf|::ScalarTermSpec {
+        kind: |cf|::TERM_VALUE,
+        scalar_type_id: 2u32,
+        val_or_decl: 9u64,
+        bool_val: false,
+        order_key: 90u64
+    };
+    let v3: |cf|::ScalarTermSpec = |cf|::ScalarTermSpec {
+        kind: |cf|::TERM_VALUE,
+        scalar_type_id: 2u32,
+        val_or_decl: 3u64,
+        bool_val: false,
+        order_key: 30u64
+    };
+    let eq_ord: |cf|::EqualResult = |cf|::canonical_equal(v9, v3);
+    require_true(eq_ord.prop_kind == |cf|::PROP_EQUAL);
+    require_true(eq_ord.left_val == 3u64 && eq_ord.right_val == 9u64);
+
+    // Same-type DeclarationApplication routes to PROP_DECL_IDENTITY.
+    let app: |cf|::ScalarTermSpec = |cf|::ScalarTermSpec {
+        kind: |cf|::TERM_DECL_APP,
+        scalar_type_id: 2u32,
+        val_or_decl: 77u64,
+        bool_val: false,
+        order_key: 100u64
+    };
+    require_true(|cf|::canonical_equal(app, v3).prop_kind == |cf|::PROP_DECL_IDENTITY);
+
+    // Clauses: refuse vs merge duplicates + nested conjunction flattening.
+    let c_in: [|cf|::ClauseSpec; 3] = [
+        |cf|::ClauseSpec {
+            kind: |cf|::PROP_EQUAL,
+            order_key: 50u64,
+            sub_start: 0u64,
+            sub_len: 0u64
+        },
+        |cf|::ClauseSpec {
+            kind: |cf|::PROP_EQUAL,
+            order_key: 10u64,
+            sub_start: 0u64,
+            sub_len: 0u64
+        },
+        |cf|::ClauseSpec {
+            kind: |cf|::PROP_EQUAL,
+            order_key: 50u64,
+            sub_start: 0u64,
+            sub_len: 0u64
+        }
+    ];
+    mutable c_out: [|cf|::ClauseSpec; 4];
+    require_true(|cf|::canonicalize_clauses(@c_in[..], |cf|::REPEATED_REFUSE, @mutable c_out[..]).status == |cf|::ERR_DUPLICATE_CLAUSE);
+    let cm: |cf|::ClauseListResult = |cf|::canonicalize_clauses(@c_in[..], |cf|::REPEATED_MERGE, @mutable c_out[..]);
+    require_true(cm.status == |cf|::ERR_OK && cm.count == 2u64);
+    require_true(c_out[0u64].order_key == 10u64 && c_out[1u64].order_key == 50u64);
+
+    // Conjunction flattens nested conjunction and unwraps singletons; empty disjunction -> Falsehood.
+    let nested_pool: [|cf|::ClauseSpec; 2] = [
+        |cf|::ClauseSpec {
+            kind: |cf|::PROP_EQUAL,
+            order_key: 20u64,
+            sub_start: 0u64,
+            sub_len: 0u64
+        },
+        |cf|::ClauseSpec {
+            kind: |cf|::PROP_EQUAL,
+            order_key: 5u64,
+            sub_start: 0u64,
+            sub_len: 0u64
+        }
+    ];
+    let top_conj: [|cf|::ClauseSpec; 2] = [
+        |cf|::ClauseSpec {
+            kind: |cf|::PROP_CONJUNCTION,
+            order_key: 0u64,
+            sub_start: 0u64,
+            sub_len: 2u64
+        },
+        |cf|::ClauseSpec {
+            kind: |cf|::PROP_EQUAL,
+            order_key: 20u64,
+            sub_start: 0u64,
+            sub_len: 0u64
+        }
+    ];
+    mutable scratch_c: [|cf|::ClauseSpec; 4];
+    let cj: |cf|::ClauseListResult = |cf|::normalize_conjunction(@top_conj[..], @nested_pool[..], @mutable scratch_c[..], @mutable c_out[..]);
+    require_true(cj.status == |cf|::ERR_OK && cj.prop_kind == |cf|::PROP_CONJUNCTION && cj.count == 2u64);
+    require_true(c_out[0u64].order_key == 5u64 && c_out[1u64].order_key == 20u64);
+    require_true(|cf|::normalize_disjunction(@c_in[..0], @mutable c_out[..]).prop_kind == |cf|::PROP_FALSEHOOD);
+
+    // Routes: sort, dedup, bucket by cause, and absorb Truth inline.
+    let alts: [|cf|::RouteAltSpec; 5] = [
+        |cf|::RouteAltSpec {
+            cause_id: 2u32,
+            guard_kind: |cf|::GUARD_PREDICATE,
+            pred_key: 99u64
+        },
+        |cf|::RouteAltSpec {
+            cause_id: 1u32,
+            guard_kind: |cf|::GUARD_PREDICATE,
+            pred_key: 40u64
+        },
+        |cf|::RouteAltSpec {
+            cause_id: 2u32,
+            guard_kind: |cf|::GUARD_TRUTH,
+            pred_key: 0u64
+        },
+        |cf|::RouteAltSpec {
+            cause_id: 1u32,
+            guard_kind: |cf|::GUARD_PREDICATE,
+            pred_key: 10u64
+        },
+        |cf|::RouteAltSpec {
+            cause_id: 1u32,
+            guard_kind: |cf|::GUARD_PREDICATE,
+            pred_key: 40u64
+        }
+    ];
+    mutable r_scratch: [|cf|::RouteAltSpec; 5];
+    mutable r_buckets: [|cf|::RouteBucketSpan; 4];
+    mutable r_guards: [|cf|::RouteAltSpec; 5];
+    let rr: |cf|::RouteResult = |cf|::canonicalize_routes(@alts[..], @mutable r_scratch[..], @mutable r_buckets[..], @mutable r_guards[..]);
+    require_true(rr.status == |cf|::ERR_OK && rr.bucket_count == 2u64 && rr.guard_count == 3u64);
+    // Cause 1: 2 deduped predicates (10, 40). Cause 2: collapsed to single Truth.
+    require_true(r_buckets[0u64].cause_id == 1u32 && r_buckets[0u64].guard_len == 2u64);
+    require_true(r_guards[0u64].pred_key == 10u64 && r_guards[1u64].pred_key == 40u64);
+    require_true(r_buckets[1u64].cause_id == 2u32 && r_buckets[1u64].guard_len == 1u64);
+    require_true(r_guards[2u64].guard_kind == |cf|::GUARD_TRUTH);
+}
+
+public machine test_formal_storage_restatement_and_alignment()
+    satisfies ContractFormsTests::run
+    crashes? Trap
+{
+    // Same-location-view only for whole SharedBorrow or MutableBorrow.
+    require_true(|cf|::formal_same_location_view(|cf|::ACCESS_SHARED_BORROW, 0u64));
+    require_true(|cf|::formal_same_location_view(|cf|::ACCESS_MUTABLE_BORROW, 0u64));
+    require_true(!|cf|::formal_same_location_view(|cf|::ACCESS_WRITE_ONLY_BORROW, 0u64));
+    require_true(!|cf|::formal_same_location_view(|cf|::ACCESS_OWNED, 0u64));
+    require_true(!|cf|::formal_same_location_view(|cf|::ACCESS_SHARED_BORROW, 1u64));
+
+    let prefix_pool: [|cf|::ProjStep; 2] = [
+        |cf|::ProjStep { kind: |cf|::PROJ_STATIC_FIELD, id: 4u64 },
+        |cf|::ProjStep { kind: |cf|::PROJ_RUNTIME_INDEX, id: 7u64 }
+    ];
+    let formals: [|cf|::FormalStorageSpec; 4] = [
+        // Formal 1: whole shared borrow -> same_location_view = true
+        |cf|::FormalStorageSpec {
+            present: true,
+            root_place: 9u64,
+            prefix_start: 0u64,
+            prefix_len: 0u64,
+            same_location_view: true
+        },
+        // Formal 2: owned -> same_location_view = false
+        |cf|::FormalStorageSpec {
+            present: true,
+            root_place: 9u64,
+            prefix_start: 0u64,
+            prefix_len: 0u64,
+            same_location_view: false
+        },
+        // Formal 3: runtime-indexed prefix -> lowers field reads to StructuralRead, refuses byte predicates
+        |cf|::FormalStorageSpec {
+            present: true,
+            root_place: 5u64,
+            prefix_start: 1u64,
+            prefix_len: 1u64,
+            same_location_view: false
+        },
+        // Formal 4: unmappable actual
+        |cf|::FormalStorageSpec {
+            present: false,
+            root_place: 0u64,
+            prefix_start: 0u64,
+            prefix_len: 0u64,
+            same_location_view: false
+        }
+    ];
+    mutable out_path: [|cf|::ProjStep; 4];
+
+    // Alignment read allowed on formal 1 (same_location_view), rejected on formal 2.
+    let align_path: [|cf|::ProjStep; 1] = [|cf|::ProjStep { kind: |cf|::PROJ_ALIGNMENT, id: 0u64 }];
+    require_true(|cf|::restate_formal_read(
+        |cf|::VERSION_CURRENT,
+        1u64,
+        false,
+        false,
+        false,
+        @align_path[..],
+        @formals[..],
+        @prefix_pool[..],
+        @mutable out_path[..]
+    ).status == |cf|::ERR_OK);
+    require_true(|cf|::restate_formal_read(
+        |cf|::VERSION_CURRENT,
+        2u64,
+        false,
+        false,
+        false,
+        @align_path[..],
+        @formals[..],
+        @prefix_pool[..],
+        @mutable out_path[..]
+    ).status == |cf|::ERR_ALIGNMENT_VIEW);
+
+    // Field read below runtime-indexed formal 3 lowers to StructuralRead with prefixed path [idx(7), field(2)].
+    let field_path: [|cf|::ProjStep; 1] = [|cf|::ProjStep { kind: |cf|::PROJ_STATIC_FIELD, id: 2u64 }];
+    let rf: |cf|::RestatePathResult = |cf|::restate_formal_read(
+        |cf|::VERSION_CURRENT,
+        3u64,
+        true,
+        false,
+        false,
+        @field_path[..],
+        @formals[..],
+        @prefix_pool[..],
+        @mutable out_path[..]
+    );
+    require_true(rf.status == |cf|::ERR_OK && rf.root_place == 5u64 && rf.path_len == 2u64 && rf.lowered_to_structural_read);
+    require_true(out_path[0u64].kind == |cf|::PROJ_RUNTIME_INDEX && out_path[0u64].id == 7u64);
+    require_true(out_path[1u64].kind == |cf|::PROJ_STATIC_FIELD && out_path[1u64].id == 2u64);
+
+    // Prior snapshot rejected; byte predicate rejected when disabled or below runtime index; missing actual rejected.
+    require_true(|cf|::restate_formal_read(
+        |cf|::VERSION_PRIOR,
+        1u64,
+        true,
+        false,
+        false,
+        @field_path[..],
+        @formals[..],
+        @prefix_pool[..],
+        @mutable out_path[..]
+    ).status == |cf|::ERR_PRIOR_SNAPSHOT);
+    require_true(|cf|::restate_formal_read(
+        |cf|::VERSION_CURRENT,
+        1u64,
+        false,
+        true,
+        false,
+        @field_path[..],
+        @formals[..],
+        @prefix_pool[..],
+        @mutable out_path[..]
+    ).status == |cf|::ERR_NO_BYTE_OBS);
+    require_true(|cf|::restate_formal_read(
+        |cf|::VERSION_CURRENT,
+        3u64,
+        false,
+        true,
+        true,
+        @field_path[..],
+        @formals[..],
+        @prefix_pool[..],
+        @mutable out_path[..]
+    ).status == |cf|::ERR_RUNTIME_INDEX);
+    require_true(|cf|::restate_formal_read(
+        |cf|::VERSION_CURRENT,
+        4u64,
+        true,
+        false,
+        false,
+        @field_path[..],
+        @formals[..],
+        @prefix_pool[..],
+        @mutable out_path[..]
+    ).status == |cf|::ERR_NO_CANONICAL_PATH);
+}

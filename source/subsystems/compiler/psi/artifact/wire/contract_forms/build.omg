@@ -1,0 +1,8 @@
+use contract_forms_test.omg as cftest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_contract_forms" };
+    _ = builder.tests.group::<|cftest|::ContractFormsTests::run>();
+}
