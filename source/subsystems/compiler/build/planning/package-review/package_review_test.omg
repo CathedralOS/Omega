@@ -7,15 +7,18 @@ use {compiler_foundation}/language-core/source_semantics.omg as ss;
 use {compiler_build_providers}/acceptance.omg as acc;
 use authority_review.omg as ar;
 use declaration_review.omg as dr;
+use domains_review.omg as dom;
 use numeric_review.omg as nr;
 use policy_and_preparations.omg as pp;
 use representations_review.omg as rr;
+use telescope_and_traits_review.omg as tt;
 
 public data PackageReviewTestBufs {
     graph: |ar|::CsrCallGraph;
     bfs: |ar|::BfsCallPathScratch;
     carried: |dr|::CarriedTypesTable;
     visited: |dr|::ArenaHandleVisitedSet;
+    scope: |tt|::SignatureScopeTable;
 }
 
 public trait PackageReviewTests {
@@ -860,4 +863,268 @@ public machine test_opaque_representation_producers_selections_and_demands(
     require_true(dem_out[0u64].opaque_sort_key == 10u64 && dem_out[0u64].calling_sort_key == 1u64);
     require_true(dem_out[1u64].opaque_sort_key == 10u64 && dem_out[1u64].calling_sort_key == 5u64);
     require_true(dem_out[2u64].opaque_sort_key == 20u64 && dem_out[2u64].calling_sort_key == 2u64);
+}
+
+public machine test_domain_issuance_access_and_alias_worklist(
+    bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    // 1. Establishment routes sorting & deduplication (`review_establishment_routes`).
+    let raw_routes: [|dom|::EstablishmentRouteRow; 4] = [
+        |dom|::EstablishmentRouteRow {
+            kind: |dom|::ROUTE_EXACT_MACHINE,
+            primary_key: 99u64,
+            secondary_key: 0u64
+        },
+        |dom|::EstablishmentRouteRow {
+            kind: |dom|::ROUTE_CHECKED_REQUIREMENT,
+            primary_key: 10u64,
+            secondary_key: 20u64
+        },
+        |dom|::EstablishmentRouteRow {
+            kind: |dom|::ROUTE_EXACT_MACHINE,
+            primary_key: 99u64,
+            secondary_key: 0u64
+        },
+        |dom|::EstablishmentRouteRow {
+            kind: |dom|::ROUTE_BOUNDARY_REQUIREMENT,
+            primary_key: 5u64,
+            secondary_key: 1u64
+        }
+    ];
+    mutable routes_out: [|dom|::EstablishmentRouteRow; 4];
+    let r_ok: |dom|::ReviewRoutesOutcome = |dom|::review_establishment_routes(@raw_routes[..], @mutable routes_out[..]);
+    require_true(r_ok.status == |dom|::DOMAIN_OK && r_ok.count == 3u64);
+    require_true(routes_out[0u64].kind == |dom|::ROUTE_CHECKED_REQUIREMENT);
+    require_true(routes_out[1u64].kind == |dom|::ROUTE_BOUNDARY_REQUIREMENT);
+    require_true(routes_out[2u64].kind == |dom|::ROUTE_EXACT_MACHINE);
+
+    // Invalid route kind refused.
+    let bad_routes: [|dom|::EstablishmentRouteRow; 1] = [|dom|::EstablishmentRouteRow { kind: 99u8, primary_key: 1u64, secondary_key: 1u64 }];
+    require_true(|dom|::review_establishment_routes(@bad_routes[..], @mutable routes_out[..]).status == |dom|::DOMAIN_ERR_INVALID_ROUTE);
+
+    // 2. Domain issuance & access plan validation (`domain_issuance_and_access`).
+    let no_pol: |dom|::DomainIssuanceAccessVerdict = |dom|::validate_domain_issuance_and_access(false, 0u8, 0u64, 0u8, false);
+    require_true(no_pol.status == |dom|::DOMAIN_OK && !no_pol.has_restricted_issuance && !no_pol.has_access_plan);
+    let checked_only: |dom|::DomainIssuanceAccessVerdict = |dom|::validate_domain_issuance_and_access(
+        true,
+        |dom|::ACCESS_JUDGMENT_CHECKED,
+        0u64,
+        |dom|::ISSUANCE_ONLY,
+        true
+    );
+    require_true(checked_only.status == |dom|::DOMAIN_OK && checked_only.has_restricted_issuance && checked_only.has_access_plan);
+    require_true(|dom|::validate_domain_issuance_and_access(true, |dom|::ACCESS_JUDGMENT_UNCHECKED, 0u64, |dom|::ISSUANCE_ONLY, false).status == |dom|::DOMAIN_ERR_UNCHECKED_ISSUANCE);
+    require_true(|dom|::validate_domain_issuance_and_access(true, |dom|::ACCESS_JUDGMENT_CHECKED, 1u64, |dom|::ISSUANCE_ONLY, false).status == |dom|::DOMAIN_ERR_ACCESS_REACH_NONEMPTY);
+
+    // 3. Governed field region resolution (`domain_access_plan::{field_identity, region_of}`).
+    let fields: [|dom|::GovernedFieldRow; 3] = [
+        |dom|::GovernedFieldRow {
+            handle: 10u32,
+            has_owner_case: false,
+            owner_case_is_case_node: false,
+            case_name_id: 0u32,
+            field_name_id: 101u32
+        },
+        |dom|::GovernedFieldRow {
+            handle: 20u32,
+            has_owner_case: true,
+            owner_case_is_case_node: true,
+            case_name_id: 200u32,
+            field_name_id: 201u32
+        },
+        |dom|::GovernedFieldRow {
+            handle: 30u32,
+            has_owner_case: true,
+            owner_case_is_case_node: false,
+            case_name_id: 0u32,
+            field_name_id: 301u32
+        }
+    ];
+    let subj: |dom|::AccessRegionResolution = |dom|::resolve_domain_access_region(1u32, @fields[..], 1u32);
+    require_true(subj.status == |dom|::DOMAIN_OK && subj.is_subject);
+    let fld: |dom|::AccessRegionResolution = |dom|::resolve_domain_access_region(1u32, @fields[..], 20u32);
+    require_true(fld.status == |dom|::DOMAIN_OK && !fld.is_subject && fld.has_case_name && fld.case_name_id == 200u32 && fld.field_name_id == 201u32);
+    require_true(|dom|::resolve_domain_access_region(1u32, @fields[..], 30u32).status == |dom|::DOMAIN_ERR_INVALID_OWNER_CASE);
+    require_true(|dom|::resolve_domain_access_region(1u32, @fields[..], 99u32).status == |dom|::DOMAIN_ERR_MISSING_GOVERNED_FIELD);
+
+    // 4. Public domain role checks & byte-sequence predicates.
+    require_true(|dom|::validate_public_domain_roles(false, 0u64, false) == |dom|::DOMAIN_OK);
+    require_true(|dom|::validate_public_domain_roles(true, 0u64, false) == |dom|::DOMAIN_ERR_ROLE_CONTRACT_UNAVAILABLE);
+    require_true(|dom|::validate_public_domain_roles(false, 1u64, false) == |dom|::DOMAIN_ERR_ROLE_CONTRACT_UNAVAILABLE);
+    require_true(|dom|::validate_public_domain_roles(false, 0u64, true) == |dom|::DOMAIN_ERR_SEMANTIC_ROLES_UNAVAILABLE);
+    require_true(|dom|::classify_byte_sequence_predicate(1u8) == |dom|::BYTE_PRED_VALID_UTF8);
+    require_true(|dom|::classify_byte_sequence_predicate(4u8) == |dom|::BYTE_PRED_NON_EMPTY);
+    require_true(|dom|::classify_byte_sequence_predicate(9u8) == |dom|::BYTE_PRED_UNKNOWN);
+
+    // 5. Domain requirements & transparent alias worklist expansion (`domain_requirements`).
+    // Graph (sorted by symbol_id):
+    //   1 (alias) -> [2#10, 3#20]
+    //   2 (leaf)  -> [4#40]
+    //   3 (alias) -> [4#40, 1#1] (cycle back to alias 1!)
+    //   4 (leaf)  -> []
+    let edges: [|dom|::DomainInstanceEdge; 5] = [
+        |dom|::DomainInstanceEdge { symbol_id: 2u32, semantic_id: 10u32 },
+        |dom|::DomainInstanceEdge { symbol_id: 3u32, semantic_id: 20u32 },
+        |dom|::DomainInstanceEdge { symbol_id: 4u32, semantic_id: 40u32 },
+        |dom|::DomainInstanceEdge { symbol_id: 4u32, semantic_id: 40u32 },
+        |dom|::DomainInstanceEdge { symbol_id: 1u32, semantic_id: 1u32 }
+    ];
+    let decls: [|dom|::DomainDeclGraphRow; 4] = [
+        |dom|::DomainDeclGraphRow {
+            symbol_id: 1u32,
+            is_alias: true,
+            has_checked_instance: true,
+            child_start: 0u64,
+            child_len: 2u64
+        },
+        |dom|::DomainDeclGraphRow {
+            symbol_id: 2u32,
+            is_alias: false,
+            has_checked_instance: true,
+            child_start: 2u64,
+            child_len: 1u64
+        },
+        |dom|::DomainDeclGraphRow {
+            symbol_id: 3u32,
+            is_alias: true,
+            has_checked_instance: true,
+            child_start: 3u64,
+            child_len: 2u64
+        },
+        |dom|::DomainDeclGraphRow {
+            symbol_id: 4u32,
+            is_alias: false,
+            has_checked_instance: true,
+            child_start: 0u64,
+            child_len: 0u64
+        }
+    ];
+    let init: [|dom|::DomainInstanceEdge; 1] = [|dom|::DomainInstanceEdge { symbol_id: 1u32, semantic_id: 1u32 }];
+    mutable pending_buf: [|dom|::DomainInstanceEdge; 16];
+    mutable included_buf: [|dom|::DomainInstanceEdge; 16];
+    mutable atoms_out: [|dom|::DomainInstanceEdge; 16];
+    let exp_ok: |dom|::ExpandRequirementsOutcome = |dom|::expand_domain_requirements(
+        true,
+        @init[..],
+        @decls[..],
+        @edges[..],
+        @mutable pending_buf[..],
+        @mutable included_buf[..],
+        @mutable atoms_out[..],
+        32u64
+    );
+    require_true(exp_ok.status == |dom|::DOMAIN_OK && exp_ok.kind == |dom|::DOMAIN_REQ_ALIAS && exp_ok.atom_count == 2u64);
+    require_true(atoms_out[0u64].symbol_id == 2u32 && atoms_out[0u64].semantic_id == 10u32);
+    require_true(atoms_out[1u64].symbol_id == 4u32 && atoms_out[1u64].semantic_id == 40u32);
+
+    // Missing required domain declaration must be refused.
+    let bad_init: [|dom|::DomainInstanceEdge; 1] = [|dom|::DomainInstanceEdge { symbol_id: 77u32, semantic_id: 1u32 }];
+    require_true(|dom|::expand_domain_requirements(
+        false,
+        @bad_init[..],
+        @decls[..],
+        @edges[..],
+        @mutable pending_buf[..],
+        @mutable included_buf[..],
+        @mutable atoms_out[..],
+        16u64
+    ).status == |dom|::DOMAIN_ERR_MISSING_REQUIRED_DECL);
+}
+
+public machine test_signature_telescope_and_trait_review(
+    bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    // 1. SignatureScope binder numbering & duplicate/invalid rejection (`telescope.rs`).
+    |tt|::signature_scope_init(@mutable bufs.scope);
+    let trait_binders: [u32; 2] = [10u32, 20u32];
+    let method_binders: [u32; 1] = [30u32];
+    require_true(|tt|::signature_scope_extend(@mutable bufs.scope, 100u32, @trait_binders[..], 2u32, |tt|::BINDER_NS_DECLARATION) == |tt|::TT_OK);
+    require_true(|tt|::signature_scope_extend(@mutable bufs.scope, 200u32, @method_binders[..], 1u32, |tt|::BINDER_NS_DECLARATION) == |tt|::TT_OK);
+    require_true(bufs.scope.binder_count == 3u64 && bufs.scope.binders[2u64].assigned_ordinal == 2u32);
+    require_true(bufs.scope.lifetime_count == 3u64 && bufs.scope.lifetimes[2u64].declaration_symbol == 200u32 && bufs.scope.lifetimes[2u64].assigned_ordinal == 2u32);
+
+    // Duplicate binder symbol rejected.
+    let dup_binder: [u32; 1] = [20u32];
+    require_true(|tt|::signature_scope_extend(@mutable bufs.scope, 300u32, @dup_binder[..], 0u32, |tt|::BINDER_NS_TYPE_PARAMETER) == |tt|::TT_ERR_INVALID_OR_DUP_BINDER);
+    // Invalid (zero) binder symbol rejected.
+    let zero_binder: [u32; 1] = [0u32];
+    require_true(|tt|::signature_scope_extend(@mutable bufs.scope, 300u32, @zero_binder[..], 0u32, |tt|::BINDER_NS_TYPE_PARAMETER) == |tt|::TT_ERR_INVALID_OR_DUP_BINDER);
+
+    // 2. TypeParameterKind & structural machine parameter contract (`telescope.rs`).
+    require_true(|tt|::validate_type_parameter_kind(|tt|::TYPE_PARAM_TYPE) == |tt|::TT_OK);
+    require_true(|tt|::validate_type_parameter_kind(|tt|::TYPE_PARAM_MACHINE_NOMINAL) == |tt|::TT_OK);
+    require_true(|tt|::validate_type_parameter_kind(|tt|::TYPE_PARAM_PROOF) == |tt|::TT_ERR_HIGHER_ORDER_PARAM);
+    require_true(|tt|::validate_type_parameter_kind(|tt|::TYPE_PARAM_PROPOSITION) == |tt|::TT_ERR_HIGHER_ORDER_PARAM);
+
+    require_true(|tt|::validate_structural_machine_parameter_contract(0u32, 0u32, 0u32, true, false, 0u32, |tt|::TERMINATION_TERMINATES, 0u32) == |tt|::TT_OK);
+    require_true(|tt|::validate_structural_machine_parameter_contract(0u32, 0u32, 0u32, false, true, 0u32, |tt|::TERMINATION_NO_GUARANTEE, 0u32) == |tt|::TT_ERR_STRUCTURAL_CONTRACT);
+    require_true(|tt|::validate_structural_machine_parameter_contract(0u32, 0u32, 0u32, true, false, 0u32, |tt|::TERMINATION_TERMINATES, 1u32) == |tt|::TT_ERR_PREMISED_TERMINATION);
+
+    // 3. Conformance bound resolution (`telescope.rs::conformance_bounds`).
+    let decl_params: [u32; 2] = [10u32, 20u32];
+    let decl_lts: [u32; 2] = [500u32, 600u32];
+    let raw_bounds: [|tt|::ConformanceBoundInput; 2] = [
+        |tt|::ConformanceBoundInput {
+            binder_symbol: 20u32,
+            trait_symbol: 70u32,
+            has_lifetime_arg: true,
+            lifetime_name_id: 600u32
+        },
+        |tt|::ConformanceBoundInput {
+            binder_symbol: 10u32,
+            trait_symbol: 80u32,
+            has_lifetime_arg: false,
+            lifetime_name_id: 0u32
+        }
+    ];
+    mutable bounds_out: [|tt|::ConformanceBoundRow; 4];
+    let b_ok: |tt|::ResolveBoundsOutcome = |tt|::resolve_conformance_bounds(@decl_params[..], @decl_lts[..], @raw_bounds[..], @mutable bounds_out[..]);
+    require_true(b_ok.status == |tt|::TT_OK && b_ok.count == 2u64);
+    require_true(bounds_out[0u64].binder_ordinal == 0u32 && bounds_out[0u64].trait_symbol == 80u32);
+    require_true(bounds_out[1u64].binder_ordinal == 1u32 && bounds_out[1u64].has_lifetime_arg && bounds_out[1u64].lifetime_ordinal == 1u32);
+
+    // Missing bound binder rejected.
+    let bad_bounds: [|tt|::ConformanceBoundInput; 1] = [|tt|::ConformanceBoundInput { binder_symbol: 99u32, trait_symbol: 70u32, has_lifetime_arg: false, lifetime_name_id: 0u32 }];
+    require_true(|tt|::resolve_conformance_bounds(@decl_params[..], @decl_lts[..], @bad_bounds[..], @mutable bounds_out[..]).status == |tt|::TT_ERR_MISSING_BOUND_BINDER);
+
+    // 4. Trait shape, parent composition, and requirement review (`traits.rs`).
+    require_true(|tt|::validate_public_trait_shape(false, false, 0u32) == |tt|::TT_OK);
+    require_true(|tt|::validate_public_trait_shape(true, false, 0u32) == |tt|::TT_ERR_BUILD_SCOPE_TRAIT);
+    require_true(|tt|::validate_public_trait_shape(false, true, 0u32) == |tt|::TT_ERR_TRAIT_REFINEMENT);
+
+    let p_reach: |tt|::TraitParentVerdict = |tt|::validate_trait_parent(2u32, 2u32, 1u32, 1u32, true, true, true);
+    require_true(p_reach.status == |tt|::TT_OK && p_reach.composition_kind == |tt|::TRAIT_COMP_SERVICE_REACH);
+    let p_pol: |tt|::TraitParentVerdict = |tt|::validate_trait_parent(1u32, 1u32, 0u32, 0u32, true, true, false);
+    require_true(p_pol.status == |tt|::TT_OK && p_pol.composition_kind == |tt|::TRAIT_COMP_POLICY);
+    require_true(|tt|::validate_trait_parent(1u32, 2u32, 0u32, 0u32, true, true, false).status == |tt|::TT_ERR_PARENT_TELESCOPE);
+    require_true(|tt|::validate_trait_parent(1u32, 1u32, 0u32, 0u32, false, true, false).status == |tt|::TT_ERR_PARENT_IMPL_ARG);
+
+    let req_ok: |tt|::TraitRequirementVerdict = |tt|::validate_trait_requirement(true, true, false, 0u32, 1u32, 2u32, 2u32, true);
+    require_true(req_ok.status == |tt|::TT_OK && req_ok.exposure == |dr|::EXPOSURE_PUBLIC_INTERFACE && req_ok.termination_kind == |tt|::TERMINATION_TERMINATES);
+    // Boundary default realization refused.
+    require_true(|tt|::validate_trait_requirement(true, true, true, 0u32, 0u32, 1u32, 1u32, false).status == |tt|::TT_ERR_REQUIREMENT_CONTRACT);
+    // Native callback on non-boundary trait refused.
+    require_true(|tt|::validate_trait_requirement(true, false, false, 0u32, 1u32, 1u32, 1u32, false).status == |tt|::TT_ERR_REQUIREMENT_CONTRACT);
+    // Formal parameter count mismatch refused.
+    require_true(|tt|::validate_trait_requirement(false, false, false, 0u32, 0u32, 2u32, 1u32, false).status == |tt|::TT_ERR_REQUIREMENT_FORMAL_COUNT);
+
+    // 5. Parameter qualification projection (`traits.rs::requirement`).
+    let struct_pos: [u32; 3] = [0u32, 2u32, 5u32];
+    let q_in: [|tt|::ParameterQualificationInput; 4] = [
+        |tt|::ParameterQualificationInput { position: 5u32, domain_symbol: 90u32 },
+        |tt|::ParameterQualificationInput { position: 3u32, domain_symbol: 50u32 },
+        |tt|::ParameterQualificationInput { position: 2u32, domain_symbol: 40u32 },
+        |tt|::ParameterQualificationInput { position: 5u32, domain_symbol: 90u32 }
+    ];
+    mutable q_out: [|tt|::ParameterQualificationRow; 4];
+    let q_res: |tt|::ProjectQualificationsOutcome = |tt|::project_parameter_qualifications(@struct_pos[..], @q_in[..], @mutable q_out[..]);
+    require_true(q_res.status == |tt|::TT_OK && q_res.count == 2u64);
+    require_true(q_out[0u64].structural_index == 1u32 && q_out[0u64].domain_symbol == 40u32);
+    require_true(q_out[1u64].structural_index == 2u32 && q_out[1u64].domain_symbol == 90u32);
 }
