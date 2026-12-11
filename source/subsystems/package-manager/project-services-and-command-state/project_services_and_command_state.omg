@@ -1,0 +1,701 @@
+/*
+Project dependency service request tables, stored-handoff prefiltering, bundled child
+frame deduplication, and package command transaction state/target admission checks.
+
+1:1 port of:
+  - `project/services.rs` (`SourceServices::dependency` O(1) ascending upsert,
+    `library_input` / `dependency_inputs` stored-handoff slot prefilter,
+    `supplied_libraries` alias uniqueness, `settle_dependency_command` bundled child
+    frame merge, `ensure_live_before_lock` hydration gate, `dependency_product`
+    alongside-recheck gate)
+  - `transaction/transaction.rs` (`targets` dedup/augment/single-sort, `prepare`
+    admission guards, `complete` review identity & target order verification)
+
+Zero `terminates?`: every traversal uses a proved `terminates by` bound.
+*/
+public const PURPOSE_PRODUCT: u8 = 0;
+public const PURPOSE_BUILD: u8 = 1;
+
+// Package command kinds (`transaction.rs::PackageCommand`)
+public const CMD_INSTALL: u8 = 0;
+public const CMD_UPDATE: u8 = 1;
+public const CMD_RESUME_INSTALL: u8 = 2;
+public const CMD_RESUME_UPDATE: u8 = 3;
+public const CMD_DISCARD_REVIEW: u8 = 4;
+
+// Admission validation status (`transaction.rs::prepare`)
+public const ADMIT_PROCEED: u8 = 0;
+public const ADMIT_RECOVERED_PUBLISHED: u8 = 1;
+public const ADMIT_ERR_INPUTS_OVERRIDE: u8 = 2;
+public const ADMIT_ERR_RESUME_TARGETS: u8 = 3;
+public const ADMIT_ERR_RECOVERED_WRONG_KIND: u8 = 4;
+public const ADMIT_ERR_DISCARD_NO_REVIEW: u8 = 5;
+public const ADMIT_ERR_PENDING_PROPOSAL_EXISTS: u8 = 6;
+
+// Target augmentation status (`transaction.rs::targets`)
+public const AUGMENT_OK: u8 = 0;
+public const AUGMENT_ERR_TOO_MANY: u8 = 1;
+public const AUGMENT_ERR_DUPLICATE: u8 = 2;
+public const AUGMENT_ERR_UNSUPPORTED_HOST: u8 = 3;
+public const AUGMENT_ERR_BUFFER_TOO_SMALL: u8 = 4;
+
+// Completion verification status (`transaction.rs::complete`)
+public const COMPLETE_OK: u8 = 0;
+public const COMPLETE_ERR_COUNT_MISMATCH: u8 = 1;
+public const COMPLETE_ERR_IDENTITY_MISMATCH: u8 = 2;
+public const COMPLETE_ERR_TARGET_MISMATCH: u8 = 3;
+
+public data RequestEntry [copy] {
+    purpose: u8;
+    ordinal: u64;
+    settled_idx: u64;
+}
+
+public data StoredHandoffSlot [copy] {
+    purpose: u8;
+    target: u64;
+    digest: u64;
+}
+
+public data LookupResult [copy] {
+    found: bool;
+    value: u64;
+}
+
+public data AugmentResult [copy] {
+    status: u8;
+    len: u64;
+}
+
+// =========================================================================
+// 1. Prepared request table with O(1) ascending upsert (`services.rs`)
+// =========================================================================
+
+machine req_key_less(
+    ap: u8,
+    ao: u64,
+    bp: u8,
+    bo: u64
+) -> bool {
+    match ap < bp {
+        true -> true,
+        false -> ap == bp && ao < bo
+    }
+}
+
+machine req_key_eq(
+    ap: u8,
+    ao: u64,
+    bp: u8,
+    bo: u64
+) -> bool {
+    ap == bp && ao == bo
+}
+
+machine find_request_bsearch(
+    entries: @[RequestEntry],
+    count: u64,
+    purpose: u8,
+    ordinal: u64,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> LookupResult
+    requires count <= entries.length, hi <= count, lo <= hi
+    terminates by rem
+{
+    transition lo < hi && rem > 0 {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            transition lo <= mid && mid < hi {
+                true -> {
+                    let e: RequestEntry = entries[mid];
+                    match req_key_eq(e.purpose, e.ordinal, purpose, ordinal) {
+                        true -> LookupResult { found: true, value: e.settled_idx },
+                        false ->
+                            match req_key_less(e.purpose, e.ordinal, purpose, ordinal) {
+                                true -> find_request_bsearch(entries, count, purpose, ordinal, mid + 1, hi, rem - 1),
+                                false -> find_request_bsearch(entries, count, purpose, ordinal, lo, mid, rem - 1)
+                            }
+                    }
+                },
+                false -> LookupResult { found: false, value: 0 }
+            }
+        },
+        false -> LookupResult { found: false, value: 0 }
+    }
+}
+
+public machine find_prepared_request(
+    entries: @[RequestEntry],
+    count: u64,
+    purpose: u8,
+    ordinal: u64
+) -> LookupResult
+    requires count <= entries.length
+{
+    find_request_bsearch(entries, count, purpose, ordinal, 0, count, count)
+}
+
+machine find_existing_req_idx(
+    entries: @[RequestEntry],
+    count: u64,
+    purpose: u8,
+    ordinal: u64,
+    idx: u64
+) -> LookupResult
+    requires count <= entries.length, idx <= count
+    ensures !result.found || result.value < count
+    terminates by count - idx
+{
+    transition idx < count {
+        true -> {
+            let e: RequestEntry = entries[idx];
+            match req_key_eq(e.purpose, e.ordinal, purpose, ordinal) {
+                true -> LookupResult { found: true, value: idx },
+                false -> find_existing_req_idx(entries, count, purpose, ordinal, idx + 1)
+            }
+        },
+        false -> LookupResult { found: false, value: 0 }
+    }
+}
+
+machine insert_req_sorted_shift(
+    entries: @mutable [RequestEntry],
+    entry: RequestEntry,
+    idx: u64
+) -> u64
+    requires idx < entries.length
+    terminates by idx
+{
+    transition idx > 0 {
+        true -> {
+            let prev: RequestEntry = entries[idx - 1];
+            match req_key_less(entry.purpose, entry.ordinal, prev.purpose, prev.ordinal) {
+                true -> {
+                    entries[idx] = prev;
+                    insert_req_sorted_shift(entries, entry, idx - 1)
+                },
+                false -> {
+                    entries[idx] = entry;
+                    idx
+                }
+            }
+        },
+        false -> {
+            entries[0] = entry;
+            0
+        }
+    }
+}
+
+public machine upsert_prepared_request(
+    entries: @mutable [RequestEntry],
+    count: u64,
+    entry: RequestEntry
+) -> u64
+    requires count <= entries.length
+    ensures result <= entries.length
+{
+    // O(1) ascending append fast path matching `services.rs::SourceServices::dependency`
+    transition count == 0 {
+        true -> {
+            transition count < entries.length {
+                true -> {
+                    entries[0] = entry;
+                    1
+                },
+                false -> 0
+            }
+        },
+        false -> {
+            let last: RequestEntry = entries[count - 1];
+            match req_key_less(last.purpose, last.ordinal, entry.purpose, entry.ordinal) {
+                true -> {
+                    transition count < entries.length {
+                        true -> {
+                            entries[count] = entry;
+                            count + 1
+                        },
+                        false -> count
+                    }
+                },
+                false -> {
+                    let existing: LookupResult = find_existing_req_idx(entries, count, entry.purpose, entry.ordinal, 0);
+                    match existing.found {
+                        true -> {
+                            transition existing.value < entries.length {
+                                true -> {
+                                    entries[existing.value] = entry;
+                                    count
+                                },
+                                false -> count
+                            }
+                        },
+                        false -> {
+                            transition count < entries.length {
+                                true -> {
+                                    let _pos: u64 = insert_req_sorted_shift(entries, entry, count);
+                                    count + 1
+                                },
+                                false -> count
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// 2. Stored-handoff prefilter, bundled child merge, live-settled gates (`services.rs`)
+// =========================================================================
+
+machine has_slot_loop(
+    slots: @[StoredHandoffSlot],
+    purpose: u8,
+    target: u64,
+    idx: u64
+) -> bool
+    requires idx <= slots.length
+    terminates by slots.length - idx
+{
+    transition idx < slots.length {
+        true -> {
+            let s: StoredHandoffSlot = slots[idx];
+            match s.purpose == purpose && s.target == target {
+                true -> true,
+                false -> has_slot_loop(slots, purpose, target, idx + 1)
+            }
+        },
+        false -> false
+    }
+}
+
+public machine has_stored_handoff_slot(
+    slots: @[StoredHandoffSlot],
+    purpose: u8,
+    target: u64
+) -> bool {
+    has_slot_loop(slots, purpose, target, 0)
+}
+
+machine contains_u64_prefix(
+    items: @[u64],
+    len: u64,
+    target: u64,
+    idx: u64
+) -> bool
+    requires len <= items.length, idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            match items[idx] == target {
+                true -> true,
+                false -> contains_u64_prefix(items, len, target, idx + 1)
+            }
+        },
+        false -> false
+    }
+}
+
+machine merge_keys_loop(
+    frame: @mutable [u64],
+    frame_len: u64,
+    keys: @[u64],
+    idx: u64
+) -> u64
+    requires frame_len <= frame.length, idx <= keys.length
+    ensures result <= frame.length
+    terminates by keys.length - idx
+{
+    transition idx < keys.length {
+        true -> {
+            let k: u64 = keys[idx];
+            match contains_u64_prefix(frame, frame_len, k, 0) {
+                true -> merge_keys_loop(frame, frame_len, keys, idx + 1),
+                false -> {
+                    transition frame_len < frame.length {
+                        true -> {
+                            frame[frame_len] = k;
+                            merge_keys_loop(frame, frame_len + 1, keys, idx + 1)
+                        },
+                        false -> frame_len
+                    }
+                }
+            }
+        },
+        false -> frame_len
+    }
+}
+
+public machine merge_bundled_child_frame(
+    frame: @mutable [u64],
+    frame_len: u64,
+    transitive_keys: @[u64],
+    self_key: u64
+) -> u64
+    requires frame_len <= frame.length
+    ensures result <= frame.length
+{
+    let after_trans: u64 = merge_keys_loop(frame, frame_len, transitive_keys, 0);
+    match contains_u64_prefix(frame, after_trans, self_key, 0) {
+        true -> after_trans,
+        false -> {
+            transition after_trans < frame.length {
+                true -> {
+                    frame[after_trans] = self_key;
+                    after_trans + 1
+                },
+                false -> after_trans
+            }
+        }
+    }
+}
+
+machine has_duplicate_from(
+    items: @[u64],
+    i: u64
+) -> bool
+    requires i <= items.length
+    terminates by items.length - i
+{
+    transition i < items.length {
+        true -> {
+            match contains_u64_prefix(items, i, items[i], 0) {
+                true -> true,
+                false -> has_duplicate_from(items, i + 1)
+            }
+        },
+        false -> false
+    }
+}
+
+public machine check_unique_supplied_aliases(
+    aliases: @[u64]
+) -> bool {
+    transition aliases.length <= 1 {
+        true -> true,
+        false -> !has_duplicate_from(aliases, 1)
+    }
+}
+
+public machine needs_all_settled_live(
+    has_accepted_lock: bool,
+    root_has_dep_validation: bool,
+    root_has_independent: bool,
+    any_settled_independent: bool
+) -> bool {
+    has_accepted_lock || root_has_dep_validation || root_has_independent || any_settled_independent
+}
+
+machine any_missing_product_target_loop(
+    profiles: @[u64],
+    stored: @[StoredHandoffSlot],
+    idx: u64
+) -> bool
+    requires idx <= profiles.length
+    terminates by profiles.length - idx
+{
+    transition idx < profiles.length {
+        true -> {
+            match has_stored_handoff_slot(stored, PURPOSE_PRODUCT, profiles[idx]) {
+                true -> any_missing_product_target_loop(profiles, stored, idx + 1),
+                false -> true
+            }
+        },
+        false -> false
+    }
+}
+
+public machine settled_needs_live_hydration(
+    has_live_source: bool,
+    profiles: @[u64],
+    stored: @[StoredHandoffSlot]
+) -> bool {
+    match has_live_source {
+        true -> false,
+        false -> any_missing_product_target_loop(profiles, stored, 0)
+    }
+}
+
+public machine can_run_rechecks_alongside(
+    alongside_requested: bool,
+    rechecks_outlive_caller: bool,
+    opened_ok: bool,
+    all_pending_non_supplier: bool
+) -> bool {
+    alongside_requested && rechecks_outlive_caller && opened_ok && all_pending_non_supplier
+}
+
+// =========================================================================
+// 3. Transaction command admission, target augmentation & completion (`transaction.rs`)
+// =========================================================================
+
+public machine validate_command_admission(
+    cmd: u8,
+    has_build_inputs: bool,
+    has_explicit_targets: bool,
+    has_recovered_pub: bool,
+    recovered_is_install: bool,
+    has_pending_proposal: bool
+) -> u8 {
+    let is_resume: bool = cmd == CMD_RESUME_INSTALL || cmd == CMD_RESUME_UPDATE;
+    let is_discard: bool = cmd == CMD_DISCARD_REVIEW;
+    match has_build_inputs && (is_resume || is_discard) {
+        true -> ADMIT_ERR_INPUTS_OVERRIDE,
+        false ->
+            match is_resume {
+                true ->
+                    match has_explicit_targets {
+                        true -> ADMIT_ERR_RESUME_TARGETS,
+                        false ->
+                            match has_recovered_pub {
+                                true -> {
+                                    let expected_install: bool = cmd == CMD_RESUME_INSTALL;
+                                    match expected_install == recovered_is_install {
+                                        true -> ADMIT_RECOVERED_PUBLISHED,
+                                        false -> ADMIT_ERR_RECOVERED_WRONG_KIND
+                                    }
+                                },
+                                false -> ADMIT_PROCEED
+                            }
+                    },
+                false ->
+                    match is_discard {
+                        true -> ADMIT_ERR_DISCARD_NO_REVIEW,
+                        false ->
+                            match has_pending_proposal {
+                                true -> ADMIT_ERR_PENDING_PROPOSAL_EXISTS,
+                                false -> ADMIT_PROCEED
+                            }
+                    }
+            }
+    }
+}
+
+machine copy_u64_slice(
+    src: @[u64],
+    dst: @mutable [u64],
+    idx: u64
+) -> u64
+    requires src.length <= dst.length, idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        true -> {
+            dst[idx] = src[idx];
+            copy_u64_slice(src, dst, idx + 1)
+        },
+        false -> idx
+    }
+}
+
+machine sort_u64_insert_step(
+    items: @mutable [u64],
+    val: u64,
+    j: u64
+) -> u64
+    requires j < items.length
+    terminates by j
+{
+    transition j > 0 {
+        true -> {
+            let prev: u64 = items[j - 1];
+            match prev > val {
+                true -> {
+                    items[j] = prev;
+                    sort_u64_insert_step(items, val, j - 1)
+                },
+                false -> {
+                    items[j] = val;
+                    j
+                }
+            }
+        },
+        false -> {
+            items[0] = val;
+            0
+        }
+    }
+}
+
+machine sort_u64_loop(
+    items: @mutable [u64],
+    len: u64,
+    idx: u64
+) -> u64
+    requires len <= items.length, idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let val: u64 = items[idx];
+            let _p: u64 = sort_u64_insert_step(items, val, idx);
+            sort_u64_loop(items, len, idx + 1)
+        },
+        false -> idx
+    }
+}
+
+machine sort_u64_if_needed(
+    items: @mutable [u64],
+    len: u64
+) -> u64
+    requires len <= items.length
+{
+    transition len > 1 {
+        true -> sort_u64_loop(items, len, 1),
+        false -> len
+    }
+}
+
+machine has_adj_dup_u64(
+    items: @[u64],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= items.length, idx <= len
+    terminates by len - idx
+{
+    transition len > 0 && idx < len - 1 {
+        true -> {
+            match items[idx] == items[idx + 1] {
+                true -> true,
+                false -> has_adj_dup_u64(items, len, idx + 1)
+            }
+        },
+        false -> false
+    }
+}
+
+machine append_missing_accepted(
+    accepted: @[u64],
+    idx: u64,
+    out: @mutable [u64],
+    out_len: u64
+) -> AugmentResult
+    requires idx <= accepted.length, out_len <= out.length
+    ensures result.len <= out.length
+    terminates by accepted.length - idx
+{
+    transition idx < accepted.length {
+        true -> {
+            let t: u64 = accepted[idx];
+            match contains_u64_prefix(out, out_len, t, 0) {
+                true -> append_missing_accepted(accepted, idx + 1, out, out_len),
+                false -> {
+                    transition out_len < out.length {
+                        true -> {
+                            out[out_len] = t;
+                            append_missing_accepted(accepted, idx + 1, out, out_len + 1)
+                        },
+                        false -> AugmentResult { status: AUGMENT_ERR_BUFFER_TOO_SMALL, len: 0 }
+                    }
+                }
+            }
+        },
+        false -> AugmentResult { status: AUGMENT_OK, len: out_len }
+    }
+}
+
+public machine augment_command_targets(
+    requested: @[u64],
+    max_targets: u64,
+    accepted: @[u64],
+    has_supported_host: bool,
+    host_target: u64,
+    out_targets: @mutable [u64]
+) -> AugmentResult {
+    transition requested.length > max_targets {
+        true -> AugmentResult { status: AUGMENT_ERR_TOO_MANY, len: 0 },
+        false -> {
+            transition requested.length <= out_targets.length {
+                true -> {
+                    let _c: u64 = copy_u64_slice(requested, out_targets, 0);
+                    let req_len: u64 = requested.length;
+                    let _s1: u64 = sort_u64_if_needed(out_targets, req_len);
+                    let dup: bool = match req_len > 1 {
+                        true -> has_adj_dup_u64(out_targets, req_len, 0),
+                        false -> false
+                    };
+                    match dup {
+                        true -> AugmentResult { status: AUGMENT_ERR_DUPLICATE, len: 0 },
+                        false -> {
+                            let aug: AugmentResult = append_missing_accepted(accepted, 0, out_targets, req_len);
+                            match aug.status != AUGMENT_OK {
+                                true -> aug,
+                                false -> {
+                                    transition aug.len == 0 {
+                                        true -> {
+                                            match has_supported_host {
+                                                true -> {
+                                                    transition out_targets.length >= 1 {
+                                                        true -> {
+                                                            out_targets[0] = host_target;
+                                                            AugmentResult { status: AUGMENT_OK, len: 1 }
+                                                        },
+                                                        false -> AugmentResult { status: AUGMENT_ERR_BUFFER_TOO_SMALL, len: 0 }
+                                                    }
+                                                },
+                                                false -> AugmentResult { status: AUGMENT_ERR_UNSUPPORTED_HOST, len: 0 }
+                                            }
+                                        },
+                                        false -> {
+                                            let added: bool = aug.len > req_len;
+                                            let _s2: u64 = match added {
+                                                true -> sort_u64_if_needed(out_targets, aug.len),
+                                                false -> aug.len
+                                            };
+                                            AugmentResult { status: AUGMENT_OK, len: aug.len }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> AugmentResult { status: AUGMENT_ERR_BUFFER_TOO_SMALL, len: 0 }
+            }
+        }
+    }
+}
+
+machine verify_completion_loop(
+    targets: @[u64],
+    review_identities: @[u64],
+    expected_identity: u64,
+    review_targets: @[u64],
+    idx: u64
+) -> u8
+    requires targets.length == review_identities.length, targets.length == review_targets.length, idx <= targets.length
+    terminates by targets.length - idx
+{
+    transition idx < targets.length {
+        true -> {
+            match review_identities[idx] != expected_identity {
+                true -> COMPLETE_ERR_IDENTITY_MISMATCH,
+                false ->
+                    match review_targets[idx] != targets[idx] {
+                        true -> COMPLETE_ERR_TARGET_MISMATCH,
+                        false -> verify_completion_loop(targets, review_identities, expected_identity, review_targets, idx + 1)
+                    }
+            }
+        },
+        false -> COMPLETE_OK
+    }
+}
+
+public machine validate_command_completion(
+    targets: @[u64],
+    review_identities: @[u64],
+    expected_identity: u64,
+    review_targets: @[u64]
+) -> u8 {
+    transition review_identities.length != targets.length || review_targets.length != targets.length {
+        true -> COMPLETE_ERR_COUNT_MISMATCH,
+        false -> verify_completion_loop(targets, review_identities, expected_identity, review_targets, 0)
+    }
+}

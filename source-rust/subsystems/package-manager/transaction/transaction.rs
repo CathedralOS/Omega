@@ -380,11 +380,14 @@ impl<'workspace, 'storage> PackageCommandPreparation<'workspace, 'storage> {
             state::write(self.files, restricted_build::DOCUMENT, &document)?;
             decisions
         };
-        let approved = rows
-            .iter()
-            .filter(|(key, _)| reviewed.binary_search(key).is_ok())
-            .map(|(key, text)| (*key, text.clone()))
-            .collect();
+        let approved = if reviewed.is_empty() {
+            Vec::new()
+        } else {
+            rows.iter()
+                .filter(|(key, _)| reviewed.binary_search(key).is_ok())
+                .map(|(key, text)| (*key, text.clone()))
+                .collect()
+        };
         let phase = restricted_build::BuildPhaseGrants::new(
             self.stage.requested_root(),
             self.stage.normalized().content_identity.as_bytes(),
@@ -736,11 +739,13 @@ impl PreparedPackageCommand<'_, '_> {
             accepted_text,
         )
         .map_err(failure)?;
-        choices.report.push_str(&format!(
+        use std::fmt::Write as _;
+        let _ = write!(
+            choices.report,
             "\nPublished build.omg and omega.lock for {} packages across {} targets.",
             published.targets()[0].source().packages().len(),
             published.targets().len()
-        ));
+        );
         Ok(PackageCommandOutcome {
             status: PackageCommandStatus::Published,
             report: choices.report,
@@ -783,14 +788,18 @@ fn targets(
     if requested.len() > PackageLockRecoveryLimits::default().maximum_targets {
         return Err(failure("too many requested package targets"));
     }
-    requested.sort_by_key(|target| target.target_name());
-    if requested.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err(failure("duplicate requested package target"));
+    if requested.len() > 1 {
+        requested.sort_by_key(|target| target.target_name());
+        if requested.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(failure("duplicate requested package target"));
+        }
     }
+    let mut added = false;
     if let Some(accepted) = accepted {
         for target in accepted.targets() {
             if !requested.contains(&target.target()) {
                 requested.push(target.target());
+                added = true;
             }
         }
     }
@@ -805,7 +814,9 @@ fn targets(
             }
         }
     }
-    requested.sort_by_key(|target| target.target_name());
+    if added && requested.len() > 1 {
+        requested.sort_by_key(|target| target.target_name());
+    }
     Ok(requested)
 }
 
@@ -894,6 +905,7 @@ impl PackageCommandError {
                 diagnostics: rows, ..
             },
         ) = &mut self.cause
+            && !rows.is_empty()
         {
             let context = format!("dependency registration `{name}` failed: ");
             for diagnostic in rows {

@@ -1,0 +1,8 @@
+use project_services_and_command_state_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "pm_project_services_and_command_state" };
+    _ = builder.tests.group::<|test|::ProjectServicesAndCommandStateTests::run, |test|::with_bufs>();
+}
