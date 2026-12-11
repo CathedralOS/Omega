@@ -1,6 +1,6 @@
 use super::super::super::CodecError;
 use super::super::super::wire::{Reader, Writer};
-use super::super::super::wire_fields::{Argument, Field, OptionalField, Path, Scalar};
+use super::super::super::wire_fields::{Argument, Field, OptionalField, Scalar};
 use crate::sections::semantic_module::structural_place_wire::{
     decode_structural_path, encode_structural_arguments, encode_structural_path,
 };
@@ -12,7 +12,7 @@ use terminal_psi::{
 
 pub(crate) fn encode_establish_reference(
     writer: &mut Writer,
-    source: StructuralArgument,
+    source: &StructuralArgument,
     storage: Option<ReferenceStorageView>,
 ) -> Result<(), CodecError> {
     if let Some(storage) = storage
@@ -22,7 +22,7 @@ pub(crate) fn encode_establish_reference(
         return crate::codec_error::malformed("byte window carries a scalar storage codec");
     }
     writer.u8(if storage.is_some() { 111 } else { 69 });
-    Argument::write(writer, &source)?;
+    Argument::write(writer, source)?;
     if let Some(storage) = storage {
         writer.id(storage.byte_offset);
         match (storage.stored_scalar, storage.window_end) {
@@ -101,11 +101,11 @@ pub(crate) fn decode_nonempty_path(
 
 pub(crate) fn encode_element_view_read(
     writer: &mut Writer,
-    source: StructuralArgument,
+    source: &StructuralArgument,
     index: ValueId,
     length: ValueId,
     obligation: ObligationId,
-    path: Vec<StructuralPathSegment>,
+    path: &[StructuralPathSegment],
 ) -> Result<(), CodecError> {
     if source.access != StructuralAccess::SharedBorrow {
         return crate::codec_error::malformed(
@@ -118,13 +118,13 @@ pub(crate) fn encode_element_view_read(
         writer.id(source.place);
     } else {
         writer.u64(0);
-        encode_structural_arguments(writer, &[source])?;
+        encode_structural_arguments(writer, std::slice::from_ref(source))?;
     }
     writer.id(index);
     writer.id(length);
     writer.id(obligation);
     if !path.is_empty() {
-        encode_structural_path(writer, "element view read path", &path)?;
+        encode_structural_path(writer, "element view read path", path)?;
     }
     Ok(())
 }
@@ -166,18 +166,18 @@ pub(crate) fn encode_write_only_primitive_store(
     writer: &mut Writer,
     destination: PlaceId,
     value: ValueId,
-    path: Vec<StructuralPathSegment>,
+    path: &[StructuralPathSegment],
     range_obligation: Option<ObligationId>,
 ) -> Result<(), CodecError> {
     if let Some(obligation) = range_obligation {
         writer.u8(116);
         writer.id(destination);
-        encode_structural_path(writer, "restricted primitive destination path", &path)?;
+        encode_structural_path(writer, "restricted primitive destination path", path)?;
         writer.id(value);
         writer.id(obligation);
         return Ok(());
     }
-    encode_optional_path_op(writer, 43, 90, destination, &path)?;
+    encode_optional_path_op(writer, 43, 90, destination, path)?;
     writer.id(value);
     Ok(())
 }
@@ -187,9 +187,9 @@ pub(crate) fn encode_store_structural_field(
     destination: PlaceId,
     disposition: StructuralStoreDisposition,
     streaming: bool,
-    path: Vec<StructuralPathSegment>,
+    path: &[StructuralPathSegment],
     field: Option<StructuralFieldId>,
-    value: StructuralArgument,
+    value: &StructuralArgument,
 ) -> Result<(), CodecError> {
     writer.u8(match (disposition, streaming) {
         (StructuralStoreDisposition::Vacant, false) => 78,
@@ -202,9 +202,9 @@ pub(crate) fn encode_store_structural_field(
         }
     });
     writer.id(destination);
-    <Path as Field<_>>::write(writer, &path)?;
+    encode_structural_path(writer, "structural path", path)?;
     OptionalField::write(writer, &field)?;
-    Argument::write(writer, &value)
+    Argument::write(writer, value)
 }
 
 pub(crate) fn decode_store_structural_field(
