@@ -1,0 +1,226 @@
+// 1:1 Omega port of `review/candidate/occurrences.rs`:
+// - Retained canonical policy byte budget (`reserve_retained_policy_bytes`)
+// - Dependency build-handoff custody & component-description validation with single-identity checks
+// - Root service-audit policy propagation with O(1) no-change fast path and cumulative budget gate
+
+public const MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES: u64 = 67108864u64;
+
+public const OCC_PURPOSE_PRODUCT: u8 = 0u8;
+public const OCC_PURPOSE_BUILD: u8 = 1u8;
+
+public data HandoffCheckVerdict [copy] {
+    case Ok;
+    case MissingBuildHandoff;
+    case ForeignBuildHandoff;
+    case BuildHandoffCustodyMismatch;
+}
+
+public data ServiceAuditPropagationVerdict [copy] {
+    case Ok;
+    case IdentityMismatch;
+    case RetainedPolicyBudgetExceeded;
+}
+
+public data ReservePolicyBytesResult [copy] {
+    ok: bool;
+    total_bytes: u64;
+}
+
+public data DependencyHandoffRecord [copy] {
+    present: bool;
+    in_closure: bool;
+    custody_resolution_id: u64;
+    review_resolution_id: u64;
+    bundle_package_identity: u64;
+    bundle_purpose: u8;
+    bundle_target_profile: u64;
+    bundle_source_commitment: u64;
+    review_source_commitment: u64;
+    review_handoff_commitment: u64;
+    has_component_description: bool;
+    component_description_package: u64;
+}
+
+public data RetainedReviewSummary [copy] {
+    package_id: u32;
+    purpose: u8;
+    service_audit_digest: u64;
+    policy_canonical_bytes: u64;
+    reencoded_policy_bytes: u64;
+}
+
+public data ServiceAuditPropagationOutcome [copy] {
+    verdict: ServiceAuditPropagationVerdict;
+    updated_count: u64;
+    total_policy_bytes: u64;
+}
+
+public machine reserve_retained_policy_bytes(
+    current_bytes: u64,
+    additional_bytes: u64
+) -> ReservePolicyBytesResult {
+    match current_bytes > MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES || additional_bytes > MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES - current_bytes {
+        true -> ReservePolicyBytesResult { ok: false, total_bytes: current_bytes },
+        false -> ReservePolicyBytesResult { ok: true, total_bytes: current_bytes + additional_bytes }
+    }
+}
+
+public machine validate_dependency_build_handoff(
+    dependency_identity: u64,
+    required_purpose: u8,
+    consumer_checked_target: u64,
+    record: DependencyHandoffRecord
+) -> HandoffCheckVerdict {
+    match !record.present {
+        true -> HandoffCheckVerdict::MissingBuildHandoff,
+        false ->
+            match !record.in_closure {
+                true -> HandoffCheckVerdict::ForeignBuildHandoff,
+                false -> {
+                    let is_product: bool = required_purpose == OCC_PURPOSE_PRODUCT;
+                    let custody_mismatch: bool = record.review_resolution_id != record.custody_resolution_id || record.bundle_package_identity != dependency_identity
+                        || record.bundle_purpose != required_purpose || record.bundle_source_commitment != record.review_handoff_commitment || (is_product
+                        && record.bundle_source_commitment != record.review_source_commitment);
+                    match custody_mismatch {
+                        true -> HandoffCheckVerdict::BuildHandoffCustodyMismatch,
+                        false -> {
+                            let description_mismatch: bool = is_product && record.bundle_target_profile == consumer_checked_target && record.has_component_description
+                                && record.component_description_package != dependency_identity;
+                            match description_mismatch {
+                                true -> HandoffCheckVerdict::BuildHandoffCustodyMismatch,
+                                false -> HandoffCheckVerdict::Ok
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine find_root_product_review_loop(
+    reviews: @[RetainedReviewSummary],
+    review_index: u64,
+    review_count: u64,
+    root_package_id: u32
+) -> u64
+    requires review_count <= reviews.length && review_index <= review_count
+    terminates by review_count - review_index
+{
+    transition review_index >= review_count {
+        true -> review_count,
+        false -> {
+            let entry: RetainedReviewSummary = reviews[review_index];
+            match entry.package_id == root_package_id && entry.purpose == OCC_PURPOSE_PRODUCT {
+                true -> review_index,
+                false -> find_root_product_review_loop(reviews, review_index + 1u64, review_count, root_package_id)
+            }
+        }
+    }
+}
+
+machine needs_service_audit_update_loop(
+    reviews: @[RetainedReviewSummary],
+    review_index: u64,
+    review_count: u64,
+    root_audit_digest: u64
+) -> bool
+    requires review_count <= reviews.length && review_index <= review_count
+    terminates by review_count - review_index
+{
+    transition review_index >= review_count {
+        true -> false,
+        false ->
+            match reviews[review_index].service_audit_digest != root_audit_digest {
+                true -> true,
+                false -> needs_service_audit_update_loop(reviews, review_index + 1u64, review_count, root_audit_digest)
+            }
+    }
+}
+
+machine apply_service_audit_updates_loop(
+    reviews: @mutable [RetainedReviewSummary],
+    review_index: u64,
+    review_count: u64,
+    root_audit_digest: u64,
+    updated_count: u64,
+    accumulated_bytes: u64
+) -> ServiceAuditPropagationOutcome
+    requires review_count <= reviews.length && review_index <= review_count
+    requires updated_count <= review_index
+    terminates by review_count - review_index
+{
+    transition review_index >= review_count {
+        true ->
+            ServiceAuditPropagationOutcome {
+                verdict: ServiceAuditPropagationVerdict::Ok,
+                updated_count: updated_count,
+                total_policy_bytes: accumulated_bytes
+            },
+        false -> {
+            let entry: RetainedReviewSummary = reviews[review_index];
+            let needs_update: bool = entry.service_audit_digest != root_audit_digest;
+            let next_bytes_charge: u64 = match needs_update {
+                true -> entry.reencoded_policy_bytes,
+                false -> entry.policy_canonical_bytes
+            };
+            let reserved: ReservePolicyBytesResult = reserve_retained_policy_bytes(accumulated_bytes, next_bytes_charge);
+            match !reserved.ok {
+                true ->
+                    ServiceAuditPropagationOutcome {
+                        verdict: ServiceAuditPropagationVerdict::RetainedPolicyBudgetExceeded,
+                        updated_count: updated_count,
+                        total_policy_bytes: accumulated_bytes
+                    },
+                false -> {
+                    match needs_update {
+                        true -> {
+                            reviews[review_index].service_audit_digest = root_audit_digest;
+                            reviews[review_index].policy_canonical_bytes = next_bytes_charge;
+                            apply_service_audit_updates_loop(
+                                reviews,
+                                review_index + 1u64,
+                                review_count,
+                                root_audit_digest,
+                                updated_count + 1u64,
+                                reserved.total_bytes
+                            )
+                        },
+                        false ->
+                            apply_service_audit_updates_loop(reviews, review_index + 1u64, review_count, root_audit_digest, updated_count, reserved.total_bytes)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine propagate_root_service_audits(
+    reviews: @mutable [RetainedReviewSummary],
+    review_count: u64,
+    root_package_id: u32,
+    retained_policy_canonical_total: u64
+) -> ServiceAuditPropagationOutcome
+    requires review_count <= reviews.length
+{
+    let root_review_index: u64 = find_root_product_review_loop(reviews, 0u64, review_count, root_package_id);
+    match root_review_index >= review_count {
+        true ->
+            ServiceAuditPropagationOutcome {
+                verdict: ServiceAuditPropagationVerdict::IdentityMismatch,
+                updated_count: 0u64,
+                total_policy_bytes: retained_policy_canonical_total
+            },
+        false -> {
+            let root_audit_digest: u64 = reviews[root_review_index].service_audit_digest;
+            match !needs_service_audit_update_loop(reviews, 0u64, review_count, root_audit_digest) {
+                true ->
+                    ServiceAuditPropagationOutcome {
+                        verdict: ServiceAuditPropagationVerdict::Ok,
+                        updated_count: 0u64,
+                        total_policy_bytes: retained_policy_canonical_total
+                    },
+                false -> apply_service_audit_updates_loop(reviews, 0u64, review_count, root_audit_digest, 0u64, 0u64)
+            }
+        }
+    }
+}

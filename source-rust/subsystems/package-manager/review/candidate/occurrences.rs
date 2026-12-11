@@ -111,6 +111,8 @@ impl<'pass> PackageReviewPass<'pass> {
             ));
         }
         let mut packages = Vec::with_capacity(closure.graph().packages().len());
+        let custodies = closure.custodies();
+        let coverages = roster.coverages();
         for key in dependency_first_package_order(closure) {
             let missing = || {
                 CompileResolvedPackageReviewsError::new(
@@ -120,8 +122,12 @@ impl<'pass> PackageReviewPass<'pass> {
                 )
             };
             let position = closure.graph().package_position(&key).ok_or_else(missing)?;
-            let custody = closure.custody(&key).ok_or_else(missing)?;
-            let requested = roster.purposes(&key).ok_or_else(missing)?;
+            let custody = custodies.get(position).ok_or_else(missing)?;
+            let coverage = coverages.get(position).ok_or_else(missing)?;
+            if custody.key() != &key || coverage.package() != &key {
+                return Err(missing());
+            }
+            let requested = coverage.purposes();
             let mut purposes = Vec::with_capacity(requested.len());
             for &purpose in requested {
                 let checked_target = if purpose.is_product() {
@@ -318,8 +324,8 @@ impl<'pass> PackageReviewRound<'pass> {
             if previous.inputs == inputs {
                 self.retain_occurrence(
                     &occurrence,
-                    &inputs,
-                    &build_snapshot,
+                    inputs,
+                    build_snapshot,
                     CompletedOccurrence {
                         review,
                         facts: previous.compilation,
@@ -383,38 +389,41 @@ impl<'pass> PackageReviewRound<'pass> {
         let mut dependency_bundles = Vec::with_capacity(required_instances.len());
         let mut component_descriptions = Vec::new();
         if !required_instances.is_empty() {
+            let custodies = closure.custodies();
             for dependency in scope
                 .packages()
                 .iter()
                 .filter(|dependency| *dependency != key)
             {
+                let dependency_identity = dependency.identity();
+                let mut resolved_package_position: Option<Option<usize>> = None;
                 for dependency_purpose in DependencyPurpose::ALL {
-                    if !required_instances.contains(&(dependency.identity(), dependency_purpose)) {
+                    if !required_instances.contains(&(dependency_identity, dependency_purpose)) {
                         continue;
                     }
-                    let dependency_position = closure
-                        .graph()
-                        .package_position(dependency)
-                        .and_then(|position| {
-                            self.review_positions[position][purpose_slot(dependency_purpose)]
-                        });
+                    let package_position = *resolved_package_position
+                        .get_or_insert_with(|| closure.graph().package_position(dependency));
+                    let dependency_position = package_position.and_then(|position| {
+                        self.review_positions[position][purpose_slot(dependency_purpose)]
+                    });
                     let dependency_review =
                         dependency_position.and_then(|position| self.reviews.get(position));
                     let review = dependency_review.ok_or(
                         PackageCompilationInputError::MissingBuildHandoff {
-                            package: dependency.identity(),
+                            package: dependency_identity,
                         },
                     );
                     let review = review.map_err(|error| refused(vec![error]))?;
-                    let custody = closure
-                        .custody(dependency)
+                    let custody = package_position
+                        .and_then(|position| custodies.get(position))
+                        .filter(|custody| custody.key() == dependency)
                         .ok_or(PackageCompilationInputError::ForeignBuildHandoff {
-                            package: dependency.identity(),
+                            package: dependency_identity,
                         })
                         .map_err(|error| refused(vec![error]))?;
                     let bundle = review.build_handoff();
                     if review.resolution() != custody.resolution()
-                        || bundle.package() != dependency.identity()
+                        || bundle.package() != dependency_identity
                         || bundle.purpose() != dependency_purpose
                         || bundle.source_consumption_commitment()
                             != review.handoff_source_consumption_commitment()
@@ -424,7 +433,7 @@ impl<'pass> PackageReviewRound<'pass> {
                     {
                         return Err(refused(vec![
                             PackageCompilationInputError::BuildHandoffCustodyMismatch {
-                                package: dependency.identity(),
+                                package: dependency_identity,
                             },
                         ]));
                     }
@@ -434,10 +443,10 @@ impl<'pass> PackageReviewRound<'pass> {
                             .and_then(|index| self.occurrences.get(index))
                             .and_then(|entry| entry.compilation.component_description.as_ref())
                     {
-                        if description.package() != dependency.identity() {
+                        if description.package() != dependency_identity {
                             return Err(refused(vec![
                                 PackageCompilationInputError::BuildHandoffCustodyMismatch {
-                                    package: dependency.identity(),
+                                    package: dependency_identity,
                                 },
                             ]));
                         }
@@ -508,8 +517,8 @@ impl<'pass> PackageReviewRound<'pass> {
     fn retain_occurrence(
         &mut self,
         occurrence: &PackageReviewOccurrence<'_>,
-        unanswered_inputs: &PackageCompilationInputs,
-        build_snapshot: &BuildSnapshotRequest,
+        unanswered_inputs: PackageCompilationInputs,
+        build_snapshot: BuildSnapshotRequest,
         completed: CompletedOccurrence,
     ) -> Result<(), CompileResolvedPackageReviewsError> {
         let PackageReviewOccurrence {
@@ -525,7 +534,7 @@ impl<'pass> PackageReviewRound<'pass> {
             retained_source,
             retained_product,
         } = completed;
-        derive_source_consumption_commitment(&compile.consumed_units, unanswered_inputs)
+        derive_source_consumption_commitment(&compile.consumed_units, &unanswered_inputs)
             .and_then(|commitment| {
                 if commitment != review.source_consumption_commitment() {
                     return Err(vec![Diagnostic::error(
@@ -534,7 +543,7 @@ impl<'pass> PackageReviewRound<'pass> {
                 }
                 if let Some(handoff_units) = &compile.handoff_consumed_units {
                     let handoff_commitment =
-                        derive_source_consumption_commitment(handoff_units, unanswered_inputs)?;
+                        derive_source_consumption_commitment(handoff_units, &unanswered_inputs)?;
                     if handoff_commitment != review.handoff_source_consumption_commitment() {
                         return Err(vec![Diagnostic::error(
                             "saved review Build handoff inputs do not match the current package sources",
@@ -568,8 +577,8 @@ impl<'pass> PackageReviewRound<'pass> {
         self.occurrences.push(RetainedOccurrenceCompile {
             position,
             purpose,
-            inputs: unanswered_inputs.clone(),
-            build_snapshot: build_snapshot.clone(),
+            inputs: unanswered_inputs,
+            build_snapshot,
             policy_canonical_bytes,
             compilation: compile,
             retained_source,
@@ -604,8 +613,8 @@ impl<'pass> PackageReviewRound<'pass> {
             .reviews
             .iter()
             .any(|review| review.policy.service_audits() != root_services);
-        let mut total = 0;
         if needs_audit_update {
+            let mut total = 0;
             let services = root_services.to_vec();
             for (occurrence, review) in self.occurrences.iter_mut().zip(&mut self.reviews) {
                 let length = if review.policy.service_audits() != services {
@@ -635,17 +644,7 @@ impl<'pass> PackageReviewRound<'pass> {
                 })?;
                 occurrence.policy_canonical_bytes = length;
             }
-        } else {
-            for (occurrence, review) in self.occurrences.iter().zip(&self.reviews) {
-                total = reserve(total, occurrence.policy_canonical_bytes).ok_or_else(|| {
-                    CompileResolvedPackageReviewsError::new(
-                        crate::review::CompileResolvedPackageReviewCause::RetainedPolicyCanonicalBudget {
-                            package: review.key.clone(),
-                            maximum_bytes: MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES,
-                        },
-                    )
-                })?;
-            }
+            self.retained_policy_canonical_total = total;
         }
         Ok(self.into_retained())
     }

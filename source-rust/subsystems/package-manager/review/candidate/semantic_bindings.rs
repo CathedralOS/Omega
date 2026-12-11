@@ -64,12 +64,12 @@ pub(super) fn semantic_bindings_by_consumer(
     roster: &PackageOccurrenceRoster,
     inputs: &[ConsumerScopedSemanticBindingReviewInput],
 ) -> Result<ConsumerSemanticBindings, CompileResolvedPackageReviewsError> {
+    if inputs.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut seen_roles: Vec<(&PackageKey, DependencyPurpose, AcceptedSemanticBindingRole)> =
         Vec::with_capacity(inputs.len());
     let mut bindings_by_consumer: ConsumerSemanticBindings = Vec::new();
-    if inputs.is_empty() {
-        return Ok(bindings_by_consumer);
-    }
     let closure = target_closure.source_closure();
     for input in inputs {
         let consumer = input.consumer();
@@ -115,29 +115,37 @@ pub(super) fn semantic_bindings_by_consumer(
             }
         }
         let purpose = context.purpose();
-        if bindings_by_consumer
-            .last()
-            .is_some_and(|((last_consumer, last_purpose), _)| {
-                last_consumer
+        match bindings_by_consumer.last_mut() {
+            Some(((last_consumer, last_purpose), last_bindings)) => {
+                match (*last_consumer)
                     .cmp(consumer)
-                    .then_with(|| last_purpose.cmp(&purpose))
-                    .is_lt()
-            })
-        {
-            bindings_by_consumer.push(((consumer.clone(), purpose), vec![input.binding().clone()]));
-        } else {
-            match bindings_by_consumer.binary_search_by(|((candidate, existing_purpose), _)| {
-                candidate
-                    .cmp(consumer)
-                    .then_with(|| existing_purpose.cmp(&purpose))
-            }) {
-                Ok(position) => bindings_by_consumer[position]
-                    .1
-                    .push(input.binding().clone()),
-                Err(position) => bindings_by_consumer.insert(
-                    position,
-                    ((consumer.clone(), purpose), vec![input.binding().clone()]),
-                ),
+                    .then_with(|| (*last_purpose).cmp(&purpose))
+                {
+                    std::cmp::Ordering::Equal => last_bindings.push(input.binding().clone()),
+                    std::cmp::Ordering::Less => bindings_by_consumer
+                        .push(((consumer.clone(), purpose), vec![input.binding().clone()])),
+                    std::cmp::Ordering::Greater => {
+                        match bindings_by_consumer.binary_search_by(
+                            |((candidate, existing_purpose), _)| {
+                                candidate
+                                    .cmp(consumer)
+                                    .then_with(|| existing_purpose.cmp(&purpose))
+                            },
+                        ) {
+                            Ok(position) => bindings_by_consumer[position]
+                                .1
+                                .push(input.binding().clone()),
+                            Err(position) => bindings_by_consumer.insert(
+                                position,
+                                ((consumer.clone(), purpose), vec![input.binding().clone()]),
+                            ),
+                        }
+                    }
+                }
+            }
+            None => {
+                bindings_by_consumer
+                    .push(((consumer.clone(), purpose), vec![input.binding().clone()]));
             }
         }
     }
@@ -197,7 +205,7 @@ pub(super) fn candidate_semantic_binding_inputs(
                             })
                         })?;
                 }
-            } else {
+            } else if !binding.terminal_authority_permissions().is_empty() {
                 let cleared_identities = empty_identities.get_or_insert_with(|| {
                     terminal_psi::TerminalIdentityTable::from(vec![String::new()])
                 });

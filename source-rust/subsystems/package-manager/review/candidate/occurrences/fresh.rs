@@ -18,7 +18,7 @@ impl PackageReviewRound<'_> {
         if self.retain_source_reviews {
             checked.retained_product = Some(product);
         }
-        self.retain_occurrence(&occurrence, &inputs, &build_snapshot, checked)
+        self.retain_occurrence(&occurrence, inputs, build_snapshot, checked)
     }
 
     fn compile_occurrence(
