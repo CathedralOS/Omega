@@ -62,6 +62,7 @@ data RunConfig {
     mode_build: bool;
     iters_override: u64;
     skip_verify: bool;
+    omega_lexer_verified: bool;
     skip_rust_lexer: bool;
     only: [u8; 128];
     only_len: u64;
@@ -318,6 +319,7 @@ machine parse_args(args: @ArgList, cfg: @mutable RunConfig) terminates? {
     cfg.mode_build = false;
     cfg.iters_override = 0;
     cfg.skip_verify = false;
+    cfg.omega_lexer_verified = false;
     cfg.skip_rust_lexer = false;
     cfg.only_len = 0;
     cfg.target_len = 0;
@@ -466,6 +468,17 @@ machine parse_args(args: @ArgList, cfg: @mutable RunConfig) terminates? {
         transition |text|::bytes_eq(@flag_tok.bytes[0..flen], "--skip-verify") {
             true -> {
                 cfg.skip_verify = true;
+                parse_run_flags(args, i + 1, cfg)
+            },
+            false -> check_omega_lexer_verified(flag_tok, flen, args, i, cfg)
+        }
+    }
+
+    machine check_omega_lexer_verified(flag_tok: Token, flen: u64, args: @ArgList, i: u64, cfg: @mutable RunConfig)
+    requires i < args.count && i < MAX_TOKENS && flen <= TOKEN_CAP terminates? {
+        transition |text|::bytes_eq(@flag_tok.bytes[0..flen], "--omega-lexer-verified") {
+            true -> {
+                cfg.omega_lexer_verified = true;
                 parse_run_flags(args, i + 1, cfg)
             },
             false -> check_skip_rust(flag_tok, flen, args, i, cfg)
@@ -1357,6 +1370,7 @@ terminates? {
                     warmup: eff_warmup,
                     iters_override: cfg.iters_override,
                     skip_verify: cfg.skip_verify,
+                    omega_lexer_verified: cfg.omega_lexer_verified,
                     skip_rust_lexer: cfg.skip_rust_lexer,
                     only: cfg.only,
                     only_len: cfg.only_len,

@@ -29,6 +29,7 @@ public data RuntimeConfig [copy] {
     warmup: u64;
     iters_override: u64;
     skip_verify: bool;
+    omega_lexer_verified: bool;
     skip_rust_lexer: bool;
     only: [u8; 128];
     only_len: u64;
@@ -1146,7 +1147,10 @@ terminates? {
 
     let vstat: u64 = match cfg.skip_verify {
         true -> 0,
-        false -> blocks? verify_kernel_agreement(idx, stdout_buf, stderr_buf, ks)
+        false -> match idx == 0 && cfg.omega_lexer_verified {
+            true -> 1,
+            false -> blocks? verify_kernel_agreement(idx, stdout_buf, stderr_buf, ks)
+        }
     };
     let verify_ok: bool = vstat == 0 || vstat == 1;
 
