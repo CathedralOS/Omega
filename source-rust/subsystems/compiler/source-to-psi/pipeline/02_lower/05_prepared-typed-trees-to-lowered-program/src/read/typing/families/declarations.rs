@@ -46,18 +46,18 @@ impl Program<'_> {
     /// contains itself and has a value among its parameters, the others
     /// being types.
     pub(crate) fn is_family(&self, data: &DataDefinition) -> bool {
-        let parameters = self.typed.data_type_parameters(data);
-        parameters
-            .iter()
-            .any(|parameter| matches!(parameter.kind, TypeParameterKind::Value { .. }))
-            && parameters.iter().all(|parameter| {
-                matches!(
-                    parameter.kind,
-                    TypeParameterKind::Value { .. } | TypeParameterKind::Type
-                )
-            })
-            && data.quotient.is_none()
-            && self.contains_itself_directly(data)
+        if data.quotient.is_some() {
+            return false;
+        }
+        let mut has_value = false;
+        for parameter in self.typed.data_type_parameters(data) {
+            match parameter.kind {
+                TypeParameterKind::Value { .. } => has_value = true,
+                TypeParameterKind::Type => {}
+                _ => return false,
+            }
+        }
+        has_value && self.contains_itself_directly(data)
     }
 
     /// Whether the machine is a theorem over indexed data: it returns
@@ -404,14 +404,11 @@ impl Program<'_> {
                             "indexed data that holds itself in a field that is not erased",
                         ));
                     }
-                    let family = self
-                        .families
-                        .last()
-                        .expect("the family was pushed above")
-                        .clone();
+                    let family = self.families.last().expect("the family was pushed above");
+                    let at = self.family_arguments(id, family, &payload, field.type_reference)?;
                     children.push(FamilyChild {
                         symbol: field.symbol,
-                        at: self.family_arguments(id, &family, &payload, field.type_reference)?,
+                        at,
                     });
                     own
                 } else {

@@ -112,6 +112,9 @@ impl Program<'_> {
         holder: TypeReferenceHandle,
         field: SymbolHandle,
     ) -> Checked<Option<Applied>> {
+        if !field.is_valid() {
+            return Ok(None);
+        }
         let typed = self.typed;
         let reject = |what| reject_unpositioned(id, what);
         let Some(data) = self.held_data(holder) else {
@@ -119,7 +122,7 @@ impl Program<'_> {
         };
         let Some(declared) = self
             .evidence_fields(data)
-            .find(|candidate| field.is_valid() && candidate.symbol == field)
+            .find(|candidate| candidate.symbol == field)
             .map(|declared| declared.type_reference)
         else {
             return Ok(None);
@@ -194,11 +197,19 @@ impl Program<'_> {
     ) -> Checked<Option<Applied>> {
         let typed = self.typed;
         match typed.expression_table.expression(expression) {
-            ExpressionNode::Name(path) => Ok(held
-                .iter()
-                .find(|(symbol, ..)| *symbol == path.symbol)
-                .map(|(_, applied)| applied.clone())),
+            ExpressionNode::Name(path) => {
+                if held.is_empty() {
+                    return Ok(None);
+                }
+                Ok(held
+                    .iter()
+                    .find(|(symbol, ..)| *symbol == path.symbol)
+                    .map(|(_, applied)| applied.clone()))
+            }
             ExpressionNode::Member(member) => {
+                if holders.is_empty() {
+                    return Ok(None);
+                }
                 let ExpressionNode::Name(path) = typed.expression_table.expression(member.receiver)
                 else {
                     return Ok(None);
@@ -237,6 +248,9 @@ impl Program<'_> {
             return Err(reject_literal(
                 "literal of data holding evidence without its type",
             ));
+        }
+        if !self.holds_evidence(literal.application_type) {
+            return Ok(());
         }
         for field in typed.expression_table.struct_fields(literal.fields) {
             let Some(expected) =
