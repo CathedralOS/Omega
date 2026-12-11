@@ -81,14 +81,15 @@ fn write_escaped_literal_bytes(formatter: &mut impl fmt::Write, bytes: &[u8]) ->
             b'\r' => formatter.write_str("\\r")?,
             b'\t' => formatter.write_str("\\t")?,
             _ => {
-                let hex = [
+                let hex_escape_bytes = [
                     b'\\',
                     b'x',
                     HEX[(byte >> 4) as usize],
                     HEX[(byte & 0x0f) as usize],
                 ];
-                let escaped = std::str::from_utf8(&hex).expect("hex escape is valid ASCII");
-                formatter.write_str(escaped)?;
+                let hex_escape =
+                    std::str::from_utf8(&hex_escape_bytes).expect("hex escape is valid ASCII");
+                formatter.write_str(hex_escape)?;
             }
         }
         plain_run_start_offset = byte_index + 1;
