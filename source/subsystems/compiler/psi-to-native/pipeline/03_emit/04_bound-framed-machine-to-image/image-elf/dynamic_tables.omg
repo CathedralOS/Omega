@@ -377,23 +377,21 @@ public machine encode_dynsym(
     out: @mutable [u8],
     pos: u64,
     syms: @[ElfDynamicSymbol]
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     walk(out, pos, syms, 0u64)
 
     machine walk(
         out: @mutable [u8],
         pos: u64,
         syms: @[ElfDynamicSymbol],
-        i: u64
+        symbol_index: u64
     ) -> |cb|::WriteResult
-        requires i <= syms.length
-        terminates?
+        requires symbol_index <= syms.length
+        terminates by syms.length - symbol_index
     {
-        transition i < syms.length {
+        transition symbol_index < syms.length {
             true -> {
-                let s: ElfDynamicSymbol = syms[i];
+                let s: ElfDynamicSymbol = syms[symbol_index];
                 let r0: |cb|::WriteResult = |cb|::write_u32(out, pos, s.name);
                 let r1: |cb|::WriteResult = |cb|::write_byte(out, r0.next_pos, s.info);
                 let r2: |cb|::WriteResult = |cb|::write_byte(out, r1.next_pos, s.other);
@@ -401,7 +399,7 @@ public machine encode_dynsym(
                 let r4: |cb|::WriteResult = |cb|::write_u64(out, r3.next_pos, s.value);
                 let r5: |cb|::WriteResult = |cb|::write_u64(out, r4.next_pos, s.size);
                 match r0.ok && r1.ok && r2.ok && r3.ok && r4.ok && r5.ok {
-                    true -> walk(out, r5.next_pos, syms, i + 1u64),
+                    true -> walk(out, r5.next_pos, syms, symbol_index + 1u64),
                     _ -> |cb|::WriteResult { ok: false, next_pos: pos }
                 }
             },
@@ -414,9 +412,7 @@ public machine encode_sysv_hash(
     out: @mutable [u8],
     pos: u64,
     hash: @ElfSysvHash
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     let bc: u64 = hash.bucket_count as u64;
     let cc: u64 = hash.chain_count as u64;
     match bc > MAX_HASH_SYMBOLS || cc > MAX_HASH_CHAINS {
@@ -441,17 +437,17 @@ public machine encode_sysv_hash(
         out: @mutable [u8],
         pos: u64,
         hash: @ElfSysvHash,
-        i: u64,
-        n: u64
+        bucket_index: u64,
+        bucket_count: u64
     ) -> |cb|::WriteResult
-        requires n <= MAX_HASH_SYMBOLS && i <= n
-        terminates?
+        requires bucket_count <= MAX_HASH_SYMBOLS && bucket_index <= bucket_count
+        terminates by bucket_count - bucket_index
     {
-        transition i < n {
+        transition bucket_index < bucket_count {
             true -> {
-                let r: |cb|::WriteResult = |cb|::write_u32(out, pos, hash.buckets[i]);
+                let r: |cb|::WriteResult = |cb|::write_u32(out, pos, hash.buckets[bucket_index]);
                 match r.ok {
-                    true -> write_buckets(out, r.next_pos, hash, i + 1u64, n),
+                    true -> write_buckets(out, r.next_pos, hash, bucket_index + 1u64, bucket_count),
                     _ -> r
                 }
             },
@@ -463,17 +459,17 @@ public machine encode_sysv_hash(
         out: @mutable [u8],
         pos: u64,
         hash: @ElfSysvHash,
-        i: u64,
-        n: u64
+        chain_index: u64,
+        chain_count: u64
     ) -> |cb|::WriteResult
-        requires n <= MAX_HASH_CHAINS && i <= n
-        terminates?
+        requires chain_count <= MAX_HASH_CHAINS && chain_index <= chain_count
+        terminates by chain_count - chain_index
     {
-        transition i < n {
+        transition chain_index < chain_count {
             true -> {
-                let r: |cb|::WriteResult = |cb|::write_u32(out, pos, hash.chains[i]);
+                let r: |cb|::WriteResult = |cb|::write_u32(out, pos, hash.chains[chain_index]);
                 match r.ok {
-                    true -> write_chains(out, r.next_pos, hash, i + 1u64, n),
+                    true -> write_chains(out, r.next_pos, hash, chain_index + 1u64, chain_count),
                     _ -> r
                 }
             },
@@ -486,9 +482,7 @@ public machine encode_gnu_hash(
     out: @mutable [u8],
     pos: u64,
     hash: @ElfGnuHash
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     match hash.chain_count > MAX_HASH_SYMBOLS {
         true -> |cb|::WriteResult { ok: false, next_pos: pos },
         _ -> {
@@ -509,17 +503,17 @@ public machine encode_gnu_hash(
         out: @mutable [u8],
         pos: u64,
         hash: @ElfGnuHash,
-        i: u64,
-        n: u64
+        chain_index: u64,
+        chain_count: u64
     ) -> |cb|::WriteResult
-        requires n <= MAX_HASH_SYMBOLS && i <= n
-        terminates?
+        requires chain_count <= MAX_HASH_SYMBOLS && chain_index <= chain_count
+        terminates by chain_count - chain_index
     {
-        transition i < n {
+        transition chain_index < chain_count {
             true -> {
-                let r: |cb|::WriteResult = |cb|::write_u32(out, pos, hash.chains[i]);
+                let r: |cb|::WriteResult = |cb|::write_u32(out, pos, hash.chains[chain_index]);
                 match r.ok {
-                    true -> write_chains(out, r.next_pos, hash, i + 1u64, n),
+                    true -> write_chains(out, r.next_pos, hash, chain_index + 1u64, chain_count),
                     _ -> r
                 }
             },
@@ -532,25 +526,23 @@ public machine encode_versym(
     out: @mutable [u8],
     pos: u64,
     versions: @[u16]
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     walk(out, pos, versions, 0u64)
 
     machine walk(
         out: @mutable [u8],
         pos: u64,
         versions: @[u16],
-        i: u64
+        version_index: u64
     ) -> |cb|::WriteResult
-        requires i <= versions.length
-        terminates?
+        requires version_index <= versions.length
+        terminates by versions.length - version_index
     {
-        transition i < versions.length {
+        transition version_index < versions.length {
             true -> {
-                let r: |cb|::WriteResult = |cb|::write_u16(out, pos, versions[i]);
+                let r: |cb|::WriteResult = |cb|::write_u16(out, pos, versions[version_index]);
                 match r.ok {
-                    true -> walk(out, r.next_pos, versions, i + 1u64),
+                    true -> walk(out, r.next_pos, versions, version_index + 1u64),
                     _ -> r
                 }
             },
@@ -564,33 +556,31 @@ public machine encode_verneed(
     pos: u64,
     needs: @[ElfVersionNeed],
     auxiliaries: @[ElfVersionNeedAuxiliary]
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     walk_needs(out, pos, needs, auxiliaries, 0u64)
 
     machine walk_aux(
         out: @mutable [u8],
         pos: u64,
         auxiliaries: @[ElfVersionNeedAuxiliary],
-        i: u64,
-        rem: u64
+        aux_index: u64,
+        remaining: u64
     ) -> |cb|::WriteResult
-        terminates?
+        terminates by remaining
     {
-        transition rem > 0u64 {
+        transition remaining > 0u64 {
             true ->
-                match i < auxiliaries.length {
+                match aux_index < auxiliaries.length {
                     false -> |cb|::WriteResult { ok: false, next_pos: pos },
                     _ -> {
-                        let a: ElfVersionNeedAuxiliary = auxiliaries[i];
+                        let a: ElfVersionNeedAuxiliary = auxiliaries[aux_index];
                         let r0: |cb|::WriteResult = |cb|::write_u32(out, pos, a.hash);
                         let r1: |cb|::WriteResult = |cb|::write_u16(out, r0.next_pos, a.flags);
                         let r2: |cb|::WriteResult = |cb|::write_u16(out, r1.next_pos, a.other);
                         let r3: |cb|::WriteResult = |cb|::write_u32(out, r2.next_pos, a.name);
                         let r4: |cb|::WriteResult = |cb|::write_u32(out, r3.next_pos, a.next_offset);
                         match r0.ok && r1.ok && r2.ok && r3.ok && r4.ok {
-                            true -> walk_aux(out, r4.next_pos, auxiliaries, i + 1u64, rem - 1u64),
+                            true -> walk_aux(out, r4.next_pos, auxiliaries, aux_index + 1u64, remaining - 1u64),
                             _ -> |cb|::WriteResult { ok: false, next_pos: pos }
                         }
                     }
@@ -604,14 +594,14 @@ public machine encode_verneed(
         pos: u64,
         needs: @[ElfVersionNeed],
         auxiliaries: @[ElfVersionNeedAuxiliary],
-        i: u64
+        need_index: u64
     ) -> |cb|::WriteResult
-        requires i <= needs.length
-        terminates?
+        requires need_index <= needs.length
+        terminates by needs.length - need_index
     {
-        transition i < needs.length {
+        transition need_index < needs.length {
             true -> {
-                let n: ElfVersionNeed = needs[i];
+                let n: ElfVersionNeed = needs[need_index];
                 let start: u64 = n.aux_start;
                 let aux_count: u64 = n.count as u64;
                 match start <= auxiliaries.length {
@@ -629,7 +619,7 @@ public machine encode_verneed(
                                     true -> {
                                         let ra: |cb|::WriteResult = walk_aux(out, r4.next_pos, auxiliaries, start, aux_count);
                                         match ra.ok {
-                                            true -> walk_needs(out, ra.next_pos, needs, auxiliaries, i + 1u64),
+                                            true -> walk_needs(out, ra.next_pos, needs, auxiliaries, need_index + 1u64),
                                             _ -> ra
                                         }
                                     },
@@ -666,9 +656,7 @@ machine push_dyn_row(
     pos: u64,
     tag: u64,
     val: u64
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     let r0: |cb|::WriteResult = |cb|::write_u64(out, pos, tag);
     let r1: |cb|::WriteResult = |cb|::write_u64(out, r0.next_pos, val);
     |cb|::WriteResult { ok: r0.ok && r1.ok, next_pos: r1.next_pos }
@@ -683,9 +671,7 @@ public machine encode_dynamic_table(
     rela_dyn_size: u64,
     verneed_count: u64,
     addrs: @DynamicTableAddresses
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     let r_need: |cb|::WriteResult = write_needed(out, pos, needed, 0u64);
     match !r_need.ok {
         true -> r_need,
@@ -726,16 +712,16 @@ public machine encode_dynamic_table(
         out: @mutable [u8],
         pos: u64,
         needed: @[u32],
-        i: u64
+        needed_index: u64
     ) -> |cb|::WriteResult
-        requires i <= needed.length
-        terminates?
+        requires needed_index <= needed.length
+        terminates by needed.length - needed_index
     {
-        transition i < needed.length {
+        transition needed_index < needed.length {
             true -> {
-                let r: |cb|::WriteResult = push_dyn_row(out, pos, DT_NEEDED, needed[i] as u64);
+                let r: |cb|::WriteResult = push_dyn_row(out, pos, DT_NEEDED, needed[needed_index] as u64);
                 match r.ok {
-                    true -> write_needed(out, r.next_pos, needed, i + 1u64),
+                    true -> write_needed(out, r.next_pos, needed, needed_index + 1u64),
                     _ -> r
                 }
             },
@@ -780,9 +766,7 @@ public machine aarch64_page_delta_covers_extent(
 public machine validate_pt_load_headers(
     headers: @[PlannedProgramHeader],
     page_size: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match page_size == 0u64 || !|se|::is_power_of_two_u64(page_size) {
         true -> LAYOUT_ERR_CONGRUENCE,
         _ -> check_each(headers, page_size, 0u64)
@@ -791,14 +775,14 @@ public machine validate_pt_load_headers(
     machine check_each(
         headers: @[PlannedProgramHeader],
         page_size: u64,
-        i: u64
+        header_index: u64
     ) -> u8
-        requires page_size > 0u64 && i <= headers.length
-        terminates by headers.length - i
+        requires page_size > 0u64 && header_index <= headers.length
+        terminates by headers.length - header_index
     {
-        transition i < headers.length {
+        transition header_index < headers.length {
             true -> {
-                let h: PlannedProgramHeader = headers[i];
+                let h: PlannedProgramHeader = headers[header_index];
                 match h.alignment != page_size || (h.file_offset % page_size) != (h.virtual_address % page_size) {
                     true -> LAYOUT_ERR_CONGRUENCE,
                     _ ->
@@ -807,7 +791,7 @@ public machine validate_pt_load_headers(
                             _ ->
                                 match h.file_size > h.memory_size {
                                     true -> LAYOUT_ERR_FILE_GT_MEM,
-                                    _ -> check_each(headers, page_size, i + 1u64)
+                                    _ -> check_each(headers, page_size, header_index + 1u64)
                                 }
                         }
                 }
@@ -818,21 +802,21 @@ public machine validate_pt_load_headers(
 
     machine check_pairs(
         headers: @[PlannedProgramHeader],
-        i: u64
+        header_index: u64
     ) -> u8
-        requires i <= headers.length
-        terminates by headers.length - i
+        requires header_index <= headers.length
+        terminates by headers.length - header_index
     {
-        transition headers.length > 1u64 && i < headers.length - 1u64 {
+        transition headers.length > 1u64 && header_index < headers.length - 1u64 {
             true -> {
-                let a: PlannedProgramHeader = headers[i];
-                let b: PlannedProgramHeader = headers[i + 1u64];
+                let a: PlannedProgramHeader = headers[header_index];
+                let b: PlannedProgramHeader = headers[header_index + 1u64];
                 match a.file_size > 18446744073709551615u64 - a.file_offset || a.file_offset + a.file_size > b.file_offset {
                     true -> LAYOUT_ERR_FILE_OVERLAP,
                     _ ->
                         match a.memory_size > 18446744073709551615u64 - a.virtual_address || a.virtual_address + a.memory_size > b.virtual_address {
                             true -> LAYOUT_ERR_MEM_OVERLAP,
-                            _ -> check_pairs(headers, i + 1u64)
+                            _ -> check_pairs(headers, header_index + 1u64)
                         }
                 }
             },
@@ -843,9 +827,7 @@ public machine validate_pt_load_headers(
 
 public machine require_disjoint_fragments(
     frags: @[FileFragment]
-) -> bool
-    terminates?
-{
+) -> bool {
     match frags.length > MAX_FRAGMENTS {
         true -> false,
         _ -> {

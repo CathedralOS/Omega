@@ -207,7 +207,6 @@ public machine emit_dynamic_elf_executable(
 ) -> DynamicEmitResult
     ensures result.total_bytes <= out.length
     reaches none
-    terminates?
 {
     let machine_id: u16 = |se|::elf_machine_for_arch(plan.arch);
     let file_size: u64 = plan.total_file_size;

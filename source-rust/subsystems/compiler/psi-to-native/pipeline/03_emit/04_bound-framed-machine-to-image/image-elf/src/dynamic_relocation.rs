@@ -18,8 +18,8 @@ use crate::image_elf::imports::{ElfImportLocator, ElfImportRequest};
 use diagnostics::Diagnostic;
 use image::{
     FinalDataRegion, FinalDataRegionOrigin, FinalImage, FinalImageRelocation,
-    FinalImageRelocationTable, FinalImageSection, PlacedDataRegionInventory, apply_relocations,
-    final_image_imports_symbol, place_data_extent,
+    FinalImageRelocationTable, FinalImageSection, FinalImageSymbolHandle,
+    PlacedDataRegionInventory, apply_relocations, place_data_extent,
 };
 use machine_code::import_code::{EncodedImportBody, ImportOperandKind, ImportOperandTarget};
 use native_object::RelocationKind;
@@ -31,7 +31,7 @@ const R_X86_64_64: u32 = 1;
 const R_AARCH64_ABS64: u32 = 257;
 const X86_PLT_LAZY_TAIL_OFFSET: u64 = 6;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DirectImportCallSite {
     pub(crate) instruction_offset: usize,
     pub(crate) relocation_offset: usize,
@@ -167,7 +167,7 @@ pub(crate) fn classify_import_relocations(
                 && relocation.addend == 0
             {
                 let site = validate_call_site(target, &image.memory.text, relocation)?;
-                all_call_sites.push(site.clone());
+                all_call_sites.push(site);
                 call_sites.push(site);
             } else {
                 let general = validate_general_slot(
@@ -578,10 +578,12 @@ pub(crate) fn resolve_dynamic_relocations(
         let request = &plan.imports[slot.request_index];
         let (ElfImportLocator::Versioned { symbol, .. }
         | ElfImportLocator::Component { symbol, .. }) = &request.locator;
-        let symbol = String::from_utf8(symbol.clone()).map_err(|_| {
-            Diagnostic::error("dynamic ELF import symbol spelling is not UTF-8")
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
-        })?;
+        let symbol = std::str::from_utf8(symbol)
+            .map_err(|_| {
+                Diagnostic::error("dynamic ELF import symbol spelling is not UTF-8")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+            })?
+            .to_owned();
         import_regions.push(FinalDataRegion {
             origin: FinalDataRegionOrigin::ImportBindingSlot,
             section_offset: (GOT_PLT_HEADER_WORDS + slot.logical_ordinal as usize)
@@ -714,10 +716,23 @@ fn apply_image_local_relocations(
     image: &FinalImage,
     plan: &DynamicLayoutPlan,
 ) -> Result<(Vec<u8>, Vec<u8>), Diagnostic> {
+    let mut imported_handles: Vec<Option<FinalImageSymbolHandle>> = Vec::new();
+    for (_, import) in image.symbol_table.imports.iter() {
+        let slot = import.symbol_handle.arena_index() as usize;
+        if slot >= imported_handles.len() {
+            imported_handles.resize(slot + 1, None);
+        }
+        imported_handles[slot] = Some(import.symbol_handle);
+    }
     let mut relocation_table =
         FinalImageRelocationTable::with_capacity(image.relocation_table.relocations.len());
     for (_, relocation) in image.relocation_table.relocations.iter() {
-        if !final_image_imports_symbol(image, relocation.symbol_handle) {
+        let is_imported = imported_handles
+            .get(relocation.symbol_handle.arena_index() as usize)
+            .copied()
+            .flatten()
+            == Some(relocation.symbol_handle);
+        if !is_imported {
             relocation_table.relocations.insert(relocation.clone());
         }
     }

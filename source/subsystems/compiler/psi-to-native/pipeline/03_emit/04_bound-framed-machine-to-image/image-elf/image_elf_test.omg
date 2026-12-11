@@ -21,11 +21,10 @@ public data ElfTestBufs {
     imp_requests: [|imp|::ElfImportRequest; 8];
 }
 
-public data ElfTestFn = machine(bufs: @mutable ElfTestBufs) crashes? Trap terminates?;
+public data ElfTestFn = machine(bufs: @mutable ElfTestBufs) crashes? Trap;
 
 public machine with_elf_bufs<const Test: ElfTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ElfTestBufs;
     Test(@mutable bufs);
@@ -35,8 +34,7 @@ public trait ElfImageTests {
     machine run(
         bufs: @mutable ElfTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -58,7 +56,6 @@ public machine test_static_elf_sections_and_emission(
 )
     satisfies ElfImageTests::run
     crashes? Trap
-    terminates?
 {
     // x86-64 static layout without initialized data terminates at text_end.
     let s_nodata: |se|::ElfSections = |se|::plan_elf_sections(|tp|::ARCH_X86_64, 32u64, 0u64, 64u64, 16u64);
@@ -153,7 +150,6 @@ public machine test_dynamic_hashes_and_table_encoding(
 )
     satisfies ElfImageTests::run
     crashes? Trap
-    terminates?
 {
     let empty_s: [u8; 0] = [];
     require_ok(|dt|::elf_hash(@empty_s[..]) == 0u32);
@@ -250,7 +246,6 @@ public machine test_dynamic_layout_envelopes_and_fragments(
 )
     satisfies ElfImageTests::run
     crashes? Trap
-    terminates?
 {
     let _touch: u8 = bufs.table_buf[0u64];
     // AArch64 ADRP exact 4 KiB page boundaries: [-2^20, +2^20 - 1] pages.
@@ -320,7 +315,6 @@ public machine test_dynamic_elf_layout_and_emission_end_to_end(
 )
     satisfies ElfImageTests::run
     crashes? Trap
-    terminates?
 {
     let interp: [u8; 28] = "/lib64/ld-linux-x86-64.so.2\0";
     let dynstr: [u8; 16] = "\0libc.so.6\0exit\0";
@@ -693,7 +687,6 @@ public machine test_dynamic_relocation_and_shared_component_elf(
 )
     satisfies ElfImageTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Validate x86-64 CALL rel32 and AArch64 BL placeholders + general .data slot.
     let x64_text: [u8; 6] = [0x90u8, 0xe8u8, 0u8, 0u8, 0u8, 0u8];
@@ -784,7 +777,6 @@ public machine test_canonical_referenced_imports_and_custody(
 )
     satisfies ElfImageTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Direct "$ORIGIN/" component path formatting.
     let comp_file: [u8; 10] = "libcomp.so";

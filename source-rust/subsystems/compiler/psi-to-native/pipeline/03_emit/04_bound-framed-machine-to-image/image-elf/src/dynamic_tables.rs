@@ -123,13 +123,21 @@ pub(crate) struct ElfDynamicImportBinding {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct EncodedImportTables {
     pub(crate) contents: ElfDynamicSectionContents,
-    pub(crate) interpreter: Vec<u8>,
-    pub(crate) dynstr: Vec<u8>,
     pub(crate) dynsym: Vec<u8>,
     pub(crate) sysv_hash: Vec<u8>,
     pub(crate) gnu_hash: Vec<u8>,
     pub(crate) versym: Vec<u8>,
     pub(crate) verneed: Vec<u8>,
+}
+
+impl EncodedImportTables {
+    pub(crate) fn interpreter(&self) -> &[u8] {
+        &self.contents.interpreter
+    }
+
+    pub(crate) fn dynstr(&self) -> &[u8] {
+        &self.contents.dynstr
+    }
 }
 
 struct OrderedImport<'a> {
@@ -333,12 +341,8 @@ fn encode_import_tables(
         }
     }
 
-    let interpreter = contents.interpreter.clone();
-    let dynstr = contents.dynstr.clone();
     Ok(EncodedImportTables {
         contents,
-        interpreter,
-        dynstr,
         dynsym,
         sysv_hash,
         gnu_hash,
@@ -401,7 +405,7 @@ pub(crate) fn encode_dynamic_table(
     push_row(
         &mut bytes,
         DT_STRSZ,
-        checked_u64(tables.dynstr.len(), "dynamic string byte count")?,
+        checked_u64(tables.dynstr().len(), "dynamic string byte count")?,
     );
     push_row(&mut bytes, DT_SYMENT, ELF64_SYMBOL_SIZE as u64);
     push_row(&mut bytes, DT_PLTREL, DT_RELA as u64);

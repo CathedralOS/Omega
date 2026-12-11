@@ -1,6 +1,8 @@
 use super::{build_dynamic_import_tables, derive_shared_import_contents, gnu_hash};
 use crate::image_elf::imports::canonical_referenced_imports;
-use crate::image_elf::test_support::{IMPORTS, dynamic_import_inputs, import_with_text_relocations};
+use crate::image_elf::test_support::{
+    IMPORTS, dynamic_import_inputs, import_with_text_relocations,
+};
 use target::TargetProfile;
 
 #[test]
@@ -43,7 +45,7 @@ fn dynamic_tables_deduplicate_and_ignore_import_insertion_order() {
         build_dynamic_import_tables(&forward_imports, forward_interp.interpreter_path()).unwrap();
     let t2 =
         build_dynamic_import_tables(&reverse_imports, reverse_interp.interpreter_path()).unwrap();
-    assert_eq!(t1.dynstr, t2.dynstr);
+    assert_eq!(t1.dynstr(), t2.dynstr());
     assert_eq!(t1.dynsym, t2.dynsym);
     assert_eq!(t1.sysv_hash, t2.sysv_hash);
     assert_eq!(t1.gnu_hash, t2.gnu_hash);
