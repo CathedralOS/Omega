@@ -56,6 +56,7 @@ impl<Declaration: Copy + Eq + Default + 'static> ProofApplicationPlan<Declaratio
         roots
     }
 
+    #[cfg(test)]
     fn declaration_membership(&self, machines: &[Declaration]) -> Vec<Declaration> {
         let mut roots = self.declaration_dependencies(machines);
         roots.retain(|root| !machines.contains(root));
@@ -65,6 +66,9 @@ impl<Declaration: Copy + Eq + Default + 'static> ProofApplicationPlan<Declaratio
 
     fn declaration_dependencies(&self, declarations: &[Declaration]) -> Vec<Declaration> {
         let mut roots = declarations.to_vec();
+        if self.declaration_dependencies.is_empty() || roots.is_empty() {
+            return roots;
+        }
         let mut next = 0;
         while let Some(owner) = roots.get(next).copied() {
             next += 1;
@@ -84,6 +88,9 @@ impl<Declaration: Copy + Eq + Default + 'static> ProofApplicationPlan<Declaratio
     }
 
     fn retain_declaration_signatures(&self, roots: &mut Vec<Declaration>) {
+        if self.declaration_dependencies.is_empty() || roots.is_empty() {
+            return;
+        }
         for (_, row) in self.declaration_dependencies.iter() {
             if roots.contains(&row.declaration) {
                 roots.extend(self.symbols.span_or_empty(row.signatures));
@@ -123,6 +130,7 @@ pub struct ProofApplications<'a, Declaration: 'static, Calls> {
     plan: &'a ProofApplicationPlan<Declaration>,
     operational: &'a Calls,
     rows: std::sync::OnceLock<MachineRows<'a, Declaration>>,
+    dependency_rows: std::sync::OnceLock<Vec<&'a ProofDeclarationDependencies<Declaration>>>,
 }
 
 struct MachineRows<'a, Declaration: 'static> {
@@ -145,6 +153,7 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
             plan,
             operational,
             rows: std::sync::OnceLock::new(),
+            dependency_rows: std::sync::OnceLock::new(),
         }
     }
 
@@ -161,7 +170,11 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
                 .enumerate()
                 .map(|(position, row)| (row.machine, position))
                 .collect::<Vec<_>>();
-            by_machine.sort_by_key(|(symbol, _)| Calls::declaration_order(*symbol));
+            if by_machine.len() > 1
+                && !by_machine.is_sorted_by_key(|(symbol, _)| Calls::declaration_order(*symbol))
+            {
+                by_machine.sort_by_key(|(symbol, _)| Calls::declaration_order(*symbol));
+            }
             let mut by_state = rows
                 .iter()
                 .enumerate()
@@ -173,12 +186,33 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
                         .map(move |state| (*state, position))
                 })
                 .collect::<Vec<_>>();
-            by_state.sort_by_key(|(symbol, _)| Calls::declaration_order(*symbol));
+            if by_state.len() > 1
+                && !by_state.is_sorted_by_key(|(symbol, _)| Calls::declaration_order(*symbol))
+            {
+                by_state.sort_by_key(|(symbol, _)| Calls::declaration_order(*symbol));
+            }
             MachineRows {
                 rows,
                 by_machine,
                 by_state,
             }
+        })
+    }
+
+    fn dependency_rows(&self) -> &[&'a ProofDeclarationDependencies<Declaration>] {
+        self.dependency_rows.get_or_init(|| {
+            let mut rows = self
+                .plan
+                .declaration_dependencies
+                .iter()
+                .map(|(_, row)| row)
+                .collect::<Vec<_>>();
+            if rows.len() > 1
+                && !rows.is_sorted_by_key(|row| Calls::declaration_order(row.declaration))
+            {
+                rows.sort_by_key(|row| Calls::declaration_order(row.declaration));
+            }
+            rows
         })
     }
 
@@ -219,6 +253,95 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
         self.plan.symbols.span_or_empty(self.plan.declarations)
     }
 
+    fn declaration_membership_indexed(&self, machines: &[Declaration]) -> Vec<Declaration> {
+        const LINEAR_LIMIT: usize = 16;
+        if self.plan.declaration_dependencies.is_empty() || machines.is_empty() {
+            return Vec::new();
+        }
+        let dependency_rows = self.dependency_rows();
+        let mut roots = machines.to_vec();
+        let mut seen_ordered: Vec<(Calls::Order, Declaration)> = Vec::new();
+        let mut next = 0usize;
+        while let Some(owner) = roots.get(next).copied() {
+            next += 1;
+            let owner_key = Calls::declaration_order(owner);
+            let start = dependency_rows
+                .partition_point(|row| Calls::declaration_order(row.declaration) < owner_key);
+            for &row in &dependency_rows[start..] {
+                if Calls::declaration_order(row.declaration) != owner_key {
+                    break;
+                }
+                if row.declaration != owner {
+                    continue;
+                }
+                for &dependency in self.plan.symbols.span_or_empty(row.dependencies) {
+                    let inserted = if roots.len() < LINEAR_LIMIT && seen_ordered.is_empty() {
+                        !roots.contains(&dependency)
+                    } else {
+                        if seen_ordered.is_empty() {
+                            seen_ordered = roots
+                                .iter()
+                                .map(|&existing| (Calls::declaration_order(existing), existing))
+                                .collect();
+                            seen_ordered.sort_by(|left, right| left.0.cmp(&right.0));
+                        }
+                        let dep_key = Calls::declaration_order(dependency);
+                        let dep_start =
+                            seen_ordered.partition_point(|(existing, _)| *existing < dep_key);
+                        let already_seen = seen_ordered[dep_start..]
+                            .iter()
+                            .take_while(|(existing, _)| *existing == dep_key)
+                            .any(|(_, existing)| *existing == dependency);
+                        if already_seen {
+                            false
+                        } else {
+                            seen_ordered.insert(dep_start, (dep_key, dependency));
+                            true
+                        }
+                    };
+                    if inserted {
+                        roots.push(dependency);
+                    }
+                }
+            }
+        }
+        if machines.len() <= LINEAR_LIMIT {
+            roots.retain(|root| !machines.contains(root));
+        } else {
+            let mut machine_orders: Vec<(Calls::Order, Declaration)> = machines
+                .iter()
+                .map(|&machine| (Calls::declaration_order(machine), machine))
+                .collect();
+            if !machine_orders.is_sorted_by_key(|(order, _)| order) {
+                machine_orders.sort_by(|left, right| left.0.cmp(&right.0));
+            }
+            roots.retain(|root| {
+                let root_key = Calls::declaration_order(*root);
+                let start = machine_orders.partition_point(|(order, _)| *order < root_key);
+                !machine_orders[start..]
+                    .iter()
+                    .take_while(|(order, _)| *order == root_key)
+                    .any(|(_, machine)| *machine == *root)
+            });
+        }
+        let retained_count = roots.len();
+        for root_index in 0..retained_count {
+            let root = roots[root_index];
+            let root_key = Calls::declaration_order(root);
+            let start = dependency_rows
+                .partition_point(|row| Calls::declaration_order(row.declaration) < root_key);
+            for &row in &dependency_rows[start..] {
+                if Calls::declaration_order(row.declaration) != root_key {
+                    break;
+                }
+                if row.declaration == root {
+                    roots.extend_from_slice(self.plan.symbols.span_or_empty(row.signatures));
+                }
+            }
+        }
+        roots
+    }
+
     pub fn membership(
         &self,
         selected_product: bool,
@@ -228,9 +351,15 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
         let machines = self
             .reachability(selected_product, providers, roots)
             .machines;
-        let mut declarations = self.plan.declaration_membership(&machines);
-        declarations.sort_unstable_by_key(|declaration| Calls::declaration_order(*declaration));
-        declarations.dedup();
+        let mut declarations = self.declaration_membership_indexed(&machines);
+        if declarations.len() > 1 {
+            if !declarations.is_sorted_by_key(|declaration| Calls::declaration_order(*declaration))
+            {
+                declarations
+                    .sort_unstable_by_key(|declaration| Calls::declaration_order(*declaration));
+            }
+            declarations.dedup();
+        }
         (machines, declarations)
     }
 
@@ -442,9 +571,12 @@ impl<'a, Declaration: Copy + Eq + Default + 'static, Calls: ProofApplicationCall
                 edge.target.machine = machine.machine;
             }
         }
-        raw_calls.sort_unstable_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
-        raw_calls.dedup_by(|right, left| left.0 == right.0);
-        raw_calls.sort_unstable_by_key(|&(_, first_seen, _)| first_seen);
+        if raw_calls.len() > 1 {
+            raw_calls
+                .sort_unstable_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
+            raw_calls.dedup_by(|right, left| left.0 == right.0);
+            raw_calls.sort_unstable_by_key(|&(_, first_seen, _)| first_seen);
+        }
         let calls = raw_calls.into_iter().map(|(_, _, decl)| decl).collect();
         ProofApplicationReachability {
             machines,
@@ -467,7 +599,9 @@ fn index_provider_edges<Declaration: Copy, Calls: ProofApplicationCalls<Declarat
             )
         })
         .collect();
-    index.sort_by(|left, right| left.0.cmp(&right.0));
+    if index.len() > 1 && !index.is_sorted_by_key(|(order, _, _)| order) {
+        index.sort_by(|left, right| left.0.cmp(&right.0));
+    }
     index
 }
 
@@ -640,7 +774,11 @@ impl<Declaration: Copy + Ord + Default + 'static> ProofCallGraph<Declaration> {
                 .iter()
                 .map(|(handle, row)| (row.machine, handle)),
         );
-        self.machine_index.sort_by_key(|(machine, _)| *machine);
+        if self.machine_index.len() > 1
+            && !self.machine_index.is_sorted_by_key(|(machine, _)| *machine)
+        {
+            self.machine_index.sort_by_key(|(machine, _)| *machine);
+        }
         self.indexed_at = Some((self.machines.revision(), self.machines.len()));
     }
 
@@ -762,10 +900,12 @@ impl<Declaration: Copy + Eq + Default + 'static> ProofCallGraph<Declaration> {
         map: &mut impl FnMut(Source) -> Result<Declaration, Error>,
     ) -> Result<Self, Error> {
         let mut result = Self::default();
+        let mut calls_scratch = Vec::new();
+        let mut cleanup_scratch = Vec::new();
         for machine in machines {
-            let mut calls = Vec::new();
+            calls_scratch.clear();
             let present = source.visit_calls(machine, |call| {
-                calls.push((|| {
+                calls_scratch.push((|| {
                     Ok(ProofApplicationCall {
                         binder: map(call.binder)?,
                         callee: map(call.callee)?,
@@ -778,10 +918,10 @@ impl<Declaration: Copy + Eq + Default + 'static> ProofCallGraph<Declaration> {
             if !present {
                 continue;
             }
-            let calls = result.calls.try_insert_many(calls)?;
-            let mut cleanup = Vec::new();
-            source.visit_cleanup(machine, |target| cleanup.push(map(target)));
-            let cleanup = result.cleanup.try_insert_many(cleanup)?;
+            let calls = result.calls.try_insert_many(calls_scratch.drain(..))?;
+            cleanup_scratch.clear();
+            source.visit_cleanup(machine, |target| cleanup_scratch.push(map(target)));
+            let cleanup = result.cleanup.try_insert_many(cleanup_scratch.drain(..))?;
             result.insert_machine(ProofCallMachine {
                 machine: map(machine)?,
                 calls,
@@ -918,6 +1058,47 @@ mod tests {
             plan.declaration_membership(&[symbol(1)]),
             [2, 3, 4, 5].map(symbol)
         );
+    }
+
+    #[test]
+    fn indexed_declaration_membership_matches_plan_closure_across_large_cycles() {
+        let mut plan = ProofApplicationPlan::<u32>::default();
+        for machine_id in 1..=20 {
+            machine(&mut plan, machine_id);
+        }
+        // Insert unsorted, repeated declaration dependency rows with cycles and signatures.
+        for owner in (1..=30).rev() {
+            let next_dep = if owner == 30 { 21 } else { owner + 1 };
+            let dependencies = plan.symbols.insert_many([next_dep]);
+            let signatures = if owner > 20 {
+                plan.symbols.insert_many([owner + 100])
+            } else {
+                HandleSpan::default()
+            };
+            plan.declaration_dependencies
+                .insert(ProofDeclarationDependencies {
+                    declaration: owner,
+                    dependencies,
+                    signatures,
+                });
+        }
+        let extra = plan.symbols.insert_many([31]);
+        plan.declaration_dependencies
+            .insert(ProofDeclarationDependencies {
+                declaration: 22,
+                dependencies: extra,
+                ..Default::default()
+            });
+        let graph = ProofCallGraph::<u32>::default();
+        let applications = ProofApplications::new(&plan, &graph);
+        let (machines, indexed_declarations) = applications.membership(true, &[], None);
+        let mut baseline = plan.declaration_membership(&machines);
+        baseline.sort_unstable();
+        baseline.dedup();
+        assert_eq!(indexed_declarations, baseline);
+        assert!(indexed_declarations.contains(&31));
+        assert!(indexed_declarations.contains(&125));
+        assert!(!indexed_declarations.contains(&1));
     }
 
     #[test]

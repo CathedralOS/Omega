@@ -204,6 +204,7 @@ machine test_repeated_declaration_payloads_contribute_all_formation_dependencies
     let s2a: |pa|::SymSpan = |pa|::plan_push_symbols(@mutable bufs.plan, @d2a[..]);
     let s2b: |pa|::SymSpan = |pa|::plan_push_symbols(@mutable bufs.plan, @d2b[..]);
     let s4: |pa|::SymSpan = |pa|::plan_push_symbols(@mutable bufs.plan, @d4[..]);
+    let sig_span: |pa|::SymSpan = |pa|::plan_push_symbols(@mutable bufs.plan, @d4[1u64..2u64]);
     require_true(|pa|::plan_add_decl_deps(
         @mutable bufs.plan,
         |pa|::ProofDeclarationDependencies {
@@ -220,14 +221,7 @@ machine test_repeated_declaration_payloads_contribute_all_formation_dependencies
             signatures: |pa|::span_empty()
         }
     ));
-    require_true(|pa|::plan_add_decl_deps(
-        @mutable bufs.plan,
-        |pa|::ProofDeclarationDependencies {
-            declaration: 2u32,
-            dependencies: s2b,
-            signatures: |pa|::span_empty()
-        }
-    ));
+    require_true(|pa|::plan_add_decl_deps(@mutable bufs.plan, |pa|::ProofDeclarationDependencies { declaration: 2u32, dependencies: s2b, signatures: sig_span }));
     require_true(|pa|::plan_add_decl_deps(
         @mutable bufs.plan,
         |pa|::ProofDeclarationDependencies {
@@ -237,13 +231,29 @@ machine test_repeated_declaration_payloads_contribute_all_formation_dependencies
         }
     ));
 
+    // Sorted rows take the binary-search path.
+    require_true(|pa|::decl_deps_sorted_by_declaration(@bufs.plan, bufs.plan.decl_dep_count));
     let seeds: [u32; 1] = [1u32];
-    let n: u64 = |pa|::plan_declaration_membership(@bufs.plan, @seeds[..], @mutable bufs.out[..]);
-    require_true(n == 4u64);
+    let sorted_count: u64 = |pa|::plan_declaration_membership(@bufs.plan, @seeds[..], @mutable bufs.out[..]);
+    require_true(sorted_count == 5u64);
     require_true(bufs.out[0] == 2u32);
     require_true(bufs.out[1] == 3u32);
     require_true(bufs.out[2] == 4u32);
     require_true(bufs.out[3] == 5u32);
+    require_true(bufs.out[4] == 5u32);
+
+    // Unsorted rows fall back to linear scan with identical results.
+    let first_row: |pa|::ProofDeclarationDependencies = bufs.plan.decl_deps[0u64];
+    bufs.plan.decl_deps[0u64] = bufs.plan.decl_deps[3u64];
+    bufs.plan.decl_deps[3u64] = first_row;
+    require_true(!|pa|::decl_deps_sorted_by_declaration(@bufs.plan, bufs.plan.decl_dep_count));
+    let unsorted_count: u64 = |pa|::plan_declaration_membership(@bufs.plan, @seeds[..], @mutable bufs.out[..]);
+    require_true(unsorted_count == 5u64);
+    require_true(bufs.out[0] == 2u32);
+    require_true(bufs.out[1] == 3u32);
+    require_true(bufs.out[2] == 4u32);
+    require_true(bufs.out[3] == 5u32);
+    require_true(bufs.out[4] == 5u32);
 }
 
 machine test_invocation_roots_only_reach_demanded_and_selected_providers(
