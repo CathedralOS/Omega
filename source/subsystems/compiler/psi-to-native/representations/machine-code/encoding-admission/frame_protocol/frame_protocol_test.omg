@@ -1,0 +1,84 @@
+use frame_protocol.omg as fp;
+
+public trait FrameProtocolTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_span_replay_rejects_padding_aliases_truncation_and_substitution()
+    satisfies FrameProtocolTests::run
+    crashes? Trap
+{
+    let arena: [u8; 3] = [1u8, 2u8, 3u8];
+    let expected: [u8; 2] = [2u8, 3u8];
+    let swapped: [u8; 2] = [3u8, 2u8];
+    let span: |fp|::ByteSpan = |fp|::ByteSpan { offset: 1u64, length: 2u64 };
+
+    let ok_adv: |fp|::SpanAdvance = |fp|::validate_byte_span(@arena[..], 1u64, span, @expected[..], 0u64, 2u64);
+    assert_true(ok_adv.status == |fp|::STATUS_OK && ok_adv.next_cursor == 3u64);
+
+    // Padding gap before span
+    let gap: |fp|::SpanAdvance = |fp|::validate_byte_span(@arena[..], 0u64, span, @expected[..], 0u64, 2u64);
+    assert_true(gap.status == |fp|::ERR_NON_CANONICAL_ENCODING);
+
+    // Aliasing earlier offset
+    let alias_span: |fp|::ByteSpan = |fp|::ByteSpan { offset: 0u64, length: 2u64 };
+    assert_true(|fp|::validate_byte_span(@arena[..], 1u64, alias_span, @expected[..], 0u64, 2u64).status == |fp|::ERR_NON_CANONICAL_ENCODING);
+
+    // Truncated span length
+    let trunc_span: |fp|::ByteSpan = |fp|::ByteSpan { offset: 1u64, length: 1u64 };
+    assert_true(|fp|::validate_byte_span(@arena[..], 1u64, trunc_span, @expected[..], 0u64, 2u64).status == |fp|::ERR_NON_CANONICAL_ENCODING);
+
+    // Substituted bytes
+    assert_true(|fp|::validate_byte_span(@arena[..], 1u64, span, @swapped[..], 0u64, 2u64).status == |fp|::ERR_NON_CANONICAL_ENCODING);
+
+    // Codec & continuation matrix
+    assert_true(|fp|::frame_protocol_codec_for_target(|fp|::ARCH_X86_64, |fp|::OBJ_ELF) == |fp|::CODEC_X86_64);
+    assert_true(|fp|::frame_protocol_codec_for_target(|fp|::ARCH_AARCH64, |fp|::OBJ_COFF) == |fp|::CODEC_AARCH64);
+    assert_true(|fp|::expected_continuation_custody(|fp|::CODEC_X86_64) == |fp|::CUSTODY_CALLER_ACTIVATION_STACK);
+    assert_true(|fp|::expected_continuation_custody(|fp|::CODEC_AARCH64) == |fp|::CUSTODY_LINK_REGISTER);
+}
+
+public machine test_full_protocol_arena_validation()
+    satisfies FrameProtocolTests::run
+    crashes? Trap
+{
+    let roots: |fp|::ProtocolRoots = |fp|::ProtocolRoots {
+        frame_plan_matches: true,
+        candidate_env: 10u64,
+        expected_env: 10u64,
+        candidate_phys: 20u64,
+        expected_phys: 20u64,
+        candidate_target_arch: |fp|::ARCH_AARCH64,
+        candidate_target_obj: |fp|::OBJ_MACHO,
+        expected_target_arch: |fp|::ARCH_AARCH64,
+        expected_target_obj: |fp|::OBJ_MACHO,
+        frame_target_arch: |fp|::ARCH_AARCH64,
+        frame_target_obj: |fp|::OBJ_MACHO,
+        frame_env: 10u64,
+        frame_phys: 20u64,
+        policy: |fp|::POLICY_CANONICAL_FIXED_FRAME_V1
+    };
+    let bytes: [u8; 8] = [0x10u8, 0x20u8, 0x30u8, 0x40u8, 0x50u8, 0x60u8, 0x70u8, 0x80u8];
+    let steps: [u64; 2] = [101u64, 202u64];
+    let rows: [|fp|::FunctionProtocolRow; 1] = [|fp|::FunctionProtocolRow { machine: 7u64, frame_machine: 7u64, has_committed_extent: true, return_address_custody: |fp|::CUSTODY_LINK_REGISTER, prologue: |fp|::ByteSpan { offset: 0u64, length: 4u64 }, epilogue: |fp|::ByteSpan { offset: 4u64, length: 4u64 }, prologue_steps: |fp|::StepSpan { offset: 0u64, length: 1u64 }, epilogue_steps: |fp|::StepSpan { offset: 1u64, length: 1u64 }, expected_prologue_start: 0u64, expected_prologue_len: 4u64, expected_epilogue_start: 4u64, expected_epilogue_len: 4u64, expected_psteps_start: 0u64, expected_psteps_len: 1u64, expected_esteps_start: 1u64, expected_esteps_len: 1u64 }];
+    assert_true(|fp|::validate_target_frame_protocol_encoding(roots, 1u64, @rows[..], @bytes[..], @bytes[..], @steps[..], @steps[..]) == |fp|::STATUS_OK);
+
+    // Wrong return address custody for AArch64 must fail closed
+    let bad_rows: [|fp|::FunctionProtocolRow; 1] = [|fp|::FunctionProtocolRow { machine: 7u64, frame_machine: 7u64, has_committed_extent: true, return_address_custody: |fp|::CUSTODY_CALLER_ACTIVATION_STACK, prologue: |fp|::ByteSpan { offset: 0u64, length: 4u64 }, epilogue: |fp|::ByteSpan { offset: 4u64, length: 4u64 }, prologue_steps: |fp|::StepSpan { offset: 0u64, length: 1u64 }, epilogue_steps: |fp|::StepSpan { offset: 1u64, length: 1u64 }, expected_prologue_start: 0u64, expected_prologue_len: 4u64, expected_epilogue_start: 4u64, expected_epilogue_len: 4u64, expected_psteps_start: 0u64, expected_psteps_len: 1u64, expected_esteps_start: 1u64, expected_esteps_len: 1u64 }];
+    assert_true(|fp|::validate_target_frame_protocol_encoding(roots, 1u64, @bad_rows[..], @bytes[..], @bytes[..], @steps[..], @steps[..]) == |fp|::ERR_UNSUPPORTED_RETURN_ADDRESS_CUSTODY);
+}

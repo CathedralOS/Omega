@@ -1,0 +1,8 @@
+use frame_protocol_test.omg as fptest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "encoding_admission_frame_protocol" };
+    _ = builder.tests.group::<|fptest|::FrameProtocolTests::run>();
+}

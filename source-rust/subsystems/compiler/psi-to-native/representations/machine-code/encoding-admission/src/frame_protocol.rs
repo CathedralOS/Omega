@@ -32,25 +32,36 @@ pub fn validate_target_frame_protocol_encoding(
     validate_bytes(frame, environment, candidate)
 }
 
+enum FrameSlotScratch {
+    X86_64(Vec<isa_x86_64::X86_64FrameSlot>),
+    Aarch64(Vec<isa_aarch64::Aarch64FrameSlot>),
+}
+
+impl FrameSlotScratch {
+    fn for_codec(codec: FrameProtocolCodec) -> Self {
+        match codec {
+            FrameProtocolCodec::X86_64 => Self::X86_64(Vec::new()),
+            FrameProtocolCodec::Aarch64 => Self::Aarch64(Vec::new()),
+        }
+    }
+}
+
 fn encode_frame_function(
-    codec: FrameProtocolCodec,
+    scratch: &mut FrameSlotScratch,
     environment: &ValidatedTargetRegisterEnvironment,
     function: &machine_code::FunctionTargetFrameLayout,
     committed_bytes: u64,
 ) -> Result<EncodedFrameProtocol, TargetFrameProtocolEncodingError> {
-    Ok(match codec {
-        FrameProtocolCodec::X86_64 => {
-            let slots = function
-                .unwind
-                .restores
-                .iter()
-                .rev()
-                .map(|restore| isa_x86_64::X86_64FrameSlot {
+    Ok(match scratch {
+        FrameSlotScratch::X86_64(slots) => {
+            slots.clear();
+            slots.extend(function.unwind.restores.iter().rev().map(|restore| {
+                isa_x86_64::X86_64FrameSlot {
                     view: restore.view,
                     offset_bytes: restore.frame_offset_bytes,
                     size_bytes: restore.size_bytes,
-                })
-                .collect::<Vec<_>>();
+                }
+            }));
             isa_x86_64::encode_system_v_amd64_frame_protocol(
                 environment.physical(),
                 committed_bytes,
@@ -58,22 +69,19 @@ fn encode_frame_function(
                     interval_bytes: function.stack_probe.interval_bytes,
                     touches: function.stack_probe.touches,
                 },
-                &slots,
+                slots,
             )
             .map_err(TargetFrameProtocolEncodingError::X86)?
         }
-        FrameProtocolCodec::Aarch64 => {
-            let slots = function
-                .unwind
-                .restores
-                .iter()
-                .rev()
-                .map(|restore| isa_aarch64::Aarch64FrameSlot {
+        FrameSlotScratch::Aarch64(slots) => {
+            slots.clear();
+            slots.extend(function.unwind.restores.iter().rev().map(|restore| {
+                isa_aarch64::Aarch64FrameSlot {
                     view: restore.view,
                     offset_bytes: restore.frame_offset_bytes,
                     size_bytes: restore.size_bytes,
-                })
-                .collect::<Vec<_>>();
+                }
+            }));
             isa_aarch64::encode_aapcs64_frame_protocol(
                 environment.physical(),
                 committed_bytes,
@@ -81,7 +89,7 @@ fn encode_frame_function(
                     interval_bytes: function.stack_probe.interval_bytes,
                     touches: function.stack_probe.touches,
                 },
-                &slots,
+                slots,
             )
             .map_err(TargetFrameProtocolEncodingError::Aarch64)?
         }
@@ -110,6 +118,7 @@ fn validate_bytes(
     let continuation = frame_unwind_policy(environment.target())
         .ok_or(TargetFrameProtocolEncodingError::UnsupportedTarget)?
         .continuation;
+    let mut scratch = FrameSlotScratch::for_codec(codec);
     let mut cursor = 0;
     let mut step_cursor = 0;
     for (row, function) in candidate.functions.iter().zip(&frame.plan().functions) {
@@ -121,7 +130,7 @@ fn validate_bytes(
         if !continuation.admits(function.return_address) {
             return Err(TargetFrameProtocolEncodingError::UnsupportedReturnAddressCustody);
         }
-        let encoded = encode_frame_function(codec, environment, function, committed_bytes)?;
+        let encoded = encode_frame_function(&mut scratch, environment, function, committed_bytes)?;
         cursor = validate_span(&candidate.bytes, cursor, row.prologue, &encoded.prologue)?;
         cursor = validate_span(&candidate.bytes, cursor, row.epilogue, &encoded.epilogue)?;
         step_cursor = validate_step_span(
