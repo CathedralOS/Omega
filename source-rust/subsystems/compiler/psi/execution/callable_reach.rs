@@ -76,8 +76,12 @@ fn join_ordered<T: Ord>(values: &mut Vec<T>, mut incoming: Vec<T>) {
         return;
     }
     if values.is_empty() {
-        incoming.sort_unstable();
-        incoming.dedup();
+        if incoming.len() > 1 && !incoming.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !incoming.windows(2).all(|pair| pair[0] <= pair[1]) {
+                incoming.sort_unstable();
+            }
+            incoming.dedup();
+        }
         *values = incoming;
         return;
     }

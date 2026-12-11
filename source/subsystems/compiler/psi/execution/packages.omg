@@ -29,57 +29,57 @@ public data TerminalPackageSite [copy] {
 
 machine insert_sorted_unique_shift(
     out: @mutable [u64],
-    pos: u64,
+    shift_position: u64,
     insert_at: u64
 ) -> bool
-    requires insert_at <= pos
-    requires pos < out.length
-    terminates?
+    requires insert_at <= shift_position
+    requires shift_position < out.length
+    terminates by shift_position - insert_at
 {
-    transition pos == insert_at {
+    transition shift_position == insert_at {
         true -> true,
         false -> {
-            let prev: u64 = pos - 1u64;
-            out[pos] = out[prev];
-            insert_sorted_unique_shift(out, prev, insert_at)
+            let previous_position: u64 = shift_position - 1u64;
+            out[shift_position] = out[previous_position];
+            insert_sorted_unique_shift(out, previous_position, insert_at)
         }
     }
 }
 
 machine insert_sorted_unique_find(
     out: @mutable [u64],
-    idx: u64,
-    len: u64,
-    val: u64
+    item_index: u64,
+    item_count: u64,
+    witness_type: u64
 ) -> u64
-    requires idx <= len
-    requires len <= out.length
-    terminates?
+    requires item_index <= item_count
+    requires item_count <= out.length
+    terminates by item_count - item_index
 {
-    transition idx == len {
+    transition item_index == item_count {
         true -> {
-            transition len < out.length {
-                false -> len,
+            transition item_count < out.length {
+                false -> item_count,
                 true -> {
-                    out[len] = val;
-                    len + 1u64
+                    out[item_count] = witness_type;
+                    item_count + 1u64
                 }
             }
         },
         false -> {
-            let cur: u64 = out[idx];
-            transition cur == val {
-                true -> len,
+            let current_value: u64 = out[item_index];
+            transition current_value == witness_type {
+                true -> item_count,
                 false -> {
-                    transition cur > val {
-                        false -> insert_sorted_unique_find(out, idx + 1u64, len, val),
+                    transition current_value > witness_type {
+                        false -> insert_sorted_unique_find(out, item_index + 1u64, item_count, witness_type),
                         true -> {
-                            transition len < out.length {
-                                false -> len,
+                            transition item_count < out.length {
+                                false -> item_count,
                                 true -> {
-                                    _ = insert_sorted_unique_shift(out, len, idx);
-                                    out[idx] = val;
-                                    len + 1u64
+                                    _ = insert_sorted_unique_shift(out, item_count, item_index);
+                                    out[item_index] = witness_type;
+                                    item_count + 1u64
                                 }
                             }
                         }
@@ -92,23 +92,23 @@ machine insert_sorted_unique_find(
 
 machine append_witness_span(
     pool: @[u64],
-    idx: u64,
-    end: u64,
+    pool_index: u64,
+    span_end: u64,
     out: @mutable [u64],
-    out_len: u64
+    out_count: u64
 ) -> u64
-    requires idx <= end
-    requires end <= pool.length
-    requires out_len <= out.length
-    terminates?
+    requires pool_index <= span_end
+    requires span_end <= pool.length
+    requires out_count <= out.length
+    terminates by span_end - pool_index
 {
-    transition idx == end {
-        true -> out_len,
+    transition pool_index == span_end {
+        true -> out_count,
         false -> {
-            let next_len: u64 = insert_sorted_unique_find(out, 0u64, out_len, pool[idx]);
-            transition next_len <= out.length {
-                false -> out_len,
-                true -> append_witness_span(pool, idx + 1u64, end, out, next_len)
+            let next_count: u64 = insert_sorted_unique_find(out, 0u64, out_count, pool[pool_index]);
+            transition next_count <= out.length {
+                false -> out_count,
+                true -> append_witness_span(pool, pool_index + 1u64, span_end, out, next_count)
             }
         }
     }
@@ -116,31 +116,31 @@ machine append_witness_span(
 
 machine collect_schema_witnesses_step(
     schemas: @[TerminalPackageSchema],
-    idx: u64,
-    len: u64,
+    schema_index: u64,
+    schemas_count: u64,
     pool: @[u64],
     out: @mutable [u64],
-    out_len: u64
+    out_count: u64
 ) -> u64
-    requires idx <= len
-    requires len <= schemas.length
-    requires out_len <= out.length
-    terminates?
+    requires schema_index <= schemas_count
+    requires schemas_count <= schemas.length
+    requires out_count <= out.length
+    terminates by schemas_count - schema_index
 {
-    transition idx == len {
-        true -> out_len,
+    transition schema_index == schemas_count {
+        true -> out_count,
         false -> {
-            let row: TerminalPackageSchema = schemas[idx];
+            let row: TerminalPackageSchema = schemas[schema_index];
             transition row.witnesses_start <= pool.length {
-                false -> collect_schema_witnesses_step(schemas, idx + 1u64, len, pool, out, out_len),
+                false -> collect_schema_witnesses_step(schemas, schema_index + 1u64, schemas_count, pool, out, out_count),
                 true -> {
                     transition row.witnesses_len <= pool.length - row.witnesses_start {
-                        false -> collect_schema_witnesses_step(schemas, idx + 1u64, len, pool, out, out_len),
+                        false -> collect_schema_witnesses_step(schemas, schema_index + 1u64, schemas_count, pool, out, out_count),
                         true -> {
-                            let next_len: u64 = append_witness_span(pool, row.witnesses_start, row.witnesses_start + row.witnesses_len, out, out_len);
-                            transition next_len <= out.length {
-                                false -> out_len,
-                                true -> collect_schema_witnesses_step(schemas, idx + 1u64, len, pool, out, next_len)
+                            let next_count: u64 = append_witness_span(pool, row.witnesses_start, row.witnesses_start + row.witnesses_len, out, out_count);
+                            transition next_count <= out.length {
+                                false -> out_count,
+                                true -> collect_schema_witnesses_step(schemas, schema_index + 1u64, schemas_count, pool, out, next_count)
                             }
                         }
                     }
@@ -152,31 +152,31 @@ machine collect_schema_witnesses_step(
 
 machine collect_opening_witnesses_step(
     openings: @[TerminalPackageOpening],
-    idx: u64,
-    len: u64,
+    opening_index: u64,
+    openings_count: u64,
     pool: @[u64],
     out: @mutable [u64],
-    out_len: u64
+    out_count: u64
 ) -> u64
-    requires idx <= len
-    requires len <= openings.length
-    requires out_len <= out.length
-    terminates?
+    requires opening_index <= openings_count
+    requires openings_count <= openings.length
+    requires out_count <= out.length
+    terminates by openings_count - opening_index
 {
-    transition idx == len {
-        true -> out_len,
+    transition opening_index == openings_count {
+        true -> out_count,
         false -> {
-            let row: TerminalPackageOpening = openings[idx];
+            let row: TerminalPackageOpening = openings[opening_index];
             transition row.witnesses_start <= pool.length {
-                false -> collect_opening_witnesses_step(openings, idx + 1u64, len, pool, out, out_len),
+                false -> collect_opening_witnesses_step(openings, opening_index + 1u64, openings_count, pool, out, out_count),
                 true -> {
                     transition row.witnesses_len <= pool.length - row.witnesses_start {
-                        false -> collect_opening_witnesses_step(openings, idx + 1u64, len, pool, out, out_len),
+                        false -> collect_opening_witnesses_step(openings, opening_index + 1u64, openings_count, pool, out, out_count),
                         true -> {
-                            let next_len: u64 = append_witness_span(pool, row.witnesses_start, row.witnesses_start + row.witnesses_len, out, out_len);
-                            transition next_len <= out.length {
-                                false -> out_len,
-                                true -> collect_opening_witnesses_step(openings, idx + 1u64, len, pool, out, next_len)
+                            let next_count: u64 = append_witness_span(pool, row.witnesses_start, row.witnesses_start + row.witnesses_len, out, out_count);
+                            transition next_count <= out.length {
+                                false -> out_count,
+                                true -> collect_opening_witnesses_step(openings, opening_index + 1u64, openings_count, pool, out, next_count)
                             }
                         }
                     }
@@ -197,11 +197,10 @@ public machine collect_abstract_witnesses(
 ) -> u64
     requires schemas_len <= schemas.length
     requires openings_len <= openings.length
-    terminates?
 {
-    let n1: u64 = collect_schema_witnesses_step(schemas, 0u64, schemas_len, witness_pool, out, 0u64);
-    transition n1 <= out.length {
-        false -> n1,
-        true -> collect_opening_witnesses_step(openings, 0u64, openings_len, witness_pool, out, n1)
+    let schema_witness_count: u64 = collect_schema_witnesses_step(schemas, 0u64, schemas_len, witness_pool, out, 0u64);
+    transition schema_witness_count <= out.length {
+        false -> schema_witness_count,
+        true -> collect_opening_witnesses_step(openings, 0u64, openings_len, witness_pool, out, schema_witness_count)
     }
 }

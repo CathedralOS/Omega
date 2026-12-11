@@ -72,34 +72,34 @@ machine classify_op_reach(
 machine capture_block_ops_step(
     block_id: u64,
     ops: @[OperationReachRow],
-    idx: u64,
-    end: u64,
+    operation_index: u64,
+    span_end: u64,
     out: @mutable [UnoptimizedBehaviorOp],
-    out_len: u64
+    out_count: u64
 ) -> u64
-    requires idx <= end
-    requires end <= ops.length
-    requires out_len <= out.length
-    terminates?
+    requires operation_index <= span_end
+    requires span_end <= ops.length
+    requires out_count <= out.length
+    terminates by span_end - operation_index
 {
-    transition idx == end {
-        true -> out_len,
+    transition operation_index == span_end {
+        true -> out_count,
         false -> {
-            let op: OperationReachRow = ops[idx];
-            let record_kind: u8 = classify_op_reach(op);
+            let operation_row: OperationReachRow = ops[operation_index];
+            let record_kind: u8 = classify_op_reach(operation_row);
             transition record_kind == 0u8 {
-                true -> capture_block_ops_step(block_id, ops, idx + 1u64, end, out, out_len),
+                true -> capture_block_ops_step(block_id, ops, operation_index + 1u64, span_end, out, out_count),
                 false -> {
-                    transition out_len < out.length {
-                        false -> out_len,
+                    transition out_count < out.length {
+                        false -> out_count,
                         true -> {
-                            out[out_len] = UnoptimizedBehaviorOp {
+                            out[out_count] = UnoptimizedBehaviorOp {
                                 kind: record_kind,
                                 block_id: block_id,
-                                site_id: op.operation_id,
-                                target_or_cause: op.target_id
+                                site_id: operation_row.operation_id,
+                                target_or_cause: operation_row.target_id
                             };
-                            capture_block_ops_step(block_id, ops, idx + 1u64, end, out, out_len + 1u64)
+                            capture_block_ops_step(block_id, ops, operation_index + 1u64, span_end, out, out_count + 1u64)
                         }
                     }
                 }
@@ -111,33 +111,33 @@ machine capture_block_ops_step(
 machine capture_cleanups_step(
     block_id: u64,
     cleanups: @[CleanupActionRow],
-    idx: u64,
-    end: u64,
+    cleanup_index: u64,
+    span_end: u64,
     out: @mutable [UnoptimizedBehaviorOp],
-    out_len: u64
+    out_count: u64
 ) -> u64
-    requires idx <= end
-    requires end <= cleanups.length
-    requires out_len <= out.length
-    terminates?
+    requires cleanup_index <= span_end
+    requires span_end <= cleanups.length
+    requires out_count <= out.length
+    terminates by span_end - cleanup_index
 {
-    transition idx == end {
-        true -> out_len,
+    transition cleanup_index == span_end {
+        true -> out_count,
         false -> {
-            let act: CleanupActionRow = cleanups[idx];
-            transition act.is_invoke_owned {
-                false -> capture_cleanups_step(block_id, cleanups, idx + 1u64, end, out, out_len),
+            let action: CleanupActionRow = cleanups[cleanup_index];
+            transition action.is_invoke_owned {
+                false -> capture_cleanups_step(block_id, cleanups, cleanup_index + 1u64, span_end, out, out_count),
                 true -> {
-                    transition out_len < out.length {
-                        false -> out_len,
+                    transition out_count < out.length {
+                        false -> out_count,
                         true -> {
-                            out[out_len] = UnoptimizedBehaviorOp {
+                            out[out_count] = UnoptimizedBehaviorOp {
                                 kind: BEHAVIOR_NOMINAL_CLEANUP,
                                 block_id: block_id,
                                 site_id: 0u64,
-                                target_or_cause: act.cleanup_machine
+                                target_or_cause: action.cleanup_machine
                             };
-                            capture_cleanups_step(block_id, cleanups, idx + 1u64, end, out, out_len + 1u64)
+                            capture_cleanups_step(block_id, cleanups, cleanup_index + 1u64, span_end, out, out_count + 1u64)
                         }
                     }
                 }
@@ -223,7 +223,6 @@ machine capture_block_ops_checked(
     out_len: u64
 ) -> u64
     requires out_len <= out.length
-    terminates?
 {
     transition blk.ops_start <= ops.length {
         false -> out_len,
@@ -243,7 +242,6 @@ machine capture_block_cleanups_checked(
     out_len: u64
 ) -> u64
     requires out_len <= out.length
-    terminates?
 {
     transition blk.cleanups_start <= cleanups.length {
         false -> out_len,
@@ -258,39 +256,39 @@ machine capture_block_cleanups_checked(
 
 machine capture_blocks_step(
     blocks: @[BlockBehaviorSummary],
-    idx: u64,
-    len: u64,
+    block_index: u64,
+    blocks_count: u64,
     ops: @[OperationReachRow],
     cleanups: @[CleanupActionRow],
     out: @mutable [UnoptimizedBehaviorOp],
-    out_len: u64
+    out_count: u64
 ) -> u64
-    requires idx <= len
-    requires len <=
+    requires block_index <= blocks_count
+    requires blocks_count <=
     blocks.length
-    requires out_len <= out.length
-    terminates?
+    requires out_count <= out.length
+    terminates by blocks_count - block_index
 {
-    transition idx == len {
-        true -> out_len,
+    transition block_index == blocks_count {
+        true -> out_count,
         false -> {
-            let blk: BlockBehaviorSummary = blocks[idx];
-            let n1: u64 = capture_block_ops_checked(blk, ops, out, out_len);
-            transition n1 <= out.length {
-                false -> out_len,
+            let block_summary: BlockBehaviorSummary = blocks[block_index];
+            let after_ops_count: u64 = capture_block_ops_checked(block_summary, ops, out, out_count);
+            transition after_ops_count <= out.length {
+                false -> out_count,
                 true -> {
-                    let n2: u64 = emit_terminator_reach(blk, out, n1);
-                    transition n2 <= out.length {
-                        false -> n1,
+                    let after_reach_count: u64 = emit_terminator_reach(block_summary, out, after_ops_count);
+                    transition after_reach_count <= out.length {
+                        false -> after_ops_count,
                         true -> {
-                            let n3: u64 = emit_terminator_crash(blk, out, n2);
-                            transition n3 <= out.length {
-                                false -> n2,
+                            let after_crash_count: u64 = emit_terminator_crash(block_summary, out, after_reach_count);
+                            transition after_crash_count <= out.length {
+                                false -> after_reach_count,
                                 true -> {
-                                    let n4: u64 = capture_block_cleanups_checked(blk, cleanups, out, n3);
-                                    transition n4 <= out.length {
-                                        false -> n3,
-                                        true -> capture_blocks_step(blocks, idx + 1u64, len, ops, cleanups, out, n4)
+                                    let after_cleanups_count: u64 = capture_block_cleanups_checked(block_summary, cleanups, out, after_crash_count);
+                                    transition after_cleanups_count <= out.length {
+                                        false -> after_crash_count,
+                                        true -> capture_blocks_step(blocks, block_index + 1u64, blocks_count, ops, cleanups, out, after_cleanups_count)
                                     }
                                 }
                             }
@@ -312,7 +310,6 @@ public machine capture_unoptimized_behavior(
 ) -> u64
     requires blocks_len <=
     blocks.length
-    terminates?
 {
     capture_blocks_step(blocks, 0u64, blocks_len, ops, cleanups, out, 0u64)
 }

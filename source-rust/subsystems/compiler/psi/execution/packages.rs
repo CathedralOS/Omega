@@ -79,10 +79,81 @@ impl TerminalPackageCatalog {
         for row in &self.openings {
             types.extend_from_slice(&row.witnesses);
         }
-        if types.len() > 1 {
-            types.sort_unstable();
+        if types.len() > 1 && !types.windows(2).all(|pair| pair[0] < pair[1]) {
+            if !types.windows(2).all(|pair| pair[0] <= pair[1]) {
+                types.sort_unstable();
+            }
             types.dedup();
         }
         types
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn abstract_witnesses_deduplicates_and_preserves_sorted_fast_path() {
+        let sorted_catalog = TerminalPackageCatalog {
+            schemas: vec![TerminalPackageSchema {
+                record: StructuralTypeId::new(1).unwrap(),
+                witnesses: vec![
+                    StructuralTypeId::new(2).unwrap(),
+                    StructuralTypeId::new(4).unwrap(),
+                ],
+            }],
+            openings: vec![TerminalPackageOpening {
+                machine: MachineId::new(1).unwrap(),
+                record: StructuralTypeId::new(1).unwrap(),
+                subject: crate::StructuralArgument {
+                    place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+                    access: crate::StructuralAccess::SharedBorrow,
+                    path: Vec::new(),
+                },
+                witnesses: vec![StructuralTypeId::new(7).unwrap()],
+            }],
+            sites: Vec::new(),
+        };
+        assert_eq!(
+            sorted_catalog.abstract_witnesses(),
+            vec![
+                StructuralTypeId::new(2).unwrap(),
+                StructuralTypeId::new(4).unwrap(),
+                StructuralTypeId::new(7).unwrap(),
+            ]
+        );
+
+        let unsorted_catalog = TerminalPackageCatalog {
+            schemas: vec![TerminalPackageSchema {
+                record: StructuralTypeId::new(1).unwrap(),
+                witnesses: vec![
+                    StructuralTypeId::new(7).unwrap(),
+                    StructuralTypeId::new(2).unwrap(),
+                ],
+            }],
+            openings: vec![TerminalPackageOpening {
+                machine: MachineId::new(1).unwrap(),
+                record: StructuralTypeId::new(1).unwrap(),
+                subject: crate::StructuralArgument {
+                    place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+                    access: crate::StructuralAccess::SharedBorrow,
+                    path: Vec::new(),
+                },
+                witnesses: vec![
+                    StructuralTypeId::new(2).unwrap(),
+                    StructuralTypeId::new(4).unwrap(),
+                ],
+            }],
+            sites: Vec::new(),
+        };
+        assert_eq!(
+            unsorted_catalog.abstract_witnesses(),
+            vec![
+                StructuralTypeId::new(2).unwrap(),
+                StructuralTypeId::new(4).unwrap(),
+                StructuralTypeId::new(7).unwrap(),
+            ]
+        );
     }
 }

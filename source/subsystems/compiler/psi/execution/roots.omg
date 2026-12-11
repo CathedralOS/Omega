@@ -51,18 +51,18 @@ public data RetainedRootResult [copy] {
 
 machine nominal_resolve_step(
     machines: @[ModuleMachineEntry],
-    idx: u64,
-    len: u64,
+    machine_index: u64,
+    machines_count: u64,
     target_hash: u64,
     match_count: u64,
     first_machine: u32
 ) -> NominalResolveResult
-    requires idx <= len
-    requires len <= machines.length
-    requires match_count <= idx
-    terminates?
+    requires machine_index <= machines_count
+    requires machines_count <= machines.length
+    requires match_count <= machine_index
+    terminates by machines_count - machine_index
 {
-    transition idx == len {
+    transition machine_index == machines_count {
         true -> {
             transition match_count == 1u64 {
                 true -> NominalResolveResult {
@@ -78,12 +78,12 @@ machine nominal_resolve_step(
             }
         },
         false -> {
-            let entry: ModuleMachineEntry = machines[idx];
+            let entry: ModuleMachineEntry = machines[machine_index];
             transition entry.has_declaration && entry.declaration.machine_id_hash == target_hash {
                 true -> {
                     let chosen: u32 = match_count_choose(match_count, first_machine, entry.machine_id);
-                    transition match_count < len {
-                        true -> nominal_resolve_step(machines, idx + 1u64, len, target_hash, match_count + 1u64, chosen),
+                    transition match_count < machines_count {
+                        true -> nominal_resolve_step(machines, machine_index + 1u64, machines_count, target_hash, match_count + 1u64, chosen),
                         false -> NominalResolveResult {
                                 status: NOMINAL_MULTIPLICITY,
                                 machine_id: 0u32,
@@ -91,7 +91,7 @@ machine nominal_resolve_step(
                             }
                     }
                 },
-                false -> nominal_resolve_step(machines, idx + 1u64, len, target_hash, match_count, first_machine)
+                false -> nominal_resolve_step(machines, machine_index + 1u64, machines_count, target_hash, match_count, first_machine)
             }
         }
     }
@@ -110,11 +110,10 @@ machine match_count_choose(
 
 public machine nominal_root_resolve(
     machines: @[ModuleMachineEntry],
-    len: u64,
+    machines_count: u64,
     target_hash: u64
 ) -> NominalResolveResult
-    requires len <= machines.length
-    terminates?
+    requires machines_count <= machines.length
 {
     transition target_hash == 0u64 {
         true -> NominalResolveResult {
@@ -122,7 +121,7 @@ public machine nominal_root_resolve(
                 machine_id: 0u32,
                 multiplicity: 0u64
             },
-        false -> nominal_resolve_step(machines, 0u64, len, target_hash, 0u64, 0u32)
+        false -> nominal_resolve_step(machines, 0u64, machines_count, target_hash, 0u64, 0u32)
     }
 }
 
@@ -163,17 +162,17 @@ public machine prepare_terminal_root_request(
 
 machine retained_resolve_step(
     machines: @[ModuleMachineEntry],
-    idx: u64,
-    len: u64,
+    machine_index: u64,
+    machines_count: u64,
     identity_hash: u64,
     found: bool,
     found_machine: u32
 ) -> RetainedRootResult
-    requires idx <= len
-    requires len <= machines.length
-    terminates?
+    requires machine_index <= machines_count
+    requires machines_count <= machines.length
+    terminates by machines_count - machine_index
 {
-    transition idx == len {
+    transition machine_index == machines_count {
         true -> {
             transition found {
                 true -> RetainedRootResult { status: RETAINED_OK, machine_id: found_machine },
@@ -181,15 +180,15 @@ machine retained_resolve_step(
             }
         },
         false -> {
-            let entry: ModuleMachineEntry = machines[idx];
+            let entry: ModuleMachineEntry = machines[machine_index];
             transition entry.has_declaration && entry.declaration.full_identity_hash == identity_hash {
                 true -> {
                     transition found {
                         true -> RetainedRootResult { status: RETAINED_AMBIGUOUS, machine_id: 0u32 },
-                        false -> retained_resolve_step(machines, idx + 1u64, len, identity_hash, true, entry.machine_id)
+                        false -> retained_resolve_step(machines, machine_index + 1u64, machines_count, identity_hash, true, entry.machine_id)
                     }
                 },
-                false -> retained_resolve_step(machines, idx + 1u64, len, identity_hash, found, found_machine)
+                false -> retained_resolve_step(machines, machine_index + 1u64, machines_count, identity_hash, found, found_machine)
             }
         }
     }
@@ -198,17 +197,16 @@ machine retained_resolve_step(
 public machine retained_root_resolve(
     req: TerminalRootRequest,
     machines: @[ModuleMachineEntry],
-    len: u64
+    machines_count: u64
 ) -> RetainedRootResult
-    requires len <= machines.length
-    terminates?
+    requires machines_count <= machines.length
 {
     transition req.decl_kind == ROOT_DECL_UNAVAILABLE {
         true -> RetainedRootResult { status: RETAINED_UNAVAILABLE, machine_id: 0u32 },
         false -> {
             transition req.decl_kind == ROOT_DECL_MISSING {
                 true -> RetainedRootResult { status: RETAINED_MISSING_DECL, machine_id: 0u32 },
-                false -> retained_resolve_step(machines, 0u64, len, req.declaration.full_identity_hash, false, 0u32)
+                false -> retained_resolve_step(machines, 0u64, machines_count, req.declaration.full_identity_hash, false, 0u32)
             }
         }
     }
