@@ -40,58 +40,99 @@ impl BlockDominance {
             }
         };
         let entry = position(function.entry_block)?;
-        // Successors are resolved only for blocks the entry reaches.
-        let mut successors: Vec<Vec<usize>> = vec![Vec::new(); block_count];
-        let resolve =
-            |block: usize, successors: &mut Vec<Vec<usize>>| -> Result<(), RuntimeSpillError> {
-                for successor in control(&function.blocks[block].terminator)
-                    .1
-                    .into_iter()
-                    .flatten()
-                {
-                    successors[block].push(position(successor.block)?);
-                }
-                Ok(())
-            };
-        let mut visited = vec![false; block_count];
+        if block_count == 1 {
+            for successor in control(&function.blocks[entry].terminator)
+                .1
+                .into_iter()
+                .flatten()
+            {
+                position(successor.block)?;
+            }
+            return Ok(Self {
+                function: function_index,
+                enter: vec![0],
+                exit: vec![1],
+            });
+        }
+        const NO_BLOCK: u32 = u32::MAX;
+        // Every SelectedTerminator has at most 2 successors (`[Option<&SelectedSuccessor>; 2]`),
+        // so successors fit in one flat array instead of `block_count` heap Vecs.
+        let mut successors = vec![[NO_BLOCK; 2]; block_count];
+        let mut pred_offsets = vec![0u32; block_count + 1];
+        let resolve = |block: usize,
+                       successors: &mut [[u32; 2]],
+                       pred_offsets: &mut [u32]|
+         -> Result<(), RuntimeSpillError> {
+            for (slot, successor) in control(&function.blocks[block].terminator)
+                .1
+                .into_iter()
+                .flatten()
+                .enumerate()
+            {
+                let target = position(successor.block)?;
+                successors[block][slot] = target as u32;
+                pred_offsets[target + 1] += 1;
+            }
+            Ok(())
+        };
+        // `rank[b] == NO_BLOCK` means unvisited; set to `0` on discovery and then
+        // overwritten with reverse postorder rank after DFS finishes.
+        let mut rank = vec![NO_BLOCK; block_count];
         let mut postorder = Vec::with_capacity(block_count);
-        let mut walk: Vec<(usize, usize)> = vec![(entry, 0)];
-        visited[entry] = true;
-        resolve(entry, &mut successors)?;
+        let mut walk: Vec<(u32, u32)> = Vec::with_capacity(block_count.min(64));
+        rank[entry] = 0;
+        resolve(entry, &mut successors, &mut pred_offsets)?;
+        walk.push((entry as u32, 0));
         while let Some(&(block, next)) = walk.last() {
-            if let Some(&successor) = successors[block].get(next) {
+            let b = block as usize;
+            let next_idx = next as usize;
+            let succ = if next_idx < 2 {
+                successors[b][next_idx]
+            } else {
+                NO_BLOCK
+            };
+            if succ != NO_BLOCK {
                 if let Some(top) = walk.last_mut() {
                     top.1 += 1;
                 }
-                if !visited[successor] {
-                    visited[successor] = true;
-                    resolve(successor, &mut successors)?;
-                    walk.push((successor, 0));
+                let s = succ as usize;
+                if rank[s] == NO_BLOCK {
+                    rank[s] = 0;
+                    resolve(s, &mut successors, &mut pred_offsets)?;
+                    walk.push((succ, 0));
                 }
             } else {
                 postorder.push(block);
                 walk.pop();
             }
         }
-        let mut rank = vec![u32::MAX; block_count];
         for (order, &block) in postorder.iter().rev().enumerate() {
-            rank[block] = order as u32;
+            rank[block as usize] = order as u32;
         }
-        let mut predecessors: Vec<Vec<usize>> = vec![Vec::new(); block_count];
+        for i in 0..block_count {
+            pred_offsets[i + 1] += pred_offsets[i];
+        }
+        let mut pred_cursors = pred_offsets[..block_count].to_vec();
+        let mut pred_edges = vec![0u32; pred_offsets[block_count] as usize];
         for &block in &postorder {
-            for &successor in &successors[block] {
-                predecessors[successor].push(block);
+            for &succ in &successors[block as usize] {
+                if succ == NO_BLOCK {
+                    break;
+                }
+                let c = &mut pred_cursors[succ as usize];
+                pred_edges[*c as usize] = block;
+                *c += 1;
             }
         }
-        let mut immediate = vec![usize::MAX; block_count];
-        immediate[entry] = entry;
-        let intersect = |immediate: &[usize], mut left: usize, mut right: usize| {
+        let mut immediate = vec![NO_BLOCK; block_count];
+        immediate[entry] = entry as u32;
+        let intersect = |immediate: &[u32], mut left: u32, mut right: u32| {
             while left != right {
-                while rank[left] > rank[right] {
-                    left = immediate[left];
+                while rank[left as usize] > rank[right as usize] {
+                    left = immediate[left as usize];
                 }
-                while rank[right] > rank[left] {
-                    right = immediate[right];
+                while rank[right as usize] > rank[left as usize] {
+                    right = immediate[right as usize];
                 }
             }
             left
@@ -100,48 +141,58 @@ impl BlockDominance {
         while changed {
             changed = false;
             for &block in postorder.iter().rev() {
-                if block == entry {
+                let b = block as usize;
+                if b == entry {
                     continue;
                 }
-                let mut chosen = usize::MAX;
-                for &predecessor in &predecessors[block] {
-                    if immediate[predecessor] == usize::MAX {
+                let start = pred_offsets[b] as usize;
+                let end = pred_offsets[b + 1] as usize;
+                let mut chosen = NO_BLOCK;
+                for &predecessor in &pred_edges[start..end] {
+                    if immediate[predecessor as usize] == NO_BLOCK {
                         continue;
                     }
-                    chosen = if chosen == usize::MAX {
+                    chosen = if chosen == NO_BLOCK {
                         predecessor
                     } else {
                         intersect(&immediate, predecessor, chosen)
                     };
                 }
-                if chosen != immediate[block] {
-                    immediate[block] = chosen;
+                if chosen != immediate[b] {
+                    immediate[b] = chosen;
                     changed = true;
                 }
             }
         }
-        let mut children: Vec<Vec<usize>> = vec![Vec::new(); block_count];
+        // Intrusive linked-list dominator children (`first_child` / `next_sibling`)
+        // avoids `block_count` child Vec allocations.
+        let mut first_child = vec![NO_BLOCK; block_count];
+        let mut next_sibling = vec![NO_BLOCK; block_count];
         for &block in &postorder {
-            if block != entry {
-                children[immediate[block]].push(block);
+            let b = block as usize;
+            if b != entry {
+                let parent = immediate[b] as usize;
+                next_sibling[b] = first_child[parent];
+                first_child[parent] = block;
             }
         }
         let mut enter = vec![Self::UNREACHED; block_count];
         let mut exit = vec![Self::UNREACHED; block_count];
         let mut counter = 0u32;
-        let mut walk: Vec<(usize, usize)> = vec![(entry, 0)];
+        walk.clear();
         enter[entry] = counter;
-        while let Some(&(block, next)) = walk.last() {
-            if let Some(&child) = children[block].get(next) {
+        walk.push((entry as u32, first_child[entry]));
+        while let Some(&(block, next_child)) = walk.last() {
+            if next_child != NO_BLOCK {
                 if let Some(top) = walk.last_mut() {
-                    top.1 += 1;
+                    top.1 = next_sibling[next_child as usize];
                 }
                 counter += 1;
-                enter[child] = counter;
-                walk.push((child, 0));
+                enter[next_child as usize] = counter;
+                walk.push((next_child, first_child[next_child as usize]));
             } else {
                 counter += 1;
-                exit[block] = counter;
+                exit[block as usize] = counter;
                 walk.pop();
             }
         }
@@ -201,4 +252,142 @@ pub(crate) fn require_dominated_uses(
         return Err(RuntimeSpillError::UnsupportedUse);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunctionContracts,
+        SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+        SelectedInstructionProvenance, SelectedSuccessor, SelectedSuccessorRole,
+        SelectedTerminator,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId, MachineId};
+    use std::sync::Arc;
+
+    fn term_inst(id: u32, kind: SelectedInstructionKind) -> SelectedInstruction {
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: register_model::RegisterConstraintKey::instruction(0),
+            operands: vec![],
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    }
+
+    fn succ(target: u32) -> SelectedSuccessor {
+        SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: Some(EdgeId::new(1).unwrap()),
+            source_target: BlockId::new(u64::from(target + 1)).unwrap(),
+            block: SelectedBlockId(target),
+            work: vec![],
+            bindings: vec![],
+            structural_bindings: vec![],
+            structural_case: None,
+        }
+    }
+
+    fn mk_fn(blocks: Vec<SelectedBlock>) -> SelectedFunction {
+        SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                structural_block_parameters: vec![],
+                local_storage_slots: vec![],
+                outgoing_arguments: vec![],
+                calls: vec![],
+                normalized_foreign_calls: vec![],
+                memory_accesses: vec![],
+                virtual_registers: vec![],
+                boundary_settlements: vec![],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: blocks.into(),
+        }
+    }
+
+    fn mk_block(id: u32, terminator: SelectedTerminator) -> SelectedBlock {
+        SelectedBlock {
+            id: SelectedBlockId(id),
+            origin: SelectedBlockOrigin::Source(BlockId::new(u64::from(id + 1)).unwrap()),
+            instructions: vec![],
+            terminator,
+        }
+    }
+
+    #[test]
+    fn flat_dominance_handles_single_block_diamond_loop_and_unreachable() {
+        // Single-block fast path (return).
+        let single = mk_fn(vec![mk_block(
+            0,
+            SelectedTerminator::Return {
+                psi_return_edge: EdgeId::new(1).unwrap(),
+                instruction: term_inst(0, SelectedInstructionKind::ReturnUnit),
+            },
+        )]);
+        let dom1 = BlockDominance::of_function(0, &single).unwrap();
+        assert!(dom1.is_reachable(0));
+        assert!(dom1.dominates(0, 0));
+
+        // Diamond + loop back-edge + unreachable block 4:
+        // b0 -> {b1, b2}, b1 -> b3, b2 -> b3, b3 -> {b0, b3}, b4 unreachable.
+        let cfg = mk_fn(vec![
+            mk_block(
+                0,
+                SelectedTerminator::ConditionalBranch {
+                    instruction: term_inst(10, SelectedInstructionKind::Jump),
+                    when_nonzero: succ(1),
+                    when_zero: succ(2),
+                },
+            ),
+            mk_block(
+                1,
+                SelectedTerminator::Jump {
+                    instruction: term_inst(11, SelectedInstructionKind::Jump),
+                    successor: succ(3),
+                },
+            ),
+            mk_block(
+                2,
+                SelectedTerminator::Jump {
+                    instruction: term_inst(12, SelectedInstructionKind::Jump),
+                    successor: succ(3),
+                },
+            ),
+            mk_block(
+                3,
+                SelectedTerminator::ConditionalBranch {
+                    instruction: term_inst(13, SelectedInstructionKind::Jump),
+                    when_nonzero: succ(0),
+                    when_zero: succ(3),
+                },
+            ),
+            mk_block(
+                4,
+                SelectedTerminator::Return {
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                    instruction: term_inst(14, SelectedInstructionKind::ReturnUnit),
+                },
+            ),
+        ]);
+        let dom = BlockDominance::of_function(2, &cfg).unwrap();
+        assert_eq!(dom.function(), 2);
+        assert!(dom.dominates(0, 1));
+        assert!(dom.dominates(0, 2));
+        assert!(dom.dominates(0, 3));
+        assert!(!dom.dominates(1, 3));
+        assert!(!dom.dominates(2, 3));
+        assert!(!dom.is_reachable(4));
+        assert!(!dom.dominates(0, 4));
+        // Unreachable block 4 is admitted by require_dominated_uses, while b1 does not dominate b3.
+        assert!(require_dominated_uses(&dom, 2, &cfg, 0, &[1, 3, 4]).is_ok());
+        assert!(require_dominated_uses(&dom, 2, &cfg, 1, &[3]).is_err());
+    }
 }
