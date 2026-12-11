@@ -106,17 +106,16 @@ where
         import: &BoundaryMachineDeclaration,
         function: F,
     ) -> Result<Self, TerminalAdapterError> {
-        let signature = TerminalImportSignature::from(import);
-        require_normal_completion(&signature)?;
-        if !signature.structural_parameters.is_empty() {
+        require_normal_completion(import.completion)?;
+        if !import.structural_parameters.is_empty() {
             return Err(TerminalAdapterError::StructuralParametersUnsupported);
         }
-        let result_scalar_type = signature
+        let result_scalar_type = import
             .result
             .scalar()
             .ok_or(TerminalAdapterError::ResultKindUnsupported)?;
         Ok(Self {
-            signature,
+            signature: TerminalImportSignature::from(import),
             result_scalar_type,
             function,
             contained: false,
@@ -138,6 +137,10 @@ where
 {
     fn implemented_signature(&self) -> TerminalImportSignature {
         self.signature.clone()
+    }
+
+    fn serves_contained_execution(&self) -> bool {
+        self.contained
     }
 }
 
@@ -185,16 +188,15 @@ where
         import: &BoundaryMachineDeclaration,
         function: F,
     ) -> Result<Self, TerminalAdapterError> {
-        let signature = TerminalImportSignature::from(import);
-        require_normal_completion(&signature)?;
-        if !signature.structural_parameters.is_empty() {
+        require_normal_completion(import.completion)?;
+        if !import.structural_parameters.is_empty() {
             return Err(TerminalAdapterError::StructuralParametersUnsupported);
         }
-        if !signature.result.is_unit() {
+        if !import.result.is_unit() {
             return Err(TerminalAdapterError::ResultKindUnsupported);
         }
         Ok(Self {
-            signature,
+            signature: TerminalImportSignature::from(import),
             function,
             contained: false,
         })
@@ -237,10 +239,8 @@ where
     }
 }
 
-fn require_normal_completion(
-    signature: &TerminalImportSignature,
-) -> Result<(), TerminalAdapterError> {
-    match signature.completion {
+fn require_normal_completion(completion: BoundaryCompletion) -> Result<(), TerminalAdapterError> {
+    match completion {
         BoundaryCompletion::NormalReturn => Ok(()),
         BoundaryCompletion::External(kind) => {
             Err(TerminalAdapterError::ExternalCompletionUnsupported { kind })
@@ -263,5 +263,50 @@ fn check_scalar_arguments(
         Err(TerminalEffectRejection::new(
             "boundary call arguments do not match the bound signature",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scalar_declaration() -> BoundaryMachineDeclaration {
+        BoundaryMachineDeclaration {
+            completion: BoundaryCompletion::NormalReturn,
+            parameter_order: vec![terminal_psi::BoundaryParameterKind::Scalar],
+            scalar_parameters: vec![ScalarType::Boolean],
+            structural_parameters: Vec::new(),
+            result: BoundaryMachineResult::Scalar(ScalarType::Boolean.into()),
+            ..crate::boundary::effects::boundary_predicates::tests::idle_boundary()
+        }
+    }
+
+    #[test]
+    fn scalar_import_for_contained_execution_reports_contained_flag() {
+        let declaration = scalar_declaration();
+        let default_adapter = TerminalScalarImport::for_import(&declaration, |_| {
+            Ok(TerminalScalarValue::Boolean(true))
+        })
+        .unwrap();
+        assert!(!default_adapter.serves_contained_execution());
+
+        let contained_adapter = default_adapter.for_contained_execution();
+        assert!(contained_adapter.serves_contained_execution());
+
+        let mut external_declaration = scalar_declaration();
+        external_declaration.completion =
+            BoundaryCompletion::External(ExternalCompletionKind::ProcessExit);
+        assert!(matches!(
+            TerminalScalarImport::for_import(&external_declaration, |_| {
+                Ok(TerminalScalarValue::Boolean(true))
+            }),
+            Err(TerminalAdapterError::ExternalCompletionUnsupported {
+                kind: ExternalCompletionKind::ProcessExit
+            })
+        ));
+        assert!(matches!(
+            TerminalUnitImport::for_import(&declaration, |_| Ok(())),
+            Err(TerminalAdapterError::ResultKindUnsupported)
+        ));
     }
 }
