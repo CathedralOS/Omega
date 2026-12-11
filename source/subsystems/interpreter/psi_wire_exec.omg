@@ -9,9 +9,7 @@ public machine decode_blk_row(
     buf: @mutable |pw_cod|::PsiBuffer,
     m: @mutable |pw_cod|::PsiModule,
     prev_bid: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let bid: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
     let bpcnt: |pw_cod|::ReadU32 = |pw_cod|::r_u32(buf);
     let ocnt: |pw_cod|::ReadU32 = |pw_cod|::r_u32(buf);
@@ -26,9 +24,7 @@ public machine decode_blk_row(
         bid: u64,
         bpcnt: u64,
         ocnt: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         let rem: u64 = match buf.pos <= buf.len {
             true -> buf.len - buf.pos,
             _ -> 0
@@ -50,7 +46,6 @@ public machine decode_blk_row(
         ocnt: u64
     ) -> u64
         requires m.blk_count < |pw_cod|::PSI_MAX_BLKS - 1, m.op_count < |pw_cod|::PSI_MAX_OPS, ocnt <= |pw_cod|::PSI_MAX_OPS
-        terminates?
     {
         let bslot: u64 = m.blk_count + 1;
         let first_op: u64 = m.op_count + 1;
@@ -69,8 +64,8 @@ public machine decode_blk_row(
         ocnt: u64,
         k: u64
     ) -> bool
-        requires ocnt <= |pw_cod|::PSI_MAX_OPS
-        terminates?
+        requires ocnt <= |pw_cod|::PSI_MAX_OPS, k <= ocnt
+        terminates by 2 * (ocnt - k) + 1
     {
         transition k < ocnt {
             true -> step_op(buf, m, ocnt, k),
@@ -84,7 +79,7 @@ public machine decode_blk_row(
         k: u64
     ) -> bool
         requires ocnt <= |pw_cod|::PSI_MAX_OPS, k < ocnt
-        terminates?
+        terminates by 2 * (ocnt - k)
     {
         transition |pw_evl|::decode_op_row(buf, m) {
             true -> walk_ops(buf, m, ocnt, k + 1),
@@ -98,7 +93,6 @@ public machine decode_blk_row(
         bid: u64
     ) -> u64
         requires bslot < |pw_cod|::PSI_MAX_BLKS
-        terminates?
     {
         let t: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
         transition t.ok {
@@ -114,7 +108,6 @@ public machine decode_blk_row(
         ttag: u8
     ) -> u64
         requires bslot < |pw_cod|::PSI_MAX_BLKS
-        terminates?
     {
         transition |pw_cod|::is_valid_psi_term_tag(ttag) {
             true -> read_term_body(buf, m, bslot, bid, ttag),
@@ -129,7 +122,6 @@ public machine decode_blk_row(
         ttag: u8
     ) -> u64
         requires bslot < |pw_cod|::PSI_MAX_BLKS
-        terminates?
     {
         m.blk_term_tag[bslot] = ttag;
         m.blk_term_arg0[bslot] = 0;
@@ -152,7 +144,6 @@ public machine decode_blk_row(
         bid: u64
     ) -> u64
         requires bslot < |pw_cod|::PSI_MAX_BLKS
-        terminates?
     {
         let eid: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
         let vid: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
@@ -165,9 +156,7 @@ public machine decode_blk_row(
     machine t_ret_unit(
         buf: @mutable |pw_cod|::PsiBuffer,
         bid: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         let eid: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
         let cl: |pw_cod|::ReadU32 = |pw_cod|::r_u32(buf);
         transition eid.ok && cl.ok && cl.val == 0 {
@@ -182,7 +171,6 @@ public machine decode_blk_row(
         bid: u64
     ) -> u64
         requires bslot < |pw_cod|::PSI_MAX_BLKS
-        terminates?
     {
         let eid: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
         let tgt: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
@@ -200,7 +188,6 @@ public machine decode_blk_row(
         bid: u64
     ) -> u64
         requires bslot < |pw_cod|::PSI_MAX_BLKS
-        terminates?
     {
         let cv: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
         let tb: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
@@ -217,7 +204,6 @@ public machine decode_blk_row(
         bid: u64
     ) -> u64
         requires bslot < |pw_cod|::PSI_MAX_BLKS
-        terminates?
     {
         let eid: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
         let bid_b: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
@@ -231,9 +217,7 @@ public machine decode_blk_row(
     machine t_crash(
         buf: @mutable |pw_cod|::PsiBuffer,
         bid: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         let eid: |pw_cod|::ReadU64 = |pw_cod|::r_u64(buf);
         let ck: |pw_cod|::ReadU8 = |pw_cod|::r_u8(buf);
         transition eid.ok && ck.ok && ck.val == 1 {
@@ -248,7 +232,6 @@ public machine decode_blk_row(
         a0: u64
     ) -> u64
         requires bslot < |pw_cod|::PSI_MAX_BLKS
-        terminates?
     {
         m.blk_term_arg0[bslot] = a0;
         bid
@@ -262,7 +245,6 @@ public machine decode_blk_row(
         a2: u64
     ) -> u64
         requires bslot < |pw_cod|::PSI_MAX_BLKS
-        terminates?
     {
         m.blk_term_arg0[bslot] = a0;
         m.blk_term_arg1[bslot] = a1;
@@ -272,9 +254,7 @@ public machine decode_blk_row(
     machine fail_b(
         buf: @mutable |pw_cod|::PsiBuffer,
         code: u8
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         buf.err_code = code;
         buf.ok = false;
         0
@@ -289,7 +269,6 @@ public machine eval_simple_op(
     oidx: u64
 ) -> bool
     requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS
-    terminates?
 {
     let tag: u8 = m.op_tag[oidx];
     let rty: u16 = m.op_res_ty[oidx];
@@ -319,7 +298,6 @@ public machine eval_simple_op(
         offset: u64
     ) -> bool
         requires frame < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         transition handle > 0 && handle <= module.native_code_layout_count && handle <= |pw_cod|::PSI_MAX_NATIVE_CODE_LAYOUTS {
             true -> {
@@ -350,7 +328,6 @@ public machine eval_simple_op(
         pv: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         transition tag {
             1 -> do_set(st, f, dst, |pw_cod|::mask_carrier(rty, imm)),
@@ -427,7 +404,6 @@ public machine eval_simple_op(
         pv: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         transition tag {
             155 ->
@@ -568,7 +544,6 @@ public machine eval_simple_op(
         imm: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let event: u64 = (imm >> 8) & 15;
         let aux: u64 = (imm >> 12) & 15;
@@ -613,7 +588,6 @@ public machine eval_simple_op(
             width: u64
         ) -> bool
             requires f < |pw_cod|::PSI_MAX_FRAMES, addr <= |pw_cod|::PSI_MAX_MEM, width <= |pw_cod|::PSI_MAX_MEM - addr
-            terminates?
         {
             let prior: u64 = |pw_cod|::mem_read_le(st, addr, width);
             transition {
@@ -643,7 +617,6 @@ public machine eval_simple_op(
             width: u64
         ) -> bool
             requires f < |pw_cod|::PSI_MAX_FRAMES, addr <= |pw_cod|::PSI_MAX_MEM, width <= |pw_cod|::PSI_MAX_MEM - addr
-            terminates?
         {
             let pw: u64 in |numeric_policy|::Wrapping = prior as + |numeric_policy|::Wrapping;
             let rw: u64 in |numeric_policy|::Wrapping = rhs as + |numeric_policy|::Wrapping;
@@ -670,7 +643,6 @@ public machine eval_simple_op(
             width: u64
         ) -> bool
             requires f < |pw_cod|::PSI_MAX_FRAMES, addr <= |pw_cod|::PSI_MAX_MEM, width <= |pw_cod|::PSI_MAX_MEM - addr
-            terminates?
         {
             transition first_ca > 0 && first_ca < |pw_cod|::PSI_MAX_CALL_ARGS - 1 {
                 true -> step_cas(m, st, f, dst, first_ca, addr, prior, rty, event, width),
@@ -690,7 +662,6 @@ public machine eval_simple_op(
             width: u64
         ) -> bool
             requires f < |pw_cod|::PSI_MAX_FRAMES, addr <= |pw_cod|::PSI_MAX_MEM, width <= |pw_cod|::PSI_MAX_MEM - addr, first_ca < |pw_cod|::PSI_MAX_CALL_ARGS - 1
-            terminates?
         {
             let exp: u64 = |pw_cod|::get_val(st, f, m.call_args[first_ca]);
             let des: u64 = |pw_cod|::get_val(st, f, m.call_args[first_ca + 1]);
@@ -729,7 +700,6 @@ public machine eval_simple_op(
         mid: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         transition mid > 0 && (mid & |pw_cod|::PSI_ADDR_NS_MASK) == 0 {
             true -> do_set(st, f, dst, |pw_cod|::PSI_ADDR_CODE_NS | mid),
@@ -744,7 +714,6 @@ public machine eval_simple_op(
         v: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         |pw_cod|::set_val(st, f, dst, v);
         true
@@ -757,7 +726,6 @@ public machine eval_simple_op(
         ptr_flag: u8
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         |pw_cod|::set_val(st, f, dst, v);
         |pw_cod|::set_val_ptr(st, f, dst, ptr_flag);
@@ -771,7 +739,6 @@ public machine eval_simple_op(
         agg_sz: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let cur_end: u64 = st.frame_mem_end[f] as u64;
         let aligned_sz: u64 = match agg_sz <= |pw_cod|::PSI_MAX_MEM - 8 {
@@ -802,7 +769,6 @@ public machine eval_simple_op(
         a2: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let pick: u64 = match cond != 0 {
             true -> a1,
@@ -835,7 +801,6 @@ public machine eval_simple_op(
         imm: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let is_agg: bool = imm == 64 || |pw_cod|::is_agg_ir_type_id(rty);
         let tsz: u64 = |pw_cod|::type_byte_size_m(m, rty);
@@ -875,7 +840,6 @@ public machine eval_simple_op(
         imm: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let is_sig: bool = (imm & 1) != 0;
         let w: u64 = (imm >> 1) & 127;
@@ -909,7 +873,6 @@ public machine eval_simple_op(
         imm: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let is_sig: bool = (imm & 1) != 0;
         let w: u64 = (imm >> 1) & 127;
@@ -944,7 +907,6 @@ public machine eval_simple_op(
         v: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         // An aggregate can own the descriptor itself, as ActivationClaim
         // does, while a slice local stores a pointer to its descriptor.
@@ -962,7 +924,6 @@ public machine eval_simple_op(
         header: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let dest: u64 = |pw_cod|::place_addr(st, f, dst);
         transition |pw_cod|::place_size(st, f, dst) == 16 && dest >= 64 && dest <= |pw_cod|::PSI_MAX_MEM - 16 && header >= 64 && header <= |pw_cod|::PSI_MAX_MEM - 16 {
@@ -985,7 +946,6 @@ public machine eval_simple_op(
         v: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let is_agg: u8 = |pw_cod|::get_val_agg(st, f, src_v);
         match is_agg != 0 {
@@ -1035,7 +995,6 @@ public machine eval_simple_op(
         tag: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let base: u64 = |pw_cod|::place_addr(st, f, dst);
         |pw_cod|::mem_write_le(st, base, 1, tag & 255);
@@ -1051,7 +1010,6 @@ public machine eval_simple_op(
         fc: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let base: u64 = |pw_cod|::place_addr(st, f, dst);
         copy_fields(m, st, f, base, first_ca, fc, 0);
@@ -1066,8 +1024,8 @@ public machine eval_simple_op(
         fc: u64,
         k: u64
     )
-        requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
+        requires f < |pw_cod|::PSI_MAX_FRAMES, k <= |pw_cod|::PSI_MAX_CALL_ARGS
+        terminates by 2 * (|pw_cod|::PSI_MAX_CALL_ARGS - k) + 1
     {
         transition k < fc && k < |pw_cod|::PSI_MAX_CALL_ARGS && first_ca > 0 && first_ca < |pw_cod|::PSI_MAX_CALL_ARGS && k < |pw_cod|::PSI_MAX_CALL_ARGS - first_ca {
             true -> step_cf(m, st, f, base, first_ca, fc, k),
@@ -1085,7 +1043,7 @@ public machine eval_simple_op(
         k: u64
     )
         requires f < |pw_cod|::PSI_MAX_FRAMES, first_ca < |pw_cod|::PSI_MAX_CALL_ARGS, k < |pw_cod|::PSI_MAX_CALL_ARGS, k < |pw_cod|::PSI_MAX_CALL_ARGS - first_ca
-        terminates?
+        terminates by 2 * (|pw_cod|::PSI_MAX_CALL_ARGS - k)
     {
         let vid: u64 = m.call_args[first_ca + k];
         let foff: u64 = m.call_arg_offs[first_ca + k] as u64;
@@ -1111,9 +1069,7 @@ public machine eval_simple_op(
         addr: u64,
         size: u64,
         value: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         // The legacy boundary slot is sixteen bytes. Its inline carrier is
         // stored in the first word, and the unused word is initialized.
         transition size == 16 && addr <= |pw_cod|::PSI_MAX_MEM - 16 {
@@ -1137,7 +1093,6 @@ public machine eval_simple_op(
         imm: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let is_sig: bool = (imm & 256) != 0;
         let src_w: u64 = imm & 255;
@@ -1184,7 +1139,6 @@ public machine eval_simple_op(
         foff_imm: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let is_idx_stride: bool = (foff_imm & 9223372036854775808u64) != 0;
         let is_slice: bool = rty == |psi|::TY_SLICE;
@@ -1271,7 +1225,6 @@ public machine eval_simple_op(
         raw_imm: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let foff: u64 = raw_imm & 4294967295u64;
         let imm_sz: u64 = match (raw_imm & 4611686018427387904u64) == 0 {
@@ -1309,7 +1262,6 @@ public machine eval_simple_op(
         raw_imm: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let foff: u64 = raw_imm & 4294967295u64;
         let imm_sz: u64 = match (raw_imm & 4611686018427387904u64) == 0 {
@@ -1349,7 +1301,6 @@ public machine eval_simple_op(
         extent: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let foff: u64 = raw_imm & 4294967295u64;
         let imm_sz: u64 = match (raw_imm & 4611686018427387904u64) == 0 {
@@ -1444,7 +1395,6 @@ public machine eval_simple_op(
         imm: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let is_deref: bool = (imm & 9223372036854775808u64) != 0;
         let has_bnd: bool = (imm & 4611686018427387904u64) != 0;
@@ -1508,7 +1458,6 @@ public machine eval_simple_op(
         imm: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let is_deref: bool = (imm & 9223372036854775808u64) != 0;
         let has_bnd: bool = (imm & 4611686018427387904u64) != 0;
@@ -1569,7 +1518,6 @@ public machine eval_simple_op(
         imm: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let is_deref: bool = (imm & 9223372036854775808u64) != 0;
         let is_slice: bool = (imm & 4611686018427387904u64) != 0;
@@ -1605,7 +1553,6 @@ public machine eval_simple_op(
         imm: u64
     ) -> bool
         requires f < 1024
-        terminates?
     {
         let lo_v: u64 = (imm >> 16) & 65535u64;
         let hi_v: u64 = imm & 65535u64;
@@ -1666,7 +1613,6 @@ public machine eval_simple_op(
         pred: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         transition hdr_addr <= |pw_cod|::PSI_MAX_MEM && 16 <= |pw_cod|::PSI_MAX_MEM - hdr_addr {
             true -> read_hdr(st, f, dst, hdr_addr, pred),
@@ -1680,7 +1626,6 @@ public machine eval_simple_op(
             pred: u64
         ) -> bool
             requires f < |pw_cod|::PSI_MAX_FRAMES, hdr_addr <= |pw_cod|::PSI_MAX_MEM, 16 <= |pw_cod|::PSI_MAX_MEM - hdr_addr
-            terminates?
         {
             let data_ptr: u64 = |pw_cod|::mem_read_le(st, hdr_addr, 8);
             let len: u64 = |pw_cod|::mem_read_le(st, |pw_cod|::add_addr(hdr_addr, 8), 8);
@@ -1698,7 +1643,6 @@ public machine eval_simple_op(
             pred: u64
         ) -> bool
             requires f < |pw_cod|::PSI_MAX_FRAMES, base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base
-            terminates?
         {
             transition pred {
                 1 -> {
@@ -1756,8 +1700,8 @@ public machine eval_simple_op(
             len: u64,
             i: u64
         ) -> bool
-            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base
-            terminates?
+            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i <= len
+            terminates by 2 * (len - i) + 1
         {
             transition i < len {
                 true -> step_nn(st, base, len, i),
@@ -1770,8 +1714,8 @@ public machine eval_simple_op(
             len: u64,
             i: u64
         ) -> bool
-            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i < len
-            terminates?
+            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i < len
+            terminates by 2 * (len - i)
         {
             transition |pw_cod|::mem_read_le(st, base + i, 1) == 0 {
                 true -> false,
@@ -1784,8 +1728,8 @@ public machine eval_simple_op(
             len: u64,
             i: u64
         ) -> bool
-            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base
-            terminates?
+            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i <= len
+            terminates by 2 * (len - i) + 1
         {
             transition i < len {
                 true -> step_asc(st, base, len, i),
@@ -1798,8 +1742,8 @@ public machine eval_simple_op(
             len: u64,
             i: u64
         ) -> bool
-            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i < len
-            terminates?
+            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i < len
+            terminates by 2 * (len - i)
         {
             transition |pw_cod|::mem_read_le(st, base + i, 1) >= 128 {
                 true -> false,
@@ -1812,8 +1756,8 @@ public machine eval_simple_op(
             len: u64,
             i: u64
         ) -> bool
-            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base
-            terminates?
+            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i <= len
+            terminates by 4 * (len - i) + 3
         {
             transition i < len && i <= |pw_cod|::PSI_MAX_MEM {
                 true -> step_u8(st, base, len, i),
@@ -1826,8 +1770,8 @@ public machine eval_simple_op(
             len: u64,
             i: u64
         ) -> bool
-            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i < len, i <= |pw_cod|::PSI_MAX_MEM
-            terminates?
+            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i < len, i <= |pw_cod|::PSI_MAX_MEM
+            terminates by 4 * (len - i) + 2
         {
             let b0: u64 = |pw_cod|::mem_read_le(st, base + i, 1);
             let rem: u64 = len - i;
@@ -1847,8 +1791,8 @@ public machine eval_simple_op(
             i: u64,
             rem: u64
         ) -> bool
-            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i < len, i <= |pw_cod|::PSI_MAX_MEM, rem == len - i
-            terminates?
+            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i < len, i <= |pw_cod|::PSI_MAX_MEM, rem == len - i
+            terminates by 4 * (len - i) + 1
         {
             transition rem >= 2 {
                 true -> step_2(st, base, len, i),
@@ -1861,8 +1805,8 @@ public machine eval_simple_op(
             len: u64,
             i: u64
         ) -> bool
-            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i <= |pw_cod|::PSI_MAX_MEM
-            terminates?
+            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i <= |pw_cod|::PSI_MAX_MEM, i + 2 <= len
+            terminates by 4 * (len - i)
         {
             let b1: u64 = |pw_cod|::mem_read_le(st, base + i + 1, 1);
             transition b1 >= 128 && b1 <= 191 {
@@ -1878,8 +1822,8 @@ public machine eval_simple_op(
             rem: u64,
             b0: u64
         ) -> bool
-            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i < len, i <= |pw_cod|::PSI_MAX_MEM, rem == len - i
-            terminates?
+            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i < len, i <= |pw_cod|::PSI_MAX_MEM, rem == len - i
+            terminates by 4 * (len - i) + 1
         {
             transition rem >= 3 {
                 true -> step_3(st, base, len, i, b0),
@@ -1893,8 +1837,8 @@ public machine eval_simple_op(
             i: u64,
             b0: u64
         ) -> bool
-            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i <= |pw_cod|::PSI_MAX_MEM
-            terminates?
+            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i <= |pw_cod|::PSI_MAX_MEM, i + 3 <= len
+            terminates by 4 * (len - i)
         {
             let b1: u64 = |pw_cod|::mem_read_le(st, base + i + 1, 1);
             let b2: u64 = |pw_cod|::mem_read_le(st, base + i + 2, 1);
@@ -1919,8 +1863,8 @@ public machine eval_simple_op(
             rem: u64,
             b0: u64
         ) -> bool
-            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i < len, i <= |pw_cod|::PSI_MAX_MEM, rem == len - i
-            terminates?
+            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i < len, i <= |pw_cod|::PSI_MAX_MEM, rem == len - i
+            terminates by 4 * (len - i) + 1
         {
             transition rem >= 4 {
                 true -> step_4(st, base, len, i, b0),
@@ -1934,8 +1878,8 @@ public machine eval_simple_op(
             i: u64,
             b0: u64
         ) -> bool
-            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i <= |pw_cod|::PSI_MAX_MEM
-            terminates?
+            requires base <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM, len <= |pw_cod|::PSI_MAX_MEM - base, i <= |pw_cod|::PSI_MAX_MEM, i + 4 <= len
+            terminates by 4 * (len - i)
         {
             let b1: u64 = |pw_cod|::mem_read_le(st, base + i + 1, 1);
             let b2: u64 = |pw_cod|::mem_read_le(st, base + i + 2, 1);
@@ -1963,7 +1907,6 @@ public machine eval_simple_op(
         src_p: u64
     ) -> bool
         requires f < 1024
-        terminates?
     {
         transition |pw_cod|::is_agg_ir_type_id(rty) {
             true -> {
@@ -1997,7 +1940,6 @@ public machine eval_simple_op(
         imm: u64
     ) -> bool
         requires f < 1024
-        terminates?
     {
         let flags: u64 = imm >> 8;
         let is_sl_to_arr: bool = (flags & |psi|::RECAST_FLAG_SLICE_TO_ARR) != 0;
@@ -2017,7 +1959,6 @@ public machine eval_simple_op(
         imm: u64
     ) -> bool
         requires f < 1024
-        terminates?
     {
         let sm: u64 = (imm >> 12) & 3u64;
         let static_vlen: u64 = (imm >> 14) & 16777215u64;
@@ -2085,9 +2026,7 @@ public machine eval_simple_op(
     machine bswap_val(
         v: u64,
         w: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         transition w {
             2 -> {
                 |pw_cod|::shl_w(v & 255u64, 8) | ((v >> 8) & 255u64)
@@ -2116,7 +2055,6 @@ public machine eval_simple_op(
         imm: u64
     ) -> bool
         requires f < 1024
-        terminates?
     {
         let w: u64 = imm & 255u64;
         let bo: u64 = (imm >> 8) & 255u64;
@@ -2160,7 +2098,6 @@ public machine eval_simple_op(
         imm: u64
     ) -> bool
         requires f < 1024
-        terminates?
     {
         let w: u64 = imm & 255u64;
         let bo: u64 = (imm >> 8) & 255u64;
@@ -2198,7 +2135,6 @@ public machine eval_simple_op(
         imm: u64
     ) -> bool
         requires f < 1024
-        terminates?
     {
         let lsb: u64 = (imm >> 16) & 65535u64;
         let w: u64 = imm & 65535u64;
@@ -2221,7 +2157,6 @@ public machine eval_simple_op(
         imm: u64
     ) -> bool
         requires f < 1024
-        terminates?
     {
         let lsb: u64 = (imm >> 16) & 65535u64;
         let w: u64 = imm & 65535u64;
@@ -2249,7 +2184,6 @@ public machine eval_simple_op(
         subj_p: u64
     ) -> bool
         requires f < 1024
-        terminates?
     {
         transition |pw_cod|::is_agg_ir_type_id(rty) {
             true -> {
@@ -2282,7 +2216,6 @@ public machine eval_simple_op(
         worker_mid: u64
     ) -> bool
         requires f < 1024
-        terminates?
     {
         transition st.task_count < 15 {
             true -> {
@@ -2305,7 +2238,6 @@ public machine eval_simple_op(
         ctl: u64
     ) -> bool
         requires f < 1024
-        terminates?
     {
         let tid: u64 = |pw_evl|::get_place(st, f, tp);
         transition tid > 0 && tid <= st.task_count && tid < 16 {
@@ -2320,7 +2252,6 @@ public machine eval_simple_op(
             ctl: u64
         ) -> bool
             requires f < 1024, tid < 16
-            terminates?
         {
             let cur_s: u8 = st.task_state[tid];
             transition {
@@ -2351,7 +2282,6 @@ public machine eval_simple_op(
         imm: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let hdr_addr: u64 = |pw_evl|::get_place(st, f, slice_p);
         let is_hdr: bool = hdr_addr >= 64 && hdr_addr <= |pw_cod|::PSI_MAX_MEM - 16 && (hdr_addr & 7) == 0 && |pw_cod|::mem_read_le(st, hdr_addr, 8) >= 64;
@@ -2374,7 +2304,6 @@ public machine eval_simple_op(
         idx: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let hdr_addr: u64 = |pw_evl|::get_place(st, f, slice_p);
         let data_ptr: u64 = |pw_cod|::mem_read_le(st, hdr_addr, 8);
@@ -2406,7 +2335,6 @@ public machine eval_simple_op(
         v: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let hdr_addr: u64 = |pw_evl|::get_place(st, f, slice_p);
         let data_ptr: u64 = |pw_cod|::mem_read_le(st, hdr_addr, 8);
@@ -2437,7 +2365,6 @@ public machine eval_simple_op(
         is_deref: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let addr: u64 = match is_deref != 0 {
             true -> |pw_evl|::get_place(st, f, sum_p),
@@ -2457,7 +2384,6 @@ public machine eval_simple_op(
         foff: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let is_deref: bool = (a1 & 2147483648u64) != 0;
         let base: u64 = match is_deref {
@@ -2496,7 +2422,6 @@ public machine eval_simple_op(
         pol: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let w: u64 = |psi|::int_bit_width(rty);
         let min_s: u64 = match w == 64 {
@@ -2523,7 +2448,6 @@ public machine eval_simple_op(
         c: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let is_f32: bool = rty == |psi|::TY_F32;
         let fa: u64 = match is_f32 {
@@ -2554,7 +2478,6 @@ public machine eval_simple_op(
         imm: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let is_f64: bool = ((imm >> 8) & 1) != 0;
         let cmp_op: u64 = imm & 15;
@@ -2578,7 +2501,6 @@ public machine eval_simple_op(
         imm: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let sub: u64 = (imm >> 8) & 15;
         let pol: u64 = imm & 15;
@@ -2604,7 +2526,6 @@ public machine eval_simple_op(
             b: u64
         ) -> bool
             requires f < |pw_cod|::PSI_MAX_FRAMES
-            terminates?
         {
             let fa: u64 = match is_f32 {
                 true -> |pw_cod|::ieee_f32_to_f64(a),
@@ -2656,7 +2577,6 @@ public machine eval_simple_op(
         imm: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let src_ty: u16 = ((imm >> 16) & 65535) as u16;
         let is_class: bool = ((imm >> 8) & 1) != 0;
@@ -2674,7 +2594,6 @@ public machine eval_simple_op(
             fc: u64
         ) -> bool
             requires f < |pw_cod|::PSI_MAX_FRAMES
-            terminates?
         {
             let b: bool = match fc {
                 0 ->
@@ -2714,7 +2633,6 @@ public machine eval_simple_op(
             pol: u64
         ) -> bool
             requires f < |pw_cod|::PSI_MAX_FRAMES
-            terminates?
         {
             transition kind {
                 0 ->
@@ -2775,7 +2693,6 @@ public machine eval_simple_op(
             pol: u64
         ) -> bool
             requires f < |pw_cod|::PSI_MAX_FRAMES
-            terminates?
         {
             let fa: u64 = match src_ty == |psi|::TY_F32 {
                 true -> |pw_cod|::ieee_f32_to_f64(a),
@@ -2796,7 +2713,6 @@ public machine eval_simple_op(
         sv: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let ety: u16 = |psi|::simd_elem_ty_of(rty);
         let n: u64 = |psi|::simd_lane_count_of(rty);
@@ -2817,7 +2733,8 @@ public machine eval_simple_op(
             eb: u64,
             i: u64
         ) -> |pw_cod|::U128
-            terminates?
+            requires i <= 16
+            terminates by 2 * (16 - i) + 1
         {
             transition i < n && i < 16 {
                 true -> step_f(lo, hi, sv, n, eb, i),
@@ -2833,7 +2750,7 @@ public machine eval_simple_op(
             i: u64
         ) -> |pw_cod|::U128
             requires i < 16
-            terminates?
+            terminates by 2 * (16 - i)
         {
             let u: |pw_cod|::U128 = |pw_cod|::set_lane_128(lo, hi, i, eb, sv);
             fill(u.lo, u.hi, sv, n, eb, i + 1)
@@ -2846,7 +2763,6 @@ public machine eval_simple_op(
         pid: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let lo: u64 = |pw_evl|::get_place(st, f, pid);
         let ph: u64 = |pw_cod|::slot(st.frame_places[f], pid, |pw_cod|::PSI_MAX_SLOTS);
@@ -2866,7 +2782,6 @@ public machine eval_simple_op(
         lo: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         |pw_evl|::set_place(st, f, pid, lo);
         let ph: u64 = |pw_cod|::slot(st.frame_places[f], pid, |pw_cod|::PSI_MAX_SLOTS);
@@ -2891,7 +2806,6 @@ public machine eval_simple_op(
         sub: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let l_hi: u64 = |pw_cod|::get_vec_hi(st, f, a0);
         let r_hi: u64 = |pw_cod|::get_vec_hi(st, f, a1);
@@ -2908,7 +2822,6 @@ public machine eval_simple_op(
             hi: u64
         ) -> bool
             requires f < |pw_cod|::PSI_MAX_FRAMES
-            terminates?
         {
             |pw_cod|::set_val(st, f, dst, lo);
             |pw_cod|::set_vec_hi(st, f, dst, hi);
@@ -2926,7 +2839,6 @@ public machine eval_simple_op(
             sub: u64
         ) -> bool
             requires f < |pw_cod|::PSI_MAX_FRAMES
-            terminates?
         {
             let ety: u16 = |psi|::simd_elem_ty_of(rty);
             let n: u64 = |psi|::simd_lane_count_of(rty);
@@ -2953,7 +2865,8 @@ public machine eval_simple_op(
             sub: u64,
             i: u64
         ) -> |pw_cod|::U128
-            terminates?
+            requires i <= 16
+            terminates by 2 * (16 - i) + 1
         {
             transition i < n && i < 16 {
                 true -> step_w(llo, lhi, rlo, rhi, olo, ohi, n, eb, ety, sub, i),
@@ -2974,7 +2887,7 @@ public machine eval_simple_op(
             i: u64
         ) -> |pw_cod|::U128
             requires i < 16
-            terminates?
+            terminates by 2 * (16 - i)
         {
             let lv: u64 = |pw_cod|::get_lane_128(llo, lhi, i, eb);
             let rv: u64 = |pw_cod|::get_lane_128(rlo, rhi, i, eb);
@@ -2988,9 +2901,7 @@ public machine eval_simple_op(
             eb: u64,
             ety: u16,
             sub: u64
-        ) -> u64
-            terminates?
-        {
+        ) -> u64 {
             let lw: u64 in |numeric_policy|::Wrapping = lv as + |numeric_policy|::Wrapping;
             let rw: u64 in |numeric_policy|::Wrapping = rv as + |numeric_policy|::Wrapping;
             let ls16: i64 = match (lv & 32768) != 0 {
@@ -3053,7 +2964,6 @@ public machine eval_simple_op(
         imm: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let shi: u64 = |pw_cod|::get_vec_hi(st, f, a0);
         let sub: u64 = imm >> 8;
@@ -3076,7 +2986,8 @@ public machine eval_simple_op(
             param: u64,
             i: u64
         ) -> |pw_cod|::U128
-            terminates?
+            requires i <= 16
+            terminates by 2 * (16 - i) + 1
         {
             transition i < n && i < 16 {
                 true -> step_u(slo, shi, olo, ohi, n, sub, param, i),
@@ -3094,7 +3005,7 @@ public machine eval_simple_op(
             i: u64
         ) -> |pw_cod|::U128
             requires i < 16
-            terminates?
+            terminates by 2 * (16 - i)
         {
             let v16: u64 = |pw_cod|::get_lane_128(slo, shi, i, 16);
             let s16: i64 = match (v16 & 32768) != 0 {
@@ -3149,7 +3060,6 @@ public machine eval_simple_op(
         packed: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let l_hi: u64 = |pw_cod|::get_vec_hi(st, f, a0);
         let r_hi: u64 = |pw_cod|::get_vec_hi(st, f, a1);
@@ -3176,7 +3086,8 @@ public machine eval_simple_op(
             packed: u64,
             i: u64
         ) -> |pw_cod|::U128
-            terminates?
+            requires i <= 8
+            terminates by 2 * (8 - i) + 1
         {
             transition i < n && i < 8 {
                 true -> step_s(llo, lhi, rlo, rhi, olo, ohi, n, eb, packed, i),
@@ -3196,7 +3107,7 @@ public machine eval_simple_op(
             i: u64
         ) -> |pw_cod|::U128
             requires i < 8
-            terminates?
+            terminates by 2 * (8 - i)
         {
             let sel: u64 = (packed >>(i * 8)) & 255;
             let lv: u64 = match sel < n {
@@ -3216,7 +3127,6 @@ public machine eval_simple_op(
         imm: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let pk: u64 = imm & 255;
         let aux: u64 = imm >> 8;
@@ -3245,7 +3155,6 @@ public machine eval_simple_op(
             vid: u64
         ) -> |pw_cod|::U128
             requires f < |pw_cod|::PSI_MAX_FRAMES
-            terminates?
         {
             let v: u64 = |pw_cod|::get_val(st, f, vid);
             let is_mem: bool = |pw_cod|::get_val_ptr(st, f, vid) != 0 || |pw_cod|::get_val_agg(st, f, vid) != 0;
@@ -3264,7 +3173,6 @@ public machine eval_simple_op(
             res: |pw_cod|::U128
         ) -> bool
             requires f < |pw_cod|::PSI_MAX_FRAMES
-            terminates?
         {
             let addr: u64 = st.frame_mem_end[f] as u64;
             transition addr <= |pw_cod|::PSI_MAX_MEM - 16 {
@@ -3289,7 +3197,8 @@ public machine eval_simple_op(
             ohi: u64,
             i: u64
         ) -> |pw_cod|::U128
-            terminates?
+            requires i <= 8
+            terminates by 8 - i
         {
             transition i < 8 {
                 true -> {
@@ -3332,7 +3241,8 @@ public machine eval_simple_op(
             ohi: u64,
             i: u64
         ) -> |pw_cod|::U128
-            terminates?
+            requires i <= 16
+            terminates by 16 - i
         {
             transition i < 16 {
                 true -> {
@@ -3356,7 +3266,8 @@ public machine eval_simple_op(
             ohi: u64,
             i: u64
         ) -> |pw_cod|::U128
-            terminates?
+            requires i <= 4
+            terminates by 4 - i
         {
             transition i < 4 {
                 true -> {
@@ -3380,7 +3291,8 @@ public machine eval_simple_op(
             ohi: u64,
             i: u64
         ) -> |pw_cod|::U128
-            terminates?
+            requires i <= 8
+            terminates by 8 - i
         {
             transition i < 8 {
                 true -> {
@@ -3416,7 +3328,8 @@ public machine eval_simple_op(
             acc: u64,
             i: u64
         ) -> u64
-            terminates?
+            requires i <= 16
+            terminates by 16 - i
         {
             transition i < 16 {
                 true -> {
@@ -3442,7 +3355,6 @@ public machine eval_simple_op(
         imm: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let vhi: u64 = |pw_cod|::get_vec_hi(st, f, a0);
         let vty: u16 = ((imm >> 16) & 65535) as u16;
@@ -3473,7 +3385,6 @@ public machine eval_simple_op(
             sv: u64
         ) -> bool
             requires f < |pw_cod|::PSI_MAX_FRAMES
-            terminates?
         {
             let u: |pw_cod|::U128 = |pw_cod|::set_lane_128(vlo, vhi, lidx, eb, sv);
             |pw_cod|::set_val(st, f, dst, u.lo);
@@ -3490,7 +3401,6 @@ public machine eval_simple_op(
         b: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
         let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
@@ -3506,7 +3416,6 @@ public machine eval_simple_op(
         b: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
         let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
@@ -3523,7 +3432,6 @@ public machine eval_simple_op(
         mode: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
         let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
@@ -3578,7 +3486,6 @@ public machine eval_simple_op(
         mode: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
         let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
@@ -3631,7 +3538,6 @@ public machine eval_simple_op(
         mode: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
         let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
@@ -3725,7 +3631,6 @@ public machine eval_simple_op(
         b: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let is_sig: bool = |psi|::is_signed_type(rty);
         let w: u64 = |psi|::int_bit_width(rty);
@@ -3785,7 +3690,6 @@ public machine eval_simple_op(
         b: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let is_sig: bool = |psi|::is_signed_type(rty);
         let w: u64 = |psi|::int_bit_width(rty);
@@ -3845,7 +3749,6 @@ public machine eval_simple_op(
         b: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let is_sig: bool = |psi|::is_signed_type(rty);
         let w: u64 = |psi|::int_bit_width(rty);
@@ -3888,7 +3791,6 @@ public machine eval_simple_op(
         b: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES
-        terminates?
     {
         let w: u64 = |psi|::int_bit_width(rty);
         let lim: u64 = match w > 0 && w <= 64 {
@@ -3909,7 +3811,6 @@ public machine eval_simple_op(
         b: u64
     ) -> bool
         requires f < |pw_cod|::PSI_MAX_FRAMES, b < 64
-        terminates?
     {
         let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
         let sw: u64 in |numeric_policy|::Wrapping = aw << (b as u8);
