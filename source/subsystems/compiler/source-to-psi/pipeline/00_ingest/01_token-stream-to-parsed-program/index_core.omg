@@ -2286,8 +2286,9 @@ public machine skip_lt_prefix(
         terminates?
     {
         let b: u8 = src[i];
-        transition b == 32 || b == 9 || b == 10 || b == 13 {
-            true -> trim_span_start(src, i + 1, end),
+        transition {
+            b == 32 || b == 9 || b == 10 || b == 13 -> trim_span_start(src, i + 1, end),
+            b == 91 || b == 64 || b == 124 || b == 40 -> i,
             _ -> walk(src, i + 1, end)
         }
     }
