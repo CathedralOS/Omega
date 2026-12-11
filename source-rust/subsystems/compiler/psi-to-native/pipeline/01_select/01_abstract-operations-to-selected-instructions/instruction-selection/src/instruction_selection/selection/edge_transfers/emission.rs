@@ -68,16 +68,30 @@ impl Emission<'_> {
                 .try_into()
                 .map_err(|_| invalid(function))?,
         );
-        let mut operands = inputs.to_vec();
-        operands.push(output);
-        let instruction = crate::instruction_selection::selection::constraints::instruction(
-            instruction_id,
-            kind,
-            key,
-            &operands,
-            provenance(self.edge),
-            self.catalog,
-        )?;
+        let instruction = if inputs.len() <= 3 {
+            let mut inline_operands = [output; 4];
+            inline_operands[..inputs.len()].copy_from_slice(inputs);
+            crate::instruction_selection::selection::constraints::instruction(
+                instruction_id,
+                kind,
+                key,
+                &inline_operands[..=inputs.len()],
+                provenance(self.edge),
+                self.catalog,
+            )?
+        } else {
+            let mut operands = Vec::with_capacity(inputs.len() + 1);
+            operands.extend_from_slice(inputs);
+            operands.push(output);
+            crate::instruction_selection::selection::constraints::instruction(
+                instruction_id,
+                kind,
+                key,
+                &operands,
+                provenance(self.edge),
+                self.catalog,
+            )?
+        };
         let class = instruction
             .operands
             .last()

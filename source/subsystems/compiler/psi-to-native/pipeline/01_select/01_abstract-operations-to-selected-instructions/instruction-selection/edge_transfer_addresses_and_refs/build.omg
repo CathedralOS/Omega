@@ -1,0 +1,8 @@
+use edge_transfer_addresses_and_refs_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "edge_transfer_addresses_and_refs" };
+    _ = builder.tests.group::<|tests|::EdgeTransferAddressesAndRefsTests::run>();
+}

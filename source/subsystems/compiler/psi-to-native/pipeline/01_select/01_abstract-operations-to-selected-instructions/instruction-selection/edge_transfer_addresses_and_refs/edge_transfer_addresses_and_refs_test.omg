@@ -1,0 +1,169 @@
+use edge_transfer_addresses_and_refs.omg as et;
+
+public trait EdgeTransferAddressesAndRefsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_address_stores_and_instruction_counts()
+    satisfies EdgeTransferAddressesAndRefsTests::run
+    crashes? Trap
+{
+    let block_lens: [u64; 3] = [4u64, 0u64, 7u64];
+    assert_true(|et|::count_function_instructions(@block_lens[..]) == 14u64);
+
+    assert_true(|et|::address_needs_compute(|et|::BASE_LOCAL, 0u64));
+    assert_true(!|et|::address_needs_compute(|et|::BASE_REGISTER, 0u64));
+    assert_true(|et|::address_needs_compute(|et|::BASE_REGISTER, 16u64));
+
+    let b0: |et|::StructuralBindingSpec = |et|::StructuralBindingSpec {
+        transport_kind: |et|::TRANSPORT_ADDRESS,
+        base_kind: |et|::BASE_LOCAL,
+        base_id: 3u64,
+        byte_offset: 8u64,
+        byte_count: 24u64,
+        destination_slot: 10u64,
+        scalar_ref_source_kind: 0u64,
+        codec_byte_size: 0u64,
+        source_read_role_count: 0u64
+    };
+    let b1: |et|::StructuralBindingSpec = |et|::StructuralBindingSpec {
+        transport_kind: |et|::TRANSPORT_ADDRESS,
+        base_kind: |et|::BASE_REGISTER,
+        base_id: 5u64,
+        byte_offset: 0u64,
+        byte_count: 8u64,
+        destination_slot: 11u64,
+        scalar_ref_source_kind: 0u64,
+        codec_byte_size: 0u64,
+        source_read_role_count: 0u64
+    };
+    let b2: |et|::StructuralBindingSpec = |et|::StructuralBindingSpec {
+        transport_kind: |et|::TRANSPORT_ADDRESS,
+        base_kind: |et|::BASE_REGISTER,
+        base_id: 6u64,
+        byte_offset: 32u64,
+        byte_count: 16u64,
+        destination_slot: 12u64,
+        scalar_ref_source_kind: 0u64,
+        codec_byte_size: 0u64,
+        source_read_role_count: 0u64
+    };
+    let b_skip: |et|::StructuralBindingSpec = |et|::StructuralBindingSpec {
+        transport_kind: |et|::TRANSPORT_UNUSED,
+        base_kind: |et|::BASE_LOCAL,
+        base_id: 0u64,
+        byte_offset: 0u64,
+        byte_count: 0u64,
+        destination_slot: 0u64,
+        scalar_ref_source_kind: 0u64,
+        codec_byte_size: 0u64,
+        source_read_role_count: 0u64
+    };
+    let bindings: [|et|::StructuralBindingSpec; 4] = [b0, b_skip, b1, b2];
+    let zero_op: |et|::AddressStoreOp = |et|::AddressStoreOp {
+        ptr_op: 0u64,
+        base_id: 0u64,
+        byte_offset: 0u64,
+        access_byte_count: 0u64,
+        has_local_access: false,
+        destination_slot: 0u64
+    };
+    mutable out_ops: [|et|::AddressStoreOp; 4] = [zero_op, zero_op, zero_op, zero_op];
+    let n: u64 = |et|::plan_address_stores(@bindings[..], @mutable out_ops[..]);
+    assert_true(n == 3u64);
+    assert_true(out_ops[0u64].ptr_op == |et|::PTR_OP_FRAME_ADDRESS);
+    assert_true(out_ops[0u64].has_local_access);
+    assert_true(out_ops[0u64].access_byte_count == 24u64);
+    assert_true(out_ops[1u64].ptr_op == |et|::PTR_OP_DIRECT_REG);
+    assert_true(!out_ops[1u64].has_local_access);
+    assert_true(out_ops[2u64].ptr_op == |et|::PTR_OP_ADDRESS_OFFSET);
+    assert_true(out_ops[2u64].byte_offset == 32u64);
+}
+
+public machine test_scalar_reference_snapshot_and_store_emission()
+    satisfies EdgeTransferAddressesAndRefsTests::run
+    crashes? Trap
+{
+    let desc_ref: |et|::StructuralBindingSpec = |et|::StructuralBindingSpec {
+        transport_kind: |et|::TRANSPORT_SCALAR_REF,
+        base_kind: |et|::BASE_LOCAL,
+        base_id: 1u64,
+        byte_offset: 16u64,
+        byte_count: 16u64,
+        destination_slot: 20u64,
+        scalar_ref_source_kind: |et|::SCALAR_REF_DESCRIPTOR,
+        codec_byte_size: 0u64,
+        source_read_role_count: 1u64
+    };
+    let canon_ref: |et|::StructuralBindingSpec = |et|::StructuralBindingSpec {
+        transport_kind: |et|::TRANSPORT_SCALAR_REF,
+        base_kind: |et|::BASE_REGISTER,
+        base_id: 2u64,
+        byte_offset: 0u64,
+        byte_count: 4u64,
+        destination_slot: 21u64,
+        scalar_ref_source_kind: |et|::SCALAR_REF_CANONICAL,
+        codec_byte_size: 4u64,
+        source_read_role_count: 0u64
+    };
+    let bindings: [|et|::StructuralBindingSpec; 2] = [desc_ref, canon_ref];
+    let init: |et|::EdgeEmissionState = |et|::EdgeEmissionState {
+        next_instruction: 100u64,
+        next_register: 10u64,
+        instruction_count: 0u64,
+        memory_count: 0u64,
+        inline_operand_emissions: 0u64,
+        heap_operand_emissions: 0u64
+    };
+    let zero_snap: |et|::ScalarRefSnapshotOp = |et|::ScalarRefSnapshotOp {
+        destination_slot: 0u64,
+        ptr_op: 0u64,
+        source_extent: 0u64,
+        has_local_access: false,
+        is_descriptor: false,
+        codec_offset: 0u64,
+        address_reg: 0u64,
+        codec_reg: 0u64,
+        memory_reads_emitted: 0u64
+    };
+    mutable snaps: [|et|::ScalarRefSnapshotOp; 4] = [zero_snap, zero_snap, zero_snap, zero_snap];
+    let summary: |et|::ScalarRefSnapshotSummary = |et|::plan_scalar_reference_transfer(@bindings[..], init, @mutable snaps[..]);
+    assert_true(summary.valid);
+    assert_true(summary.snapshot_count == 2u64);
+    assert_true(summary.store_word_count == 4u64);
+    // Descriptor emits FrameAddress + Load64(0) + Load64(8) = 3 instructions;
+    // Canonical emits CopyI64 + MaterializeI64 = 2 instructions;
+    // Plus 2 snapshots * 2 Store64 = 4 instructions => total 9 instructions!
+    assert_true(summary.state.instruction_count == 9u64);
+    assert_true(summary.state.next_instruction == 109u64);
+    // All 5 emit_typed calls had <= 1 input -> 100% inline stack operands, 0 heap allocs!
+    assert_true(summary.state.inline_operand_emissions == 5u64);
+    assert_true(summary.state.heap_operand_emissions == 0u64);
+    // Memory accesses: 1 local FrameAddress + 2 source_reads + 4 Store64 = 7.
+    assert_true(summary.state.memory_count == 7u64);
+    assert_true(snaps[0u64].is_descriptor);
+    assert_true(snaps[0u64].source_extent == 16u64);
+    assert_true(snaps[0u64].codec_offset == 24u64);
+    assert_true(snaps[0u64].address_reg == 11u64);
+    assert_true(snaps[0u64].codec_reg == 12u64);
+    assert_true(!snaps[1u64].is_descriptor);
+    assert_true(snaps[1u64].ptr_op == |et|::PTR_OP_COPY_I64);
+    assert_true(snaps[1u64].source_extent == 4u64);
+    assert_true(snaps[1u64].address_reg == 13u64);
+    assert_true(snaps[1u64].codec_reg == 14u64);
+}

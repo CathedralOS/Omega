@@ -1,0 +1,374 @@
+// 1:1 port of instruction-selection edge-transfer addresses, emission state, and
+// scalar-reference snapshot/store passes
+// (`selection/edge_transfers/{edge_transfers.rs,addresses.rs,emission.rs,scalar_references.rs}`).
+
+public const TRANSPORT_UNUSED: u64 = 0u64;
+public const TRANSPORT_WHOLE_VALUE: u64 = 1u64;
+public const TRANSPORT_ADDRESS: u64 = 2u64;
+public const TRANSPORT_SCALAR_REF: u64 = 3u64;
+
+public const BASE_LOCAL: u64 = 0u64;
+public const BASE_REGISTER: u64 = 1u64;
+
+public const SCALAR_REF_DESCRIPTOR: u64 = 0u64;
+public const SCALAR_REF_CANONICAL: u64 = 1u64;
+
+public const PTR_OP_DIRECT_REG: u64 = 0u64;
+public const PTR_OP_FRAME_ADDRESS: u64 = 1u64;
+public const PTR_OP_COPY_I64: u64 = 2u64;
+public const PTR_OP_ADDRESS_OFFSET: u64 = 3u64;
+
+public data StructuralBindingSpec [copy] {
+    transport_kind: u64;
+    base_kind: u64;
+    base_id: u64;
+    byte_offset: u64;
+    byte_count: u64;
+    destination_slot: u64;
+    scalar_ref_source_kind: u64;
+    codec_byte_size: u64;
+    source_read_role_count: u64;
+}
+
+public data AddressStoreOp [copy] {
+    ptr_op: u64;
+    base_id: u64;
+    byte_offset: u64;
+    access_byte_count: u64;
+    has_local_access: bool;
+    destination_slot: u64;
+}
+
+public data ScalarRefSnapshotOp [copy] {
+    destination_slot: u64;
+    ptr_op: u64;
+    source_extent: u64;
+    has_local_access: bool;
+    is_descriptor: bool;
+    codec_offset: u64;
+    address_reg: u64;
+    codec_reg: u64;
+    memory_reads_emitted: u64;
+}
+
+public data EdgeEmissionState [copy] {
+    next_instruction: u64;
+    next_register: u64;
+    instruction_count: u64;
+    memory_count: u64;
+    inline_operand_emissions: u64;
+    heap_operand_emissions: u64;
+}
+
+public data ScalarRefSnapshotSummary [copy] {
+    valid: bool;
+    snapshot_count: u64;
+    store_word_count: u64;
+    state: EdgeEmissionState;
+}
+
+machine count_function_instructions_loop(
+    block_lens: @[u64],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= block_lens.length
+    terminates by block_lens.length - idx
+{
+    match idx >= block_lens.length {
+        true -> acc,
+        false -> {
+            let n: u64 = block_lens[idx];
+            let clamped: u64 = match n <= 65536u64 {
+                true -> n,
+                false -> 65536u64
+            };
+            let next_acc: u64 = match acc <= 1073741824u64 {
+                true -> acc + clamped + 1u64,
+                false -> acc
+            };
+            count_function_instructions_loop(block_lens, idx + 1u64, next_acc)
+        }
+    }
+}
+
+public machine count_function_instructions(
+    block_lens: @[u64]
+) -> u64 {
+    count_function_instructions_loop(block_lens, 0u64, 0u64)
+}
+
+public machine address_needs_compute(
+    base_kind: u64,
+    byte_offset: u64
+) -> bool {
+    base_kind == BASE_LOCAL || byte_offset != 0u64
+}
+
+public machine scalar_ref_source_extent(
+    source_kind: u64,
+    codec_byte_size: u64
+) -> u64 {
+    match source_kind == SCALAR_REF_DESCRIPTOR {
+        true -> 16u64,
+        false ->
+            match source_kind == SCALAR_REF_CANONICAL && codec_byte_size > 0u64 {
+                true -> codec_byte_size,
+                false -> 0u64
+            }
+    }
+}
+
+public machine emit_edge_instruction(
+    state: EdgeEmissionState,
+    input_count: u64,
+    has_access: bool
+) -> EdgeEmissionState {
+    match state.next_instruction > 1073741824u64 || state.next_register > 1073741824u64 || state.instruction_count > 1073741824u64 || state.memory_count > 1073741824u64
+            || state.inline_operand_emissions > 1073741824u64 || state.heap_operand_emissions > 1073741824u64 {
+        true -> state,
+        false ->
+            EdgeEmissionState {
+                next_instruction: state.next_instruction + 1u64,
+                next_register: state.next_register + 1u64,
+                instruction_count: state.instruction_count + 1u64,
+                memory_count: match has_access {
+                    true -> state.memory_count + 1u64,
+                    false -> state.memory_count
+                },
+                inline_operand_emissions: match input_count <= 3u64 {
+                    true -> state.inline_operand_emissions + 1u64,
+                    false -> state.inline_operand_emissions
+                },
+                heap_operand_emissions: match input_count > 3u64 {
+                    true -> state.heap_operand_emissions + 1u64,
+                    false -> state.heap_operand_emissions
+                }
+            }
+    }
+}
+
+public machine emit_store_local_word(
+    state: EdgeEmissionState
+) -> EdgeEmissionState {
+    match state.next_instruction > 1073741824u64 || state.instruction_count > 1073741824u64 || state.memory_count > 1073741824u64 {
+        true -> state,
+        false ->
+            EdgeEmissionState {
+                next_instruction: state.next_instruction + 1u64,
+                next_register: state.next_register,
+                instruction_count: state.instruction_count + 1u64,
+                memory_count: state.memory_count + 1u64,
+                inline_operand_emissions: state.inline_operand_emissions,
+                heap_operand_emissions: state.heap_operand_emissions
+            }
+    }
+}
+
+machine plan_address_stores_loop(
+    bindings: @[StructuralBindingSpec],
+    idx: u64,
+    out_ops: @mutable [AddressStoreOp],
+    out_len: u64
+) -> u64
+    requires idx <= bindings.length
+    requires out_len <= out_ops.length
+    terminates by bindings.length - idx
+{
+    match idx >= bindings.length {
+        true -> out_len,
+        false -> {
+            let b: StructuralBindingSpec = bindings[idx];
+            match b.transport_kind != TRANSPORT_ADDRESS {
+                true -> plan_address_stores_loop(bindings, idx + 1u64, out_ops, out_len),
+                false -> {
+                    let computed: bool = address_needs_compute(b.base_kind, b.byte_offset);
+                    let ptr_op: u64 = match computed {
+                        false -> PTR_OP_DIRECT_REG,
+                        true ->
+                            match b.base_kind == BASE_LOCAL {
+                                true -> PTR_OP_FRAME_ADDRESS,
+                                false -> PTR_OP_ADDRESS_OFFSET
+                            }
+                    };
+                    let has_access: bool = computed && b.base_kind == BASE_LOCAL;
+                    let next_len: u64 = match out_len < out_ops.length {
+                        true -> {
+                            out_ops[out_len] = AddressStoreOp {
+                                ptr_op: ptr_op,
+                                base_id: b.base_id,
+                                byte_offset: b.byte_offset,
+                                access_byte_count: match has_access {
+                                    true -> b.byte_count,
+                                    false -> 0u64
+                                },
+                                has_local_access: has_access,
+                                destination_slot: b.destination_slot
+                            };
+                            out_len + 1u64
+                        },
+                        false -> out_len
+                    };
+                    plan_address_stores_loop(bindings, idx + 1u64, out_ops, next_len)
+                }
+            }
+        }
+    }
+}
+
+public machine plan_address_stores(
+    bindings: @[StructuralBindingSpec],
+    out_ops: @mutable [AddressStoreOp]
+) -> u64 {
+    plan_address_stores_loop(bindings, 0u64, out_ops, 0u64)
+}
+
+machine emit_scalar_ref_stores_loop(
+    state: EdgeEmissionState,
+    rem: u64
+) -> EdgeEmissionState
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> state,
+        false -> {
+            let s1: EdgeEmissionState = emit_store_local_word(state);
+            let s2: EdgeEmissionState = emit_store_local_word(s1);
+            emit_scalar_ref_stores_loop(s2, rem - 1u64)
+        }
+    }
+}
+
+machine plan_scalar_ref_snapshots_loop(
+    bindings: @[StructuralBindingSpec],
+    idx: u64,
+    state: EdgeEmissionState,
+    out_snaps: @mutable [ScalarRefSnapshotOp],
+    out_len: u64
+) -> ScalarRefSnapshotSummary
+    requires idx <= bindings.length
+    requires out_len <= out_snaps.length
+    terminates by bindings.length - idx
+{
+    match idx >= bindings.length {
+        true -> {
+            let final_state: EdgeEmissionState = emit_scalar_ref_stores_loop(state, out_len);
+            let store_words: u64 = match out_len <= 1073741824u64 {
+                true -> out_len * 2u64,
+                false -> 0u64
+            };
+            ScalarRefSnapshotSummary {
+                valid: true,
+                snapshot_count: out_len,
+                store_word_count: store_words,
+                state: final_state
+            }
+        },
+        false -> {
+            let b: StructuralBindingSpec = bindings[idx];
+            match b.transport_kind != TRANSPORT_SCALAR_REF {
+                true -> plan_scalar_ref_snapshots_loop(bindings, idx + 1u64, state, out_snaps, out_len),
+                false -> {
+                    let extent: u64 = scalar_ref_source_extent(b.scalar_ref_source_kind, b.codec_byte_size);
+                    match extent == 0u64 || b.byte_offset > 4294967287u64 {
+                        true -> ScalarRefSnapshotSummary {
+                                valid: false,
+                                snapshot_count: out_len,
+                                store_word_count: 0u64,
+                                state: state
+                            },
+                        false -> {
+                            let is_local: bool = b.base_kind == BASE_LOCAL;
+                            let ptr_op: u64 = match is_local {
+                                true -> PTR_OP_FRAME_ADDRESS,
+                                false ->
+                                    match b.byte_offset == 0u64 {
+                                        true -> PTR_OP_COPY_I64,
+                                        false -> PTR_OP_ADDRESS_OFFSET
+                                    }
+                            };
+                            let ptr_inputs: u64 = match is_local {
+                                true -> 0u64,
+                                false -> 1u64
+                            };
+                            let ptr_reg: u64 = state.next_register;
+                            let s1: EdgeEmissionState = emit_edge_instruction(state, ptr_inputs, is_local);
+                            let is_desc: bool = b.scalar_ref_source_kind == SCALAR_REF_DESCRIPTOR;
+                            match is_desc {
+                                true -> {
+                                    let addr_reg: u64 = s1.next_register;
+                                    let s2: EdgeEmissionState = emit_edge_instruction(s1, 1u64, false);
+                                    let codec_reg: u64 = s2.next_register;
+                                    let s3: EdgeEmissionState = emit_edge_instruction(s2, 1u64, false);
+                                    let reads_added: u64 = match b.source_read_role_count <= 16u64 {
+                                        true -> b.source_read_role_count * 2u64,
+                                        false -> 32u64
+                                    };
+                                    let s4: EdgeEmissionState = EdgeEmissionState {
+                                        next_instruction: s3.next_instruction,
+                                        next_register: s3.next_register,
+                                        instruction_count: s3.instruction_count,
+                                        memory_count: match s3.memory_count <= 1073741824u64 {
+                                            true -> s3.memory_count + reads_added,
+                                            false -> s3.memory_count
+                                        },
+                                        inline_operand_emissions: s3.inline_operand_emissions,
+                                        heap_operand_emissions: s3.heap_operand_emissions
+                                    };
+                                    let next_len: u64 = match out_len < out_snaps.length {
+                                        true -> {
+                                            out_snaps[out_len] = ScalarRefSnapshotOp {
+                                                destination_slot: b.destination_slot,
+                                                ptr_op: ptr_op,
+                                                source_extent: extent,
+                                                has_local_access: is_local,
+                                                is_descriptor: true,
+                                                codec_offset: b.byte_offset + 8u64,
+                                                address_reg: addr_reg,
+                                                codec_reg: codec_reg,
+                                                memory_reads_emitted: reads_added
+                                            };
+                                            out_len + 1u64
+                                        },
+                                        false -> out_len
+                                    };
+                                    plan_scalar_ref_snapshots_loop(bindings, idx + 1u64, s4, out_snaps, next_len)
+                                },
+                                false -> {
+                                    let codec_reg: u64 = s1.next_register;
+                                    let s2: EdgeEmissionState = emit_edge_instruction(s1, 0u64, false);
+                                    let next_len: u64 = match out_len < out_snaps.length {
+                                        true -> {
+                                            out_snaps[out_len] = ScalarRefSnapshotOp {
+                                                destination_slot: b.destination_slot,
+                                                ptr_op: ptr_op,
+                                                source_extent: extent,
+                                                has_local_access: is_local,
+                                                is_descriptor: false,
+                                                codec_offset: b.byte_offset,
+                                                address_reg: ptr_reg,
+                                                codec_reg: codec_reg,
+                                                memory_reads_emitted: 0u64
+                                            };
+                                            out_len + 1u64
+                                        },
+                                        false -> out_len
+                                    };
+                                    plan_scalar_ref_snapshots_loop(bindings, idx + 1u64, s2, out_snaps, next_len)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine plan_scalar_reference_transfer(
+    bindings: @[StructuralBindingSpec],
+    initial_state: EdgeEmissionState,
+    out_snaps: @mutable [ScalarRefSnapshotOp]
+) -> ScalarRefSnapshotSummary {
+    plan_scalar_ref_snapshots_loop(bindings, 0u64, initial_state, out_snaps, 0u64)
+}
