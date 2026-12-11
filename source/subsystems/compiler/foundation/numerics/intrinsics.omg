@@ -331,21 +331,20 @@ machine tail_zero_10(
     start: u64
 ) -> bool
     requires bytes.length == 10u64 && start <= 10u64
-    terminates?
 {
     loop_z(bytes, start)
 
     machine loop_z(
         bytes: @[u8],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires bytes.length == 10u64 && i <= 10u64
-        terminates?
+        requires bytes.length == 10u64 && byte_index <= 10u64
+        terminates by 10u64 - byte_index
     {
-        transition i < 10u64 {
+        transition byte_index < 10u64 {
             true ->
-                match bytes[i] == 0u8 {
-                    true -> loop_z(bytes, i + 1u64),
+                match bytes[byte_index] == 0u8 {
+                    true -> loop_z(bytes, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -355,9 +354,7 @@ machine tail_zero_10(
 
 public machine numeric_type_from_canonical_encoding(
     bytes: [u8; 10]
-) -> OptNumericType
-    terminates?
-{
+) -> OptNumericType {
     match bytes[0u64] {
         0u8 -> decode_int(bytes),
         1u8 ->
@@ -590,7 +587,6 @@ machine pool_eq(
     name: @[u8]
 ) -> bool
     requires start <= pool.length && len <= pool.length - start
-    terminates?
 {
     match name.length == len {
         true -> loop_cmp(pool, start, name, 0u64),
@@ -601,15 +597,15 @@ machine pool_eq(
         pool: @[u8],
         start: u64,
         name: @[u8],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires start <= pool.length && name.length <= pool.length - start && i <= name.length
-        terminates?
+        requires start <= pool.length && name.length <= pool.length - start && byte_index <= name.length
+        terminates by name.length - byte_index
     {
-        transition i < name.length {
+        transition byte_index < name.length {
             true ->
-                match pool[start + i] == name[i] {
-                    true -> loop_cmp(pool, start, name, i + 1u64),
+                match pool[start + byte_index] == name[byte_index] {
+                    true -> loop_cmp(pool, start, name, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -620,40 +616,30 @@ machine pool_eq(
 // Returns canonical wire tag (0..28) or `FLOAT_BUILTIN_NONE` (255).
 public machine float_builtin_from_name(
     name: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     scan(name, 0u64)
 
     machine scan(
         name: @[u8],
-        idx: u64
+        row_index: u64
     ) -> u8
-        requires idx <= 29u64
-        terminates?
+        requires row_index <= 29u64
+        terminates by 29u64 - row_index
     {
-        transition idx < 29u64 {
-            true -> check_row(name, idx),
+        transition row_index < 29u64 {
+            true -> {
+                let start: u64 = BUILTIN_NAME_START[row_index];
+                let len: u64 = BUILTIN_NAME_LEN[row_index];
+                match start <= BUILTIN_NAME_POOL_LEN && len <= BUILTIN_NAME_POOL_LEN && start + len <= BUILTIN_NAME_POOL_LEN {
+                    true ->
+                        match pool_eq(@BUILTIN_NAME_POOL[..], start, len, name) {
+                            true -> row_index as u8,
+                            _ -> scan(name, row_index + 1u64)
+                        },
+                    _ -> scan(name, row_index + 1u64)
+                }
+            },
             _ -> FLOAT_BUILTIN_NONE
-        }
-    }
-
-    machine check_row(
-        name: @[u8],
-        idx: u64
-    ) -> u8
-        requires idx < 29u64
-        terminates?
-    {
-        let start: u64 = BUILTIN_NAME_START[idx];
-        let len: u64 = BUILTIN_NAME_LEN[idx];
-        match start <= BUILTIN_NAME_POOL_LEN && len <= BUILTIN_NAME_POOL_LEN && start + len <= BUILTIN_NAME_POOL_LEN {
-            true ->
-                match pool_eq(@BUILTIN_NAME_POOL[..], start, len, name) {
-                    true -> idx as u8,
-                    _ -> scan(name, idx + 1u64)
-                },
-            _ -> scan(name, idx + 1u64)
         }
     }
 }
@@ -665,24 +651,22 @@ public machine float_builtin_write_name(
     pos: u64
 ) -> |cb|::WriteResult
     requires pos <= out.length
-    terminates?
 {
-    let idx: u64 = tag as u64;
-    match idx < 29u64 {
+    let row_index: u64 = tag as u64;
+    match row_index < 29u64 {
         false -> |cb|::WriteResult { ok: false, next_pos: pos },
-        true -> write_slice(idx, out, pos)
+        true -> write_slice(row_index, out, pos)
     }
 
     machine write_slice(
-        idx: u64,
+        row_index: u64,
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
-        requires idx < 29u64 && pos <= out.length
-        terminates?
+        requires row_index < 29u64 && pos <= out.length
     {
-        let start: u64 = BUILTIN_NAME_START[idx];
-        let len: u64 = BUILTIN_NAME_LEN[idx];
+        let start: u64 = BUILTIN_NAME_START[row_index];
+        let len: u64 = BUILTIN_NAME_LEN[row_index];
         match start <= BUILTIN_NAME_POOL_LEN && len <= BUILTIN_NAME_POOL_LEN && start + len <= BUILTIN_NAME_POOL_LEN {
             true -> |cb|::write_bytes(out, pos, @BUILTIN_NAME_POOL[start..(start + len)]),
             _ -> |cb|::WriteResult { ok: false, next_pos: pos }
@@ -696,12 +680,11 @@ public machine primitive_float_op_write_name(
     pos: u64
 ) -> |cb|::WriteResult
     requires pos <= out.length
-    terminates?
 {
-    let idx: u64 = op_tag as u64;
-    match idx < 10u64 {
+    let op_index: u64 = op_tag as u64;
+    match op_index < 10u64 {
         false -> |cb|::WriteResult { ok: false, next_pos: pos },
-        true -> write_op_name(idx, out, pos)
+        true -> write_op_name(op_index, out, pos)
     }
 }
 
@@ -711,25 +694,23 @@ public machine primitive_int_cmp_write_name(
     pos: u64
 ) -> |cb|::WriteResult
     requires pos <= out.length
-    terminates?
 {
-    let idx: u64 = op_tag as u64;
-    match idx < 6u64 {
+    let op_index: u64 = op_tag as u64;
+    match op_index < 6u64 {
         false -> |cb|::WriteResult { ok: false, next_pos: pos },
-        true -> write_op_name(idx + 4u64, out, pos)
+        true -> write_op_name(op_index + 4u64, out, pos)
     }
 }
 
 machine write_op_name(
-    idx: u64,
+    op_index: u64,
     out: @mutable [u8],
     pos: u64
 ) -> |cb|::WriteResult
-    requires idx < 11u64 && pos <= out.length
-    terminates?
+    requires op_index < 11u64 && pos <= out.length
 {
-    let start: u64 = OP_NAME_START[idx];
-    let len: u64 = OP_NAME_LEN[idx];
+    let start: u64 = OP_NAME_START[op_index];
+    let len: u64 = OP_NAME_LEN[op_index];
     match start <= OP_NAME_POOL_LEN && len <= OP_NAME_POOL_LEN && start + len <= OP_NAME_POOL_LEN {
         true -> |cb|::write_bytes(out, pos, @OP_NAME_POOL[start..(start + len)]),
         _ -> |cb|::WriteResult { ok: false, next_pos: pos }
@@ -742,7 +723,6 @@ public machine numeric_intrinsic_write_float_op_name(
     pos: u64
 ) -> |cb|::WriteResult
     requires pos <= out.length
-    terminates?
 {
     match intrinsic.kind {
         0u8 -> float_builtin_write_name(intrinsic.op_tag, out, pos),
@@ -994,9 +974,7 @@ public machine numeric_signature_accepts(
     parameters: @[OptNumericType],
     result_some: bool,
     result: NumericResult
-) -> bool
-    terminates?
-{
+) -> bool {
     match sig.valid && parameters.length == sig.operand_count && result_some && numeric_result_eq(result, sig.result) {
         false -> false,
         true -> check_params(sig.operand, parameters, 0u64)
@@ -1005,15 +983,15 @@ public machine numeric_signature_accepts(
     machine check_params(
         expected: NumericType,
         parameters: @[OptNumericType],
-        i: u64
+        param_index: u64
     ) -> bool
-        requires i <= parameters.length
-        terminates?
+        requires param_index <= parameters.length
+        terminates by parameters.length - param_index
     {
-        transition i < parameters.length {
+        transition param_index < parameters.length {
             true ->
-                match parameters[i].some && numeric_type_eq(parameters[i].value, expected) {
-                    true -> check_params(expected, parameters, i + 1u64),
+                match parameters[param_index].some && numeric_type_eq(parameters[param_index].value, expected) {
+                    true -> check_params(expected, parameters, param_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -1047,9 +1025,7 @@ machine wire_tag_to_domain(
 
 public machine numeric_intrinsic_canonical_encoding(
     intrinsic: NumericIntrinsic
-) -> EncodedNumericIntrinsic
-    terminates?
-{
+) -> EncodedNumericIntrinsic {
     mutable out: [u8; 24];
     let sig: NumericSignature = numeric_intrinsic_signature(intrinsic);
     match sig.valid {
@@ -1060,9 +1036,7 @@ public machine numeric_intrinsic_canonical_encoding(
     machine finish_valid(
         intrinsic: NumericIntrinsic,
         buf: @mutable [u8; 24]
-    ) -> EncodedNumericIntrinsic
-        terminates?
-    {
+    ) -> EncodedNumericIntrinsic {
         match intrinsic.kind {
             0u8 -> write_hdr_3(0u8, intrinsic.op_tag, intrinsic.format, buf),
             1u8 -> write_hdr_3(1u8, intrinsic.op_tag, intrinsic.format, buf),
@@ -1090,9 +1064,7 @@ public machine numeric_intrinsic_canonical_encoding(
     machine write_int_cmp(
         intrinsic: NumericIntrinsic,
         buf: @mutable [u8; 24]
-    )
-        terminates?
-    {
+    ) {
         buf[0u64] = 2u8;
         buf[1u64] = intrinsic.op_tag;
         buf[2u64] = 0u8;
@@ -1104,9 +1076,7 @@ public machine numeric_intrinsic_canonical_encoding(
     machine write_conv(
         intrinsic: NumericIntrinsic,
         buf: @mutable [u8; 24]
-    )
-        terminates?
-    {
+    ) {
         buf[0u64] = 4u8;
         buf[1u64] = domain_to_wire_tag(intrinsic.op_tag);
         buf[2u64] = 0u8;
@@ -1123,21 +1093,20 @@ machine tail_zero_24(
     start: u64
 ) -> bool
     requires bytes.length == 24u64 && start <= 24u64
-    terminates?
 {
     loop_z(bytes, start)
 
     machine loop_z(
         bytes: @[u8],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires bytes.length == 24u64 && i <= 24u64
-        terminates?
+        requires bytes.length == 24u64 && byte_index <= 24u64
+        terminates by 24u64 - byte_index
     {
-        transition i < 24u64 {
+        transition byte_index < 24u64 {
             true ->
-                match bytes[i] == 0u8 {
-                    true -> loop_z(bytes, i + 1u64),
+                match bytes[byte_index] == 0u8 {
+                    true -> loop_z(bytes, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -1150,7 +1119,6 @@ machine slice_10(
     offset: u64
 ) -> [u8; 10]
     requires offset <= 14u64
-    terminates?
 {
     mutable out: [u8; 10];
     let _w: |cb|::WriteResult = |cb|::write_bytes(@mutable out[..], 0u64, @bytes[offset..(offset + 10u64)]);
@@ -1167,9 +1135,7 @@ machine none_intrinsic(
 
 public machine numeric_intrinsic_from_canonical_encoding(
     bytes: [u8; 24]
-) -> OptNumericIntrinsic
-    terminates?
-{
+) -> OptNumericIntrinsic {
     match bytes[3u64] == 0u8 {
         false -> none_intrinsic(),
         true -> decode_kind(bytes)
@@ -1177,9 +1143,7 @@ public machine numeric_intrinsic_from_canonical_encoding(
 
     machine decode_kind(
         bytes: [u8; 24]
-    ) -> OptNumericIntrinsic
-        terminates?
-    {
+    ) -> OptNumericIntrinsic {
         match bytes[0u64] {
             0u8 -> decode_builtin(bytes),
             1u8 -> decode_float_bin(bytes),
@@ -1192,9 +1156,7 @@ public machine numeric_intrinsic_from_canonical_encoding(
 
     machine decode_builtin(
         bytes: [u8; 24]
-    ) -> OptNumericIntrinsic
-        terminates?
-    {
+    ) -> OptNumericIntrinsic {
         let tag: u8 = bytes[1u64];
         let fmt: u8 = bytes[2u64];
         match tag < FLOAT_BUILTIN_COUNT && fmt <= FLOAT_FORMAT_F64 && tail_zero_24(@bytes[..], 4u64) {
@@ -1205,9 +1167,7 @@ public machine numeric_intrinsic_from_canonical_encoding(
 
     machine decode_float_bin(
         bytes: [u8; 24]
-    ) -> OptNumericIntrinsic
-        terminates?
-    {
+    ) -> OptNumericIntrinsic {
         let op: u8 = bytes[1u64];
         let fmt: u8 = bytes[2u64];
         match op < PFLOAT_COUNT && fmt <= FLOAT_FORMAT_F64 && tail_zero_24(@bytes[..], 4u64) {
@@ -1218,9 +1178,7 @@ public machine numeric_intrinsic_from_canonical_encoding(
 
     machine decode_int_cmp(
         bytes: [u8; 24]
-    ) -> OptNumericIntrinsic
-        terminates?
-    {
+    ) -> OptNumericIntrinsic {
         let op: u8 = bytes[1u64];
         match op < PINT_CMP_COUNT && bytes[2u64] == 0u8 && tail_zero_24(@bytes[..], 14u64) {
             false -> none_intrinsic(),
@@ -1240,9 +1198,7 @@ public machine numeric_intrinsic_from_canonical_encoding(
 
     machine decode_negation(
         bytes: [u8; 24]
-    ) -> OptNumericIntrinsic
-        terminates?
-    {
+    ) -> OptNumericIntrinsic {
         let fmt: u8 = bytes[1u64];
         match fmt <= FLOAT_FORMAT_F64 && bytes[2u64] == 0u8 && tail_zero_24(@bytes[..], 4u64) {
             true -> OptNumericIntrinsic { some: true, value: numeric_intrinsic_negation(fmt) },
@@ -1252,9 +1208,7 @@ public machine numeric_intrinsic_from_canonical_encoding(
 
     machine decode_conversion(
         bytes: [u8; 24]
-    ) -> OptNumericIntrinsic
-        terminates?
-    {
+    ) -> OptNumericIntrinsic {
         let dom: u8 = wire_tag_to_domain(bytes[1u64]);
         match dom != |arith|::ARITH_NONE && bytes[2u64] == 0u8 {
             false -> none_intrinsic(),

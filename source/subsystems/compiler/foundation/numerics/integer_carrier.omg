@@ -63,9 +63,7 @@ public machine fixed_int_eq(
 public machine fixed_int_from_decimal_digits(
     sign: u8,
     digits: @[u8]
-) -> OptFixedInteger
-    terminates?
-{
+) -> OptFixedInteger {
     match digits.length == 0u64 {
         true -> OptFixedInteger {
                 some: false,
@@ -84,21 +82,21 @@ public machine fixed_int_from_decimal_digits(
     machine parse_loop(
         sign: u8,
         digits: @[u8],
-        i: u64,
+        digit_index: u64,
         acc: u64
     ) -> OptFixedInteger
-        requires i <= digits.length
-        terminates?
+        requires digit_index <= digits.length
+        terminates by digits.length - digit_index
     {
-        transition i < digits.length {
+        transition digit_index < digits.length {
             true -> {
-                let b: u8 = digits[i];
+                let b: u8 = digits[digit_index];
                 match b >= 48u8 && b <= 57u8 {
                     true -> {
                         let d: u64 = (b - 48u8) as u64;
                         // Max u64 is 18446744073709551615; guard acc * 10 + d <= u64::MAX.
                         match acc <= 1844674407370955160u64 || (acc == 1844674407370955161u64 && d <= 5u64) {
-                            true -> parse_loop(sign, digits, i + 1u64, acc * 10u64 + d),
+                            true -> parse_loop(sign, digits, digit_index + 1u64, acc * 10u64 + d),
                             _ -> OptFixedInteger {
                                     some: false,
                                     carrier: FixedInteger { sign: SIGN_UNSIGNED, width: 0u64 }
@@ -118,9 +116,7 @@ public machine fixed_int_from_decimal_digits(
 
 public machine fixed_int_from_decimal_spelling(
     name: @[u8]
-) -> OptFixedInteger
-    terminates?
-{
+) -> OptFixedInteger {
     match name.length < 2u64 {
         true -> OptFixedInteger {
                 some: false,
@@ -167,21 +163,19 @@ public machine fixed_int_admits_bits(
 
 machine u64_bit_len(
     v: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     loop_bits(v, 0u64)
 
     machine loop_bits(
         x: u64,
-        acc: u64
+        bit_count: u64
     ) -> u64
-        requires acc <= 64u64
-        terminates?
+        requires bit_count <= 64u64
+        terminates by 64u64 - bit_count
     {
-        transition x > 0u64 && acc < 64u64 {
-            true -> loop_bits(x >> 1u64, acc + 1u64),
-            _ -> acc
+        transition x > 0u64 && bit_count < 64u64 {
+            true -> loop_bits(x >> 1u64, bit_count + 1u64),
+            _ -> bit_count
         }
     }
 }
@@ -198,18 +192,14 @@ machine u64_is_pow2(
 public machine fixed_int_admits_u64(
     carrier: FixedInteger,
     value: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     fixed_int_admits_bits(carrier, false, u64_bit_len(value), u64_is_pow2(value))
 }
 
 public machine fixed_int_admits_i64(
     carrier: FixedInteger,
     value: i64
-) -> bool
-    terminates?
-{
+) -> bool {
     match value >= 0i64 {
         true -> fixed_int_admits_u64(carrier, value as u64),
         _ ->
@@ -238,9 +228,7 @@ public machine fixed_int_native_scalar_bytes(
 public machine fixed_int_format(
     carrier: FixedInteger,
     out: @mutable [u8]
-) -> |cb|::WriteResult
-    terminates?
-{
+) -> |cb|::WriteResult {
     let prefix: u8 = match carrier.sign == SIGN_SIGNED {
         true -> 105u8,
         _ -> 117u8
@@ -258,25 +246,25 @@ public machine fixed_int_format(
     machine format_dec_rev(
         v: u64,
         buf: @mutable [u8; 20],
-        pos: u64
+        digit_count: u64
     ) -> u64
-        requires pos <= 20u64
+        requires digit_count <= 20u64
         ensures result <= 20u64
-        terminates?
+        terminates by 20u64 - digit_count
     {
-        transition v > 0u64 && pos < 20u64 {
+        transition v > 0u64 && digit_count < 20u64 {
             true -> {
                 let d: u8 = (v % 10u64) as u8;
-                buf[pos] = 48u8 + d;
-                format_dec_rev(v / 10u64, buf, pos + 1u64)
+                buf[digit_count] = 48u8 + d;
+                format_dec_rev(v / 10u64, buf, digit_count + 1u64)
             },
             _ ->
-                match pos == 0u64 {
+                match digit_count == 0u64 {
                     true -> {
                         buf[0u64] = 48u8;
                         1u64
                     },
-                    _ -> pos
+                    _ -> digit_count
                 }
         }
     }
@@ -288,7 +276,7 @@ public machine fixed_int_format(
         rem: u64
     ) -> |cb|::WriteResult
         requires rem <= 20u64
-        terminates?
+        terminates by rem
     {
         transition rem > 0u64 {
             true -> {

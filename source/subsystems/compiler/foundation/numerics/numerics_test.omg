@@ -21,15 +21,13 @@ public trait NumericsTests {
     machine run(
         bufs: @mutable NumericsTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data NumericsTestFn = machine(bufs: @mutable NumericsTestBufs) crashes? Trap terminates?;
+public data NumericsTestFn = machine(bufs: @mutable NumericsTestBufs) crashes? Trap;
 
 public machine with_numerics_bufs<const Test: NumericsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: NumericsTestBufs;
     Test(@mutable bufs);
@@ -56,9 +54,7 @@ machine require_true(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.length == b.length {
         true -> loop_eq(a, b, 0u64),
         _ -> false
@@ -67,15 +63,15 @@ machine bytes_eq(
     machine loop_eq(
         a: @[u8],
         b: @[u8],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires i <= a.length && a.length == b.length
-        terminates?
+        requires byte_index <= a.length && a.length == b.length
+        terminates by a.length - byte_index
     {
-        transition i < a.length {
+        transition byte_index < a.length {
             true ->
-                match a[i] == b[i] {
-                    true -> loop_eq(a, b, i + 1u64),
+                match a[byte_index] == b[byte_index] {
+                    true -> loop_eq(a, b, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -86,23 +82,21 @@ machine bytes_eq(
 machine digest_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     loop_eq(a, b, 0u64)
 
     machine loop_eq(
         a: [u8; 32],
         b: [u8; 32],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires i <= 32u64
-        terminates?
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true ->
-                match a[i] == b[i] {
-                    true -> loop_eq(a, b, i + 1u64),
+                match a[byte_index] == b[byte_index] {
+                    true -> loop_eq(a, b, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -115,7 +109,6 @@ public machine test_arithmetic_and_integer_carriers(
 )
     satisfies NumericsTests::run
     crashes? Trap
-    terminates?
 {
     let w_name: [u8; 8] = "Wrapping";
     let s_name: [u8; 10] = "Saturating";
@@ -178,7 +171,6 @@ public machine test_integer_policy_bridge(
 )
     satisfies NumericsTests::run
     crashes? Trap
-    terminates?
 {
     let add_exact: |ip|::IntegerPolicyBridge = |ip|::integer_policy_bridge(|ip|::PRIM_ADD, |arith|::ARITH_EXACT);
     require_true(add_exact.result_law == |ip|::RESULT_LAW_MATHEMATICAL && add_exact.formation_mask == |ip|::FORM_RESULT_REPRESENTABLE && add_exact.trap_mask == |ip|::TRAP_NONE);
@@ -213,7 +205,6 @@ public machine test_integer_bounds_and_scalar_predicates(
 )
     satisfies NumericsTests::run
     crashes? Trap
-    terminates?
 {
     // Signed interval multiply: [-3, 2] * [-4, 5] = [-15, 12], intersected with [-10, 20] = [-10, 12].
     let steps: [|ib|::IntegerBoundStep; 5] = [
@@ -323,7 +314,6 @@ public machine test_intrinsics_and_core_integer_operators(
 )
     satisfies NumericsTests::run
     crashes? Trap
-    terminates?
 {
     // CoreIntegerOperatorSignature selection & result rules.
     let u32c: |ic|::FixedInteger = |ic|::FixedInteger { sign: |ic|::SIGN_UNSIGNED, width: 32u64 };
@@ -369,7 +359,7 @@ public machine test_intrinsics_and_core_integer_operators(
     require_true(!|intr|::numeric_type_from_canonical_encoding(bad_pad_f32).some);
 
     // All 29 FloatBuiltin rows round-trip wire encoding & name lookup for F32 and F64.
-    verify_all_float_builtins(0u8, bufs);
+    verify_all_float_builtins(0u64, bufs);
 
     // Check `is_nan` exact wire header [0, 5, 1, 0].
     let s_is_nan: [u8; 6] = "is_nan";
@@ -408,50 +398,42 @@ public machine test_intrinsics_and_core_integer_operators(
     require_true(!|intr|::numeric_signature_accepts(conv_sig, @params_ok[..], false, res_ok));
 
     machine verify_all_float_builtins(
-        tag: u8,
+        tag_index: u64,
         bufs: @mutable NumericsTestBufs
     )
-        requires tag <= 29u8
+        requires tag_index <= 29u64
         crashes? Trap
-        terminates?
+        terminates by 29u64 - tag_index
     {
-        transition tag < 29u8 {
-            true -> check_one(tag, bufs),
+        transition tag_index < 29u64 {
+            true -> {
+                let tag: u8 = tag_index as u8;
+                let wr: |cb|::WriteResult = |intr|::float_builtin_write_name(tag, @mutable bufs.fmt_buf[..], 0u64);
+                match wr.ok && wr.next_pos > 0u64 && wr.next_pos <= 64u64 {
+                    true -> require_true(|intr|::float_builtin_from_name(@bufs.fmt_buf[..wr.next_pos]) == tag),
+                    _ -> require_true(false)
+                };
+
+                let b32: |intr|::NumericIntrinsic = |intr|::numeric_intrinsic_builtin(tag, |intr|::FLOAT_FORMAT_F32);
+                let e32: |intr|::EncodedNumericIntrinsic = |intr|::numeric_intrinsic_canonical_encoding(b32);
+                require_true(e32.ok && e32.bytes[0u64] == 0u8 && e32.bytes[1u64] == tag && e32.bytes[2u64] == 0u8 && e32.bytes[3u64] == 0u8);
+                let d32: |intr|::OptNumericIntrinsic = |intr|::numeric_intrinsic_from_canonical_encoding(e32.bytes);
+                require_true(d32.some && |intr|::numeric_intrinsic_eq(d32.value, b32));
+
+                mutable bad32: [u8; 24] = e32.bytes;
+                bad32[3u64] = 1u8;
+                require_true(!|intr|::numeric_intrinsic_from_canonical_encoding(bad32).some);
+
+                let b64: |intr|::NumericIntrinsic = |intr|::numeric_intrinsic_builtin(tag, |intr|::FLOAT_FORMAT_F64);
+                let e64: |intr|::EncodedNumericIntrinsic = |intr|::numeric_intrinsic_canonical_encoding(b64);
+                require_true(e64.ok && e64.bytes[0u64] == 0u8 && e64.bytes[1u64] == tag && e64.bytes[2u64] == 1u8 && e64.bytes[3u64] == 0u8);
+                let d64: |intr|::OptNumericIntrinsic = |intr|::numeric_intrinsic_from_canonical_encoding(e64.bytes);
+                require_true(d64.some && |intr|::numeric_intrinsic_eq(d64.value, b64));
+
+                verify_all_float_builtins(tag_index + 1u64, bufs)
+            },
             _ -> done()
         }
-    }
-
-    machine check_one(
-        tag: u8,
-        bufs: @mutable NumericsTestBufs
-    )
-        requires tag < 29u8
-        crashes? Trap
-        terminates?
-    {
-        let wr: |cb|::WriteResult = |intr|::float_builtin_write_name(tag, @mutable bufs.fmt_buf[..], 0u64);
-        match wr.ok && wr.next_pos > 0u64 && wr.next_pos <= 64u64 {
-            true -> require_true(|intr|::float_builtin_from_name(@bufs.fmt_buf[..wr.next_pos]) == tag),
-            _ -> require_true(false)
-        };
-
-        let b32: |intr|::NumericIntrinsic = |intr|::numeric_intrinsic_builtin(tag, |intr|::FLOAT_FORMAT_F32);
-        let e32: |intr|::EncodedNumericIntrinsic = |intr|::numeric_intrinsic_canonical_encoding(b32);
-        require_true(e32.ok && e32.bytes[0u64] == 0u8 && e32.bytes[1u64] == tag && e32.bytes[2u64] == 0u8 && e32.bytes[3u64] == 0u8);
-        let d32: |intr|::OptNumericIntrinsic = |intr|::numeric_intrinsic_from_canonical_encoding(e32.bytes);
-        require_true(d32.some && |intr|::numeric_intrinsic_eq(d32.value, b32));
-
-        mutable bad32: [u8; 24] = e32.bytes;
-        bad32[3u64] = 1u8;
-        require_true(!|intr|::numeric_intrinsic_from_canonical_encoding(bad32).some);
-
-        let b64: |intr|::NumericIntrinsic = |intr|::numeric_intrinsic_builtin(tag, |intr|::FLOAT_FORMAT_F64);
-        let e64: |intr|::EncodedNumericIntrinsic = |intr|::numeric_intrinsic_canonical_encoding(b64);
-        require_true(e64.ok && e64.bytes[0u64] == 0u8 && e64.bytes[1u64] == tag && e64.bytes[2u64] == 1u8 && e64.bytes[3u64] == 0u8);
-        let d64: |intr|::OptNumericIntrinsic = |intr|::numeric_intrinsic_from_canonical_encoding(e64.bytes);
-        require_true(d64.some && |intr|::numeric_intrinsic_eq(d64.value, b64));
-
-        verify_all_float_builtins(tag + 1u8, bufs);
     }
 
     machine done() {
@@ -463,7 +445,6 @@ public machine test_float_semantics_catalog_and_contracts(
 )
     satisfies NumericsTests::run
     crashes? Trap
-    terminates?
 {
     // IEEE binary32 / binary64 format constants and policy helpers.
     let f32_fmt: |fsem|::FloatFormat = |fsem|::float_format_binary32();
@@ -501,7 +482,7 @@ public machine test_float_semantics_catalog_and_contracts(
     require_true(k_u13.some && k_u13.value.tag == |fsem|::VALUE_KIND_INTEGER && |ic|::fixed_int_eq(k_u13.value.carrier, u13));
 
     // Every fixed catalog row 0..41 round-trips its name -> row index cleanly.
-    verify_all_fixed_ops(0u8, bufs);
+    verify_all_fixed_ops(0u64, bufs);
 
     // Contract identity commitments distinguish fixed ops, from_integer, to_<int>, and to_<int>_saturating.
     let op_add: |fsem|::FloatSemanticOpIdentity = |fsem|::FloatSemanticOpIdentity {
@@ -541,21 +522,22 @@ public machine test_float_semantics_catalog_and_contracts(
     require_true(!digest_eq(c_to.commitment, c_sat.commitment));
 
     machine verify_all_fixed_ops(
-        row: u8,
+        row_index: u64,
         bufs: @mutable NumericsTestBufs
     )
-        requires row <= |fsem|::FLOAT_SEMANTIC_FIXED_OP_COUNT
+        requires row_index <= 41u64
         crashes? Trap
-        terminates?
+        terminates by 41u64 - row_index
     {
-        match row < |fsem|::FLOAT_SEMANTIC_FIXED_OP_COUNT {
+        match row_index < 41u64 {
             true -> {
+                let row: u8 = row_index as u8;
                 let wr: |cb|::WriteResult = |fsem|::fixed_op_write_name(row, @mutable bufs.fmt_buf[..], 0u64);
                 match wr.ok && wr.next_pos > 0u64 && wr.next_pos <= 64u64 {
                     true -> require_true(|fsem|::fixed_op_from_name(@bufs.fmt_buf[..wr.next_pos]) == row),
                     false -> require_true(false)
                 };
-                verify_all_fixed_ops(row + 1u8, bufs)
+                verify_all_fixed_ops(row_index + 1u64, bufs)
             },
             false -> {
             }

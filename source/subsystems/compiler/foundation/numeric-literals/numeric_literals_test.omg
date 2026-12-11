@@ -15,15 +15,13 @@ public trait NumericLiteralsTests {
     machine run(
         bufs: @mutable NumLitTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data NumLitTestFn = machine(bufs: @mutable NumLitTestBufs) crashes? Trap terminates?;
+public data NumLitTestFn = machine(bufs: @mutable NumLitTestBufs) crashes? Trap;
 
 public machine with_numlit_bufs<const Test: NumLitTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: NumLitTestBufs;
     Test(@mutable bufs);
@@ -50,9 +48,7 @@ machine require_true(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.length == b.length {
         true -> loop_eq(a, b, 0u64),
         _ -> false
@@ -61,15 +57,15 @@ machine bytes_eq(
     machine loop_eq(
         a: @[u8],
         b: @[u8],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires i <= a.length && a.length == b.length
-        terminates?
+        requires byte_index <= a.length && a.length == b.length
+        terminates by a.length - byte_index
     {
-        transition i < a.length {
+        transition byte_index < a.length {
             true ->
-                match a[i] == b[i] {
-                    true -> loop_eq(a, b, i + 1u64),
+                match a[byte_index] == b[byte_index] {
+                    true -> loop_eq(a, b, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -82,7 +78,6 @@ public machine test_integer_literals_and_landed_types(
 )
     satisfies NumericLiteralsTests::run
     crashes? Trap
-    terminates?
 {
     // LandedIntegerType parsing and membership.
     let n_addr: [u8; 7] = "address";
@@ -156,7 +151,6 @@ public machine test_float_literals_and_evaluated_constants(
 )
     satisfies NumericLiteralsTests::run
     crashes? Trap
-    terminates?
 {
     // Float parsing with suffix & underscore stripping.
     let f1: [u8; 12] = "+1_2.5e-1f32";
