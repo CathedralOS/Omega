@@ -12,15 +12,13 @@ public trait SourceTextTests {
     machine run(
         bufs: @mutable SourceTextTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data SourceTextTestFn = machine(bufs: @mutable SourceTextTestBufs) crashes? Trap terminates?;
+public data SourceTextTestFn = machine(bufs: @mutable SourceTextTestBufs) crashes? Trap;
 
 public machine with_source_text_bufs<const Test: SourceTextTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: SourceTextTestBufs;
     Test(@mutable bufs);
@@ -45,29 +43,27 @@ machine require_true(
 }
 
 machine bytes_equal(
-    a: @[u8],
-    a_len: u64,
-    b: @[u8]
-) -> bool
-    terminates?
-{
-    match a_len <= a.length && a_len == b.length {
-        true -> loop_cmp(a, b, a_len, 0),
+    left: @[u8],
+    left_len: u64,
+    right: @[u8]
+) -> bool {
+    match left_len <= left.length && left_len == right.length {
+        true -> loop_cmp(left, right, left_len, 0),
         _ -> false
     }
     machine loop_cmp(
-        a: @[u8],
-        b: @[u8],
-        len: u64,
-        i: u64
+        left: @[u8],
+        right: @[u8],
+        compare_len: u64,
+        byte_index: u64
     ) -> bool
-        requires len <= a.length && len <= b.length && i <= len
-        terminates?
+        requires compare_len <= left.length && compare_len <= right.length && byte_index <= compare_len
+        terminates by compare_len - byte_index
     {
-        transition i < len {
+        transition byte_index < compare_len {
             true ->
-                match a[i] == b[i] {
-                    true -> loop_cmp(a, b, len, i + 1),
+                match left[byte_index] == right[byte_index] {
+                    true -> loop_cmp(left, right, compare_len, byte_index + 1),
                     _ -> false
                 },
             _ -> true
@@ -80,7 +76,6 @@ machine test_span_and_source_span_constructors(
 )
     satisfies SourceTextTests::run
     crashes? Trap
-    terminates?
 {
     let s1: |st|::Span = |st|::span_new(7, 12);
     let s2: |st|::Span = |st|::span_new(7, 12);
@@ -104,7 +99,6 @@ machine test_source_position_utf8_and_multiline(
 )
     satisfies SourceTextTests::run
     crashes? Trap
-    terminates?
 {
     // "é\nx" = [0xC3, 0xA9, 0x0A, 0x78]
     let text: [u8; 4] = [195u8, 169u8, 10u8, 120u8];
@@ -156,7 +150,6 @@ machine test_byte_view_equality_independent_of_owner_and_offset(
 )
     satisfies SourceTextTests::run
     crashes? Trap
-    terminates?
 {
     let storage: [u8; 4] = [9u8, 0u8, 255u8, 8u8];
     let separate_buf: [u8; 2] = [0u8, 255u8];
@@ -180,7 +173,6 @@ machine test_display_literal_bytes_escapes_and_bounds(
 )
     satisfies SourceTextTests::run
     crashes? Trap
-    terminates?
 {
     // Empty input -> "\"\""
     let empty_buf: [u8; 1] = [0u8];

@@ -16,10 +16,10 @@ public machine span_new(
 }
 
 public machine span_eq(
-    a: Span,
-    b: Span
+    left: Span,
+    right: Span
 ) -> bool {
-    a.start == b.start && a.end == b.end
+    left.start == right.start && left.end == right.end
 }
 
 public machine span_len(
@@ -42,10 +42,10 @@ public machine source_id_new(
 }
 
 public machine source_id_eq(
-    a: SourceId,
-    b: SourceId
+    left: SourceId,
+    right: SourceId
 ) -> bool {
-    a.index == b.index
+    left.index == right.index
 }
 
 public data SourceSpan [copy] {
@@ -61,10 +61,10 @@ public machine source_span_new(
 }
 
 public machine source_span_eq(
-    a: SourceSpan,
-    b: SourceSpan
+    left: SourceSpan,
+    right: SourceSpan
 ) -> bool {
-    source_id_eq(a.source_id, b.source_id) && span_eq(a.span, b.span)
+    source_id_eq(left.source_id, right.source_id) && span_eq(left.span, right.span)
 }
 
 public data SourcePosition [copy] {
@@ -109,35 +109,45 @@ public machine source_bytes_eq(
     left: SourceByteRange,
     right_storage: @[u8],
     right: SourceByteRange
-) -> bool
-    terminates?
-{
-    match left.start <= left.end && left.end <= left_storage.length && right.start <= right.end && right.end <= right_storage.length {
-        true -> compare(left_storage, left.start, left.end, right_storage, right.start, right.end),
-        _ -> false
+) -> bool {
+    transition left.start <= left.end && left.end <= left_storage.length && right.start <= right.end && right.end <= right_storage.length {
+        false -> false,
+        true -> {
+            transition (left.end - left.start) != (right.end - right.start) {
+                true -> false,
+                _ -> compare(left_storage, left.start, left.end, right_storage, right.start, right.end)
+            }
+        }
     }
 
     machine compare(
-        ls: @[u8],
-        li: u64,
-        l_end: u64,
-        rs: @[u8],
-        ri: u64,
-        r_end: u64
+        left_storage: @[u8],
+        left_index: u64,
+        left_end: u64,
+        right_storage: @[u8],
+        right_index: u64,
+        right_end: u64
     ) -> bool
-        requires li <= l_end && l_end <= ls.length
-        requires ri <= r_end && r_end <= rs.length
-        terminates?
+        requires left_index <= left_end && left_end <= left_storage.length
+        requires right_index <= right_end && right_end <= right_storage.length
+        terminates by left_end - left_index
     {
-        match li < l_end && ri < r_end {
+        transition left_index < left_end && right_index < right_end {
             true ->
-                match ls[li] == rs[ri] {
-                    true -> compare(ls, li + 1, l_end, rs, ri + 1, r_end),
+                match left_storage[left_index] == right_storage[right_index] {
+                    true -> compare(left_storage, left_index + 1, left_end, right_storage, right_index + 1, right_end),
                     _ -> false
                 },
-            _ -> li == l_end && ri == r_end
+            _ -> {
+                left_index == left_end && right_index == right_end
+            }
         }
     }
+}
+
+data LineScanResult [copy] {
+    newline_count: u64;
+    line_start: u64;
 }
 
 // Compute 1-based UTF-8 line and column for `byte_offset` in `source`.
@@ -147,74 +157,80 @@ public machine source_bytes_eq(
 public machine source_position_of(
     source: @[u8],
     byte_offset: u64
-) -> SourcePosition
-    terminates?
-{
+) -> SourcePosition {
     let limit: u64 = match byte_offset <= source.length {
         true -> byte_offset,
         _ -> source.length
     };
-    scan_lines(source, limit, 0, 0, 0)
-
-    machine scan_lines(
-        src: @[u8],
-        limit: u64,
-        i: u64,
-        nl_count: u64,
-        line_start: u64
-    ) -> SourcePosition
-        requires limit <= src.length
-        requires i <= limit
-        requires nl_count <= i
-        requires line_start <= i
-        terminates?
-    {
-        transition i < limit {
-            true ->
-                match src[i] == 10u8 {
-                    true -> scan_lines(src, limit, i + 1, nl_count + 1, i + 1),
-                    _ -> scan_lines(src, limit, i + 1, nl_count, line_start)
-                },
-            _ -> count_col(src, limit, line_start, nl_count, 0)
+    transition limit == 0u64 {
+        true -> SourcePosition { line: 1u64, column: 1u64 },
+        _ -> {
+            let scanned: LineScanResult = scan_lines(source, limit, 0u64, 0u64, 0u64);
+            let column_count: u64 = count_columns(source, limit, scanned.line_start, 0u64);
+            finish(scanned.newline_count, column_count)
         }
     }
 
-    machine count_col(
-        src: @[u8],
+    machine scan_lines(
+        source_bytes: @[u8],
         limit: u64,
-        i: u64,
-        nl_count: u64,
-        col_count: u64
-    ) -> SourcePosition
-        requires limit <= src.length
-        requires i <= limit
-        requires nl_count <= limit
-        requires col_count <= i
-        terminates?
+        byte_index: u64,
+        newline_count: u64,
+        line_start: u64
+    ) -> LineScanResult
+        requires limit <= source_bytes.length
+        requires byte_index <= limit
+        requires newline_count <= byte_index
+        requires line_start <= byte_index
+        ensures result.newline_count <= limit
+        ensures result.line_start <= limit
+        terminates by limit - byte_index
     {
-        transition i < limit {
+        transition byte_index < limit {
             true ->
-                match (src[i] & 192u8) != 128u8 {
-                    true -> count_col(src, limit, i + 1, nl_count, col_count + 1),
-                    _ -> count_col(src, limit, i + 1, nl_count, col_count)
+                match source_bytes[byte_index] == 10u8 {
+                    true -> scan_lines(source_bytes, limit, byte_index + 1, newline_count + 1, byte_index + 1),
+                    _ -> scan_lines(source_bytes, limit, byte_index + 1, newline_count, line_start)
                 },
-            _ -> finish(nl_count, col_count)
+            _ -> LineScanResult { newline_count: newline_count, line_start: line_start }
+        }
+    }
+
+    machine count_columns(
+        source_bytes: @[u8],
+        limit: u64,
+        byte_index: u64,
+        column_count: u64
+    ) -> u64
+        requires limit <= source_bytes.length
+        requires byte_index <= limit
+        requires column_count <= byte_index
+        ensures result <= limit
+        terminates by limit - byte_index
+    {
+        transition byte_index < limit {
+            true ->
+                match (source_bytes[byte_index] & 192u8) != 128u8 {
+                    true -> count_columns(source_bytes, limit, byte_index + 1, column_count + 1),
+                    _ -> count_columns(source_bytes, limit, byte_index + 1, column_count)
+                },
+            _ -> column_count
         }
     }
 
     machine finish(
-        nl_count: u64,
-        col_count: u64
+        newline_count: u64,
+        column_count: u64
     ) -> SourcePosition {
-        let line: u64 = match nl_count < 18446744073709551615u64 {
-            true -> nl_count + 1,
+        let line: u64 = match newline_count < 18446744073709551615u64 {
+            true -> newline_count + 1,
             _ -> 18446744073709551615u64
         };
-        let col: u64 = match col_count < 18446744073709551615u64 {
-            true -> col_count + 1,
+        let column: u64 = match column_count < 18446744073709551615u64 {
+            true -> column_count + 1,
             _ -> 18446744073709551615u64
         };
-        SourcePosition { line: line, column: col }
+        SourcePosition { line: line, column: column }
     }
 }
 
@@ -235,12 +251,12 @@ machine hex_lower_digit(
 }
 
 machine escaped_byte_width(
-    b: u8
+    byte: u8
 ) -> u64 {
-    match b == 92u8 || b == 34u8 || b == 10u8 || b == 13u8 || b == 9u8 {
+    match byte == 92u8 || byte == 34u8 || byte == 10u8 || byte == 13u8 || byte == 9u8 {
         true -> 2,
         _ ->
-            match b >= 32u8 && b <= 126u8 {
+            match byte >= 32u8 && byte <= 126u8 {
                 true -> 1,
                 _ -> 4
             }
@@ -250,259 +266,157 @@ machine escaped_byte_width(
 // Compute the exact output byte length of `display_literal_bytes(bytes)`.
 public machine display_literal_bytes_len(
     bytes: @[u8]
-) -> u64
-    terminates?
-{
+) -> u64 {
     scan(bytes, 0, 2)
 
     machine scan(
-        src: @[u8],
-        i: u64,
-        acc: u64
+        source_bytes: @[u8],
+        byte_index: u64,
+        total_len: u64
     ) -> u64
-        requires i <= src.length
-        terminates?
+        requires byte_index <= source_bytes.length
+        terminates by source_bytes.length - byte_index
     {
-        transition i < src.length {
-            true -> add_width(src, i, acc, escaped_byte_width(src[i])),
-            _ -> acc
-        }
-    }
-
-    machine add_width(
-        src: @[u8],
-        i: u64,
-        acc: u64,
-        w: u64
-    ) -> u64
-        requires i < src.length
-        terminates?
-    {
-        match w <= 18446744073709551615u64 - acc {
-            true -> scan(src, i + 1, acc + w),
-            _ -> 18446744073709551615u64
+        transition byte_index < source_bytes.length {
+            true -> {
+                let escaped_width: u64 = escaped_byte_width(source_bytes[byte_index]);
+                match escaped_width <= 18446744073709551615u64 - total_len {
+                    true -> scan(source_bytes, byte_index + 1, total_len + escaped_width),
+                    _ -> 18446744073709551615u64
+                }
+            },
+            _ -> total_len
         }
     }
 }
 
-// Format `bytes` as a quoted Omega byte/string literal into `out`, matching
+// Format `bytes` as a quoted Omega byte/string literal into `output`, matching
 // `source_text::display_literal_bytes` byte for byte without heap allocation.
 public machine display_literal_bytes(
     bytes: @[u8],
-    out: @mutable [u8]
-) -> DisplayLiteralResult
-    terminates?
-{
-    match out.length >= 2 {
-        true -> start_emit(bytes, out),
+    output: @mutable [u8]
+) -> DisplayLiteralResult {
+    transition output.length >= 2 {
+        true -> {
+            output[0] = 34u8;
+            emit_loop(bytes, 0, output, 1)
+        },
         _ -> DisplayLiteralResult { ok: false, out_len: 0 }
     }
 
-    machine start_emit(
-        src: @[u8],
-        out: @mutable [u8]
-    ) -> DisplayLiteralResult
-        requires out.length >= 2
-        terminates?
-    {
-        out[0] = 34u8;
-        emit_loop(src, 0, out, 1)
-    }
-
     machine emit_loop(
-        src: @[u8],
-        i: u64,
-        out: @mutable [u8],
-        pos: u64
+        source_bytes: @[u8],
+        byte_index: u64,
+        output: @mutable [u8],
+        write_offset: u64
     ) -> DisplayLiteralResult
-        requires i <= src.length
-        requires pos <= out.length
-        terminates?
+        requires byte_index <= source_bytes.length
+        requires write_offset <= output.length
+        terminates by source_bytes.length - byte_index
     {
-        transition i < src.length {
-            true -> emit_one(src, i, src[i], out, pos),
-            _ -> close_quote(out, pos)
+        transition byte_index < source_bytes.length {
+            true -> {
+                let step: DisplayLiteralResult = write_escaped_byte(source_bytes[byte_index], output, write_offset);
+                transition step.ok {
+                    true -> emit_loop(source_bytes, byte_index + 1, output, step.out_len),
+                    _ -> step
+                }
+            },
+            _ -> close_quote(output, write_offset)
         }
     }
 
-    machine emit_one(
-        src: @[u8],
-        i: u64,
-        b: u8,
-        out: @mutable [u8],
-        pos: u64
+    machine write_escaped_byte(
+        byte: u8,
+        output: @mutable [u8],
+        write_offset: u64
     ) -> DisplayLiteralResult
-        requires i < src.length
-        requires pos <= out.length
-        terminates?
+        requires write_offset <= output.length
+        ensures result.out_len <= output.length
     {
-        match b {
-            92u8 -> emit_esc2(src, i, 92u8, out, pos),
-            34u8 -> emit_esc2(src, i, 34u8, out, pos),
-            10u8 -> emit_esc2(src, i, 110u8, out, pos),
-            13u8 -> emit_esc2(src, i, 114u8, out, pos),
-            9u8 -> emit_esc2(src, i, 116u8, out, pos),
+        match byte {
+            92u8 -> write_two_byte_escape(92u8, output, write_offset),
+            34u8 -> write_two_byte_escape(34u8, output, write_offset),
+            10u8 -> write_two_byte_escape(110u8, output, write_offset),
+            13u8 -> write_two_byte_escape(114u8, output, write_offset),
+            9u8 -> write_two_byte_escape(116u8, output, write_offset),
             _ ->
-                match b >= 32u8 && b <= 126u8 {
-                    true -> emit_plain(src, i, b, out, pos),
-                    _ -> emit_hex(src, i, b, out, pos)
+                match byte >= 32u8 && byte <= 126u8 {
+                    true -> write_plain_byte(byte, output, write_offset),
+                    _ -> write_hex_escape(byte, output, write_offset)
                 }
         }
     }
 
-    machine emit_plain(
-        src: @[u8],
-        i: u64,
-        b: u8,
-        out: @mutable [u8],
-        pos: u64
+    machine write_plain_byte(
+        byte: u8,
+        output: @mutable [u8],
+        write_offset: u64
     ) -> DisplayLiteralResult
-        requires i < src.length
-        requires pos <= out.length
-        terminates?
+        requires write_offset <= output.length
+        ensures result.out_len <= output.length
     {
-        match pos < out.length {
+        transition write_offset < output.length {
             true -> {
-                out[pos] = b;
-                emit_loop(src, i + 1, out, pos + 1)
+                output[write_offset] = byte;
+                DisplayLiteralResult { ok: true, out_len: write_offset + 1 }
             },
-            _ -> DisplayLiteralResult { ok: false, out_len: pos }
+            _ -> DisplayLiteralResult { ok: false, out_len: write_offset }
         }
     }
 
-    machine emit_esc2(
-        src: @[u8],
-        i: u64,
-        code: u8,
-        out: @mutable [u8],
-        pos: u64
+    machine write_two_byte_escape(
+        escape_code: u8,
+        output: @mutable [u8],
+        write_offset: u64
     ) -> DisplayLiteralResult
-        requires i < src.length
-        requires pos <= out.length
-        terminates?
+        requires write_offset <= output.length
+        ensures result.out_len <= output.length
     {
-        match pos < out.length {
-            true -> write_esc2_second(src, i, code, out, pos),
-            _ -> DisplayLiteralResult { ok: false, out_len: pos }
-        }
-    }
-
-    machine write_esc2_second(
-        src: @[u8],
-        i: u64,
-        code: u8,
-        out: @mutable [u8],
-        pos: u64
-    ) -> DisplayLiteralResult
-        requires i < src.length
-        requires pos < out.length
-        terminates?
-    {
-        let p1: u64 = pos + 1;
-        match p1 < out.length {
+        transition output.length >= 2u64 && write_offset <= output.length - 2u64 {
             true -> {
-                out[pos] = 92u8;
-                out[p1] = code;
-                emit_loop(src, i + 1, out, p1 + 1)
+                output[write_offset] = 92u8;
+                output[write_offset + 1u64] = escape_code;
+                DisplayLiteralResult { ok: true, out_len: write_offset + 2u64 }
             },
-            _ -> DisplayLiteralResult { ok: false, out_len: pos }
+            _ -> DisplayLiteralResult { ok: false, out_len: write_offset }
         }
     }
 
-    machine emit_hex(
-        src: @[u8],
-        i: u64,
-        b: u8,
-        out: @mutable [u8],
-        pos: u64
+    machine write_hex_escape(
+        byte: u8,
+        output: @mutable [u8],
+        write_offset: u64
     ) -> DisplayLiteralResult
-        requires i < src.length
-        requires pos <= out.length
-        terminates?
+        requires write_offset <= output.length
+        ensures result.out_len <= output.length
     {
-        match pos < out.length {
-            true -> emit_hex_1(src, i, b, out, pos),
-            _ -> DisplayLiteralResult { ok: false, out_len: pos }
-        }
-    }
-
-    machine emit_hex_1(
-        src: @[u8],
-        i: u64,
-        b: u8,
-        out: @mutable [u8],
-        pos: u64
-    ) -> DisplayLiteralResult
-        requires i < src.length
-        requires pos < out.length
-        terminates?
-    {
-        let p1: u64 = pos + 1;
-        match p1 < out.length {
-            true -> emit_hex_2(src, i, b, out, pos, p1),
-            _ -> DisplayLiteralResult { ok: false, out_len: pos }
-        }
-    }
-
-    machine emit_hex_2(
-        src: @[u8],
-        i: u64,
-        b: u8,
-        out: @mutable [u8],
-        pos: u64,
-        p1: u64
-    ) -> DisplayLiteralResult
-        requires i < src.length
-        requires pos < out.length && p1 < out.length
-        terminates?
-    {
-        let p2: u64 = p1 + 1;
-        match p2 < out.length {
-            true -> emit_hex_3(src, i, b, out, pos, p1, p2),
-            _ -> DisplayLiteralResult { ok: false, out_len: pos }
-        }
-    }
-
-    machine emit_hex_3(
-        src: @[u8],
-        i: u64,
-        b: u8,
-        out: @mutable [u8],
-        pos: u64,
-        p1: u64,
-        p2: u64
-    ) -> DisplayLiteralResult
-        requires i < src.length
-        requires pos < out.length && p1 < out.length && p2 < out.length
-        terminates?
-    {
-        let p3: u64 = p2 + 1;
-        match p3 < out.length {
+        transition output.length >= 4u64 && write_offset <= output.length - 4u64 {
             true -> {
-                let hi: u8 = (b >> 4) & 15u8;
-                let lo: u8 = b & 15u8;
-                out[pos] = 92u8;
-                out[p1] = 120u8;
-                out[p2] = hex_lower_digit(hi);
-                out[p3] = hex_lower_digit(lo);
-                emit_loop(src, i + 1, out, p3 + 1)
+                let high_nibble: u8 = (byte >> 4) & 15u8;
+                let low_nibble: u8 = byte & 15u8;
+                output[write_offset] = 92u8;
+                output[write_offset + 1u64] = 120u8;
+                output[write_offset + 2u64] = hex_lower_digit(high_nibble);
+                output[write_offset + 3u64] = hex_lower_digit(low_nibble);
+                DisplayLiteralResult { ok: true, out_len: write_offset + 4u64 }
             },
-            _ -> DisplayLiteralResult { ok: false, out_len: pos }
+            _ -> DisplayLiteralResult { ok: false, out_len: write_offset }
         }
     }
 
     machine close_quote(
-        out: @mutable [u8],
-        pos: u64
+        output: @mutable [u8],
+        write_offset: u64
     ) -> DisplayLiteralResult
-        requires pos <= out.length
+        requires write_offset <= output.length
     {
-        match pos < out.length {
+        transition write_offset < output.length {
             true -> {
-                out[pos] = 34u8;
-                DisplayLiteralResult { ok: true, out_len: pos + 1 }
+                output[write_offset] = 34u8;
+                DisplayLiteralResult { ok: true, out_len: write_offset + 1 }
             },
-            _ -> DisplayLiteralResult { ok: false, out_len: pos }
+            _ -> DisplayLiteralResult { ok: false, out_len: write_offset }
         }
     }
 }

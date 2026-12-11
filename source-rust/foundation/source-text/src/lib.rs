@@ -31,7 +31,7 @@ assert_eq!(SourcePosition::of(text, 3).line, 2);
 
 use std::fmt;
 use std::ops::Deref;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, record_storage::Record)]
 pub struct Span {
@@ -68,6 +68,9 @@ pub struct SourcePosition {
 
 impl SourcePosition {
     pub fn of(source: &str, byte_offset: usize) -> Self {
+        if byte_offset == 0 {
+            return SourcePosition { line: 1, column: 1 };
+        }
         let bytes = source.as_bytes();
         let clamped_byte_offset = byte_offset.min(bytes.len());
         let source_prefix = &bytes[..clamped_byte_offset];
@@ -103,6 +106,11 @@ pub struct SourceBytes {
 }
 
 impl SourceBytes {
+    fn empty_storage() -> Arc<Vec<u8>> {
+        static EMPTY: OnceLock<Arc<Vec<u8>>> = OnceLock::new();
+        Arc::clone(EMPTY.get_or_init(|| Arc::new(Vec::new())))
+    }
+
     pub fn from_shared(storage: Arc<Vec<u8>>, range: std::ops::Range<usize>) -> Self {
         assert!(range.start <= range.end && range.end <= storage.len());
         Self {
@@ -115,12 +123,19 @@ impl SourceBytes {
 
 impl Default for SourceBytes {
     fn default() -> Self {
-        Self::from(Vec::new())
+        Self {
+            storage: Self::empty_storage(),
+            start: 0,
+            end: 0,
+        }
     }
 }
 
 impl From<Vec<u8>> for SourceBytes {
     fn from(bytes: Vec<u8>) -> Self {
+        if bytes.is_empty() {
+            return Self::default();
+        }
         let end = bytes.len();
         Self {
             storage: Arc::new(bytes),
@@ -132,6 +147,9 @@ impl From<Vec<u8>> for SourceBytes {
 
 impl From<&[u8]> for SourceBytes {
     fn from(bytes: &[u8]) -> Self {
+        if bytes.is_empty() {
+            return Self::default();
+        }
         Self::from(bytes.to_vec())
     }
 }
@@ -226,17 +244,32 @@ mod tests {
     }
 
     #[test]
+    fn empty_source_bytes_shares_static_storage_without_per_value_allocations() {
+        let from_default = SourceBytes::default();
+        let from_empty_slice = SourceBytes::from(&[][..]);
+        let from_empty_vec = SourceBytes::from(Vec::new());
+        assert!(from_default.is_empty());
+        assert_eq!(from_default, from_empty_slice);
+        assert_eq!(from_default, from_empty_vec);
+        assert!(Arc::ptr_eq(
+            &from_default.storage,
+            &from_empty_slice.storage
+        ));
+        assert!(Arc::ptr_eq(&from_default.storage, &from_empty_vec.storage));
+    }
+
+    #[test]
     fn source_position_matches_char_indices_for_utf8_and_mid_scalar_offsets() {
         let samples = ["", "abc", "é\nx", "a\n€😀z\n\nend"];
         for sample in samples {
             for offset in 0..=(sample.len() + 2) {
                 let mut expected_line = 1;
                 let mut expected_col = 1;
-                for (index, ch) in sample.char_indices() {
-                    if index >= offset {
+                for (char_byte_index, scalar) in sample.char_indices() {
+                    if char_byte_index >= offset {
                         break;
                     }
-                    if ch == '\n' {
+                    if scalar == '\n' {
                         expected_line += 1;
                         expected_col = 1;
                     } else {
