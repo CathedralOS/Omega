@@ -129,14 +129,16 @@ impl<'a> Analysis<'a> {
                 .ok_or(Error::unsupported(
                     "a captured home has no exact inline region",
                 ))?;
-            let live = descriptor_residence_live_positions(
+            let live: Vec<_> = descriptor_residence_live_positions(
                 &flow,
                 &rules,
                 birth,
                 &source,
                 at_entry,
                 |at, _: &DescriptorLocation| dispositions.binary_search(&at).is_ok(),
-            );
+            )
+            .into_iter()
+            .collect();
             if residences[raw].is_empty() {
                 residence_places.push(raw);
             }
@@ -161,7 +163,7 @@ impl<'a> Analysis<'a> {
             .and_then(|at| {
                 self.residence_places.iter().copied().find(|&raw| {
                     self.residences[raw].iter().any(|capture| {
-                        capture.live.contains(&at)
+                        capture.live.binary_search(&at).is_ok()
                             && state.regions[raw]
                                 .as_ref()
                                 .is_none_or(|region| !region.available(&capture.path))
@@ -486,16 +488,19 @@ impl<'a> Analysis<'a> {
             }
             // Judged on the frontier the call starts from, reported after
             // the call's own argument uses, which name the storage directly.
-            let fence = if self.placed_transfers
-                && self.module.is_some_and(|module| {
-                    placed::stable_accessor(module, &operation.kind).is_some()
-                }) {
+            let stable_accessor = if self.placed_transfers {
+                self.module
+                    .and_then(|module| placed::stable_accessor(module, &operation.kind))
+            } else {
+                None
+            };
+            let fence = if stable_accessor.is_some() {
                 fences::Reach::Plain
             } else {
                 fences::operation(&operation.kind)
             };
             let fenced = self.fenced(&state, fence, site)?;
-            self.operation(&mut state, operation, pass.settled())
+            self.operation_with_accessor(&mut state, operation, stable_accessor, pass.settled())
                 .map_err(|error| error.at(site))?;
             state.residents.check_claims(&state.claims)?;
             self.unavailable.extend(fenced);

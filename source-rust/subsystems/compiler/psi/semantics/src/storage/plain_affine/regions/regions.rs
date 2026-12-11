@@ -567,10 +567,12 @@ impl Decomposition {
         };
         match self {
             Self::Plain => {
-                *self = Self::QualifiedFields(std::sync::Arc::new([path].into_iter().collect()));
+                *self = Self::QualifiedFields(std::sync::Arc::new(vec![path]));
             }
             Self::QualifiedFields(paths) => {
-                std::sync::Arc::make_mut(paths).insert(path);
+                if let Err(insert_index) = paths.binary_search(&path) {
+                    std::sync::Arc::make_mut(paths).insert(insert_index, path);
+                }
             }
             Self::QualifiedRoot => {}
         }
