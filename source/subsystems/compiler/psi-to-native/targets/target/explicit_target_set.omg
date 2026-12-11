@@ -35,9 +35,7 @@ public machine name_range(
 public machine explicit_target_set_from_names(
     names: @[NameRange],
     name_pool: @[u8]
-) -> ExplicitTargetSetResult
-    terminates?
-{
+) -> ExplicitTargetSetResult {
     let empty_arr: [u8; 15] = [
         0u8,
         0u8,
@@ -70,17 +68,17 @@ public machine explicit_target_set_from_names(
     machine scan_names(
         names: @[NameRange],
         name_pool: @[u8],
-        i: u64,
+        name_index: u64,
         mask: u32,
         err_count: u64,
         first_err: u8
     ) -> ExplicitTargetSetResult
-        requires i <= names.length, err_count <= i
-        terminates?
+        requires name_index <= names.length, err_count <= name_index
+        terminates by names.length - name_index
     {
-        transition i < names.length {
+        transition name_index < names.length {
             true -> {
-                let nr: NameRange = names[i];
+                let nr: NameRange = names[name_index];
                 transition nr.start <= name_pool.length && nr.len <= name_pool.length - nr.start {
                     true -> {
                         let slice: @[u8] = name_pool[nr.start..nr.start + nr.len];
@@ -91,21 +89,21 @@ public machine explicit_target_set_from_names(
                                     true -> TSET_ERR_WILDCARD,
                                     _ -> first_err
                                 };
-                                scan_names(names, name_pool, i + 1u64, mask, err_count + 1u64, next_first)
+                                scan_names(names, name_pool, name_index + 1u64, mask, err_count + 1u64, next_first)
                             },
                             _ -> {
                                 let p: u8 = |tp|::profile_from_target_name(slice);
                                 transition p != |tp|::PROFILE_NONE && p <= 15u8 {
                                     true -> {
                                         let bit: u32 = 1u32 << (p as u32);
-                                        scan_names(names, name_pool, i + 1u64, mask | bit, err_count, first_err)
+                                        scan_names(names, name_pool, name_index + 1u64, mask | bit, err_count, first_err)
                                     },
                                     _ -> {
                                         let next_first: u8 = match first_err == TSET_ERR_NONE {
                                             true -> TSET_ERR_UNKNOWN_PROFILE,
                                             _ -> first_err
                                         };
-                                        scan_names(names, name_pool, i + 1u64, mask, err_count + 1u64, next_first)
+                                        scan_names(names, name_pool, name_index + 1u64, mask, err_count + 1u64, next_first)
                                     }
                                 }
                             }
@@ -116,7 +114,7 @@ public machine explicit_target_set_from_names(
                             true -> TSET_ERR_UNKNOWN_PROFILE,
                             _ -> first_err
                         };
-                        scan_names(names, name_pool, i + 1u64, mask, err_count + 1u64, next_first)
+                        scan_names(names, name_pool, name_index + 1u64, mask, err_count + 1u64, next_first)
                     }
                 }
             },
@@ -128,9 +126,7 @@ public machine explicit_target_set_from_names(
         mask: u32,
         err_count: u64,
         first_err: u8
-    ) -> ExplicitTargetSetResult
-        terminates?
-    {
+    ) -> ExplicitTargetSetResult {
         mutable out: [u8; 15] = [
             0u8,
             0u8,
@@ -174,21 +170,21 @@ public machine explicit_target_set_from_names(
     machine emit_ordered(
         mask: u32,
         out: @mutable [u8],
-        i: u64,
+        profile_index: u64,
         written: u64
     ) -> u64
-        requires out.length == 15u64, i <= 15u64, written <= i
-        terminates?
+        requires out.length == 15u64, profile_index <= 15u64, written <= profile_index
+        terminates by 15u64 - profile_index
     {
-        transition i < 15u64 {
+        transition profile_index < 15u64 {
             true -> {
-                let p: u8 = |tp|::PROFILE_ALL_ORDER[i];
+                let p: u8 = |tp|::PROFILE_ALL_ORDER[profile_index];
                 transition p <= 15u8 && (mask & (1u32 << (p as u32))) != 0u32 {
                     true -> {
                         out[written] = p;
-                        emit_ordered(mask, out, i + 1u64, written + 1u64)
+                        emit_ordered(mask, out, profile_index + 1u64, written + 1u64)
                     },
-                    _ -> emit_ordered(mask, out, i + 1u64, written)
+                    _ -> emit_ordered(mask, out, profile_index + 1u64, written)
                 }
             },
             _ -> written

@@ -29,15 +29,13 @@ public trait TargetTests {
     machine run(
         bufs: @mutable TargetTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TargetTestFn = machine(bufs: @mutable TargetTestBufs) crashes? Trap terminates?;
+public data TargetTestFn = machine(bufs: @mutable TargetTestBufs) crashes? Trap;
 
 public machine with_target_bufs<const Test: TargetTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TargetTestBufs;
     Test(@mutable bufs);
@@ -66,7 +64,6 @@ machine test_target_profile_and_app_id(
 )
     satisfies TargetTests::run
     crashes? Trap
-    terminates?
 {
     check_all_profiles(0u64);
 
@@ -139,19 +136,19 @@ machine test_target_profile_and_app_id(
     require_true(|tp|::validate_application_identifier(@non_ascii[..]) == |tp|::APP_ID_NON_ASCII);
 
     machine check_all_profiles(
-        i: u64
+        profile_index: u64
     )
-        requires i <= 15u64
+        requires profile_index <= 15u64
         crashes? Trap
-        terminates?
+        terminates by 15u64 - profile_index
     {
-        transition i < 15u64 {
+        transition profile_index < 15u64 {
             true -> {
-                let p: u8 = |tp|::PROFILE_ALL_ORDER[i];
+                let p: u8 = |tp|::PROFILE_ALL_ORDER[profile_index];
                 require_true(|tp|::profile_is_valid(p));
                 require_true(|tp|::profile_from_target_name(|tp|::profile_target_name(p)) == p);
                 require_true(|tp|::profile_from_build_case_name(|tp|::profile_build_case_name(p)) == p);
-                check_all_profiles(i + 1u64)
+                check_all_profiles(profile_index + 1u64)
             },
             _ -> {
             }
@@ -164,7 +161,6 @@ machine test_explicit_target_set(
 )
     satisfies TargetTests::run
     crashes? Trap
-    terminates?
 {
     let empty_names: [|ets|::NameRange; 0] = [];
     let r_empty: |ets|::ExplicitTargetSetResult = |ets|::explicit_target_set_from_names(@empty_names[..], "");
@@ -199,7 +195,6 @@ machine test_linux_filesystem(
 )
     satisfies TargetTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|lfs|::linux_fs_op_from_syscall(|tp|::PROFILE_LINUX_X64, 257i64) == |lfs|::LINUX_FS_OPENAT);
     require_true(|lfs|::linux_fs_op_from_syscall(|tp|::PROFILE_LINUX_ARM64, 56i64) == |lfs|::LINUX_FS_OPENAT);
@@ -216,7 +211,6 @@ machine test_aarch64_features(
 )
     satisfies TargetTests::run
     crashes? Trap
-    terminates?
 {
     let dot: |af|::Aarch64FeatureSet = |af|::aarch64_set_from_feature(|af|::AARCH64_FEAT_DOT_PROD);
     let base: |af|::Aarch64FeatureSet = |af|::aarch64_set_baseline();
@@ -248,7 +242,6 @@ machine test_x86_features(
 )
     satisfies TargetTests::run
     crashes? Trap
-    terminates?
 {
     let avx512vl: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_AVX512VL);
     let closed: |xf|::X86FeatureSet = |xf|::x86_set_with_implied(avx512vl);
@@ -345,7 +338,6 @@ machine test_elf_loader(
 )
     satisfies TargetTests::run
     crashes? Trap
-    terminates?
 {
     let raw_path: [u8; 6] = [47u8, 108u8, 105u8, 98u8, 255u8, 120u8];
     let plan_raw: |el|::NormalizedElfInterpreterPlan = |el|::normalize_elf_interpreter_plan(@raw_path[..], |tp|::PROFILE_LINUX_X64);
@@ -383,7 +375,6 @@ machine test_target_semantics(
 )
     satisfies TargetTests::run
     crashes? Trap
-    terminates?
 {
     check_address_models(@mutable bufs.enc, 0u64);
 
@@ -429,20 +420,20 @@ machine test_target_semantics(
 
     machine check_address_models(
         enc: @mutable |dde|::DomainDigestEncoder,
-        i: u64
+        profile_index: u64
     )
-        requires i <= 15u64
+        requires profile_index <= 15u64
         crashes? Trap
-        terminates?
+        terminates by 15u64 - profile_index
     {
-        transition i < 15u64 {
+        transition profile_index < 15u64 {
             true -> {
-                let p: u8 = |tp|::PROFILE_ALL_ORDER[i];
+                let p: u8 = |tp|::PROFILE_ALL_ORDER[profile_index];
                 let expected: |tp|::OptU32 = |tp|::profile_address_bits(p);
                 let closed: |ts|::TargetAddressModel = |ts|::close_address_model(enc, p);
                 require_true(closed.valid == expected.some);
                 verify_closed(closed, expected);
-                check_address_models(enc, i + 1u64)
+                check_address_models(enc, profile_index + 1u64)
             },
             _ -> {
             }
@@ -454,7 +445,6 @@ machine test_target_semantics(
         expected: |tp|::OptU32
     )
         crashes? Trap
-        terminates?
     {
         transition closed.valid {
             true -> {
@@ -474,7 +464,6 @@ machine test_foreign_locator(
 )
     satisfies TargetTests::run
     crashes? Trap
-    terminates?
 {
     // Exact Rust golden FNV-1a vector: PeByName("kernel32.dll", "WriteFile") on WindowsX64.
     let pe: |fl|::NormalizedForeignLocator = |fl|::normalize_pe_by_name(@mutable bufs.enc, |tp|::PROFILE_WINDOWS_X64, "kernel32.dll", "WriteFile");
@@ -539,7 +528,6 @@ machine test_component_locator(
 )
     satisfies TargetTests::run
     crashes? Trap
-    terminates?
 {
     let slot: [u8; 32] = [
         7u8,
@@ -609,7 +597,6 @@ machine test_float_realization(
 )
     satisfies TargetTests::run
     crashes? Trap
-    terminates?
 {
     // All 104 canonical float operations classify on hosted targets.
     check_all_ops(|tp|::PROFILE_LINUX_X64, 0u64);
@@ -649,17 +636,17 @@ machine test_float_realization(
 
     machine check_all_ops(
         profile: u8,
-        i: u64
+        operation_index: u64
     )
-        requires i <= |fops|::CANONICAL_FLOAT_OPERATION_COUNT
+        requires operation_index <= |fops|::CANONICAL_FLOAT_OPERATION_COUNT
         crashes? Trap
-        terminates?
+        terminates by |fops|::CANONICAL_FLOAT_OPERATION_COUNT - operation_index
     {
-        transition i < |fops|::CANONICAL_FLOAT_OPERATION_COUNT {
+        transition operation_index < |fops|::CANONICAL_FLOAT_OPERATION_COUNT {
             true -> {
-                let r: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization_by_index(profile, i);
+                let r: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization_by_index(profile, operation_index);
                 require_true(r.kind != |fr|::FLOAT_REAL_NONE);
-                check_all_ops(profile, i + 1u64)
+                check_all_ops(profile, operation_index + 1u64)
             },
             _ -> {
             }
@@ -672,7 +659,6 @@ machine test_simd_features(
 )
     satisfies TargetTests::run
     crashes? Trap
-    terminates?
 {
     // Every single one of the 244 packed primitives declares non-empty x86-64 and AArch64 requirements.
     check_all_primitives(0u64);
@@ -706,21 +692,21 @@ machine test_simd_features(
     require_true(!|sf|::check_packed_primitive_for_profile_baseline(|tp|::PROFILE_WINDOWS_X64, |sf|::PRIM_FMA_F32X8));
 
     machine check_all_primitives(
-        i: u64
+        primitive_index: u64
     )
-        requires i <= |sf|::PACKED_PRIMITIVE_COUNT
+        requires primitive_index <= |sf|::PACKED_PRIMITIVE_COUNT
         crashes? Trap
-        terminates?
+        terminates by |sf|::PACKED_PRIMITIVE_COUNT - primitive_index
     {
-        transition i < |sf|::PACKED_PRIMITIVE_COUNT {
+        transition primitive_index < |sf|::PACKED_PRIMITIVE_COUNT {
             true -> {
-                let req: |sf|::SimdTargetFeatureRequirement = |sf|::packed_primitive_features(i);
+                let req: |sf|::SimdTargetFeatureRequirement = |sf|::packed_primitive_features(primitive_index);
                 require_true(req.valid);
                 require_true(!|xf|::x86_set_is_empty(req.x86_64));
                 require_true(!|af|::aarch64_set_is_empty(req.aarch64));
                 require_true(|xf|::x86_set_contains(|xf|::x86_set_with_implied(req.x86_64), |xf|::X86_FEAT_SSE2));
                 require_true(|af|::aarch64_set_contains(|af|::aarch64_set_with_implied(req.aarch64), |af|::AARCH64_FEAT_NEON));
-                check_all_primitives(i + 1u64)
+                check_all_primitives(primitive_index + 1u64)
             },
             _ -> {
             }
@@ -733,7 +719,6 @@ machine test_image_request_and_entry_contract(
 )
     satisfies TargetTests::run
     crashes? Trap
-    terminates?
 {
     // Image metadata settlement: subsystem mismatch, identifier mismatch, macOS GUI adoption/missing.
     let s_sub: |ir|::ImageMetadataSettlement = |ir|::settle_application_metadata(

@@ -151,26 +151,24 @@ public data EntrySlotInfo [copy] {
 public machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition a.length == b.length {
         true -> walk(a, b, 0u64),
         _ -> false
     }
 
     machine walk(
-        a: @[u8],
-        b: @[u8],
-        i: u64
+        left: @[u8],
+        right: @[u8],
+        byte_index: u64
     ) -> bool
-        requires a.length == b.length, i <= a.length
-        terminates?
+        requires left.length == right.length, byte_index <= left.length
+        terminates by left.length - byte_index
     {
-        transition i < a.length {
+        transition byte_index < left.length {
             true -> {
-                transition a[i] == b[i] {
-                    true -> walk(a, b, i + 1u64),
+                transition left[byte_index] == right[byte_index] {
+                    true -> walk(left, right, byte_index + 1u64),
                     _ -> false
                 }
             },
@@ -318,9 +316,7 @@ public machine profile_build_case_name(
 
 public machine profile_from_target_name(
     name: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match name.length {
         11u64 ->
             match bytes_eq(name, "linux_arm64") {
@@ -395,9 +391,7 @@ public machine profile_from_target_name(
 
 public machine profile_from_build_case_name(
     name: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match name.length {
         10u64 ->
             match bytes_eq(name, "LinuxArm64") {
@@ -580,9 +574,7 @@ public machine profile_native_target(
 
 public machine hosted_intrinsic_bundle_from_target_name(
     name: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match profile_from_target_name(name) {
         1u8 -> BUNDLE_LINUX_ARM64,
         2u8 -> BUNDLE_LINUX_X64,
@@ -976,9 +968,7 @@ public machine profile_standalone_app_meta(
 
 public machine validate_application_identifier(
     bytes: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition bytes.length == 0u64 {
         true -> APP_ID_EMPTY,
         _ -> check_bytes(bytes, 0u64, true)
@@ -992,15 +982,15 @@ public machine validate_application_identifier(
 
     machine check_bytes(
         bytes: @[u8],
-        i: u64,
+        byte_index: u64,
         at_segment_start: bool
     ) -> u8
-        requires i <= bytes.length
-        terminates?
+        requires byte_index <= bytes.length
+        terminates by bytes.length - byte_index
     {
-        transition i < bytes.length {
+        transition byte_index < bytes.length {
             true -> {
-                let b: u8 = bytes[i];
+                let b: u8 = bytes[byte_index];
                 transition b >= 128u8 {
                     true -> APP_ID_NON_ASCII,
                     _ -> {
@@ -1011,10 +1001,10 @@ public machine validate_application_identifier(
                                     true -> {
                                         transition at_segment_start {
                                             true -> APP_ID_EMPTY_SEGMENT,
-                                            _ -> check_bytes(bytes, i + 1u64, true)
+                                            _ -> check_bytes(bytes, byte_index + 1u64, true)
                                         }
                                     },
-                                    _ -> check_bytes(bytes, i + 1u64, false)
+                                    _ -> check_bytes(bytes, byte_index + 1u64, false)
                                 }
                             }
                         }

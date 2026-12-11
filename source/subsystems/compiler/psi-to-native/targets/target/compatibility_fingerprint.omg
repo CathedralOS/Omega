@@ -23,9 +23,7 @@ public machine cf_byte(
 public machine cf_bytes(
     hasher: @mutable CompatFnv1a,
     bytes: @[u8]
-)
-    terminates?
-{
+) {
     |fnv|::fnv1a_bytes_framed(@mutable hasher.inner, bytes);
 }
 
