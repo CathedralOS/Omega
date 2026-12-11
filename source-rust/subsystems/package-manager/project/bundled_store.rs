@@ -447,27 +447,27 @@ pub(super) fn decode_verified_entry(
     Ok(record)
 }
 
-fn entry_file_name(key: &[u8; 32]) -> String {
+fn entry_file_name<'a>(key: &[u8; 32], buffer: &'a mut [u8; 68]) -> &'a str {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut bytes = Vec::with_capacity(68);
-    for &byte in key {
-        bytes.push(HEX[(byte >> 4) as usize]);
-        bytes.push(HEX[(byte & 0x0f) as usize]);
+    for (index, &byte) in key.iter().enumerate() {
+        buffer[index * 2] = HEX[(byte >> 4) as usize];
+        buffer[index * 2 + 1] = HEX[(byte & 0x0f) as usize];
     }
-    bytes.extend_from_slice(b".bin");
-    String::from_utf8(bytes).expect("hex filename is valid ASCII")
+    buffer[64..68].copy_from_slice(b".bin");
+    std::str::from_utf8(buffer).expect("hex filename is valid ASCII")
 }
 
 pub(super) fn load_record(key: [u8; 32]) -> Option<Arc<BundledStoreRecord>> {
     if let Ok(entries) = retained_records().lock()
-        && let Some((_, record)) = entries.iter().find(|(entry_key, _)| *entry_key == key)
+        && let Ok(index) = entries.binary_search_by_key(&key, |(entry_key, _)| *entry_key)
     {
-        return Some(Arc::clone(record));
+        return Some(Arc::clone(&entries[index].1));
     }
     let root = PrivateArtifactStoreRoot::open_bundled_build_v1().ok()?;
-    let entry_name = entry_file_name(&key);
+    let mut name_buffer = [0u8; 68];
+    let entry_name = entry_file_name(&key, &mut name_buffer);
     let bytes = root
-        .read_verified_entry(&entry_name, MAXIMUM_ENTRY_BYTES)
+        .read_verified_entry(entry_name, MAXIMUM_ENTRY_BYTES)
         .ok()??;
     let decoded = Arc::new(decode_verified_entry(key, &bytes).ok()?);
     retain_in_memory(key, Arc::clone(&decoded));
@@ -480,17 +480,17 @@ pub(super) fn store_record(key: [u8; 32], record: Arc<BundledStoreRecord>) {
         && bytes.len() <= MAXIMUM_ENTRY_BYTES
         && let Ok(root) = PrivateArtifactStoreRoot::open_bundled_build_v1()
     {
-        let entry_name = entry_file_name(&key);
-        let _ = root.write_verified_entry(&entry_name, &bytes);
+        let mut name_buffer = [0u8; 68];
+        let entry_name = entry_file_name(&key, &mut name_buffer);
+        let _ = root.write_verified_entry(entry_name, &bytes);
     }
 }
 
 fn retain_in_memory(key: [u8; 32], record: Arc<BundledStoreRecord>) {
     if let Ok(mut entries) = retained_records().lock() {
-        if let Some((_, slot)) = entries.iter_mut().find(|(entry_key, _)| *entry_key == key) {
-            *slot = record;
-        } else {
-            entries.push((key, record));
+        match entries.binary_search_by_key(&key, |(entry_key, _)| *entry_key) {
+            Ok(index) => entries[index].1 = record,
+            Err(insert_pos) => entries.insert(insert_pos, (key, record)),
         }
     }
 }
