@@ -125,10 +125,18 @@ impl TerminalExecution<'_> {
                 }
                 actual.push(*identity);
             }
-            if self.live_affine_frontier.iter().any(|entry| {
-                entry.place == parent.place
-                    && structural_paths_may_overlap(&entry.path, &parent.path)
-            }) {
+            let frontier_start = terminal_psi::StructuralAffineDiscard {
+                place: parent.place,
+                path: Vec::new(),
+                structural_type: semantic_vocabulary::StructuralTypeId::new(1)
+                    .expect("1 is nonzero"),
+            };
+            if self
+                .live_affine_frontier
+                .range(frontier_start..)
+                .take_while(|entry| entry.place == parent.place)
+                .any(|entry| structural_paths_may_overlap(&entry.path, &parent.path))
+            {
                 return Err(TerminalInterpretError::AffineFrontierMismatch);
             }
             let (whole, projected) = selected.memberships();
@@ -163,8 +171,12 @@ impl TerminalExecution<'_> {
         )
         .map_err(TerminalInterpretError::ContentTransformationMismatch)?;
         }
-        expected.sort();
-        actual.sort();
+        if expected.len() > 1 && !expected.is_sorted() {
+            expected.sort_unstable();
+        }
+        if actual.len() > 1 && !actual.is_sorted() {
+            actual.sort_unstable();
+        }
         if expected != actual {
             return Err(invalid());
         }

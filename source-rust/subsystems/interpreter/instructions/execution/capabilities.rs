@@ -408,6 +408,33 @@ fn check_assembly_return(
     Ok(())
 }
 
+fn sort_and_dedup_unstable<T: Ord>(values: &mut Vec<T>) {
+    if !values.is_sorted() {
+        values.sort_unstable();
+    }
+    values.dedup();
+}
+
+/// Removes every element of `excluded` from `values` in a single O(N + M)
+/// pass. Both slices must be sorted ascending without duplicates.
+fn retain_excluding_sorted<T: Ord>(values: &mut Vec<T>, excluded: &[T]) {
+    if excluded.is_empty() || values.is_empty() {
+        return;
+    }
+    let mut excluded_index = 0usize;
+    values.retain(|value| {
+        while excluded_index < excluded.len() && excluded[excluded_index] < *value {
+            excluded_index += 1;
+        }
+        if excluded_index < excluded.len() && excluded[excluded_index] == *value {
+            excluded_index += 1;
+            false
+        } else {
+            true
+        }
+    });
+}
+
 /// The requirements of everything `entry` reaches, read from the module's
 /// analyses. `prepared` holds the provider bodies a reused
 /// `TerminalCallableAnalysis` read for its own installation.
@@ -479,8 +506,8 @@ fn check_reach(
             index
         });
         let mut record_import = |boundary| {
-            if let Err(pos) = imports.binary_search(&boundary) {
-                imports.insert(pos, boundary);
+            if imports.last() != Some(&boundary) {
+                imports.push(boundary);
                 if let (Some(paths), Some(index)) = (paths.as_deref_mut(), ordinal) {
                     paths.imports.push((boundary, index));
                 }
@@ -937,13 +964,15 @@ fn check_reach(
             pending_parents.resize(pending.len(), index);
         }
     }
+    sort_and_dedup_unstable(&mut imports);
     if let Some(paths) = paths {
-        paths
-            .imports
-            .sort_unstable_by_key(|&(boundary, _)| boundary);
+        if !paths.imports.is_sorted_by_key(|&(boundary, _)| boundary) {
+            // Preserve the first-encountered ordinal for duplicate boundaries.
+            paths.imports.sort_by_key(|&(boundary, _)| boundary);
+        }
+        paths.imports.dedup_by_key(|(boundary, _)| *boundary);
     }
-    missing_providers.sort_unstable();
-    missing_providers.dedup();
+    sort_and_dedup_unstable(&mut missing_providers);
     if !access_candidates.is_empty() {
         let selected_calls: Vec<_> = installation
             .into_iter()
@@ -973,21 +1002,11 @@ fn check_reach(
                     unresolved.push(boundary);
                 }
             }
-            internally_bound.sort_unstable();
-            internally_bound.dedup();
-            unresolved.sort_unstable();
-            unresolved.dedup();
-            for boundary in internally_bound {
-                if unresolved.binary_search(&boundary).is_ok() {
-                    continue;
-                }
-                if let Ok(pos) = missing_providers.binary_search(&boundary) {
-                    missing_providers.remove(pos);
-                }
-                if let Ok(pos) = imports.binary_search(&boundary) {
-                    imports.remove(pos);
-                }
-            }
+            sort_and_dedup_unstable(&mut internally_bound);
+            sort_and_dedup_unstable(&mut unresolved);
+            retain_excluding_sorted(&mut internally_bound, &unresolved);
+            retain_excluding_sorted(&mut missing_providers, &internally_bound);
+            retain_excluding_sorted(&mut imports, &internally_bound);
         }
     }
     if let Some((boundary, kind)) = external_completion {
@@ -1002,10 +1021,8 @@ fn check_reach(
                 .map_err(TerminalInterpretError::ScalarApplicationEvaluation)?,
         );
     }
-    scalar_applications.sort_unstable();
-    scalar_applications.dedup();
-    external_demands.sort();
-    external_demands.dedup();
+    sort_and_dedup_unstable(&mut scalar_applications);
+    sort_and_dedup_unstable(&mut external_demands);
     let catalog = &program.catalogs.scalars.scalar_applications;
     let mut scalar_entry_conditions = Vec::new();
     if !catalog.conditions.is_empty() {

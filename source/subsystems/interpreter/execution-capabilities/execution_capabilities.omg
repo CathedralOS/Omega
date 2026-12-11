@@ -544,3 +544,76 @@ public machine boundary_is_internally_bound_only(
             )
     }
 }
+
+machine advance_excluded_cursor(
+    excluded: @[u64],
+    excluded_count: u64,
+    excluded_cursor: u64,
+    target_value: u64
+) -> u64
+    requires excluded_count <= excluded.length
+    requires excluded_cursor <= excluded_count
+    ensures result <= excluded_count
+    terminates by excluded_count - excluded_cursor
+{
+    transition excluded_cursor < excluded_count {
+        false -> excluded_cursor,
+        true -> {
+            transition excluded[excluded_cursor] < target_value {
+                true -> advance_excluded_cursor(excluded, excluded_count, excluded_cursor + 1u64, target_value),
+                false -> excluded_cursor
+            }
+        }
+    }
+}
+
+machine retain_excluding_sorted_loop(
+    values: @mutable [u64],
+    value_count: u64,
+    read_index: u64,
+    write_index: u64,
+    excluded: @[u64],
+    excluded_count: u64,
+    excluded_cursor: u64
+) -> u64
+    requires value_count <= values.length
+    requires read_index <= value_count
+    requires write_index <= read_index
+    requires excluded_count <= excluded.length
+    requires excluded_cursor <= excluded_count
+    ensures result <= value_count
+    terminates by value_count - read_index
+{
+    transition read_index < value_count {
+        false -> write_index,
+        true -> {
+            let current: u64 = values[read_index];
+            let next_cursor: u64 = advance_excluded_cursor(excluded, excluded_count, excluded_cursor, current);
+            let is_excluded: bool = next_cursor < excluded_count && excluded[next_cursor] == current;
+            transition is_excluded {
+                true -> {
+                    retain_excluding_sorted_loop(values, value_count, read_index + 1u64, write_index, excluded, excluded_count, next_cursor)
+                },
+                false -> {
+                    values[write_index] = current;
+                    retain_excluding_sorted_loop(values, value_count, read_index + 1u64, write_index + 1u64, excluded, excluded_count, next_cursor)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `capabilities.rs::retain_excluding_sorted`: O(N + M) in-place sorted
+// difference replacing repeated `binary_search` + `Vec::remove` shifts.
+public machine retain_excluding_sorted_u64(
+    values: @mutable [u64],
+    value_count: u64,
+    excluded: @[u64],
+    excluded_count: u64
+) -> u64
+    requires value_count <= values.length
+    requires excluded_count <= excluded.length
+    ensures result <= value_count
+{
+    retain_excluding_sorted_loop(values, value_count, 0u64, 0u64, excluded, excluded_count, 0u64)
+}

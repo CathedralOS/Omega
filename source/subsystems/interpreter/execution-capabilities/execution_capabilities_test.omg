@@ -118,6 +118,15 @@ public machine test_recipes_assembly_return_capabilities_and_boundary_routing()
     require_true(|cap|::boundary_is_internally_bound_only(@internally_bound[..], 3u64, @unresolved[..], 1u64, 2u64));
     require_true(!|cap|::boundary_is_internally_bound_only(@internally_bound[..], 3u64, @unresolved[..], 1u64, 5u64));
     require_true(!|cap|::boundary_is_internally_bound_only(@internally_bound[..], 3u64, @unresolved[..], 1u64, 7u64));
+
+    // O(N + M) in-place sorted difference prunes resolved internal boundaries from imports/missing providers.
+    mutable resolved_internal: [u64; 3] = [2u64, 5u64, 9u64];
+    let resolved_count: u64 = |cap|::retain_excluding_sorted_u64(@mutable resolved_internal[..], 3u64, @unresolved[..], 1u64);
+    require_true(resolved_count == 2u64 && resolved_internal[0u64] == 2u64 && resolved_internal[1u64] == 9u64);
+
+    mutable remaining_imports: [u64; 4] = [1u64, 2u64, 5u64, 9u64];
+    let kept_imports: u64 = |cap|::retain_excluding_sorted_u64(@mutable remaining_imports[..], 4u64, @resolved_internal[..], resolved_count);
+    require_true(kept_imports == 2u64 && remaining_imports[0u64] == 1u64 && remaining_imports[1u64] == 5u64);
 }
 
 public machine test_startup_native_layout_and_content_transformations()
