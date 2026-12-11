@@ -1,0 +1,179 @@
+// Git resolution rev-parse trimming & target selection (`git/resolution/repository.rs`),
+// pending source custody & request validation (`git/resolution/issuance.rs`), and
+// operation-local reuse pin matching (`observations/resolved.rs`), ported 1:1 from
+// source-rust/subsystems/package-manager/source-acquisition/.
+
+public const TARGET_EXPECTED_COMMIT: u64 = 1u64;
+public const TARGET_FETCH_HEAD: u64 = 2u64;
+public const TARGET_REQUESTED_REV: u64 = 3u64;
+
+public const CUSTODY_OK: u64 = 0u64;
+public const CUSTODY_INVALID_OID: u64 = 1u64;
+public const CUSTODY_BOUNDARY_INVALID: u64 = 2u64;
+
+public const ALG_SHA1: u64 = 1u64;
+public const ALG_SHA256: u64 = 2u64;
+public const ALG_INVALID: u64 = 0u64;
+
+public data TrimResult [copy] {
+    start: u64;
+    len: u64;
+    extra_heap_allocs: u64;
+}
+
+public data PendingCustodyCheck [copy] {
+    err: u64;
+    oid_scans: u64;
+}
+
+public data PinMatchResult [copy] {
+    matched: bool;
+    string_compares: u64;
+}
+
+machine is_ascii_ws(
+    b: u8
+) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+}
+
+machine trim_end_loop(
+    buf: @[u8; 64],
+    end: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || end == 0u64 || end > 64u64) {
+        true -> end,
+        false -> {
+            let idx: u64 = (end - 1u64) & 63u64;
+            transition (is_ascii_ws(buf[idx])) {
+                true -> trim_end_loop(buf, idx, rem - 1u64),
+                false -> end
+            }
+        }
+    }
+}
+
+machine trim_start_loop(
+    buf: @[u8; 64],
+    pos: u64,
+    end: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || pos >= end || pos >= 64u64) {
+        true -> pos,
+        false -> {
+            transition (is_ascii_ws(buf[pos])) {
+                true -> trim_start_loop(buf, pos + 1u64, end, rem - 1u64),
+                false -> pos
+            }
+        }
+    }
+}
+
+public machine trim_rev_parse_in_place(
+    buf: @[u8; 64],
+    len: u64
+) -> TrimResult {
+    transition (len > 64u64) {
+        true -> TrimResult { start: 0u64, len: 0u64, extra_heap_allocs: 0u64 },
+        false -> {
+            let end: u64 = trim_end_loop(buf, len, len) & 127u64;
+            let start: u64 = trim_start_loop(buf, 0u64, end, end) & 127u64;
+            transition (start <= end) {
+                true -> TrimResult { start: start, len: end - start, extra_heap_allocs: 0u64 },
+                false -> TrimResult { start: 0u64, len: 0u64, extra_heap_allocs: 0u64 }
+            }
+        }
+    }
+}
+
+public machine select_rev_parse_target(
+    has_expected_commit: bool,
+    fetched_remote: bool
+) -> u64 {
+    transition (has_expected_commit) {
+        true -> TARGET_EXPECTED_COMMIT,
+        false -> {
+            transition (fetched_remote) {
+                true -> TARGET_FETCH_HEAD,
+                false -> TARGET_REQUESTED_REV
+            }
+        }
+    }
+}
+
+public machine validate_pending_git_source_custody(
+    commit_alg: u64,
+    tree_alg: u64,
+    mat_equals_tree: bool,
+    mat_alg: u64,
+    has_workspace_projection: bool,
+    projection_matches_mat: bool,
+    expected_object_format: u64,
+    limits_match: bool,
+    root_matches: bool,
+    file_count: u64,
+    max_entries: u64,
+    byte_count: u64,
+    max_bytes: u64
+) -> PendingCustodyCheck {
+    transition (commit_alg == ALG_INVALID) {
+        true -> PendingCustodyCheck { err: CUSTODY_INVALID_OID, oid_scans: 1u64 },
+        false -> {
+            transition (tree_alg == ALG_INVALID) {
+                true -> PendingCustodyCheck { err: CUSTODY_INVALID_OID, oid_scans: 2u64 },
+                false -> {
+                    transition (mat_equals_tree) {
+                        true -> {
+                            let proj_ok: bool = !has_workspace_projection || projection_matches_mat;
+                            let consistent: bool = limits_match && expected_object_format == commit_alg && tree_alg == commit_alg && root_matches
+                                && file_count <= max_entries && byte_count <= max_bytes && proj_ok;
+                            transition (consistent) {
+                                true -> PendingCustodyCheck { err: CUSTODY_OK, oid_scans: 2u64 },
+                                false -> PendingCustodyCheck { err: CUSTODY_BOUNDARY_INVALID, oid_scans: 2u64 }
+                            }
+                        },
+                        false -> {
+                            transition (mat_alg == ALG_INVALID) {
+                                true -> PendingCustodyCheck { err: CUSTODY_INVALID_OID, oid_scans: 3u64 },
+                                false -> {
+                                    // When there is no workspace projection, materialized_tree MUST equal tree
+                                    let proj_ok: bool = has_workspace_projection && projection_matches_mat;
+                                    let consistent: bool = limits_match && expected_object_format == commit_alg && tree_alg == commit_alg && mat_alg == commit_alg
+                                        && root_matches && file_count <= max_entries && byte_count <= max_bytes && proj_ok;
+                                    transition (consistent) {
+                                        true -> PendingCustodyCheck { err: CUSTODY_OK, oid_scans: 3u64 },
+                                        false -> PendingCustodyCheck { err: CUSTODY_BOUNDARY_INVALID, oid_scans: 3u64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine acquisition_pin_matches_request(
+    pin_transport: u64,
+    req_transport: u64,
+    locator_matches: bool,
+    lineage_matches: bool,
+    identity_matches: bool,
+    rev_matches: bool
+) -> PinMatchResult {
+    // Cheap Copy transport_profile compare fails fast before string/lineage comparisons
+    transition (pin_transport != req_transport) {
+        true -> PinMatchResult { matched: false, string_compares: 0u64 },
+        false -> {
+            let all_ok: bool = locator_matches && lineage_matches && identity_matches && rev_matches;
+            PinMatchResult { matched: all_ok, string_compares: 4u64 }
+        }
+    }
+}

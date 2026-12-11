@@ -11,7 +11,9 @@ the exact commit and root tree already authenticated for that request.
 
 use crate::source_acquisition::git::request::GitTransportProfile;
 use crate::source_acquisition::git::workspace::GitWorkspaceProjectionCustody;
-use crate::source_acquisition::identity::{GitObjectIdAlgorithm, SourceLineage, SourceRelativePath};
+use crate::source_acquisition::identity::{
+    GitObjectIdAlgorithm, SourceLineage, SourceRelativePath,
+};
 use crate::source_acquisition::limits::LocalSourceLimits;
 use crate::source_acquisition::tree::ResolvedLocalSource;
 use std::path::{Path, PathBuf};
@@ -154,10 +156,10 @@ impl GitAcquisitionPin {
         transport_profile: GitTransportProfile,
         requested_rev: &str,
     ) -> bool {
-        self.requested_locator == requested_locator
+        self.transport_profile == transport_profile
+            && self.requested_locator == requested_locator
             && &self.lineage == lineage
             && self.locator_identity == locator_identity
-            && self.transport_profile == transport_profile
             && self.requested_rev == requested_rev
     }
 
