@@ -874,6 +874,114 @@ fn recovered_storage_refuses_a_false_uniform_generation_claim() {
     assert!(Arena::from_storage(0u32, vec![10], Some(slots), 1, true).is_err());
 }
 
+#[test]
+fn arena_iter_supports_exact_fresh_size_hint_nth_and_reverse_and_from_storage_fast_paths() {
+    let mut fresh = Arena::<u32>::new();
+    for value in 0..10u32 {
+        fresh.append(value * 10);
+    }
+    let mut iter = fresh.iter();
+    assert_eq!(iter.size_hint(), (10, Some(10)));
+    assert_eq!(iter.nth(2).map(|(_, v)| *v), Some(20));
+    assert_eq!(iter.size_hint(), (7, Some(7)));
+    assert_eq!(iter.nth_back(1).map(|(_, v)| *v), Some(80));
+    assert_eq!(iter.size_hint(), (5, Some(5)));
+    assert_eq!(
+        iter.by_ref().map(|(_, v)| *v).collect::<Vec<_>>(),
+        vec![30, 40, 50, 60, 70]
+    );
+    assert_eq!(iter.next(), None);
+    assert_eq!(iter.next_back(), None);
+
+    // Retired arena with holes iterates cleanly forward and backward.
+    let mut sparse = fresh.clone();
+    assert!(sparse.free(Handle::from_parts(2, 1)));
+    assert!(sparse.free(Handle::from_parts(9, 1)));
+    let sparse_iter = sparse.iter();
+    assert_eq!(sparse_iter.size_hint(), (0, Some(8)));
+    assert_eq!(
+        sparse_iter.rev().map(|(_, v)| *v).collect::<Vec<_>>(),
+        vec![90, 70, 60, 50, 40, 30, 20, 0]
+    );
+
+    // Single-free fast path (1 hole) and multi-word bitset path (>64 slots, 3 holes).
+    let single_hole = Arena::from_storage(
+        0u32,
+        vec![1, 2, 3],
+        Some(ArenaSlotStorage {
+            generations: vec![1, 2, 1],
+            occupied: vec![true, false, true],
+            free_indices: vec![2],
+        }),
+        1,
+        false,
+    )
+    .expect("single-hole storage");
+    assert_eq!(single_hole.len(), 2);
+
+    let mut occupied = vec![true; 70];
+    occupied[1] = false;
+    occupied[64] = false;
+    occupied[69] = false;
+    let multi_hole = Arena::from_storage(
+        0u32,
+        vec![0u32; 70],
+        Some(ArenaSlotStorage {
+            generations: vec![1; 70],
+            occupied: occupied.clone(),
+            free_indices: vec![2, 65, 70],
+        }),
+        1,
+        false,
+    )
+    .expect("multi-word bitset storage");
+    assert_eq!(multi_hole.len(), 67);
+
+    // Omitted vacant slot, duplicate free entry, and occupied slot in free list all reject.
+    assert!(
+        Arena::from_storage(
+            0u32,
+            vec![0u32; 70],
+            Some(ArenaSlotStorage {
+                generations: vec![1; 70],
+                occupied: occupied.clone(),
+                free_indices: vec![2, 65],
+            }),
+            1,
+            false,
+        )
+        .is_err()
+    );
+    assert!(
+        Arena::from_storage(
+            0u32,
+            vec![0u32; 70],
+            Some(ArenaSlotStorage {
+                generations: vec![1; 70],
+                occupied: occupied.clone(),
+                free_indices: vec![2, 65, 65],
+            }),
+            1,
+            false,
+        )
+        .is_err()
+    );
+    assert!(
+        Arena::from_storage(
+            0u32,
+            vec![0u32; 70],
+            Some(ArenaSlotStorage {
+                generations: vec![1; 70],
+                occupied,
+                free_indices: vec![1, 65, 70],
+            }),
+            1,
+            false,
+        )
+        .is_err()
+    );
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct TestNode {
     parent: Handle<TestNode>,

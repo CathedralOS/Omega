@@ -549,3 +549,213 @@ public machine hierarchy_parents_acyclic(
 {
     hierarchy_parents_acyclic_with_stats(parents, state, chain).acyclic
 }
+
+// Storage-recovery validation mirroring `Arena::from_storage` with 0/1-free
+// zero-scratch fast paths and a 256-bit (4x u64) bitset for multi-hole validation.
+public const SLOT_STORAGE_OK: u8 = 0u8;
+public const SLOT_STORAGE_ERR_INVALID_GEN: u8 = 1u8;
+public const SLOT_STORAGE_ERR_LEN_MISMATCH: u8 = 2u8;
+public const SLOT_STORAGE_ERR_ZERO_GEN: u8 = 3u8;
+public const SLOT_STORAGE_ERR_FREE_OUT_OF_RANGE: u8 = 4u8;
+public const SLOT_STORAGE_ERR_FREE_DUP_OR_OCCUPIED: u8 = 5u8;
+public const SLOT_STORAGE_ERR_FREE_OMITS_VACANT: u8 = 6u8;
+public const SLOT_STORAGE_ERR_FRESH_DISAGREES: u8 = 7u8;
+public const SLOT_STORAGE_ERR_NONUNIFORM_NO_SLOTS: u8 = 8u8;
+
+public machine slot_arena_validate_storage(
+    item_count: u64,
+    has_slots: bool,
+    generations: @[u32],
+    occupied: @[bool],
+    free_indices: @[u32],
+    fresh_generation: u32,
+    fresh: bool
+) -> u8 {
+    match fresh_generation == 0u32 || item_count > ARENA_MAX_SLOTS {
+        true -> SLOT_STORAGE_ERR_INVALID_GEN,
+        false ->
+            match !has_slots {
+                true ->
+                    match !fresh {
+                        true -> SLOT_STORAGE_ERR_NONUNIFORM_NO_SLOTS,
+                        false -> SLOT_STORAGE_OK
+                    },
+                false ->
+                    match generations.length != item_count || occupied.length != item_count {
+                        true -> SLOT_STORAGE_ERR_LEN_MISMATCH,
+                        false ->
+                            match has_zero_gen(generations, 0u64) {
+                                true -> SLOT_STORAGE_ERR_ZERO_GEN,
+                                false -> {
+                                    let free_status: u8 = check_free_list(item_count, occupied, free_indices);
+                                    match free_status != SLOT_STORAGE_OK {
+                                        true -> free_status,
+                                        false ->
+                                            match fresh && (has_false(occupied, 0u64, item_count) || has_non_fresh_gen(generations, fresh_generation, 0u64)) {
+                                                true -> SLOT_STORAGE_ERR_FRESH_DISAGREES,
+                                                false -> SLOT_STORAGE_OK
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+
+    machine has_zero_gen(
+        generations: @[u32],
+        idx: u64
+    ) -> bool
+        requires idx <= generations.length
+        terminates by generations.length - idx
+    {
+        transition idx < generations.length {
+            true ->
+                match generations[idx] == 0u32 {
+                    true -> true,
+                    false -> has_zero_gen(generations, idx + 1u64)
+                },
+            _ -> false
+        }
+    }
+
+    machine has_non_fresh_gen(
+        generations: @[u32],
+        fresh_generation: u32,
+        idx: u64
+    ) -> bool
+        requires idx <= generations.length
+        terminates by generations.length - idx
+    {
+        transition idx < generations.length {
+            true ->
+                match generations[idx] != fresh_generation {
+                    true -> true,
+                    false -> has_non_fresh_gen(generations, fresh_generation, idx + 1u64)
+                },
+            _ -> false
+        }
+    }
+
+    machine has_false(
+        occupied: @[bool],
+        idx: u64,
+        end: u64
+    ) -> bool
+        requires idx <= end && end <= occupied.length
+        terminates by end - idx
+    {
+        transition idx < end {
+            true ->
+                match !occupied[idx] {
+                    true -> true,
+                    false -> has_false(occupied, idx + 1u64, end)
+                },
+            _ -> false
+        }
+    }
+
+    machine count_vacant(
+        occupied: @[bool],
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires idx <= occupied.length && acc <= idx
+        terminates by occupied.length - idx
+    {
+        transition idx < occupied.length {
+            true ->
+                match !occupied[idx] {
+                    true -> count_vacant(occupied, idx + 1u64, acc + 1u64),
+                    false -> count_vacant(occupied, idx + 1u64, acc)
+                },
+            _ -> acc
+        }
+    }
+
+    machine check_free_list(
+        item_count: u64,
+        occupied: @[bool],
+        free_indices: @[u32]
+    ) -> u8
+        requires item_count <= ARENA_MAX_SLOTS && occupied.length == item_count
+    {
+        match free_indices.length == 0u64 {
+            true ->
+                match has_false(occupied, 0u64, item_count) {
+                    true -> SLOT_STORAGE_ERR_FREE_OMITS_VACANT,
+                    false -> SLOT_STORAGE_OK
+                },
+            false ->
+                match free_indices.length == 1u64 {
+                    true -> {
+                        let raw: u32 = free_indices[0u64];
+                        match raw >= 1u32 && ((raw - 1u32) as u64) < item_count {
+                            false -> SLOT_STORAGE_ERR_FREE_OUT_OF_RANGE,
+                            true -> {
+                                let slot_index: u64 = (raw - 1u32) as u64;
+                                match occupied[slot_index] {
+                                    true -> SLOT_STORAGE_ERR_FREE_DUP_OR_OCCUPIED,
+                                    false ->
+                                        match has_false(occupied, 0u64, slot_index) || has_false(occupied, slot_index + 1u64, item_count) {
+                                            true -> SLOT_STORAGE_ERR_FREE_OMITS_VACANT,
+                                            false -> SLOT_STORAGE_OK
+                                        }
+                                }
+                            }
+                        }
+                    },
+                    false -> {
+                        mutable seen_free: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+                        let scan_status: u8 = scan_free_bitset(item_count, occupied, free_indices, @mutable seen_free, 0u64);
+                        match scan_status != SLOT_STORAGE_OK {
+                            true -> scan_status,
+                            false ->
+                                match count_vacant(occupied, 0u64, 0u64) == free_indices.length {
+                                    true -> SLOT_STORAGE_OK,
+                                    false -> SLOT_STORAGE_ERR_FREE_OMITS_VACANT
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine scan_free_bitset(
+        item_count: u64,
+        occupied: @[bool],
+        free_indices: @[u32],
+        seen_free: @mutable [u64; 4],
+        idx: u64
+    ) -> u8
+        requires item_count <= ARENA_MAX_SLOTS && occupied.length == item_count && idx <= free_indices.length
+        terminates by free_indices.length - idx
+    {
+        transition idx < free_indices.length {
+            true -> {
+                let raw: u32 = free_indices[idx];
+                match raw >= 1u32 && ((raw - 1u32) as u64) < item_count {
+                    false -> SLOT_STORAGE_ERR_FREE_OUT_OF_RANGE,
+                    true -> {
+                        let slot_index: u64 = (raw - 1u32) as u64;
+                        let word: u64 = slot_index / 64u64;
+                        match word < 4u64 {
+                            false -> SLOT_STORAGE_ERR_FREE_OUT_OF_RANGE,
+                            true -> {
+                                let mask: u64 = 1u64 << (slot_index & 63u64);
+                                match occupied[slot_index] || (seen_free[word] & mask) != 0u64 {
+                                    true -> SLOT_STORAGE_ERR_FREE_DUP_OR_OCCUPIED,
+                                    false -> {
+                                        seen_free[word] = seen_free[word] | mask;
+                                        scan_free_bitset(item_count, occupied, free_indices, seen_free, idx + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> SLOT_STORAGE_OK
+        }
+    }
+}

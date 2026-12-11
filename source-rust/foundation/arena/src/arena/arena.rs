@@ -187,25 +187,53 @@ impl<T> Arena<T> {
             if slots.generations.contains(&0) {
                 return Err("arena slot roster has a zero generation");
             }
-            let mut vacant = slots
-                .occupied
-                .iter()
-                .map(|occupied| !occupied)
-                .collect::<Vec<_>>();
-            for &arena_index in &slots.free_indices {
-                let Some(unlisted) = arena_index
-                    .checked_sub(1)
-                    .and_then(|index| vacant.get_mut(index as usize))
-                else {
-                    return Err("arena free list has an out-of-range slot");
-                };
-                if !*unlisted {
-                    return Err("arena free list repeats a slot or includes an occupied slot");
+            match slots.free_indices.as_slice() {
+                [] => {
+                    if slots.occupied.contains(&false) {
+                        return Err("arena free list omits a vacant slot");
+                    }
                 }
-                *unlisted = false;
-            }
-            if vacant.contains(&true) {
-                return Err("arena free list omits a vacant slot");
+                &[only_arena_index] => {
+                    let Some(slot_index) = only_arena_index
+                        .checked_sub(1)
+                        .map(|index| index as usize)
+                        .filter(|&index| index < items.len())
+                    else {
+                        return Err("arena free list has an out-of-range slot");
+                    };
+                    if slots.occupied[slot_index] {
+                        return Err("arena free list repeats a slot or includes an occupied slot");
+                    }
+                    if slots.occupied[..slot_index].contains(&false)
+                        || slots.occupied[slot_index + 1..].contains(&false)
+                    {
+                        return Err("arena free list omits a vacant slot");
+                    }
+                }
+                free_indices => {
+                    let mut seen_free = vec![0u64; items.len().div_ceil(64)];
+                    for &arena_index in free_indices {
+                        let Some(slot_index) = arena_index
+                            .checked_sub(1)
+                            .map(|index| index as usize)
+                            .filter(|&index| index < items.len())
+                        else {
+                            return Err("arena free list has an out-of-range slot");
+                        };
+                        let word = slot_index / 64;
+                        let mask = 1u64 << (slot_index & 63);
+                        if slots.occupied[slot_index] || (seen_free[word] & mask) != 0 {
+                            return Err(
+                                "arena free list repeats a slot or includes an occupied slot",
+                            );
+                        }
+                        seen_free[word] |= mask;
+                    }
+                    let vacant_count = slots.occupied.iter().filter(|&&occupied| !occupied).count();
+                    if vacant_count != free_indices.len() {
+                        return Err("arena free list omits a vacant slot");
+                    }
+                }
             }
             if fresh
                 && (slots.occupied.contains(&false)
@@ -1068,6 +1096,7 @@ impl<T: Default> Arena<T> {
         ArenaIter {
             arena: self,
             index: 0,
+            back_index: self.items.len(),
             marker: PhantomData,
         }
     }
@@ -1077,6 +1106,7 @@ impl<T: Default> Arena<T> {
         ArenaIter {
             arena: self,
             index: start.min(self.items.len()),
+            back_index: self.items.len(),
             marker: PhantomData,
         }
     }
@@ -1178,6 +1208,7 @@ impl<T: Default> Default for Arena<T> {
 pub struct ArenaIter<'arena, T> {
     arena: &'arena Arena<T>,
     index: usize,
+    back_index: usize,
     marker: PhantomData<&'arena T>,
 }
 
@@ -1187,13 +1218,15 @@ impl<'arena, T: Default> Iterator for ArenaIter<'arena, T> {
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         if self.arena.fresh {
-            let item = self.arena.items.get(self.index)?;
-            let handle =
-                Handle::from_parts(next_arena_index(self.index), self.arena.fresh_generation);
+            if self.index >= self.back_index {
+                return None;
+            }
+            let index = self.index;
             self.index += 1;
-            return Some((handle, item));
+            let handle = Handle::from_parts(next_arena_index(index), self.arena.fresh_generation);
+            return Some((handle, &self.arena.items[index]));
         }
-        while self.index < self.arena.items.len() {
+        while self.index < self.back_index {
             let index = self.index;
             self.index += 1;
 
@@ -1210,7 +1243,88 @@ impl<'arena, T: Default> Iterator for ArenaIter<'arena, T> {
 
         None
     }
+
+    #[inline]
+    fn nth(&mut self, skip_count: usize) -> Option<Self::Item> {
+        if self.arena.fresh {
+            let remaining = self.back_index.saturating_sub(self.index);
+            if skip_count >= remaining {
+                self.index = self.back_index;
+                return None;
+            }
+            let index = self.index + skip_count;
+            self.index = index + 1;
+            let handle = Handle::from_parts(next_arena_index(index), self.arena.fresh_generation);
+            return Some((handle, &self.arena.items[index]));
+        }
+        for _ in 0..skip_count {
+            self.next()?;
+        }
+        self.next()
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining_slots = self.back_index.saturating_sub(self.index);
+        if self.arena.fresh {
+            (remaining_slots, Some(remaining_slots))
+        } else {
+            (0, Some(remaining_slots.min(self.arena.active_count)))
+        }
+    }
 }
+
+impl<'arena, T: Default> DoubleEndedIterator for ArenaIter<'arena, T> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        if self.arena.fresh {
+            if self.index >= self.back_index {
+                return None;
+            }
+            self.back_index -= 1;
+            let index = self.back_index;
+            let handle = Handle::from_parts(next_arena_index(index), self.arena.fresh_generation);
+            return Some((handle, &self.arena.items[index]));
+        }
+        while self.index < self.back_index {
+            self.back_index -= 1;
+            let index = self.back_index;
+
+            if !self.arena.slot_metadata().occupied[index] {
+                continue;
+            }
+
+            let arena_index = next_arena_index(index);
+            let handle =
+                Handle::from_parts(arena_index, self.arena.slot_metadata().generations[index]);
+
+            return Some((handle, &self.arena.items[index]));
+        }
+
+        None
+    }
+
+    #[inline]
+    fn nth_back(&mut self, skip_count: usize) -> Option<Self::Item> {
+        if self.arena.fresh {
+            let remaining = self.back_index.saturating_sub(self.index);
+            if skip_count >= remaining {
+                self.back_index = self.index;
+                return None;
+            }
+            let index = self.back_index - 1 - skip_count;
+            self.back_index = index;
+            let handle = Handle::from_parts(next_arena_index(index), self.arena.fresh_generation);
+            return Some((handle, &self.arena.items[index]));
+        }
+        for _ in 0..skip_count {
+            self.next_back()?;
+        }
+        self.next_back()
+    }
+}
+
+impl<T: Default> std::iter::FusedIterator for ArenaIter<'_, T> {}
 
 #[inline]
 fn invalid_index() -> usize {
