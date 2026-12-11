@@ -1,0 +1,270 @@
+use const_scope.omg as cs;
+use conformers.omg as cf;
+
+public data Trap {}
+
+public trait Stage05MachineConformersTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_const_scope_preparation_and_duplicate_rejection()
+    satisfies Stage05MachineConformersTests::run
+    crashes? Trap
+{
+    let formals: [|cs|::FormalShapeRow; 2] = [
+        |cs|::FormalShapeRow { declared: true, erased: false, borrowed: false },
+        |cs|::FormalShapeRow { declared: true, erased: true, borrowed: false }
+    ];
+    let binders: [|cs|::ConstBinderRow; 2] = [
+        |cs|::ConstBinderRow {
+            symbol_valid: true,
+            symbol: 10u64,
+            is_named_scalar: true,
+            is_declared: true,
+            scalar_tag: 64u64
+        },
+        |cs|::ConstBinderRow {
+            symbol_valid: true,
+            symbol: 20u64,
+            is_named_scalar: false,
+            is_declared: true,
+            scalar_tag: 0u64
+        }
+    ];
+    let empty_out: |cs|::ConstBindingOut = |cs|::ConstBindingOut { symbol: 0u64, value_id: 0u64, scalar_tag: 0u64 };
+    mutable out: [|cs|::ConstBindingOut; 4] = [empty_out, empty_out, empty_out, empty_out];
+
+    // Empty binders + 0 record binders -> needs_source_scope_clone == false!
+    let r_empty: |cs|::ConstPrepareResult = |cs|::prepare_const_scope(@formals[..], @binders[0u64..0u64], 0u64, 0u64, true, @mutable out[..]);
+    assert_true(r_empty.status == |cs|::CS_OK && r_empty.binding_count == 0u64 && !r_empty.needs_source_scope_clone && r_empty.total_value_ids == 2u64);
+
+    // Populated binders allocate 1 scalar binding + 1 non-scalar value ID.
+    let r_ok: |cs|::ConstPrepareResult = |cs|::prepare_const_scope(@formals[..], @binders[..], 0u64, 1u64, true, @mutable out[..]);
+    assert_true(r_ok.status == |cs|::CS_OK && r_ok.binding_count == 1u64 && r_ok.needs_source_scope_clone);
+    assert_true(out[0u64].symbol == 10u64 && out[0u64].value_id == 2u64 && out[0u64].scalar_tag == 64u64);
+
+    // Duplicate binder -> CS_FOREIGN.
+    let dup_binders: [|cs|::ConstBinderRow; 2] = [
+        |cs|::ConstBinderRow {
+            symbol_valid: true,
+            symbol: 10u64,
+            is_named_scalar: true,
+            is_declared: true,
+            scalar_tag: 64u64
+        },
+        |cs|::ConstBinderRow {
+            symbol_valid: true,
+            symbol: 10u64,
+            is_named_scalar: true,
+            is_declared: true,
+            scalar_tag: 64u64
+        }
+    ];
+    assert_true(|cs|::validate_const_binders(@dup_binders[..]) == |cs|::CS_FOREIGN);
+}
+
+public machine test_type_equations_topological_order_and_cycles()
+    satisfies Stage05MachineConformersTests::run
+    crashes? Trap
+{
+    mutable order: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    // Equation 0 (sym 100) depends on sym 200; Equation 1 (sym 200) has no deps -> order must be [1, 0].
+    let eqs_dag: [|cs|::TypeEquationRow; 2] = [
+        |cs|::TypeEquationRow {
+            param_valid: true,
+            param_symbol: 100u64,
+            param_in_scope: true,
+            param_is_rigid: true,
+            def_valid: true,
+            dep_start: 0u64,
+            dep_len: 1u64
+        },
+        |cs|::TypeEquationRow {
+            param_valid: true,
+            param_symbol: 200u64,
+            param_in_scope: true,
+            param_is_rigid: true,
+            def_valid: true,
+            dep_start: 1u64,
+            dep_len: 0u64
+        }
+    ];
+    let deps_dag: [u64; 1] = [200u64];
+    let t_dag: |cs|::TopoResult = |cs|::assume_type_equations(@eqs_dag[..], @deps_dag[..], @mutable order[..]);
+    assert_true(t_dag.status == |cs|::CS_OK && t_dag.order_count == 2u64 && order[0u64] == 1u64 && order[1u64] == 0u64);
+
+    // Cycle: 100 -> 200 -> 100 -> CS_REJECTED.
+    let eqs_cyc: [|cs|::TypeEquationRow; 2] = [
+        |cs|::TypeEquationRow {
+            param_valid: true,
+            param_symbol: 100u64,
+            param_in_scope: true,
+            param_is_rigid: true,
+            def_valid: true,
+            dep_start: 0u64,
+            dep_len: 1u64
+        },
+        |cs|::TypeEquationRow {
+            param_valid: true,
+            param_symbol: 200u64,
+            param_in_scope: true,
+            param_is_rigid: true,
+            def_valid: true,
+            dep_start: 1u64,
+            dep_len: 1u64
+        }
+    ];
+    let deps_cyc: [u64; 2] = [200u64, 100u64];
+    let t_cyc: |cs|::TopoResult = |cs|::assume_type_equations(@eqs_cyc[..], @deps_cyc[..], @mutable order[..]);
+    assert_true(t_cyc.status == |cs|::CS_REJECTED);
+
+    // Missing scope binder -> CS_FOREIGN; duplicate binder -> CS_REJECTED.
+    let eqs_missing: [|cs|::TypeEquationRow; 1] = [|cs|::TypeEquationRow { param_valid: true, param_symbol: 100u64, param_in_scope: false, param_is_rigid: true, def_valid: true, dep_start: 0u64, dep_len: 0u64 }];
+    let t_miss: |cs|::TopoResult = |cs|::assume_type_equations(@eqs_missing[..], @deps_dag[0u64..0u64], @mutable order[..]);
+    assert_true(t_miss.status == |cs|::CS_FOREIGN);
+}
+
+public machine test_conformer_satisfies_edge_and_contract_inheritance()
+    satisfies Stage05MachineConformersTests::run
+    crashes? Trap
+{
+    let ok_edge: |cf|::SatisfiesEdgeSpec = |cf|::SatisfiesEdgeSpec {
+        span_non_empty: true,
+        edge_count: 1u64,
+        has_retired_external: false,
+        resolved_present: true,
+        resolved_is_trait: true,
+        edge_trait_sym: 10u64,
+        edge_req_sym: 11u64,
+        def_trait_sym: 10u64,
+        def_req_sym: 11u64,
+        has_inline_row: false,
+        inline_trait_sym: 0u64,
+        inline_req_sym: 0u64,
+        trait_header_served: true,
+        machine_is_public: true,
+        trait_is_public: true
+    };
+    assert_true(|cf|::validate_declared_satisfies_edge(ok_edge) == |cf|::MC_OK);
+
+    // Multiple satisfies edges -> MC_REJECTED.
+    let multi_edge: |cf|::SatisfiesEdgeSpec = |cf|::SatisfiesEdgeSpec {
+        span_non_empty: true,
+        edge_count: 2u64,
+        has_retired_external: false,
+        resolved_present: true,
+        resolved_is_trait: true,
+        edge_trait_sym: 10u64,
+        edge_req_sym: 11u64,
+        def_trait_sym: 10u64,
+        def_req_sym: 11u64,
+        has_inline_row: false,
+        inline_trait_sym: 0u64,
+        inline_req_sym: 0u64,
+        trait_header_served: true,
+        machine_is_public: false,
+        trait_is_public: false
+    };
+    assert_true(|cf|::validate_declared_satisfies_edge(multi_edge) == |cf|::MC_REJECTED);
+
+    // Public conformer for private trait -> MC_REJECTED.
+    let vis_edge: |cf|::SatisfiesEdgeSpec = |cf|::SatisfiesEdgeSpec {
+        span_non_empty: true,
+        edge_count: 1u64,
+        has_retired_external: false,
+        resolved_present: true,
+        resolved_is_trait: true,
+        edge_trait_sym: 10u64,
+        edge_req_sym: 11u64,
+        def_trait_sym: 10u64,
+        def_req_sym: 11u64,
+        has_inline_row: false,
+        inline_trait_sym: 0u64,
+        inline_req_sym: 0u64,
+        trait_header_served: true,
+        machine_is_public: true,
+        trait_is_public: false
+    };
+    assert_true(|cf|::validate_declared_satisfies_edge(vis_edge) == |cf|::MC_REJECTED);
+
+    // Single-pass authored contract scan + deduplicated ensures merge.
+    let clauses: [|cf|::ContractClauseRow; 2] = [
+        |cf|::ContractClauseRow { kind: |cf|::CLAUSE_REQUIRES, has_keyword_span: true },
+        |cf|::ContractClauseRow { kind: |cf|::CLAUSE_ENSURES, has_keyword_span: false }
+    ];
+    let flags: |cf|::AuthoredContractFlags = |cf|::scan_authored_contracts(@clauses[..]);
+    assert_true(!flags.inherit_requires && flags.inherit_ensures);
+
+    let inherited_ens: [u64; 3] = [10u64, 20u64, 30u64];
+    mutable merged: [u64; 4] = [20u64, 0u64, 0u64, 0u64];
+    let merged_len: u64 = |cf|::merge_inherited_ensures_loop(@inherited_ens[..], 0u64, @mutable merged[..], 1u64);
+    assert_true(merged_len == 3u64 && merged[0u64] == 20u64 && merged[1u64] == 10u64 && merged[2u64] == 30u64);
+}
+
+public machine test_value_binder_correspondence_and_sources()
+    satisfies Stage05MachineConformersTests::run
+    crashes? Trap
+{
+    let req: [|cf|::RequiredBinderSpec; 1] = [|cf|::RequiredBinderSpec { symbol: 1u64, expected_scalar_tag: 64u64 }];
+    let params_ok: [|cf|::ReqParamRow; 1] = [|cf|::ReqParamRow { symbol_valid: true, symbol: 2u64, kind: |cf|::PARAM_CONST, in_type_scope: false, callable_param_served: false, impl_bounds_served: false, has_property_bounds: false, is_static_record_schema: false, scalar_tag: 64u64 }];
+    let params_bad: [|cf|::ReqParamRow; 1] = [|cf|::ReqParamRow { symbol_valid: true, symbol: 2u64, kind: |cf|::PARAM_TYPE, in_type_scope: false, callable_param_served: false, impl_bounds_served: false, has_property_bounds: false, is_static_record_schema: false, scalar_tag: 64u64 }];
+    assert_true(|cf|::check_value_binder_correspondence(@req[..], @params_ok[..]).status == |cf|::MC_OK);
+    assert_true(|cf|::check_value_binder_correspondence(@req[..], @params_bad[..]).status == |cf|::MC_REJECTED);
+    assert_true(|cf|::check_value_binder_correspondence(@req[0u64..0u64], @params_ok[..]).status == |cf|::MC_REJECTED);
+
+    // Filter requirement value sources: skips in-scope Type and static record schema, keeps Const.
+    let mixed: [|cf|::ReqParamRow; 3] = [
+        |cf|::ReqParamRow {
+            symbol_valid: true,
+            symbol: 10u64,
+            kind: |cf|::PARAM_TYPE,
+            in_type_scope: true,
+            callable_param_served: false,
+            impl_bounds_served: false,
+            has_property_bounds: false,
+            is_static_record_schema: false,
+            scalar_tag: 0u64
+        },
+        |cf|::ReqParamRow {
+            symbol_valid: true,
+            symbol: 20u64,
+            kind: |cf|::PARAM_CONST,
+            in_type_scope: false,
+            callable_param_served: false,
+            impl_bounds_served: false,
+            has_property_bounds: false,
+            is_static_record_schema: true,
+            scalar_tag: 0u64
+        },
+        |cf|::ReqParamRow {
+            symbol_valid: true,
+            symbol: 30u64,
+            kind: |cf|::PARAM_CONST,
+            in_type_scope: false,
+            callable_param_served: false,
+            impl_bounds_served: false,
+            has_property_bounds: false,
+            is_static_record_schema: false,
+            scalar_tag: 64u64
+        }
+    ];
+    mutable out_syms: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let f_res: |cf|::BinderCheckResult = |cf|::filter_requirement_value_sources_loop(@mixed[..], true, false, 0u64, @mutable out_syms[..], 0u64);
+    assert_true(f_res.status == |cf|::MC_OK && f_res.count == 1u64 && out_syms[0u64] == 30u64);
+}
