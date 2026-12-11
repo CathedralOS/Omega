@@ -14,13 +14,50 @@ pub enum CpuFeatureArchitecture {
     Aarch64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum CpuFeature {
     X86_64(X86TargetFeature),
     Aarch64(Aarch64TargetFeature),
 }
 
 impl CpuFeature {
+    pub const fn tags(self) -> (u8, u8) {
+        match self {
+            Self::X86_64(feature) => (0, feature.tag()),
+            Self::Aarch64(feature) => (1, feature.tag()),
+        }
+    }
+
+    pub fn from_tags(architecture: u8, tag: u8) -> Option<Self> {
+        match architecture {
+            0 => X86TargetFeature::ALL
+                .into_iter()
+                .find(|feature| feature.tag() == tag)
+                .map(Self::X86_64),
+            1 => Aarch64TargetFeature::ALL
+                .into_iter()
+                .find(|feature| feature.tag() == tag)
+                .map(Self::Aarch64),
+            _ => None,
+        }
+    }
+
+    pub fn implied(self) -> impl Iterator<Item = Self> {
+        let (x86, arm) = match self {
+            Self::X86_64(feature) => (
+                X86FeatureSet::from_feature(feature).with_implied(),
+                Aarch64FeatureSet::EMPTY,
+            ),
+            Self::Aarch64(feature) => (
+                X86FeatureSet::EMPTY,
+                Aarch64FeatureSet::from_feature(feature).with_implied(),
+            ),
+        };
+        x86.iter()
+            .map(Self::X86_64)
+            .chain(arm.iter().map(Self::Aarch64))
+    }
+
     pub const fn architecture(self) -> CpuFeatureArchitecture {
         match self {
             Self::X86_64(_) => CpuFeatureArchitecture::X86_64,

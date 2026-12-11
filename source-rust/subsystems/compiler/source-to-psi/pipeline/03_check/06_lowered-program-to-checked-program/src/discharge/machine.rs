@@ -747,10 +747,9 @@ fn check_prepared_machine(
                 let mut local_activity = activity.continuation();
                 let mut local_counterexamples = Vec::new();
                 let mut knowledge = pool.checkout();
-                let retain = tables
-                    .obligations
-                    .get(obligation)
-                    .is_none_or(|row| keep_proof_evidence(retention, tables, obligation, &row.kind));
+                let retain = tables.obligations.get(obligation).is_none_or(|row| {
+                    keep_proof_evidence(retention, tables, obligation, &row.kind)
+                });
                 let verdict = decide_indexed(
                     &mut super::goals::DecisionContext {
                         context,
@@ -1289,6 +1288,26 @@ pub(super) fn form_body_facts<'a>(
                 }
             }
             match operation.kind {
+                terminal_psi::OperationKind::CpuSupports { feature } => {
+                    let result = operation.result.expect_scalar();
+                    for implied in feature.implied() {
+                        push_knowledge(
+                            tables,
+                            Proposition::Implication {
+                                premise: Box::new(Proposition::Equal(
+                                    ScalarTerm::Value {
+                                        id: result.id,
+                                        scalar_type: ScalarType::Boolean,
+                                    },
+                                    ScalarTerm::Boolean(true),
+                                )),
+                                conclusion: Box::new(Proposition::CpuSupports(implied)),
+                            },
+                            ProgramPoint::AfterOperation(operation.id),
+                            Justification::OperationSemantics(operation.id),
+                        );
+                    }
+                }
                 terminal_psi::OperationKind::PortWrite { port, value, .. } => {
                     let u16_ty = semantic_vocabulary::IntegerType::new(
                         semantic_vocabulary::IntegerSign::Unsigned,
@@ -1544,6 +1563,18 @@ pub(super) fn fill_contract_facts<'a>(
             }
         }
         for stated in premises {
+            if let Proposition::CpuSupports(feature) = stated {
+                for implied in feature.implied().filter(|other| *other != feature) {
+                    push_knowledge(
+                        tables,
+                        Proposition::CpuSupports(implied),
+                        ProgramPoint::BlockEntry(lowered.entry),
+                        Justification::EntryRequirement {
+                            clause: position(clause, id)?,
+                        },
+                    );
+                }
+            }
             push_knowledge(
                 tables,
                 stated,

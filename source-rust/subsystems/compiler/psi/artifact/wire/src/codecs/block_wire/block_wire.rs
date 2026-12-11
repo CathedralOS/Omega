@@ -64,11 +64,7 @@ impl Field<language_core::cpu_features::CpuFeature> for CpuFeatureField {
         writer: &mut Writer,
         feature: &language_core::cpu_features::CpuFeature,
     ) -> Result<(), CodecError> {
-        use language_core::cpu_features::CpuFeature;
-        let (architecture, tag) = match feature {
-            CpuFeature::X86_64(feature) => (0, feature.tag()),
-            CpuFeature::Aarch64(feature) => (1, feature.tag()),
-        };
+        let (architecture, tag) = feature.tags();
         writer.u8(architecture);
         writer.u8(tag);
         Ok(())
@@ -77,26 +73,16 @@ impl Field<language_core::cpu_features::CpuFeature> for CpuFeatureField {
     fn read(
         reader: &mut Reader<'_>,
     ) -> Result<language_core::cpu_features::CpuFeature, CodecError> {
-        use language_core::cpu_features::{Aarch64TargetFeature, CpuFeature, X86TargetFeature};
         let architecture = reader.u8()?;
         let tag = reader.u8()?;
-        match architecture {
-            0 => X86TargetFeature::ALL
-                .into_iter()
-                .find(|feature| feature.tag() == tag)
-                .map(CpuFeature::X86_64),
-            1 => Aarch64TargetFeature::ALL
-                .into_iter()
-                .find(|feature| feature.tag() == tag)
-                .map(CpuFeature::Aarch64),
-            _ => {
-                return Err(CodecError::InvalidTag(
-                    "CpuFeatureArchitecture",
-                    architecture,
-                ));
-            }
+        if architecture > 1 {
+            return Err(CodecError::InvalidTag(
+                "CpuFeatureArchitecture",
+                architecture,
+            ));
         }
-        .ok_or(CodecError::InvalidTag("CpuFeature", tag))
+        language_core::cpu_features::CpuFeature::from_tags(architecture, tag)
+            .ok_or(CodecError::InvalidTag("CpuFeature", tag))
     }
 }
 

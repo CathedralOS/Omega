@@ -712,7 +712,8 @@ fn proposition_cow_inner<'a>(
         | Proposition::ContentConservation(_)
         | Proposition::Truth
         | Proposition::Falsehood
-        | Proposition::Atom(_) => Ok(Cow::Borrowed(original)),
+        | Proposition::Atom(_)
+        | Proposition::CpuSupports(_) => Ok(Cow::Borrowed(original)),
     }
 }
 

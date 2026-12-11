@@ -1433,7 +1433,12 @@ pub(crate) fn follow_the_lowered_form(
                 minted.collection_view_contract(operation.id, before)?;
             }
             // Trapping primitives require Trap crash coverage independently of call contracts.
-            if matches!(operation.kind, OperationKind::TrappingInteger { .. }) {
+            if matches!(operation.kind, OperationKind::TrappingInteger { .. })
+                || tables
+                    .cpu_obligations
+                    .iter()
+                    .any(|(site, _, _)| *site == operation.id)
+            {
                 minted.owed(
                     ObligationKind::CrashCoverage {
                         site: CrashSite::Operation(operation.id),

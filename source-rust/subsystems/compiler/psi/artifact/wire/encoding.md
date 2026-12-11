@@ -64,6 +64,8 @@ table spelling. An entry count larger than the remaining bytes rejects as
 truncation before any entry is read. Encoding and decoding walk a table with an
 explicit stack; nesting depth never consumes host stack.
 
+Marker 323 adds CpuSupports operation 159 and proposition 30. Both encode the same architecture and feature tags.
+
 Marker 322 adds operation tag 158 for a bounded native slice borrow. The
 ordinary reference form keeps tag 145 and its single address operand.
 
@@ -1069,6 +1071,7 @@ integer math and content operands are their own encodings inside the row.
 | 27 | Boxed | proposition (the boxed strict one) |
 | 28 | PortWritten | scalar term + scalar term (`port: u16`, `byte: u8`) |
 | 29 | ModelSpecificWritten | scalar term + scalar term (`index: u32`, `value: u64`) |
+| 30 | CpuSupports | architecture byte and ISA feature tag, as for operation 159 |
 
 Tags 12, 18 and 19 are retired; a decoder rejects them.
 
@@ -3803,7 +3806,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 322 | yes |
+| semantic module | `PSITERM\0` | 323 | yes |
 | canonical artifact | `PSIART\0\0` | 3 | no |
 | published artifact | `PSIART\0\0` | 4 | no |
 | debug map | `PSIDBG\0\0` | 1 | yes |

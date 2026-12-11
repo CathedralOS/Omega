@@ -356,6 +356,7 @@ fn covered(
         | Proposition::FloatIntegerConversion(_)
         | Proposition::IeeeFloatIntegerExact { .. }
         | Proposition::IntegerIeeeFloatExact { .. }
+        | Proposition::CpuSupports(_)
         | Proposition::PortWritten { .. }
         | Proposition::ModelSpecificWritten { .. } => true,
         Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => {

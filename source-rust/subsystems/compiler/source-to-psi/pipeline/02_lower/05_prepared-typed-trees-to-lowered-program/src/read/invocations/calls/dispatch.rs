@@ -1309,6 +1309,7 @@ impl<'t> Program<'t> {
             call_context: None,
             result: signature.result,
             kind: ExpressionKind::PackedInteger {
+                obligations: self.shared.packed_obligations(primitive),
                 operation,
                 operands,
             },

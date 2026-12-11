@@ -120,6 +120,7 @@ fn remap_proposition_iterative(start: Pending<'_>, map: &mut impl FnMut(ValueId)
                 Proposition::Truth
                 | Proposition::Falsehood
                 | Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
                 | Proposition::IeeeFloatComparison { .. }
                 | Proposition::StructuralCaseMembership { .. }
                 | Proposition::ContentConservation(_) => {}
@@ -231,6 +232,7 @@ fn remap_proposition_bounded(
         Proposition::Truth
         | Proposition::Falsehood
         | Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
         | Proposition::IeeeFloatComparison { .. }
         | Proposition::StructuralCaseMembership { .. }
         | Proposition::ContentConservation(_) => {}

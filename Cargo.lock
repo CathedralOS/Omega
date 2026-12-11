@@ -1956,6 +1956,7 @@ dependencies = [
  "application-identity",
  "arena",
  "bignum",
+ "language-core",
  "layout-plans",
  "numerics",
  "schema-reflection",

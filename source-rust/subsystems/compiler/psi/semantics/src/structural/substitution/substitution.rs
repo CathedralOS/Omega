@@ -76,6 +76,7 @@ pub fn substitute_proposition_values_with<'input>(
         }
         Proposition::Truth => Proposition::Truth,
         Proposition::Falsehood => Proposition::Falsehood,
+        Proposition::CpuSupports(feature) => Proposition::CpuSupports(*feature),
         Proposition::Atom(atom) => Proposition::Atom(*atom),
         Proposition::Equal(left, right) => Proposition::Equal(
             substitute_scalar_term_values_with(left, substitutions),
@@ -298,6 +299,7 @@ fn substitute_structural_places<'input>(
         }
         Proposition::Truth => Proposition::Truth,
         Proposition::Falsehood => Proposition::Falsehood,
+        Proposition::CpuSupports(feature) => Proposition::CpuSupports(*feature),
         Proposition::Atom(atom) => Proposition::Atom(*atom),
         Proposition::Equal(left, right) => Proposition::Equal(
             substitute_scalar_term_places(left, substitutions),

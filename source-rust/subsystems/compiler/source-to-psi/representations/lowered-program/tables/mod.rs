@@ -419,6 +419,12 @@ pub struct IndexArguments {
 /// machine-local"), so these tables are machine-local too.
 #[derive(Debug, Clone, Default)]
 pub struct MachineTables {
+    /// Non-guaranteed ISA requirements carried by each lowered packed instruction.
+    pub cpu_obligations: Vec<(
+        OperationId,
+        language_core::cpu_features::CpuFeature,
+        language_core::cpu_features::CpuFeaturePolicy,
+    )>,
     /// The entry retains the premises and guarantees that the mathematical
     /// signature reads from the body. A routed entry may have another contract.
     pub has_body_law_contract: bool,

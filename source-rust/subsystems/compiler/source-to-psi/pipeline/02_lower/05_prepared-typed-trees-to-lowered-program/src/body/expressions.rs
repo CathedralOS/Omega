@@ -355,6 +355,10 @@ pub enum ExpressionKind {
         measure: crate::source_state::expression::CollectionMeasure,
     },
     PackedInteger {
+        obligations: Vec<(
+            language_core::cpu_features::CpuFeature,
+            language_core::cpu_features::CpuFeaturePolicy,
+        )>,
         operation: PackedIntegerOperation,
         operands: Vec<Expression>,
     },

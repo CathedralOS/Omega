@@ -199,6 +199,7 @@ fn walk_prop_bounded(
     match proposition {
         Proposition::Truth | Proposition::Falsehood => WalkOutcome::Continue,
         Proposition::Atom(_)
+        | Proposition::CpuSupports(_)
         | Proposition::IeeeFloatComparison { .. }
         | Proposition::StructuralCaseMembership { .. }
         | Proposition::ContentConservation(_) => {
@@ -483,6 +484,7 @@ fn walk_iterative(
             Pending::Proposition(proposition) => match proposition {
                 Proposition::Truth | Proposition::Falsehood => {}
                 Proposition::Atom(_)
+                | Proposition::CpuSupports(_)
                 | Proposition::IeeeFloatComparison { .. }
                 | Proposition::StructuralCaseMembership { .. }
                 | Proposition::ContentConservation(_) => *complete = false,

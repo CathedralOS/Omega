@@ -129,3 +129,89 @@ fn runtime_cpu_queries_agree_with_the_host_on_psi_and_native() {
         "{report}"
     );
 }
+
+#[test]
+fn cpu_feature_obligations_cover_packed_instructions_and_calls() {
+    let source = include_str!("../../fixtures/cpu_features/positive/guarded_simd/main.omg");
+    let build = include_str!("../../fixtures/cpu_features/positive/guarded_simd/build.omg");
+    let query = "|x86|::cpu_supports(|x86|::Feature::Avx2)";
+    let unguarded = source.replace(&format!("requires {query}"), "");
+    let unrelated = source.replace(&format!("transition {query}"), "transition true");
+    let implied = source.replace(
+        &format!("transition {query}"),
+        "transition |x86|::cpu_supports(|x86|::Feature::Avx512f)",
+    );
+    let trap = source
+        .replace(&format!("requires {query}"), "crashes? Trap")
+        .replace(
+            ") -> [i32; 8] {\n    transition",
+            ") -> [i32; 8] crashes? Trap {\n    transition",
+        )
+        .replace("machine main() {", "machine main() crashes? Trap {");
+    let guarded_trap = source.replace(
+        &format!("requires {query}"),
+        &format!("crashes? Trap !{query}"),
+    );
+    let wrong_trap = source.replace(
+        &format!("requires {query}"),
+        "crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Fma)",
+    );
+    for (name, program, policy, accepted) in [
+        ("runtime", source, "Runtime", true),
+        ("guaranteed", &unguarded, "Guaranteed", true),
+        ("implied", &implied, "Runtime", true),
+        ("trap", &trap, "Runtime", true),
+        ("guarded_trap", &guarded_trap, "Runtime", true),
+        ("wrong_trap", &wrong_trap, "Runtime", false),
+        ("unguarded", &unguarded, "Runtime", false),
+        ("unrelated", &unrelated, "Runtime", false),
+        ("disabled", &unguarded, "Disabled", false),
+        ("disabled_trap", &trap, "Disabled", false),
+    ] {
+        let settings = build.replace(
+            "CpuFeaturePolicy::Runtime",
+            &format!("CpuFeaturePolicy::{policy}"),
+        );
+        let (compiled, report) = project::check(
+            name,
+            &[("main.omg", program), ("build.omg", &settings)],
+            &["--check", "--target", "linux_x86_64", "build.omg"],
+        );
+        assert_eq!(compiled, accepted, "{name}: {report}");
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn cpu_feature_dispatch_executes_the_expected_vector_or_fallback() {
+    let source = include_str!("../../fixtures/cpu_features/positive/guarded_simd/main.omg");
+    let build = include_str!("../../fixtures/cpu_features/positive/guarded_simd/build.omg");
+    let scratch = project::stage(
+        "cpu-feature-dispatch",
+        &[("main.omg", source), ("build.omg", build)],
+    );
+    let output = project::omega(
+        scratch.path(),
+        &[
+            "build",
+            "--compare-tests",
+            "--target",
+            "linux_x86_64",
+            "build.omg",
+        ],
+    );
+    let report = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.status.success(), "{report}");
+    assert!(
+        report.lines().any(|line| {
+            line.contains("test `dispatch_result`")
+                && line.contains("passed on Psi interpreter, native")
+                && line.contains("native/Psi comparison agrees")
+        }),
+        "{report}"
+    );
+}

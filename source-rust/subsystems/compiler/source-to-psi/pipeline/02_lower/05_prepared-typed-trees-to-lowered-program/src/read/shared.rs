@@ -10,6 +10,7 @@ use symbols::SymbolHandle;
 /// the closure, each conformance witness and each generic form it reads, so
 /// none of them derives it again.
 pub(crate) type SharedReading = std::sync::Arc<SharedProgram>;
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn shared_reading(typed: &TypedTrees) -> SharedReading {
     shared_reading_with_cpu_policies(typed, &[])
 }
@@ -172,6 +173,53 @@ type SealedCollectionCatalog = Vec<(
 )>;
 
 impl SharedProgram {
+    pub(crate) fn packed_obligations(
+        &self,
+        primitive: language_core::sealed_intrinsics::PackedIntegerPrimitive,
+    ) -> Vec<(CpuFeature, language_core::cpu_features::CpuFeaturePolicy)> {
+        use language_core::cpu_features::{
+            Aarch64FeatureSet, CpuFeaturePolicy, X86FeatureSet, packed_primitive_features,
+        };
+        let required = packed_primitive_features(primitive);
+        let mut obligations = Vec::new();
+        let mut include = |feature, policy| {
+            if policy != CpuFeaturePolicy::Guaranteed && !obligations.contains(&(feature, policy)) {
+                obligations.push((feature, policy));
+            }
+        };
+        for row in self.cpu_feature_policies.iter().copied().flatten() {
+            match row {
+                TargetCpuFeaturePolicies::X86_64 { .. } => {
+                    for feature in required.x86_64.iter().map(CpuFeature::X86_64) {
+                        include(feature, row.policy(feature).expect("x86 requirement"));
+                    }
+                }
+                TargetCpuFeaturePolicies::Aarch64 { .. } => {
+                    for feature in required.aarch64.iter().map(CpuFeature::Aarch64) {
+                        include(feature, row.policy(feature).expect("AArch64 requirement"));
+                    }
+                }
+            }
+        }
+        if self.cpu_feature_policies.is_empty() || self.cpu_feature_policies.contains(&None) {
+            for feature in required
+                .x86_64
+                .iter()
+                .filter(|feature| !X86FeatureSet::BASELINE_X86_64.contains(*feature))
+            {
+                include(CpuFeature::X86_64(feature), CpuFeaturePolicy::Runtime);
+            }
+            for feature in required
+                .aarch64
+                .iter()
+                .filter(|feature| !Aarch64FeatureSet::BASELINE_AARCH64.contains(*feature))
+            {
+                include(CpuFeature::Aarch64(feature), CpuFeaturePolicy::Runtime);
+            }
+        }
+        obligations
+    }
+
     pub(crate) fn folded_cpu_support(&self, feature: CpuFeature) -> Option<bool> {
         common_cpu_feature_value(&self.cpu_feature_policies, feature)
     }
