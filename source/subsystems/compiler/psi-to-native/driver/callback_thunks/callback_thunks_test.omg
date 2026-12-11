@@ -1,0 +1,144 @@
+use callback_thunks.omg as ct;
+
+public trait CallbackThunksTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_retain_ack_and_fatal_plans_and_for_body_lookup()
+    satisfies CallbackThunksTests::run
+    crashes? Trap
+{
+    let scope: |ct|::InstalledScopeRow = |ct|::InstalledScopeRow {
+        machine_id: 10u32,
+        operation_id: 20u32,
+        has_context_anchor: true,
+        anchor_application: 0u32,
+        anchor_function_id: 1001u64,
+        anchor_gate_byte_offset: 32u32,
+        anchor_table_bytes: 256u32,
+        acknowledgement_application: 0u32
+    };
+    let acks: [|ct|::AckEntryRow; 1] = [|ct|::AckEntryRow { application_index: 0u32, entry_machine_id: 50u32, has_error_code: false }];
+    let fatals: [|ct|::FatalEntryRow; 1] = [|ct|::FatalEntryRow { application_index: 1u32, entry_machine_id: 51u32, gate_byte_offset: 64u32 }];
+    let entries: [|ct|::InstalledInterruptEntryRow; 2] = [
+        |ct|::InstalledInterruptEntryRow {
+            machine_id: 10u32,
+            operation_id: 20u32,
+            application_index: 0u32,
+            placement_index: 0u64,
+            callback_function_id: 1001u64,
+            psi_id: 777u64,
+            target_id: 1u32,
+            entry_machine_id: 50u32
+        },
+        |ct|::InstalledInterruptEntryRow {
+            machine_id: 10u32,
+            operation_id: 20u32,
+            application_index: 1u32,
+            placement_index: 1u64,
+            callback_function_id: 1002u64,
+            psi_id: 777u64,
+            target_id: 1u32,
+            entry_machine_id: 51u32
+        }
+    ];
+    mutable slots: [|ct|::PreparedEntrySlot; 4];
+
+    assert_true(|ct|::check_no_duplicate_applications(@entries[..], 0u64) == |ct|::OK);
+    let rc: u32 = |ct|::retain_installation_entries(scope, @acks[..], @fatals[..], @entries[..], @mutable slots[..]);
+    assert_true(rc == |ct|::OK);
+    assert_true(slots[0].occupied && slots[0].plan_kind == |ct|::PLAN_ACK_NO_ERROR_CODE);
+    assert_true(slots[1].occupied && slots[1].plan_kind == |ct|::PLAN_FATAL_CONTEXT);
+    assert_true(slots[1].fatal_gate_offset == 64u32);
+
+    // Re-retaining identical evidence must succeed idempotently.
+    let rc_again: u32 = |ct|::retain_installation_entries(scope, @acks[..], @fatals[..], @entries[..], @mutable slots[..]);
+    assert_true(rc_again == |ct|::OK);
+
+    // for_body_lookup matches fatal placement 1 and returns empty for non-installed placement 2.
+    let contract1: |ct|::PrivateEntryContractRow = |ct|::PrivateEntryContractRow {
+        terminal_operation_id: 20u32,
+        placement_index: 1u64,
+        callback_function_id: 1002u64,
+        psi_id: 777u64,
+        entry_machine_id: 51u32
+    };
+    let fb1: |ct|::ForBodyResult = |ct|::for_body_lookup(@slots[..], contract1, @entries[..]);
+    assert_true(fb1.code == |ct|::OK);
+    assert_true(fb1.has_plan);
+    assert_true(fb1.plan_kind == |ct|::PLAN_FATAL_CONTEXT);
+    assert_true(fb1.fatal_gate_offset == 64u32);
+
+    let contract2: |ct|::PrivateEntryContractRow = |ct|::PrivateEntryContractRow {
+        terminal_operation_id: 99u32,
+        placement_index: 2u64,
+        callback_function_id: 2000u64,
+        psi_id: 777u64,
+        entry_machine_id: 60u32
+    };
+    let fb2: |ct|::ForBodyResult = |ct|::for_body_lookup(@slots[..], contract2, @entries[..]);
+    assert_true(fb2.code == |ct|::OK);
+    assert_true(!fb2.has_plan);
+}
+
+public machine test_incompatible_reentry_duplicate_app_and_drift_refusals()
+    satisfies CallbackThunksTests::run
+    crashes? Trap
+{
+    let scope: |ct|::InstalledScopeRow = |ct|::InstalledScopeRow {
+        machine_id: 10u32,
+        operation_id: 20u32,
+        has_context_anchor: true,
+        anchor_application: 0u32,
+        anchor_function_id: 1001u64,
+        anchor_gate_byte_offset: 32u32,
+        anchor_table_bytes: 256u32,
+        acknowledgement_application: 0u32
+    };
+    let acks_no_err: [|ct|::AckEntryRow; 1] = [|ct|::AckEntryRow { application_index: 0u32, entry_machine_id: 50u32, has_error_code: false }];
+    let acks_err: [|ct|::AckEntryRow; 1] = [|ct|::AckEntryRow { application_index: 0u32, entry_machine_id: 50u32, has_error_code: true }];
+    let empty_fatals: [|ct|::FatalEntryRow; 0] = [];
+    let entries: [|ct|::InstalledInterruptEntryRow; 1] = [|ct|::InstalledInterruptEntryRow { machine_id: 10u32, operation_id: 20u32, application_index: 0u32, placement_index: 0u64, callback_function_id: 1001u64, psi_id: 777u64, target_id: 1u32, entry_machine_id: 50u32 }];
+    mutable slots: [|ct|::PreparedEntrySlot; 2];
+
+    let rc0: u32 = |ct|::retain_installation_entries(scope, @acks_no_err[..], @empty_fatals[..], @entries[..], @mutable slots[..]);
+    assert_true(rc0 == |ct|::OK);
+
+    // Re-retaining same placement with different frame kind (error_code=true) refused.
+    let rc_conflict: u32 = |ct|::retain_installation_entries(scope, @acks_err[..], @empty_fatals[..], @entries[..], @mutable slots[..]);
+    assert_true(rc_conflict == |ct|::ERR_INCOMPATIBLE_PARENT_EVIDENCE);
+
+    // Association drift on for_body_lookup (different callback_function_id) refused.
+    let drifted: |ct|::PrivateEntryContractRow = |ct|::PrivateEntryContractRow {
+        terminal_operation_id: 20u32,
+        placement_index: 0u64,
+        callback_function_id: 9999u64,
+        psi_id: 777u64,
+        entry_machine_id: 50u32
+    };
+    let fb_drift: |ct|::ForBodyResult = |ct|::for_body_lookup(@slots[..], drifted, @entries[..]);
+    assert_true(fb_drift.code == |ct|::ERR_ASSOCIATION_DRIFT);
+
+    // Duplicate installation application refused.
+    let dup_entries: [|ct|::InstalledInterruptEntryRow; 2] = [entries[0], entries[0]];
+    assert_true(|ct|::check_no_duplicate_applications(@dup_entries[..], 0u64) == |ct|::ERR_DUPLICATE_APPLICATION);
+
+    // Callback ABI signature drift check.
+    assert_true(|ct|::check_callback_signature_drift(3u64, 3u64, 3u64, 3u64) == |ct|::OK);
+    assert_true(|ct|::check_callback_signature_drift(3u64, 2u64, 3u64, 2u64) == |ct|::ERR_SIGNATURE_DRIFT);
+}

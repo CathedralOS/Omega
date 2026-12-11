@@ -1,0 +1,494 @@
+// 1:1 Omega port of
+// source-rust/subsystems/compiler/psi-to-native/driver/image/callback_thunks/callback_thunks.rs
+//
+// Enforces installed-interrupt entry plan preparation (`PreparedEntryPlans`):
+// unique timer-anchor verification, parent program/target/operation stability,
+// acknowledgement vs fatal-context gate-geometry plan derivation, reentry
+// compatibility across shared placements, body association verification,
+// duplicate installation-application refusal, and callback ABI signature drift.
+
+public const OK: u32 = 0u32;
+public const ERR_MISSING_TIMER_ANCHOR: u32 = 1u32;
+public const ERR_NONUNIQUE_TIMER_ANCHOR: u32 = 2u32;
+public const ERR_TIMER_ANCHOR_MISMATCH: u32 = 3u32;
+public const ERR_PARENT_INVARIANT_DRIFT: u32 = 4u32;
+public const ERR_NONUNIQUE_FATAL_HANDLER: u32 = 5u32;
+public const ERR_INVALID_FATAL_GATE_GEOMETRY: u32 = 6u32;
+public const ERR_PLACEMENT_OUT_OF_ROSTER: u32 = 7u32;
+public const ERR_INCOMPATIBLE_PARENT_EVIDENCE: u32 = 8u32;
+public const ERR_DUPLICATE_PLACEMENT_IDENTITY: u32 = 9u32;
+public const ERR_ASSOCIATION_DRIFT: u32 = 10u32;
+public const ERR_DUPLICATE_APPLICATION: u32 = 11u32;
+public const ERR_SIGNATURE_DRIFT: u32 = 12u32;
+
+public const PLAN_NONE: u8 = 0u8;
+public const PLAN_ACK_NO_ERROR_CODE: u8 = 1u8;
+public const PLAN_ACK_ERROR_CODE: u8 = 2u8;
+public const PLAN_FATAL_CONTEXT: u8 = 3u8;
+
+public data InstalledScopeRow [copy] {
+    machine_id: u32;
+    operation_id: u32;
+    has_context_anchor: bool;
+    anchor_application: u32;
+    anchor_function_id: u64;
+    anchor_gate_byte_offset: u32;
+    anchor_table_bytes: u32;
+    acknowledgement_application: u32;
+}
+
+public data AckEntryRow [copy] {
+    application_index: u32;
+    entry_machine_id: u32;
+    has_error_code: bool;
+}
+
+public data FatalEntryRow [copy] {
+    application_index: u32;
+    entry_machine_id: u32;
+    gate_byte_offset: u32;
+}
+
+public data InstalledInterruptEntryRow [copy] {
+    machine_id: u32;
+    operation_id: u32;
+    application_index: u32;
+    placement_index: u64;
+    callback_function_id: u64;
+    psi_id: u64;
+    target_id: u32;
+    entry_machine_id: u32;
+}
+
+public data PreparedEntrySlot [copy] {
+    occupied: bool;
+    scope_machine_id: u32;
+    scope_operation_id: u32;
+    entry: InstalledInterruptEntryRow;
+    plan_kind: u8;
+    anchor_gate_offset: u32;
+    fatal_gate_offset: u32;
+    table_bytes: u32;
+}
+
+public data PrivateEntryContractRow [copy] {
+    terminal_operation_id: u32;
+    placement_index: u64;
+    callback_function_id: u64;
+    psi_id: u64;
+    entry_machine_id: u32;
+}
+
+public data ForBodyResult [copy] {
+    code: u32;
+    has_plan: bool;
+    plan_kind: u8;
+    fatal_gate_offset: u32;
+}
+
+public machine empty_entry_row(
+) -> InstalledInterruptEntryRow {
+    InstalledInterruptEntryRow {
+        machine_id: 0u32,
+        operation_id: 0u32,
+        application_index: 0u32,
+        placement_index: 0u64,
+        callback_function_id: 0u64,
+        psi_id: 0u64,
+        target_id: 0u32,
+        entry_machine_id: 0u32
+    }
+}
+
+public machine empty_slot(
+) -> PreparedEntrySlot {
+    PreparedEntrySlot {
+        occupied: false,
+        scope_machine_id: 0u32,
+        scope_operation_id: 0u32,
+        entry: empty_entry_row(),
+        plan_kind: PLAN_NONE,
+        anchor_gate_offset: 0u32,
+        fatal_gate_offset: 0u32,
+        table_bytes: 0u32
+    }
+}
+
+machine entry_eq(
+    a: InstalledInterruptEntryRow,
+    b: InstalledInterruptEntryRow
+) -> bool {
+    a.machine_id == b.machine_id && a.operation_id == b.operation_id && a.application_index == b.application_index && a.placement_index == b.placement_index
+        && a.callback_function_id == b.callback_function_id && a.psi_id == b.psi_id && a.target_id == b.target_id && a.entry_machine_id == b.entry_machine_id
+}
+
+machine slot_eq(
+    a: PreparedEntrySlot,
+    b: PreparedEntrySlot
+) -> bool {
+    a.occupied == b.occupied && a.scope_machine_id == b.scope_machine_id && a.scope_operation_id == b.scope_operation_id && entry_eq(a.entry, b.entry)
+        && a.plan_kind == b.plan_kind && a.anchor_gate_offset == b.anchor_gate_offset && a.fatal_gate_offset == b.fatal_gate_offset && a.table_bytes == b.table_bytes
+}
+
+data MatchCount [copy] {
+    count: u64;
+    first_idx: u64;
+}
+
+machine find_timer_anchor(
+    entries: @[InstalledInterruptEntryRow],
+    anchor_app: u32,
+    idx: u64,
+    count: u64,
+    first_idx: u64
+) -> MatchCount
+    requires idx <= entries.length
+    terminates by entries.length - idx
+{
+    match idx < entries.length {
+        false -> MatchCount { count: count, first_idx: first_idx },
+        true ->
+            match entries[idx].application_index == anchor_app {
+                true ->
+                    match count == 0u64 {
+                        true -> find_timer_anchor(entries, anchor_app, idx + 1u64, 1u64, idx),
+                        false -> find_timer_anchor(entries, anchor_app, idx + 1u64, count +% 1u64, first_idx)
+                    },
+                false -> find_timer_anchor(entries, anchor_app, idx + 1u64, count, first_idx)
+            }
+    }
+}
+
+machine find_ack_entry(
+    acks: @[AckEntryRow],
+    app_idx: u32,
+    entry_machine: u32,
+    idx: u64
+) -> MatchCount
+    requires idx <= acks.length
+    terminates by acks.length - idx
+{
+    match idx < acks.length {
+        false -> MatchCount { count: 0u64, first_idx: 0u64 },
+        true -> {
+            let a: AckEntryRow = acks[idx];
+            match a.application_index == app_idx && a.entry_machine_id == entry_machine {
+                true -> MatchCount { count: 1u64, first_idx: idx },
+                false -> find_ack_entry(acks, app_idx, entry_machine, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_fatal_entry(
+    fatals: @[FatalEntryRow],
+    app_idx: u32,
+    entry_machine: u32,
+    idx: u64,
+    count: u64,
+    first_idx: u64
+) -> MatchCount
+    requires idx <= fatals.length
+    terminates by fatals.length - idx
+{
+    match idx < fatals.length {
+        false -> MatchCount { count: count, first_idx: first_idx },
+        true -> {
+            let f: FatalEntryRow = fatals[idx];
+            match f.application_index == app_idx && f.entry_machine_id == entry_machine {
+                true ->
+                    match count == 0u64 {
+                        true -> find_fatal_entry(fatals, app_idx, entry_machine, idx + 1u64, 1u64, idx),
+                        false -> find_fatal_entry(fatals, app_idx, entry_machine, idx + 1u64, count +% 1u64, first_idx)
+                    },
+                false -> find_fatal_entry(fatals, app_idx, entry_machine, idx + 1u64, count, first_idx)
+            }
+        }
+    }
+}
+
+machine valid_fatal_gate_geometry(
+    anchor_gate: u32,
+    fatal_gate: u32,
+    table_bytes: u32
+) -> bool {
+    // Gate offsets must fit within the retained interrupt descriptor table and remain distinct.
+    table_bytes >= 16u32 && anchor_gate != fatal_gate && anchor_gate <= table_bytes - 16u32 && fatal_gate <= table_bytes - 16u32
+}
+
+machine retain_entries_loop(
+    scope: InstalledScopeRow,
+    timer_psi: u64,
+    timer_target: u32,
+    acks: @[AckEntryRow],
+    fatals: @[FatalEntryRow],
+    entries: @[InstalledInterruptEntryRow],
+    idx: u64,
+    slots: @mutable [PreparedEntrySlot]
+) -> u32
+    requires idx <= entries.length
+    terminates by entries.length - idx
+{
+    match idx < entries.length {
+        false -> OK,
+        true -> {
+            let entry: InstalledInterruptEntryRow = entries[idx];
+            match entry.machine_id != scope.machine_id || entry.operation_id != scope.operation_id || entry.psi_id != timer_psi || entry.target_id != timer_target {
+                true -> ERR_PARENT_INVARIANT_DRIFT,
+                false -> {
+                    let ack_m: MatchCount = find_ack_entry(acks, entry.application_index, entry.entry_machine_id, 0u64);
+                    match ack_m.count == 1u64 {
+                        true ->
+                            match ack_m.first_idx < acks.length {
+                                false -> ERR_NONUNIQUE_FATAL_HANDLER,
+                                true -> {
+                                    let kind: u8 = match acks[ack_m.first_idx].has_error_code {
+                                        true -> PLAN_ACK_ERROR_CODE,
+                                        false -> PLAN_ACK_NO_ERROR_CODE
+                                    };
+                                    let candidate: PreparedEntrySlot = PreparedEntrySlot {
+                                        occupied: true,
+                                        scope_machine_id: scope.machine_id,
+                                        scope_operation_id: scope.operation_id,
+                                        entry: entry,
+                                        plan_kind: kind,
+                                        anchor_gate_offset: 0u32,
+                                        fatal_gate_offset: 0u32,
+                                        table_bytes: 0u32
+                                    };
+                                    store_and_continue(scope, timer_psi, timer_target, acks, fatals, entries, idx, slots, candidate)
+                                }
+                            },
+                        false -> {
+                            let fat_m: MatchCount = find_fatal_entry(fatals, entry.application_index, entry.entry_machine_id, 0u64, 0u64, 0u64);
+                            match fat_m.count != 1u64 {
+                                true -> ERR_NONUNIQUE_FATAL_HANDLER,
+                                false ->
+                                    match fat_m.first_idx < fatals.length {
+                                        false -> ERR_NONUNIQUE_FATAL_HANDLER,
+                                        true -> {
+                                            let f_gate: u32 = fatals[fat_m.first_idx].gate_byte_offset;
+                                            match !valid_fatal_gate_geometry(scope.anchor_gate_byte_offset, f_gate, scope.anchor_table_bytes) {
+                                                true -> ERR_INVALID_FATAL_GATE_GEOMETRY,
+                                                false -> {
+                                                    let candidate: PreparedEntrySlot = PreparedEntrySlot {
+                                                        occupied: true,
+                                                        scope_machine_id: scope.machine_id,
+                                                        scope_operation_id: scope.operation_id,
+                                                        entry: entry,
+                                                        plan_kind: PLAN_FATAL_CONTEXT,
+                                                        anchor_gate_offset: scope.anchor_gate_byte_offset,
+                                                        fatal_gate_offset: f_gate,
+                                                        table_bytes: scope.anchor_table_bytes
+                                                    };
+                                                    store_and_continue(scope, timer_psi, timer_target, acks, fatals, entries, idx, slots, candidate)
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine store_and_continue(
+    scope: InstalledScopeRow,
+    timer_psi: u64,
+    timer_target: u32,
+    acks: @[AckEntryRow],
+    fatals: @[FatalEntryRow],
+    entries: @[InstalledInterruptEntryRow],
+    idx: u64,
+    slots: @mutable [PreparedEntrySlot],
+    candidate: PreparedEntrySlot
+) -> u32
+    requires idx < entries.length
+{
+    let p_idx: u64 = candidate.entry.placement_index;
+    match p_idx < slots.length {
+        false -> ERR_PLACEMENT_OUT_OF_ROSTER,
+        true -> {
+            let prior: PreparedEntrySlot = slots[p_idx];
+            match prior.occupied && !slot_eq(prior, candidate) {
+                true -> ERR_INCOMPATIBLE_PARENT_EVIDENCE,
+                false -> {
+                    slots[p_idx] = candidate;
+                    retain_entries_loop(scope, timer_psi, timer_target, acks, fatals, entries, idx + 1u64, slots)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors PreparedEntryPlans::retain (callback_thunks.rs:473-549).
+public machine retain_installation_entries(
+    scope: InstalledScopeRow,
+    acks: @[AckEntryRow],
+    fatals: @[FatalEntryRow],
+    entries: @[InstalledInterruptEntryRow],
+    slots: @mutable [PreparedEntrySlot]
+) -> u32 {
+    match !scope.has_context_anchor {
+        true -> ERR_MISSING_TIMER_ANCHOR,
+        false -> {
+            let tm: MatchCount = find_timer_anchor(entries, scope.anchor_application, 0u64, 0u64, 0u64);
+            match tm.count != 1u64 {
+                true -> ERR_NONUNIQUE_TIMER_ANCHOR,
+                false ->
+                    match tm.first_idx < entries.length {
+                        false -> ERR_NONUNIQUE_TIMER_ANCHOR,
+                        true -> {
+                            let timer: InstalledInterruptEntryRow = entries[tm.first_idx];
+                            match timer.callback_function_id != scope.anchor_function_id || timer.machine_id != scope.machine_id || timer.operation_id != scope.operation_id
+                                    || timer.application_index != scope.acknowledgement_application {
+                                true -> ERR_TIMER_ANCHOR_MISMATCH,
+                                false -> retain_entries_loop(scope, timer.psi_id, timer.target_id, acks, fatals, entries, 0u64, slots)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine find_placement_in_cohort(
+    cohort: @[InstalledInterruptEntryRow],
+    placement_index: u64,
+    idx: u64,
+    count: u64,
+    first_idx: u64
+) -> MatchCount
+    requires idx <= cohort.length
+    terminates by cohort.length - idx
+{
+    match idx < cohort.length {
+        false -> MatchCount { count: count, first_idx: first_idx },
+        true ->
+            match cohort[idx].placement_index == placement_index {
+                true ->
+                    match count == 0u64 {
+                        true -> find_placement_in_cohort(cohort, placement_index, idx + 1u64, 1u64, idx),
+                        false -> find_placement_in_cohort(cohort, placement_index, idx + 1u64, count +% 1u64, first_idx)
+                    },
+                false -> find_placement_in_cohort(cohort, placement_index, idx + 1u64, count, first_idx)
+            }
+    }
+}
+
+// Mirrors PreparedEntryPlans::for_body (callback_thunks.rs:551-600).
+public machine for_body_lookup(
+    slots: @[PreparedEntrySlot],
+    settlement: PrivateEntryContractRow,
+    cohort: @[InstalledInterruptEntryRow]
+) -> ForBodyResult {
+    let m: MatchCount = find_placement_in_cohort(cohort, settlement.placement_index, 0u64, 0u64, 0u64);
+    match m.count > 1u64 {
+        true -> ForBodyResult {
+                code: ERR_DUPLICATE_PLACEMENT_IDENTITY,
+                has_plan: false,
+                plan_kind: PLAN_NONE,
+                fatal_gate_offset: 0u32
+            },
+        false ->
+            match settlement.placement_index < slots.length {
+                false -> ForBodyResult {
+                        code: ERR_PLACEMENT_OUT_OF_ROSTER,
+                        has_plan: false,
+                        plan_kind: PLAN_NONE,
+                        fatal_gate_offset: 0u32
+                    },
+                true -> {
+                    let retained: PreparedEntrySlot = slots[settlement.placement_index];
+                    match m.count == 0u64 && !retained.occupied {
+                        true -> ForBodyResult {
+                                code: OK,
+                                has_plan: false,
+                                plan_kind: PLAN_NONE,
+                                fatal_gate_offset: 0u32
+                            },
+                        false ->
+                            match m.count == 1u64 && retained.occupied {
+                                false -> ForBodyResult {
+                                        code: ERR_ASSOCIATION_DRIFT,
+                                        has_plan: false,
+                                        plan_kind: PLAN_NONE,
+                                        fatal_gate_offset: 0u32
+                                    },
+                                true ->
+                                    match m.first_idx < cohort.length {
+                                        false -> ForBodyResult {
+                                                code: ERR_ASSOCIATION_DRIFT,
+                                                has_plan: false,
+                                                plan_kind: PLAN_NONE,
+                                                fatal_gate_offset: 0u32
+                                            },
+                                        true -> {
+                                            let entry: InstalledInterruptEntryRow = cohort[m.first_idx];
+                                            match entry_eq(entry, retained.entry) && entry.psi_id == settlement.psi_id && entry.entry_machine_id == settlement.entry_machine_id
+                                                    && entry.operation_id == settlement.terminal_operation_id && entry.callback_function_id == settlement.callback_function_id
+                                                    && retained.scope_machine_id == entry.machine_id && retained.scope_operation_id == entry.operation_id {
+                                                true ->
+                                                    ForBodyResult {
+                                                        code: OK,
+                                                        has_plan: true,
+                                                        plan_kind: retained.plan_kind,
+                                                        fatal_gate_offset: retained.fatal_gate_offset
+                                                    },
+                                                false ->
+                                                    ForBodyResult {
+                                                        code: ERR_ASSOCIATION_DRIFT,
+                                                        has_plan: false,
+                                                        plan_kind: PLAN_NONE,
+                                                        fatal_gate_offset: 0u32
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors retained_installations duplicate (machine, operation, application_index) check.
+public machine check_no_duplicate_applications(
+    sorted_entries: @[InstalledInterruptEntryRow],
+    idx: u64
+) -> u32
+    requires idx <= sorted_entries.length
+    terminates by sorted_entries.length - idx
+{
+    match sorted_entries.length < 2u64 {
+        true -> OK,
+        false ->
+            match idx < sorted_entries.length - 1u64 {
+                false -> OK,
+                true -> {
+                    let a: InstalledInterruptEntryRow = sorted_entries[idx];
+                    let b: InstalledInterruptEntryRow = sorted_entries[idx + 1u64];
+                    match a.machine_id == b.machine_id && a.operation_id == b.operation_id && a.application_index == b.application_index {
+                        true -> ERR_DUPLICATE_APPLICATION,
+                        false -> check_no_duplicate_applications(sorted_entries, idx + 1u64)
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors plan_physical_callback parameter-arity drift check (callback_thunks.rs:370-378).
+public machine check_callback_signature_drift(
+    emitted_param_count: u64,
+    declared_param_count: u64,
+    parameter_formal_count: u64,
+    entry_parameter_count: u64
+) -> u32 {
+    match emitted_param_count == declared_param_count && emitted_param_count == parameter_formal_count && entry_parameter_count == declared_param_count {
+        true -> OK,
+        false -> ERR_SIGNATURE_DRIFT
+    }
+}
