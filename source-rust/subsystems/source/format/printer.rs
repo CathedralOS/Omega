@@ -1352,114 +1352,128 @@ impl<'a> Printer<'a> {
 
     fn format_declaration_block_item(
         &mut self,
-        declaration_start_index: usize,
-        item_limit_index: usize,
+        declaration_start_token_index: usize,
+        item_token_limit_index: usize,
         indent: usize,
     ) -> usize {
         self.start_line(indent);
-        let Some(open_brace_index) =
-            self.find_declaration_body_or_semicolon(declaration_start_index, item_limit_index)
-        else {
-            return self.format_statement(declaration_start_index, item_limit_index, indent);
+        let Some(opening_brace_token_index) = self.find_declaration_body_or_semicolon(
+            declaration_start_token_index,
+            item_token_limit_index,
+        ) else {
+            return self.format_statement(
+                declaration_start_token_index,
+                item_token_limit_index,
+                indent,
+            );
         };
-        let close_brace_index = self
-            .find_matching_closing_delimiter(open_brace_index, item_limit_index)
-            .unwrap_or(item_limit_index - 1);
+        let closing_brace_token_index = self
+            .find_matching_closing_delimiter(opening_brace_token_index, item_token_limit_index)
+            .unwrap_or(item_token_limit_index - 1);
 
         // Split header before `{` into head + optional clauses (`requires`, `ensures`, `access`).
-        let header_end_token_index =
-            self.find_first_declaration_clause(declaration_start_index, open_brace_index);
-        self.format_inline_tokens(declaration_start_index, header_end_token_index, indent);
+        let header_prefix_limit_token_index = self.find_first_declaration_clause(
+            declaration_start_token_index,
+            opening_brace_token_index,
+        );
+        self.format_inline_tokens(
+            declaration_start_token_index,
+            header_prefix_limit_token_index,
+            indent,
+        );
         let first_scratch_clause_index = self.scratch_clause_token_ranges.len();
-        self.collect_declaration_clause_ranges(header_end_token_index, open_brace_index);
+        self.collect_declaration_clause_ranges(
+            header_prefix_limit_token_index,
+            opening_brace_token_index,
+        );
         let scratch_clause_limit_index = self.scratch_clause_token_ranges.len();
         let has_clauses = scratch_clause_limit_index > first_scratch_clause_index;
         let mut header_has_trailing_comment = false;
-        if header_end_token_index > declaration_start_index
-            && self.tokens[header_end_token_index - 1].has_trailing_comment()
+        if header_prefix_limit_token_index > declaration_start_token_index
+            && self.tokens[header_prefix_limit_token_index - 1].has_trailing_comment()
         {
-            self.emit_trailing_comment(header_end_token_index - 1);
+            self.emit_trailing_comment(header_prefix_limit_token_index - 1);
             header_has_trailing_comment = true;
         }
-        for clause_index in first_scratch_clause_index..scratch_clause_limit_index {
-            let (clause_start_index, clause_end_index) =
-                self.scratch_clause_token_ranges[clause_index];
+        for scratch_clause_range_index in first_scratch_clause_index..scratch_clause_limit_index {
+            let (clause_start_token_index, clause_limit_token_index) =
+                self.scratch_clause_token_ranges[scratch_clause_range_index];
             self.emit_leading_comments_and_blank_lines(
-                clause_start_index,
+                clause_start_token_index,
                 indent + self.rules.clause_indent_width,
                 false,
             );
             self.start_line(indent + self.rules.clause_indent_width);
             self.format_clause(
-                clause_start_index,
-                clause_end_index,
+                clause_start_token_index,
+                clause_limit_token_index,
                 indent + self.rules.clause_indent_width,
             );
-            if clause_end_index > clause_start_index {
-                self.emit_trailing_comment(clause_end_index - 1);
+            if clause_limit_token_index > clause_start_token_index {
+                self.emit_trailing_comment(clause_limit_token_index - 1);
             }
         }
         self.scratch_clause_token_ranges
             .truncate(first_scratch_clause_index);
 
         // Empty marker declarations like `public data BootMemory {}` stay compact `{}`.
-        let can_compact_empty_body = open_brace_index + 1 == close_brace_index
+        let can_compact_empty_body = opening_brace_token_index + 1 == closing_brace_token_index
             && !header_has_trailing_comment
-            && !self.tokens[open_brace_index].has_trailing_comment()
-            && !self.tokens[close_brace_index].has_leading_comments()
-            && !self.tokens[open_brace_index].has_leading_comments()
-            && !self.tokens[open_brace_index].has_inline_comments()
-            && !self.tokens[close_brace_index].has_inline_comments();
+            && !self.tokens[opening_brace_token_index].has_trailing_comment()
+            && !self.tokens[closing_brace_token_index].has_leading_comments()
+            && !self.tokens[opening_brace_token_index].has_leading_comments()
+            && !self.tokens[opening_brace_token_index].has_inline_comments()
+            && !self.tokens[closing_brace_token_index].has_inline_comments();
         if can_compact_empty_body && !has_clauses {
             self.output.push(' ');
-            self.emit_token_text(open_brace_index);
-            self.emit_token_text(close_brace_index);
-            self.emit_trailing_comment(close_brace_index);
+            self.emit_token_text(opening_brace_token_index);
+            self.emit_token_text(closing_brace_token_index);
+            self.emit_trailing_comment(closing_brace_token_index);
             self.push_newline();
-            return close_brace_index + 1;
+            return closing_brace_token_index + 1;
         }
 
         let mut break_before_opening_brace = header_has_trailing_comment && !has_clauses;
-        if self.tokens[open_brace_index].has_leading_comments() {
-            self.emit_leading_comments_and_blank_lines(open_brace_index, indent, false);
+        if self.tokens[opening_brace_token_index].has_leading_comments() {
+            self.emit_leading_comments_and_blank_lines(opening_brace_token_index, indent, false);
             break_before_opening_brace = true;
         }
         if break_before_opening_brace {
             self.start_line(indent);
-            self.emit_token_text(open_brace_index);
+            self.emit_token_text(opening_brace_token_index);
         } else {
             match self.rules.declaration_brace_style {
                 BraceStyle::HybridByClauses if has_clauses => {
                     self.start_line(indent);
-                    self.emit_token_text(open_brace_index);
+                    self.emit_token_text(opening_brace_token_index);
                 }
                 BraceStyle::HybridByClauses | BraceStyle::SameLine => {
                     self.output.push(' ');
-                    self.emit_token_text(open_brace_index);
+                    self.emit_token_text(opening_brace_token_index);
                 }
             }
         }
-        self.emit_trailing_comment(open_brace_index);
+        self.emit_trailing_comment(opening_brace_token_index);
         self.push_newline();
 
-        if open_brace_index + 1 < close_brace_index {
+        if opening_brace_token_index + 1 < closing_brace_token_index {
             self.format_block_items(
-                open_brace_index + 1,
-                close_brace_index,
+                opening_brace_token_index + 1,
+                closing_brace_token_index,
                 indent + self.rules.indent_width,
                 BlockKind::DeclarationBody,
             );
         }
         self.emit_leading_comments_and_blank_lines(
-            close_brace_index,
+            closing_brace_token_index,
             indent + self.rules.indent_width,
             false,
         );
         self.start_line(indent);
-        self.emit_token_text(close_brace_index);
-        self.emit_trailing_comment(close_brace_index);
+        self.emit_token_text(closing_brace_token_index);
+        self.emit_trailing_comment(closing_brace_token_index);
         self.push_newline();
-        close_brace_index + 1
+        closing_brace_token_index + 1
     }
 
     // --- Statements & expressions -------------------------------------------
@@ -2378,21 +2392,21 @@ impl<'a> Printer<'a> {
 
     fn find_declaration_body_or_semicolon(
         &self,
-        declaration_start_index: usize,
-        item_limit_index: usize,
+        declaration_start_token_index: usize,
+        item_token_limit_index: usize,
     ) -> Option<usize> {
-        let mut token_index = declaration_start_index;
+        let mut scan_token_index = declaration_start_token_index;
         let mut parenthesis_depth = 0usize;
         let mut bracket_depth = 0usize;
         let mut brace_depth = 0usize;
-        while token_index < item_limit_index {
-            let token_kind = self.tokens[token_index].kind;
+        while scan_token_index < item_token_limit_index {
+            let token_kind = self.tokens[scan_token_index].kind;
             if parenthesis_depth == 0 && bracket_depth == 0 && brace_depth == 0 {
                 if matches!(
                     token_kind,
                     TokenKind::Punctuation(PunctuationKind::LeftBrace | PunctuationKind::Semicolon)
                 ) {
-                    return Some(token_index);
+                    return Some(scan_token_index);
                 }
                 if matches!(
                     token_kind,
@@ -2400,11 +2414,12 @@ impl<'a> Printer<'a> {
                         PunctuationKind::LeftParen | PunctuationKind::LeftBracket
                     )
                 ) {
-                    let encoded_closing_index = self.matching_delimiter_indexes[token_index];
-                    if encoded_closing_index != 0 {
-                        let closing_index = (encoded_closing_index - 1) as usize;
-                        if closing_index < item_limit_index {
-                            token_index = closing_index + 1;
+                    let one_based_closing_token_index =
+                        self.matching_delimiter_indexes[scan_token_index];
+                    if one_based_closing_token_index != 0 {
+                        let closing_token_index = (one_based_closing_token_index - 1) as usize;
+                        if closing_token_index < item_token_limit_index {
+                            scan_token_index = closing_token_index + 1;
                             continue;
                         }
                     }
@@ -2425,7 +2440,7 @@ impl<'a> Printer<'a> {
                 }
                 _ => {}
             }
-            token_index += 1;
+            scan_token_index += 1;
         }
         None
     }
