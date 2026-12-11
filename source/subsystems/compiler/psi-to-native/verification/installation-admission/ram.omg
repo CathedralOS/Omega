@@ -73,7 +73,7 @@ machine has_dup_source_body_inner_iter(
     idx: u64
 ) -> bool
     requires idx <= bodies.length
-    terminates?
+    terminates by bodies.length - idx
 {
     transition (idx >= bodies.length) {
         true -> false,
@@ -91,7 +91,7 @@ machine has_dup_source_body_iter(
     idx: u64
 ) -> bool
     requires idx <= bodies.length
-    terminates?
+    terminates by bodies.length - idx
 {
     transition (idx >= bodies.length) {
         true -> false,
@@ -120,7 +120,7 @@ machine has_dup_helper_inner_iter(
     idx: u64
 ) -> bool
     requires idx <= helpers.length
-    terminates?
+    terminates by helpers.length - idx
 {
     transition (idx >= helpers.length) {
         true -> false,
@@ -141,7 +141,7 @@ machine has_dup_helper_iter(
     idx: u64
 ) -> bool
     requires idx <= helpers.length
-    terminates?
+    terminates by helpers.length - idx
 {
     transition (idx >= helpers.length) {
         true -> false,
@@ -167,7 +167,7 @@ machine find_source_body_iter(
     idx: u64
 ) -> u64
     requires idx <= bodies.length
-    terminates?
+    terminates by bodies.length - idx
 {
     transition (idx >= bodies.length) {
         true -> 18446744073709551615u64,
@@ -188,7 +188,7 @@ machine find_scoped_helper_iter(
     idx: u64
 ) -> u64
     requires idx <= helpers.length
-    terminates?
+    terminates by helpers.length - idx
 {
     transition (idx >= helpers.length) {
         true -> 18446744073709551615u64,
@@ -209,7 +209,7 @@ machine contains_machine_iter(
     idx: u64
 ) -> bool
     requires idx <= machines.length
-    terminates?
+    terminates by machines.length - idx
 {
     transition (idx >= machines.length) {
         true -> false,
@@ -238,7 +238,7 @@ machine find_call_by_owner_iter(
     first_idx: u64
 ) -> MatchCallOutcome
     requires start <= calls.length && len <= calls.length - start && off <= len
-    terminates?
+    terminates by len - off
 {
     transition (off >= len) {
         true -> MatchCallOutcome { found_count: found_count, first_idx: first_idx },
@@ -276,7 +276,7 @@ machine check_obligations_iter(
         && ob_off <= ob_len
         && c_start <= calls.length
         && c_len <= calls.length - c_start
-    terminates?
+    terminates by ob_len - ob_off
 {
     transition (ob_off >= ob_len) {
         true -> RAM_OK,
@@ -410,7 +410,7 @@ machine check_selected_functions_iter(
     idx: u64
 ) -> u32
     requires idx <= selected_fns.length
-    terminates?
+    terminates by selected_fns.length - idx
 {
     transition (idx >= selected_fns.length) {
         true -> RAM_OK,
@@ -481,9 +481,7 @@ public machine validate_installed_ram(
     selected_fns: @[SelectedFunctionCallsRecord],
     calls: @[PhysicalCallRecord],
     machines: @[u32]
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition (scope.source_psi != scope.cohort_psi || scope.source_entry != scope.exec_entry) {
         true -> RAM_ERR_ENTRY_MISMATCH,
         false -> {

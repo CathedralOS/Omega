@@ -26,15 +26,13 @@ public trait InstallationConditionsTests {
     machine run(
         bufs: @mutable ConditionsTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ConditionsTestFn = machine(bufs: @mutable ConditionsTestBufs) crashes? Trap terminates?;
+public data ConditionsTestFn = machine(bufs: @mutable ConditionsTestBufs) crashes? Trap;
 
 public machine with_conditions_bufs<const Test: ConditionsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ConditionsTestBufs;
     Test(@mutable bufs);
@@ -65,9 +63,7 @@ machine bytes_eq_range(
     b: @[u8],
     b_start: u64,
     b_end: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match a_start <= a_end && a_end <= a.length && b_start <= b_end && b_end <= b.length {
         true -> |tp|::bytes_eq(@a[a_start..a_end], @b[b_start..b_end]),
         _ -> false
@@ -77,9 +73,7 @@ machine bytes_eq_range(
 machine all_bytes_equal(
     buf: @[u8; 32],
     val: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     walk(buf, val, 0u64)
 
     machine walk(
@@ -88,7 +82,7 @@ machine all_bytes_equal(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true ->
@@ -107,7 +101,6 @@ machine write_fill32(
     val: u8
 ) -> u64
     requires pos <= out.length && out.length - pos >= 32u64
-    terminates?
 {
     walk(@mutable out[pos..(pos + 32u64)], val, 0u64);
     pos + 32u64
@@ -118,7 +111,7 @@ machine write_fill32(
         i: u64
     )
         requires dst.length == 32u64 && i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true -> {
@@ -141,7 +134,6 @@ machine build_previous_review(
     out: @mutable [u8]
 ) -> u64
     requires out.length >= 256u64
-    terminates?
 {
     let r0: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, "OMGINST1");
     let c1: [u8; 8] = |cb|::u64_to_le_bytes(1u64);
@@ -185,7 +177,6 @@ machine decode_raw_in(
     host: |tp|::NativeTarget
 ) -> |rev|::DecodeAssumptionsResult
     crashes? Trap
-    terminates?
 {
     match len <= 512u64 {
         true -> |rev|::decode_installation_assumptions(@bufs.raw_in[0u64..len], host, @mutable bufs.reader, @mutable bufs.rows[..]),
@@ -202,7 +193,6 @@ machine verify_case_roundtrip(
     expected_profile: u8
 )
     crashes? Trap
-    terminates?
 {
     let host: |tp|::NativeTarget = |tp|::target_linux_x64();
     let len: u64 = build_previous_review(condition, tag, @mutable bufs.raw_in[..]);
@@ -222,7 +212,6 @@ machine verify_case_roundtrip(
     )
         requires len > 16u64 && len <= 512u64
         crashes? Trap
-        terminates?
     {
         let dec: |rev|::DecodeAssumptionsResult = |rev|::decode_installation_assumptions(
             @bufs.raw_in[0u64..len],
@@ -278,7 +267,6 @@ public machine test_old_review_rows_reencode_exactly_and_embed_without_header(
 )
     satisfies InstallationConditionsTests::run
     crashes? Trap
-    terminates?
 {
     verify_case_roundtrip(bufs, 0u8, 5u16, |tp|::PROFILE_UEFI_X64);
     verify_case_roundtrip(bufs, 1u8, 1u16, |tp|::PROFILE_LINUX_X64);
@@ -289,7 +277,6 @@ public machine test_reject_foreign_incomplete_and_invalid_review_records(
 )
     satisfies InstallationConditionsTests::run
     crashes? Trap
-    terminates?
 {
     let host: |tp|::NativeTarget = |tp|::target_linux_x64();
 
@@ -349,7 +336,6 @@ public machine test_review_profile_table_covers_every_target_profile(
 )
     satisfies InstallationConditionsTests::run
     crashes? Trap
-    terminates?
 {
     check_all_profiles(0u64);
     verify_case_roundtrip(bufs, 0u8, 9u16, |tp|::PROFILE_WINDOWS_ARM64);
@@ -361,7 +347,7 @@ public machine test_review_profile_table_covers_every_target_profile(
     )
         requires i <= 15u64
         crashes? Trap
-        terminates?
+        terminates by 15u64 - i
     {
         transition i < 15u64 {
             true -> {
@@ -384,7 +370,6 @@ public machine test_description_and_interrupt_stack_validation(
 )
     satisfies InstallationConditionsTests::run
     crashes? Trap
-    terminates?
 {
     let zero: [u8; 32] = [
         0u8,

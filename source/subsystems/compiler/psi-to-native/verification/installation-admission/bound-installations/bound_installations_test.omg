@@ -3,8 +3,7 @@ use bound_installations.omg as bi;
 
 public trait BoundInstallationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -31,7 +30,7 @@ machine count_error_code_vectors(
 ) -> u32
     requires v <= 256u32
     requires acc <= 256u32
-    terminates?
+    terminates by 256u32 - v
 {
     transition v < 256u32 {
         true ->
@@ -50,7 +49,6 @@ machine count_error_code_vectors(
 public machine test_vectors_installations_entries_and_stacks()
     satisfies BoundInstallationsTests::run
     crashes? Trap
-    terminates?
 {
     // Exactly 10 x86-64 vectors push hardware error codes: 8, 10..14, 17, 21, 29, 30.
     require_true(count_error_code_vectors(0u32, 0u32) == 10u32);
@@ -135,7 +133,6 @@ public machine test_vectors_installations_entries_and_stacks()
 public machine test_helper_require_kind_and_refusal()
     satisfies BoundInstallationsTests::run
     crashes? Trap
-    terminates?
 {
     let empty: [|bi|::BoundInterruptHelper; 0] = [];
     require_true(|bi|::require_helper(@empty[..], 1u64, 3u64, |bi|::INTERRUPT_OP_CONTEXT) == |bi|::REQUIRE_ERR_NO_ASSOCIATION);

@@ -34,15 +34,13 @@ public trait InstallationAdmissionTests {
     machine run(
         bufs: @mutable InstallationAdmissionBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data InstallationAdmissionTestFn = machine(bufs: @mutable InstallationAdmissionBufs) crashes? Trap terminates?;
+public data InstallationAdmissionTestFn = machine(bufs: @mutable InstallationAdmissionBufs) crashes? Trap;
 
 public machine with_installation_admission_bufs<const Test: InstallationAdmissionTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: InstallationAdmissionBufs;
     Test(@mutable bufs);
@@ -68,7 +66,6 @@ public machine test_guards_and_authority_verify(
 )
     satisfies InstallationAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     let prog: |grd|::BoundInstalledEntry = |grd|::BoundInstalledEntry { psi: 6666u64, target: 1u32, machine_id: 1u32 };
     let no_exec: |grd|::InstalledEntryExecution = |grd|::InstalledEntryExecution {
@@ -176,7 +173,7 @@ machine fill_32_vectors_iter(
     idx: u64
 )
     requires idx <= 32u64
-    terminates?
+    terminates by 32u64 - idx
 {
     transition (idx >= 32u64) {
         true -> {
@@ -229,7 +226,6 @@ public machine test_arrival_domain_composition(
 )
     satisfies InstallationAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     fill_32_vectors_iter(@mutable bufs.arr_entries, @mutable bufs.reqs, 0u64);
     let scope: |arr|::ArrivalScopeSpec = |arr|::ArrivalScopeSpec {
@@ -262,7 +258,6 @@ public machine test_ram_cpu_and_selected_checks(
 )
     satisfies InstallationAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     // RAM: boundary obligation satisfied by Context helper + another satisfied by concrete call inside closure.
     let scope: |rm|::RamExecutionScope = |rm|::RamExecutionScope {
@@ -392,7 +387,6 @@ public machine test_sorted_cpu_footprint_two_pointer_merge(
 )
     satisfies InstallationAdmissionTests::run
     crashes? Trap
-    terminates?
 {
     bufs.cpu_model[0u64] = |cp|::UnitDescriptor {
         valid: true,

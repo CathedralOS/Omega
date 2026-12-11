@@ -192,7 +192,7 @@ machine finish_footprint_iter(
     floating_control: bool
 ) -> FinishFootprintOutcome
     requires model.length == unit_written.length && model.length == unit_read.length && idx <= model.length
-    terminates?
+    terminates by model.length - idx
 {
     transition (idx >= model.length) {
         true ->
@@ -311,7 +311,6 @@ public machine finish_cpu_footprint(
     initial_clobbered_states: u32
 ) -> FinishFootprintOutcome
     requires model.length == unit_written.length && model.length == unit_read.length
-    terminates?
 {
     finish_footprint_iter(model, unit_written, unit_read, 0u64, 0u64, 0u64, initial_used_states, initial_clobbered_states, false)
 }

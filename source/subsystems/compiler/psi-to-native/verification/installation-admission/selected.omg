@@ -67,7 +67,7 @@ machine verify_blocks_and_succs_inner_iter(
     count: u64
 ) -> bool
     requires start <= succs.length && len <= succs.length - start && off <= len
-    terminates?
+    terminates by len - off
 {
     transition (off >= len) {
         true -> true,
@@ -88,7 +88,8 @@ machine verify_blocks_iter(
 ) -> u32
     requires idx <=
     blocks.length
-    terminates?
+    terminates by
+    blocks.length - idx
 {
     transition (idx >= blocks.length) {
         true -> SEL_OK,
@@ -129,7 +130,7 @@ machine expand_reachable_succs_iter(
     mask: u64
 ) -> u64
     requires start <= succs.length && len <= succs.length - start && off <= len && count <= 64u64
-    terminates?
+    terminates by len - off
 {
     transition (off >= len) {
         true -> mask,
@@ -157,7 +158,8 @@ machine reach_pass_iter(
     requires
     blocks.length <= 64u64 && idx <=
     blocks.length
-    terminates?
+    terminates by
+    blocks.length - idx
 {
     transition (idx >= blocks.length) {
         true -> mask,
@@ -195,7 +197,7 @@ machine compute_reachable_iter(
 ) -> u64
     requires
     blocks.length <= 64u64
-    terminates?
+    terminates by fuel
 {
     transition (fuel == 0u64) {
         true -> mask,
@@ -217,7 +219,7 @@ machine init_doms_iter(
     idx: u64
 )
     requires count <= 64u64 && entry < count && idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition (idx >= count) {
         true -> {
@@ -241,7 +243,7 @@ machine block_has_succ_iter(
     off: u64
 ) -> bool
     requires start <= succs.length && len <= succs.length - start && off <= len
-    terminates?
+    terminates by len - off
 {
     transition (off >= len) {
         true -> false,
@@ -266,7 +268,8 @@ machine intersect_preds_iter(
     requires
     blocks.length <= 64u64 && pred_idx <=
     blocks.length
-    terminates?
+    terminates by
+    blocks.length - pred_idx
 {
     transition (pred_idx >= blocks.length) {
         true -> acc,
@@ -314,7 +317,8 @@ machine dom_pass_iter(
     requires
     blocks.length <= 64u64 && idx <=
     blocks.length
-    terminates?
+    terminates by
+    blocks.length - idx
 {
     transition (idx >= blocks.length) {
         true -> changed,
@@ -344,7 +348,7 @@ machine dom_fixpoint_iter(
 )
     requires
     blocks.length <= 64u64
-    terminates?
+    terminates by fuel
 {
     transition (fuel == 0u64) {
         true -> {
@@ -365,9 +369,7 @@ public machine build_dominator_graph(
     succs: @[u32],
     entry_block: u32,
     out_graph: @mutable DominatorGraph
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition (blocks.length > 64u64) {
         true -> SEL_ERR_CAPACITY,
         false -> {
@@ -423,7 +425,7 @@ machine has_dup_owner_inner_iter(
     idx: u64
 ) -> bool
     requires idx <= owners.length
-    terminates?
+    terminates by owners.length - idx
 {
     transition (idx >= owners.length) {
         true -> false,
@@ -441,7 +443,7 @@ machine has_dup_owner_iter(
     idx: u64
 ) -> bool
     requires idx <= owners.length
-    terminates?
+    terminates by owners.length - idx
 {
     transition (idx >= owners.length) {
         true -> false,
@@ -461,7 +463,7 @@ machine find_owner_iter(
     idx: u64
 ) -> u64
     requires idx <= owners.length
-    terminates?
+    terminates by owners.length - idx
 {
     transition (idx >= owners.length) {
         true -> 18446744073709551615u64,
@@ -480,7 +482,7 @@ machine clear_bools_iter(
     idx: u64
 )
     requires len <= buf.length && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> {
@@ -500,7 +502,7 @@ machine correlate_phys_iter(
     matched_count: u64
 ) -> u32
     requires selected.length <= seen.length && idx <= physical.length && matched_count <= idx
-    terminates?
+    terminates by physical.length - idx
 {
     transition (idx >= physical.length) {
         true -> {
@@ -531,9 +533,7 @@ public machine correlate_native_instruction_sources(
     selected: @[InstructionOwner],
     physical: @[InstructionOwner],
     seen_scratch: @mutable [bool]
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition (selected.length > seen_scratch.length) {
         true -> SEL_ERR_CAPACITY,
         false -> {
@@ -558,7 +558,8 @@ machine verify_blocks_term_iter(
 ) -> u32
     requires idx <=
     blocks.length
-    terminates?
+    terminates by
+    blocks.length - idx
 {
     transition (idx >= blocks.length) {
         true -> SEL_OK,
@@ -592,9 +593,7 @@ public machine verify_privileged_termination(
     selected_target: u32,
     selected_entry: u32,
     blocks: @[BlockTerminationCheckRecord]
-) -> u32
-    terminates?
-{
+) -> u32 {
     let domain_bad: bool = has_execution && (exec_psi != selected_psi || exec_target != selected_target || exec_machine != selected_entry || !has_bootstrap_assumption);
     transition (domain_bad) {
         true -> SEL_ERR_PRIVILEGED_DOMAIN_CHANGED,

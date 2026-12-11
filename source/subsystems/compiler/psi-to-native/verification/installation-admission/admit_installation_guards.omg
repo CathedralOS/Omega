@@ -138,7 +138,7 @@ machine insert_entry_iter(
     key: PlacementKey
 )
     requires pos < buf.length
-    terminates?
+    terminates by pos
 {
     transition (pos == 0u64) {
         true -> {
@@ -165,7 +165,7 @@ machine sort_entries_iter(
     idx: u64
 )
     requires len <= buf.length && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> {
@@ -184,7 +184,7 @@ machine insert_req_iter(
     key: InstalledStackRequirement
 )
     requires pos < buf.length
-    terminates?
+    terminates by pos
 {
     transition (pos == 0u64) {
         true -> {
@@ -211,7 +211,7 @@ machine sort_reqs_iter(
     idx: u64
 )
     requires len <= buf.length && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> {
@@ -230,7 +230,7 @@ machine has_dup_entries_iter(
     idx: u64
 ) -> bool
     requires len <= buf.length && idx >= 1u64 && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> false,
@@ -249,7 +249,7 @@ machine has_dup_reqs_iter(
     idx: u64
 ) -> bool
     requires len <= buf.length && idx >= 1u64 && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> false,
@@ -269,7 +269,7 @@ machine contains_entry_iter(
     idx: u64
 ) -> bool
     requires len <= entries.length && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> false,
@@ -291,7 +291,7 @@ machine check_each_req_iter(
     idx: u64
 ) -> u32
     requires entries_len <= entries.length && reqs_len <= reqs.length && idx <= reqs_len
-    terminates?
+    terminates by reqs_len - idx
 {
     transition (idx >= reqs_len) {
         true -> GUARD_OK,
@@ -317,7 +317,6 @@ machine maybe_sort_entries(
     len: u64
 )
     requires len <= buf.length
-    terminates?
 {
     transition (len <= 1u64) {
         true -> {
@@ -331,7 +330,6 @@ machine maybe_sort_reqs(
     len: u64
 )
     requires len <= buf.length
-    terminates?
 {
     transition (len <= 1u64) {
         true -> {
@@ -345,7 +343,6 @@ machine has_dup_entries(
     len: u64
 ) -> bool
     requires len <= buf.length
-    terminates?
 {
     transition (len <= 1u64) {
         true -> false,
@@ -358,7 +355,6 @@ machine has_dup_reqs(
     len: u64
 ) -> bool
     requires len <= buf.length
-    terminates?
 {
     transition (len <= 1u64) {
         true -> false,
@@ -374,7 +370,6 @@ public machine validate_stack_requirements(
     requirements_len: u64
 ) -> u32
     requires entries_len <= entries.length && requirements_len <= requirements.length
-    terminates?
 {
     maybe_sort_entries(entries, entries_len);
     maybe_sort_reqs(requirements, requirements_len);
@@ -396,7 +391,7 @@ machine active_ops_canonical_iter(
     idx: u64
 ) -> bool
     requires idx >= 1u64 && idx <= ops.length
-    terminates?
+    terminates by ops.length - idx
 {
     transition (idx >= ops.length) {
         true -> true,
@@ -411,9 +406,7 @@ machine active_ops_canonical_iter(
 
 machine active_ops_canonical(
     ops: @[OperationKey]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (ops.length <= 1u64) {
         true -> true,
         false -> active_ops_canonical_iter(ops, 1u64)
@@ -426,7 +419,7 @@ machine contains_op_iter(
     idx: u64
 ) -> bool
     requires idx <= ops.length
-    terminates?
+    terminates by ops.length - idx
 {
     transition (idx >= ops.length) {
         true -> false,
@@ -449,7 +442,7 @@ machine check_surviving_placements_iter(
     r_idx: u64
 ) -> bool
     requires entries_len <= entries.length && reqs_len <= reqs.length && e_idx <= entries_len && r_idx <= reqs_len
-    terminates?
+    terminates by entries_len - e_idx
 {
     transition (e_idx >= entries_len) {
         true -> {
@@ -490,7 +483,6 @@ public machine admit_planned_guards(
     active_operations: @[OperationKey]
 ) -> PlannedGuardsOutcome
     requires entries_len <= entries.length && requirements_len <= requirements.length
-    terminates?
 {
     transition (cohort_psi != program.psi || callbacks_psi != program.psi) {
         true -> PlannedGuardsOutcome {
