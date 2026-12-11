@@ -14,8 +14,12 @@ use semantic_vocabulary::{
 };
 use symbols::SymbolHandle;
 
+fn symbol_sort_key(symbol: SymbolHandle) -> (u32, u32) {
+    (symbol.arena_index(), symbol.generation())
+}
+
 pub(crate) mod abi_signatures {
-    use super::{BoundarySignatureDeclaration, PreparedBoundarySignatures};
+    use super::{BoundarySignatureDeclaration, PreparedBoundarySignatures, symbol_sort_key};
     use crate::source_state::TypedTrees;
     use crate::source_state::data::{TypeParameter, TypeParameterKind};
     use crate::source_state::types::TypeReferenceHandle;
@@ -73,7 +77,9 @@ pub(crate) mod abi_signatures {
     ) {
         let mut rows = Vec::new();
         let mut boundaries = Vec::new();
-        for declaration in catalog.declarations() {
+        let mut declaration_index = Vec::with_capacity(catalog.declarations.len());
+        for (handle, declaration) in catalog.declarations.iter() {
+            declaration_index.push((symbol_sort_key(declaration.symbol), handle));
             let (outer, open) = default_scope(typed, declaration);
             let projection = if open {
                 Err("declaration ABI requires its complete declaring and non-callback local application".into())
@@ -91,12 +97,20 @@ pub(crate) mod abi_signatures {
             let id = insert(typed, &mut rows, declaration, outer, Vec::new(), projection);
             boundaries.push((declaration.symbol, Ok(id)));
         }
+        if declaration_index.len() > 1 {
+            declaration_index.sort_by_key(|(key, _)| *key);
+        }
+        let find_declaration = |symbol: SymbolHandle| -> Option<&BoundarySignatureDeclaration> {
+            let key = symbol_sort_key(symbol);
+            let index = declaration_index.partition_point(|(entry, _)| *entry < key);
+            declaration_index
+                .get(index)
+                .filter(|(entry, _)| *entry == key)
+                .map(|(_, handle)| catalog.declarations.get(*handle))
+        };
 
         for closed in typed.closed_requirement_applications() {
-            let Some(declaration) = catalog
-                .declarations()
-                .find(|row| row.symbol == closed.template)
-            else {
+            let Some(declaration) = find_declaration(closed.template) else {
                 continue;
             };
             let prepared = (|| {
@@ -179,10 +193,7 @@ pub(crate) mod abi_signatures {
                     return;
                 }
                 for declared in typed.trait_machine_signatures(scope.declaration) {
-                    let Some(declaration) = catalog
-                        .declarations()
-                        .find(|row| row.symbol == declared.symbol)
-                    else {
+                    let Some(declaration) = find_declaration(declared.symbol) else {
                         continue;
                     };
                     if typed
@@ -231,6 +242,17 @@ pub(crate) mod abi_signatures {
             });
         }
 
+        if boundaries.len() > 1 {
+            boundaries.sort_by_key(|(symbol, _)| symbol_sort_key(*symbol));
+        }
+        let find_boundary = |target: SymbolHandle| {
+            let key = symbol_sort_key(target);
+            let index = boundaries.partition_point(|(symbol, _)| symbol_sort_key(*symbol) < key);
+            boundaries
+                .get(index)
+                .filter(|(symbol, _)| *symbol == target)
+                .map(|(_, application)| application)
+        };
         let governing_application = |machine: &crate::source_state::machine::Machine| {
             let mut applications = typed
                 .machine_trait_conformances(machine)
@@ -242,12 +264,7 @@ pub(crate) mod abi_signatures {
                         conformance,
                     )
                 })
-                .filter_map(|declaration| {
-                    boundaries
-                        .iter()
-                        .find(|(symbol, _)| *symbol == declaration.symbol())
-                        .map(|(_, application)| application.clone())
-                });
+                .filter_map(|declaration| find_boundary(declaration.symbol()).cloned());
             match (applications.next(), applications.next()) {
                 (Some(application), None) => Some(application),
                 _ => None,
@@ -255,11 +272,7 @@ pub(crate) mod abi_signatures {
         };
         let mut inherited = Vec::new();
         for machine in typed.machines() {
-            if machine.body_is_present
-                || boundaries
-                    .iter()
-                    .any(|(symbol, _)| *symbol == machine.symbol)
-            {
+            if machine.body_is_present || find_boundary(machine.symbol).is_some() {
                 continue;
             }
             let application = if matches!(
@@ -275,7 +288,12 @@ pub(crate) mod abi_signatures {
                 inherited.push((machine.symbol, application));
             }
         }
-        boundaries.extend(inherited);
+        if !inherited.is_empty() {
+            boundaries.extend(inherited);
+            if boundaries.len() > 1 {
+                boundaries.sort_by_key(|(symbol, _)| symbol_sort_key(*symbol));
+            }
+        }
 
         let mut applications = Vec::new();
         for (handle, application) in catalog.calling.applications() {
@@ -591,6 +609,7 @@ pub mod calling_applications {
         pub(crate) fn prepare(
             typed: &TypedTrees,
             declarations: &Arena<BoundarySignatureDeclaration>,
+            applied_roots: &[crate::source_state::trait_definition::AppliedTraitScope<'_>],
         ) -> Self {
             let vocabularies =
                 crate::source_state::calling_vocabulary::standard_calling_vocabularies(typed);
@@ -598,6 +617,25 @@ pub mod calling_applications {
             if vocabularies.is_empty() {
                 return prepared;
             }
+            let mut declaration_index = Vec::with_capacity(declarations.len());
+            for (handle, declaration) in declarations.iter() {
+                declaration_index.push((super::symbol_sort_key(declaration.symbol), handle));
+            }
+            if declaration_index.len() > 1 {
+                declaration_index.sort_by_key(|(key, _)| *key);
+            }
+            let find_declaration = |symbol: SymbolHandle, requirement_identity: &str| {
+                let key = super::symbol_sort_key(symbol);
+                let start = declaration_index.partition_point(|(entry, _)| *entry < key);
+                declaration_index[start..]
+                    .iter()
+                    .take_while(|(entry, _)| *entry == key)
+                    .find(|(_, handle)| {
+                        declarations.get(*handle).requirement_identity == requirement_identity
+                    })
+                    .map(|(_, handle)| *handle)
+                    .unwrap_or_default()
+            };
             for boundary in typed
                 .traits()
                 .iter()
@@ -653,8 +691,8 @@ pub mod calling_applications {
                                 .with_source_span(span),
                         ]);
                     };
-                    let instances =
-                        boundary_policy_instances(typed, boundary).map_err(|reason| {
+                    let instances = boundary_policy_instances(typed, boundary, applied_roots)
+                        .map_err(|reason| {
                             vec![
                                 Diagnostic::error(format!(
                                     "boundary trait `{}` cannot evaluate Calling<Policy>: {reason}",
@@ -694,15 +732,10 @@ pub mod calling_applications {
                         let signatures = signatures
                             .into_iter()
                             .map(|signature| {
-                                let declaration = declarations
-                                    .iter()
-                                    .find(|(_, declaration)| {
-                                        declaration.symbol == signature.signature.symbol
-                                            && declaration.requirement_identity
-                                                == signature.requirement_identity
-                                    })
-                                    .map(|(handle, _)| handle)
-                                    .unwrap_or_default();
+                                let declaration = find_declaration(
+                                    signature.signature.symbol,
+                                    &signature.requirement_identity,
+                                );
                                 let bindings = prepared.bindings.insert_many(signature.bindings);
                                 PreparedAppliedBoundarySignature {
                                     declaration,
@@ -811,6 +844,7 @@ pub mod calling_applications {
     fn boundary_policy_instances(
         typed: &TypedTrees,
         boundary: &crate::source_state::trait_definition::TraitDefinition,
+        applied_roots: &[crate::source_state::trait_definition::AppliedTraitScope<'_>],
     ) -> Result<Vec<BoundaryPolicyInstance>, String> {
         let parameters = typed.trait_type_parameters(boundary);
         if parameters.is_empty() {
@@ -873,7 +907,7 @@ pub mod calling_applications {
         // conformance already covers keeps that conformance's instance.
         // These are the applied roots the service catalog also reads, so
         // an application has an instance exactly when it has a surface.
-        for root in typed.applied_trait_roots() {
+        for root in applied_roots {
             root.visit(typed, &mut |scope| {
                 // Only a use that applies the boundary by itself: its one
                 // frame of substitutions is then the boundary's arguments.
@@ -965,15 +999,10 @@ pub mod calling_applications {
         if requirement.name.as_str() != "plan" {
             return Err("CallingPolicy has no canonical plan requirement".to_owned());
         }
-        let rows = conformance
-            .rows
-            .iter()
-            .filter(|row| {
-                row.declaring_trait == calling_policy.symbol
-                    && row.requirement == requirement.symbol
-            })
-            .collect::<Vec<_>>();
-        let [row] = rows.as_slice() else {
+        let mut matching_rows = conformance.rows.iter().filter(|row| {
+            row.declaring_trait == calling_policy.symbol && row.requirement == requirement.symbol
+        });
+        let (Some(row), None) = (matching_rows.next(), matching_rows.next()) else {
             return Err(
                 "calling policy implementation must retain exactly one CallingPolicy::plan row"
                     .to_owned(),
@@ -1187,8 +1216,11 @@ impl PreparedBoundarySignatures {
                 projection,
             });
         }
-        let calling =
-            calling_applications::PreparedCallingApplications::prepare(typed, &declarations);
+        let calling = calling_applications::PreparedCallingApplications::prepare(
+            typed,
+            &declarations,
+            applied_roots,
+        );
         let mut prepared = Self {
             declarations,
             calling,
@@ -1215,9 +1247,13 @@ impl PreparedBoundarySignatures {
         &self,
         source: SymbolHandle,
     ) -> Option<&Result<semantic_vocabulary::CallingSignatureId, String>> {
+        let key = symbol_sort_key(source);
+        let index = self
+            .boundary_abis
+            .partition_point(|(owner, _)| symbol_sort_key(*owner) < key);
         self.boundary_abis
-            .iter()
-            .find(|(owner, _)| *owner == source)
+            .get(index)
+            .filter(|(owner, _)| *owner == source)
             .map(|(_, application)| application)
     }
 
@@ -1288,7 +1324,8 @@ fn prepare_trait_signature(
     let mut static_machine_ordinal = 0u32;
     let invocations =
         crate::source_state::invocations::declared_signature_invocations(typed, signature)?;
-    for parameter in typed.state_signature_type_parameters(signature) {
+    let type_parameters = typed.state_signature_type_parameters(signature);
+    for parameter in type_parameters {
         let crate::source_state::data::TypeParameterKind::Machine { contract } = &parameter.kind
         else {
             continue;
@@ -1337,7 +1374,7 @@ fn prepare_trait_signature(
             "boundary signature has {total} native parameters; calling policies currently support at most {BOUNDARY_NATIVE_PARAMETER_CAPACITY}"
         ));
     }
-    let mut direct_callbacks = Vec::new();
+    let mut direct_callbacks = Vec::with_capacity(signature.native_callback_parameters.len());
     for direct in &signature.native_callback_parameters {
         let ordinal = usize::try_from(direct.native_ordinal)
             .map_err(|_| "native callback parameter ordinal exceeds usize".to_owned())?;
@@ -1361,8 +1398,7 @@ fn prepare_trait_signature(
                 direct.name
             ));
         }
-        let parameter = typed
-            .state_signature_type_parameters(signature)
+        let parameter = type_parameters
             .iter()
             .find(|parameter| parameter.name.as_str() == direct.binder.as_str())
             .ok_or_else(|| {
@@ -1391,14 +1427,17 @@ fn prepare_trait_signature(
             requirement: binder.requirement,
         });
     }
-    direct_callbacks.sort_unstable_by_key(|parameter| parameter.native_ordinal);
+    if direct_callbacks.len() > 1 {
+        direct_callbacks.sort_unstable_by_key(|parameter| parameter.native_ordinal);
+    }
     let mut native_ordinal = 0u32;
+    let mut direct_cursor = 0usize;
     let mut parameters = Vec::with_capacity(runtime_parameters.len());
     for parameter in runtime_parameters {
-        while direct_callbacks
-            .iter()
-            .any(|direct| direct.native_ordinal == native_ordinal)
+        while direct_cursor < direct_callbacks.len()
+            && direct_callbacks[direct_cursor].native_ordinal == native_ordinal
         {
+            direct_cursor += 1;
             native_ordinal = native_ordinal
                 .checked_add(1)
                 .ok_or_else(|| "boundary native parameter ordinal overflow".to_owned())?;
