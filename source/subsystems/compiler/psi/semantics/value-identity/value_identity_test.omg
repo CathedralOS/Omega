@@ -1,4 +1,5 @@
 use value_identity.omg as vi;
+use csr_acyclic.omg as csr;
 
 public trait ValueIdentityTests {
     machine run()
@@ -284,4 +285,85 @@ public machine test_value_identity_propagation_and_rejections()
         @edges[..],
         0x03u64
     ) == |vi|::ID_NOT_UNCHANGED);
+}
+
+public machine test_csr_acyclic_parity_and_rejections()
+    satisfies ValueIdentityTests::run
+    crashes? Trap
+{
+    let edges: [|vi|::CutEdge; 5] = [
+        |vi|::CutEdge {
+            src: 0u64,
+            dst: 1u64,
+            has_binding: false,
+            bind_src_loc: 0u64,
+            bind_dst_loc: 0u64
+        },
+        |vi|::CutEdge {
+            src: 0u64,
+            dst: 2u64,
+            has_binding: false,
+            bind_src_loc: 0u64,
+            bind_dst_loc: 0u64
+        },
+        |vi|::CutEdge {
+            src: 1u64,
+            dst: 3u64,
+            has_binding: false,
+            bind_src_loc: 0u64,
+            bind_dst_loc: 0u64
+        },
+        |vi|::CutEdge {
+            src: 2u64,
+            dst: 3u64,
+            has_binding: false,
+            bind_src_loc: 0u64,
+            bind_dst_loc: 0u64
+        },
+        |vi|::CutEdge {
+            src: 3u64,
+            dst: 1u64,
+            has_binding: false,
+            bind_src_loc: 0u64,
+            bind_dst_loc: 0u64
+        }
+    ];
+    let all_nodes: u64 = 0x0Fu64;
+    let diamond_edges: u64 = 0x0Fu64;
+    let cyclic_edges: u64 = 0x1Fu64;
+
+    // Positive: acyclic diamond accepted identically by CSR and direct cut check.
+    let csr_ok: u8 = |csr|::require_acyclic_relevant_csr(4u64, 0u64, all_nodes, @edges[..], diamond_edges);
+    require_true(csr_ok == |vi|::ACYCLIC_OK);
+    require_true(csr_ok == |vi|::require_acyclic_relevant(4u64, 0u64, all_nodes, @edges[..], diamond_edges));
+
+    // Negative: backedge 3 -> 1 rejected as ACYCLIC_CROSSES_CYCLE.
+    let csr_cyc: u8 = |csr|::require_acyclic_relevant_csr(4u64, 0u64, all_nodes, @edges[..], cyclic_edges);
+    require_true(csr_cyc == |vi|::ACYCLIC_CROSSES_CYCLE);
+    require_true(csr_cyc == |vi|::require_acyclic_relevant(4u64, 0u64, all_nodes, @edges[..], cyclic_edges));
+
+    // Negative: edge pointing outside relevant_node_mask rejected as ACYCLIC_EDGE_NO_TARGET.
+    require_true(|csr|::require_acyclic_relevant_csr(4u64, 0u64, 0x07u64, @edges[..], diamond_edges) == |vi|::ACYCLIC_EDGE_NO_TARGET);
+
+    // Negative: entry with incoming edge rejected as ACYCLIC_ENTRY_CYCLIC_OR_ABSENT.
+    let entry_loop: [|vi|::CutEdge; 2] = [
+        |vi|::CutEdge {
+            src: 0u64,
+            dst: 1u64,
+            has_binding: false,
+            bind_src_loc: 0u64,
+            bind_dst_loc: 0u64
+        },
+        |vi|::CutEdge {
+            src: 1u64,
+            dst: 0u64,
+            has_binding: false,
+            bind_src_loc: 0u64,
+            bind_dst_loc: 0u64
+        }
+    ];
+    require_true(|csr|::require_acyclic_relevant_csr(2u64, 0u64, 0x03u64, @entry_loop[..], 0x03u64) == |vi|::ACYCLIC_ENTRY_CYCLIC_OR_ABSENT);
+
+    // Negative: unreachable relevant node (node 3 with no incoming edges from entry) rejected as ACYCLIC_CROSSES_CYCLE.
+    require_true(|csr|::require_acyclic_relevant_csr(4u64, 0u64, all_nodes, @edges[..], 0x03u64) == |vi|::ACYCLIC_CROSSES_CYCLE);
 }

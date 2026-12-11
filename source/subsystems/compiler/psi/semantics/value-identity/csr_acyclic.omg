@@ -1,0 +1,440 @@
+// 1:1 Omega port of flat CSR adjacency Kahn acyclicity checking from
+// `source-rust/subsystems/compiler/psi/semantics/src/descriptors/descriptor_results/value_identity/flow.rs`:
+// - `check_csr_acyclic`: O(V + E) Kahn topological check over pre-indexed CSR offsets and targets
+// - `require_acyclic_relevant_csr`: builds flat CSR adjacency for a relevant cut and validates acyclicity
+
+use value_identity.omg as vi;
+
+public const CSR_MAX_OFFSETS: u64 = 17u64;
+
+/// O(V + E) Kahn topological acyclicity check over a CSR adjacency table
+/// (`edge_offsets[u]..edge_offsets[u + 1]` indexes outgoing targets in `edge_targets`).
+/// Mirrors `flow::check_csr_acyclic`.
+public machine check_csr_acyclic(
+    node_count: u64,
+    expected_visited: u64,
+    entry: u64,
+    indegree: @mutable [u64],
+    edge_offsets: @[u64],
+    edge_targets: @[u64]
+) -> u8
+    requires node_count <= |vi|::MAX_POSITIONS
+    requires indegree.length == |vi|::MAX_POSITIONS
+    requires edge_offsets.length == CSR_MAX_OFFSETS
+    requires edge_targets.length <= |vi|::MAX_EDGES
+{
+    match node_count == 0u64 || entry >= node_count {
+        true -> |vi|::ACYCLIC_ENTRY_CYCLIC_OR_ABSENT,
+        false ->
+            match indegree[entry] != 0u64 {
+                true -> |vi|::ACYCLIC_ENTRY_CYCLIC_OR_ABSENT,
+                false -> {
+                    mutable worklist: [u64; 16] = [
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
+                    ];
+                    worklist[0u64] = entry;
+                    let visited: u64 = pop_loop(node_count, edge_offsets, edge_targets, indegree, @mutable worklist[..], 0u64, 1u64);
+                    match visited == expected_visited {
+                        true -> |vi|::ACYCLIC_OK,
+                        false -> |vi|::ACYCLIC_CROSSES_CYCLE
+                    }
+                }
+            }
+    }
+
+    machine relax_csr_range(
+        edge_targets: @[u64],
+        cursor: u64,
+        end: u64,
+        indegree: @mutable [u64],
+        worklist: @mutable [u64],
+        work_len: u64
+    ) -> u64
+        requires cursor <= end
+        requires end <= edge_targets.length
+        requires indegree.length == |vi|::MAX_POSITIONS
+        requires worklist.length == |vi|::MAX_POSITIONS
+        requires work_len <= |vi|::MAX_POSITIONS
+        ensures result <= |vi|::MAX_POSITIONS
+        terminates by end - cursor
+    {
+        match cursor < end {
+            false -> work_len,
+            true -> {
+                let target: u64 = edge_targets[cursor];
+                let next_len: u64 = match target < |vi|::MAX_POSITIONS {
+                    true -> {
+                        let deg: u64 = indegree[target];
+                        match deg > 0u64 {
+                            true -> {
+                                let rem: u64 = deg - 1u64;
+                                indegree[target] = rem;
+                                match rem == 0u64 && work_len < |vi|::MAX_POSITIONS {
+                                    true -> {
+                                        worklist[work_len] = target;
+                                        work_len + 1u64
+                                    },
+                                    false -> work_len
+                                }
+                            },
+                            false -> work_len
+                        }
+                    },
+                    false -> work_len
+                };
+                relax_csr_range(edge_targets, cursor + 1u64, end, indegree, worklist, next_len)
+            }
+        }
+    }
+
+    machine pop_loop(
+        node_count: u64,
+        edge_offsets: @[u64],
+        edge_targets: @[u64],
+        indegree: @mutable [u64],
+        worklist: @mutable [u64],
+        head: u64,
+        tail: u64
+    ) -> u64
+        requires node_count <= |vi|::MAX_POSITIONS
+        requires edge_offsets.length == CSR_MAX_OFFSETS
+        requires edge_targets.length <= |vi|::MAX_EDGES
+        requires indegree.length == |vi|::MAX_POSITIONS
+        requires worklist.length == |vi|::MAX_POSITIONS
+        requires head <= tail
+        requires tail <= |vi|::MAX_POSITIONS
+        terminates by |vi|::MAX_POSITIONS - head
+    {
+        match head < tail && head < |vi|::MAX_POSITIONS {
+            false -> head,
+            true -> {
+                let node: u64 = worklist[head];
+                let next_tail: u64 = match node < node_count {
+                    true -> {
+                        let start: u64 = edge_offsets[node];
+                        let end: u64 = edge_offsets[node + 1u64];
+                        match start <= end && end <= edge_targets.length {
+                            true -> relax_csr_range(edge_targets, start, end, indegree, worklist, tail),
+                            false -> tail
+                        }
+                    },
+                    false -> tail
+                };
+                match head + 1u64 <= next_tail {
+                    true -> pop_loop(node_count, edge_offsets, edge_targets, indegree, worklist, head + 1u64, next_tail),
+                    false -> head + 1u64
+                }
+            }
+        }
+    }
+}
+
+/// Builds a flat CSR adjacency list over a filtered relevant cut in two linear passes
+/// and validates acyclicity in O(V + E). Mirrors `flow::require_acyclic_relevant`.
+public machine require_acyclic_relevant_csr(
+    node_count: u64,
+    entry: u64,
+    relevant_node_mask: u64,
+    edges: @[|vi|::CutEdge],
+    relevant_edge_mask: u64
+) -> u8 {
+    match node_count == 0u64 || node_count > |vi|::MAX_POSITIONS || edges.length > |vi|::MAX_EDGES {
+        true -> |vi|::ACYCLIC_CROSSES_CYCLE,
+        false ->
+            match entry >= node_count || (relevant_node_mask & |vi|::bit_u64(entry)) == 0u64 {
+                true -> |vi|::ACYCLIC_ENTRY_CYCLIC_OR_ABSENT,
+                false -> {
+                    mutable indegree: [u64; 16] = [
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
+                    ];
+                    mutable outdegree: [u64; 16] = [
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
+                    ];
+                    let ok: bool = count_degrees(node_count, relevant_node_mask, edges, relevant_edge_mask, @mutable indegree[..], @mutable outdegree[..], 0u64);
+                    match !ok {
+                        true -> |vi|::ACYCLIC_EDGE_NO_TARGET,
+                        false -> {
+                            mutable edge_offsets: [u64; 17] = [
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64
+                            ];
+                            mutable cursors: [u64; 16] = [
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64
+                            ];
+                            let total_edges: u64 = prefix_sum_offsets(node_count, @outdegree[..], @mutable edge_offsets[..], @mutable cursors[..], 0u64, 0u64);
+                            mutable edge_targets: [u64; 32] = [
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64
+                            ];
+                            scatter_targets(node_count, relevant_node_mask, edges, relevant_edge_mask, @mutable cursors[..], @mutable edge_targets[..], 0u64);
+                            let rel_count: u64 = count_relevant_nodes(node_count, relevant_node_mask, 0u64, 0u64);
+                            match total_edges <= |vi|::MAX_EDGES {
+                                true ->
+                                    check_csr_acyclic(node_count, rel_count, entry, @mutable indegree[..], @edge_offsets[..], @edge_targets[0u64..total_edges]),
+                                false -> |vi|::ACYCLIC_CROSSES_CYCLE
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine count_relevant_nodes(
+        node_count: u64,
+        mask: u64,
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires node_count <= |vi|::MAX_POSITIONS
+        requires idx <= node_count
+        requires acc <= idx
+        terminates by node_count - idx
+    {
+        match idx < node_count {
+            false -> acc,
+            true -> {
+                let next_acc: u64 = match (mask & |vi|::bit_u64(idx)) != 0u64 {
+                    true -> acc + 1u64,
+                    false -> acc
+                };
+                count_relevant_nodes(node_count, mask, idx + 1u64, next_acc)
+            }
+        }
+    }
+
+    machine count_degrees(
+        node_count: u64,
+        relevant_node_mask: u64,
+        edges: @[|vi|::CutEdge],
+        relevant_edge_mask: u64,
+        indegree: @mutable [u64],
+        outdegree: @mutable [u64],
+        ei: u64
+    ) -> bool
+        requires node_count <= |vi|::MAX_POSITIONS
+        requires edges.length <= |vi|::MAX_EDGES
+        requires indegree.length == |vi|::MAX_POSITIONS
+        requires outdegree.length == |vi|::MAX_POSITIONS
+        requires ei <= edges.length
+        terminates by edges.length - ei
+    {
+        match ei < edges.length {
+            false -> true,
+            true ->
+                match (relevant_edge_mask & |vi|::bit_u64(ei)) == 0u64 {
+                    true -> count_degrees(node_count, relevant_node_mask, edges, relevant_edge_mask, indegree, outdegree, ei + 1u64),
+                    false -> {
+                        let e: |vi|::CutEdge = edges[ei];
+                        match e.src >= node_count || (relevant_node_mask & |vi|::bit_u64(e.src)) == 0u64 {
+                            true -> count_degrees(node_count, relevant_node_mask, edges, relevant_edge_mask, indegree, outdegree, ei + 1u64),
+                            false ->
+                                match e.dst < node_count && (relevant_node_mask & |vi|::bit_u64(e.dst)) != 0u64 {
+                                    false -> false,
+                                    true -> {
+                                        let cur_in: u64 = indegree[e.dst];
+                                        let cur_out: u64 = outdegree[e.src];
+                                        match cur_in < |vi|::MAX_EDGES && cur_out < |vi|::MAX_EDGES {
+                                            true -> {
+                                                indegree[e.dst] = cur_in + 1u64;
+                                                outdegree[e.src] = cur_out + 1u64;
+                                                count_degrees(node_count, relevant_node_mask, edges, relevant_edge_mask, indegree, outdegree, ei + 1u64)
+                                            },
+                                            false -> false
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine prefix_sum_offsets(
+        node_count: u64,
+        outdegree: @[u64],
+        edge_offsets: @mutable [u64],
+        cursors: @mutable [u64],
+        idx: u64,
+        running: u64
+    ) -> u64
+        requires node_count <= |vi|::MAX_POSITIONS
+        requires outdegree.length == |vi|::MAX_POSITIONS
+        requires edge_offsets.length == CSR_MAX_OFFSETS
+        requires cursors.length == |vi|::MAX_POSITIONS
+        requires idx <= node_count
+        requires running <= |vi|::MAX_EDGES
+        terminates by node_count - idx
+    {
+        match idx < node_count {
+            false -> {
+                edge_offsets[idx] = running;
+                running
+            },
+            true -> {
+                edge_offsets[idx] = running;
+                cursors[idx] = running;
+                let deg: u64 = outdegree[idx];
+                let next_running: u64 = match deg <= |vi|::MAX_EDGES - running {
+                    true -> running + deg,
+                    false -> |vi|::MAX_EDGES
+                };
+                prefix_sum_offsets(node_count, outdegree, edge_offsets, cursors, idx + 1u64, next_running)
+            }
+        }
+    }
+
+    machine scatter_targets(
+        node_count: u64,
+        relevant_node_mask: u64,
+        edges: @[|vi|::CutEdge],
+        relevant_edge_mask: u64,
+        cursors: @mutable [u64],
+        edge_targets: @mutable [u64],
+        ei: u64
+    )
+        reaches none
+        requires node_count <= |vi|::MAX_POSITIONS
+        requires edges.length <= |vi|::MAX_EDGES
+        requires cursors.length == |vi|::MAX_POSITIONS
+        requires edge_targets.length == |vi|::MAX_EDGES
+        requires ei <= edges.length
+        terminates by edges.length - ei
+    {
+        match ei < edges.length {
+            false -> done(),
+            true -> {
+                match (relevant_edge_mask & |vi|::bit_u64(ei)) != 0u64 {
+                    true -> {
+                        let e: |vi|::CutEdge = edges[ei];
+                        match e.src < node_count && (relevant_node_mask & |vi|::bit_u64(e.src)) != 0u64 {
+                            true -> {
+                                let slot: u64 = cursors[e.src];
+                                match slot < |vi|::MAX_EDGES {
+                                    true -> {
+                                        edge_targets[slot] = e.dst;
+                                        cursors[e.src] = slot + 1u64;
+                                    },
+                                    false -> {
+                                    }
+                                };
+                            },
+                            false -> {
+                            }
+                        };
+                    },
+                    false -> {
+                    }
+                };
+                scatter_targets(node_count, relevant_node_mask, edges, relevant_edge_mask, cursors, edge_targets, ei + 1u64)
+            }
+        }
+
+        machine done() {
+        }
+    }
+}
