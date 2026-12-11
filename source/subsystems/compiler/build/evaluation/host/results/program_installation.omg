@@ -1,0 +1,568 @@
+// Build host ProgramLaunch admission, grant-table attenuation (delegation),
+// reuse-validation table selection, and runtime dispatch/output checks.
+// Mirrors:
+// - `source-rust/subsystems/compiler/build/evaluation/host/programs/admission.rs`
+// - `source-rust/subsystems/compiler/build/evaluation/host/programs/programs.rs`
+// - `source-rust/subsystems/compiler/build/evaluation/host/programs/files.rs`
+
+use program_result.omg as pr;
+
+// `TerminalBuildRequestOperation` tags relevant to `ProgramInstallation::admit`.
+public const CALL_ACTION_OTHER: u8 = 0u8;
+public const CALL_ACTION_LAUNCH_PROGRAM: u8 = 1u8;
+public const CALL_ACTION_DELEGATE_PROGRAM: u8 = 2u8;
+
+// Admission status codes (`ProgramInstallation::admit`).
+public const ADMIT_OK: u8 = 0u8;
+public const ADMIT_ERR_LOST_DEMAND_SOURCE: u8 = 1u8;
+public const ADMIT_ERR_NO_PERMISSION: u8 = 2u8;
+public const ADMIT_ERR_MISSING_SIGNATURE: u8 = 3u8;
+public const ADMIT_ERR_INVALID_RESULT: u8 = 4u8;
+public const ADMIT_ERR_INVALID_RESULT_SHAPE: u8 = 5u8;
+public const ADMIT_ERR_INCONSISTENT_RESULT_SHAPE: u8 = 6u8;
+public const ADMIT_ERR_BINDING_NEEDS_CEILING: u8 = 7u8;
+public const ADMIT_ERR_STALE_OUTPUT_SINK: u8 = 8u8;
+public const ADMIT_ERR_FILESYSTEM_REFUSED: u8 = 9u8;
+public const ADMIT_ERR_NO_SUPERVISOR: u8 = 10u8;
+public const ADMIT_ERR_SUPERVISOR_HOST: u8 = 11u8;
+
+// `used_table` source selection (`ProgramInstallation::used_table`).
+public const USED_TABLE_EMPTY: u8 = 0u8;
+public const USED_TABLE_LAUNCHED: u8 = 1u8;
+public const USED_TABLE_ALL_HELD: u8 = 2u8;
+
+// File forwarding disposition during `ProgramInstallation::delegate`.
+public const FORWARD_NONE: u8 = 0u8;
+public const FORWARD_CLONE_EXISTING: u8 = 1u8;
+public const FORWARD_NEW_FROM_FS: u8 = 2u8;
+
+// Delegation status codes (`ProgramInstallation::delegate`).
+public const DELEGATE_OK: u8 = 0u8;
+public const DELEGATE_ERR_INVALID_PATH: u8 = 1u8;
+public const DELEGATE_ERR_UNGRANTED_PATH: u8 = 2u8;
+public const DELEGATE_ERR_REMAP_FAILED: u8 = 3u8;
+public const DELEGATE_ERR_FILE_FORWARD_FAILED: u8 = 4u8;
+public const DELEGATE_ERR_DUPLICATE_CHILD_PATH: u8 = 5u8;
+public const DELEGATE_ERR_CAPACITY: u8 = 6u8;
+
+// Runtime launch/output dispatch codes (`programs.rs::run`, `files.rs::write`).
+public const RUN_DISPATCH_EXECUTE: u8 = 0u8;
+public const RUN_DISPATCH_START_FAILED: u8 = 1u8;
+public const RUN_DISPATCH_ERR_NON_UTF8_PATH: u8 = 2u8;
+public const RUN_DISPATCH_ERR_NO_GRANT: u8 = 3u8;
+public const RUN_DISPATCH_ERR_NO_SUPERVISOR: u8 = 4u8;
+public const RUN_DISPATCH_ERR_NO_RESULT_SHAPE: u8 = 5u8;
+public const RUN_DISPATCH_ERR_INVALID_ARGS: u8 = 6u8;
+public const RUN_DISPATCH_ERR_NO_OUTPUT_SINK: u8 = 7u8;
+public const RUN_DISPATCH_ERR_OUTPUT_COUNT_MISMATCH: u8 = 8u8;
+
+// ---------------------------------------------------------------------------
+// 1. Pre-entry ProgramLaunch admission (`programs/admission.rs`)
+// ---------------------------------------------------------------------------
+
+public data BuildCallSite [copy] {
+    boundary_id: u32;
+    action: u8;
+    has_boundary_signature: bool;
+    result_is_structural: bool;
+    shape_status: u8;
+    shape_type_id: u64;
+    shape_exited_case: u64;
+    shape_status_field: u64;
+    shape_failed_case: u64;
+    shape_abnormal_case: u64;
+    shape_timeout_case: u64;
+}
+
+public data ProgramGrantSummary [copy] {
+    path_id: u64;
+    has_forwarded_files: bool;
+    has_forwarded_output: bool;
+    forwarded_output_live: bool;
+    filesystem_admits_files: bool;
+    readable_count: u32;
+    writable_count: u32;
+}
+
+public data ProgramAdmissionOutcome [copy] {
+    status: u8;
+    reaches_launch: bool;
+    delegates_programs: bool;
+    has_result_shape: bool;
+    shape_type_id: u64;
+    shape_exited_case: u64;
+    shape_status_field: u64;
+    shape_failed_case: u64;
+    shape_abnormal_case: u64;
+    shape_timeout_case: u64;
+}
+
+machine imports_contain(
+    imports: @[u32],
+    boundary_id: u32,
+    idx: u64
+) -> bool
+    requires idx <= imports.length
+    terminates by imports.length - idx
+{
+    transition idx < imports.length {
+        true ->
+            match imports[idx] == boundary_id {
+                true -> true,
+                _ -> imports_contain(imports, boundary_id, idx + 1u64)
+            },
+        _ -> false
+    }
+}
+
+machine shapes_equal(
+    acc: ProgramAdmissionOutcome,
+    call: BuildCallSite
+) -> bool {
+    acc.shape_type_id == call.shape_type_id && acc.shape_exited_case == call.shape_exited_case && acc.shape_status_field == call.shape_status_field
+        && acc.shape_failed_case == call.shape_failed_case && acc.shape_abnormal_case == call.shape_abnormal_case && acc.shape_timeout_case == call.shape_timeout_case
+}
+
+machine empty_admission(
+    status: u8
+) -> ProgramAdmissionOutcome {
+    ProgramAdmissionOutcome {
+        status: status,
+        reaches_launch: false,
+        delegates_programs: false,
+        has_result_shape: false,
+        shape_type_id: 0u64,
+        shape_exited_case: 0u64,
+        shape_status_field: 0u64,
+        shape_failed_case: 0u64,
+        shape_abnormal_case: 0u64,
+        shape_timeout_case: 0u64
+    }
+}
+
+machine scan_admission_calls(
+    calls: @[BuildCallSite],
+    imports: @[u32],
+    allow_launch: bool,
+    idx: u64,
+    acc: ProgramAdmissionOutcome
+) -> ProgramAdmissionOutcome
+    requires idx <= calls.length
+    terminates by calls.length - idx
+{
+    transition idx < calls.length {
+        true -> {
+            let call: BuildCallSite = calls[idx];
+            match !imports_contain(imports, call.boundary_id, 0u64) {
+                true -> scan_admission_calls(calls, imports, allow_launch, idx + 1u64, acc),
+                _ ->
+                    match call.action {
+                        1u8 ->
+                            match !allow_launch {
+                                true -> empty_admission(ADMIT_ERR_NO_PERMISSION),
+                                _ ->
+                                    match !call.has_boundary_signature {
+                                        true -> empty_admission(ADMIT_ERR_MISSING_SIGNATURE),
+                                        _ ->
+                                            match !call.result_is_structural {
+                                                true -> empty_admission(ADMIT_ERR_INVALID_RESULT),
+                                                _ ->
+                                                    match call.shape_status != |pr|::RESULT_SHAPE_OK {
+                                                        true -> empty_admission(ADMIT_ERR_INVALID_RESULT_SHAPE),
+                                                        _ ->
+                                                            match acc.has_result_shape && !shapes_equal(acc, call) {
+                                                                true -> empty_admission(ADMIT_ERR_INCONSISTENT_RESULT_SHAPE),
+                                                                _ -> {
+                                                                    let next: ProgramAdmissionOutcome = ProgramAdmissionOutcome {
+                                                                        status: ADMIT_OK,
+                                                                        reaches_launch: true,
+                                                                        delegates_programs: acc.delegates_programs,
+                                                                        has_result_shape: true,
+                                                                        shape_type_id: call.shape_type_id,
+                                                                        shape_exited_case: call.shape_exited_case,
+                                                                        shape_status_field: call.shape_status_field,
+                                                                        shape_failed_case: call.shape_failed_case,
+                                                                        shape_abnormal_case: call.shape_abnormal_case,
+                                                                        shape_timeout_case: call.shape_timeout_case
+                                                                    };
+                                                                    scan_admission_calls(calls, imports, allow_launch, idx + 1u64, next)
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            },
+                        2u8 -> {
+                            let next: ProgramAdmissionOutcome = ProgramAdmissionOutcome {
+                                status: ADMIT_OK,
+                                reaches_launch: acc.reaches_launch,
+                                delegates_programs: true,
+                                has_result_shape: acc.has_result_shape,
+                                shape_type_id: acc.shape_type_id,
+                                shape_exited_case: acc.shape_exited_case,
+                                shape_status_field: acc.shape_status_field,
+                                shape_failed_case: acc.shape_failed_case,
+                                shape_abnormal_case: acc.shape_abnormal_case,
+                                shape_timeout_case: acc.shape_timeout_case
+                            };
+                            scan_admission_calls(calls, imports, allow_launch, idx + 1u64, next)
+                        },
+                        _ -> scan_admission_calls(calls, imports, allow_launch, idx + 1u64, acc)
+                    }
+            }
+        },
+        _ -> acc
+    }
+}
+
+machine check_grant_files(
+    grants: @[ProgramGrantSummary],
+    idx: u64
+) -> u8
+    requires idx <= grants.length
+    terminates by grants.length - idx
+{
+    transition idx < grants.length {
+        true -> {
+            let g: ProgramGrantSummary = grants[idx];
+            match g.has_forwarded_files {
+                true ->
+                    match g.has_forwarded_output && !g.forwarded_output_live {
+                        true -> ADMIT_ERR_STALE_OUTPUT_SINK,
+                        _ -> check_grant_files(grants, idx + 1u64)
+                    },
+                _ ->
+                    match !g.filesystem_admits_files {
+                        true -> ADMIT_ERR_FILESYSTEM_REFUSED,
+                        _ -> check_grant_files(grants, idx + 1u64)
+                    }
+            }
+        },
+        _ -> ADMIT_OK
+    }
+}
+
+// Mirrors `programs/admission.rs::ProgramInstallation::admit`.
+public machine admit_program_installation(
+    has_demand_source: bool,
+    calls: @[BuildCallSite],
+    imports: @[u32],
+    allow_launch: bool,
+    binding_count: u64,
+    grants: @[ProgramGrantSummary],
+    has_worker: bool,
+    worker_host_ready: bool
+) -> ProgramAdmissionOutcome {
+    match !has_demand_source {
+        true -> empty_admission(ADMIT_ERR_LOST_DEMAND_SOURCE),
+        _ -> {
+            let scanned: ProgramAdmissionOutcome = match imports.length == 0u64 {
+                true -> empty_admission(ADMIT_OK),
+                _ -> scan_admission_calls(calls, imports, allow_launch, 0u64, empty_admission(ADMIT_OK))
+            };
+            match scanned.status != ADMIT_OK {
+                true -> scanned,
+                _ ->
+                    match (binding_count > 0u64 || grants.length > 0u64) && !allow_launch {
+                        true -> empty_admission(ADMIT_ERR_BINDING_NEEDS_CEILING),
+                        _ -> {
+                            let file_st: u8 = check_grant_files(grants, 0u64);
+                            match file_st != ADMIT_OK {
+                                true -> empty_admission(file_st),
+                                _ ->
+                                    match grants.length > 0u64 {
+                                        true ->
+                                            match !has_worker {
+                                                true -> empty_admission(ADMIT_ERR_NO_SUPERVISOR),
+                                                _ ->
+                                                    match !worker_host_ready {
+                                                        true -> empty_admission(ADMIT_ERR_SUPERVISOR_HOST),
+                                                        _ -> scanned
+                                                    }
+                                            },
+                                        _ -> scanned
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Installation lifecycle, reuse table, and delegation (`programs.rs`)
+// ---------------------------------------------------------------------------
+
+// Mirrors `ProgramInstallation::used_table`.
+public machine select_used_table_mode(
+    launched_count: u64,
+    reaches_launch: bool,
+    delegates_programs: bool
+) -> u8 {
+    match launched_count > 0u64 {
+        true -> USED_TABLE_LAUNCHED,
+        _ ->
+            match reaches_launch || delegates_programs {
+                true -> USED_TABLE_ALL_HELD,
+                _ -> USED_TABLE_EMPTY
+            }
+    }
+}
+
+// Mirrors `ProgramInstallation::requests` emission gate.
+public machine should_emit_program_requests(
+    reaches_launch: bool,
+    delegates_programs: bool
+) -> bool {
+    reaches_launch || delegates_programs
+}
+
+// Mirrors `ProgramInstallation::uses_files`.
+public machine installation_uses_files(
+    grants: @[ProgramGrantSummary]
+) -> bool {
+    walk(grants, 0u64)
+
+    machine walk(
+        gs: @[ProgramGrantSummary],
+        idx: u64
+    ) -> bool
+        requires idx <= gs.length
+        terminates by gs.length - idx
+    {
+        transition idx < gs.length {
+            true -> {
+                let g: ProgramGrantSummary = gs[idx];
+                match !g.has_forwarded_files && (g.readable_count > 0u32 || g.writable_count > 0u32) {
+                    true -> true,
+                    _ -> walk(gs, idx + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+// Mirrors `ProgramInstallation::record_launch`: idempotently inserts `path_id`
+// into `launched[0..count]` and returns the updated count.
+public machine record_launch_idempotent(
+    launched: @mutable [u64],
+    count: u64,
+    path_id: u64
+) -> u64
+    requires count <= launched.length
+    ensures result <= launched.length
+{
+    match contains_u64(@launched[..], count, path_id, 0u64) {
+        true -> count,
+        _ ->
+            match count < launched.length {
+                true -> {
+                    launched[count] = path_id;
+                    count + 1u64
+                },
+                _ -> count
+            }
+    }
+
+    machine contains_u64(
+        xs: @[u64],
+        n: u64,
+        needle: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= n && n <= xs.length
+        terminates by n - idx
+    {
+        transition idx < n {
+            true ->
+                match xs[idx] == needle {
+                    true -> true,
+                    _ -> contains_u64(xs, n, needle, idx + 1u64)
+                },
+            _ -> false
+        }
+    }
+}
+
+public data DelegatePathRequest [copy] {
+    parent_path_id: u64;
+    logical_path_valid: bool;
+    remap_valid: bool;
+    remapped_path_id: u64;
+    filesystem_forward_ok: bool;
+}
+
+public data DelegatedGrantRow [copy] {
+    child_path_id: u64;
+    parent_index: u64;
+    forward_mode: u8;
+}
+
+public data DelegateGrantsOutcome [copy] {
+    status: u8;
+    count: u64;
+}
+
+machine find_parent_grant(
+    grants: @[ProgramGrantSummary],
+    path_id: u64,
+    idx: u64
+) -> u64
+    requires idx <= grants.length
+    terminates by grants.length - idx
+{
+    transition idx < grants.length {
+        true ->
+            match grants[idx].path_id == path_id {
+                true -> idx,
+                _ -> find_parent_grant(grants, path_id, idx + 1u64)
+            },
+        _ -> grants.length
+    }
+}
+
+machine child_has_path(
+    children: @[DelegatedGrantRow],
+    n: u64,
+    child_path_id: u64,
+    idx: u64
+) -> bool
+    requires idx <= n && n <= children.length
+    terminates by n - idx
+{
+    transition idx < n {
+        true ->
+            match children[idx].child_path_id == child_path_id {
+                true -> true,
+                _ -> child_has_path(children, n, child_path_id, idx + 1u64)
+            },
+        _ -> false
+    }
+}
+
+// Mirrors `ProgramInstallation::delegate`.
+public machine delegate_program_grants(
+    parent_grants: @[ProgramGrantSummary],
+    requests: @[DelegatePathRequest],
+    out: @mutable [DelegatedGrantRow]
+) -> DelegateGrantsOutcome {
+    match requests.length == 0u64 {
+        true -> DelegateGrantsOutcome { status: DELEGATE_OK, count: 0u64 },
+        _ ->
+            match requests.length > out.length {
+                true -> DelegateGrantsOutcome { status: DELEGATE_ERR_CAPACITY, count: 0u64 },
+                _ -> walk(parent_grants, requests, out, 0u64)
+            }
+    }
+
+    machine walk(
+        parents: @[ProgramGrantSummary],
+        reqs: @[DelegatePathRequest],
+        dst: @mutable [DelegatedGrantRow],
+        idx: u64
+    ) -> DelegateGrantsOutcome
+        requires idx <= reqs.length && reqs.length <= dst.length
+        terminates by reqs.length - idx
+    {
+        transition idx < reqs.length {
+            true -> {
+                let req: DelegatePathRequest = reqs[idx];
+                match !req.logical_path_valid {
+                    true -> DelegateGrantsOutcome { status: DELEGATE_ERR_INVALID_PATH, count: idx },
+                    _ -> {
+                        let pidx: u64 = find_parent_grant(parents, req.parent_path_id, 0u64);
+                        match pidx < parents.length {
+                            true ->
+                                match !req.remap_valid {
+                                    true -> DelegateGrantsOutcome { status: DELEGATE_ERR_REMAP_FAILED, count: idx },
+                                    _ -> {
+                                        let pg: ProgramGrantSummary = parents[pidx];
+                                        let needs_new_forward: bool = !pg.has_forwarded_files && (pg.readable_count > 0u32 || pg.writable_count > 0u32);
+                                        match needs_new_forward && !req.filesystem_forward_ok {
+                                            true -> DelegateGrantsOutcome { status: DELEGATE_ERR_FILE_FORWARD_FAILED, count: idx },
+                                            _ ->
+                                                match child_has_path(@dst[..], idx, req.remapped_path_id, 0u64) {
+                                                    true -> DelegateGrantsOutcome { status: DELEGATE_ERR_DUPLICATE_CHILD_PATH, count: idx },
+                                                    _ -> {
+                                                        let mode: u8 = match pg.has_forwarded_files {
+                                                            true -> FORWARD_CLONE_EXISTING,
+                                                            _ ->
+                                                                match needs_new_forward {
+                                                                    true -> FORWARD_NEW_FROM_FS,
+                                                                    _ -> FORWARD_NONE
+                                                                }
+                                                        };
+                                                        dst[idx] = DelegatedGrantRow {
+                                                            child_path_id: req.remapped_path_id,
+                                                            parent_index: pidx,
+                                                            forward_mode: mode
+                                                        };
+                                                        walk(parents, reqs, dst, idx + 1u64)
+                                                    }
+                                                }
+                                        }
+                                    }
+                                },
+                            _ -> DelegateGrantsOutcome { status: DELEGATE_ERR_UNGRANTED_PATH, count: idx }
+                        }
+                    }
+                }
+            },
+            _ -> DelegateGrantsOutcome { status: DELEGATE_OK, count: reqs.length }
+        }
+    }
+}
+
+// Mirrors `ProgramInstallation::run` pre-execution & post-execution output checks
+// plus `files.rs::ProgramOutputSink::write` coordinate parity.
+public machine validate_program_run_dispatch(
+    path_is_utf8: bool,
+    has_grant: bool,
+    has_worker: bool,
+    has_result_shape: bool,
+    byte_views_status: u8,
+    has_outputs: bool,
+    uses_forwarded_files: bool,
+    has_forwarded_output_sink: bool,
+    expected_output_paths: u64,
+    returned_output_count: u64
+) -> u8 {
+    match !path_is_utf8 {
+        true -> RUN_DISPATCH_ERR_NON_UTF8_PATH,
+        _ ->
+            match !has_grant {
+                true -> RUN_DISPATCH_ERR_NO_GRANT,
+                _ ->
+                    match !has_worker {
+                        true -> RUN_DISPATCH_ERR_NO_SUPERVISOR,
+                        _ ->
+                            match !has_result_shape {
+                                true -> RUN_DISPATCH_ERR_NO_RESULT_SHAPE,
+                                _ ->
+                                    match byte_views_status == |pr|::BYTE_VIEWS_OVER_LIMIT {
+                                        true -> RUN_DISPATCH_START_FAILED,
+                                        _ ->
+                                            match byte_views_status != |pr|::BYTE_VIEWS_OK {
+                                                true -> RUN_DISPATCH_ERR_INVALID_ARGS,
+                                                _ ->
+                                                    match has_outputs {
+                                                        true ->
+                                                            match uses_forwarded_files && !has_forwarded_output_sink {
+                                                                true -> RUN_DISPATCH_ERR_NO_OUTPUT_SINK,
+                                                                _ ->
+                                                                    match expected_output_paths != returned_output_count {
+                                                                        true -> RUN_DISPATCH_ERR_OUTPUT_COUNT_MISMATCH,
+                                                                        _ -> RUN_DISPATCH_EXECUTE
+                                                                    }
+                                                            },
+                                                        _ -> RUN_DISPATCH_EXECUTE
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}

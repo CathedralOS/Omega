@@ -1,6 +1,7 @@
 use file_result.omg;
 use filesystem_and_bindings_dispatch.omg;
 use network_and_files.omg;
+use program_installation.omg;
 use program_result.omg;
 
 public trait BuildEvaluationHostResultsTests {
@@ -299,4 +300,188 @@ public machine test_host_filesystem_and_bindings_dispatch()
     require_true(|filesystem_and_bindings_dispatch|::resolve_targeted_provider_composition_mode(0u64, false, false, false, 0u8, true) == |filesystem_and_bindings_dispatch|::COMPOSITION_MODE_FUSED);
     require_true(|filesystem_and_bindings_dispatch|::resolve_targeted_provider_composition_mode(1u64, true, true, false, 0u8, false) == |filesystem_and_bindings_dispatch|::COMPOSITION_MODE_INDEPENDENT);
     require_true(|filesystem_and_bindings_dispatch|::resolve_targeted_provider_composition_mode(1u64, true, false, false, 0u8, true) == |filesystem_and_bindings_dispatch|::COMPOSITION_MODE_INVALID);
+}
+
+public machine test_program_installation_admission_delegation_and_dispatch()
+    satisfies BuildEvaluationHostResultsTests::run
+    crashes? Trap
+{
+    // 1. Pre-entry ProgramInstallation::admit (`programs/admission.rs`).
+    let imports: [u32; 2] = [10u32, 20u32];
+    let calls_ok: [|program_installation|::BuildCallSite; 3] = [
+        // Ignored: boundary 99 not in imports.
+        |program_installation|::BuildCallSite {
+            boundary_id: 99u32,
+            action: |program_installation|::CALL_ACTION_LAUNCH_PROGRAM,
+            has_boundary_signature: false,
+            result_is_structural: false,
+            shape_status: |program_result|::RESULT_SHAPE_MISSING_EXITED,
+            shape_type_id: 0u64,
+            shape_exited_case: 0u64,
+            shape_status_field: 0u64,
+            shape_failed_case: 0u64,
+            shape_abnormal_case: 0u64,
+            shape_timeout_case: 0u64
+        },
+        // Launch site 1.
+        |program_installation|::BuildCallSite {
+            boundary_id: 10u32,
+            action: |program_installation|::CALL_ACTION_LAUNCH_PROGRAM,
+            has_boundary_signature: true,
+            result_is_structural: true,
+            shape_status: |program_result|::RESULT_SHAPE_OK,
+            shape_type_id: 1u64,
+            shape_exited_case: 10u64,
+            shape_status_field: 20u64,
+            shape_failed_case: 11u64,
+            shape_abnormal_case: 12u64,
+            shape_timeout_case: 13u64
+        },
+        // Delegate site 2.
+        |program_installation|::BuildCallSite {
+            boundary_id: 20u32,
+            action: |program_installation|::CALL_ACTION_DELEGATE_PROGRAM,
+            has_boundary_signature: false,
+            result_is_structural: false,
+            shape_status: 0u8,
+            shape_type_id: 0u64,
+            shape_exited_case: 0u64,
+            shape_status_field: 0u64,
+            shape_failed_case: 0u64,
+            shape_abnormal_case: 0u64,
+            shape_timeout_case: 0u64
+        }
+    ];
+    let grants_ok: [|program_installation|::ProgramGrantSummary; 2] = [
+        |program_installation|::ProgramGrantSummary {
+            path_id: 100u64,
+            has_forwarded_files: false,
+            has_forwarded_output: false,
+            forwarded_output_live: false,
+            filesystem_admits_files: true,
+            readable_count: 1u32,
+            writable_count: 0u32
+        },
+        |program_installation|::ProgramGrantSummary {
+            path_id: 200u64,
+            has_forwarded_files: true,
+            has_forwarded_output: true,
+            forwarded_output_live: true,
+            filesystem_admits_files: false,
+            readable_count: 0u32,
+            writable_count: 1u32
+        }
+    ];
+    let adm: |program_installation|::ProgramAdmissionOutcome = |program_installation|::admit_program_installation(
+        true,
+        @calls_ok[..],
+        @imports[..],
+        true,
+        0u64,
+        @grants_ok[..],
+        true,
+        true
+    );
+    require_true(adm.status == |program_installation|::ADMIT_OK && adm.reaches_launch && adm.delegates_programs && adm.has_result_shape);
+    require_true(adm.shape_exited_case == 10u64 && adm.shape_timeout_case == 13u64);
+
+    // Without ProgramLaunch ceiling, reaching launch is refused.
+    require_true(|program_installation|::admit_program_installation(true, @calls_ok[..], @imports[..], false, 0u64, @grants_ok[..], true, true).status == |program_installation|::ADMIT_ERR_NO_PERMISSION);
+
+    // Non-empty grants without ceiling refused even with no launch calls.
+    require_true(|program_installation|::admit_program_installation(true, @calls_ok[0u64..0u64], @imports[0u64..0u64], false, 0u64, @grants_ok[..], true, true).status == |program_installation|::ADMIT_ERR_BINDING_NEEDS_CEILING);
+
+    // Inconsistent launcher result shape refused.
+    let calls_inconsistent: [|program_installation|::BuildCallSite; 2] = [
+        calls_ok[1u64],
+        |program_installation|::BuildCallSite {
+            boundary_id: 10u32,
+            action: |program_installation|::CALL_ACTION_LAUNCH_PROGRAM,
+            has_boundary_signature: true,
+            result_is_structural: true,
+            shape_status: |program_result|::RESULT_SHAPE_OK,
+            shape_type_id: 2u64,
+            shape_exited_case: 10u64,
+            shape_status_field: 20u64,
+            shape_failed_case: 11u64,
+            shape_abnormal_case: 12u64,
+            shape_timeout_case: 13u64
+        }
+    ];
+    require_true(|program_installation|::admit_program_installation(
+        true,
+        @calls_inconsistent[..],
+        @imports[..],
+        true,
+        0u64,
+        @grants_ok[0u64..0u64],
+        false,
+        false
+    ).status == |program_installation|::ADMIT_ERR_INCONSISTENT_RESULT_SHAPE);
+
+    // Missing supervisor when table is non-empty is refused.
+    require_true(|program_installation|::admit_program_installation(true, @calls_ok[..], @imports[..], true, 0u64, @grants_ok[..], false, false).status == |program_installation|::ADMIT_ERR_NO_SUPERVISOR);
+
+    // 2. Lifecycle helpers (`used_table`, `requests`, `uses_files`, `record_launch`).
+    require_true(|program_installation|::select_used_table_mode(1u64, false, false) == |program_installation|::USED_TABLE_LAUNCHED);
+    require_true(|program_installation|::select_used_table_mode(0u64, true, false) == |program_installation|::USED_TABLE_ALL_HELD);
+    require_true(|program_installation|::select_used_table_mode(0u64, false, false) == |program_installation|::USED_TABLE_EMPTY);
+    require_true(|program_installation|::should_emit_program_requests(false, true));
+    require_true(!|program_installation|::should_emit_program_requests(false, false));
+    require_true(|program_installation|::installation_uses_files(@grants_ok[..]));
+    require_true(!|program_installation|::installation_uses_files(@grants_ok[1u64..2u64]));
+
+    mutable launched_buf: [u64; 4];
+    let n1: u64 = |program_installation|::record_launch_idempotent(@mutable launched_buf[..], 0u64, 100u64);
+    let n2: u64 = |program_installation|::record_launch_idempotent(@mutable launched_buf[..], n1, 100u64);
+    let n3: u64 = |program_installation|::record_launch_idempotent(@mutable launched_buf[..], n2, 200u64);
+    require_true(n1 == 1u64 && n2 == 1u64 && n3 == 2u64);
+
+    // 3. Delegation (`ProgramInstallation::delegate`).
+    let del_reqs: [|program_installation|::DelegatePathRequest; 2] = [
+        |program_installation|::DelegatePathRequest {
+            parent_path_id: 100u64,
+            logical_path_valid: true,
+            remap_valid: true,
+            remapped_path_id: 1000u64,
+            filesystem_forward_ok: true
+        },
+        |program_installation|::DelegatePathRequest {
+            parent_path_id: 200u64,
+            logical_path_valid: true,
+            remap_valid: true,
+            remapped_path_id: 2000u64,
+            filesystem_forward_ok: false
+        }
+    ];
+    mutable del_out: [|program_installation|::DelegatedGrantRow; 4];
+    let del_ok: |program_installation|::DelegateGrantsOutcome = |program_installation|::delegate_program_grants(
+        @grants_ok[..],
+        @del_reqs[..],
+        @mutable del_out[..]
+    );
+    require_true(del_ok.status == |program_installation|::DELEGATE_OK && del_ok.count == 2u64);
+    require_true(del_out[0u64].child_path_id == 1000u64 && del_out[0u64].forward_mode == |program_installation|::FORWARD_NEW_FROM_FS);
+    require_true(del_out[1u64].child_path_id == 2000u64 && del_out[1u64].forward_mode == |program_installation|::FORWARD_CLONE_EXISTING);
+
+    // Ungranted parent path refused.
+    let del_ungranted: [|program_installation|::DelegatePathRequest; 1] = [|program_installation|::DelegatePathRequest { parent_path_id: 999u64, logical_path_valid: true, remap_valid: true, remapped_path_id: 999u64, filesystem_forward_ok: true }];
+    require_true(|program_installation|::delegate_program_grants(@grants_ok[..], @del_ungranted[..], @mutable del_out[..]).status == |program_installation|::DELEGATE_ERR_UNGRANTED_PATH);
+
+    // 4. Runtime launch & output dispatch (`programs.rs::run`, `files.rs::write`).
+    require_true(|program_installation|::validate_program_run_dispatch(true, true, true, true, |program_result|::BYTE_VIEWS_OK, true, true, true, 2u64, 2u64) == |program_installation|::RUN_DISPATCH_EXECUTE);
+    require_true(|program_installation|::validate_program_run_dispatch(
+        true,
+        true,
+        true,
+        true,
+        |program_result|::BYTE_VIEWS_OVER_LIMIT,
+        false,
+        false,
+        false,
+        0u64,
+        0u64
+    ) == |program_installation|::RUN_DISPATCH_START_FAILED);
+    require_true(|program_installation|::validate_program_run_dispatch(true, true, true, true, |program_result|::BYTE_VIEWS_OK, true, true, false, 1u64, 1u64) == |program_installation|::RUN_DISPATCH_ERR_NO_OUTPUT_SINK);
+    require_true(|program_installation|::validate_program_run_dispatch(true, true, true, true, |program_result|::BYTE_VIEWS_OK, true, false, false, 2u64, 1u64) == |program_installation|::RUN_DISPATCH_ERR_OUTPUT_COUNT_MISMATCH);
 }
