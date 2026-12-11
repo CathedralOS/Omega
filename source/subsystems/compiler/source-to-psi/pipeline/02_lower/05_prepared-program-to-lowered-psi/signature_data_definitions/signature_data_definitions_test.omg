@@ -1,0 +1,290 @@
+use data_types.omg as dt;
+use named_data.omg as nd;
+use value_types.omg as vt;
+
+public trait Stage05SignatureDataDefsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_record_blocks_and_data_fields()
+    satisfies Stage05SignatureDataDefsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable graph: [|dt|::RecordGraphNode; 8];
+    // 0: Nat (self-recursive only)
+    graph[0u64].self_containing = true;
+    graph[0u64].edge_count = 1u64;
+    graph[0u64].edges[0u64] = 0u64;
+    // 1 <-> 2: Tree and Forest mutual block; 2 also references 0 (Nat, non-mutual!)
+    graph[1u64].self_containing = true;
+    graph[1u64].edge_count = 1u64;
+    graph[1u64].edges[0u64] = 2u64;
+    graph[2u64].self_containing = true;
+    graph[2u64].edge_count = 2u64;
+    graph[2u64].edges[0u64] = 1u64;
+    graph[2u64].edges[1u64] = 0u64;
+
+    let nat_blk: |dt|::BlockResult = |dt|::record_block(@graph, 0u64);
+    assert_true(nat_blk.count == 1u64 && nat_blk.members[0u64] == 0u64);
+
+    let tf_blk: |dt|::BlockResult = |dt|::record_block(@graph, 2u64);
+    assert_true(tf_blk.count == 2u64 && tf_blk.members[0u64] == 1u64 && tf_blk.members[1u64] == 2u64);
+
+    // classify_data_field: direct recursive, mutual member, strictly-positive callable, negative occurrence refused.
+    let f_rec: |dt|::DataFieldInput = |dt|::DataFieldInput {
+        is_record: true,
+        record_id: 1u64,
+        is_callable: false,
+        callable_mentions_block: false,
+        callable_param_mentions_block: false,
+        callable_result_is_record: false,
+        callable_result_record: 0u64,
+        callable_param_count: 0u64,
+        callable_has_erased_or_borrowed: false
+    };
+    let r_rec: |dt|::DataFieldResult = |dt|::classify_data_field(@f_rec, @tf_blk.members, tf_blk.count, 0u64);
+    assert_true(r_rec.status == |dt|::dt_ok() && r_rec.field_kind == |dt|::field_recursive());
+
+    let f_pos_fn: |dt|::DataFieldInput = |dt|::DataFieldInput {
+        is_record: false,
+        record_id: 0u64,
+        is_callable: true,
+        callable_mentions_block: true,
+        callable_param_mentions_block: false,
+        callable_result_is_record: true,
+        callable_result_record: 2u64,
+        callable_param_count: 1u64,
+        callable_has_erased_or_borrowed: false
+    };
+    let r_fn: |dt|::DataFieldResult = |dt|::classify_data_field(@f_pos_fn, @tf_blk.members, tf_blk.count, 0u64);
+    assert_true(r_fn.status == |dt|::dt_ok() && r_fn.field_kind == |dt|::field_function() && r_fn.member_index == 1u64);
+
+    mutable f_neg: |dt|::DataFieldInput = f_pos_fn;
+    f_neg.callable_param_mentions_block = true;
+    assert_true(|dt|::classify_data_field(@f_neg, @tf_blk.members, tf_blk.count, 0u64).status == |dt|::err_negative_occurrence());
+}
+
+public machine test_generic_application_validation()
+    satisfies Stage05SignatureDataDefsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable fields: [|dt|::GenericAppField; 8];
+    fields[0u64] = |dt|::GenericAppField {
+        template_kind: |dt|::tmpl_param(),
+        template_param_pos: 0u64,
+        actual_is_record: false,
+        actual_record: 0u64,
+        actual_type_id: 42u64
+    };
+    fields[1u64] = |dt|::GenericAppField {
+        template_kind: |dt|::tmpl_recursive(),
+        template_param_pos: 0u64,
+        actual_is_record: true,
+        actual_record: 7u64,
+        actual_type_id: 7u64
+    };
+    let ok_in: |dt|::GenericAppInput = |dt|::GenericAppInput {
+        param_count: 1u64,
+        record_id: 7u64,
+        case_arity_matches: true,
+        field_count: 2u64,
+        fields: fields
+    };
+    assert_true(|dt|::check_generic_application(@ok_in) == |dt|::dt_ok());
+
+    // Conflicting second occurrence of parameter 0 rejected.
+    mutable conflict: |dt|::GenericAppInput = ok_in;
+    conflict.field_count = 3u64;
+    conflict.fields[2u64] = |dt|::GenericAppField {
+        template_kind: |dt|::tmpl_param(),
+        template_param_pos: 0u64,
+        actual_is_record: false,
+        actual_record: 0u64,
+        actual_type_id: 99u64
+    };
+    assert_true(|dt|::check_generic_application(@conflict) == |dt|::err_param_conflict());
+
+    // Unbound parameter 1 rejected.
+    mutable unbound: |dt|::GenericAppInput = ok_in;
+    unbound.param_count = 2u64;
+    assert_true(|dt|::check_generic_application(@unbound) == |dt|::err_unbound_param());
+}
+
+public machine test_named_data_constructors_and_matches()
+    satisfies Stage05SignatureDataDefsTests::run
+    crashes? Trap
+    terminates?
+{
+    let rec_in: |nd|::NamedDataInput = |nd|::NamedDataInput {
+        supply_checked_shape: true,
+        has_predicate_subject: false,
+        zero_gated: false,
+        is_generic_instance: false,
+        has_requires_facts: false,
+        has_quotient: false,
+        has_cleanup: false,
+        has_conformance_bounds: false,
+        has_lifetimes: false,
+        has_package_params: false,
+        param_count: 1u64,
+        ref_count: 1u64,
+        all_params_are_type: true,
+        member_count: 2u64,
+        all_members_are_fields: true,
+        default_data_properties: true,
+        all_param_bounds_default: true,
+        all_variants_unconstrained: true
+    };
+    assert_true(|nd|::check_named_data_type(@rec_in) == |nd|::nd_ok_record());
+
+    mutable sum_in: |nd|::NamedDataInput = rec_in;
+    sum_in.all_members_are_fields = false;
+    assert_true(|nd|::check_named_data_type(@sum_in) == |nd|::nd_ok_sum());
+    sum_in.all_variants_unconstrained = false;
+    assert_true(|nd|::check_named_data_type(@sum_in) == |nd|::nd_err_unconstrained_sum());
+
+    // Constructor validation.
+    let ctor: |nd|::NamedCtorInput = |nd|::NamedCtorInput {
+        has_expected_sum: true,
+        has_case_symbol: true,
+        case_in_family: true,
+        type_matches_sum: true,
+        has_package: false,
+        zero_omitted_fields: false,
+        has_explicit_app_type: false,
+        declared_field_count: 2u64,
+        supplied_field_count: 2u64,
+        all_declared_supplied: true
+    };
+    assert_true(|nd|::check_named_constructor(@ctor) == |nd|::nc_ok());
+    mutable ctor_def: |nd|::NamedCtorInput = ctor;
+    ctor_def.zero_omitted_fields = true;
+    assert_true(|nd|::check_named_constructor(@ctor_def) == |nd|::nc_err_explicit_or_default());
+
+    // Match exhaustiveness, duplicate rejection, and strict sort boxing.
+    mutable arms: [|nd|::MatchArmDesc; 8];
+    arms[0u64] = |nd|::MatchArmDesc {
+        single_pattern: true,
+        has_guard: false,
+        unconditional_or_value: true,
+        case_index: 0u64,
+        all_listed_in_payload: true,
+        all_payload_once_or_rest: true
+    };
+    arms[1u64] = |nd|::MatchArmDesc {
+        single_pattern: true,
+        has_guard: false,
+        unconditional_or_value: true,
+        case_index: 1u64,
+        all_listed_in_payload: true,
+        all_payload_once_or_rest: true
+    };
+    let m_ok: |nd|::NamedMatchInput = |nd|::NamedMatchInput {
+        has_expected_result: true,
+        single_valid_match_capture: true,
+        result_is_strict_sort: true,
+        case_count: 2u64,
+        arm_count: 2u64,
+        arms: arms
+    };
+    let mr: |nd|::NamedMatchResult = |nd|::check_named_match(@m_ok);
+    assert_true(mr.status == |nd|::nm_ok() && mr.boxed_strict_motive);
+
+    mutable m_dup: |nd|::NamedMatchInput = m_ok;
+    m_dup.arms[1u64].case_index = 0u64;
+    assert_true(|nd|::check_named_match(@m_dup).status == |nd|::nm_err_dup_arm());
+
+    mutable m_omit: |nd|::NamedMatchInput = m_ok;
+    m_omit.arm_count = 1u64;
+    assert_true(|nd|::check_named_match(@m_omit).status == |nd|::nm_err_omitted_arm());
+}
+
+public machine test_product_records_formals_and_machine_states()
+    satisfies Stage05SignatureDataDefsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable pfields: [|vt|::ProductFieldInput; 8];
+    // Field 0: Universe(1) -> level 2; Field 1: Witness referencing Field 0 -> level 1.
+    pfields[0u64] = |vt|::ProductFieldInput {
+        symbol: 10u64,
+        kind: |vt|::pf_universe(),
+        universe_level: 1u64,
+        witness_target_symbol: 0u64,
+        data_level: 0u64
+    };
+    pfields[1u64] = |vt|::ProductFieldInput {
+        symbol: 11u64,
+        kind: |vt|::pf_witness(),
+        universe_level: 0u64,
+        witness_target_symbol: 10u64,
+        data_level: 0u64
+    };
+    let pr: |vt|::ProductResult = |vt|::check_product_record(@pfields, 2u64, 0u64);
+    assert_true(pr.status == |vt|::vt_ok() && pr.max_level == 2u64);
+
+    // Witness referencing a later/unknown field fails closed.
+    mutable bad_w: [|vt|::ProductFieldInput; 8] = pfields;
+    bad_w[1u64].witness_target_symbol = 99u64;
+    assert_true(|vt|::check_product_record(@bad_w, 2u64, 0u64).status == |vt|::vt_err_witness_not_earlier());
+
+    // Stored callable denotation & formals checks.
+    let call_ok: |vt|::StoredCallableInput = |vt|::StoredCallableInput {
+        has_requires: false,
+        has_erased: false,
+        has_borrowed: false,
+        crashes_declared_none: true,
+        has_service_reach: false,
+        has_invocations: false,
+        blocks: false,
+        suspends: false,
+        terminates_unconditionally: true,
+        has_result: true,
+        param_count: 1u64
+    };
+    assert_true(|vt|::check_stored_callable_denotation(@call_ok) == |vt|::vt_ok());
+    mutable call_susp: |vt|::StoredCallableInput = call_ok;
+    call_susp.suspends = true;
+    assert_true(|vt|::check_stored_callable_denotation(@call_susp) == |vt|::vt_err_callable_denotation());
+
+    let fm_named_law: |vt|::FormalsInput = |vt|::FormalsInput {
+        has_membership_requires: false,
+        has_erased: true,
+        has_named_law_clause: true,
+        has_borrowed: false,
+        has_requires: true,
+        states_law: true,
+        has_result: false
+    };
+    assert_true(|vt|::check_formals(@fm_named_law) == |vt|::vt_ok());
+    mutable fm_bad_erased: |vt|::FormalsInput = fm_named_law;
+    fm_bad_erased.has_named_law_clause = false;
+    assert_true(|vt|::check_formals(@fm_bad_erased) == |vt|::vt_err_erased_or_borrowed());
+
+    // State transition: Unread -> Reading (start), Reading -> cycle error, Refused -> refused_above, Done -> cached.
+    mutable slot: u64 = |vt|::read_unread();
+    assert_true(|vt|::begin_machine_state(@mutable slot) == |vt|::begin_start());
+    assert_true(slot == |vt|::read_reading());
+    assert_true(|vt|::begin_machine_state(@mutable slot) == |vt|::begin_err_cycle());
+    slot = |vt|::read_done();
+    assert_true(|vt|::begin_machine_state(@mutable slot) == |vt|::begin_cached());
+}

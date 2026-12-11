@@ -1,0 +1,8 @@
+use signature_data_definitions_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_signature_data_definitions" };
+    _ = builder.tests.group::<|tests|::Stage05SignatureDataDefsTests::run>();
+}
