@@ -647,41 +647,58 @@ pub(crate) fn apply_runtime_spill(
                         let has_dedicated_ties = !block_dedicated_ties.is_empty();
                         let block_span_closes = &admitted.span_closes[block_index];
                         let has_span_closes = !block_span_closes.is_empty();
-                        let has_after_defs = admitted.definitions.iter().any(|definition| {
-                            definition.block_index == block_index
-                                && !matches!(definition.position, super::StoragePosition::BlockStart)
-                        });
+                        let mut span_close_cursor = 0usize;
+                        let block_after_defs: Vec<(
+                            selected_instructions::SelectedInstructionId,
+                            usize,
+                        )> = admitted
+                            .definitions
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(definition_index, definition)| {
+                                if definition.block_index != block_index {
+                                    return None;
+                                }
+                                match definition.position {
+                                    super::StoragePosition::AfterInstruction(anchor)
+                                    | super::StoragePosition::AfterUseDef {
+                                        instruction: anchor,
+                                        ..
+                                    } => Some((anchor, definition_index)),
+                                    super::StoragePosition::BlockStart => None,
+                                }
+                            })
+                            .collect();
                         let mut rewrite_instruction =
                             |instruction_index: usize,
                              mut rewritten: selected_instructions::SelectedInstruction,
                              open_reload: &mut Option<VirtualRegisterId>,
+                             span_close_cursor: &mut usize,
                              virtual_registers: &mut Vec<VirtualRegister>,
                              instructions: &mut Vec<selected_instructions::SelectedInstruction>,
                              next_instruction: &mut u32,
                              next_register: &mut u32|
                              -> Result<(), RuntimeSpillError> {
                                 let original_id = rewritten.id;
+                                let closes_at_index = |cursor: &mut usize| -> bool {
+                                    while *cursor < block_span_closes.len()
+                                        && block_span_closes[*cursor] < instruction_index
+                                    {
+                                        *cursor += 1;
+                                    }
+                                    block_span_closes.get(*cursor).copied()
+                                        == Some(instruction_index)
+                                };
                                 if block_removed.contains(&original_id)
                                     || block_elided.contains(&original_id)
                                 {
-                                    if block_elided.contains(&original_id) && has_after_defs {
-                                        for (definition_index, _definition) in admitted
-                                            .definitions
-                                            .iter()
-                                            .enumerate()
-                                            .filter(|(_, definition)| {
-                                                definition.block_index == block_index
-                                                    && matches!(
-                                                        definition.position,
-                                                        super::StoragePosition::AfterInstruction(
-                                                            id
-                                                        ) | super::StoragePosition::AfterUseDef {
-                                                            instruction: id,
-                                                            ..
-                                                        } if id == original_id
-                                                    )
-                                            })
-                                        {
+                                    if block_elided.contains(&original_id)
+                                        && !block_after_defs.is_empty()
+                                    {
+                                        for &(anchor, definition_index) in &block_after_defs {
+                                            if anchor != original_id {
+                                                continue;
+                                            }
                                             let store_slot =
                                                 admitted.assignment.store_slot(definition_index);
                                             if store_slot != private_slot
@@ -704,9 +721,7 @@ pub(crate) fn apply_runtime_spill(
                                     }
                                     if has_span_closes
                                         && open_reload.is_some()
-                                        && block_span_closes
-                                            .binary_search(&instruction_index)
-                                            .is_ok()
+                                        && closes_at_index(span_close_cursor)
                                     {
                                         *open_reload = None;
                                     }
@@ -767,30 +782,16 @@ pub(crate) fn apply_runtime_spill(
                                 instructions.push(rewritten);
                                 if has_span_closes
                                     && open_reload.is_some()
-                                    && block_span_closes.binary_search(&instruction_index).is_ok()
+                                    && closes_at_index(span_close_cursor)
                                 {
                                     *open_reload = None;
                                 }
-                                if has_after_defs {
-                                    for (definition_index, definition) in
-                                        admitted
-                                            .definitions
-                                            .iter()
-                                            .enumerate()
-                                            .filter(|(_, definition)| {
-                                                definition.block_index == block_index
-                                                    && match definition.position {
-                                                        super::StoragePosition::AfterInstruction(
-                                                            anchor,
-                                                        )
-                                                        | super::StoragePosition::AfterUseDef {
-                                                            instruction: anchor,
-                                                            ..
-                                                        } => anchor == original_id,
-                                                        super::StoragePosition::BlockStart => false,
-                                                    }
-                                            })
-                                    {
+                                if !block_after_defs.is_empty() {
+                                    for &(anchor, definition_index) in &block_after_defs {
+                                        if anchor != original_id {
+                                            continue;
+                                        }
+                                        let definition = &admitted.definitions[definition_index];
                                         let store_slot =
                                             admitted.assignment.store_slot(definition_index);
                                         if allow_same_slot_elision
@@ -873,6 +874,7 @@ pub(crate) fn apply_runtime_spill(
                                 active_start,
                                 first,
                                 &mut open_reload,
+                                &mut span_close_cursor,
                                 virtual_registers,
                                 &mut instructions,
                                 &mut next_instruction,
@@ -882,14 +884,18 @@ pub(crate) fn apply_runtime_spill(
                                 if active_start + 1 < active_end {
                                     instructions
                                         .extend(old_iter.by_ref().take(active_end - active_start - 1));
-                                    if has_span_closes
-                                        && open_reload.is_some()
-                                        && block_span_closes[block_span_closes
-                                            .partition_point(|&idx| idx <= active_start)..]
-                                            .first()
+                                    if has_span_closes && open_reload.is_some() {
+                                        while span_close_cursor < block_span_closes.len()
+                                            && block_span_closes[span_close_cursor] <= active_start
+                                        {
+                                            span_close_cursor += 1;
+                                        }
+                                        if block_span_closes
+                                            .get(span_close_cursor)
                                             .is_some_and(|&idx| idx < active_end)
-                                    {
-                                        open_reload = None;
+                                        {
+                                            open_reload = None;
+                                        }
                                     }
                                 }
                                 let last = old_iter
@@ -899,6 +905,7 @@ pub(crate) fn apply_runtime_spill(
                                     active_end,
                                     last,
                                     &mut open_reload,
+                                    &mut span_close_cursor,
                                     virtual_registers,
                                     &mut instructions,
                                     &mut next_instruction,
@@ -914,6 +921,7 @@ pub(crate) fn apply_runtime_spill(
                                     instruction_index,
                                     original,
                                     &mut open_reload,
+                                    &mut span_close_cursor,
                                     virtual_registers,
                                     &mut instructions,
                                     &mut next_instruction,
