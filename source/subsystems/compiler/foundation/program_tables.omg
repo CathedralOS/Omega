@@ -511,7 +511,7 @@ public const TYK_PTR: u8 = 16; // Inert typed foreign pointer `Ptr<T>` (M18)
 
 public const TYK_ATOMIC: u8 = 17; // elem_ty identifies the scalar exchanged by the cell.
 public const TYK_ACCESSOR: u8 = 18; // Accessor<T>: elem_ty = T, decl_id = dom_slot, array_len = field_idx.
-public const TYK_QUAL: u8 = 19; // Domain-qualified element type: elem_ty = inner TypeId, decl_id = interned FlatIR qual type, array_len = domain_mask.
+public const TYK_QUAL: u8 = 19; // Domain-qualified element type: elem_ty = inner TypeId, decl_id = interned TerminalMachine qual type, array_len = domain_mask.
 
 public const TYF_SIGNED: u8 = 1;
 public const TYF_WRAP: u8 = 2;
@@ -2320,8 +2320,8 @@ public data StreamFieldSummary [copy] {
     byte_offset: u32; // Field byte offset inside owning data record.
     array_len: u32; // For TY_ARRAY: element count N (0 if not array).
     elem_stride: u32; // For TY_ARRAY: element byte size; for TY_DATA: record byte size.
-    type_id: u16; // Resolved scalar/array(6)/slice(10)/data(100) FlatIR TypeId.
-    elem_type_id: u16; // For TY_ARRAY: scalar FlatIR elem TypeId (or 100 if data elem).
+    type_id: u16; // Resolved scalar/array(6)/slice(10)/data(100) TerminalMachine TypeId.
+    elem_type_id: u16; // For TY_ARRAY: scalar TerminalMachine elem TypeId (or 100 if data elem).
 }
 
 public machine fnv1a_nowhite_extend(

@@ -4,7 +4,7 @@
 
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_psi_to_native}/representations/target_program.omg as tp;
 use {compiler_psi_to_native}/pipeline/00_admit/00_published-psi-to-target-program/admit.omg as adm;
@@ -13,7 +13,7 @@ use {compiler_psi_to_native}/pipeline/00_admit/00_published-psi-to-target-progra
 public trait LoopFusionTests {
     machine run(
         prog: @mutable |pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         sc: @mutable |lf|::LoopFusionScratch
     )
@@ -23,7 +23,7 @@ public trait LoopFusionTests {
 
 public data LoopFusionTestFn = machine(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     sc: @mutable |lf|::LoopFusionScratch
 ) crashes? Trap terminates?;
@@ -33,7 +33,7 @@ public machine with_loop_fusion_arenas<const Test: LoopFusionTestFn>()
     terminates?
 {
     mutable prog: |pops|::ProgramArena;
-    mutable ir: |fir|::FlatIR;
+    mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
     mutable sc: |lf|::LoopFusionScratch;
     Test(@mutable prog, @mutable ir, @mutable cs, @mutable sc);
@@ -58,7 +58,7 @@ machine require_true(
 }
 
 machine add_place(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     kind: u8,
     ty: u16,
     elem_ty: u16,
@@ -66,9 +66,9 @@ machine add_place(
 ) -> u64
     terminates?
 {
-    |fir|::push_place(
+    |psi|::push_place(
         ir,
-        |fir|::Place {
+        |psi|::Place {
             kind: kind,
             mutable_flag: mut_flag,
             copy_kind: 1u8,
@@ -86,16 +86,16 @@ machine add_place(
 }
 
 machine emit_raw(
-    ir: @mutable |fir|::FlatIR,
-    ins: |fir|::Inst
+    ir: @mutable |psi|::TerminalMachine,
+    ins: |psi|::Inst
 ) -> u64
     terminates?
 {
-    |fir|::push_inst(ir, ins, 0)
+    |psi|::push_inst(ir, ins, 0)
 }
 
 machine emit_val(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     op: u8,
     ty: u16,
     arg0: u64,
@@ -104,54 +104,54 @@ machine emit_val(
 ) -> u64
     terminates?
 {
-    let next_i: u64 = match ir.inst_count < |fir|::MAX_INSTS {
+    let next_i: u64 = match ir.inst_count < |psi|::MAX_INSTS {
         true -> next_inst(ir),
         _ -> 0
     };
-    let v: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: ty, def_inst: next_i, src_tok: 0 }, 0);
-    _ = emit_raw(ir, |fir|::Inst { op: op, type_id: ty, dst: v, arg0: arg0, arg1: arg1, imm: imm, src_tok: 0 });
+    let v: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: ty, def_inst: next_i, src_tok: 0 }, 0);
+    _ = emit_raw(ir, |psi|::Inst { op: op, type_id: ty, dst: v, arg0: arg0, arg1: arg1, imm: imm, src_tok: 0 });
     v
 }
 
 machine next_inst(
-    ir: @|fir|::FlatIR
+    ir: @|psi|::TerminalMachine
 ) -> u64
     terminates?
 {
-    match ir.inst_count < |fir|::MAX_INSTS {
+    match ir.inst_count < |psi|::MAX_INSTS {
         true -> ir.inst_count + 1,
         _ -> 0
     }
 }
 
 machine term_imm(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     blk_id: u64
 ) -> u64
     terminates?
 {
-    transition blk_id > 0 && blk_id < |fir|::MAX_BLOCKS {
+    transition blk_id > 0 && blk_id < |psi|::MAX_BLOCKS {
         true -> rd_blk(ir, blk_id),
         _ -> 0
     }
     machine rd_blk(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         blk_id: u64
     ) -> u64
-        requires blk_id < |fir|::MAX_BLOCKS
+        requires blk_id < |psi|::MAX_BLOCKS
         terminates?
     {
         let ti: u64 = ir.blocks[blk_id].term_inst;
-        transition ti > 0 && ti < |fir|::MAX_INSTS {
+        transition ti > 0 && ti < |psi|::MAX_INSTS {
             true -> rd_ti(ir, ti),
             _ -> 0
         }
     }
     machine rd_ti(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         ti: u64
     ) -> u64
-        requires ti < |fir|::MAX_INSTS
+        requires ti < |psi|::MAX_INSTS
         terminates?
     {
         ir.insts[ti].imm
@@ -159,18 +159,18 @@ machine term_imm(
 }
 
 machine finish_block(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     blk_id: u64,
     first: u64
 )
     terminates?
 {
     let last: u64 = ir.inst_count;
-    let cnt: u64 = match last >= first && last < |fir|::MAX_INSTS {
+    let cnt: u64 = match last >= first && last < |psi|::MAX_INSTS {
         true -> last - first + 1,
         _ -> 0
     };
-    match blk_id > 0 && blk_id < |fir|::MAX_BLOCKS {
+    match blk_id > 0 && blk_id < |psi|::MAX_BLOCKS {
         true -> {
             set_blk(ir, blk_id, first, cnt, last);
         },
@@ -178,16 +178,16 @@ machine finish_block(
         }
     };
     machine set_blk(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         blk_id: u64,
         first: u64,
         cnt: u64,
         last: u64
     )
-        requires blk_id < |fir|::MAX_BLOCKS
+        requires blk_id < |psi|::MAX_BLOCKS
         terminates?
     {
-        ir.blocks[blk_id] = |fir|::Block { first_inst: first, inst_count: cnt, term_inst: last };
+        ir.blocks[blk_id] = |psi|::Block { first_inst: first, inst_count: cnt, term_inst: last };
         match blk_id > ir.block_count {
             true -> {
                 ir.block_count = blk_id;
@@ -199,35 +199,35 @@ machine finish_block(
 }
 
 machine count_block_op_on_place(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     blk_id: u64,
     op: u8,
     place: u64
 ) -> u64
     terminates?
 {
-    transition blk_id > 0 && blk_id <= ir.block_count && blk_id < |fir|::MAX_BLOCKS {
+    transition blk_id > 0 && blk_id <= ir.block_count && blk_id < |psi|::MAX_BLOCKS {
         true -> run(ir, blk_id, op, place),
         _ -> 0
     }
     machine run(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         blk_id: u64,
         op: u8,
         place: u64
     ) -> u64
-        requires blk_id < |fir|::MAX_BLOCKS
+        requires blk_id < |psi|::MAX_BLOCKS
         terminates?
     {
-        let blk: |fir|::Block = ir.blocks[blk_id];
-        let end_excl: u64 = match blk.first_inst <= |fir|::MAX_INSTS && blk.inst_count <= |fir|::MAX_INSTS && blk.first_inst + blk.inst_count <= |fir|::MAX_INSTS {
+        let blk: |psi|::Block = ir.blocks[blk_id];
+        let end_excl: u64 = match blk.first_inst <= |psi|::MAX_INSTS && blk.inst_count <= |psi|::MAX_INSTS && blk.first_inst + blk.inst_count <= |psi|::MAX_INSTS {
             true -> blk.first_inst + blk.inst_count,
             _ -> 0
         };
         scan(ir, blk.first_inst, end_excl, op, place, 0)
     }
     machine scan(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         i: u64,
         end_excl: u64,
         op: u8,
@@ -236,28 +236,28 @@ machine count_block_op_on_place(
     ) -> u64
         terminates?
     {
-        transition i < end_excl && i < |fir|::MAX_INSTS {
+        transition i < end_excl && i < |psi|::MAX_INSTS {
             true -> step(ir, i, end_excl, op, place, acc),
             _ -> acc
         }
     }
     machine step(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         i: u64,
         end_excl: u64,
         op: u8,
         place: u64,
         acc: u64
     ) -> u64
-        requires i < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS
         terminates?
     {
-        let ins: |fir|::Inst = ir.insts[i];
-        let p_match: bool = match op == |fir|::OP_SLICE_WRITE || op == |fir|::OP_INDEX_WRITE {
+        let ins: |psi|::Inst = ir.insts[i];
+        let p_match: bool = match op == |psi|::OP_SLICE_WRITE || op == |psi|::OP_INDEX_WRITE {
             true -> ins.dst == place,
             _ -> ins.arg0 == place
         };
-        let next_acc: u64 = match ins.op == op && p_match && acc < |fir|::MAX_INSTS {
+        let next_acc: u64 = match ins.op == op && p_match && acc < |psi|::MAX_INSTS {
             true -> acc + 1,
             _ -> acc
         };
@@ -268,55 +268,55 @@ machine count_block_op_on_place(
 }
 
 machine block_has_mul_using_val(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     blk_id: u64,
     target_val: u64
 ) -> bool
     terminates?
 {
-    transition blk_id > 0 && blk_id <= ir.block_count && blk_id < |fir|::MAX_BLOCKS {
+    transition blk_id > 0 && blk_id <= ir.block_count && blk_id < |psi|::MAX_BLOCKS {
         true -> run(ir, blk_id, target_val),
         _ -> false
     }
     machine run(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         blk_id: u64,
         target_val: u64
     ) -> bool
-        requires blk_id < |fir|::MAX_BLOCKS
+        requires blk_id < |psi|::MAX_BLOCKS
         terminates?
     {
-        let blk: |fir|::Block = ir.blocks[blk_id];
-        let end_excl: u64 = match blk.first_inst <= |fir|::MAX_INSTS && blk.inst_count <= |fir|::MAX_INSTS && blk.first_inst + blk.inst_count <= |fir|::MAX_INSTS {
+        let blk: |psi|::Block = ir.blocks[blk_id];
+        let end_excl: u64 = match blk.first_inst <= |psi|::MAX_INSTS && blk.inst_count <= |psi|::MAX_INSTS && blk.first_inst + blk.inst_count <= |psi|::MAX_INSTS {
             true -> blk.first_inst + blk.inst_count,
             _ -> 0
         };
         scan(ir, blk.first_inst, end_excl, target_val)
     }
     machine scan(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         i: u64,
         end_excl: u64,
         target_val: u64
     ) -> bool
         terminates?
     {
-        transition i < end_excl && i < |fir|::MAX_INSTS {
+        transition i < end_excl && i < |psi|::MAX_INSTS {
             true -> step(ir, i, end_excl, target_val),
             _ -> false
         }
     }
     machine step(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         i: u64,
         end_excl: u64,
         target_val: u64
     ) -> bool
-        requires i < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS
         terminates?
     {
-        let ins: |fir|::Inst = ir.insts[i];
-        transition ins.op == |fir|::OP_MUL_TRAP && (ins.arg0 == target_val || ins.arg1 == target_val) {
+        let ins: |psi|::Inst = ir.insts[i];
+        transition ins.op == |psi|::OP_MUL_TRAP && (ins.arg0 == target_val || ins.arg1 == target_val) {
             true -> true,
             _ -> scan(ir, i + 1, end_excl, target_val)
         }
@@ -345,111 +345,111 @@ data BuiltTwoLoops [copy] {
 }
 
 machine build_two_loop_cfg(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     mode: u8
 ) -> BuiltTwoLoops
     terminates?
 {
-    |fir|::reset_flat_ir(ir);
+    |psi|::reset_terminal_machine(ir);
     ir.ok = true;
-    ir.ret_type = |fir|::TY_UNIT;
+    ir.ret_type = |psi|::TY_UNIT;
 
-    let p_a: u64 = add_place(ir, |fir|::PLACE_PARAM, |fir|::TY_SLICE, |fir|::TY_U8, 0u8);
-    let p_b: u64 = add_place(ir, |fir|::PLACE_PARAM, |fir|::TY_SLICE, |fir|::TY_U8, 0u8);
-    let p_tmp: u64 = add_place(ir, |fir|::PLACE_PARAM, |fir|::TY_SLICE, |fir|::TY_U8, 1u8);
-    let p_dst: u64 = add_place(ir, |fir|::PLACE_PARAM, |fir|::TY_SLICE, |fir|::TY_U8, 1u8);
-    let p_n: u64 = add_place(ir, |fir|::PLACE_PARAM, |fir|::TY_U64, |fir|::TY_NONE, 0u8);
-    let p_m: u64 = add_place(ir, |fir|::PLACE_PARAM, |fir|::TY_U64, |fir|::TY_NONE, 0u8);
-    let p_i: u64 = add_place(ir, |fir|::PLACE_LOCAL, |fir|::TY_U64, |fir|::TY_NONE, 1u8);
-    let p_j: u64 = add_place(ir, |fir|::PLACE_LOCAL, |fir|::TY_U64, |fir|::TY_NONE, 1u8);
+    let p_a: u64 = add_place(ir, |psi|::PLACE_PARAM, |psi|::TY_SLICE, |psi|::TY_U8, 0u8);
+    let p_b: u64 = add_place(ir, |psi|::PLACE_PARAM, |psi|::TY_SLICE, |psi|::TY_U8, 0u8);
+    let p_tmp: u64 = add_place(ir, |psi|::PLACE_PARAM, |psi|::TY_SLICE, |psi|::TY_U8, 1u8);
+    let p_dst: u64 = add_place(ir, |psi|::PLACE_PARAM, |psi|::TY_SLICE, |psi|::TY_U8, 1u8);
+    let p_n: u64 = add_place(ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8);
+    let p_m: u64 = add_place(ir, |psi|::PLACE_PARAM, |psi|::TY_U64, |psi|::TY_NONE, 0u8);
+    let p_i: u64 = add_place(ir, |psi|::PLACE_LOCAL, |psi|::TY_U64, |psi|::TY_NONE, 1u8);
+    let p_j: u64 = add_place(ir, |psi|::PLACE_LOCAL, |psi|::TY_U64, |psi|::TY_NONE, 1u8);
 
     // Block 1 (P1): i = 0; jump B2
     let f1: u64 = next_inst(ir);
-    let c0_1: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 0);
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: p_i, arg0: c0_1, arg1: 0, imm: 0, src_tok: 0 });
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_NONE, dst: 0, arg0: 2, arg1: 0, imm: |fir|::JUMP_NORMAL, src_tok: 0 });
+    let c0_1: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0);
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U64, dst: p_i, arg0: c0_1, arg1: 0, imm: 0, src_tok: 0 });
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_NONE, dst: 0, arg0: 2, arg1: 0, imm: |psi|::JUMP_NORMAL, src_tok: 0 });
     finish_block(ir, 1, f1);
 
     // Block 2 (H1): iv1 = read i; vn1 = read n; c1 = iv1 < vn1; branch c1 ? B3 : B4
     let f2: u64 = next_inst(ir);
-    let iv1: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, p_i, 0, 0);
-    let vn1: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, p_n, 0, 0);
-    let cond1: u64 = emit_val(ir, |fir|::OP_CMP_LT, |fir|::TY_BOOL, iv1, vn1, 0);
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_NONE, dst: 0, arg0: cond1, arg1: 3, imm: 4, src_tok: 0 });
+    let iv1: u64 = emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, p_i, 0, 0);
+    let vn1: u64 = emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, p_n, 0, 0);
+    let cond1: u64 = emit_val(ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, iv1, vn1, 0);
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_NONE, dst: 0, arg0: cond1, arg1: 3, imm: 4, src_tok: 0 });
     finish_block(ir, 2, f2);
 
     // Block 3 (B1): va = a[iv1]; vb = b[iv1]; sum = va +% vb; tmp[iv1] = sum; i = iv1 + 1; jump B2
     let f3: u64 = next_inst(ir);
-    let va: u64 = emit_val(ir, |fir|::OP_SLICE_READ, |fir|::TY_U8, p_a, iv1, 0);
-    let vb: u64 = emit_val(ir, |fir|::OP_SLICE_READ, |fir|::TY_U8, p_b, iv1, 0);
+    let va: u64 = emit_val(ir, |psi|::OP_SLICE_READ, |psi|::TY_U8, p_a, iv1, 0);
+    let vb: u64 = emit_val(ir, |psi|::OP_SLICE_READ, |psi|::TY_U8, p_b, iv1, 0);
     let add_op: u8 = match mode == 5u8 {
-        true -> |fir|::OP_ADD_TRAP,
-        _ -> |fir|::OP_ADD_WRAP
+        true -> |psi|::OP_ADD_TRAP,
+        _ -> |psi|::OP_ADD_WRAP
     };
     let add_pol: u64 = match mode == 5u8 {
-        true -> |fir|::ARITH_TRAP,
-        _ -> |fir|::ARITH_WRAP
+        true -> |psi|::ARITH_TRAP,
+        _ -> |psi|::ARITH_WRAP
     };
-    let v_sum: u64 = emit_val(ir, add_op, |fir|::TY_U8, va, vb, add_pol);
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_SLICE_WRITE, type_id: |fir|::TY_U8, dst: p_tmp, arg0: iv1, arg1: v_sum, imm: 0, src_tok: 0 });
-    let c1_1: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 1);
-    let iv1_next: u64 = emit_val(ir, |fir|::OP_ADD_WRAP, |fir|::TY_U64, iv1, c1_1, |fir|::ARITH_WRAP);
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: p_i, arg0: iv1_next, arg1: 0, imm: 0, src_tok: 0 });
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_NONE, dst: 0, arg0: 2, arg1: 0, imm: |fir|::JUMP_NORMAL, src_tok: 0 });
+    let v_sum: u64 = emit_val(ir, add_op, |psi|::TY_U8, va, vb, add_pol);
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_SLICE_WRITE, type_id: |psi|::TY_U8, dst: p_tmp, arg0: iv1, arg1: v_sum, imm: 0, src_tok: 0 });
+    let c1_1: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 1);
+    let iv1_next: u64 = emit_val(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, iv1, c1_1, |psi|::ARITH_WRAP);
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U64, dst: p_i, arg0: iv1_next, arg1: 0, imm: 0, src_tok: 0 });
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_NONE, dst: 0, arg0: 2, arg1: 0, imm: |psi|::JUMP_NORMAL, src_tok: 0 });
     finish_block(ir, 3, f3);
 
     // Block 4 (bridge): j = 0; jump B5
     let f4: u64 = next_inst(ir);
-    let c0_2: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 0);
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: p_j, arg0: c0_2, arg1: 0, imm: 0, src_tok: 0 });
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_NONE, dst: 0, arg0: 5, arg1: 0, imm: |fir|::JUMP_NORMAL, src_tok: 0 });
+    let c0_2: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0);
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U64, dst: p_j, arg0: c0_2, arg1: 0, imm: 0, src_tok: 0 });
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_NONE, dst: 0, arg0: 5, arg1: 0, imm: |psi|::JUMP_NORMAL, src_tok: 0 });
     finish_block(ir, 4, f4);
 
     // Block 5 (H2): iv2 = read j; vn2 = read (n or m); c2 = iv2 < vn2; branch c2 ? B6 : B7
     let f5: u64 = next_inst(ir);
-    let iv2: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, p_j, 0, 0);
+    let iv2: u64 = emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, p_j, 0, 0);
     let bound2_place: u64 = match mode == 3u8 {
         true -> p_m,
         _ -> p_n
     };
-    let vn2: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, bound2_place, 0, 0);
-    let cond2: u64 = emit_val(ir, |fir|::OP_CMP_LT, |fir|::TY_BOOL, iv2, vn2, 0);
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_NONE, dst: 0, arg0: cond2, arg1: 6, imm: 7, src_tok: 0 });
+    let vn2: u64 = emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, bound2_place, 0, 0);
+    let cond2: u64 = emit_val(ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, iv2, vn2, 0);
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_NONE, dst: 0, arg0: cond2, arg1: 6, imm: 7, src_tok: 0 });
     finish_block(ir, 5, f5);
 
     // Block 6 (B2): vt = tmp[idx2]; vd = vt *% 2u8; dst[iv2] = vd; j = iv2 + 1; jump B5
     let f6: u64 = next_inst(ir);
     let idx2: u64 = match mode {
         1u8 -> {
-            let k1: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 1);
-            emit_val(ir, |fir|::OP_ADD_WRAP, |fir|::TY_U64, iv2, k1, |fir|::ARITH_WRAP)
+            let k1: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 1);
+            emit_val(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, iv2, k1, |psi|::ARITH_WRAP)
         },
         2u8 -> {
-            let k1: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 1);
-            emit_val(ir, |fir|::OP_SUB_WRAP, |fir|::TY_U64, iv2, k1, |fir|::ARITH_WRAP)
+            let k1: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 1);
+            emit_val(ir, |psi|::OP_SUB_WRAP, |psi|::TY_U64, iv2, k1, |psi|::ARITH_WRAP)
         },
         _ -> iv2
     };
-    let vt: u64 = emit_val(ir, |fir|::OP_SLICE_READ, |fir|::TY_U8, p_tmp, idx2, 0);
+    let vt: u64 = emit_val(ir, |psi|::OP_SLICE_READ, |psi|::TY_U8, p_tmp, idx2, 0);
     match mode == 4u8 {
         true -> {
-            _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_CALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 });
+            _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_CALL, type_id: |psi|::TY_UNIT, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 });
         },
         _ -> {
         }
     };
-    let c2_u8: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U8, 0, 0, 2);
-    let vd: u64 = emit_val(ir, |fir|::OP_MUL_TRAP, |fir|::TY_U8, vt, c2_u8, |fir|::ARITH_WRAP);
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_SLICE_WRITE, type_id: |fir|::TY_U8, dst: p_dst, arg0: iv2, arg1: vd, imm: 0, src_tok: 0 });
-    let c1_2: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 1);
-    let iv2_next: u64 = emit_val(ir, |fir|::OP_ADD_WRAP, |fir|::TY_U64, iv2, c1_2, |fir|::ARITH_WRAP);
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: p_j, arg0: iv2_next, arg1: 0, imm: 0, src_tok: 0 });
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_NONE, dst: 0, arg0: 5, arg1: 0, imm: |fir|::JUMP_NORMAL, src_tok: 0 });
+    let c2_u8: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U8, 0, 0, 2);
+    let vd: u64 = emit_val(ir, |psi|::OP_MUL_TRAP, |psi|::TY_U8, vt, c2_u8, |psi|::ARITH_WRAP);
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_SLICE_WRITE, type_id: |psi|::TY_U8, dst: p_dst, arg0: iv2, arg1: vd, imm: 0, src_tok: 0 });
+    let c1_2: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 1);
+    let iv2_next: u64 = emit_val(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, iv2, c1_2, |psi|::ARITH_WRAP);
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U64, dst: p_j, arg0: iv2_next, arg1: 0, imm: 0, src_tok: 0 });
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_NONE, dst: 0, arg0: 5, arg1: 0, imm: |psi|::JUMP_NORMAL, src_tok: 0 });
     finish_block(ir, 6, f6);
 
     // Block 7 (exit): return ()
     let f7: u64 = next_inst(ir);
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 });
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 });
     finish_block(ir, 7, f7);
 
     BuiltTwoLoops { p_tmp: p_tmp, p_dst: p_dst, v_sum: v_sum }
@@ -459,7 +459,7 @@ machine build_two_loop_cfg(
 // with 0 reloads of `tmp` (forwarded directly in SSA).
 machine t1_fuse_producer_consumer_ssa_forward(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     sc: @mutable |lf|::LoopFusionScratch
 )
@@ -474,9 +474,9 @@ machine t1_fuse_producer_consumer_ssa_forward(
     let st: |lf|::LoopFusionStats = |adm|::admit_fuse_counted_loops_with_scratch(hdr, ir, cs, sc);
 
     let h1_exit: u64 = term_imm(ir, 2);
-    let tmp_reads_b1: u64 = count_block_op_on_place(ir, 3, |fir|::OP_SLICE_READ, built.p_tmp);
-    let tmp_writes_b1: u64 = count_block_op_on_place(ir, 3, |fir|::OP_SLICE_WRITE, built.p_tmp);
-    let dst_writes_b1: u64 = count_block_op_on_place(ir, 3, |fir|::OP_SLICE_WRITE, built.p_dst);
+    let tmp_reads_b1: u64 = count_block_op_on_place(ir, 3, |psi|::OP_SLICE_READ, built.p_tmp);
+    let tmp_writes_b1: u64 = count_block_op_on_place(ir, 3, |psi|::OP_SLICE_WRITE, built.p_tmp);
+    let dst_writes_b1: u64 = count_block_op_on_place(ir, 3, |psi|::OP_SLICE_WRITE, built.p_dst);
     let mul_uses_sum: bool = block_has_mul_using_val(ir, 3, built.v_sum);
 
     require_true(hdr.ok && st.fused_pairs == 1u32 && st.forwarded_reads == 1u32 && st.eliminated_blocks == 3u32 && h1_exit == 7 && ir.blocks[4].inst_count == 0
@@ -487,7 +487,7 @@ machine t1_fuse_producer_consumer_ssa_forward(
 // constant trip count 16 fuses all 3 loops into 1 loop and forwards both intermediate reads.
 machine t2_fuse_three_way_chain_arrays(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     sc: @mutable |lf|::LoopFusionScratch
 )
@@ -496,109 +496,109 @@ machine t2_fuse_three_way_chain_arrays(
     terminates?
 {
     |arena|::reset_program(prog);
-    |fir|::reset_flat_ir(ir);
+    |psi|::reset_terminal_machine(ir);
     ir.ok = true;
-    ir.ret_type = |fir|::TY_UNIT;
+    ir.ret_type = |psi|::TY_UNIT;
     cs.ok = true;
 
-    let p_a: u64 = add_place(ir, |fir|::PLACE_PARAM, |fir|::TY_ARRAY, |fir|::TY_U8, 0u8);
-    let p_t1: u64 = add_place(ir, |fir|::PLACE_LOCAL, |fir|::TY_ARRAY, |fir|::TY_U8, 1u8);
-    let p_t2: u64 = add_place(ir, |fir|::PLACE_LOCAL, |fir|::TY_ARRAY, |fir|::TY_U8, 1u8);
-    let p_dst: u64 = add_place(ir, |fir|::PLACE_PARAM, |fir|::TY_ARRAY, |fir|::TY_U8, 1u8);
-    let p_iv: u64 = add_place(ir, |fir|::PLACE_LOCAL, |fir|::TY_U64, |fir|::TY_NONE, 1u8);
+    let p_a: u64 = add_place(ir, |psi|::PLACE_PARAM, |psi|::TY_ARRAY, |psi|::TY_U8, 0u8);
+    let p_t1: u64 = add_place(ir, |psi|::PLACE_LOCAL, |psi|::TY_ARRAY, |psi|::TY_U8, 1u8);
+    let p_t2: u64 = add_place(ir, |psi|::PLACE_LOCAL, |psi|::TY_ARRAY, |psi|::TY_U8, 1u8);
+    let p_dst: u64 = add_place(ir, |psi|::PLACE_PARAM, |psi|::TY_ARRAY, |psi|::TY_U8, 1u8);
+    let p_iv: u64 = add_place(ir, |psi|::PLACE_LOCAL, |psi|::TY_U64, |psi|::TY_NONE, 1u8);
 
     // B1 (P1): iv = 0; jump B2
     let f1: u64 = next_inst(ir);
-    let z1: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 0);
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: p_iv, arg0: z1, arg1: 0, imm: 0, src_tok: 0 });
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_NONE, dst: 0, arg0: 2, arg1: 0, imm: |fir|::JUMP_NORMAL, src_tok: 0 });
+    let z1: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0);
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U64, dst: p_iv, arg0: z1, arg1: 0, imm: 0, src_tok: 0 });
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_NONE, dst: 0, arg0: 2, arg1: 0, imm: |psi|::JUMP_NORMAL, src_tok: 0 });
     finish_block(ir, 1, f1);
 
     // B2 (H1): iv < 16 ? B3 : B4
     let f2: u64 = next_inst(ir);
-    let iv1: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, p_iv, 0, 0);
-    let n1: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 16);
-    let c1: u64 = emit_val(ir, |fir|::OP_CMP_LT, |fir|::TY_BOOL, iv1, n1, 0);
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_NONE, dst: 0, arg0: c1, arg1: 3, imm: 4, src_tok: 0 });
+    let iv1: u64 = emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, p_iv, 0, 0);
+    let n1: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 16);
+    let c1: u64 = emit_val(ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, iv1, n1, 0);
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_NONE, dst: 0, arg0: c1, arg1: 3, imm: 4, src_tok: 0 });
     finish_block(ir, 2, f2);
 
     // B3 (body1): t1[iv1] = a[iv1] +% 1u8; iv = iv1 + 1; jump B2
     let f3: u64 = next_inst(ir);
-    let va: u64 = emit_val(ir, |fir|::OP_INDEX_READ, |fir|::TY_U8, p_a, iv1, 0);
-    let k1: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U8, 0, 0, 1);
-    let v1: u64 = emit_val(ir, |fir|::OP_ADD_WRAP, |fir|::TY_U8, va, k1, |fir|::ARITH_WRAP);
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_INDEX_WRITE, type_id: |fir|::TY_U8, dst: p_t1, arg0: iv1, arg1: v1, imm: 0, src_tok: 0 });
-    let one1: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 1);
-    let iv1n: u64 = emit_val(ir, |fir|::OP_ADD_WRAP, |fir|::TY_U64, iv1, one1, |fir|::ARITH_WRAP);
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: p_iv, arg0: iv1n, arg1: 0, imm: 0, src_tok: 0 });
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_NONE, dst: 0, arg0: 2, arg1: 0, imm: |fir|::JUMP_NORMAL, src_tok: 0 });
+    let va: u64 = emit_val(ir, |psi|::OP_INDEX_READ, |psi|::TY_U8, p_a, iv1, 0);
+    let k1: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U8, 0, 0, 1);
+    let v1: u64 = emit_val(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U8, va, k1, |psi|::ARITH_WRAP);
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_INDEX_WRITE, type_id: |psi|::TY_U8, dst: p_t1, arg0: iv1, arg1: v1, imm: 0, src_tok: 0 });
+    let one1: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 1);
+    let iv1n: u64 = emit_val(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, iv1, one1, |psi|::ARITH_WRAP);
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U64, dst: p_iv, arg0: iv1n, arg1: 0, imm: 0, src_tok: 0 });
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_NONE, dst: 0, arg0: 2, arg1: 0, imm: |psi|::JUMP_NORMAL, src_tok: 0 });
     finish_block(ir, 3, f3);
 
     // B4 (bridge 1->2): iv = 0; jump B5
     let f4: u64 = next_inst(ir);
-    let z2: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 0);
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: p_iv, arg0: z2, arg1: 0, imm: 0, src_tok: 0 });
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_NONE, dst: 0, arg0: 5, arg1: 0, imm: |fir|::JUMP_NORMAL, src_tok: 0 });
+    let z2: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0);
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U64, dst: p_iv, arg0: z2, arg1: 0, imm: 0, src_tok: 0 });
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_NONE, dst: 0, arg0: 5, arg1: 0, imm: |psi|::JUMP_NORMAL, src_tok: 0 });
     finish_block(ir, 4, f4);
 
     // B5 (H2): iv < 16 ? B6 : B7
     let f5: u64 = next_inst(ir);
-    let iv2: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, p_iv, 0, 0);
-    let n2: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 16);
-    let c2: u64 = emit_val(ir, |fir|::OP_CMP_LT, |fir|::TY_BOOL, iv2, n2, 0);
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_NONE, dst: 0, arg0: c2, arg1: 6, imm: 7, src_tok: 0 });
+    let iv2: u64 = emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, p_iv, 0, 0);
+    let n2: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 16);
+    let c2: u64 = emit_val(ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, iv2, n2, 0);
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_NONE, dst: 0, arg0: c2, arg1: 6, imm: 7, src_tok: 0 });
     finish_block(ir, 5, f5);
 
     // B6 (body2): t2[iv2] = t1[iv2] +% 2u8; iv = iv2 + 1; jump B5
     let f6: u64 = next_inst(ir);
-    let vt1: u64 = emit_val(ir, |fir|::OP_INDEX_READ, |fir|::TY_U8, p_t1, iv2, 0);
-    let k2: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U8, 0, 0, 2);
-    let v2: u64 = emit_val(ir, |fir|::OP_ADD_WRAP, |fir|::TY_U8, vt1, k2, |fir|::ARITH_WRAP);
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_INDEX_WRITE, type_id: |fir|::TY_U8, dst: p_t2, arg0: iv2, arg1: v2, imm: 0, src_tok: 0 });
-    let one2: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 1);
-    let iv2n: u64 = emit_val(ir, |fir|::OP_ADD_WRAP, |fir|::TY_U64, iv2, one2, |fir|::ARITH_WRAP);
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: p_iv, arg0: iv2n, arg1: 0, imm: 0, src_tok: 0 });
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_NONE, dst: 0, arg0: 5, arg1: 0, imm: |fir|::JUMP_NORMAL, src_tok: 0 });
+    let vt1: u64 = emit_val(ir, |psi|::OP_INDEX_READ, |psi|::TY_U8, p_t1, iv2, 0);
+    let k2: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U8, 0, 0, 2);
+    let v2: u64 = emit_val(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U8, vt1, k2, |psi|::ARITH_WRAP);
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_INDEX_WRITE, type_id: |psi|::TY_U8, dst: p_t2, arg0: iv2, arg1: v2, imm: 0, src_tok: 0 });
+    let one2: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 1);
+    let iv2n: u64 = emit_val(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, iv2, one2, |psi|::ARITH_WRAP);
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U64, dst: p_iv, arg0: iv2n, arg1: 0, imm: 0, src_tok: 0 });
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_NONE, dst: 0, arg0: 5, arg1: 0, imm: |psi|::JUMP_NORMAL, src_tok: 0 });
     finish_block(ir, 6, f6);
 
     // B7 (bridge 2->3): iv = 0; jump B8
     let f7: u64 = next_inst(ir);
-    let z3: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 0);
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: p_iv, arg0: z3, arg1: 0, imm: 0, src_tok: 0 });
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_NONE, dst: 0, arg0: 8, arg1: 0, imm: |fir|::JUMP_NORMAL, src_tok: 0 });
+    let z3: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0);
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U64, dst: p_iv, arg0: z3, arg1: 0, imm: 0, src_tok: 0 });
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_NONE, dst: 0, arg0: 8, arg1: 0, imm: |psi|::JUMP_NORMAL, src_tok: 0 });
     finish_block(ir, 7, f7);
 
     // B8 (H3): iv < 16 ? B9 : B10
     let f8: u64 = next_inst(ir);
-    let iv3: u64 = emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, p_iv, 0, 0);
-    let n3: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 16);
-    let c3: u64 = emit_val(ir, |fir|::OP_CMP_LT, |fir|::TY_BOOL, iv3, n3, 0);
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_NONE, dst: 0, arg0: c3, arg1: 9, imm: 10, src_tok: 0 });
+    let iv3: u64 = emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, p_iv, 0, 0);
+    let n3: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 16);
+    let c3: u64 = emit_val(ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, iv3, n3, 0);
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_NONE, dst: 0, arg0: c3, arg1: 9, imm: 10, src_tok: 0 });
     finish_block(ir, 8, f8);
 
     // B9 (body3): dst[iv3] = t2[iv3] +% 3u8; iv = iv3 + 1; jump B8
     let f9: u64 = next_inst(ir);
-    let vt2: u64 = emit_val(ir, |fir|::OP_INDEX_READ, |fir|::TY_U8, p_t2, iv3, 0);
-    let k3: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U8, 0, 0, 3);
-    let v3: u64 = emit_val(ir, |fir|::OP_ADD_WRAP, |fir|::TY_U8, vt2, k3, |fir|::ARITH_WRAP);
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_INDEX_WRITE, type_id: |fir|::TY_U8, dst: p_dst, arg0: iv3, arg1: v3, imm: 0, src_tok: 0 });
-    let one3: u64 = emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 1);
-    let iv3n: u64 = emit_val(ir, |fir|::OP_ADD_WRAP, |fir|::TY_U64, iv3, one3, |fir|::ARITH_WRAP);
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: p_iv, arg0: iv3n, arg1: 0, imm: 0, src_tok: 0 });
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_NONE, dst: 0, arg0: 8, arg1: 0, imm: |fir|::JUMP_NORMAL, src_tok: 0 });
+    let vt2: u64 = emit_val(ir, |psi|::OP_INDEX_READ, |psi|::TY_U8, p_t2, iv3, 0);
+    let k3: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U8, 0, 0, 3);
+    let v3: u64 = emit_val(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U8, vt2, k3, |psi|::ARITH_WRAP);
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_INDEX_WRITE, type_id: |psi|::TY_U8, dst: p_dst, arg0: iv3, arg1: v3, imm: 0, src_tok: 0 });
+    let one3: u64 = emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 1);
+    let iv3n: u64 = emit_val(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, iv3, one3, |psi|::ARITH_WRAP);
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U64, dst: p_iv, arg0: iv3n, arg1: 0, imm: 0, src_tok: 0 });
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_NONE, dst: 0, arg0: 8, arg1: 0, imm: |psi|::JUMP_NORMAL, src_tok: 0 });
     finish_block(ir, 9, f9);
 
     // B10 (exit): return ()
     let f10: u64 = next_inst(ir);
-    _ = emit_raw(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 });
+    _ = emit_raw(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 });
     finish_block(ir, 10, f10);
 
     let hdr: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_X86_64, prog, ir, cs);
     let st: |lf|::LoopFusionStats = |adm|::admit_fuse_counted_loops_with_scratch(hdr, ir, cs, sc);
 
     let h1_exit: u64 = term_imm(ir, 2);
-    let t1_reads: u64 = count_block_op_on_place(ir, 3, |fir|::OP_INDEX_READ, p_t1);
-    let t2_reads: u64 = count_block_op_on_place(ir, 3, |fir|::OP_INDEX_READ, p_t2);
+    let t1_reads: u64 = count_block_op_on_place(ir, 3, |psi|::OP_INDEX_READ, p_t1);
+    let t2_reads: u64 = count_block_op_on_place(ir, 3, |psi|::OP_INDEX_READ, p_t2);
 
     require_true(hdr.ok && st.fused_pairs == 2u32 && st.forwarded_reads == 2u32 && st.eliminated_blocks == 6u32 && h1_exit == 10 && t1_reads == 0
         && t2_reads == 0);
@@ -607,7 +607,7 @@ machine t2_fuse_three_way_chain_arrays(
 // Test 3 (Negative): forward shifted stencil `tmp[j + 1]` refuses fusion.
 machine t3_refuse_shifted_forward_stencil(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     sc: @mutable |lf|::LoopFusionScratch
 )
@@ -627,7 +627,7 @@ machine t3_refuse_shifted_forward_stencil(
 // Test 4 (Negative): backward dependence `tmp[j - 1]` refuses fusion.
 machine t4_refuse_shifted_backward_dep(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     sc: @mutable |lf|::LoopFusionScratch
 )
@@ -647,7 +647,7 @@ machine t4_refuse_shifted_backward_dep(
 // Test 5 (Negative): mismatched trip count (`i < n` vs `j < m`) refuses fusion.
 machine t5_refuse_mismatched_trip_count(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     sc: @mutable |lf|::LoopFusionScratch
 )
@@ -667,7 +667,7 @@ machine t5_refuse_mismatched_trip_count(
 // Test 6 (Negative): in-loop OP_CALL, trapping arithmetic, and unchecked IR all fail closed.
 machine t6_refuse_call_trap_and_unchecked(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     sc: @mutable |lf|::LoopFusionScratch
 )

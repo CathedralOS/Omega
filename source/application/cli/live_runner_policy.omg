@@ -7,7 +7,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/arena_slab.omg as slab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
@@ -19,7 +19,7 @@ use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-ima
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/obj_verify.omg as ov;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64_arm64.omg;
-use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {omega_interpreter}/psi_memory.omg as pmem;
 use {omega_interpreter}/psi_host.omg as phost;
@@ -55,7 +55,7 @@ public machine handle_check(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     reaches |process_authority|::StandardOutput
@@ -84,7 +84,7 @@ public machine handle_run(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     reaches |process_authority|::StandardOutput
@@ -121,7 +121,7 @@ public machine handle_build(
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     blocks?
@@ -210,7 +210,7 @@ public machine report_load_fail(
     reaches |process_authority|::StandardError
     terminates?
 {
-    mutable ir_z: |fir|::FlatIR;
+    mutable ir_z: |psi|::TerminalMachine;
     mutable cs_z: |cst|::CheckState;
     ir_z.ok = true;
     ir_z.err_kind = 0;
@@ -1483,7 +1483,7 @@ public machine os_handle_check_loaded(
         reaches |process_authority|::StandardError
         terminates?
     {
-        mutable ir: |fir|::FlatIR;
+        mutable ir: |psi|::TerminalMachine;
         mutable cs: |cst|::CheckState;
         mutable ef: |sa_cor|::ExclFacts;
         ir.ok = true;
@@ -1607,7 +1607,7 @@ public machine os_exec_psi_module_with_host(
             }
         };
         transition res.outcome {
-            |psi|::PSI_OUTCOME_RETURNED -> psi_process_status(res.exit_code),
+            |psi_wire|::PSI_OUTCOME_RETURNED -> psi_process_status(res.exit_code),
             2 -> {
                 |lr_hlp|::report_err_simple("run", path, "psi work budget exhausted");
                 1
@@ -1875,7 +1875,7 @@ public machine os_handle_emit_psi_loaded(
     reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
-    mutable ir: |fir|::FlatIR;
+    mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
     mutable ef: |sa_cor|::ExclFacts;
     mutable pm: |pw_cod|::PsiModule;
@@ -1924,7 +1924,7 @@ public machine os_handle_emit_psi_loaded(
             |lr_hlp|::report_err_simple("--emit-psi", out_path, "encoded .psi exceeds --max-psi-output-bytes");
             1
         },
-        psi_buf.len <= |psi|::PSI_MAX_BYTES -> blocks? check_path(out_path, @psi_buf),
+        psi_buf.len <= |psi_wire|::PSI_MAX_BYTES -> blocks? check_path(out_path, @psi_buf),
         _ -> {
             |lr_hlp|::report_err_simple("--emit-psi", out_path, "encoded .psi exceeds buffer capacity");
             1
@@ -1934,7 +1934,7 @@ public machine os_handle_emit_psi_loaded(
         out_path: @[u8],
         psi_buf: @|pw_cod|::PsiBuffer
     ) -> i32
-        requires psi_buf.len <= |psi|::PSI_MAX_BYTES
+        requires psi_buf.len <= |psi_wire|::PSI_MAX_BYTES
         blocks?
         reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
@@ -1951,7 +1951,7 @@ public machine os_handle_emit_psi_loaded(
         out_path: @[u8],
         psi_buf: @|pw_cod|::PsiBuffer
     ) -> i32
-        requires psi_buf.len <= |psi|::PSI_MAX_BYTES && |bytes|::no_nul(out_path)
+        requires psi_buf.len <= |psi_wire|::PSI_MAX_BYTES && |bytes|::no_nul(out_path)
         blocks?
         reaches |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
         terminates?
@@ -1998,7 +1998,7 @@ public machine os_handle_psi_inspect_machine_loaded(
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError
         terminates?
     {
-        mutable ir: |fir|::FlatIR;
+        mutable ir: |psi|::TerminalMachine;
         mutable cs: |cst|::CheckState;
         mutable pm: |pw_cod|::PsiModule;
         ir.ok = true;
@@ -2066,7 +2066,7 @@ public machine os_handle_build_loaded(
         _ -> target
     };
     pol.prov.active_target = eff_target;
-    mutable ir: |fir|::FlatIR;
+    mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
     mutable ef: |sa_cor|::ExclFacts;
     mutable out: |obuf|::OutputBuffer;
@@ -2473,7 +2473,7 @@ public machine os_handle_psi_inspect_artifact(
         match input {
             |saved|::SavedInput::InterpreterModule { used } -> {
                 mutable pm: |pw_cod|::PsiModule;
-                match used <= |psi|::PSI_MAX_BYTES {
+                match used <= |psi_wire|::PSI_MAX_BYTES {
                     true -> decode_and_print(art_path, plan, used, @mutable psi_buf, @mutable pm),
                     _ -> reject(art_path, "invalid interpreter module")
                 }
@@ -2524,7 +2524,7 @@ public machine os_handle_psi_inspect_artifact(
         psi_buf: @mutable |pw_cod|::PsiBuffer,
         pm: @mutable |pw_cod|::PsiModule
     ) -> i32
-        requires count <= |psi|::PSI_MAX_BYTES
+        requires count <= |psi_wire|::PSI_MAX_BYTES
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError
         terminates?
     {
@@ -2537,9 +2537,9 @@ public machine os_handle_psi_inspect_artifact(
         psi_buf.ok = true;
         let max_in: u64 = match plan.has_max_psi_in {
             true -> plan.max_psi_input_bytes,
-            _ -> |psi|::PSI_MAX_BYTES
+            _ -> |psi_wire|::PSI_MAX_BYTES
         };
-        transition |psi|::decode_psi_module(psi_buf, max_in, pm) {
+        transition |psi_wire|::decode_psi_module(psi_buf, max_in, pm) {
             true -> print_art(art_path, plan, count, pm, dig),
             _ -> {
                 |lr_hlp|::report_err_simple("psi inspect", art_path, "invalid .psi artifact");
@@ -3121,7 +3121,7 @@ public machine fail_p2_named_ir(
     st: u8,
     ek: u8,
     pos: u64,
-    ir: @|fir|::FlatIR
+    ir: @|psi|::TerminalMachine
 ) -> bool
     terminates?
 {

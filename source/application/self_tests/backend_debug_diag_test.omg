@@ -4,18 +4,18 @@
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
-use {compiler_foundation}/flat_ir.omg as fir;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
-use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg as lower;
+use {compiler_psi}/psi.omg;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
+use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/unwind_debug.omg as ud;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg as pe64;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64_arm64.omg as pe64a;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg as elf64;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64_arm64.omg as elf64a;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/macho64_arm64.omg as macho;
 use cli/diagnostics.omg as diag;
@@ -23,48 +23,94 @@ use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
 use app_test_fixtures.omg as fix;
 
-machine rd_u16_le(b: @[u8], off: u64) -> u16
-requires off < 1000000, off + 2 <= b.length terminates? {
+machine rd_u16_le(
+    b: @[u8],
+    off: u64
+) -> u16
+    requires off < 1000000, off + 2 <= b.length
+    terminates?
+{
     (b[off] as u16) | ((b[off + 1] as u16) << 8)
 }
 
-machine rd_u32_le(b: @[u8], off: u64) -> u32
-requires off < 1000000, off + 4 <= b.length terminates? {
-    (b[off] as u32)
-        | ((b[off + 1] as u32) << 8)
-        | ((b[off + 2] as u32) << 16)
-        | ((b[off + 3] as u32) << 24)
+machine rd_u32_le(
+    b: @[u8],
+    off: u64
+) -> u32
+    requires off < 1000000, off + 4 <= b.length
+    terminates?
+{
+    (b[off] as u32) | ((b[off + 1] as u32) << 8) | ((b[off + 2] as u32) << 16) | ((b[off + 3] as u32) << 24)
 }
 
-machine slice_contains(hay: @[u8], hay_len: u64, needle: @[u8]) -> bool terminates? {
-    let lim: u64 = match hay_len <= hay.length { true -> hay_len, _ -> hay.length };
+machine slice_contains(
+    hay: @[u8],
+    hay_len: u64,
+    needle: @[u8]
+) -> bool
+    terminates?
+{
+    let lim: u64 = match hay_len <= hay.length {
+        true -> hay_len,
+        _ -> hay.length
+    };
     transition lim <= 1000000 && lim <= hay.length && needle.length > 0 && needle.length <= lim {
         true -> walk(hay, lim, needle, 0),
         _ -> false
     }
-    machine walk(hay: @[u8], lim: u64, needle: @[u8], i: u64) -> bool
-    requires lim <= 1000000, lim <= hay.length, needle.length <= lim terminates? {
+    machine walk(
+        hay: @[u8],
+        lim: u64,
+        needle: @[u8],
+        i: u64
+    ) -> bool
+        requires lim <= 1000000, lim <= hay.length, needle.length <= lim
+        terminates?
+    {
         transition i <= lim && needle.length <= lim - i {
             true -> check_at(hay, lim, needle, i),
             _ -> false
         }
     }
-    machine check_at(hay: @[u8], lim: u64, needle: @[u8], i: u64) -> bool
-    requires lim <= 1000000, lim <= hay.length, needle.length <= lim, i <= lim, needle.length <= lim - i terminates? {
+    machine check_at(
+        hay: @[u8],
+        lim: u64,
+        needle: @[u8],
+        i: u64
+    ) -> bool
+        requires lim <= 1000000, lim <= hay.length, needle.length <= lim, i <= lim, needle.length <= lim - i
+        terminates?
+    {
         transition cmp(hay, lim, needle, i, 0) {
             true -> true,
             _ -> walk(hay, lim, needle, i + 1)
         }
     }
-    machine cmp(hay: @[u8], lim: u64, needle: @[u8], base: u64, j: u64) -> bool
-    requires lim <= 1000000, lim <= hay.length, base <= lim, needle.length <= lim - base terminates? {
+    machine cmp(
+        hay: @[u8],
+        lim: u64,
+        needle: @[u8],
+        base: u64,
+        j: u64
+    ) -> bool
+        requires lim <= 1000000, lim <= hay.length, base <= lim, needle.length <= lim - base
+        terminates?
+    {
         transition j < needle.length {
             true -> step_c(hay, lim, needle, base, j),
             _ -> true
         }
     }
-    machine step_c(hay: @[u8], lim: u64, needle: @[u8], base: u64, j: u64) -> bool
-    requires lim <= 1000000, lim <= hay.length, base <= lim, needle.length <= lim - base, j < needle.length terminates? {
+    machine step_c(
+        hay: @[u8],
+        lim: u64,
+        needle: @[u8],
+        base: u64,
+        j: u64
+    ) -> bool
+        requires lim <= 1000000, lim <= hay.length, base <= lim, needle.length <= lim - base, j < needle.length
+        terminates?
+    {
         let idx: u64 = base + j;
         transition hay[idx] == needle[j] {
             true -> cmp(hay, lim, needle, base, j + 1),
@@ -75,7 +121,10 @@ machine slice_contains(hay: @[u8], hay_len: u64, needle: @[u8]) -> bool terminat
 
 // --- G1: Target-Neutral UnwindTable, LineMapTable & LineCursor (LF & CRLF) ---
 
-machine test_g1_target_neutral_tables() -> bool terminates? {
+machine test_g1_target_neutral_tables(
+) -> bool
+    terminates?
+{
     mutable ut: |ud|::UnwindTable;
     mutable lm: |ud|::LineMapTable;
     // O(1) clean skip when dirty == 0:
@@ -89,7 +138,7 @@ machine test_g1_target_neutral_tables() -> bool terminates? {
     // LineCursor on mixed LF + CRLF:
     let src_lf: [u8; 16] = "line1\nline2\nend!";
     let c0: |ud|::LineCursor = |ud|::line_cursor_init();
-    let c1: |ud|::LineCursor = |ud|::line_cursor_advance(@src_lf[..], c0, 6);  // 'l' of line2 -> line 2, col 1
+    let c1: |ud|::LineCursor = |ud|::line_cursor_advance(@src_lf[..], c0, 6); // 'l' of line2 -> line 2, col 1
     let c2: |ud|::LineCursor = |ud|::line_cursor_advance(@src_lf[..], c1, 14); // 'd' of end!  -> line 3, col 3
 
     let src_crlf: [u8; 14] = "aa\r\nbb\r\ncc_end";
@@ -102,15 +151,9 @@ machine test_g1_target_neutral_tables() -> bool terminates? {
     // Negative twin: decreasing code_offset rejected:
     let neg_l: bool = !|ud|::record_line_entry(@mutable lm, 4, 3, 1, 0);
 
-    ok_u1 && ok_u2 && neg_u
-        && ut.dirty == 1 && ut.count == 2
-        && ut.is_leaf[0] == 1 && ut.prologue_size[0] == 0
-        && ut.is_leaf[1] == 0 && ut.prologue_size[1] == 11 && ut.stack_alloc_bytes[1] == 48
-        && c1.line == 2 && c1.col == 1
-        && c2.line == 3 && c2.col == 3
-        && r1.line == 2 && r1.col == 1
-        && r2.line == 3 && r2.col == 2
-        && ok_l1 && ok_l2 && ok_dup && lm.count == 2 && neg_l
+    ok_u1 && ok_u2 && neg_u && ut.dirty == 1 && ut.count == 2 && ut.is_leaf[0] == 1 && ut.prologue_size[0] == 0 && ut.is_leaf[1] == 0 && ut.prologue_size[1] == 11
+        && ut.stack_alloc_bytes[1] == 48 && c1.line == 2 && c1.col == 1 && c2.line == 3 && c2.col == 3 && r1.line == 2 && r1.col == 1 && r2.line == 3
+        && r2.col == 2 && ok_l1 && ok_l2 && ok_dup && lm.count == 2 && neg_l
 }
 
 // --- G2: Windows PE64 x86-64 .pdata/.xdata + CodeView RSDS/DEBUG_S_LINES ---
@@ -118,10 +161,12 @@ machine test_g1_target_neutral_tables() -> bool terminates? {
 machine test_g2_pe64_x64_debug(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable ut: |ud|::UnwindTable;
     mutable lm: |ud|::LineMapTable;
     mutable img: |pe64|::Pe64Image;
@@ -130,11 +175,8 @@ machine test_g2_pe64_x64_debug(
     |emit|::reset_output(out);
 
     let src: [u8; 64] = "machine main() -> u8 {\n    let x: u8 = 20;\n    x + 22\n}         ";
-    let ok_c: bool = |index|::scan_file(@src[..], ts, prog)
-        && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
-        && |chk|::check_machine(prog, ir, cs)
-        && |emit|::emit_x64_append_debug(@src[..], prog, ir, cs, |emit|::ABI_WIN64, 0, out, @mutable ut, @mutable lm)
-        && |emit|::patch_call_fixups(out);
+    let ok_c: bool = |index|::scan_file(@src[..], ts, prog) && |lower|::lower_machine(@src[..], prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |emit|::emit_x64_append_debug(@src[..], prog, ir, cs, |emit|::ABI_WIN64, 0, out, @mutable ut, @mutable lm) && |emit|::patch_call_fixups(out);
     let pdb: [u8; 9] = "omega.pdb";
     // Negative twin first (img is still ZII, O(1) reset): bad main_decl_id (0) refused:
     let neg: bool = !|pe64|::emit_pe64_debug(out, 0, @ut, @lm, @pdb[..], @mutable img);
@@ -143,23 +185,19 @@ machine test_g2_pe64_x64_debug(
     let nsects: u16 = rd_u16_le(@img.bytes[..], 134);
     let sz_hdrs: u32 = rd_u32_le(@img.bytes[..], 212);
     let dd3_rva: u32 = rd_u32_le(@img.bytes[..], 288);
-    let dd3_sz: u32  = rd_u32_le(@img.bytes[..], 292);
+    let dd3_sz: u32 = rd_u32_le(@img.bytes[..], 292);
     let dd6_rva: u32 = rd_u32_le(@img.bytes[..], 312);
-    let dd6_sz: u32  = rd_u32_le(@img.bytes[..], 316);
+    let dd6_sz: u32 = rd_u32_le(@img.bytes[..], 316);
     // .pdata entry 0 at 0xFE00 (65024): BeginAddress == 0x1012 (4114), UnwindInfoRVA == 0x13000 (77824)
     let rf_beg: u32 = rd_u32_le(@img.bytes[..], 65024);
-    let rf_ui: u32  = rd_u32_le(@img.bytes[..], 65032);
+    let rf_ui: u32 = rd_u32_le(@img.bytes[..], 65032);
     // UNWIND_INFO v1 byte at 0x10000 (65536) == 1
-    let ui_ver: u8  = img.bytes[65536];
+    let ui_ver: u8 = img.bytes[65536];
     // CodeView "RSDS" at 0x10200 + 28 (66076):
-    let rsds: u32   = rd_u32_le(@img.bytes[..], 66076);
+    let rsds: u32 = rd_u32_le(@img.bytes[..], 66076);
 
-    ok_pe && nsects == 5 && sz_hdrs == 1024
-        && dd3_rva == 73728 && dd3_sz == 12
-        && dd6_rva == 78336 && dd6_sz == 28
-        && rf_beg == 4114 && rf_ui == 77824
-        && ui_ver == 1 && rsds == 1396986706u32
-        && neg
+    ok_pe && nsects == 5 && sz_hdrs == 1024 && dd3_rva == 73728 && dd3_sz == 12 && dd6_rva == 78336 && dd6_sz == 28 && rf_beg == 4114 && rf_ui == 77824
+        && ui_ver == 1 && rsds == 1396986706u32 && neg
 }
 
 // --- G3: Windows PE64 ARM64 8B RUNTIME_FUNCTION + ARM64 .xdata ---
@@ -167,10 +205,12 @@ machine test_g2_pe64_x64_debug(
 machine test_g3_pe64_arm64_debug(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable ut: |ud|::UnwindTable;
     mutable lm: |ud|::LineMapTable;
     mutable img: |pe64a|::Pe64Arm64Image;
@@ -179,27 +219,22 @@ machine test_g3_pe64_arm64_debug(
     |emit|::reset_output(out);
 
     let src: [u8; 40] = "machine main() -> u8 {\n    40 + 2\n}     ";
-    let ok_c: bool = |index|::scan_file(@src[..], ts, prog)
-        && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
-        && |chk|::check_machine(prog, ir, cs)
-        && |a64|::emit_arm64_append_debug(@src[..], prog, ir, cs, |a64|::ABI_WIN_ARM64, 0, out, @mutable ut, @mutable lm)
-        && |a64|::patch_arm64_fixups(out);
+    let ok_c: bool = |index|::scan_file(@src[..], ts, prog) && |lower|::lower_machine(@src[..], prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |a64|::emit_arm64_append_debug(@src[..], prog, ir, cs, |a64|::ABI_WIN_ARM64, 0, out, @mutable ut, @mutable lm) && |a64|::patch_arm64_fixups(out);
     let pdb: [u8; 11] = "omega64.pdb";
-    let neg: bool    = !|pe64a|::emit_pe64_arm64_debug(out, 0, @ut, @lm, @pdb[..], @mutable img);
+    let neg: bool = !|pe64a|::emit_pe64_arm64_debug(out, 0, @ut, @lm, @pdb[..], @mutable img);
     let ok_pe: bool = ok_c && |pe64a|::emit_pe64_arm64_debug(out, 1, @ut, @lm, @pdb[..], @mutable img);
 
-    let mach: u16    = rd_u16_le(@img.bytes[..], 132);
+    let mach: u16 = rd_u16_le(@img.bytes[..], 132);
     let sz_hdrs: u32 = rd_u32_le(@img.bytes[..], 212);
-    let dd3_sz: u32  = rd_u32_le(@img.bytes[..], 292);
-    let rf_beg: u32  = rd_u32_le(@img.bytes[..], 65024);
-    let rf_ui: u32   = rd_u32_le(@img.bytes[..], 65028);
+    let dd3_sz: u32 = rd_u32_le(@img.bytes[..], 292);
+    let rf_beg: u32 = rd_u32_le(@img.bytes[..], 65024);
+    let rf_ui: u32 = rd_u32_le(@img.bytes[..], 65028);
     let xdata_hdr: u32 = rd_u32_le(@img.bytes[..], 65536);
-    let rsds: u32    = rd_u32_le(@img.bytes[..], 66076);
+    let rsds: u32 = rd_u32_le(@img.bytes[..], 66076);
 
-    ok_pe && mach == |pe64a|::IMAGE_FILE_MACHINE_ARM64 && sz_hdrs == 1024
-        && dd3_sz == 8 && rf_beg == 4120 && rf_ui == 77824
-        && (xdata_hdr & 2097152u32) != 0 && rsds == 1396986706u32
-        && neg
+    ok_pe && mach == |pe64a|::IMAGE_FILE_MACHINE_ARM64 && sz_hdrs == 1024 && dd3_sz == 8 && rf_beg == 4120 && rf_ui == 77824 && (xdata_hdr & 2097152u32) != 0
+        && rsds == 1396986706u32 && neg
 }
 
 // --- G4: Linux ELF64 x86-64 & ARM64 DWARF .eh_frame + .debug_line + 5-entry Shdr ---
@@ -207,10 +242,12 @@ machine test_g3_pe64_arm64_debug(
 machine test_g4_elf64_x64_part(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable ut: |ud|::UnwindTable;
     mutable lm: |ud|::LineMapTable;
     mutable img: |elf64|::Elf64Image;
@@ -219,15 +256,12 @@ machine test_g4_elf64_x64_part(
     |emit|::reset_output(out);
 
     let src: [u8; 40] = "machine main() -> u8 {\n    40 + 2\n}     ";
-    let ok_c: bool = |index|::scan_file(@src[..], ts, prog)
-        && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
-        && |chk|::check_machine(prog, ir, cs)
-        && |emit|::emit_x64_append_debug(@src[..], prog, ir, cs, |emit|::ABI_SYSV64, 0, out, @mutable ut, @mutable lm)
-        && |emit|::patch_call_fixups(out);
+    let ok_c: bool = |index|::scan_file(@src[..], ts, prog) && |lower|::lower_machine(@src[..], prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |emit|::emit_x64_append_debug(@src[..], prog, ir, cs, |emit|::ABI_SYSV64, 0, out, @mutable ut, @mutable lm) && |emit|::patch_call_fixups(out);
     let fname: [u8; 8] = "main.omg";
     let ok_elf: bool = ok_c && |elf64|::emit_elf64_debug(out, 1, @ut, @lm, @fname[..], @mutable img);
 
-    let shnum: u16    = rd_u16_le(@img.bytes[..], 60);
+    let shnum: u16 = rd_u16_le(@img.bytes[..], 60);
     let shstrndx: u16 = rd_u16_le(@img.bytes[..], 62);
     let s_eh: [u8; 9] = ".eh_frame";
     let s_dl: [u8; 11] = ".debug_line";
@@ -243,10 +277,12 @@ machine test_g4_elf64_x64_part(
 machine test_g4_elf64_arm64_part(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable ut: |ud|::UnwindTable;
     mutable lm: |ud|::LineMapTable;
     mutable img: |elf64a|::Elf64Arm64Image;
@@ -255,16 +291,13 @@ machine test_g4_elf64_arm64_part(
     |emit|::reset_output(out);
 
     let src: [u8; 40] = "machine main() -> u8 {\n    40 + 2\n}     ";
-    let ok_c: bool = |index|::scan_file(@src[..], ts, prog)
-        && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
-        && |chk|::check_machine(prog, ir, cs)
-        && |a64|::emit_arm64_append_debug(@src[..], prog, ir, cs, |a64|::ABI_AAPCS64, 0, out, @mutable ut, @mutable lm)
-        && |a64|::patch_arm64_fixups(out);
+    let ok_c: bool = |index|::scan_file(@src[..], ts, prog) && |lower|::lower_machine(@src[..], prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |a64|::emit_arm64_append_debug(@src[..], prog, ir, cs, |a64|::ABI_AAPCS64, 0, out, @mutable ut, @mutable lm) && |a64|::patch_arm64_fixups(out);
     let fname: [u8; 8] = "main.omg";
     let ok_elf: bool = ok_c && |elf64a|::emit_elf64_arm64_debug(out, 1, @ut, @lm, @fname[..], @mutable img);
 
-    let mach: u16     = rd_u16_le(@img.bytes[..], 18);
-    let shnum: u16    = rd_u16_le(@img.bytes[..], 60);
+    let mach: u16 = rd_u16_le(@img.bytes[..], 18);
+    let shnum: u16 = rd_u16_le(@img.bytes[..], 60);
     let shstrndx: u16 = rd_u16_le(@img.bytes[..], 62);
     let s_eh: [u8; 9] = ".eh_frame";
     let s_dl: [u8; 11] = ".debug_line";
@@ -278,12 +311,13 @@ machine test_g4_elf64_arm64_part(
 machine test_g4_elf64_debug(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> bool terminates? {
-    test_g4_elf64_x64_part(ts, prog, ir, cs, out)
-        && test_g4_elf64_arm64_part(ts, prog, ir, cs, out)
+) -> bool
+    terminates?
+{
+    test_g4_elf64_x64_part(ts, prog, ir, cs, out) && test_g4_elf64_arm64_part(ts, prog, ir, cs, out)
 }
 
 // --- G5: macOS ARM64 Mach-O __TEXT,__eh_frame + __DWARF,__debug_line + SHA-256 Tamper Twin ---
@@ -291,10 +325,12 @@ machine test_g4_elf64_debug(
 machine test_g5_macho64_debug(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable ut: |ud|::UnwindTable;
     mutable lm: |ud|::LineMapTable;
     mutable img: |macho|::MachO64Arm64Image;
@@ -303,21 +339,18 @@ machine test_g5_macho64_debug(
     |emit|::reset_output(out);
 
     let src: [u8; 40] = "machine main() -> u8 {\n    40 + 2\n}     ";
-    let ok_c: bool = |index|::scan_file(@src[..], ts, prog)
-        && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
-        && |chk|::check_machine(prog, ir, cs)
-        && |a64|::emit_arm64_append_debug(@src[..], prog, ir, cs, |a64|::ABI_AAPCS64, 0, out, @mutable ut, @mutable lm)
-        && |a64|::patch_arm64_fixups(out);
+    let ok_c: bool = |index|::scan_file(@src[..], ts, prog) && |lower|::lower_machine(@src[..], prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |a64|::emit_arm64_append_debug(@src[..], prog, ir, cs, |a64|::ABI_AAPCS64, 0, out, @mutable ut, @mutable lm) && |a64|::patch_arm64_fixups(out);
     let fname: [u8; 8] = "main.omg";
     let ok_m: bool = ok_c && |macho|::emit_macho64_arm64_debug(out, 1, @ut, @lm, @fname[..], @mutable img);
 
-    let ncmds: u32     = rd_u32_le(@img.bytes[..], 16);
+    let ncmds: u32 = rd_u32_le(@img.bytes[..], 16);
     let tx_nsects: u32 = rd_u32_le(@img.bytes[..], 168);
     let dw_nsects: u32 = rd_u32_le(@img.bytes[..], 544);
     // Active pages 0 (headers), 4 (__text), 12 (__eh_frame), 14 (__debug_line) all differ from zero-page (page 1):
-    let p0_w0: u32  = rd_u32_le(@img.bytes[..], 65656);
-    let p1_w0: u32  = rd_u32_le(@img.bytes[..], 65688);
-    let p4_w0: u32  = rd_u32_le(@img.bytes[..], 65784);
+    let p0_w0: u32 = rd_u32_le(@img.bytes[..], 65656);
+    let p1_w0: u32 = rd_u32_le(@img.bytes[..], 65688);
+    let p4_w0: u32 = rd_u32_le(@img.bytes[..], 65784);
     let p14_w0: u32 = rd_u32_le(@img.bytes[..], 66104);
     let active_pages_ok: bool = p0_w0 != p1_w0 && p4_w0 != p1_w0 && p14_w0 != p1_w0;
     // Full SHA-256 verification of __TEXT,__eh_frame (page 12), then 1-bit tamper negative twin:
@@ -325,8 +358,7 @@ machine test_g5_macho64_debug(
     img.bytes[49156] = img.bytes[49156] ^ 1;
     let tamper_eh_caught: bool = !|macho|::verify_macho64_page_sig(@img, 12);
 
-    ok_m && ncmds == 9 && tx_nsects == 2 && dw_nsects == 1
-        && active_pages_ok && sig_p12 && tamper_eh_caught
+    ok_m && ncmds == 9 && tx_nsects == 2 && dw_nsects == 1 && active_pages_ok && sig_p12 && tamper_eh_caught
 }
 
 // --- G6: Human-Readable Diagnostics Renderer (`RC-DIAGNOSTICS`) ---
@@ -334,9 +366,11 @@ machine test_g5_macho64_debug(
 machine test_g6_diagnostics_renderer(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     let src_lf: [u8; 36] = "machine main() -> u8 {\n    250 + 20}";
     let sp_lf: |diag|::LineSpan = |diag|::resolve_line_col(@src_lf[..], 27); // '2' of 250 -> line 2, col 5
     let src_crlf: [u8; 18] = "line1\r\n    err_tok";
@@ -346,7 +380,7 @@ machine test_g6_diagnostics_renderer(
     let ok_fmt: bool = |diag|::format_diagnostic("app.omg", @src_lf[..], 27, 3, 4, @mutable buf);
     let want_hdr: [u8; 22] = "app.omg:2:5: error[E4]";
     let want_msg: [u8; 29] = "integer addition may overflow";
-    let want_car: [u8; 3]  = "^^^";
+    let want_car: [u8; 3] = "^^^";
     let has_hdr: bool = slice_contains(@buf.bytes[..], buf.len, @want_hdr[..]);
     let has_msg: bool = slice_contains(@buf.bytes[..], buf.len, @want_msg[..]);
     let has_car: bool = slice_contains(@buf.bytes[..], buf.len, @want_car[..]);
@@ -356,9 +390,8 @@ machine test_g6_diagnostics_renderer(
     let bad_ok: bool = |cli|::cli_check_source_diag("bad.omg", @src_lf[..], ts, prog, ir, cs, @mutable cli_buf);
     let bad_diag_ok: bool = cli_buf.ok && cli_buf.len > 0;
     let want_bad: [u8; 10] = "bad.omg:2:";
-    let want_e4: [u8; 9]   = "error[E4]";
-    let has_bad: bool = slice_contains(@cli_buf.bytes[..], cli_buf.len, @want_bad[..])
-        && slice_contains(@cli_buf.bytes[..], cli_buf.len, @want_e4[..]);
+    let want_e4: [u8; 9] = "error[E4]";
+    let has_bad: bool = slice_contains(@cli_buf.bytes[..], cli_buf.len, @want_bad[..]) && slice_contains(@cli_buf.bytes[..], cli_buf.len, @want_e4[..]);
 
     // Positive twin: valid program passes with empty diagnostic buffer:
     let good_src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
@@ -366,17 +399,16 @@ machine test_g6_diagnostics_renderer(
     let unk_msg: @[u8] = |diag|::chk_message(250);
     let max_msg: @[u8] = |diag|::chk_message(181);
 
-    sp_lf.line == 2 && sp_lf.col == 5
-        && sp_crlf.line == 2 && sp_crlf.col == 5
-        && ok_fmt && has_hdr && has_msg && has_car
-        && !bad_ok && bad_diag_ok && has_bad
-        && good_ok && cli_buf.len == 0
-        && unk_msg.length > 0 && max_msg.length > 0
+    sp_lf.line == 2 && sp_lf.col == 5 && sp_crlf.line == 2 && sp_crlf.col == 5 && ok_fmt && has_hdr && has_msg && has_car && !bad_ok && bad_diag_ok
+        && has_bad && good_ok && cli_buf.len == 0 && unk_msg.length > 0 && max_msg.length > 0
 }
 
 // --- G7: Parallel Package Wave Scheduler (4-Package Diamond & Cycle Refusal) ---
 
-machine test_g7_package_wave_scheduler() -> bool terminates? {
+machine test_g7_package_wave_scheduler(
+) -> bool
+    terminates?
+{
     mutable q: |sa_cor|::PackageJobQueue;
     |cli|::reset_job_queue(@mutable q);
     // 4-package diamond: 0 (root); 1 & 2 depend on 0; 3 depends on 1 & 2:
@@ -395,9 +427,7 @@ machine test_g7_package_wave_scheduler() -> bool terminates? {
 
     // Run full diamond via WorkerExecutor trait (`SequentialExecutor`):
     |cli|::reset_job_queue(@mutable q);
-    let _r0: bool = |cli|::enqueue_pkg_job(@mutable q, 100, 0)
-        && |cli|::enqueue_pkg_job(@mutable q, 101, 1)
-        && |cli|::enqueue_pkg_job(@mutable q, 102, 1)
+    let _r0: bool = |cli|::enqueue_pkg_job(@mutable q, 100, 0) && |cli|::enqueue_pkg_job(@mutable q, 101, 1) && |cli|::enqueue_pkg_job(@mutable q, 102, 1)
         && |cli|::enqueue_pkg_job(@mutable q, 103, 6);
     let wave_cnt: u64 = |cli|::run_package_waves(@mutable q);
 
@@ -407,13 +437,9 @@ machine test_g7_package_wave_scheduler() -> bool terminates? {
     let cyc_w: |sa_cor|::WaveBatch = |cli|::schedule_next_wave(@q);
     let cyc_cnt: u64 = |cli|::run_package_waves(@mutable q);
 
-    e0 && e1 && e2 && e3
-        && w1.status == |cli|::WAVE_READY && w1.count == 1 && w1.jobs[0] == 0
-        && w2.status == |cli|::WAVE_READY && w2.count == 2 && w2.jobs[0] == 1 && w2.jobs[1] == 2
-        && w3.status == |cli|::WAVE_READY && w3.count == 1 && w3.jobs[0] == 3
-        && w4.status == |cli|::WAVE_COMPLETE
-        && wave_cnt == 3
-        && cyc_w.status == |cli|::WAVE_CYCLE_ERR && cyc_cnt == 0
+    e0 && e1 && e2 && e3 && w1.status == |cli|::WAVE_READY && w1.count == 1 && w1.jobs[0] == 0 && w2.status == |cli|::WAVE_READY && w2.count == 2
+        && w2.jobs[0] == 1 && w2.jobs[1] == 2 && w3.status == |cli|::WAVE_READY && w3.count == 1 && w3.jobs[0] == 3 && w4.status == |cli|::WAVE_COMPLETE
+        && wave_cnt == 3 && cyc_w.status == |cli|::WAVE_CYCLE_ERR && cyc_cnt == 0
 }
 
 // --- G8: End-to-End Multi-Function Line + Unwind Pipeline (Frameless Leaf + Framed Caller) ---
@@ -421,10 +447,12 @@ machine test_g7_package_wave_scheduler() -> bool terminates? {
 machine test_g8_e2e_multi_fn_unwind_line(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable ut: |ud|::UnwindTable;
     mutable lm: |ud|::LineMapTable;
     mutable img: |pe64|::Pe64Image;
@@ -434,15 +462,28 @@ machine test_g8_e2e_multi_fn_unwind_line(
 
     let src: [u8; 96] = "machine dbl(a: u8) -> u8 requires a <= 100 {\n    a + a\n}\nmachine main() -> u8 {\n    dbl(21)\n}   ";
     let ok_s: bool = |index|::scan_file(@src[..], ts, prog);
-    let ok_1: bool = ok_s
-        && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
-        && |chk|::check_machine(prog, ir, cs)
-        && |emit|::emit_x64_append_debug(@src[..], prog, ir, cs, |emit|::ABI_WIN64, 0, out, @mutable ut, @mutable lm);
-    let ok_2: bool = ok_1
-        && |lower|::lower_machine(@src[..], prog, 2, ts, ir)
-        && |chk|::check_machine(prog, ir, cs)
-        && |emit|::emit_x64_append_debug(@src[..], prog, ir, cs, |emit|::ABI_WIN64, 0, out, @mutable ut, @mutable lm)
-        && |emit|::patch_call_fixups(out);
+    let ok_1: bool = ok_s && |lower|::lower_machine(@src[..], prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs) && |emit|::emit_x64_append_debug(
+        @src[..],
+        prog,
+        ir,
+        cs,
+        |emit|::ABI_WIN64,
+        0,
+        out,
+        @mutable ut,
+        @mutable lm
+    );
+    let ok_2: bool = ok_1 && |lower|::lower_machine(@src[..], prog, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && |emit|::emit_x64_append_debug(
+        @src[..],
+        prog,
+        ir,
+        cs,
+        |emit|::ABI_WIN64,
+        0,
+        out,
+        @mutable ut,
+        @mutable lm
+    ) && |emit|::patch_call_fixups(out);
     let pdb: [u8; 9] = "multi.pdb";
     let ok_pe: bool = ok_2 && |pe64|::emit_pe64_debug(out, 2, @ut, @lm, @pdb[..], @mutable img);
     let dd3_sz: u32 = rd_u32_le(@img.bytes[..], 292);
@@ -451,12 +492,8 @@ machine test_g8_e2e_multi_fn_unwind_line(
     cs.ok = false;
     let neg_unchecked: bool = !|emit|::emit_x64_append_debug(@src[..], prog, ir, cs, |emit|::ABI_WIN64, 0, out, @mutable ut, @mutable lm);
 
-    ok_pe && ut.count == 2
-        && ut.is_leaf[0] == 1 && ut.prologue_size[0] == 0
-        && ut.is_leaf[1] == 0 && ut.prologue_size[1] == 11
-        && lm.count >= 2 && lm.line[1] > lm.line[0]
-        && dd3_sz == 24
-        && neg_unchecked
+    ok_pe && ut.count == 2 && ut.is_leaf[0] == 1 && ut.prologue_size[0] == 0 && ut.is_leaf[1] == 0 && ut.prologue_size[1] == 11 && lm.count >= 2
+        && lm.line[1] > lm.line[0] && dd3_sz == 24 && neg_unchecked
 }
 
 machine m22_g1_target_neutral_tables()
@@ -470,7 +507,7 @@ machine m22_g1_target_neutral_tables()
 machine m22_g2_pe64_x64_debug(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )
@@ -484,7 +521,7 @@ machine m22_g2_pe64_x64_debug(
 machine m22_g3_pe64_arm64_debug(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )
@@ -498,7 +535,7 @@ machine m22_g3_pe64_arm64_debug(
 machine m22_g4_elf64_debug(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )
@@ -512,7 +549,7 @@ machine m22_g4_elf64_debug(
 machine m22_g5_macho64_debug(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )
@@ -526,7 +563,7 @@ machine m22_g5_macho64_debug(
 machine m22_g6_diagnostics_renderer(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgIrCsTests::run
@@ -547,7 +584,7 @@ machine m22_g7_package_wave_scheduler()
 machine m22_g8_e2e_multi_fn_unwind_line(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )

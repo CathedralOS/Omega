@@ -4,58 +4,56 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_tables.omg as tables;
 use {compiler_foundation}/program_ops.omg as pops;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use representations/mono_core.omg as mcor;
-use pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
+use pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
 
-machine test_index_file(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
+machine test_index_file(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
     let src: [u8; 104] = "use math.omg as m; public data Pair { a: u32; b: u32; } public machine f(p: Pair) -> u32 { { p.a+p.b } }";
     let ok: bool = |index|::scan_file(@src[..], ts, prog);
-    ok
-        && prog.ok
-        && ts.count == 0
-        && prog.import_count == 1
-        && prog.imports[1].path_start == 4
-        && prog.imports[1].path_len == 8
-        && prog.imports[1].alias_start == 16
-        && prog.imports[1].alias_len == 1
-        && prog.decl_count == 2
-        && prog.decls[1].kind == |arena|::DECL_DATA
-        && prog.decls[1].member_count == 2
-        && prog.decls[2].kind == |arena|::DECL_MACHINE
-        && prog.decls[2].param_count == 1
-        && prog.decls[2].ret_type_len == 3
-        && prog.decls[2].body_start == 89
+    ok && prog.ok && ts.count == 0 && prog.import_count == 1 && prog.imports[1].path_start == 4 && prog.imports[1].path_len == 8 && prog.imports[1].alias_start == 16
+        && prog.imports[1].alias_len == 1 && prog.decl_count == 2 && prog.decls[1].kind == |arena|::DECL_DATA && prog.decls[1].member_count == 2
+        && prog.decls[2].kind == |arena|::DECL_MACHINE && prog.decls[2].param_count == 1 && prog.decls[2].ret_type_len == 3 && prog.decls[2].body_start == 89
         && prog.decls[2].body_len == 15
 }
 
-machine test_index_bare_use_empty_data_void_machine(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
+machine test_index_bare_use_empty_data_void_machine(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
     // Bare `use` (no alias), 0-field data, 0-param void machine, multi-param machine.
     let src: [u8; 72] = "use a.omg; data Empty {} machine noop() {} machine add(x: u8, y: u8) {} ";
     let ok: bool = |index|::scan_file(@src[..], ts, prog);
-    ok
-        && prog.import_count == 1
-        && prog.imports[1].alias_len == 0
-        && prog.decl_count == 3
-        && prog.decls[1].member_count == 0
-        && prog.decls[2].param_count == 0
-        && prog.decls[2].ret_type_len == 0
-        && prog.decls[3].param_count == 2
+    ok && prog.import_count == 1 && prog.imports[1].alias_len == 0 && prog.decl_count == 3 && prog.decls[1].member_count == 0 && prog.decls[2].param_count == 0
+        && prog.decls[2].ret_type_len == 0 && prog.decls[3].param_count == 2
 }
 
-machine test_index_braces_in_strings_and_comments(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
+machine test_index_braces_in_strings_and_comments(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
     // Brace-skipper operates on tokens, so '{' inside strings/comments cannot fool it!
     let src: [u8; 55] = "machine s() { let x = \"{{{\"; /* {{{ */ } data After {} ";
     let ok: bool = |index|::scan_file(@src[..], ts, prog);
-    ok
-        && prog.decl_count == 2
-        && prog.decls[1].kind == |arena|::DECL_MACHINE
-        && prog.decls[1].body_start == 12
-        && prog.decls[1].body_len == 28
+    ok && prog.decl_count == 2 && prog.decls[1].kind == |arena|::DECL_MACHINE && prog.decls[1].body_start == 12 && prog.decls[1].body_len == 28
         && prog.decls[2].kind == |arena|::DECL_DATA
 }
 
-machine test_index_neg_malformed(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
+machine test_index_neg_malformed(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
     // 1. Unclosed brace  2. Bad top-level  3. Missing ';' in data  4. `public use`
     let s1: [u8; 28] = "machine bad() -> u8 { { 42 }";
     let s2: [u8; 10] = "let x = 1;";
@@ -68,21 +66,17 @@ machine test_index_neg_malformed(ts: @mutable |lex|::TokenStream, prog: @mutable
     r1 && r2 && r3 && r4
 }
 
-machine test_index_exact_file_imports_and_refusals(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
+machine test_index_exact_file_imports_and_refusals(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
     // Positive: exact-file imports (explicit alias, default stem alias, package-rooted `{omega}`) + `module satisfies` conformance.
     let pos: [u8; 146] = "use m/value-cell.omg as cell; use m/b.omg; use {omega}/language/core/numeric/numeric_conversion.omg as numeric; trait Ev {} module satisfies Ev {}";
-    let ok_p: bool = |index|::scan_file(@pos[..], ts, prog)
-        && prog.ok
-        && prog.import_count == 3
-        && prog.mods.imp_root_len[1] == 0
-        && prog.mods.imp_rel_len[1] == 16
-        && prog.mods.imp_eff_alias_len[1] == 4
-        && prog.mods.imp_root_len[2] == 0
-        && prog.mods.imp_rel_len[2] == 7
-        && prog.mods.imp_eff_alias_len[2] == 1
-        && prog.mods.imp_root_len[3] == 5
-        && prog.mods.imp_rel_len[3] == 44
-        && prog.mods.imp_eff_alias_len[3] == 7;
+    let ok_p: bool = |index|::scan_file(@pos[..], ts, prog) && prog.ok && prog.import_count == 3 && prog.mods.imp_root_len[1] == 0 && prog.mods.imp_rel_len[1] == 16
+        && prog.mods.imp_eff_alias_len[1] == 4 && prog.mods.imp_root_len[2] == 0 && prog.mods.imp_rel_len[2] == 7 && prog.mods.imp_eff_alias_len[2] == 1
+        && prog.mods.imp_root_len[3] == 5 && prog.mods.imp_rel_len[3] == 44 && prog.mods.imp_eff_alias_len[3] == 7;
 
     // Negative path forms: directory, item, backslash, leading slash, relative, double slash, non-.omg, hyphenated stem/alias.
     let n1: [u8; 12] = "use helpers;";
@@ -96,67 +90,68 @@ machine test_index_exact_file_imports_and_refusals(ts: @mutable |lex|::TokenStre
     let n9: [u8; 14] = "use dir/a.txt;";
     let n10: [u8; 21] = "use m/value-cell.omg;";
     let n11: [u8; 32] = "use dir/value.omg as value-cell;";
-    let ok_paths: bool =
-        (!|index|::scan_file(@n1[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
-        && (!|index|::scan_file(@n2[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
-        && (!|index|::scan_file(@n3[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
-        && (!|index|::scan_file(@n4[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
-        && (!|index|::scan_file(@n5[..], ts, prog) && !prog.ok)
-        && (!|index|::scan_file(@n6[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
-        && (!|index|::scan_file(@n7[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
-        && (!|index|::scan_file(@n8[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
-        && (!|index|::scan_file(@n9[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
-        && (!|index|::scan_file(@n10[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
-        && (!|index|::scan_file(@n11[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH);
+    let ok_paths: bool = (!|index|::scan_file(@n1[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH) && (!|index|::scan_file(
+        @n2[..],
+        ts,
+        prog
+    ) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH) && (!|index|::scan_file(@n3[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
+        && (!|index|::scan_file(@n4[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH) && (!|index|::scan_file(@n5[..], ts, prog)
+        && !prog.ok) && (!|index|::scan_file(@n6[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH) && (!|index|::scan_file(
+        @n7[..],
+        ts,
+        prog
+    ) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH) && (!|index|::scan_file(@n8[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
+        && (!|index|::scan_file(@n9[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH) && (!|index|::scan_file(@n10[..], ts, prog)
+        && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH) && (!|index|::scan_file(@n11[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH);
 
     // Negative builtin type aliases.
     let b1: [u8; 16] = "use a.omg as u8;";
     let b2: [u8; 17] = "use a.omg as i32;";
     let b3: [u8; 16] = "use a.omg as u0;";
     let b4: [u8; 18] = "use a.omg as bool;";
-    let ok_bi: bool =
-        (!|index|::scan_file(@b1[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS)
-        && (!|index|::scan_file(@b2[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS)
-        && (!|index|::scan_file(@b3[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS)
+    let ok_bi: bool = (!|index|::scan_file(@b1[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS) && (!|index|::scan_file(
+        @b2[..],
+        ts,
+        prog
+    ) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS) && (!|index|::scan_file(@b3[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS)
         && (!|index|::scan_file(@b4[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS);
 
     // Negative duplicate aliases in one file (default stem and explicit).
     let d1: [u8; 25] = "use a/x.omg; use b/x.omg;";
     let d2: [u8; 31] = "use a.omg as m; use b.omg as m;";
-    let ok_dup: bool =
-        (!|index|::scan_file(@d1[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_DUP_ALIAS)
-        && (!|index|::scan_file(@d2[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_DUP_ALIAS);
+    let ok_dup: bool = (!|index|::scan_file(@d1[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_DUP_ALIAS) && (!|index|::scan_file(
+        @d2[..],
+        ts,
+        prog
+    ) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_DUP_ALIAS);
 
     // Negative retired `module` headers.
     let m1: [u8; 26] = "module foo; machine m() {}";
     let m2: [u8; 33] = "public module foo; machine m() {}";
-    let ok_mod: bool =
-        (!|index|::scan_file(@m1[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_MODULE_HEADER_RETIRED)
-        && (!|index|::scan_file(@m2[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_MODULE_HEADER_RETIRED);
+    let ok_mod: bool = (!|index|::scan_file(@m1[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_MODULE_HEADER_RETIRED) && (!|index|::scan_file(
+        @m2[..],
+        ts,
+        prog
+    ) && !prog.ok && prog.err_kind == |arena|::CHK_MODULE_HEADER_RETIRED);
 
     ok_p && ok_paths && ok_bi && ok_dup && ok_mod
 }
 
-machine test_index_named_callable_aliases_and_inline_refusals(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
+machine test_index_named_callable_aliases_and_inline_refusals(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
     // Positive 1: named callable alias `ByteReader` (omitted `crashes`/`terminates` use safe defaults) + factories returning `ByteReader`.
     let pos_factory: [u8; 327] = "data ByteReader = machine(offset: u32) -> u8 requires offset < 256 reaches none; machine read_zero(offset: u32) -> u8 requires offset < 256 reaches none { 0 } machine open_reader(ready: bool, reader: ByteReader) -> ByteReader requires ready { reader } machine make_reader(ready: bool) -> ByteReader requires ready { read_zero }";
-    let ok_pos: bool = |index|::scan_file(@pos_factory[..], ts, prog)
-        && prog.ok
-        && prog.decl_count == 4
-        && prog.decls[1].kind == |arena|::DECL_CALLABLE_ALIAS
-        && prog.decls[1].param_count == 1
-        && prog.params[1].type_id == 4
-        && prog.callables.ret_ty[1] == 3
-        && (prog.callables.flags[1] & |arena|::CALLF_IS_CALLABLE) != 0
-        && (prog.callables.flags[1] & |arena|::CALLF_OPEN_REACHES) == 0
-        && prog.decls[1].req_count == 1;
+    let ok_pos: bool = |index|::scan_file(@pos_factory[..], ts, prog) && prog.ok && prog.decl_count == 4 && prog.decls[1].kind == |arena|::DECL_CALLABLE_ALIAS
+        && prog.decls[1].param_count == 1 && prog.params[1].type_id == 4 && prog.callables.ret_ty[1] == 3 && (prog.callables.flags[1] & |arena|::CALLF_IS_CALLABLE) != 0
+        && (prog.callables.flags[1] & |arena|::CALLF_OPEN_REACHES) == 0 && prog.decls[1].req_count == 1;
 
     // Positive 2: callable alias with lifetime binder on `machine<'a>(...)`.
     let pos_lt: [u8; 110] = "data Borrowed = machine<'a>(x: @'a u64) -> @'a u64 reaches none; machine id<'a>(f: Borrowed) -> Borrowed { f }";
-    let ok_lt: bool = |index|::scan_file(@pos_lt[..], ts, prog)
-        && prog.ok
-        && prog.decls[1].kind == |arena|::DECL_CALLABLE_ALIAS
-        && prog.decls[1].lifetime_count == 1;
+    let ok_lt: bool = |index|::scan_file(@pos_lt[..], ts, prog) && prog.ok && prog.decls[1].kind == |arena|::DECL_CALLABLE_ALIAS && prog.decls[1].lifetime_count == 1;
 
     // Negative twins: inline reader signatures diagnosed at their exact use site (`CHK_CALLABLE_INLINE_TYPE`).
     let neg_ret: [u8; 81] = "machine open_reader(ready: bool) -> machine(offset: u32) -> u8 reaches none { 0 }";
@@ -167,8 +162,7 @@ machine test_index_named_callable_aliases_and_inline_refusals(ts: @mutable |lex|
     let neg_gparam: [u8; 55] = "machine apply<const R: machine(offset: u32) -> u8>() {}";
     let neg_arr_alias: [u8; 60] = "data Readers = [machine(offset: u32) -> u8 reaches none; 2];";
     let neg_let: [u8; 141] = "machine read_zero(offset: u32) -> u8 reaches none { 0 } machine bad() -> u8 { let r: machine(offset: u32) -> u8 reaches none = read_zero; 0 }";
-    let ok_neg: bool =
-        (!|index|::scan_file(@neg_ret[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 36)
+    let ok_neg: bool = (!|index|::scan_file(@neg_ret[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 36)
         && (!|index|::scan_file(@neg_param[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 20)
         && (!|index|::scan_file(@neg_field[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 22)
         && (!|index|::scan_file(@neg_nested_p[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE && prog.err_pos == 24)
@@ -180,17 +174,17 @@ machine test_index_named_callable_aliases_and_inline_refusals(ts: @mutable |lex|
     ok_pos && ok_lt && ok_neg
 }
 
-machine test_index_evidence_binders_and_refusals(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
+machine test_index_evidence_binders_and_refusals(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
     // Positive 1: positional & named evidence binders (`Order satisfies Trait<...>` and `const Buf: Trait<'a, T>`) across trait, machine, data, trait requirement, and concrete conformance.
     let pos_mixed: [u8; 546] = "trait Reading { machine floor() -> u64; } trait Ranked<T> { machine cmp(a: T, b: T) -> bool; } trait Buffered<'a, T> {} trait Carrier<Mark, Reader satisfies Reading, Tag> { machine floor() -> u64 { Reading::floor::<Reader>() } } trait Sorter { machine sort<T, const Order: Ranked<T>>(x: T) -> T; } machine pick<'a, T, Order satisfies Ranked<T>, const Buf: Buffered<'a, T>>(x: T) -> T { x } data Boxed<T, Order satisfies Ranked<T>> { value: T; } Seven satisfies Reading { machine floor() -> u64 { 7 } } Chosen satisfies Carrier<u64, Seven, i32> {}";
     let p1_scan: bool = |index|::scan_file(@pos_mixed[..], ts, prog);
     let gp_base: u64 = prog.decls[6].first_gparam;
-    let ok_p1: bool = p1_scan
-        && prog.ok
-        && prog.decls[6].kind == |arena|::DECL_TRAIT
-        && prog.decls[6].gparam_count == 3
-        && gp_base < 255
-        && prog.gparams[gp_base + 1].kind == |arena|::GPARAM_TRAIT_IMPL
+    let ok_p1: bool = p1_scan && prog.ok && prog.decls[6].kind == |arena|::DECL_TRAIT && prog.decls[6].gparam_count == 3 && gp_base < 255 && prog.gparams[gp_base + 1].kind == |arena|::GPARAM_TRAIT_IMPL
         && prog.gparams[gp_base + 1].trait_decl_id == 1;
 
     // Positive 2: generic trait requirement with evidence binder implemented using renamed binders (`<U, Cmp satisfies Ranked<U>>`).
@@ -208,8 +202,7 @@ machine test_index_evidence_binders_and_refusals(ts: @mutable |lex|::TokenStream
     let neg_sat_arg: [u8; 145] = "trait Reading {} trait Loose {} Other satisfies Loose {} trait Carrier<M, R satisfies Reading, T> {} Chosen satisfies Carrier<u64, Other, i32> {}";
     let neg_sat_miss: [u8; 90] = "trait Reading {} trait Carrier<M, R satisfies Reading> {} Chosen satisfies Carrier<u64> {}";
     let neg_req_gp: [u8; 132] = "trait A {} trait B {} trait S { machine f<T, const O: A>(x: T) -> T; } Bad satisfies S { machine f<T, const O: B>(x: T) -> T { x } }";
-    let ok_neg: bool =
-        (!|index|::scan_file(@neg_subj[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 43)
+    let ok_neg: bool = (!|index|::scan_file(@neg_subj[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 43)
         && (!|index|::scan_file(@neg_missing[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 28)
         && (!|index|::scan_file(@neg_nonident[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 28)
         && (!|index|::scan_file(@neg_lt_sat[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && prog.err_pos == 57)
@@ -223,54 +216,55 @@ machine test_index_evidence_binders_and_refusals(ts: @mutable |lex|::TokenStream
     ok_p1 && ok_p2 && ok_neg
 }
 
-machine test_index_nested_machine_scopes_and_layout(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
+machine test_index_nested_machine_scopes_and_layout(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
     // Positive 1: depth-3 nested machines (`outer` -> `mid` -> `inner`) plus sibling `sib` retain exact `parent_decl` chain.
     let pos_d3: [u8; 152] = "machine outer(x: u64) -> u64 { mid(x) machine mid(y: u64) -> u64 { inner(y) machine inner(z: u64) -> u64 { sib(z) } } machine sib(w: u64) -> u64 { w } }";
-    let ok_d3: bool = |index|::scan_file(@pos_d3[..], ts, prog)
-        && prog.ok
-        && prog.decl_count == 4
-        && prog.decls[1].parent_decl == 0
-        && prog.decls[2].parent_decl == 1
-        && prog.decls[3].parent_decl == 2
-        && prog.decls[4].parent_decl == 1;
+    let ok_d3: bool = |index|::scan_file(@pos_d3[..], ts, prog) && prog.ok && prog.decl_count == 4 && prog.decls[1].parent_decl == 0 && prog.decls[2].parent_decl == 1
+        && prog.decls[3].parent_decl == 2 && prog.decls[4].parent_decl == 1;
 
     // Positive 2: inline `satisfies` implementation with a nested helper.
     let pos_sat: [u8; 124] = "trait Step { machine run() -> u64; } Impl satisfies Step { machine run() -> u64 { helper() machine helper() -> u64 { 7 } } }";
-    let ok_sat: bool = |index|::scan_file(@pos_sat[..], ts, prog)
-        && prog.ok
-        && prog.decl_count == 5
-        && prog.decls[5].parent_decl == 4;
+    let ok_sat: bool = |index|::scan_file(@pos_sat[..], ts, prog) && prog.ok && prog.decl_count == 5 && prog.decls[5].parent_decl == 4;
 
     // Negative twins: `public` nested machine and statements after trailing nested declarations (depths 1 and 2).
     let neg_pub: [u8; 72] = "machine outer() -> u64 { helper() public machine helper() -> u64 { 1 } }";
     let neg_after: [u8; 81] = "machine outer() -> u64 { helper() machine helper() -> u64 { 1 } let x: u64 = 2; }";
     let neg_after_d2: [u8; 110] = "machine outer() -> u64 { mid() machine mid() -> u64 { inner() machine inner() -> u64 { 1 } let x: u64 = 2; } }";
-    let ok_neg: bool =
-        (!|index|::scan_file(@neg_pub[..], ts, prog) && !prog.ok && prog.err_pos == 34)
-        && (!|index|::scan_file(@neg_after[..], ts, prog) && !prog.ok && prog.err_pos == 64)
-        && (!|index|::scan_file(@neg_after_d2[..], ts, prog) && !prog.ok && prog.err_pos == 91);
+    let ok_neg: bool = (!|index|::scan_file(@neg_pub[..], ts, prog) && !prog.ok && prog.err_pos == 34) && (!|index|::scan_file(@neg_after[..], ts, prog)
+        && !prog.ok && prog.err_pos == 64) && (!|index|::scan_file(@neg_after_d2[..], ts, prog) && !prog.ok && prog.err_pos == 91);
 
     ok_d3 && ok_sat && ok_neg
 }
 
-machine test_index_track_a_policies_and_qual_traits(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
+machine test_index_track_a_policies_and_qual_traits(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
     let pos_ls: [u8; 87] = "data Reg{a:u8;b:u8;}data MyReg=Reg;machine f(r:LayoutStorage<MyReg,CAbiPolicy>)->u64{0}";
-    let ok_ls: bool = |index|::scan_file(@pos_ls[..], ts, prog)
-        && prog.ok
-        && prog.layout_plans.plan_count >= 1;
+    let ok_ls: bool = |index|::scan_file(@pos_ls[..], ts, prog) && prog.ok && prog.layout_plans.plan_count >= 1;
 
     let pos_tf: [u8; 170] = "trait TryFrom<Src,Err>{machine try_from(v:Src)->u8 ensures result>=1;}data Bad{}data Good{}Good satisfies TryFrom<u8,Bad>{machine try_from(v:u8)->u8 ensures result>=2{2}}";
     let ok_tf_pos: bool = |index|::scan_file(@pos_tf[..], ts, prog) && prog.ok;
 
     let neg_tf: [u8; 170] = "trait TryFrom<Src,Err>{machine try_from(v:Src)->u8 ensures result>=5;}data Bad{}data Good{}Good satisfies TryFrom<u8,Bad>{machine try_from(v:u8)->u8 ensures result>=2{2}}";
-    let ok_tf_neg: bool = !|index|::scan_file(@neg_tf[..], ts, prog)
-        && !prog.ok
-        && prog.err_kind == |arena|::CHK_TRAIT_CONTRACT_MISMATCH;
+    let ok_tf_neg: bool = !|index|::scan_file(@neg_tf[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_CONTRACT_MISMATCH;
 
     ok_ls && ok_tf_pos && ok_tf_neg
 }
 
-public machine test_index_track_a_refinements_and_bit_plans(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
+public machine test_index_track_a_refinements_and_bit_plans(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
     // 1. Qualified trait `|h|::TryFrom<u8, Err>` multi-gparam parsing (`parse_sat_gp`).
     let q_gp_pos: [u8; 175] = "data Err{}trait TryFrom<Src,Err>{machine try_from(v:Src)->u8 ensures result>=1;}data Good{}Good satisfies |h|::TryFrom<u8,Err>{machine try_from(v:u8)->u8 ensures result>=2{2}}";
     let ok_qgp: bool = |index|::scan_file(@q_gp_pos[..], ts, prog) && prog.ok;
@@ -280,9 +274,7 @@ public machine test_index_track_a_refinements_and_bit_plans(ts: @mutable |lex|::
     let ok_ep: bool = |index|::scan_file(@ens_pos[..], ts, prog) && prog.ok;
 
     let ens_neg: [u8; 164] = "trait Rule{machine chk(v:u8)->u8 ensures |proof|::Identity(result==v);}data Imp{}Imp satisfies Rule{machine chk(v:u8)->u8 ensures |proof|::Identity(result==v+1){v}}";
-    let ok_en: bool = !|index|::scan_file(@ens_neg[..], ts, prog)
-        && !prog.ok
-        && prog.err_kind == |arena|::CHK_TRAIT_CONTRACT_MISMATCH;
+    let ok_en: bool = !|index|::scan_file(@ens_neg[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_CONTRACT_MISMATCH;
 
     // 3. `machine * reaches none;` refined by `reaches none`.
     let reach_none_pos: [u8; 116] = "trait Op{machine * reaches none;machine run()->u64;}data Pure{}Pure satisfies Op{machine run()->u64 reaches none{1}}";
@@ -333,151 +325,156 @@ public machine test_index_track_a_refinements_and_bit_plans(ts: @mutable |lex|::
     ok_qgp && ok_ep && ok_en && ok_rn && ok_at_pos && ok_bits_pos && ok_hole_neg && ok_sovlp_neg && ok_mix_neg && ok_dovlp_neg
 }
 
-public machine test_index_track_a_r3_remediation(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
+public machine test_index_track_a_r3_remediation(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
     // 1. `p14`: trait inequality ensures refinement (`>=` on param `v`) positive & negative twins.
     let p14_pos: [u8; 164] = "trait Rule{machine chk(v:u8)->u8 ensures |proof|::Identity(result >= v);}data Imp{}Imp satisfies Rule{machine chk(v:u8)->u8 ensures |proof|::Identity(result>=v){v}}";
     let ok_p14_p: bool = |index|::scan_file(@p14_pos[..], ts, prog) && prog.ok;
 
     let p14_neg: [u8; 164] = "trait Rule{machine chk(v:u8)->u8 ensures |proof|::Identity(result >= v);}data Imp{}Imp satisfies Rule{machine chk(v:u8)->u8 ensures |proof|::Identity(result<=v){v}}";
-    let ok_p14_n: bool = !|index|::scan_file(@p14_neg[..], ts, prog)
-        && !prog.ok
-        && prog.err_kind == |arena|::CHK_TRAIT_CONTRACT_MISMATCH;
+    let ok_p14_n: bool = !|index|::scan_file(@p14_neg[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_CONTRACT_MISMATCH;
 
     // 2. `probe_fl_nested_pad`: FPLAN_AT member sets LPF_NO_PADDING iff nested record has TYF_NO_PADDING.
     let pad_inner_src: [u8; 42] = "data Inner{a:u8;b:u8;}data Outer{x:Inner;}";
     let ok_pi: bool = |index|::scan_file(@pad_inner_src[..], ts, prog) && prog.ok;
     let e_pi: u16 = |arena|::push_layout_entry(@mutable prog.layout_plans, 0, |arena|::FPLAN_AT, 0, 0, 0);
     let p_pi: u16 = |arena|::push_layout_plan(@mutable prog.layout_plans, 2, 0, 0, 0, 2, 1, e_pi, 1);
-    let ok_pad_pos: bool = ok_pi && e_pi > 0 && p_pi > 0 && (p_pi as u64) < 64
-        && |index|::validate_layout_plan(prog, p_pi as u64, 2)
-        && (prog.layout_plans.plan_flags[p_pi as u64] & |arena|::LPF_NO_PADDING) != 0;
+    let ok_pad_pos: bool = ok_pi && e_pi > 0 && p_pi > 0 && (p_pi as u64) < 64 && |index|::validate_layout_plan(prog, p_pi as u64, 2) && (prog.layout_plans.plan_flags[p_pi as u64] & |arena|::LPF_NO_PADDING) != 0;
 
     let pad_bad_src: [u8; 45] = "data Padded{a:u8;b:u16;}data Outer{x:Padded;}";
     let ok_pb: bool = |index|::scan_file(@pad_bad_src[..], ts, prog) && prog.ok;
     let e_pb: u16 = |arena|::push_layout_entry(@mutable prog.layout_plans, 0, |arena|::FPLAN_AT, 0, 0, 0);
     let p_pb: u16 = |arena|::push_layout_plan(@mutable prog.layout_plans, 2, 0, 0, 0, 4, 2, e_pb, 1);
-    let ok_pad_neg: bool = ok_pb && e_pb > 0 && p_pb > 0 && (p_pb as u64) < 64
-        && |index|::validate_layout_plan(prog, p_pb as u64, 2)
-        && (prog.layout_plans.plan_flags[p_pb as u64] & |arena|::LPF_NO_PADDING) == 0;
+    let ok_pad_neg: bool = ok_pb && e_pb > 0 && p_pb > 0 && (p_pb as u64) < 64 && |index|::validate_layout_plan(prog, p_pb as u64, 2) && (prog.layout_plans.plan_flags[p_pb as u64] & |arena|::LPF_NO_PADDING) == 0;
 
     ok_p14_p && ok_p14_n && ok_pad_pos && ok_pad_neg
 }
 
-machine test_index_m3_track_b_and_hooks(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
+machine test_index_m3_track_b_and_hooks(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
     // 1. Nested machine `< Wrapping::lt<T>(...)` allowed while inline `machine<T>(...)` remains refused (err=89).
     let pos_wrap: [u8; 125] = "machine outer(a: u64, b: u64) -> bool { inner(a, b) machine inner(x: u64, y: u64) -> bool { x < |wrapping|::lt<u64>(x, y) } }";
     let neg_inline: [u8; 43] = "machine bad() -> machine<T>(T) -> T { bad }";
-    let ok_wrap: bool = |index|::scan_file(@pos_wrap[..], ts, prog) && prog.ok
-        && !|index|::scan_file(@neg_inline[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE;
+    let ok_wrap: bool = |index|::scan_file(@pos_wrap[..], ts, prog) && prog.ok && !|index|::scan_file(@neg_inline[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_CALLABLE_INLINE_TYPE;
 
     // 2. `reaches <= Bound` permitted on bodyless boundary op and refused on `none` or ordinary machine.
     let pos_bound: [u8; 83] = "boundary trait Net {} boundary trait Clock { machine now() -> u64 reaches <= Net; }";
     let neg_none: [u8; 62] = "boundary trait Clock { machine now() -> u64 reaches <= none; }";
     let neg_mach: [u8; 61] = "boundary trait Net {} machine f() -> u64 reaches <= Net { 1 }";
-    let ok_bound: bool = |index|::scan_file(@pos_bound[..], ts, prog) && prog.ok && prog.effects.decl_reach_is_bound[3] != 0
-        && !|index|::scan_file(@neg_none[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_BOUNDARY_OPEN_CONTRACT
-        && !|index|::scan_file(@neg_mach[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_BOUNDARY_OPEN_CONTRACT;
+    let ok_bound: bool = |index|::scan_file(@pos_bound[..], ts, prog) && prog.ok && prog.effects.decl_reach_is_bound[3] != 0 && !|index|::scan_file(
+        @neg_none[..],
+        ts,
+        prog
+    ) && !prog.ok && prog.err_kind == |arena|::CHK_BOUNDARY_OPEN_CONTRACT && !|index|::scan_file(@neg_mach[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_BOUNDARY_OPEN_CONTRACT;
 
     // 3. `some S` per-field witness schema & `const F: Trait::op` callable binder.
     let pos_some: [u8; 122] = "data StepFn<S> = machine(st: @mutable S) -> u64 reaches none; data Stepper<some S> { state: @mutable S; step: StepFn<S>; }";
-    let ok_some: bool = |index|::scan_file(@pos_some[..], ts, prog) && prog.ok
-        && prog.some_tbl.some_count[2] > 0
-        && prog.some_tbl.field_witness_kind[1] == |arena|::SOME_FW_BORROW_MUT
+    let ok_some: bool = |index|::scan_file(@pos_some[..], ts, prog) && prog.ok && prog.some_tbl.some_count[2] > 0 && prog.some_tbl.field_witness_kind[1] == |arena|::SOME_FW_BORROW_MUT
         && prog.some_tbl.field_witness_kind[2] == |arena|::SOME_FW_CALLABLE;
 
     let pos_cf: [u8; 95] = "trait Ops { machine op(x: u64) -> u64; } machine wrap<const F: Ops::op>(x: u64) -> u64 { F(x) }";
-    let ok_cf: bool = |index|::scan_file(@pos_cf[..], ts, prog) && prog.ok
-        && prog.decls[3].first_gparam < |arena|::MAX_GPARAMS
-        && prog.gparams[prog.decls[3].first_gparam].kind == |arena|::GPARAM_CALLABLE;
+    let ok_cf: bool = |index|::scan_file(@pos_cf[..], ts, prog) && prog.ok && prog.decls[3].first_gparam < |arena|::MAX_GPARAMS && prog.gparams[prog.decls[3].first_gparam].kind == |arena|::GPARAM_CALLABLE;
 
     let neg_q1: @[u8] = "machine foo<T: |no_alias|::NoSuchTrait>() -> u64 { 0 }";
     let neg_q1_sat: @[u8] = "machine foo<T satisfies |no_alias|::NoSuchTrait>() -> u64 { 0 }";
-    let ok_q1: bool = !|index|::scan_file(neg_q1, ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH
-        && !|index|::scan_file(neg_q1_sat, ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH;
+    let ok_q1: bool = !|index|::scan_file(neg_q1, ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH && !|index|::scan_file(
+        neg_q1_sat,
+        ts,
+        prog
+    ) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH;
 
     let neg_q3: @[u8] = "trait Ops { machine op(x: u64) -> u64; } machine foo<const F: Ops::NoSuchOp>() -> u64 { 0 }";
     let ok_q3: bool = !|index|::scan_file(neg_q3, ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH;
 
     let q_ops_pos: @[u8] = "other.omgmain.omgpublic trait Ops { machine op(x: u64) -> u64; }use other.omg as o; machine foo<const F: |o|::Ops::op>(x: u64) -> u64 { F(x) }";
     |arena|::reset_program(prog);
-    let ok_qop_pos: bool = |index|::scan_file_in_pkg(q_ops_pos, |arena|::PKG_ROOT, 0, 0, 9, 17, 47, ts, prog)
-        && |index|::scan_file_in_pkg(q_ops_pos, |arena|::PKG_ROOT, 0, 9, 8, 64, 78, ts, prog)
-        && prog.ok
-        && prog.decls[3].first_gparam < |arena|::MAX_GPARAMS
-        && prog.gparams[prog.decls[3].first_gparam].kind == |arena|::GPARAM_CALLABLE;
+    let ok_qop_pos: bool = |index|::scan_file_in_pkg(q_ops_pos, |arena|::PKG_ROOT, 0, 0, 9, 17, 47, ts, prog) && |index|::scan_file_in_pkg(
+        q_ops_pos,
+        |arena|::PKG_ROOT,
+        0,
+        9,
+        8,
+        64,
+        78,
+        ts,
+        prog
+    ) && prog.ok && prog.decls[3].first_gparam < |arena|::MAX_GPARAMS && prog.gparams[prog.decls[3].first_gparam].kind == |arena|::GPARAM_CALLABLE;
 
     let q_ops_neg: @[u8] = "other.omgmain.omgpublic trait Ops { machine op(x: u64) -> u64; }use other.omg as o; machine foo<const F: |o|::Ops::NoSuchOp>() -> u64 { 0 }";
     |arena|::reset_program(prog);
-    let ok_qop_neg: bool = |index|::scan_file_in_pkg(q_ops_neg, |arena|::PKG_ROOT, 0, 0, 9, 17, 47, ts, prog)
-        && !|index|::scan_file_in_pkg(q_ops_neg, |arena|::PKG_ROOT, 0, 9, 8, 64, 75, ts, prog)
-        && !prog.ok
-        && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH;
+    let ok_qop_neg: bool = |index|::scan_file_in_pkg(q_ops_neg, |arena|::PKG_ROOT, 0, 0, 9, 17, 47, ts, prog) && !|index|::scan_file_in_pkg(
+        q_ops_neg,
+        |arena|::PKG_ROOT,
+        0,
+        9,
+        8,
+        64,
+        75,
+        ts,
+        prog
+    ) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH;
 
     ok_wrap && ok_bound && ok_some && ok_cf && ok_q1 && ok_q3 && ok_qop_pos && ok_qop_neg
 }
 
-machine test_type_id_ranges_and_masks() -> bool terminates? {
+machine test_type_id_ranges_and_masks(
+) -> bool
+    terminates?
+{
     // Verify all derived TypeId sentinel ranges are strictly ascending, non-overlapping,
     // and fit within u16 (<= 65535), and verify all hash bucket capacities are powers of two
     // matching their *_MASK constants.
-    let builtin_end: u64 = |fir|::TY_BUILTIN_MAX as u64;
-    let uint_b: u64      = |fir|::TY_UINT_BASE as u64;
-    let uint_e: u64      = uint_b + (|fir|::TY_UINT_SPAN as u64);
-    let sint_b: u64      = |fir|::TY_SINT_BASE as u64;
-    let sint_e: u64      = sint_b + (|fir|::TY_SINT_SPAN as u64);
-    let qual_b: u64      = |fir|::TY_QUAL_BASE as u64;
-    let qual_e: u64      = qual_b + (|fir|::TY_QUAL_SPAN as u64);
-    let layout_b: u64    = |fir|::TY_LAYOUT_BASE as u64;
-    let layout_e: u64    = layout_b + (|fir|::TY_LAYOUT_SPAN as u64);
-    let simd_b: u64      = |fir|::TY_SIMD_BASE as u64;
-    let simd_e: u64      = simd_b + (|fir|::TY_SIMD_SPAN as u64);
-    let witness_b: u64   = |fir|::TY_WITNESS_BASE as u64;
-    let witness_e: u64   = witness_b + (|fir|::TY_WITNESS_SPAN as u64);
-    let atomic_b: u64    = |fir|::TY_ATOMIC_BASE as u64;
-    let atomic_e: u64    = atomic_b + (|fir|::TY_ATOMIC_SPAN as u64);
-    let opaque_b: u64    = |fir|::TY_OPAQUE_BASE as u64;
-    let opaque_e: u64    = opaque_b + (|fir|::TY_OPAQUE_SPAN as u64);
-    let acc_b: u64       = |fir|::TY_ACCESSOR_BASE as u64;
-    let acc_e: u64       = acc_b + (|fir|::TY_ACCESSOR_SPAN as u64);
-    let data_b: u64      = |fir|::TY_DATA_BASE as u64;
-    let data_e: u64      = data_b + (|fir|::TY_DATA_SPAN as u64);
-    let call_b: u64      = |fir|::TY_CALLABLE_BASE as u64;
-    let call_e: u64      = call_b + (|fir|::TY_CALLABLE_SPAN as u64);
-    let ptr_b: u64       = |fir|::TY_PTR_BASE as u64;
-    let ptr_e: u64       = ptr_b + (|fir|::TY_PTR_SPAN as u64);
+    let builtin_end: u64 = |psi|::TY_BUILTIN_MAX as u64;
+    let uint_b: u64 = |psi|::TY_UINT_BASE as u64;
+    let uint_e: u64 = uint_b + (|psi|::TY_UINT_SPAN as u64);
+    let sint_b: u64 = |psi|::TY_SINT_BASE as u64;
+    let sint_e: u64 = sint_b + (|psi|::TY_SINT_SPAN as u64);
+    let qual_b: u64 = |psi|::TY_QUAL_BASE as u64;
+    let qual_e: u64 = qual_b + (|psi|::TY_QUAL_SPAN as u64);
+    let layout_b: u64 = |psi|::TY_LAYOUT_BASE as u64;
+    let layout_e: u64 = layout_b + (|psi|::TY_LAYOUT_SPAN as u64);
+    let simd_b: u64 = |psi|::TY_SIMD_BASE as u64;
+    let simd_e: u64 = simd_b + (|psi|::TY_SIMD_SPAN as u64);
+    let witness_b: u64 = |psi|::TY_WITNESS_BASE as u64;
+    let witness_e: u64 = witness_b + (|psi|::TY_WITNESS_SPAN as u64);
+    let atomic_b: u64 = |psi|::TY_ATOMIC_BASE as u64;
+    let atomic_e: u64 = atomic_b + (|psi|::TY_ATOMIC_SPAN as u64);
+    let opaque_b: u64 = |psi|::TY_OPAQUE_BASE as u64;
+    let opaque_e: u64 = opaque_b + (|psi|::TY_OPAQUE_SPAN as u64);
+    let acc_b: u64 = |psi|::TY_ACCESSOR_BASE as u64;
+    let acc_e: u64 = acc_b + (|psi|::TY_ACCESSOR_SPAN as u64);
+    let data_b: u64 = |psi|::TY_DATA_BASE as u64;
+    let data_e: u64 = data_b + (|psi|::TY_DATA_SPAN as u64);
+    let call_b: u64 = |psi|::TY_CALLABLE_BASE as u64;
+    let call_e: u64 = call_b + (|psi|::TY_CALLABLE_SPAN as u64);
+    let ptr_b: u64 = |psi|::TY_PTR_BASE as u64;
+    let ptr_e: u64 = ptr_b + (|psi|::TY_PTR_SPAN as u64);
 
-    let ranges_ok: bool =
-        builtin_end < uint_b
-        && uint_e <= sint_b
-        && sint_e <= qual_b
-        && qual_e <= layout_b
-        && layout_e <= simd_b
-        && simd_e <= witness_b
-        && witness_e <= atomic_b
-        && atomic_e <= opaque_b
-        && opaque_e <= acc_b
-        && acc_e <= data_b
-        && data_e <= call_b
-        && call_e <= ptr_b
-        && ptr_e <= 65535;
+    let ranges_ok: bool = builtin_end < uint_b && uint_e <= sint_b && sint_e <= qual_b && qual_e <= layout_b && layout_e <= simd_b && simd_e <= witness_b
+        && witness_e <= atomic_b && atomic_e <= opaque_b && opaque_e <= acc_b && acc_e <= data_b && data_e <= call_b && call_e <= ptr_b && ptr_e <= 65535;
 
-    let decl_ok: bool = |arena|::DECL_BUCKET_CAP > 0
-        && (|arena|::DECL_BUCKET_CAP & (|arena|::DECL_BUCKET_CAP - 1)) == 0
-        && |arena|::DECL_BUCKET_MASK == |arena|::DECL_BUCKET_CAP - 1;
-    let stream_ok: bool = |arena|::STREAM_DECL_BUCKETS > 0
-        && (|arena|::STREAM_DECL_BUCKETS & (|arena|::STREAM_DECL_BUCKETS - 1)) == 0
-        && |arena|::STREAM_DECL_BUCKETS_MASK == |arena|::STREAM_DECL_BUCKETS - 1;
-    let place_ok: bool = |fir|::PLACE_BUCKET_CAP > 0
-        && (|fir|::PLACE_BUCKET_CAP & (|fir|::PLACE_BUCKET_CAP - 1)) == 0
-        && |fir|::PLACE_BUCKET_MASK == |fir|::PLACE_BUCKET_CAP - 1;
-    let mono_ok: bool = |mcor|::MONO_BUCKET_CAP > 0
-        && (|mcor|::MONO_BUCKET_CAP & (|mcor|::MONO_BUCKET_CAP - 1)) == 0
-        && |mcor|::MONO_BUCKET_MASK == |mcor|::MONO_BUCKET_CAP - 1;
+    let decl_ok: bool = |arena|::DECL_BUCKET_CAP > 0 && (|arena|::DECL_BUCKET_CAP & (|arena|::DECL_BUCKET_CAP - 1)) == 0 && |arena|::DECL_BUCKET_MASK == |arena|::DECL_BUCKET_CAP - 1;
+    let stream_ok: bool = |arena|::STREAM_DECL_BUCKETS > 0 && (|arena|::STREAM_DECL_BUCKETS & (|arena|::STREAM_DECL_BUCKETS - 1)) == 0 && |arena|::STREAM_DECL_BUCKETS_MASK == |arena|::STREAM_DECL_BUCKETS - 1;
+    let place_ok: bool = |psi|::PLACE_BUCKET_CAP > 0 && (|psi|::PLACE_BUCKET_CAP & (|psi|::PLACE_BUCKET_CAP - 1)) == 0 && |psi|::PLACE_BUCKET_MASK == |psi|::PLACE_BUCKET_CAP - 1;
+    let mono_ok: bool = |mcor|::MONO_BUCKET_CAP > 0 && (|mcor|::MONO_BUCKET_CAP & (|mcor|::MONO_BUCKET_CAP - 1)) == 0 && |mcor|::MONO_BUCKET_MASK == |mcor|::MONO_BUCKET_CAP - 1;
 
     ranges_ok && decl_ok && stream_ok && place_ok && mono_ok
 }
 
-machine test_wave2a_trait_sig_and_contracts(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
+machine test_wave2a_trait_sig_and_contracts(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
     // Cluster 1A (index/35): trait gparam substituted with borrowed type `@'frame Frame<'buffer>` + op-level gparam renaming inside `@Value` vs `@Element`.
     let sig_pos1: @[u8] = "data Frame<'b> { n: u64; } data Pair { x: u64; } trait TryFrom<Source, Output> { machine try_from(source: Source) -> Output; } ReadFrame<'f, 'b> satisfies TryFrom<@'f Frame<'b>, Pair> { machine try_from(source: @'f Frame<'b>) -> Pair { Pair { x: source.n } } }";
     let ok_sig_pos1: bool = |index|::scan_file(sig_pos1, ts, prog) && prog.ok;
@@ -517,21 +514,20 @@ machine test_wave2a_trait_sig_and_contracts(ts: @mutable |lex|::TokenStream, pro
     let req_neg: @[u8] = "trait Lim { machine f(x: u64) -> u64 requires x <= 64u64; } BadLim satisfies Lim { machine f(y: u64) -> u64 requires y <= 32u64 { y } }";
     let ok_req_neg: bool = !|index|::scan_file(req_neg, ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_CONTRACT_MISMATCH;
 
-    ok_sig_pos1 && ok_sig_pos2 && ok_sig_neg1 && ok_sig_neg2
-        && ok_bnd_pos1 && ok_bnd_pos2 && ok_req_pos
-        && ok_bnd_neg_nonbnd && ok_bnd_neg_nondom && ok_bnd_neg_residual && ok_req_neg
+    ok_sig_pos1 && ok_sig_pos2 && ok_sig_neg1 && ok_sig_neg2 && ok_bnd_pos1 && ok_bnd_pos2 && ok_req_pos && ok_bnd_neg_nonbnd && ok_bnd_neg_nondom
+        && ok_bnd_neg_residual && ok_req_neg
 }
 
-machine test_wave2a_ingest_and_termination(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) -> bool terminates? {
+machine test_wave2a_ingest_and_termination(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
     // Cluster 2 (index/6): width-1, arbitrary-width, unbounded i/u consts with unary `-` and `as`, `()` unit param/ret, `+`-separated trait parents, `>>` in const type.
     let int_pos: @[u8] = "const C1: u1 = 1u1; const SIGNED_SUM: i = -10i + 52i; const UNSIGNED_DIFF: u = 50u - 8u; const A: i32 = SIGNED_SUM as i32; machine main() { let a: u1 = 0u1; let b: i1 = -1i1; let c: u13 = 17u13; }";
-    let ok_int_pos: bool = |index|::scan_file(int_pos, ts, prog)
-        && prog.ok
-        && prog.decl_count >= 4
-        && prog.decls[1].const_val == 1
-        && prog.decls[2].const_val == 42
-        && prog.decls[3].const_val == 42
-        && prog.decls[4].const_val == 42;
+    let ok_int_pos: bool = |index|::scan_file(int_pos, ts, prog) && prog.ok && prog.decl_count >= 4 && prog.decls[1].const_val == 1 && prog.decls[2].const_val == 42
+        && prog.decls[3].const_val == 42 && prog.decls[4].const_val == 42;
 
     let syn_pos: @[u8] = "trait A { machine fa() -> (); } trait B { machine fb(x: ()) -> (); } trait C: A + B { machine fc(d: ()) -> (); } machine callable(declaration: ()) -> () {}";
     let ok_syn_pos: bool = |index|::scan_file(syn_pos, ts, prog) && prog.ok;
@@ -553,32 +549,45 @@ machine test_wave2a_ingest_and_termination(ts: @mutable |lex|::TokenStream, prog
     let term_neg_subcyc: @[u8] = "machine a(n: u64) -> u64 terminates by n { transition n > 0 { true -> b(n - 1), _ -> 0 } } machine b(n: u64) -> u64 { c(n) } machine c(n: u64) -> u64 { transition n > 1 { true -> b(n), _ -> a(n) } }";
     let ok_term_neg_subcyc: bool = !|index|::scan_file(term_neg_subcyc, ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_TERM_MISSING_MEASURE;
 
-    ok_int_pos && ok_syn_pos && ok_int_neg_w0
-        && ok_term_pos && ok_term_neg_self && ok_term_neg_mut && ok_term_neg_subcyc
+    ok_int_pos && ok_syn_pos && ok_int_neg_w0 && ok_term_pos && ok_term_neg_self && ok_term_neg_mut && ok_term_neg_subcyc
 }
 
 public trait IndexTests {
-    machine run(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) crashes? Trap terminates?;
+    machine run(
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |pops|::ProgramArena
+    )
+        crashes? Trap
+        terminates?;
 }
 
 public data IndexTestFn = machine(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena) crashes? Trap terminates?;
 
 public machine with_index_arenas<const Test: IndexTestFn>()
-crashes? Trap
-terminates?
+    crashes? Trap
+    terminates?
 {
     mutable ts: |lex|::TokenStream;
     mutable prog: |pops|::ProgramArena;
     Test(@mutable ts, @mutable prog);
 }
 
-machine require_true(ok: bool) crashes? Trap {
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
     }
-    machine pass() {}
-    machine fail() crashes? Trap { crash Trap; }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
 }
 
 public machine test_transparent_refinement_axes(
@@ -637,8 +646,8 @@ public machine test_refinement_never(
     let forward_select_ok: bool = !|index|::scan_file(forward_select, ts, prog) && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH;
     let forward_quiet: @[u8] = "trait Base { machine slow() blocks?; } trait Refined = Base { machine * blocks false; } trait Needs<const Impl: Refined> {} Chosen satisfies Needs<Choice> {} machine quiet() {} Choice satisfies Base { Base::slow = quiet; }";
     let forward_quiet_ok: bool = |index|::scan_file(forward_quiet, ts, prog);
-    forward_quiet_ok && forward_select_ok && local_ok && named_inherits_ok && wild_block_ok && named_suspend_ok && ordinary_method_ok && ordinary_machine_ok && refinement_true_ok
-        && inherited_ok
+    forward_quiet_ok && forward_select_ok && local_ok && named_inherits_ok && wild_block_ok && named_suspend_ok && ordinary_method_ok && ordinary_machine_ok
+        && refinement_true_ok && inherited_ok
 }
 
 machine index_refinement_never(
@@ -652,7 +661,10 @@ machine index_refinement_never(
     require_true(test_refinement_never(ts, prog));
 }
 
-machine index_lifecycle_example(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+machine index_lifecycle_example(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
     satisfies IndexTests::run
     crashes? Trap
     terminates?
@@ -660,7 +672,10 @@ machine index_lifecycle_example(ts: @mutable |lex|::TokenStream, prog: @mutable 
     require_true(|index|::lifecycle_example(ts, prog));
 }
 
-machine index_file(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+machine index_file(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
     satisfies IndexTests::run
     crashes? Trap
     terminates?
@@ -668,7 +683,10 @@ machine index_file(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::Progr
     require_true(test_index_file(ts, prog));
 }
 
-machine index_bare_use_empty_data_void_machine(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+machine index_bare_use_empty_data_void_machine(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
     satisfies IndexTests::run
     crashes? Trap
     terminates?
@@ -676,7 +694,10 @@ machine index_bare_use_empty_data_void_machine(ts: @mutable |lex|::TokenStream, 
     require_true(test_index_bare_use_empty_data_void_machine(ts, prog));
 }
 
-machine index_braces_in_strings_and_comments(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+machine index_braces_in_strings_and_comments(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
     satisfies IndexTests::run
     crashes? Trap
     terminates?
@@ -684,7 +705,10 @@ machine index_braces_in_strings_and_comments(ts: @mutable |lex|::TokenStream, pr
     require_true(test_index_braces_in_strings_and_comments(ts, prog));
 }
 
-machine index_neg_malformed(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+machine index_neg_malformed(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
     satisfies IndexTests::run
     crashes? Trap
     terminates?
@@ -692,7 +716,10 @@ machine index_neg_malformed(ts: @mutable |lex|::TokenStream, prog: @mutable |pop
     require_true(test_index_neg_malformed(ts, prog));
 }
 
-machine index_exact_file_imports_and_refusals(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+machine index_exact_file_imports_and_refusals(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
     satisfies IndexTests::run
     crashes? Trap
     terminates?
@@ -700,7 +727,10 @@ machine index_exact_file_imports_and_refusals(ts: @mutable |lex|::TokenStream, p
     require_true(test_index_exact_file_imports_and_refusals(ts, prog));
 }
 
-machine index_named_callable_aliases_and_inline_refusals(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+machine index_named_callable_aliases_and_inline_refusals(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
     satisfies IndexTests::run
     crashes? Trap
     terminates?
@@ -708,7 +738,10 @@ machine index_named_callable_aliases_and_inline_refusals(ts: @mutable |lex|::Tok
     require_true(test_index_named_callable_aliases_and_inline_refusals(ts, prog));
 }
 
-machine index_evidence_binders_and_refusals(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+machine index_evidence_binders_and_refusals(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
     satisfies IndexTests::run
     crashes? Trap
     terminates?
@@ -716,7 +749,10 @@ machine index_evidence_binders_and_refusals(ts: @mutable |lex|::TokenStream, pro
     require_true(test_index_evidence_binders_and_refusals(ts, prog));
 }
 
-machine index_nested_machine_scopes_and_layout(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+machine index_nested_machine_scopes_and_layout(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
     satisfies IndexTests::run
     crashes? Trap
     terminates?
@@ -724,7 +760,10 @@ machine index_nested_machine_scopes_and_layout(ts: @mutable |lex|::TokenStream, 
     require_true(test_index_nested_machine_scopes_and_layout(ts, prog));
 }
 
-machine index_track_a_policies_and_qual_traits(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+machine index_track_a_policies_and_qual_traits(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
     satisfies IndexTests::run
     crashes? Trap
     terminates?
@@ -732,7 +771,10 @@ machine index_track_a_policies_and_qual_traits(ts: @mutable |lex|::TokenStream, 
     require_true(test_index_track_a_policies_and_qual_traits(ts, prog));
 }
 
-machine index_track_a_refinements_and_bit_plans(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+machine index_track_a_refinements_and_bit_plans(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
     satisfies IndexTests::run
     crashes? Trap
     terminates?
@@ -740,7 +782,10 @@ machine index_track_a_refinements_and_bit_plans(ts: @mutable |lex|::TokenStream,
     require_true(test_index_track_a_refinements_and_bit_plans(ts, prog));
 }
 
-machine index_track_a_r3_remediation(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+machine index_track_a_r3_remediation(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
     satisfies IndexTests::run
     crashes? Trap
     terminates?
@@ -748,7 +793,10 @@ machine index_track_a_r3_remediation(ts: @mutable |lex|::TokenStream, prog: @mut
     require_true(test_index_track_a_r3_remediation(ts, prog));
 }
 
-machine index_type_id_ranges_and_masks(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+machine index_type_id_ranges_and_masks(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
     satisfies IndexTests::run
     crashes? Trap
     terminates?
@@ -756,7 +804,10 @@ machine index_type_id_ranges_and_masks(ts: @mutable |lex|::TokenStream, prog: @m
     require_true(test_type_id_ranges_and_masks());
 }
 
-machine index_m3_track_b_and_hooks(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+machine index_m3_track_b_and_hooks(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
     satisfies IndexTests::run
     crashes? Trap
     terminates?
@@ -764,7 +815,10 @@ machine index_m3_track_b_and_hooks(ts: @mutable |lex|::TokenStream, prog: @mutab
     require_true(test_index_m3_track_b_and_hooks(ts, prog));
 }
 
-machine index_wave2a_trait_sig_and_contracts(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+machine index_wave2a_trait_sig_and_contracts(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
     satisfies IndexTests::run
     crashes? Trap
     terminates?
@@ -772,7 +826,10 @@ machine index_wave2a_trait_sig_and_contracts(ts: @mutable |lex|::TokenStream, pr
     require_true(test_wave2a_trait_sig_and_contracts(ts, prog));
 }
 
-machine index_wave2a_ingest_and_termination(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena)
+machine index_wave2a_ingest_and_termination(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
     satisfies IndexTests::run
     crashes? Trap
     terminates?

@@ -1,10 +1,10 @@
 /*
 Mechanism (Notes Last Updated: 2026-12-06)
 
-Layer-2 FlatIR synchronization extractor for the Omega-written `03_check`
+Layer-2 TerminalMachine synchronization extractor for the Omega-written `03_check`
 stage (`wiki/drafts/designs/unified_synchronization_verifier.md`).
 
-Reads `FlatIR` (`{compiler_foundation}/flat_ir.omg`) and populates the pure
+Reads `TerminalMachine` (`{compiler_psi}/psi.omg`) and populates the pure
 universal kernel structures in `sync_model.omg`:
   - Tracks exact integer constants (`OP_CONST_INT`), atomic read/RMW origins
     (`OP_ATOMIC_LOAD`, `OP_ATOMIC_SWAP`, `OP_ATOMIC_RMW`), bitmask extractions
@@ -13,7 +13,7 @@ universal kernel structures in `sync_model.omg`:
   - Tracks strict Must-writes (`WriteEffect`: `StoreConst`, `FetchOrConst`,
     `FetchAndConst`, fail-closed `Unknown`) along the unconditional non-crashing
     entry prefix.
-  - Builds `MaskedCfg` from `FlatIR.blocks[1..=block_count]`, marking edges
+  - Builds `MaskedCfg` from `TerminalMachine.blocks[1..=block_count]`, marking edges
     `must_unmask` when a block executes `ASM_OP_STI` / `OP_IRQ_MASK` restore
     without a trailing `ASM_OP_CLI`, and marking strictly consumed wake-claim
     edges when the machine never re-arms the wake cell with a non-zero write.
@@ -22,7 +22,7 @@ universal kernel structures in `sync_model.omg`:
     (`R11_01b`) in one fail-closed verdict.
 */
 
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/sync_model.omg as sm;
 
 public data FlatSyncSummary {
@@ -51,18 +51,28 @@ data ExtractScratch {
     edge_consumed_cell: [u64; 512];
 }
 
-machine cell_in_non_zero(out: @FlatSyncSummary, cell: u64, i: u64) -> bool
-requires i <= 64
-reaches none
-terminates? {
+machine cell_in_non_zero(
+    out: @FlatSyncSummary,
+    cell: u64,
+    i: u64
+) -> bool
+    requires i <= 64
+    reaches none
+    terminates?
+{
     transition i >= out.non_zero_write_count || i >= 64 {
         true -> false,
         false -> check_nz(out, cell, i)
     }
-    machine check_nz(out: @FlatSyncSummary, cell: u64, i: u64) -> bool
-    requires i < 64
-    reaches none
-    terminates? {
+    machine check_nz(
+        out: @FlatSyncSummary,
+        cell: u64,
+        i: u64
+    ) -> bool
+        requires i < 64
+        reaches none
+        terminates?
+    {
         transition out.non_zero_written_cells[i] == cell {
             true -> true,
             false -> cell_in_non_zero(out, cell, i + 1)
@@ -70,59 +80,88 @@ terminates? {
     }
 }
 
-machine record_non_zero_cell(out: @mutable FlatSyncSummary, cell: u64)
-reaches none
-terminates? {
+machine record_non_zero_cell(
+    out: @mutable FlatSyncSummary,
+    cell: u64
+)
+    reaches none
+    terminates?
+{
     let k: u64 = out.non_zero_write_count;
     transition k < 64 && !cell_in_non_zero(out, cell, 0) {
         true -> {
             out.non_zero_written_cells[k] = cell;
             out.non_zero_write_count = k + 1;
         },
-        _ -> {}
+        _ -> {
+        }
     }
 }
 
-machine record_must_write(out: @mutable FlatSyncSummary, participant: u64, cell: u64, eff: |sm|::WriteEffect)
-reaches none
-terminates? {
+machine record_must_write(
+    out: @mutable FlatSyncSummary,
+    participant: u64,
+    cell: u64,
+    eff: |sm|::WriteEffect
+)
+    reaches none
+    terminates?
+{
     let k: u64 = out.must_write_count;
     transition k < 64 {
         true -> {
             out.must_writes[k] = |sm|::MustWrite { participant: participant, cell: cell, effect: eff };
             out.must_write_count = k + 1;
         },
-        false -> {}
+        false -> {
+        }
     }
 }
 
-machine record_wait(out: @mutable FlatSyncSummary, participant: u64, cell: u64, pred: |sm|::ValuePredicate)
-reaches none
-terminates? {
+machine record_wait(
+    out: @mutable FlatSyncSummary,
+    participant: u64,
+    cell: u64,
+    pred: |sm|::ValuePredicate
+)
+    reaches none
+    terminates?
+{
     let k: u64 = out.wait_count;
     transition k < 64 {
         true -> {
             out.waits[k] = |sm|::WaitObligation { participant: participant, cell: cell, predicate: pred };
             out.wait_count = k + 1;
         },
-        false -> {}
+        false -> {
+        }
     }
 }
 
 // Extract Layer-2 synchronization facts (`waits`, `must_writes`, `masked_cfg`)
-// from one `FlatIR` machine body. Returns `false` if `ir` exceeds fixed bounds.
-public machine extract_flat_ir_sync(ir: @|fir|::FlatIR, participant: u64, out: @mutable FlatSyncSummary) -> bool
-reaches none
-terminates? {
+// from one `TerminalMachine` machine body. Returns `false` if `ir` exceeds fixed bounds.
+public machine extract_terminal_machine_sync(
+    ir: @|psi|::TerminalMachine,
+    participant: u64,
+    out: @mutable FlatSyncSummary
+) -> bool
+    reaches none
+    terminates?
+{
     transition ir.block_count == 0 || ir.block_count > 127 || ir.inst_count > 1023 {
         true -> false,
         false -> run_extract(ir, participant, out)
     }
 
-    machine run_extract(ir: @|fir|::FlatIR, participant: u64, out: @mutable FlatSyncSummary) -> bool
-    requires ir.block_count > 0, ir.block_count <= 127, ir.inst_count <= 1023
-    reaches none
-    terminates? {
+    machine run_extract(
+        ir: @|psi|::TerminalMachine,
+        participant: u64,
+        out: @mutable FlatSyncSummary
+    ) -> bool
+        requires ir.block_count > 0, ir.block_count <= 127, ir.inst_count <= 1023
+        reaches none
+        terminates?
+    {
         mutable sc: ExtractScratch;
         out.wait_count = 0;
         out.must_write_count = 0;
@@ -139,31 +178,48 @@ terminates? {
         }
     }
 
-    machine finish_extract(out: @mutable FlatSyncSummary, sc: @ExtractScratch) -> bool
-    requires out.masked_cfg.node_count <= 256, out.masked_cfg.edge_count <= 512
-    reaches none
-    terminates? {
+    machine finish_extract(
+        out: @mutable FlatSyncSummary,
+        sc: @ExtractScratch
+    ) -> bool
+        requires out.masked_cfg.node_count <= 256, out.masked_cfg.edge_count <= 512
+        reaches none
+        terminates?
+    {
         clear_rearmed_consumed_edges(out, sc, 0);
         out.has_masked_cycle = !|sm|::masked_subgraph_is_acyclic(@out.masked_cfg);
         true
     }
 
-    machine scan_insts(ir: @|fir|::FlatIR, sc: @mutable ExtractScratch, out: @mutable FlatSyncSummary, i: u64)
-    requires ir.inst_count <= 1023, i <= 1024
-    reaches none
-    terminates? {
+    machine scan_insts(
+        ir: @|psi|::TerminalMachine,
+        sc: @mutable ExtractScratch,
+        out: @mutable FlatSyncSummary,
+        i: u64
+    )
+        requires ir.inst_count <= 1023, i <= 1024
+        reaches none
+        terminates?
+    {
         transition i > ir.inst_count {
-            true -> {},
+            true -> {
+            },
             false -> scan_inst_one(ir, sc, out, i)
         }
     }
 
-    machine scan_inst_one(ir: @|fir|::FlatIR, sc: @mutable ExtractScratch, out: @mutable FlatSyncSummary, i: u64)
-    requires ir.inst_count <= 1023, i <= 1023
-    reaches none
-    terminates? {
-        let inst: |fir|::Inst = ir.insts[i];
-        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+    machine scan_inst_one(
+        ir: @|psi|::TerminalMachine,
+        sc: @mutable ExtractScratch,
+        out: @mutable FlatSyncSummary,
+        i: u64
+    )
+        requires ir.inst_count <= 1023, i <= 1023
+        reaches none
+        terminates?
+    {
+        let inst: |psi|::Inst = ir.insts[i];
+        let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
         match !erased {
             true -> {
                 match inst.op {
@@ -173,7 +229,8 @@ terminates? {
                                 sc.const_known[inst.dst] = true;
                                 sc.const_val[inst.dst] = inst.imm;
                             },
-                            _ -> {}
+                            _ -> {
+                            }
                         };
                     },
                     71 -> {
@@ -182,14 +239,18 @@ terminates? {
                                 sc.atomic_cell[inst.dst] = inst.arg0;
                                 sc.atomic_consumed[inst.dst] = false;
                             },
-                            _ -> {}
+                            _ -> {
+                            }
                         };
                     },
                     72 -> {
                         let is_zero: bool = inst.arg1 < 1024 && sc.const_known[inst.arg1] && sc.const_val[inst.arg1] == 0;
                         match !is_zero && inst.arg0 > 0 {
-                            true -> { record_non_zero_cell(out, inst.arg0); },
-                            _ -> {}
+                            true -> {
+                                record_non_zero_cell(out, inst.arg0);
+                            },
+                            _ -> {
+                            }
                         };
                     },
                     73 -> {
@@ -199,29 +260,34 @@ terminates? {
                                 sc.atomic_cell[inst.dst] = inst.arg0;
                                 sc.atomic_consumed[inst.dst] = is_zero;
                             },
-                            _ -> {}
+                            _ -> {
+                            }
                         };
                         match !is_zero && inst.arg0 > 0 {
-                            true -> { record_non_zero_cell(out, inst.arg0); },
-                            _ -> {}
+                            true -> {
+                                record_non_zero_cell(out, inst.arg0);
+                            },
+                            _ -> {
+                            }
                         };
                     },
                     75 -> {
                         let rmw_op: u64 = (inst.imm >> 4) & 15;
-                        let is_and_zero: bool = rmw_op == |fir|::RMW_AND
-                            && inst.arg1 < 1024
-                            && sc.const_known[inst.arg1]
-                            && sc.const_val[inst.arg1] == 0;
+                        let is_and_zero: bool = rmw_op == |psi|::RMW_AND && inst.arg1 < 1024 && sc.const_known[inst.arg1] && sc.const_val[inst.arg1] == 0;
                         match inst.dst < 1024 && inst.arg0 > 0 {
                             true -> {
                                 sc.atomic_cell[inst.dst] = inst.arg0;
                                 sc.atomic_consumed[inst.dst] = is_and_zero;
                             },
-                            _ -> {}
+                            _ -> {
+                            }
                         };
                         match !is_and_zero && inst.arg0 > 0 {
-                            true -> { record_non_zero_cell(out, inst.arg0); },
-                            _ -> {}
+                            true -> {
+                                record_non_zero_cell(out, inst.arg0);
+                            },
+                            _ -> {
+                            }
                         };
                     },
                     22 -> {
@@ -240,12 +306,14 @@ terminates? {
                                                 sc.masked_mask[inst.dst] = sc.const_val[inst.arg0];
                                                 sc.masked_consumed[inst.dst] = sc.atomic_consumed[inst.arg1];
                                             },
-                                            false -> {}
+                                            false -> {
+                                            }
                                         };
                                     }
                                 };
                             },
-                            _ -> {}
+                            _ -> {
+                            }
                         };
                     },
                     9 -> {
@@ -261,28 +329,43 @@ terminates? {
                                 sc.pred_val[inst.dst] = |sm|::negate_predicate(sc.pred_val[inst.arg0]);
                                 sc.pred_consumed[inst.dst] = sc.pred_consumed[inst.arg0];
                             },
-                            _ -> {}
+                            _ -> {
+                            }
                         };
                     },
-                    57 -> { out.may_crash = true; },
-                    _ -> {}
+                    57 -> {
+                        out.may_crash = true;
+                    },
+                    _ -> {
+                    }
                 };
             },
-            _ -> {}
+            _ -> {
+            }
         };
         scan_insts(ir, sc, out, i + 1)
     }
 
-    machine record_cmp_pred(sc: @mutable ExtractScratch, dst: u64, lhs: u64, rhs: u64, is_eq: bool)
-    reaches none
-    terminates? {
+    machine record_cmp_pred(
+        sc: @mutable ExtractScratch,
+        dst: u64,
+        lhs: u64,
+        rhs: u64,
+        is_eq: bool
+    )
+        reaches none
+        terminates?
+    {
         match dst < 1024 && lhs < 1024 && rhs < 1024 {
             true -> {
                 match sc.masked_cell[lhs] > 0 && sc.const_known[rhs] {
                     true -> {
                         sc.pred_cell[dst] = sc.masked_cell[lhs];
                         sc.pred_val[dst] = |sm|::ValuePredicate {
-                            kind: match is_eq { true -> |sm|::PRED_MASK_EQ, false -> |sm|::PRED_MASK_NE },
+                            kind: match is_eq {
+                                true -> |sm|::PRED_MASK_EQ,
+                                false -> |sm|::PRED_MASK_NE
+                            },
                             mask: sc.masked_mask[lhs],
                             value: sc.const_val[rhs]
                         };
@@ -293,42 +376,68 @@ terminates? {
                             true -> {
                                 sc.pred_cell[dst] = sc.atomic_cell[lhs];
                                 sc.pred_val[dst] = |sm|::ValuePredicate {
-                                    kind: match is_eq { true -> |sm|::PRED_EQ, false -> |sm|::PRED_NE },
+                                    kind: match is_eq {
+                                        true -> |sm|::PRED_EQ,
+                                        false -> |sm|::PRED_NE
+                                    },
                                     mask: 0,
                                     value: sc.const_val[rhs]
                                 };
                                 sc.pred_consumed[dst] = sc.atomic_consumed[lhs];
                             },
-                            false -> {}
+                            false -> {
+                            }
                         };
                     }
                 };
             },
-            _ -> {}
+            _ -> {
+            }
         };
     }
 
-    machine block_saw_sti(ir: @|fir|::FlatIR, idx: u64, end_idx: u64, saw: bool) -> bool
-    requires ir.inst_count <= 1023, idx <= 1024, end_idx <= 1024
-    reaches none
-    terminates? {
+    machine block_saw_sti(
+        ir: @|psi|::TerminalMachine,
+        idx: u64,
+        end_idx: u64,
+        saw: bool
+    ) -> bool
+        requires ir.inst_count <= 1023, idx <= 1024, end_idx <= 1024
+        reaches none
+        terminates?
+    {
         transition idx >= end_idx || idx > ir.inst_count {
             true -> saw,
             false -> check_sti_one(ir, idx, end_idx, saw)
         }
     }
 
-    machine check_sti_one(ir: @|fir|::FlatIR, idx: u64, end_idx: u64, saw: bool) -> bool
-    requires ir.inst_count <= 1023, idx <= 1023, end_idx <= 1024
-    reaches none
-    terminates? {
-        let inst: |fir|::Inst = ir.insts[idx];
+    machine check_sti_one(
+        ir: @|psi|::TerminalMachine,
+        idx: u64,
+        end_idx: u64,
+        saw: bool
+    ) -> bool
+        requires ir.inst_count <= 1023, idx <= 1023, end_idx <= 1024
+        reaches none
+        terminates?
+    {
+        let inst: |psi|::Inst = ir.insts[idx];
         let next_saw: bool = match inst.op {
-            141 -> match inst.arg0 == |fir|::ASM_OP_STI {
-                true -> true,
-                false -> match inst.arg0 == |fir|::ASM_OP_CLI { true -> false, false -> saw }
-            },
-            147 -> match inst.arg0 != 0 { true -> true, false -> false },
+            141 ->
+                match inst.arg0 == |psi|::ASM_OP_STI {
+                    true -> true,
+                    false ->
+                        match inst.arg0 == |psi|::ASM_OP_CLI {
+                            true -> false,
+                            false -> saw
+                        }
+                },
+            147 ->
+                match inst.arg0 != 0 {
+                    true -> true,
+                    false -> false
+                },
             _ -> saw
         };
         block_saw_sti(ir, idx + 1, end_idx, next_saw)
@@ -343,8 +452,9 @@ terminates? {
         consumed: bool,
         consumed_cell: u64
     )
-    reaches none
-    terminates? {
+        reaches none
+        terminates?
+    {
         let k: u64 = out.masked_cfg.edge_count;
         transition k < 512 {
             true -> {
@@ -354,30 +464,52 @@ terminates? {
                     must_unmask: unmask,
                     consumed_wake_edge: consumed
                 };
-                sc.edge_consumed_cell[k] = match consumed { true -> consumed_cell, false -> 0 };
+                sc.edge_consumed_cell[k] = match consumed {
+                    true -> consumed_cell,
+                    false -> 0
+                };
                 out.masked_cfg.edge_count = k + 1;
             },
-            false -> {}
+            false -> {
+            }
         }
     }
 
-    machine scan_blocks(ir: @|fir|::FlatIR, sc: @mutable ExtractScratch, participant: u64, out: @mutable FlatSyncSummary, b: u64)
-    requires ir.block_count <= 127, ir.inst_count <= 1023, b <= 128
-    reaches none
-    terminates? {
+    machine scan_blocks(
+        ir: @|psi|::TerminalMachine,
+        sc: @mutable ExtractScratch,
+        participant: u64,
+        out: @mutable FlatSyncSummary,
+        b: u64
+    )
+        requires ir.block_count <= 127, ir.inst_count <= 1023, b <= 128
+        reaches none
+        terminates?
+    {
         transition b > ir.block_count {
-            true -> {},
+            true -> {
+            },
             false -> scan_block_one(ir, sc, participant, out, b)
         }
     }
 
-    machine scan_block_one(ir: @|fir|::FlatIR, sc: @mutable ExtractScratch, participant: u64, out: @mutable FlatSyncSummary, b: u64)
-    requires ir.block_count <= 127, ir.inst_count <= 1023, b <= 127
-    reaches none
-    terminates? {
+    machine scan_block_one(
+        ir: @|psi|::TerminalMachine,
+        sc: @mutable ExtractScratch,
+        participant: u64,
+        out: @mutable FlatSyncSummary,
+        b: u64
+    )
+        requires ir.block_count <= 127, ir.inst_count <= 1023, b <= 127
+        reaches none
+        terminates?
+    {
         out.masked_cfg.reachable[b] = true;
-        let blk: |fir|::Block = ir.blocks[b];
-        let start_i: u64 = match blk.first_inst <= 1023 { true -> blk.first_inst, false -> 1024 };
+        let blk: |psi|::Block = ir.blocks[b];
+        let start_i: u64 = match blk.first_inst <= 1023 {
+            true -> blk.first_inst,
+            false -> 1024
+        };
         let end_i: u64 = match blk.first_inst <= 1023 && blk.inst_count <= 1024 - blk.first_inst {
             true -> blk.first_inst + blk.inst_count,
             false -> 1024
@@ -385,7 +517,7 @@ terminates? {
         let unmask: bool = block_saw_sti(ir, start_i, end_i, false);
         match blk.term_inst > 0 && blk.term_inst <= ir.inst_count {
             true -> {
-                let term: |fir|::Inst = ir.insts[blk.term_inst];
+                let term: |psi|::Inst = ir.insts[blk.term_inst];
                 match term.op {
                     12 -> {
                         add_cfg_edge(out, sc, b, term.arg0, unmask, false, 0);
@@ -396,17 +528,22 @@ terminates? {
                             true -> {
                                 let has_pred: bool = sc.pred_cell[cond] > 0;
                                 let zero_eff: |sm|::WriteEffect = |sm|::WriteEffect { kind: |sm|::EFF_STORE_CONST, value: 0 };
-                                let t_consumed: bool = has_pred
-                                    && sc.pred_consumed[cond]
-                                    && |sm|::write_effect_implies(zero_eff, |sm|::negate_predicate(sc.pred_val[cond]));
-                                let f_consumed: bool = has_pred
-                                    && sc.pred_consumed[cond]
-                                    && |sm|::write_effect_implies(zero_eff, sc.pred_val[cond]);
+                                let t_consumed: bool = has_pred && sc.pred_consumed[cond] && |sm|::write_effect_implies(
+                                    zero_eff,
+                                    |sm|::negate_predicate(sc.pred_val[cond])
+                                );
+                                let f_consumed: bool = has_pred && sc.pred_consumed[cond] && |sm|::write_effect_implies(zero_eff, sc.pred_val[cond]);
                                 match has_pred {
-                                    true -> { record_wait(out, participant, sc.pred_cell[cond], sc.pred_val[cond]); },
-                                    false -> {}
+                                    true -> {
+                                        record_wait(out, participant, sc.pred_cell[cond], sc.pred_val[cond]);
+                                    },
+                                    false -> {
+                                    }
                                 };
-                                let ccell: u64 = match has_pred { true -> sc.pred_cell[cond], false -> 0 };
+                                let ccell: u64 = match has_pred {
+                                    true -> sc.pred_cell[cond],
+                                    false -> 0
+                                };
                                 add_cfg_edge(out, sc, b, term.arg1, unmask, t_consumed, ccell);
                                 add_cfg_edge(out, sc, b, term.imm, unmask, f_consumed, ccell);
                             },
@@ -416,10 +553,12 @@ terminates? {
                             }
                         };
                     },
-                    _ -> {}
+                    _ -> {
+                    }
                 };
             },
-            _ -> {}
+            _ -> {
+            }
         };
         scan_blocks(ir, sc, participant, out, b + 1)
     }
@@ -427,74 +566,84 @@ terminates? {
     // Strict Must-write extraction along the unconditional non-crashing entry
     // block chain (single-successor `OP_JUMP` prefix).
     machine extract_entry_must_writes(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         sc: @ExtractScratch,
         participant: u64,
         out: @mutable FlatSyncSummary,
         b: u64,
         steps: u64
     )
-    requires ir.block_count <= 127, ir.inst_count <= 1023, steps <= 128
-    reaches none
-    terminates? {
+        requires ir.block_count <= 127, ir.inst_count <= 1023, steps <= 128
+        reaches none
+        terminates?
+    {
         transition b == 0 || b > ir.block_count || steps >= ir.block_count {
-            true -> {},
+            true -> {
+            },
             false -> extract_block_must_writes(ir, sc, participant, out, b, steps)
         }
     }
 
     machine extract_block_must_writes(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         sc: @ExtractScratch,
         participant: u64,
         out: @mutable FlatSyncSummary,
         b: u64,
         steps: u64
     )
-    requires ir.block_count <= 127, ir.inst_count <= 1023, b <= 127, steps < 128
-    reaches none
-    terminates? {
-        let blk: |fir|::Block = ir.blocks[b];
-        let start_i: u64 = match blk.first_inst <= 1023 { true -> blk.first_inst, false -> 1024 };
+        requires ir.block_count <= 127, ir.inst_count <= 1023, b <= 127, steps < 128
+        reaches none
+        terminates?
+    {
+        let blk: |psi|::Block = ir.blocks[b];
+        let start_i: u64 = match blk.first_inst <= 1023 {
+            true -> blk.first_inst,
+            false -> 1024
+        };
         let end_i: u64 = match blk.first_inst <= 1023 && blk.inst_count <= 1024 - blk.first_inst {
             true -> blk.first_inst + blk.inst_count,
             false -> 1024
         };
         let crashed: bool = scan_must_insts(ir, sc, participant, out, start_i, end_i);
         transition crashed {
-            true -> {},
+            true -> {
+            },
             false -> advance_must_block(ir, sc, participant, out, blk.term_inst, steps)
         }
     }
 
     machine advance_must_block(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         sc: @ExtractScratch,
         participant: u64,
         out: @mutable FlatSyncSummary,
         term_inst: u64,
         steps: u64
     )
-    requires ir.block_count <= 127, ir.inst_count <= 1023, steps < 128
-    reaches none
-    terminates? {
-        transition term_inst > 0 && term_inst <= ir.inst_count && ir.insts[term_inst].op == |fir|::OP_JUMP {
+        requires ir.block_count <= 127, ir.inst_count <= 1023, steps < 128
+        reaches none
+        terminates?
+    {
+        transition term_inst > 0 && term_inst <= ir.inst_count && ir.insts[term_inst].op == |psi|::OP_JUMP {
             true -> extract_entry_must_writes(ir, sc, participant, out, ir.insts[term_inst].arg0, steps + 1),
-            false -> {}
+            false -> {
+            }
         }
     }
 
     machine scan_must_insts(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         sc: @ExtractScratch,
         participant: u64,
         out: @mutable FlatSyncSummary,
         idx: u64,
         end_idx: u64
     ) -> bool
-    requires ir.inst_count <= 1023, idx <= 1024, end_idx <= 1024
-    reaches none
-    terminates? {
+        requires ir.inst_count <= 1023, idx <= 1024, end_idx <= 1024
+        reaches none
+        terminates?
+    {
         transition idx >= end_idx || idx > ir.inst_count {
             true -> false,
             false -> scan_must_inst_one(ir, sc, participant, out, idx, end_idx)
@@ -502,86 +651,125 @@ terminates? {
     }
 
     machine scan_must_inst_one(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         sc: @ExtractScratch,
         participant: u64,
         out: @mutable FlatSyncSummary,
         idx: u64,
         end_idx: u64
     ) -> bool
-    requires ir.inst_count <= 1023, idx <= 1023, end_idx <= 1024
-    reaches none
-    terminates? {
-        let inst: |fir|::Inst = ir.insts[idx];
-        transition inst.op == |fir|::OP_CRASH {
+        requires ir.inst_count <= 1023, idx <= 1023, end_idx <= 1024
+        reaches none
+        terminates?
+    {
+        let inst: |psi|::Inst = ir.insts[idx];
+        transition inst.op == |psi|::OP_CRASH {
             true -> true,
             false -> scan_must_record_and_next(ir, sc, participant, out, idx, end_idx, inst)
         }
     }
 
     machine scan_must_record_and_next(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         sc: @ExtractScratch,
         participant: u64,
         out: @mutable FlatSyncSummary,
         idx: u64,
         end_idx: u64,
-        inst: |fir|::Inst
+        inst: |psi|::Inst
     ) -> bool
-    requires ir.inst_count <= 1023, idx <= 1023, end_idx <= 1024
-    reaches none
-    terminates? {
+        requires ir.inst_count <= 1023, idx <= 1023, end_idx <= 1024
+        reaches none
+        terminates?
+    {
         match inst.op {
             72 -> {
                 let eff: |sm|::WriteEffect = match inst.arg1 < 1024 && sc.const_known[inst.arg1] {
                     true -> |sm|::WriteEffect { kind: |sm|::EFF_STORE_CONST, value: sc.const_val[inst.arg1] },
                     false -> |sm|::WriteEffect { kind: |sm|::EFF_UNKNOWN, value: 0 }
                 };
-                match inst.arg0 > 0 { true -> { record_must_write(out, participant, inst.arg0, eff); }, _ -> {} };
+                match inst.arg0 > 0 {
+                    true -> {
+                        record_must_write(out, participant, inst.arg0, eff);
+                    },
+                    _ -> {
+                    }
+                };
             },
             73 -> {
                 let eff: |sm|::WriteEffect = match inst.arg1 < 1024 && sc.const_known[inst.arg1] {
                     true -> |sm|::WriteEffect { kind: |sm|::EFF_STORE_CONST, value: sc.const_val[inst.arg1] },
                     false -> |sm|::WriteEffect { kind: |sm|::EFF_UNKNOWN, value: 0 }
                 };
-                match inst.arg0 > 0 { true -> { record_must_write(out, participant, inst.arg0, eff); }, _ -> {} };
+                match inst.arg0 > 0 {
+                    true -> {
+                        record_must_write(out, participant, inst.arg0, eff);
+                    },
+                    _ -> {
+                    }
+                };
             },
             75 -> {
                 let rmw_op: u64 = (inst.imm >> 4) & 15;
                 let known: bool = inst.arg1 < 1024 && sc.const_known[inst.arg1];
-                let val: u64 = match known { true -> sc.const_val[inst.arg1], false -> 0 };
-                let eff: |sm|::WriteEffect = match rmw_op == |fir|::RMW_OR && known {
+                let val: u64 = match known {
+                    true -> sc.const_val[inst.arg1],
+                    false -> 0
+                };
+                let eff: |sm|::WriteEffect = match rmw_op == |psi|::RMW_OR && known {
                     true -> |sm|::WriteEffect { kind: |sm|::EFF_FETCH_OR_CONST, value: val },
-                    false -> match rmw_op == |fir|::RMW_AND && known {
-                        true -> |sm|::WriteEffect { kind: |sm|::EFF_FETCH_AND_CONST, value: val },
-                        false -> |sm|::WriteEffect { kind: |sm|::EFF_UNKNOWN, value: 0 }
+                    false ->
+                        match rmw_op == |psi|::RMW_AND && known {
+                            true -> |sm|::WriteEffect { kind: |sm|::EFF_FETCH_AND_CONST, value: val },
+                            false -> |sm|::WriteEffect { kind: |sm|::EFF_UNKNOWN, value: 0 }
+                        }
+                };
+                match inst.arg0 > 0 {
+                    true -> {
+                        record_must_write(out, participant, inst.arg0, eff);
+                    },
+                    _ -> {
                     }
                 };
-                match inst.arg0 > 0 { true -> { record_must_write(out, participant, inst.arg0, eff); }, _ -> {} };
             },
-            _ -> {}
+            _ -> {
+            }
         };
         scan_must_insts(ir, sc, participant, out, idx + 1, end_idx)
     }
 
-    machine clear_rearmed_consumed_edges(out: @mutable FlatSyncSummary, sc: @ExtractScratch, ei: u64)
-    requires out.masked_cfg.edge_count <= 512, ei <= 512
-    reaches none
-    terminates? {
+    machine clear_rearmed_consumed_edges(
+        out: @mutable FlatSyncSummary,
+        sc: @ExtractScratch,
+        ei: u64
+    )
+        requires out.masked_cfg.edge_count <= 512, ei <= 512
+        reaches none
+        terminates?
+    {
         transition ei >= out.masked_cfg.edge_count {
-            true -> {},
+            true -> {
+            },
             false -> clear_one_edge(out, sc, ei)
         }
     }
 
-    machine clear_one_edge(out: @mutable FlatSyncSummary, sc: @ExtractScratch, ei: u64)
-    requires out.masked_cfg.edge_count <= 512, ei < 512
-    reaches none
-    terminates? {
+    machine clear_one_edge(
+        out: @mutable FlatSyncSummary,
+        sc: @ExtractScratch,
+        ei: u64
+    )
+        requires out.masked_cfg.edge_count <= 512, ei < 512
+        reaches none
+        terminates?
+    {
         let cell: u64 = sc.edge_consumed_cell[ei];
         match cell > 0 && cell_in_non_zero(out, cell, 0) {
-            true -> { out.masked_cfg.edges[ei].consumed_wake_edge = false; },
-            _ -> {}
+            true -> {
+                out.masked_cfg.edges[ei].consumed_wake_edge = false;
+            },
+            _ -> {
+            }
         };
         clear_rearmed_consumed_edges(out, sc, ei + 1)
     }
@@ -590,22 +778,30 @@ terminates? {
 // End-to-end universal (`forall`) verification of a `StaticInterruptWork` event
 // loop `work_ir` paired with an installed interrupt handler `handler_ir`.
 // Rejects `R11_01b` (wrong wake bitmask) and `R11_02` (masked inner sub-cycle).
-public machine verify_interrupt_work_pair(work_ir: @|fir|::FlatIR, handler_ir: @|fir|::FlatIR) -> bool
-reaches none
-terminates? {
+public machine verify_interrupt_work_pair(
+    work_ir: @|psi|::TerminalMachine,
+    handler_ir: @|psi|::TerminalMachine
+) -> bool
+    reaches none
+    terminates?
+{
     mutable work_sum: FlatSyncSummary;
     mutable handler_sum: FlatSyncSummary;
-    let ok_w: bool = extract_flat_ir_sync(work_ir, 0, @mutable work_sum);
-    let ok_h: bool = extract_flat_ir_sync(handler_ir, 1, @mutable handler_sum);
+    let ok_w: bool = extract_terminal_machine_sync(work_ir, 0, @mutable work_sum);
+    let ok_h: bool = extract_terminal_machine_sync(handler_ir, 1, @mutable handler_sum);
     transition !ok_w || !ok_h || work_sum.has_masked_cycle || handler_sum.may_crash || work_sum.wait_count == 0 || work_sum.wait_count > 64 || handler_sum.must_write_count > 64 {
         true -> false,
         false -> discharge_pair(@work_sum, @handler_sum)
     }
 
-    machine discharge_pair(work_sum: @FlatSyncSummary, handler_sum: @FlatSyncSummary) -> bool
-    requires work_sum.wait_count <= 64, handler_sum.must_write_count <= 64
-    reaches none
-    terminates? {
+    machine discharge_pair(
+        work_sum: @FlatSyncSummary,
+        handler_sum: @FlatSyncSummary
+    ) -> bool
+        requires work_sum.wait_count <= 64, handler_sum.must_write_count <= 64
+        reaches none
+        terminates?
+    {
         mutable ws: |sm|::WaitSystem;
         ws.participant_count = 1;
         ws.wait_count = work_sum.wait_count;
@@ -616,38 +812,60 @@ terminates? {
         |sm|::wait_system_is_discharged(@ws)
     }
 
-    machine copy_waits(work_sum: @FlatSyncSummary, ws: @mutable |sm|::WaitSystem, i: u64)
-    requires work_sum.wait_count <= 64, i <= 64
-    reaches none
-    terminates? {
+    machine copy_waits(
+        work_sum: @FlatSyncSummary,
+        ws: @mutable |sm|::WaitSystem,
+        i: u64
+    )
+        requires work_sum.wait_count <= 64, i <= 64
+        reaches none
+        terminates?
+    {
         transition i >= work_sum.wait_count {
-            true -> {},
+            true -> {
+            },
             false -> copy_wait_one(work_sum, ws, i)
         }
     }
 
-    machine copy_wait_one(work_sum: @FlatSyncSummary, ws: @mutable |sm|::WaitSystem, i: u64)
-    requires work_sum.wait_count <= 64, i < 64
-    reaches none
-    terminates? {
+    machine copy_wait_one(
+        work_sum: @FlatSyncSummary,
+        ws: @mutable |sm|::WaitSystem,
+        i: u64
+    )
+        requires work_sum.wait_count <= 64, i < 64
+        reaches none
+        terminates?
+    {
         ws.waits[i] = work_sum.waits[i];
         copy_waits(work_sum, ws, i + 1)
     }
 
-    machine copy_writes(handler_sum: @FlatSyncSummary, ws: @mutable |sm|::WaitSystem, i: u64)
-    requires handler_sum.must_write_count <= 64, i <= 64
-    reaches none
-    terminates? {
+    machine copy_writes(
+        handler_sum: @FlatSyncSummary,
+        ws: @mutable |sm|::WaitSystem,
+        i: u64
+    )
+        requires handler_sum.must_write_count <= 64, i <= 64
+        reaches none
+        terminates?
+    {
         transition i >= handler_sum.must_write_count {
-            true -> {},
+            true -> {
+            },
             false -> copy_write_one(handler_sum, ws, i)
         }
     }
 
-    machine copy_write_one(handler_sum: @FlatSyncSummary, ws: @mutable |sm|::WaitSystem, i: u64)
-    requires handler_sum.must_write_count <= 64, i < 64
-    reaches none
-    terminates? {
+    machine copy_write_one(
+        handler_sum: @FlatSyncSummary,
+        ws: @mutable |sm|::WaitSystem,
+        i: u64
+    )
+        requires handler_sum.must_write_count <= 64, i < 64
+        reaches none
+        terminates?
+    {
         ws.initial_writes[i] = handler_sum.must_writes[i];
         copy_writes(handler_sum, ws, i + 1)
     }

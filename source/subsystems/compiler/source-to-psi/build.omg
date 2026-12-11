@@ -2,27 +2,22 @@ use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fsa;
 use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 use {system}/virtual_memory.omg as vmem;
-use pipeline/00_ingest/00_source-bytes-to-token-stream/simd_lexer_test.omg as simd_lexer_test;
-use index_test.omg as index_test;
-use lower_test.omg as lower_test;
-use case_copies_test.omg as case_copies_test;
-use check_test.omg as check_test;
-use soundness_test.omg as soundness_test;
+use pipeline/00_ingest/00_source-bytes-to-token-stream/simd_lexer_test.omg;
+use index_test.omg;
+use lower_test.omg;
+use case_copies_test.omg;
+use check_test.omg;
+use soundness_test.omg;
 
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Package { name: "compiler_source_to_psi" };
-    let source_pkg: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
-        location: "../../source"
-    }));
-    let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
-        location: "../foundation"
-    }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path {
-        location: "../math-kernel"
-    }));
-    let bignum: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
-        location: "../../../foundation/bignum"
-    }));
+    let source_pkg: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source" }));
+    let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation" }));
+    let psi: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../math-kernel" }));
+    let bignum: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/bignum" }));
     let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let system_reach: [BoundaryServiceReference; 3] = [
         Build::service::<|core_wait|::WaitWake>(builder),

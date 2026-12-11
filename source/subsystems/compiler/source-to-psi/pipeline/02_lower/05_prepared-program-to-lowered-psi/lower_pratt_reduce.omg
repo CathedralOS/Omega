@@ -1,53 +1,85 @@
 // Pratt operator reduction helper extracted from lower_core.omg.
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 
-public machine pratt_reduce_frame(prog: @mutable |pops|::ProgramArena, f: |lcor|::ExprFrame, st: |lcor|::PrattState, ir: @mutable |fir|::FlatIR) -> |lcor|::PrattState terminates? {
+public machine pratt_reduce_frame(
+    prog: @mutable |pops|::ProgramArena,
+    f: |lcor|::ExprFrame,
+    st: |lcor|::PrattState,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::PrattState
+    terminates?
+{
     transition {
-        f.kind == |lcor|::FRM_NOT     -> red_not(f, st, ir),
-        f.kind == |lcor|::FRM_NEG     -> red_neg(prog, f, st, ir),
+        f.kind == |lcor|::FRM_NOT -> red_not(f, st, ir),
+        f.kind == |lcor|::FRM_NEG -> red_neg(prog, f, st, ir),
         f.kind == |lcor|::FRM_BIT_NOT -> red_bit_not(prog, f, st, ir),
-        f.kind == |lcor|::FRM_BINOP   -> red_binop(prog, f, st, ir),
-        f.kind == |lcor|::FRM_CMP     -> red_cmp(prog, f, st, ir),
+        f.kind == |lcor|::FRM_BINOP -> red_binop(prog, f, st, ir),
+        f.kind == |lcor|::FRM_CMP -> red_cmp(prog, f, st, ir),
         f.kind == |lcor|::FRM_SC || f.kind == |lcor|::FRM_SC_CHAIN -> red_sc(f, st, ir),
         _ -> fail_st(ir, f.pos)
     }
 
-    machine fail_st(ir: @mutable |fir|::FlatIR, pos: u64) -> |lcor|::PrattState terminates? {
-        _ = |fir|::fail_ir_diag(ir, 172, pos);
-        |lcor|::PrattState { mode: 3, tok: 0, val_id: 0, type_id: |fir|::TY_NONE }
+    machine fail_st(
+        ir: @mutable |psi|::TerminalMachine,
+        pos: u64
+    ) -> |lcor|::PrattState
+        terminates?
+    {
+        _ = |psi|::fail_machine_diagnostic(ir, 172, pos);
+        |lcor|::PrattState { mode: 3, tok: 0, val_id: 0, type_id: |psi|::TY_NONE }
     }
 
-    machine fail_st_kind(ir: @mutable |fir|::FlatIR, code: u8, pos: u64) -> |lcor|::PrattState terminates? {
-        _ = |fir|::fail_ir_kind(ir, code, pos);
-        |lcor|::PrattState { mode: 3, tok: 0, val_id: 0, type_id: |fir|::TY_NONE }
+    machine fail_st_kind(
+        ir: @mutable |psi|::TerminalMachine,
+        code: u8,
+        pos: u64
+    ) -> |lcor|::PrattState
+        terminates?
+    {
+        _ = |psi|::fail_machine_kind(ir, code, pos);
+        |lcor|::PrattState { mode: 3, tok: 0, val_id: 0, type_id: |psi|::TY_NONE }
     }
 
-    machine red_not(f: |lcor|::ExprFrame, st: |lcor|::PrattState, ir: @mutable |fir|::FlatIR) -> |lcor|::PrattState terminates? {
-        let vid: u64 = match st.type_id == |fir|::TY_BOOL {
-            true -> |lcor|::emit_val_inst(|fir|::OP_LOG_NOT, |fir|::TY_BOOL, st.val_id, 0, 0, f.pos, ir),
+    machine red_not(
+        f: |lcor|::ExprFrame,
+        st: |lcor|::PrattState,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::PrattState
+        terminates?
+    {
+        let vid: u64 = match st.type_id == |psi|::TY_BOOL {
+            true -> |lcor|::emit_val_inst(|psi|::OP_LOG_NOT, |psi|::TY_BOOL, st.val_id, 0, 0, f.pos, ir),
             _ -> 0
         };
         transition vid > 0 {
-            true -> |lcor|::PrattState { mode: 1, tok: st.tok, val_id: vid, type_id: |fir|::TY_BOOL },
+            true -> |lcor|::PrattState { mode: 1, tok: st.tok, val_id: vid, type_id: |psi|::TY_BOOL },
             _ -> fail_st(ir, f.pos)
         }
     }
 
-    machine red_neg(prog: @|pops|::ProgramArena, f: |lcor|::ExprFrame, st: |lcor|::PrattState, ir: @mutable |fir|::FlatIR) -> |lcor|::PrattState terminates? {
-        let bty: u16 = |fir|::strip_domains(prog, st.type_id);
-        let mask: u64 = |fir|::type_domain_mask(prog, st.type_id);
-        let mode: u64 = |fir|::policy_mode_from_mask(mask);
-        let is_flt: bool = |fir|::is_float_type(bty);
-        let ok: bool = (mask & (~7u64)) == 0 && (|fir|::is_signed_type(bty) || (|lcor|::is_int_type(bty) && mask != 0));
+    machine red_neg(
+        prog: @|pops|::ProgramArena,
+        f: |lcor|::ExprFrame,
+        st: |lcor|::PrattState,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::PrattState
+        terminates?
+    {
+        let bty: u16 = |psi|::strip_domains(prog, st.type_id);
+        let mask: u64 = |psi|::type_domain_mask(prog, st.type_id);
+        let mode: u64 = |psi|::policy_mode_from_mask(mask);
+        let is_flt: bool = |psi|::is_float_type(bty);
+        let ok: bool = (mask & (~7u64)) == 0 && (|psi|::is_signed_type(bty) || (|lcor|::is_int_type(bty) && mask != 0));
         let vid: u64 = match is_flt {
-            true -> |lcor|::emit_val_inst(|fir|::OP_FNEG, st.type_id, st.val_id, 0, 0, f.pos, ir),
-            _ -> match ok {
-                true -> |lcor|::emit_val_inst(|fir|::OP_NEG_TRAP, st.type_id, st.val_id, 0, mode, f.pos, ir),
-                _ -> 0
-            }
+            true -> |lcor|::emit_val_inst(|psi|::OP_FNEG, st.type_id, st.val_id, 0, 0, f.pos, ir),
+            _ ->
+                match ok {
+                    true -> |lcor|::emit_val_inst(|psi|::OP_NEG_TRAP, st.type_id, st.val_id, 0, mode, f.pos, ir),
+                    _ -> 0
+                }
         };
         transition vid > 0 {
             true -> |lcor|::PrattState { mode: 1, tok: st.tok, val_id: vid, type_id: st.type_id },
@@ -55,11 +87,18 @@ public machine pratt_reduce_frame(prog: @mutable |pops|::ProgramArena, f: |lcor|
         }
     }
 
-    machine red_bit_not(prog: @|pops|::ProgramArena, f: |lcor|::ExprFrame, st: |lcor|::PrattState, ir: @mutable |fir|::FlatIR) -> |lcor|::PrattState terminates? {
-        let bty: u16 = |fir|::strip_domains(prog, st.type_id);
-        let mask: u64 = |fir|::type_domain_mask(prog, st.type_id);
+    machine red_bit_not(
+        prog: @|pops|::ProgramArena,
+        f: |lcor|::ExprFrame,
+        st: |lcor|::PrattState,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::PrattState
+        terminates?
+    {
+        let bty: u16 = |psi|::strip_domains(prog, st.type_id);
+        let mask: u64 = |psi|::type_domain_mask(prog, st.type_id);
         let vid: u64 = match |lcor|::is_int_type(bty) && (mask & (~7u64)) == 0 {
-            true -> |lcor|::emit_val_inst(|fir|::OP_BIT_NOT, st.type_id, st.val_id, 0, 0, f.pos, ir),
+            true -> |lcor|::emit_val_inst(|psi|::OP_BIT_NOT, st.type_id, st.val_id, 0, 0, f.pos, ir),
             _ -> 0
         };
         transition vid > 0 {
@@ -68,30 +107,44 @@ public machine pratt_reduce_frame(prog: @mutable |pops|::ProgramArena, f: |lcor|
         }
     }
 
-    machine red_binop(prog: @mutable |pops|::ProgramArena, f: |lcor|::ExprFrame, st: |lcor|::PrattState, ir: @mutable |fir|::FlatIR) -> |lcor|::PrattState terminates? {
+    machine red_binop(
+        prog: @mutable |pops|::ProgramArena,
+        f: |lcor|::ExprFrame,
+        st: |lcor|::PrattState,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::PrattState
+        terminates?
+    {
         let is_suf: bool = (f.extra & 16) != 0;
-        let is_sh: bool = f.op == |fir|::OP_SHL || f.op == |fir|::OP_SHR;
-        let is_m: bool = |fir|::is_math_num_type(f.ty) || |fir|::is_math_num_type(st.type_id);
-        let is_flt_or_simd: bool = |fir|::is_float_type_p(prog, f.ty) || |fir|::is_float_type_p(prog, st.type_id)
-            || |fir|::is_simd_type(f.ty) || |fir|::is_simd_type(st.type_id);
-        let l_q: bool = |fir|::is_qual_type(f.ty) || f.ty == |fir|::TY_U32_WRAP || f.ty == |fir|::TY_U64_WRAP;
-        let r_q: bool = |fir|::is_qual_type(st.type_id) || st.type_id == |fir|::TY_U32_WRAP || st.type_id == |fir|::TY_U64_WRAP;
-        let is_log: bool = f.op == |fir|::OP_LOG_AND || f.op == |fir|::OP_LOG_OR;
+        let is_sh: bool = f.op == |psi|::OP_SHL || f.op == |psi|::OP_SHR;
+        let is_m: bool = |psi|::is_math_num_type(f.ty) || |psi|::is_math_num_type(st.type_id);
+        let is_flt_or_simd: bool = |psi|::is_float_type_p(prog, f.ty) || |psi|::is_float_type_p(prog, st.type_id) || |psi|::is_simd_type(f.ty)
+            || |psi|::is_simd_type(st.type_id);
+        let l_q: bool = |psi|::is_qual_type(f.ty) || f.ty == |psi|::TY_U32_WRAP || f.ty == |psi|::TY_U64_WRAP;
+        let r_q: bool = |psi|::is_qual_type(st.type_id) || st.type_id == |psi|::TY_U32_WRAP || st.type_id == |psi|::TY_U64_WRAP;
+        let is_log: bool = f.op == |psi|::OP_LOG_AND || f.op == |psi|::OP_LOG_OR;
         transition {
-            is_log && f.ty == |fir|::TY_BOOL && st.type_id == |fir|::TY_BOOL
-                -> emit_bin(f.op, |fir|::TY_BOOL, f.val_id, st.val_id, 0, st.tok, f.pos, ir),
-            !is_suf && !l_q && !r_q && !is_m && !is_flt_or_simd -> match |lcor|::is_int_type(f.ty) && |lcor|::is_int_type(st.type_id) {
-                true -> match is_sh || f.ty == st.type_id {
-                    true -> emit_bin(f.op, f.ty, f.val_id, st.val_id, 0, st.tok, f.pos, ir),
-                    _ -> unify_const_bin(f, st, ir)
+            is_log && f.ty == |psi|::TY_BOOL && st.type_id == |psi|::TY_BOOL -> emit_bin(f.op, |psi|::TY_BOOL, f.val_id, st.val_id, 0, st.tok, f.pos, ir),
+            !is_suf && !l_q && !r_q && !is_m && !is_flt_or_simd ->
+                match |lcor|::is_int_type(f.ty) && |lcor|::is_int_type(st.type_id) {
+                    true ->
+                        match is_sh || f.ty == st.type_id {
+                            true -> emit_bin(f.op, f.ty, f.val_id, st.val_id, 0, st.tok, f.pos, ir),
+                            _ -> unify_const_bin(f, st, ir)
+                        },
+                    _ -> fail_st(ir, f.pos)
                 },
-                _ -> fail_st(ir, f.pos)
-            },
             _ -> red_binop_slow(prog, f, st, is_suf, is_sh, ir)
         }
-        machine unify_const_bin(f: |lcor|::ExprFrame, st: |lcor|::PrattState, ir: @mutable |fir|::FlatIR) -> |lcor|::PrattState terminates? {
-            let l_is_c: bool = f.val_id > 0 && f.val_id < 1024 && ir.vals[f.val_id].kind == |fir|::VAL_CONST_INT;
-            let r_is_c: bool = st.val_id > 0 && st.val_id < 1024 && ir.vals[st.val_id].kind == |fir|::VAL_CONST_INT;
+        machine unify_const_bin(
+            f: |lcor|::ExprFrame,
+            st: |lcor|::PrattState,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> |lcor|::PrattState
+            terminates?
+        {
+            let l_is_c: bool = f.val_id > 0 && f.val_id < 1024 && ir.vals[f.val_id].kind == |psi|::VAL_CONST_INT;
+            let r_is_c: bool = st.val_id > 0 && st.val_id < 1024 && ir.vals[st.val_id].kind == |psi|::VAL_CONST_INT;
             transition {
                 l_is_c && !r_is_c && f.val_id < 1024 -> {
                     retype_const(ir, f.val_id, st.type_id);
@@ -103,44 +156,74 @@ public machine pratt_reduce_frame(prog: @mutable |pops|::ProgramArena, f: |lcor|
                 },
                 _ -> fail_st(ir, f.pos)
             }
-            machine retype_const(ir: @mutable |fir|::FlatIR, vid: u64, ty: u16)
-            requires vid < |fir|::MAX_VALS terminates? {
+            machine retype_const(
+                ir: @mutable |psi|::TerminalMachine,
+                vid: u64,
+                ty: u16
+            )
+                requires vid < |psi|::MAX_VALS
+                terminates?
+            {
                 ir.vals[vid].type_id = ty;
                 let di: u64 = ir.vals[vid].def_inst;
-                match di > 0 && di < |fir|::MAX_INSTS {
-                    true -> { ir.insts[di].type_id = ty; },
-                    _ -> {}
+                match di > 0 && di < |psi|::MAX_INSTS {
+                    true -> {
+                        ir.insts[di].type_id = ty;
+                    },
+                    _ -> {
+                    }
                 };
             }
         }
     }
 
-    machine red_binop_slow(prog: @mutable |pops|::ProgramArena, f: |lcor|::ExprFrame, st: |lcor|::PrattState, is_suf: bool, is_sh: bool, ir: @mutable |fir|::FlatIR) -> |lcor|::PrattState terminates? {
-        let l_base: u16 = |fir|::strip_domains(prog, f.ty);
-        let r_base: u16 = |fir|::strip_domains(prog, st.type_id);
-        let l_mask: u64 = |fir|::type_domain_mask(prog, f.ty);
-        let r_mask: u64 = |fir|::type_domain_mask(prog, st.type_id);
+    machine red_binop_slow(
+        prog: @mutable |pops|::ProgramArena,
+        f: |lcor|::ExprFrame,
+        st: |lcor|::PrattState,
+        is_suf: bool,
+        is_sh: bool,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::PrattState
+        terminates?
+    {
+        let l_base: u16 = |psi|::strip_domains(prog, f.ty);
+        let r_base: u16 = |psi|::strip_domains(prog, st.type_id);
+        let l_mask: u64 = |psi|::type_domain_mask(prog, f.ty);
+        let r_mask: u64 = |psi|::type_domain_mask(prog, st.type_id);
         transition {
-            |fir|::is_float_type(l_base) || |fir|::is_float_type(r_base) -> red_float_bin(prog, f, st, l_base, r_base, l_mask, r_mask, is_suf, ir),
-            |fir|::is_simd_type(f.ty) || |fir|::is_simd_type(st.type_id) -> red_simd_bin(prog, f, st, is_suf, ir),
-            |fir|::is_math_num_type(l_base) -> red_math_bin(f, st, l_base, r_base, ir),
+            |psi|::is_float_type(l_base) || |psi|::is_float_type(r_base) -> red_float_bin(prog, f, st, l_base, r_base, l_mask, r_mask, is_suf, ir),
+            |psi|::is_simd_type(f.ty) || |psi|::is_simd_type(st.type_id) -> red_simd_bin(prog, f, st, is_suf, ir),
+            |psi|::is_math_num_type(l_base) -> red_math_bin(f, st, l_base, r_base, ir),
             is_suf -> red_suffixed(f, st, l_base, r_base, l_mask, r_mask, is_sh, ir),
             is_sh -> red_shift(f, st, l_base, r_base, l_mask, r_mask, ir),
             _ -> red_policy_bin(prog, f, st, l_base, r_base, l_mask, r_mask, ir)
         }
     }
 
-    machine red_float_bin(prog: @mutable |pops|::ProgramArena, f: |lcor|::ExprFrame, st: |lcor|::PrattState, l_base: u16, r_base: u16, l_mask: u64, r_mask: u64, is_suf: bool, ir: @mutable |fir|::FlatIR) -> |lcor|::PrattState terminates? {
+    machine red_float_bin(
+        prog: @mutable |pops|::ProgramArena,
+        f: |lcor|::ExprFrame,
+        st: |lcor|::PrattState,
+        l_base: u16,
+        r_base: u16,
+        l_mask: u64,
+        r_mask: u64,
+        is_suf: bool,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::PrattState
+        terminates?
+    {
         let fop: u8 = match f.op {
-            4  -> |fir|::OP_FADD,
-            5  -> |fir|::OP_FSUB,
-            19 -> |fir|::OP_FMUL,
-            20 -> |fir|::OP_FDIV,
-            _  -> 0
+            4 -> |psi|::OP_FADD,
+            5 -> |psi|::OP_FSUB,
+            19 -> |psi|::OP_FMUL,
+            20 -> |psi|::OP_FDIV,
+            _ -> 0
         };
         let comb: u64 = l_mask | r_mask;
         let pol_conflict: bool = |arena|::has_policy_conflict(comb);
-        let mode: u64 = |fir|::policy_mode_from_mask(comb);
+        let mode: u64 = |psi|::policy_mode_from_mask(comb);
         transition {
             is_suf || (comb & |arena|::DOM_MASK_WRAPPING) != 0 -> fail_st_kind(ir, |arena|::CHK_FLOAT_WRAP_FORBIDDEN, f.pos),
             l_base != r_base -> fail_st_kind(ir, |arena|::CHK_FLOAT_TYPE_MISMATCH, f.pos),
@@ -148,54 +231,97 @@ public machine pratt_reduce_frame(prog: @mutable |pops|::ProgramArena, f: |lcor|
             fop == 0 -> fail_st(ir, f.pos),
             _ -> emit_fbin(prog, f, st, l_base, comb, fop, mode, ir)
         }
-        machine emit_fbin(prog: @mutable |pops|::ProgramArena, f: |lcor|::ExprFrame, st: |lcor|::PrattState, base_ty: u16, comb: u64, fop: u8, mode: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::PrattState terminates? {
-            let out_ty: u16 = |fir|::intern_qual_type(prog, base_ty, comb, 0);
+        machine emit_fbin(
+            prog: @mutable |pops|::ProgramArena,
+            f: |lcor|::ExprFrame,
+            st: |lcor|::PrattState,
+            base_ty: u16,
+            comb: u64,
+            fop: u8,
+            mode: u64,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> |lcor|::PrattState
+            terminates?
+        {
+            let out_ty: u16 = |psi|::intern_qual_type(prog, base_ty, comb, 0);
             emit_bin(fop, out_ty, f.val_id, st.val_id, mode, st.tok, f.pos, ir)
         }
     }
 
-    machine red_simd_bin(prog: @|pops|::ProgramArena, f: |lcor|::ExprFrame, st: |lcor|::PrattState, is_suf: bool, ir: @mutable |fir|::FlatIR) -> |lcor|::PrattState terminates? {
-        let ety: u16 = |fir|::simd_elem_ty(prog, f.ty);
-        let is_flt: bool = |fir|::is_float_type(ety);
+    machine red_simd_bin(
+        prog: @|pops|::ProgramArena,
+        f: |lcor|::ExprFrame,
+        st: |lcor|::PrattState,
+        is_suf: bool,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::PrattState
+        terminates?
+    {
+        let ety: u16 = |psi|::simd_elem_ty(prog, f.ty);
+        let is_flt: bool = |psi|::is_float_type(ety);
         let sub: u64 = match is_flt {
-            true -> match f.op {
-                4  -> |fir|::SIMD_BIN_FADD,
-                5  -> |fir|::SIMD_BIN_FSUB,
-                19 -> |fir|::SIMD_BIN_FMUL,
-                20 -> |fir|::SIMD_BIN_FDIV,
-                _  -> 255
-            },
-            _ -> match f.op {
-                4  -> |fir|::SIMD_BIN_ADD_WRAP,
-                5  -> |fir|::SIMD_BIN_SUB_WRAP,
-                22 -> |fir|::SIMD_BIN_BIT_AND,
-                _  -> 255
-            }
+            true ->
+                match f.op {
+                    4 -> |psi|::SIMD_BIN_FADD,
+                    5 -> |psi|::SIMD_BIN_FSUB,
+                    19 -> |psi|::SIMD_BIN_FMUL,
+                    20 -> |psi|::SIMD_BIN_FDIV,
+                    _ -> 255
+                },
+            _ ->
+                match f.op {
+                    4 -> |psi|::SIMD_BIN_ADD_WRAP,
+                    5 -> |psi|::SIMD_BIN_SUB_WRAP,
+                    22 -> |psi|::SIMD_BIN_BIT_AND,
+                    _ -> 255
+                }
         };
         transition {
             is_suf -> fail_st(ir, f.pos),
             f.ty != st.type_id -> fail_st_kind(ir, |arena|::CHK_SIMD_SHAPE_MISMATCH, f.pos),
             sub == 255 -> fail_st(ir, f.pos),
-            _ -> emit_bin(|fir|::OP_SIMD_BINOP, f.ty, f.val_id, st.val_id, sub, st.tok, f.pos, ir)
+            _ -> emit_bin(|psi|::OP_SIMD_BINOP, f.ty, f.val_id, st.val_id, sub, st.tok, f.pos, ir)
         }
     }
 
-    machine red_math_bin(f: |lcor|::ExprFrame, st: |lcor|::PrattState, l_base: u16, r_base: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::PrattState terminates? {
+    machine red_math_bin(
+        f: |lcor|::ExprFrame,
+        st: |lcor|::PrattState,
+        l_base: u16,
+        r_base: u16,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::PrattState
+        terminates?
+    {
         let mop: u64 = match f.op {
-            4  -> |fir|::MATH_OP_ADD,
-            5  -> |fir|::MATH_OP_SUB,
-            19 -> |fir|::MATH_OP_MUL,
-            20 -> |fir|::MATH_OP_DIV,
-            _  -> 0
+            4 -> |psi|::MATH_OP_ADD,
+            5 -> |psi|::MATH_OP_SUB,
+            19 -> |psi|::MATH_OP_MUL,
+            20 -> |psi|::MATH_OP_DIV,
+            _ -> 0
         };
-        let out_ty: u16 = match mop == |fir|::MATH_OP_DIV { true -> |fir|::TY_RAT, _ -> l_base };
+        let out_ty: u16 = match mop == |psi|::MATH_OP_DIV {
+            true -> |psi|::TY_RAT,
+            _ -> l_base
+        };
         transition mop > 0 && l_base == r_base {
-            true -> emit_bin(|fir|::OP_MATH_BINOP, out_ty, f.val_id, st.val_id, mop, st.tok, f.pos, ir),
+            true -> emit_bin(|psi|::OP_MATH_BINOP, out_ty, f.val_id, st.val_id, mop, st.tok, f.pos, ir),
             _ -> fail_st(ir, f.pos)
         }
     }
 
-    machine red_suffixed(f: |lcor|::ExprFrame, st: |lcor|::PrattState, l_base: u16, r_base: u16, l_mask: u64, r_mask: u64, is_sh: bool, ir: @mutable |fir|::FlatIR) -> |lcor|::PrattState terminates? {
+    machine red_suffixed(
+        f: |lcor|::ExprFrame,
+        st: |lcor|::PrattState,
+        l_base: u16,
+        r_base: u16,
+        l_mask: u64,
+        r_mask: u64,
+        is_sh: bool,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::PrattState
+        terminates?
+    {
         let mode: u64 = f.extra & 15;
         let ty_ok: bool = |lcor|::is_int_type(l_base) && |lcor|::is_int_type(r_base) && (is_sh || l_base == r_base);
         transition {
@@ -205,8 +331,18 @@ public machine pratt_reduce_frame(prog: @mutable |pops|::ProgramArena, f: |lcor|
         }
     }
 
-    machine red_shift(f: |lcor|::ExprFrame, st: |lcor|::PrattState, l_base: u16, r_base: u16, l_mask: u64, r_mask: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::PrattState terminates? {
-        let mode: u64 = |fir|::policy_mode_from_mask(l_mask);
+    machine red_shift(
+        f: |lcor|::ExprFrame,
+        st: |lcor|::PrattState,
+        l_base: u16,
+        r_base: u16,
+        l_mask: u64,
+        r_mask: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::PrattState
+        terminates?
+    {
+        let mode: u64 = |psi|::policy_mode_from_mask(l_mask);
         let masks_ok: bool = (l_mask & (~7u64)) == 0 && (r_mask & (~7u64)) == 0 && !|arena|::has_policy_conflict(l_mask) && !|arena|::has_policy_conflict(r_mask);
         transition {
             !masks_ok -> fail_st_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, f.pos),
@@ -215,12 +351,23 @@ public machine pratt_reduce_frame(prog: @mutable |pops|::ProgramArena, f: |lcor|
         }
     }
 
-    machine red_policy_bin(prog: @mutable |pops|::ProgramArena, f: |lcor|::ExprFrame, st: |lcor|::PrattState, l_base: u16, r_base: u16, l_mask: u64, r_mask: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::PrattState terminates? {
+    machine red_policy_bin(
+        prog: @mutable |pops|::ProgramArena,
+        f: |lcor|::ExprFrame,
+        st: |lcor|::PrattState,
+        l_base: u16,
+        r_base: u16,
+        l_mask: u64,
+        r_mask: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::PrattState
+        terminates?
+    {
         let comb: u64 = l_mask | r_mask;
         let only_pol: bool = (comb & (~7u64)) == 0;
         let pol_conflict: bool = |arena|::has_policy_conflict(comb);
         let compat: bool = l_mask == r_mask || l_mask == 0 || r_mask == 0;
-        let mode: u64 = |fir|::policy_mode_from_mask(comb);
+        let mode: u64 = |psi|::policy_mode_from_mask(comb);
         transition {
             !|lcor|::is_int_type(l_base) || l_base != r_base -> fail_st(ir, f.pos),
             pol_conflict -> fail_st_kind(ir, |arena|::CHK_DOMAIN_CONFLICT, f.pos),
@@ -229,14 +376,38 @@ public machine pratt_reduce_frame(prog: @mutable |pops|::ProgramArena, f: |lcor|
         }
     }
 
-    machine emit_pol(prog: @mutable |pops|::ProgramArena, f: |lcor|::ExprFrame, st: |lcor|::PrattState, base_ty: u16, comb: u64, mode: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::PrattState terminates? {
-        let out_ty: u16 = |fir|::intern_qual_type(prog, base_ty, comb, 0);
-        let is_bit: bool = f.op == |fir|::OP_BIT_AND || f.op == |fir|::OP_BIT_OR || f.op == |fir|::OP_BIT_XOR;
-        let op_imm: u64 = match is_bit { true -> 0, _ -> mode };
+    machine emit_pol(
+        prog: @mutable |pops|::ProgramArena,
+        f: |lcor|::ExprFrame,
+        st: |lcor|::PrattState,
+        base_ty: u16,
+        comb: u64,
+        mode: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::PrattState
+        terminates?
+    {
+        let out_ty: u16 = |psi|::intern_qual_type(prog, base_ty, comb, 0);
+        let is_bit: bool = f.op == |psi|::OP_BIT_AND || f.op == |psi|::OP_BIT_OR || f.op == |psi|::OP_BIT_XOR;
+        let op_imm: u64 = match is_bit {
+            true -> 0,
+            _ -> mode
+        };
         emit_bin(f.op, out_ty, f.val_id, st.val_id, op_imm, st.tok, f.pos, ir)
     }
 
-    machine emit_bin(op: u8, out_ty: u16, a0: u64, a1: u64, imm: u64, next_tok: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::PrattState terminates? {
+    machine emit_bin(
+        op: u8,
+        out_ty: u16,
+        a0: u64,
+        a1: u64,
+        imm: u64,
+        next_tok: u64,
+        pos: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::PrattState
+        terminates?
+    {
         let vid: u64 = |lcor|::emit_val_inst(op, out_ty, a0, a1, imm, pos, ir);
         transition vid > 0 {
             true -> |lcor|::PrattState { mode: 1, tok: next_tok, val_id: vid, type_id: out_ty },
@@ -244,108 +415,212 @@ public machine pratt_reduce_frame(prog: @mutable |pops|::ProgramArena, f: |lcor|
         }
     }
 
-    machine cmp_pol_ok(prog: @|pops|::ProgramArena, lty: u16, rty: u16) -> bool terminates? {
-        let l_base: u16 = |fir|::strip_domains(prog, lty);
-        let r_base: u16 = |fir|::strip_domains(prog, rty);
-        let l_mask: u64 = |fir|::type_domain_mask(prog, lty);
-        let r_mask: u64 = |fir|::type_domain_mask(prog, rty);
+    machine cmp_pol_ok(
+        prog: @|pops|::ProgramArena,
+        lty: u16,
+        rty: u16
+    ) -> bool
+        terminates?
+    {
+        let l_base: u16 = |psi|::strip_domains(prog, lty);
+        let r_base: u16 = |psi|::strip_domains(prog, rty);
+        let l_mask: u64 = |psi|::type_domain_mask(prog, lty);
+        let r_mask: u64 = |psi|::type_domain_mask(prog, rty);
         let comb: u64 = l_mask | r_mask;
         let same_or_int: bool = l_base == r_base || (|lcor|::is_int_type(l_base) && |lcor|::is_int_type(r_base));
         same_or_int && !|arena|::has_policy_conflict(comb) && (l_mask == 0 || r_mask == 0 || l_mask == r_mask)
     }
 
-    machine red_cmp(prog: @|pops|::ProgramArena, f: |lcor|::ExprFrame, st: |lcor|::PrattState, ir: @mutable |fir|::FlatIR) -> |lcor|::PrattState terminates? {
-        let l_base: u16 = |fir|::strip_domains(prog, f.ty);
-        let r_base: u16 = |fir|::strip_domains(prog, st.type_id);
-        let is_flt: bool = |fir|::is_float_type(l_base) || |fir|::is_float_type(r_base);
+    machine red_cmp(
+        prog: @|pops|::ProgramArena,
+        f: |lcor|::ExprFrame,
+        st: |lcor|::PrattState,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::PrattState
+        terminates?
+    {
+        let l_base: u16 = |psi|::strip_domains(prog, f.ty);
+        let r_base: u16 = |psi|::strip_domains(prog, st.type_id);
+        let is_flt: bool = |psi|::is_float_type(l_base) || |psi|::is_float_type(r_base);
         transition is_flt {
             true -> red_fcmp(f, st, l_base, r_base, ir),
             _ -> red_icmp(prog, f, st, ir)
         }
-        machine red_fcmp(f: |lcor|::ExprFrame, st: |lcor|::PrattState, l_base: u16, r_base: u16, ir: @mutable |fir|::FlatIR) -> |lcor|::PrattState terminates? {
+        machine red_fcmp(
+            f: |lcor|::ExprFrame,
+            st: |lcor|::PrattState,
+            l_base: u16,
+            r_base: u16,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> |lcor|::PrattState
+            terminates?
+        {
             let fcmp_imm: u64 = match f.op {
-                9  -> |fir|::FCMP_EQ,
-                10 -> |fir|::FCMP_NEQ,
-                7  -> match f.extra == 1 { true -> |fir|::FCMP_GT, _ -> |fir|::FCMP_LT },
-                _  -> match f.extra == 1 { true -> |fir|::FCMP_GE, _ -> |fir|::FCMP_LE }
+                9 -> |psi|::FCMP_EQ,
+                10 -> |psi|::FCMP_NEQ,
+                7 ->
+                    match f.extra == 1 {
+                        true -> |psi|::FCMP_GT,
+                        _ -> |psi|::FCMP_LT
+                    },
+                _ ->
+                    match f.extra == 1 {
+                        true -> |psi|::FCMP_GE,
+                        _ -> |psi|::FCMP_LE
+                    }
             };
             transition l_base == r_base {
-                true -> emit_bin(|fir|::OP_FCMP, |fir|::TY_BOOL, f.val_id, st.val_id, fcmp_imm, st.tok, f.pos, ir),
+                true -> emit_bin(|psi|::OP_FCMP, |psi|::TY_BOOL, f.val_id, st.val_id, fcmp_imm, st.tok, f.pos, ir),
                 _ -> fail_st_kind(ir, |arena|::CHK_FLOAT_TYPE_MISMATCH, f.pos)
             }
         }
-        machine red_icmp(prog: @|pops|::ProgramArena, f: |lcor|::ExprFrame, st: |lcor|::PrattState, ir: @mutable |fir|::FlatIR) -> |lcor|::PrattState terminates? {
-            let a0: u64 = match f.extra == 1 { true -> st.val_id, _ -> f.val_id };
-            let a1: u64 = match f.extra == 1 { true -> f.val_id, _ -> st.val_id };
+        machine red_icmp(
+            prog: @|pops|::ProgramArena,
+            f: |lcor|::ExprFrame,
+            st: |lcor|::PrattState,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> |lcor|::PrattState
+            terminates?
+        {
+            let a0: u64 = match f.extra == 1 {
+                true -> st.val_id,
+                _ -> f.val_id
+            };
+            let a1: u64 = match f.extra == 1 {
+                true -> f.val_id,
+                _ -> st.val_id
+            };
             let ok: bool = st.type_id == f.ty || cmp_pol_ok(prog, f.ty, st.type_id);
-            let l_untyp: bool = ok && st.type_id != f.ty && f.val_id > 0 && f.val_id < |fir|::MAX_VALS && ir.vals[f.val_id].kind == |fir|::VAL_CONST_INT && |fir|::type_domain_mask(prog, f.ty) == 0;
-            let r_untyp: bool = ok && st.type_id != f.ty && st.val_id > 0 && st.val_id < |fir|::MAX_VALS && ir.vals[st.val_id].kind == |fir|::VAL_CONST_INT && |fir|::type_domain_mask(prog, st.type_id) == 0;
-            match l_untyp && !r_untyp && f.val_id < |fir|::MAX_VALS {
+            let l_untyp: bool = ok && st.type_id != f.ty && f.val_id > 0 && f.val_id < |psi|::MAX_VALS && ir.vals[f.val_id].kind == |psi|::VAL_CONST_INT
+                && |psi|::type_domain_mask(prog, f.ty) == 0;
+            let r_untyp: bool = ok && st.type_id != f.ty && st.val_id > 0 && st.val_id < |psi|::MAX_VALS && ir.vals[st.val_id].kind == |psi|::VAL_CONST_INT
+                && |psi|::type_domain_mask(prog, st.type_id) == 0;
+            match l_untyp && !r_untyp && f.val_id < |psi|::MAX_VALS {
                 true -> retype_cmp_const(ir, f.val_id, st.type_id),
-                _ -> match r_untyp && !l_untyp && st.val_id < |fir|::MAX_VALS {
-                    true -> retype_cmp_const(ir, st.val_id, f.ty),
-                    _ -> {}
-                }
+                _ ->
+                    match r_untyp && !l_untyp && st.val_id < |psi|::MAX_VALS {
+                        true -> retype_cmp_const(ir, st.val_id, f.ty),
+                        _ -> {
+                        }
+                    }
             };
             let vid: u64 = match ok {
-                true -> |lcor|::emit_val_inst(f.op, |fir|::TY_BOOL, a0, a1, 0, f.pos, ir),
+                true -> |lcor|::emit_val_inst(f.op, |psi|::TY_BOOL, a0, a1, 0, f.pos, ir),
                 _ -> 0
             };
             transition vid > 0 {
-                true -> |lcor|::PrattState { mode: 1, tok: st.tok, val_id: vid, type_id: |fir|::TY_BOOL },
+                true -> |lcor|::PrattState { mode: 1, tok: st.tok, val_id: vid, type_id: |psi|::TY_BOOL },
                 _ -> fail_st(ir, f.pos)
             }
-            machine retype_cmp_const(ir: @mutable |fir|::FlatIR, vid: u64, ty: u16)
-            requires vid < |fir|::MAX_VALS terminates? {
+            machine retype_cmp_const(
+                ir: @mutable |psi|::TerminalMachine,
+                vid: u64,
+                ty: u16
+            )
+                requires vid < |psi|::MAX_VALS
+                terminates?
+            {
                 ir.vals[vid].type_id = ty;
                 let di: u64 = ir.vals[vid].def_inst;
-                match di > 0 && di < |fir|::MAX_INSTS {
-                    true -> { ir.insts[di].type_id = ty; },
-                    _ -> {}
+                match di > 0 && di < |psi|::MAX_INSTS {
+                    true -> {
+                        ir.insts[di].type_id = ty;
+                    },
+                    _ -> {
+                    }
                 };
             }
         }
     }
 
-    machine red_sc(f: |lcor|::ExprFrame, st: |lcor|::PrattState, ir: @mutable |fir|::FlatIR) -> |lcor|::PrattState terminates? {
+    machine red_sc(
+        f: |lcor|::ExprFrame,
+        st: |lcor|::PrattState,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::PrattState
+        terminates?
+    {
         let is_and: bool = f.op == 1;
         let is_chain: bool = f.kind == |lcor|::FRM_SC_CHAIN;
         let res_p: u64 = f.val_id;
         let br_id: u64 = f.extra;
         transition {
-            st.type_id == |fir|::TY_BOOL -> open_join(is_and, is_chain, res_p, br_id, st, f.pos, ir),
-            st.type_id == |fir|::TY_NONE && st.val_id > 0 -> patch_join(is_and, is_chain, res_p, br_id, st.val_id, st.tok, f.pos, ir),
+            st.type_id == |psi|::TY_BOOL -> open_join(is_and, is_chain, res_p, br_id, st, f.pos, ir),
+            st.type_id == |psi|::TY_NONE && st.val_id > 0 -> patch_join(is_and, is_chain, res_p, br_id, st.val_id, st.tok, f.pos, ir),
             _ -> fail_st(ir, f.pos)
         }
-        machine open_join(is_and: bool, is_chain: bool, res_p: u64, br_id: u64, st: |lcor|::PrattState, pos: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::PrattState terminates? {
-            let st_rhs: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_BOOL, dst: res_p, arg0: st.val_id, arg1: 0, imm: 0, src_tok: pos }, pos);
+        machine open_join(
+            is_and: bool,
+            is_chain: bool,
+            res_p: u64,
+            br_id: u64,
+            st: |lcor|::PrattState,
+            pos: u64,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> |lcor|::PrattState
+            terminates?
+        {
+            let st_rhs: u64 = |psi|::push_inst(
+                ir,
+                |psi|::Inst {
+                    op: |psi|::OP_STORE,
+                    type_id: |psi|::TY_BOOL,
+                    dst: res_p,
+                    arg0: st.val_id,
+                    arg1: 0,
+                    imm: 0,
+                    src_tok: pos
+                },
+                pos
+            );
             let jmp_rhs: u64 = match st_rhs > 0 {
-                true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
+                true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: pos }, pos),
                 _ -> 0
             };
-            let closed: bool = jmp_rhs > 0 && |fir|::close_block(ir, jmp_rhs, pos);
-            let join_blk: u64 = match closed { true -> |fir|::open_block(ir, pos), _ -> 0 };
-            let patched: bool = join_blk > 0 && |fir|::patch_jump(ir, jmp_rhs, join_blk);
+            let closed: bool = jmp_rhs > 0 && |psi|::close_block(ir, jmp_rhs, pos);
+            let join_blk: u64 = match closed {
+                true -> |psi|::open_block(ir, pos),
+                _ -> 0
+            };
+            let patched: bool = join_blk > 0 && |psi|::patch_jump(ir, jmp_rhs, join_blk);
             transition patched {
                 true -> patch_join(is_and, is_chain, res_p, br_id, join_blk, st.tok, pos, ir),
                 _ -> fail_st(ir, pos)
             }
         }
-        machine patch_join(is_and: bool, is_chain: bool, res_p: u64, br_id: u64, join_blk: u64, tok: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::PrattState terminates? {
+        machine patch_join(
+            is_and: bool,
+            is_chain: bool,
+            res_p: u64,
+            br_id: u64,
+            join_blk: u64,
+            tok: u64,
+            pos: u64,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> |lcor|::PrattState
+            terminates?
+        {
             let p_sc: bool = match is_and {
-                true -> |fir|::patch_branch_false(ir, br_id, join_blk),
-                _ -> |fir|::patch_branch_true(ir, br_id, join_blk)
+                true -> |psi|::patch_branch_false(ir, br_id, join_blk),
+                _ -> |psi|::patch_branch_true(ir, br_id, join_blk)
             };
             transition {
                 !p_sc -> fail_st(ir, pos),
-                is_chain -> |lcor|::PrattState { mode: 1, tok: tok, val_id: join_blk, type_id: |fir|::TY_NONE },
+                is_chain -> |lcor|::PrattState { mode: 1, tok: tok, val_id: join_blk, type_id: |psi|::TY_NONE },
                 _ -> finish_read(res_p, tok, pos, ir)
             }
         }
-        machine finish_read(res_p: u64, tok: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> |lcor|::PrattState terminates? {
-            let res_v: u64 = |lcor|::emit_val_inst(|fir|::OP_READ, |fir|::TY_BOOL, res_p, 0, 0, pos, ir);
+        machine finish_read(
+            res_p: u64,
+            tok: u64,
+            pos: u64,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> |lcor|::PrattState
+            terminates?
+        {
+            let res_v: u64 = |lcor|::emit_val_inst(|psi|::OP_READ, |psi|::TY_BOOL, res_p, 0, 0, pos, ir);
             transition res_v > 0 {
-                true -> |lcor|::PrattState { mode: 1, tok: tok, val_id: res_v, type_id: |fir|::TY_BOOL },
+                true -> |lcor|::PrattState { mode: 1, tok: tok, val_id: res_v, type_id: |psi|::TY_BOOL },
                 _ -> fail_st(ir, pos)
             }
         }

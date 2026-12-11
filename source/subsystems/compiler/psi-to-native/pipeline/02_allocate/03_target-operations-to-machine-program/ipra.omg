@@ -15,7 +15,7 @@ conservatively retain full target ABI clobber masks.
 */
 
 use {compiler_foundation}/program_ops.omg as pops;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use representations/regalloc_plan.omg as ra;
 
 public const MAX_CG_NODES: u64 = 128;
@@ -249,7 +249,7 @@ public machine call_graph_add_edge(
 
 // Scan `ir` for direct internal `OP_CALL` instructions and populate edges from `caller_node`.
 public machine call_graph_extract_ir_calls(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     caller_node: u64,
     cg: @mutable CallGraph
 )
@@ -258,7 +258,7 @@ public machine call_graph_extract_ir_calls(
     walk_insts(ir, caller_node, 1, cg);
 
     machine walk_insts(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         caller_node: u64,
         idx: u64,
         cg: @mutable CallGraph
@@ -272,7 +272,7 @@ public machine call_graph_extract_ir_calls(
         }
     }
     machine step_inst(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         caller_node: u64,
         idx: u64,
         cg: @mutable CallGraph
@@ -280,17 +280,17 @@ public machine call_graph_extract_ir_calls(
         requires idx < 1024
         terminates?
     {
-        let er: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
-        let ins: |fir|::Inst = ir.insts[idx];
-        match !er && caller_node < MAX_CG_NODES && (ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_CALL_INDIRECT || ins.op == |fir|::OP_FOREIGN_CALL
-                || ins.op == |fir|::OP_IO_CALL) {
+        let er: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
+        let ins: |psi|::Inst = ir.insts[idx];
+        match !er && caller_node < MAX_CG_NODES && (ins.op == |psi|::OP_CALL || ins.op == |psi|::OP_CALL_INDIRECT || ins.op == |psi|::OP_FOREIGN_CALL
+                || ins.op == |psi|::OP_IO_CALL) {
             true -> {
                 cg.has_any_call[caller_node] = true;
             },
             _ -> {
             }
         };
-        let _ok: bool = match !er && ins.op == |fir|::OP_CALL && ins.arg0 > 0 && ins.arg0 <= 4294967295u64 {
+        let _ok: bool = match !er && ins.op == |psi|::OP_CALL && ins.arg0 > 0 && ins.arg0 <= 4294967295u64 {
             true -> link_decl(cg, caller_node, ins.arg0 as u32, 0),
             _ -> true
         };
@@ -962,7 +962,7 @@ public machine compute_call_graph_order(
 // frame scratch minus ABI callee-saved prologue-preserved regs).
 public machine compute_callee_clobbers(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     plan: @|ra|::RegAllocPlan
 ) -> |ra|::IpraEntry
     terminates?
@@ -1005,17 +1005,17 @@ public machine compute_callee_clobbers(
 
     machine ret_gpr_mask(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8
     ) -> u32
         terminates?
     {
-        let bty: u16 = |fir|::strip_domains(prog, ir.ret_type);
-        let erased: bool = |fir|::is_erased_type(prog, ir.ret_type) || bty == |fir|::TY_UNIT;
+        let bty: u16 = |psi|::strip_domains(prog, ir.ret_type);
+        let erased: bool = |psi|::is_erased_type(prog, ir.ret_type) || bty == |psi|::TY_UNIT;
         let is_fp: bool = |ra|::is_fp_or_vec_type(arch, bty);
         transition {
             erased || is_fp -> 0u32,
-            bty == |fir|::TY_SLICE ->
+            bty == |psi|::TY_SLICE ->
                 match arch == |ra|::ARCH_A64 {
                     true -> 3u32,
                     _ -> 5u32
@@ -1025,19 +1025,19 @@ public machine compute_callee_clobbers(
     }
     machine ret_fp_mask(
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         arch: u8
     ) -> u32
         terminates?
     {
-        let bty: u16 = |fir|::strip_domains(prog, ir.ret_type);
+        let bty: u16 = |psi|::strip_domains(prog, ir.ret_type);
         transition |ra|::is_fp_or_vec_type(arch, bty) {
             true -> 1u32,
             _ -> 0u32
         }
     }
     machine scan_place_regs(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         pid: u64,
         gpr: @mutable u32,
@@ -1102,7 +1102,7 @@ public machine compute_callee_clobbers(
         }
     }
     machine is_unwritten_coalesced_param_read(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         v: u64
     ) -> bool
@@ -1116,7 +1116,7 @@ public machine compute_callee_clobbers(
         }
     }
     machine chk_ucpr(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         v: u64,
         di: u64
@@ -1124,8 +1124,8 @@ public machine compute_callee_clobbers(
         requires v < 1024, di < 1024
         terminates?
     {
-        let ins: |fir|::Inst = ir.insts[di];
-        transition ins.op == |fir|::OP_READ && ins.arg0 > 0 && ins.arg0 < 128 {
+        let ins: |psi|::Inst = ir.insts[di];
+        transition ins.op == |psi|::OP_READ && ins.arg0 > 0 && ins.arg0 < 128 {
             true -> chk_ucpr_p(plan, v, ins.arg0),
             _ -> false
         }
@@ -1141,7 +1141,7 @@ public machine compute_callee_clobbers(
         plan.val_reg[v] == plan.place_reg[pid] && is_unwritten_coalesced_param_place(plan, pid)
     }
     machine step_pr_c(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         pid: u64,
         gpr: @mutable u32,
@@ -1174,7 +1174,7 @@ public machine compute_callee_clobbers(
         }
     }
     machine scan_val_regs(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         v: u64,
         gpr: @mutable u32,
@@ -1190,7 +1190,7 @@ public machine compute_callee_clobbers(
         }
     }
     machine step_vr_c(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         v: u64,
         gpr: @mutable u32,
@@ -1227,7 +1227,7 @@ public machine compute_callee_clobbers(
 // Record a finalized callee's exact IPRA clobber bitmasks when `ipra_eligible` is true.
 public machine record_finalized_callee(
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     plan: @|ra|::RegAllocPlan,
     ipra_eligible: bool,
     ipra: @mutable |ra|::IpraClobberTable
@@ -1245,7 +1245,7 @@ public machine record_finalized_callee(
 // - Live Vals must never reside in a register clobbered by `clobber_mask | clobbered_*_across(def, last_use)`.
 // - Every used callee-saved GPR / AArch64 scalar FP register must be recorded in `callee_saved_mask` / `callee_saved_fp_mask`.
 public machine verify_ipra_plan(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     plan: @|ra|::RegAllocPlan
 ) -> bool
     terminates?
@@ -1258,7 +1258,7 @@ public machine verify_ipra_plan(
     }
 
     machine check_places(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         pid: u64
     ) -> bool
@@ -1270,7 +1270,7 @@ public machine verify_ipra_plan(
         }
     }
     machine step_p(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         pid: u64
     ) -> bool
@@ -1301,7 +1301,7 @@ public machine verify_ipra_plan(
         }
     }
     machine check_vals(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         v: u64
     ) -> bool
@@ -1343,7 +1343,7 @@ public machine verify_ipra_plan(
         }
     }
     machine step_v(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan,
         v: u64
     ) -> bool

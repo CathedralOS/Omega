@@ -1,7 +1,7 @@
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use representations/layout.omg as lay;
 use representations/mono_core.omg as mcor;
 
@@ -291,7 +291,7 @@ machine tws_step_app_args(
                 |mcor|::tws_set_val(
                     stk,
                     |mcor|::ResolvedType {
-                        type_id: |fir|::TY_CALLABLE_BASE + (target_did as u16),
+                        type_id: |psi|::TY_CALLABLE_BASE + (target_did as u16),
                         elem_type: 0,
                         array_len: 0,
                         copy_kind: |arena|::COPY_COPY,
@@ -302,7 +302,7 @@ machine tws_step_app_args(
                 |mcor|::tws_set_val(
                     stk,
                     |mcor|::ResolvedType {
-                        type_id: |fir|::TY_DATA_BASE + (target_did as u16),
+                        type_id: |psi|::TY_DATA_BASE + (target_did as u16),
                         elem_type: 0,
                         array_len: 0,
                         copy_kind: prog.decls[target_did].copy_kind,
@@ -329,8 +329,8 @@ machine tws_step_app_args(
                 _ -> prog.decls[did].copy_kind
             };
             let tid: u16 = match is_nev {
-                true -> |fir|::TY_NEVER,
-                _ -> (|fir|::TY_DATA_BASE + (did as u16))
+                true -> |psi|::TY_NEVER,
+                _ -> (|psi|::TY_DATA_BASE + (did as u16))
             };
             |mcor|::tws_set_val(stk, |mcor|::ResolvedType { type_id: tid, elem_type: 0, array_len: 0, copy_kind: ck, ok: true });
         }
@@ -437,7 +437,7 @@ machine tws_step_app_args(
             _ -> |arena|::COPY_AFFINE
         };
         let tid: u16 = match cdid > 0 && cdid < |arena|::MAX_DECLS {
-            true -> |fir|::TY_DATA_BASE + (cdid as u16),
+            true -> |psi|::TY_DATA_BASE + (cdid as u16),
             _ -> 0
         };
         |mcor|::tws_set_val(stk, |mcor|::ResolvedType { type_id: tid, elem_type: 0, array_len: 0, copy_kind: ck, ok: tid > 0 });
@@ -564,7 +564,7 @@ machine tws_step_app_args(
             |mcor|::tws_set_val(
                 stk,
                 |mcor|::ResolvedType {
-                    type_id: |fir|::TY_DATA_BASE + (new_did as u16),
+                    type_id: |psi|::TY_DATA_BASE + (new_did as u16),
                     elem_type: 0,
                     array_len: 0,
                     copy_kind: |arena|::COPY_AFFINE,
@@ -587,7 +587,7 @@ machine tws_step_app_args(
     {
         let args_ty: u16 = match subst.arg_types[0] != 0 {
             true -> subst.arg_types[0],
-            _ -> |fir|::TY_UNIT
+            _ -> |psi|::TY_UNIT
         };
         let args_sz: u64 = |mcor|::scalar_or_data_size(prog, args_ty);
         let args_al: u64 = |mcor|::scalar_or_data_align(prog, args_ty);
@@ -604,7 +604,7 @@ machine tws_step_app_args(
         );
         prog.members[nfm] = |ptab|::Member {
             kind: |arena|::MEMBER_FIELD,
-            type_id: |fir|::TY_SLICE,
+            type_id: |psi|::TY_SLICE,
             name_start: 0,
             name_len: 0,
             type_start: 0,
@@ -732,7 +732,7 @@ machine tws_step_resolve(
         base_depth >= |mcor|::MAX_MONO_DEPTH || sp >= |mcor|::MAX_MONO_DEPTH || base_depth + sp >= |mcor|::MAX_MONO_DEPTH ->
             |mcor|::tws_fail(mono, stk, |arena|::CHK_MONO_DEPTH, s0),
         l0 == 0 ->
-            |mcor|::tws_set_val(stk, |mcor|::ResolvedType { type_id: |fir|::TY_UNIT, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true }),
+            |mcor|::tws_set_val(stk, |mcor|::ResolvedType { type_id: |psi|::TY_UNIT, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true }),
         s0 <= src.length && l0 <= src.length - s0 -> trimmed(src, prog, mono, stk, s0, s0 + l0),
         _ -> |mcor|::tws_fail(mono, stk, 0, s0)
     }
@@ -752,7 +752,7 @@ machine tws_step_resolve(
         let e: u64 = |mcor|::trim_end(src, s, e0);
         transition e > s && e <= src.length {
             true -> dispatch(src, prog, mono, stk, s, e, e - s),
-            _ -> |mcor|::tws_set_val(stk, |mcor|::ResolvedType { type_id: |fir|::TY_UNIT, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true })
+            _ -> |mcor|::tws_set_val(stk, |mcor|::ResolvedType { type_id: |psi|::TY_UNIT, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true })
         }
     }
 
@@ -913,7 +913,7 @@ machine tws_step_resolve(
         };
         let sl_pf: |mcor|::TypeFrame = |mcor|::TypeFrame {
             kind: |mcor|::TFRM_BORROW,
-            u0: |fir|::TY_SLICE as u64,
+            u0: |psi|::TY_SLICE as u64,
             u1: |arena|::COPY_COPY as u64,
             u2: 0,
             u3: 0,
@@ -1012,14 +1012,14 @@ machine tws_step_resolve(
                 }
         };
         let out_ty: u64 = match is_sl {
-            true -> |fir|::TY_SLICE as u64,
+            true -> |psi|::TY_SLICE as u64,
             _ ->
                 match is_mut {
-                    true -> |fir|::TY_BORROW_MUT as u64,
+                    true -> |psi|::TY_BORROW_MUT as u64,
                     _ ->
                         match is_wr {
-                            true -> |fir|::TY_BORROW_WRITE as u64,
-                            _ -> |fir|::TY_BORROW as u64
+                            true -> |psi|::TY_BORROW_WRITE as u64,
+                            _ -> |psi|::TY_BORROW as u64
                         }
                 }
         };
@@ -1170,7 +1170,7 @@ machine tws_step_resolve(
                 |mcor|::tws_set_val(
                     stk,
                     |mcor|::ResolvedType {
-                        type_id: |fir|::TY_LAYOUT_BASE + ls_tid,
+                        type_id: |psi|::TY_LAYOUT_BASE + ls_tid,
                         elem_type: 0,
                         array_len: 0,
                         copy_kind: prog.types[ls_tid as u64].copy_kind,
@@ -1181,7 +1181,7 @@ machine tws_step_resolve(
                 |mcor|::tws_set_val(
                     stk,
                     |mcor|::ResolvedType {
-                        type_id: |fir|::TY_ACCESSOR_BASE + acc_tid,
+                        type_id: |psi|::TY_ACCESSOR_BASE + acc_tid,
                         elem_type: prog.types[acc_tid as u64].elem_ty,
                         array_len: 0,
                         copy_kind: prog.types[acc_tid as u64].copy_kind,
@@ -1406,9 +1406,9 @@ machine tws_step_resolve(
     {
         let tid: u16 = sub.arg_types[k];
         let packed: u64 = sub.arg_consts[k];
-        let btid: u16 = |fir|::strip_domains(prog, tid);
-        let is_arr: bool = btid == |fir|::TY_ARRAY && packed != 0;
-        let is_br_sl: bool = (|fir|::is_borrow_type(btid) || btid == |fir|::TY_SLICE) && packed != 0;
+        let btid: u16 = |psi|::strip_domains(prog, tid);
+        let is_arr: bool = btid == |psi|::TY_ARRAY && packed != 0;
+        let is_br_sl: bool = (|psi|::is_borrow_type(btid) || btid == |psi|::TY_SLICE) && packed != 0;
         let a_el: u16 = match is_arr || is_br_sl {
             true -> (packed & 65535u64) as u16,
             _ -> 0
@@ -1473,9 +1473,9 @@ machine tws_step_resolve(
         let proof_num_ty: u16 = match is_omega_d && aid == 0 && cdid == 0 {
             true ->
                 match {
-                    |mcor|::span_eq_lit(src, qn.name_s, qn.name_l, "Nat") -> |fir|::TY_NAT,
-                    |mcor|::span_eq_lit(src, qn.name_s, qn.name_l, "Int") -> |fir|::TY_INT,
-                    |mcor|::span_eq_lit(src, qn.name_s, qn.name_l, "Rat") -> |fir|::TY_RAT,
+                    |mcor|::span_eq_lit(src, qn.name_s, qn.name_l, "Nat") -> |psi|::TY_NAT,
+                    |mcor|::span_eq_lit(src, qn.name_s, qn.name_l, "Int") -> |psi|::TY_INT,
+                    |mcor|::span_eq_lit(src, qn.name_s, qn.name_l, "Rat") -> |psi|::TY_RAT,
                     _ -> 0
                 },
             _ -> 0
@@ -1494,7 +1494,7 @@ machine tws_step_resolve(
                 |mcor|::tws_set_val(
                     stk,
                     |mcor|::ResolvedType {
-                        type_id: |fir|::TY_CALLABLE_BASE + (cdid as u16),
+                        type_id: |psi|::TY_CALLABLE_BASE + (cdid as u16),
                         elem_type: 0,
                         array_len: 0,
                         copy_kind: |arena|::COPY_COPY,
@@ -1514,15 +1514,15 @@ machine tws_step_resolve(
             transition l >= 8 && l <= 10 {
                 true ->
                     match {
-                        |mcor|::span_eq_lit(src, s, l, "AtomicU32") -> |fir|::TY_U32,
-                        |mcor|::span_eq_lit(src, s, l, "AtomicI32") -> |fir|::TY_I32,
-                        |mcor|::span_eq_lit(src, s, l, "AtomicU64") -> |fir|::TY_U64,
-                        |mcor|::span_eq_lit(src, s, l, "AtomicI64") -> |fir|::TY_I64,
-                        |mcor|::span_eq_lit(src, s, l, "AtomicU16") -> |fir|::TY_U16,
-                        |mcor|::span_eq_lit(src, s, l, "AtomicI16") -> |fir|::TY_I16,
-                        |mcor|::span_eq_lit(src, s, l, "AtomicU8") -> |fir|::TY_U8,
-                        |mcor|::span_eq_lit(src, s, l, "AtomicI8") -> |fir|::TY_I8,
-                        |mcor|::span_eq_lit(src, s, l, "AtomicBool") -> |fir|::TY_BOOL,
+                        |mcor|::span_eq_lit(src, s, l, "AtomicU32") -> |psi|::TY_U32,
+                        |mcor|::span_eq_lit(src, s, l, "AtomicI32") -> |psi|::TY_I32,
+                        |mcor|::span_eq_lit(src, s, l, "AtomicU64") -> |psi|::TY_U64,
+                        |mcor|::span_eq_lit(src, s, l, "AtomicI64") -> |psi|::TY_I64,
+                        |mcor|::span_eq_lit(src, s, l, "AtomicU16") -> |psi|::TY_U16,
+                        |mcor|::span_eq_lit(src, s, l, "AtomicI16") -> |psi|::TY_I16,
+                        |mcor|::span_eq_lit(src, s, l, "AtomicU8") -> |psi|::TY_U8,
+                        |mcor|::span_eq_lit(src, s, l, "AtomicI8") -> |psi|::TY_I8,
+                        |mcor|::span_eq_lit(src, s, l, "AtomicBool") -> |psi|::TY_BOOL,
                         _ -> 0
                     },
                 _ -> 0
@@ -1537,7 +1537,7 @@ machine tws_step_resolve(
         )
             terminates?
         {
-            let raw_sz: u64 = |fir|::scalar_byte_size(elem_ty);
+            let raw_sz: u64 = |psi|::scalar_byte_size(elem_ty);
             let sz: u64 = match raw_sz == 1 || raw_sz == 2 || raw_sz == 4 || raw_sz == 8 {
                 true -> raw_sz,
                 _ -> 4
@@ -1564,7 +1564,7 @@ machine tws_step_resolve(
                     |mcor|::tws_set_val(
                         stk,
                         |mcor|::ResolvedType {
-                            type_id: |fir|::TY_ATOMIC_BASE + tid,
+                            type_id: |psi|::TY_ATOMIC_BASE + tid,
                             elem_type: elem_ty,
                             array_len: 0,
                             copy_kind: |arena|::COPY_AFFINE,
@@ -1589,11 +1589,11 @@ machine tws_step_resolve(
         let k_tk: [u8; 7] = "TypeKey";
         let k_cl: [u8; 10] = "CodeLayout";
         transition {
-            |mcor|::span_eq_lit(src, s, l, @k_fi[..]) -> |fir|::TY_FIELD_INFO,
-            |mcor|::span_eq_lit(src, s, l, @k_ci[..]) -> |fir|::TY_CALLABLE_INFO,
-            |mcor|::span_eq_lit(src, s, l, @k_pi[..]) -> |fir|::TY_PARAM_INFO,
-            |mcor|::span_eq_lit(src, s, l, @k_tk[..]) -> |fir|::TY_TYPE_KEY,
-            |mcor|::span_eq_lit(src, s, l, @k_cl[..]) -> |fir|::TY_CODE_LAYOUT,
+            |mcor|::span_eq_lit(src, s, l, @k_fi[..]) -> |psi|::TY_FIELD_INFO,
+            |mcor|::span_eq_lit(src, s, l, @k_ci[..]) -> |psi|::TY_CALLABLE_INFO,
+            |mcor|::span_eq_lit(src, s, l, @k_pi[..]) -> |psi|::TY_PARAM_INFO,
+            |mcor|::span_eq_lit(src, s, l, @k_tk[..]) -> |psi|::TY_TYPE_KEY,
+            |mcor|::span_eq_lit(src, s, l, @k_cl[..]) -> |psi|::TY_CODE_LAYOUT,
             _ -> 0
         }
     }
@@ -1678,13 +1678,13 @@ machine tws_step_resolve(
         let is_some_only: bool = prog.some_tbl.some_count[did] > 0 && |mcor|::count_non_lt_gparams(prog, did) == 0;
         transition {
             is_nev ->
-                |mcor|::tws_set_val(stk, |mcor|::ResolvedType { type_id: |fir|::TY_NEVER, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true }),
+                |mcor|::tws_set_val(stk, |mcor|::ResolvedType { type_id: |psi|::TY_NEVER, elem_type: 0, array_len: 0, copy_kind: |arena|::COPY_COPY, ok: true }),
             (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0 && !is_some_only -> |mcor|::tws_fail(mono, stk, |arena|::CHK_GENERIC_ARITY, pos),
             _ ->
                 |mcor|::tws_set_val(
                     stk,
                     |mcor|::ResolvedType {
-                        type_id: |fir|::TY_DATA_BASE + (did as u16),
+                        type_id: |psi|::TY_DATA_BASE + (did as u16),
                         elem_type: 0,
                         array_len: 0,
                         copy_kind: d.copy_kind,
@@ -1749,7 +1749,7 @@ machine tws_step_deliver(
         let n: u64 = stk.frames[top].u0;
         let ert: |mcor|::ResolvedType = stk.val;
         stk.sp = top;
-        |mcor|::tws_set_val(stk, |mcor|::ResolvedType { type_id: |fir|::TY_ARRAY, elem_type: ert.type_id, array_len: n, copy_kind: ert.copy_kind, ok: ert.ok });
+        |mcor|::tws_set_val(stk, |mcor|::ResolvedType { type_id: |psi|::TY_ARRAY, elem_type: ert.type_id, array_len: n, copy_kind: ert.copy_kind, ok: ert.ok });
     }
 
     machine red_borrow(
@@ -1848,11 +1848,11 @@ machine tws_step_deliver(
         let err_pos: u64 = stk.frames[top].u0;
         let inner: |mcor|::ResolvedType = stk.val;
         let res_ty: u16 = inner.type_id;
-        let bty: u16 = |fir|::strip_domains(prog, res_ty);
-        let is_bad_k: bool = |fir|::is_borrow_type(bty) || bty == |fir|::TY_SLICE || bty == |fir|::TY_NEVER || bty == |fir|::TY_UNIT || |fir|::is_erased_type(
+        let bty: u16 = |psi|::strip_domains(prog, res_ty);
+        let is_bad_k: bool = |psi|::is_borrow_type(bty) || bty == |psi|::TY_SLICE || bty == |psi|::TY_NEVER || bty == |psi|::TY_UNIT || |psi|::is_erased_type(
             prog,
             bty
-        ) || |fir|::is_atomic_type(bty);
+        ) || |psi|::is_atomic_type(bty);
         let sz: u64 = |mcor|::scalar_or_data_size(prog, bty);
         let al: u64 = |mcor|::scalar_or_data_align(prog, bty);
         let ok_w: bool = inner.ok && !is_bad_k && inner.copy_kind == |arena|::COPY_COPY && (sz == 1 || sz == 2 || sz == 4 || sz == 8);
@@ -1899,7 +1899,7 @@ machine tws_step_deliver(
                     |mcor|::tws_set_val(
                         stk,
                         |mcor|::ResolvedType {
-                            type_id: |fir|::TY_ATOMIC_BASE + tid,
+                            type_id: |psi|::TY_ATOMIC_BASE + tid,
                             elem_type: res_ty,
                             array_len: 0,
                             copy_kind: |arena|::COPY_AFFINE,
@@ -1939,12 +1939,12 @@ machine tws_step_deliver(
             terminates?
         {
             mutable sub: |mcor|::TypeSubst = stk.app_subs[top];
-            let btid: u16 = |fir|::strip_domains(prog, stk.val.type_id);
-            let is_br_sl: bool = |fir|::is_borrow_type(btid) || btid == |fir|::TY_SLICE;
+            let btid: u16 = |psi|::strip_domains(prog, stk.val.type_id);
+            let is_br_sl: bool = |psi|::is_borrow_type(btid) || btid == |psi|::TY_SLICE;
             sub.arg_kinds[idx] = |arena|::GPARAM_TYPE;
             sub.arg_types[idx] = stk.val.type_id;
             sub.arg_consts[idx] = match {
-                btid == |fir|::TY_ARRAY && stk.val.array_len <= 1048576 -> (stk.val.elem_type as u64) | (stk.val.array_len << 16),
+                btid == |psi|::TY_ARRAY && stk.val.array_len <= 1048576 -> (stk.val.elem_type as u64) | (stk.val.array_len << 16),
                 is_br_sl && stk.val.elem_type != 0 -> (stk.val.elem_type as u64),
                 _ -> 0
             };
@@ -2037,7 +2037,7 @@ public machine resolve_type_mono(
         fast_d.ok -> fast_d,
         ls_tid > 0 && (ls_tid as u64) < |arena|::MAX_TYPES ->
             |mcor|::ResolvedType {
-                type_id: |fir|::TY_LAYOUT_BASE + ls_tid,
+                type_id: |psi|::TY_LAYOUT_BASE + ls_tid,
                 elem_type: 0,
                 array_len: 0,
                 copy_kind: prog.types[ls_tid as u64].copy_kind,
@@ -2045,7 +2045,7 @@ public machine resolve_type_mono(
             },
         acc_tid > 0 && (acc_tid as u64) < |arena|::MAX_TYPES ->
             |mcor|::ResolvedType {
-                type_id: |fir|::TY_ACCESSOR_BASE + acc_tid,
+                type_id: |psi|::TY_ACCESSOR_BASE + acc_tid,
                 elem_type: prog.types[acc_tid as u64].elem_ty,
                 array_len: 0,
                 copy_kind: prog.types[acc_tid as u64].copy_kind,
@@ -3353,10 +3353,10 @@ machine resolve_sat_callable(
             },
             gp.kind == |arena|::GPARAM_TYPE -> {
                 let rt: |mcor|::ResolvedType = resolve_type_mono(src, prog, mono, a_s, a_l, cur_subst, next_d);
-                let btid: u16 = |fir|::strip_domains(prog, rt.type_id);
-                let is_br_sl: bool = |fir|::is_borrow_type(btid) || btid == |fir|::TY_SLICE;
+                let btid: u16 = |psi|::strip_domains(prog, rt.type_id);
+                let is_br_sl: bool = |psi|::is_borrow_type(btid) || btid == |psi|::TY_SLICE;
                 let pk: u64 = match {
-                    btid == |fir|::TY_ARRAY && rt.array_len <= 1048576 -> (rt.elem_type as u64) | (rt.array_len << 16),
+                    btid == |psi|::TY_ARRAY && rt.array_len <= 1048576 -> (rt.elem_type as u64) | (rt.array_len << 16),
                     is_br_sl && rt.elem_type != 0 -> (rt.elem_type as u64),
                     _ -> 0
                 };
@@ -3420,7 +3420,7 @@ machine scalar_callable_matches(
         let actual: |ptab|::Decl = prog.decls[did];
         let want: u16 = scalar_result(src, expected);
         let got: u16 = scalar_result(src, actual);
-        expected.kind == |arena|::DECL_CALLABLE_ALIAS && expected.gparam_count == 0 && actual.kind == |arena|::DECL_MACHINE && want != |fir|::TY_NONE
+        expected.kind == |arena|::DECL_CALLABLE_ALIAS && expected.gparam_count == 0 && actual.kind == |arena|::DECL_MACHINE && want != |psi|::TY_NONE
             && actual.parent_decl == 0 && (prog.decl_proof_flags[did] & |arena|::FLAG_IS_THEOREM) == 0 && want == got && expected.param_count == actual.param_count
             && same_params(src, prog, expected.first_param, actual.first_param, expected.param_count, 0) && |mcor|::check_callable_contract_compat(
             src,
@@ -3437,11 +3437,11 @@ machine scalar_callable_matches(
     {
         let ty: u16 = match d.ret_type_len > 0 {
             true -> |mcor|::resolve_fast_builtin(src, d.ret_type_start, d.ret_type_len),
-            _ -> |fir|::TY_UNIT
+            _ -> |psi|::TY_UNIT
         };
-        match ty == |fir|::TY_UNIT || |fir|::int_bit_width(ty) > 0 {
+        match ty == |psi|::TY_UNIT || |psi|::int_bit_width(ty) > 0 {
             true -> ty,
-            _ -> |fir|::TY_NONE
+            _ -> |psi|::TY_NONE
         }
     }
     machine same_params(
@@ -3476,7 +3476,7 @@ machine scalar_callable_matches(
         let b: |ptab|::Param = prog.params[got + k];
         let at: u16 = |mcor|::resolve_fast_builtin(src, a.type_start, a.type_len);
         let bt: u16 = |mcor|::resolve_fast_builtin(src, b.type_start, b.type_len);
-        transition |fir|::int_bit_width(at) > 0 && at == bt && prog.param_flags[want + k] == prog.param_flags[got + k] {
+        transition |psi|::int_bit_width(at) > 0 && at == bt && prog.param_flags[want + k] == prog.param_flags[got + k] {
             true -> same_params(src, prog, want, got, count, k + 1),
             _ -> false
         }
@@ -3581,7 +3581,7 @@ machine instantiate_callable_application(
         let ok: bool = match {
             len > 0 && gp.kind == |arena|::GPARAM_TYPE -> {
                 let rt: |mcor|::ResolvedType = resolve_type_mono(src, prog, mono, start, len, enclosing, depth);
-                match rt.ok && |fir|::int_bit_width(rt.type_id) > 0 {
+                match rt.ok && |psi|::int_bit_width(rt.type_id) > 0 {
                     true -> {
                         sub.arg_kinds[k] = gp.kind;
                         sub.arg_types[k] = rt.type_id;
@@ -3720,10 +3720,10 @@ machine parse_one_explicit_garg(
             _ -> 64
         };
         let rt: |mcor|::ResolvedType = resolve_type_mono(src, prog, mono, a_s, a_l, cur_subst, next_d);
-        let btid: u16 = |fir|::strip_domains(prog, rt.type_id);
-        let is_br_sl: bool = |fir|::is_borrow_type(btid) || btid == |fir|::TY_SLICE;
+        let btid: u16 = |psi|::strip_domains(prog, rt.type_id);
+        let is_br_sl: bool = |psi|::is_borrow_type(btid) || btid == |psi|::TY_SLICE;
         let packed_arr: u64 = match {
-            btid == |fir|::TY_ARRAY && rt.array_len <= 1048576 -> (rt.elem_type as u64) | (rt.array_len << 16),
+            btid == |psi|::TY_ARRAY && rt.array_len <= 1048576 -> (rt.elem_type as u64) | (rt.array_len << 16),
             is_br_sl && rt.elem_type != 0 -> (rt.elem_type as u64),
             _ -> 0
         };
@@ -4231,12 +4231,12 @@ machine check_type_eq_reqs(
         };
         let empty: |mcor|::TypeSubst = |mcor|::empty_subst();
         let actual: u16 = subst.arg_types[gp_k];
-        let rt: |mcor|::ResolvedType = match actual == |fir|::TY_ARRAY {
+        let rt: |mcor|::ResolvedType = match actual == |psi|::TY_ARRAY {
             true -> resolve_type_mono(src, prog, mono, ty_s, ty_l, subst, next_d),
             _ -> resolve_type_mono(src, prog, mono, ty_s, ty_l, @empty, next_d)
         };
         let is_ph: bool = |mfld|::is_placeholder_ty(prog, subst.arg_types[gp_k]);
-        let same_shape: bool = rt.type_id != |fir|::TY_ARRAY || ((subst.arg_consts[gp_k] >> 16) == rt.array_len && (subst.arg_consts[gp_k] & 65535u64) == (rt.elem_type as u64));
+        let same_shape: bool = rt.type_id != |psi|::TY_ARRAY || ((subst.arg_consts[gp_k] >> 16) == rt.array_len && (subst.arg_consts[gp_k] & 65535u64) == (rt.elem_type as u64));
         let hit: u8 = match matched != 0 || is_ph || (rt.ok && same_shape && rt.type_id == subst.arg_types[gp_k]) {
             true -> 1,
             _ -> 0
@@ -4439,7 +4439,7 @@ machine clone_machine_params_and_reqs(
                 true -> seen + 1,
                 _ -> seen
             };
-            let scalar: bool = |fir|::int_bit_width(gp.const_ty_id) > 0 || gp.const_ty_id == |fir|::TY_BOOL;
+            let scalar: bool = |psi|::int_bit_width(gp.const_ty_id) > 0 || gp.const_ty_id == |psi|::TY_BOOL;
             match scalar && is_nl && gp.kind == |arena|::GPARAM_CONST && seen < (subst.arg_count as u64) && subst.arg_kinds[seen] == |arena|::GPARAM_CONST
                     && gp.name_len > 0 {
                 true -> {
@@ -4744,13 +4744,13 @@ public machine instantiate_decl(
                         _ -> 64
                     };
                     let rt: |mcor|::ResolvedType = resolve_type_mono(src, prog, mono, ty_s, ty_l, @empty_s, next_d);
-                    match rt.ok && rt.type_id != |fir|::TY_NONE {
+                    match rt.ok && rt.type_id != |psi|::TY_NONE {
                         true -> {
-                            let btid: u16 = |fir|::strip_domains(prog, rt.type_id);
-                            let is_br_sl: bool = |fir|::is_borrow_type(btid) || btid == |fir|::TY_SLICE;
+                            let btid: u16 = |psi|::strip_domains(prog, rt.type_id);
+                            let is_br_sl: bool = |psi|::is_borrow_type(btid) || btid == |psi|::TY_SLICE;
                             out.arg_types[gp_k] = rt.type_id;
                             out.arg_consts[gp_k] = match {
-                                btid == |fir|::TY_ARRAY && rt.array_len <= 1048576 -> (rt.elem_type as u64) | (rt.array_len << 16),
+                                btid == |psi|::TY_ARRAY && rt.array_len <= 1048576 -> (rt.elem_type as u64) | (rt.array_len << 16),
                                 is_br_sl && rt.elem_type != 0 -> (rt.elem_type as u64),
                                 _ -> 0
                             };
@@ -4856,7 +4856,7 @@ public machine instantiate_decl(
     {
         let args_ty: u16 = match subst.arg_types[0] != 0 {
             true -> subst.arg_types[0],
-            _ -> |fir|::TY_UNIT
+            _ -> |psi|::TY_UNIT
         };
         let args_sz: u64 = |mcor|::scalar_or_data_size(prog, args_ty);
         let args_al: u64 = |mcor|::scalar_or_data_align(prog, args_ty);
@@ -4873,7 +4873,7 @@ public machine instantiate_decl(
         );
         prog.members[nfm] = |ptab|::Member {
             kind: |arena|::MEMBER_FIELD,
-            type_id: |fir|::TY_SLICE,
+            type_id: |psi|::TY_SLICE,
             name_start: 0,
             name_len: 0,
             type_start: 0,
@@ -5156,7 +5156,7 @@ public machine instantiate_decl(
             true -> fal,
             _ -> cur_al
         };
-        let nu: u8 = match v_uninh != 0 || (!erased && rt.type_id == |fir|::TY_NEVER) {
+        let nu: u8 = match v_uninh != 0 || (!erased && rt.type_id == |psi|::TY_NEVER) {
             true -> 1,
             _ -> 0
         };
@@ -5591,7 +5591,7 @@ public machine instantiate_decl(
             true -> fal,
             _ -> max_al
         };
-        let n_nev: u8 = match has_nev != 0 || (!erased && rt.type_id == |fir|::TY_NEVER) {
+        let n_nev: u8 = match has_nev != 0 || (!erased && rt.type_id == |psi|::TY_NEVER) {
             true -> 1,
             _ -> 0
         };
@@ -5971,7 +5971,7 @@ machine remember_array_shape(
 {
     let start: u64 = param.type_start;
     let length: u64 = param.type_len;
-    transition arg.type_id == |fir|::TY_ARRAY && start <= src.length && length <= src.length - start {
+    transition arg.type_id == |psi|::TY_ARRAY && start <= src.length && length <= src.length - start {
         true -> bind_shape(src, prog, callee, start, start + length, arg.array_shape, subst),
         _ -> true
     }
@@ -6151,7 +6151,7 @@ machine infer_type_equations(
         let actual: u16 = subst.arg_types[index];
         let shape: u64 = subst.arg_consts[index];
         transition {
-            actual == |fir|::TY_ARRAY && shape != 0 && length > 2 && start < src.length && length <= src.length - start && src[start] == 91 ->
+            actual == |psi|::TY_ARRAY && shape != 0 && length > 2 && start < src.length && length <= src.length - start && src[start] == 91 ->
                 unify_extent(src, prog, callee, start + 1, start + length - 1, shape >> 16, subst, state),
             _ -> true
         }
@@ -6197,7 +6197,7 @@ machine infer_type_equations(
         terminates?
     {
         let gp: |ptab|::GenericParam = |mcor|::get_non_lt_gparam(prog, callee, slot);
-        transition gp.const_ty_id == |fir|::TY_U64 {
+        transition gp.const_ty_id == |psi|::TY_U64 {
             true -> bind_extent(slot, length, subst, state),
             _ -> true
         }
@@ -6239,7 +6239,7 @@ machine infer_borrowed_array_extent(
 {
     let start: u64 = p.type_start;
     let len: u64 = p.type_len;
-    transition arg.borrowed && arg.type_id == |fir|::TY_ARRAY && arg.array_shape > 0 && len > 4 && start < src.length && len <= src.length - start
+    transition arg.borrowed && arg.type_id == |psi|::TY_ARRAY && arg.array_shape > 0 && len > 4 && start < src.length && len <= src.length - start
             && src[start] == 64 {
         true -> infer_extent(src, prog, callee, start + 1, start + len, arg.array_shape >> 16, subst, state),
         _ -> true
@@ -6287,7 +6287,7 @@ machine infer_borrowed_array_extent(
             true -> |mcor|::find_non_lt_gparam(src, prog, callee, |arena|::GPARAM_CONST, name, stop - name),
             _ -> 0
         };
-        transition idx > 0 && idx <= 16 && |mcor|::get_non_lt_gparam(prog, callee, idx - 1).const_ty_id == |fir|::TY_U64 {
+        transition idx > 0 && idx <= 16 && |mcor|::get_non_lt_gparam(prog, callee, idx - 1).const_ty_id == |psi|::TY_U64 {
             true -> bind_extent(idx - 1, length, subst, state),
             _ -> true
         }
@@ -6312,10 +6312,10 @@ machine matches_lifetime_only_borrow(
     requires callee < |arena|::MAX_DECLS
     terminates?
 {
-    let did: u64 = |fir|::data_decl_id(arg.type_id);
+    let did: u64 = |psi|::data_decl_id(arg.type_id);
     let start: u64 = p.type_start;
     let len: u64 = p.type_len;
-    transition arg.borrowed && |fir|::is_data_type(arg.type_id) && did > 0 && did < |arena|::MAX_DECLS && prog.decls[did].gparam_count > 0 && |mcor|::count_non_lt_gparams(
+    transition arg.borrowed && |psi|::is_data_type(arg.type_id) && did > 0 && did < |arena|::MAX_DECLS && prog.decls[did].gparam_count > 0 && |mcor|::count_non_lt_gparams(
             prog,
             did
         ) == 0 && len > 4 && start < src.length && len <= src.length - start && src[start] == 64 {
@@ -7193,7 +7193,7 @@ public machine instantiate_sat_op(
             },
             _ -> {
                 sub.arg_types[k] = match gp.kind == |arena|::GPARAM_TYPE {
-                    true -> |fir|::TY_U64,
+                    true -> |psi|::TY_U64,
                     _ -> 0
                 };
                 sub.arg_consts[k] = 0;

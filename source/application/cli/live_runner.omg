@@ -2,7 +2,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use cli/standalone.omg as cli;
@@ -37,7 +37,7 @@ public machine run_cli_loop(
 {
     mutable ts: |lex|::TokenStream;
     mutable prog: |pops|::ProgramArena;
-    mutable ir: |fir|::FlatIR;
+    mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
     mutable src_buf: [u8; 65536];
     mutable line_buf: [u8; 512];
@@ -53,7 +53,7 @@ public machine run_cli_loop(
         src_buf: @mutable [u8; 65536],
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
     )
         blocks?
@@ -76,7 +76,7 @@ public machine run_cli_loop(
         src_buf: @mutable [u8; 65536],
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
     )
         blocks?
@@ -100,7 +100,7 @@ public machine run_cli_loop(
         src_buf: @mutable [u8; 65536],
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
     )
         blocks?

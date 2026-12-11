@@ -1,7 +1,7 @@
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as checker;
 use {compiler_foundation}/check_state.omg as cst;
 
@@ -11,167 +11,306 @@ const REPLACEMENT: u64 = 3;
 const FLAG: u64 = 4;
 
 // Both variants carry a u64. Only the active variant justifies its payload.
-public machine copied_case_guards(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, state: @mutable |cst|::CheckState) -> bool terminates? {
+public machine copied_case_guards(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState
+) -> bool
+    terminates?
+{
     |arena|::reset_program(prog);
     prog.decl_count = 1;
-    prog.decls[1] = |ptab|::Decl { kind: |arena|::DECL_DATA, flags: |arena|::FLAG_IS_SUM, first_member: 1, member_count: 2, copy_kind: |arena|::COPY_COPY, byte_size: 16, align: 8, .. };
-    prog.variants[1] = |ptab|::Variant { tag: 0, first_field: 1, field_count: 1, payload_size: 8, payload_align: 8, .. };
-    prog.variants[2] = |ptab|::Variant { tag: 1, first_field: 2, field_count: 1, payload_size: 8, payload_align: 8, .. };
-    prog.members[1] = |ptab|::Member { kind: |arena|::MEMBER_FIELD, type_id: |fir|::TY_U64, .. };
+    prog.decls[1] = |ptab|::Decl {
+        kind: |arena|::DECL_DATA,
+        flags: |arena|::FLAG_IS_SUM,
+        first_member: 1,
+        member_count: 2,
+        copy_kind: |arena|::COPY_COPY,
+        byte_size: 16,
+        align: 8,
+        ..
+    };
+    prog.variants[1] = |ptab|::Variant {
+        tag: 0,
+        first_field: 1,
+        field_count: 1,
+        payload_size: 8,
+        payload_align: 8,
+        ..
+    };
+    prog.variants[2] = |ptab|::Variant {
+        tag: 1,
+        first_field: 2,
+        field_count: 1,
+        payload_size: 8,
+        payload_align: 8,
+        ..
+    };
+    prog.members[1] = |ptab|::Member { kind: |arena|::MEMBER_FIELD, type_id: |psi|::TY_U64, .. };
     prog.members[2] = prog.members[1];
-    ordinary(prog, ir, state, ORIGINAL, SAVED, ORIGINAL, 1, false)
-        && ordinary(prog, ir, state, REPLACEMENT, SAVED, SAVED, 1, false)
-        && refused(prog, ir, state, REPLACEMENT, SAVED, ORIGINAL, 1, false)
-        && refused(prog, ir, state, ORIGINAL, SAVED, SAVED, 0, false)
-        && refused(prog, ir, state, ORIGINAL, ORIGINAL, ORIGINAL, 0, false)
-        && ordinary(prog, ir, state, REPLACEMENT, ORIGINAL, SAVED, 1, true)
-        && refused(prog, ir, state, REPLACEMENT, ORIGINAL, ORIGINAL, 1, true)
-        && borrowed_after_call(prog, ir, state, |fir|::ACCESS_SHARED)
-        && !borrowed_after_call(prog, ir, state, |fir|::ACCESS_MUT)
-        && state.err_kind == |cst|::CHK_WRONG_TAG && state.err_pos == 7
+    ordinary(prog, ir, state, ORIGINAL, SAVED, ORIGINAL, 1, false) && ordinary(prog, ir, state, REPLACEMENT, SAVED, SAVED, 1, false) && refused(
+        prog,
+        ir,
+        state,
+        REPLACEMENT,
+        SAVED,
+        ORIGINAL,
+        1,
+        false
+    ) && refused(prog, ir, state, ORIGINAL, SAVED, SAVED, 0, false) && refused(prog, ir, state, ORIGINAL, ORIGINAL, ORIGINAL, 0, false) && ordinary(
+        prog,
+        ir,
+        state,
+        REPLACEMENT,
+        ORIGINAL,
+        SAVED,
+        1,
+        true
+    ) && refused(prog, ir, state, REPLACEMENT, ORIGINAL, ORIGINAL, 1, true) && borrowed_after_call(prog, ir, state, |psi|::ACCESS_SHARED) && !borrowed_after_call(
+        prog,
+        ir,
+        state,
+        |psi|::ACCESS_MUT
+    ) && state.err_kind == |cst|::CHK_WRONG_TAG && state.err_pos == 7
 }
 
 // Narrow a borrowed sum and pass a reborrow to a helper. A shared helper
 // preserves the observation. A mutable helper can replace the entire sum.
-machine borrowed_after_call(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR,
-    state: @mutable |cst|::CheckState, access: u64) -> bool requires access <= |fir|::ACCESS_MUT terminates? {
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
+machine borrowed_after_call(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState,
+    access: u64
+) -> bool
+    requires access <= |psi|::ACCESS_MUT
+    terminates?
+{
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
     ir.has_borrow = 1;
-    let sum: u16 = |fir|::TY_DATA_BASE + 1;
-    let arg_ty: u16 = match access == |fir|::ACCESS_SHARED { true -> |fir|::TY_BORROW, _ -> |fir|::TY_BORROW_MUT };
+    let sum: u16 = |psi|::TY_DATA_BASE + 1;
+    let arg_ty: u16 = match access == |psi|::ACCESS_SHARED {
+        true -> |psi|::TY_BORROW,
+        _ -> |psi|::TY_BORROW_MUT
+    };
     prog.decl_count = 2;
-    prog.decls[2] = |ptab|::Decl { kind: |arena|::DECL_MACHINE, first_param: 1, param_count: 1, .. };
+    prog.decls[2] = |ptab|::Decl {
+        kind: |arena|::DECL_MACHINE,
+        first_param: 1,
+        param_count: 1,
+        ..
+    };
     prog.param_count = 1;
     prog.params[1] = |ptab|::Param { type_id: arg_ty, lifetime_id: 1, .. };
-    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, type_id: |fir|::TY_BORROW_MUT, elem_type: sum, mutable_flag: 1, lifetime_origin: 1, field_count: 1, .. }, 0);
-    let observed: u64 = value(ir, |fir|::OP_GET_TAG, |fir|::VAL_OP_RESULT, |fir|::TY_U8, 1, 0, 1);
-    let one: u64 = value(ir, |fir|::OP_CONST_INT, |fir|::VAL_CONST_INT, |fir|::TY_U8, 0, 0, 1);
-    let is_one: u64 = value(ir, |fir|::OP_CMP_EQ, |fir|::VAL_OP_RESULT, |fir|::TY_BOOL, observed, one, 0);
-    instruction(ir, |fir|::OP_BRANCH, |fir|::TY_BOOL, 0, is_one, 2, 3, 0);
+    _ = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            type_id: |psi|::TY_BORROW_MUT,
+            elem_type: sum,
+            mutable_flag: 1,
+            lifetime_origin: 1,
+            field_count: 1,
+            ..
+        },
+        0
+    );
+    let observed: u64 = value(ir, |psi|::OP_GET_TAG, |psi|::VAL_OP_RESULT, |psi|::TY_U8, 1, 0, 1);
+    let one: u64 = value(ir, |psi|::OP_CONST_INT, |psi|::VAL_CONST_INT, |psi|::TY_U8, 0, 0, 1);
+    let is_one: u64 = value(ir, |psi|::OP_CMP_EQ, |psi|::VAL_OP_RESULT, |psi|::TY_BOOL, observed, one, 0);
+    instruction(ir, |psi|::OP_BRANCH, |psi|::TY_BOOL, 0, is_one, 2, 3, 0);
     block(ir, 1, 4);
-    let child: u64 = value(ir, |fir|::OP_REBORROW, |fir|::VAL_OP_RESULT, arg_ty, 1, |fir|::FIELD_WHOLE, access << 32);
-    let arg: u64 = |fir|::push_call_arg(ir, child, 0);
-    instruction(ir, |fir|::OP_CALL, |fir|::TY_UNIT, 0, 2, arg, 1, 0);
-    let payload: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 7, src_tok: 7 }, 7);
-    instruction(ir, |fir|::OP_CASE_PAYLOAD, |fir|::TY_U64, payload, 1, 1, 0, 7);
-    instruction(ir, |fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0, 0);
+    let child: u64 = value(ir, |psi|::OP_REBORROW, |psi|::VAL_OP_RESULT, arg_ty, 1, |psi|::FIELD_WHOLE, access << 32);
+    let arg: u64 = |psi|::push_call_arg(ir, child, 0);
+    instruction(ir, |psi|::OP_CALL, |psi|::TY_UNIT, 0, 2, arg, 1, 0);
+    let payload: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 7, src_tok: 7 }, 7);
+    instruction(ir, |psi|::OP_CASE_PAYLOAD, |psi|::TY_U64, payload, 1, 1, 0, 7);
+    instruction(ir, |psi|::OP_RETURN, |psi|::TY_UNIT, 0, 0, 0, 0, 0);
     block(ir, 5, 8);
-    instruction(ir, |fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0, 0);
+    instruction(ir, |psi|::OP_RETURN, |psi|::TY_UNIT, 0, 0, 0, 0, 0);
     block(ir, 9, 9);
     ir.ok = ir.place_count == 1 && ir.inst_count == 9 && ir.block_count == 3 && ir.val_count == 5;
     ir.ok && |checker|::check_machine(prog, ir, state)
 }
 
-machine refused(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, state: @mutable |cst|::CheckState,
-    written_from: u64, guard: u64, subject: u64, tag: u64, read_before_write: bool) -> bool terminates? {
-    !ordinary(prog, ir, state, written_from, guard, subject, tag, read_before_write)
-        && state.err_kind == |cst|::CHK_WRONG_TAG && state.err_pos == 12
+machine refused(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState,
+    written_from: u64,
+    guard: u64,
+    subject: u64,
+    tag: u64,
+    read_before_write: bool
+) -> bool
+    terminates?
+{
+    !ordinary(prog, ir, state, written_from, guard, subject, tag, read_before_write) && state.err_kind == |cst|::CHK_WRONG_TAG && state.err_pos == 12
 }
 
-machine ordinary(prog: @mutable |pops|::ProgramArena, ir: @mutable |fir|::FlatIR, state: @mutable |cst|::CheckState,
-    written_from: u64, guard: u64, subject: u64, tag: u64, read_before_write: bool) -> bool terminates? {
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    let sum: u16 = |fir|::TY_DATA_BASE + 1;
-    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, type_id: sum, mutable_flag: 1, copy_kind: |arena|::COPY_COPY, field_count: 1, .. }, 0);
-    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_LOCAL, type_id: sum, mutable_flag: 1, copy_kind: |arena|::COPY_COPY, field_count: 1, .. }, 0);
-    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, type_id: sum, copy_kind: |arena|::COPY_COPY, field_count: 1, .. }, 0);
-    _ = |fir|::push_place(ir, |fir|::Place { kind: |fir|::PLACE_PARAM, type_id: |fir|::TY_BOOL, copy_kind: |arena|::COPY_COPY, field_count: 1, .. }, 0);
+machine ordinary(
+    prog: @mutable |pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    state: @mutable |cst|::CheckState,
+    written_from: u64,
+    guard: u64,
+    subject: u64,
+    tag: u64,
+    read_before_write: bool
+) -> bool
+    terminates?
+{
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    let sum: u16 = |psi|::TY_DATA_BASE + 1;
+    _ = |psi|::push_place(ir, |psi|::Place { kind: |psi|::PLACE_PARAM, type_id: sum, mutable_flag: 1, copy_kind: |arena|::COPY_COPY, field_count: 1,.. }, 0);
+    _ = |psi|::push_place(ir, |psi|::Place { kind: |psi|::PLACE_LOCAL, type_id: sum, mutable_flag: 1, copy_kind: |arena|::COPY_COPY, field_count: 1,.. }, 0);
+    _ = |psi|::push_place(ir, |psi|::Place { kind: |psi|::PLACE_PARAM, type_id: sum, copy_kind: |arena|::COPY_COPY, field_count: 1,.. }, 0);
+    _ = |psi|::push_place(ir, |psi|::Place { kind: |psi|::PLACE_PARAM, type_id: |psi|::TY_BOOL, copy_kind: |arena|::COPY_COPY, field_count: 1,.. }, 0);
 
     // Save the unknown sum, then replace the original on just one incoming edge.
-    let original: u64 = value(ir, |fir|::OP_READ, |fir|::VAL_READ_PLACE, sum, ORIGINAL, 0, 0);
-    instruction(ir, |fir|::OP_STORE, sum, SAVED, original, 0, 0, 0);
+    let original: u64 = value(ir, |psi|::OP_READ, |psi|::VAL_READ_PLACE, sum, ORIGINAL, 0, 0);
+    instruction(ir, |psi|::OP_STORE, sum, SAVED, original, 0, 0, 0);
     let observed_before: u64 = match read_before_write {
-        true -> value(ir, |fir|::OP_GET_TAG, |fir|::VAL_OP_RESULT, |fir|::TY_U8, guard, 0, 0),
+        true -> value(ir, |psi|::OP_GET_TAG, |psi|::VAL_OP_RESULT, |psi|::TY_U8, guard, 0, 0),
         false -> 0
     };
-    let early_count: u64 = match read_before_write { true -> 1, false -> 0 };
-    let flag: u64 = value(ir, |fir|::OP_READ, |fir|::VAL_READ_PLACE, |fir|::TY_BOOL, FLAG, 0, 0);
-    instruction(ir, |fir|::OP_BRANCH, |fir|::TY_BOOL, 0, flag, 2, 3, 0);
+    let early_count: u64 = match read_before_write {
+        true -> 1,
+        false -> 0
+    };
+    let flag: u64 = value(ir, |psi|::OP_READ, |psi|::VAL_READ_PLACE, |psi|::TY_BOOL, FLAG, 0, 0);
+    instruction(ir, |psi|::OP_BRANCH, |psi|::TY_BOOL, 0, flag, 2, 3, 0);
     block(ir, 1, 4 + early_count);
-    let incoming: u64 = value(ir, |fir|::OP_READ, |fir|::VAL_READ_PLACE, sum, written_from, 0, 0);
-    instruction(ir, |fir|::OP_STORE, sum, ORIGINAL, incoming, 0, 0, 0);
-    instruction(ir, |fir|::OP_JUMP, |fir|::TY_UNIT, 0, 4, 0, 0, 0);
+    let incoming: u64 = value(ir, |psi|::OP_READ, |psi|::VAL_READ_PLACE, sum, written_from, 0, 0);
+    instruction(ir, |psi|::OP_STORE, sum, ORIGINAL, incoming, 0, 0, 0);
+    instruction(ir, |psi|::OP_JUMP, |psi|::TY_UNIT, 0, 4, 0, 0, 0);
     block(ir, 5 + early_count, 7 + early_count);
-    instruction(ir, |fir|::OP_JUMP, |fir|::TY_UNIT, 0, 4, 0, 0, 0);
+    instruction(ir, |psi|::OP_JUMP, |psi|::TY_UNIT, 0, 4, 0, 0, 0);
     block(ir, 8 + early_count, 8 + early_count);
 
     // Read the payload on the edge where the guarded value holds case 1.
     let observed: u64 = match read_before_write {
         true -> observed_before,
-        false -> value(ir, |fir|::OP_GET_TAG, |fir|::VAL_OP_RESULT, |fir|::TY_U8, guard, 0, 0)
+        false -> value(ir, |psi|::OP_GET_TAG, |psi|::VAL_OP_RESULT, |psi|::TY_U8, guard, 0, 0)
     };
-    let one: u64 = value(ir, |fir|::OP_CONST_INT, |fir|::VAL_CONST_INT, |fir|::TY_U8, 0, 0, 1);
-    let is_one: u64 = value(ir, |fir|::OP_CMP_EQ, |fir|::VAL_OP_RESULT, |fir|::TY_BOOL, observed, one, 0);
-    instruction(ir, |fir|::OP_BRANCH, |fir|::TY_BOOL, 0, is_one, 5, 6, 0);
+    let one: u64 = value(ir, |psi|::OP_CONST_INT, |psi|::VAL_CONST_INT, |psi|::TY_U8, 0, 0, 1);
+    let is_one: u64 = value(ir, |psi|::OP_CMP_EQ, |psi|::VAL_OP_RESULT, |psi|::TY_BOOL, observed, one, 0);
+    instruction(ir, |psi|::OP_BRANCH, |psi|::TY_BOOL, 0, is_one, 5, 6, 0);
     block(ir, 9 + early_count, 12);
-    let payload: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 13, src_tok: 12 }, 12);
-    instruction(ir, |fir|::OP_CASE_PAYLOAD, |fir|::TY_U64, payload, subject, tag, 0, 12);
-    instruction(ir, |fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0, 0);
+    let payload: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 13, src_tok: 12 }, 12);
+    instruction(ir, |psi|::OP_CASE_PAYLOAD, |psi|::TY_U64, payload, subject, tag, 0, 12);
+    instruction(ir, |psi|::OP_RETURN, |psi|::TY_UNIT, 0, 0, 0, 0, 0);
     block(ir, 13, 14);
-    instruction(ir, |fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0, 0);
+    instruction(ir, |psi|::OP_RETURN, |psi|::TY_UNIT, 0, 0, 0, 0, 0);
     block(ir, 15, 15);
     ir.ok = ir.place_count == 4 && ir.inst_count == 15 && ir.block_count == 6 && ir.val_count == 7;
     ir.ok && |checker|::check_machine(prog, ir, state)
 }
 
-machine instruction(ir: @mutable |fir|::FlatIR, op: u8, ty: u16, dst: u64, a: u64, b: u64, imm: u64, pos: u64) terminates? {
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: op, type_id: ty, dst: dst, arg0: a, arg1: b, imm: imm, src_tok: pos }, pos);
+machine instruction(
+    ir: @mutable |psi|::TerminalMachine,
+    op: u8,
+    ty: u16,
+    dst: u64,
+    a: u64,
+    b: u64,
+    imm: u64,
+    pos: u64
+)
+    terminates?
+{
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: op, type_id: ty, dst: dst, arg0: a, arg1: b, imm: imm, src_tok: pos }, pos);
 }
 
-machine value(ir: @mutable |fir|::FlatIR, op: u8, kind: u8, ty: u16, a: u64, b: u64, imm: u64) -> u64 terminates? {
-    transition ir.inst_count < 1024 { true -> append(ir, op, kind, ty, a, b, imm), false -> 0 }
-    machine append(ir: @mutable |fir|::FlatIR, op: u8, kind: u8, ty: u16, a: u64, b: u64, imm: u64) -> u64
-    requires ir.inst_count < 1024 terminates? {
+machine value(
+    ir: @mutable |psi|::TerminalMachine,
+    op: u8,
+    kind: u8,
+    ty: u16,
+    a: u64,
+    b: u64,
+    imm: u64
+) -> u64
+    terminates?
+{
+    transition ir.inst_count < 1024 {
+        true -> append(ir, op, kind, ty, a, b, imm),
+        false -> 0
+    }
+    machine append(
+        ir: @mutable |psi|::TerminalMachine,
+        op: u8,
+        kind: u8,
+        ty: u16,
+        a: u64,
+        b: u64,
+        imm: u64
+    ) -> u64
+        requires ir.inst_count < 1024
+        terminates?
+    {
         let next_inst: u64 = ir.inst_count + 1;
-        let id: u64 = |fir|::push_val(ir, |fir|::Val { kind: kind, type_id: ty, def_inst: next_inst, src_tok: 0 }, 0);
+        let id: u64 = |psi|::push_val(ir, |psi|::Val { kind: kind, type_id: ty, def_inst: next_inst, src_tok: 0 }, 0);
         instruction(ir, op, ty, id, a, b, imm, 0);
         id
     }
 }
 
-machine block(ir: @mutable |fir|::FlatIR, first: u64, last: u64)
-requires first <= last && last < 1024 terminates? {
-    _ = |fir|::push_block(ir, |fir|::Block { first_inst: first, inst_count: last - first + 1, term_inst: last }, 0);
+machine block(
+    ir: @mutable |psi|::TerminalMachine,
+    first: u64,
+    last: u64
+)
+    requires first <= last && last < 1024
+    terminates?
+{
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: first, inst_count: last - first + 1, term_inst: last }, 0);
 }
 
 public trait CheckIrTests {
     machine run(
         prog: @mutable |pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
-    ) crashes? Trap terminates?;
+    )
+        crashes? Trap
+        terminates?;
 }
 
-public data CheckIrTestFn = machine(
-    prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
-    cs: @mutable |cst|::CheckState
-) crashes? Trap terminates?;
+public data CheckIrTestFn = machine(prog: @mutable |pops|::ProgramArena, ir: @mutable |psi|::TerminalMachine, cs: @mutable |cst|::CheckState) crashes? Trap terminates?;
 
 public machine with_check_ir<const Test: CheckIrTestFn>()
-crashes? Trap
-terminates?
+    crashes? Trap
+    terminates?
 {
     mutable prog: |pops|::ProgramArena;
-    mutable ir: |fir|::FlatIR;
+    mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
     Test(@mutable prog, @mutable ir, @mutable cs);
 }
 
-machine require_true(ok: bool) crashes? Trap {
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
     }
-    machine pass() {}
-    machine fail() crashes? Trap { crash Trap; }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
 }
 
 machine check_copied_case_guards(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies CheckIrTests::run
@@ -183,37 +322,57 @@ machine check_copied_case_guards(
 
 machine run_backedge_ir(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     jump_imm: u64,
     set_header: bool,
     set_m18: bool
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     |arena|::reset_program(prog);
-    |fir|::reset_flat_ir(ir);
-    ir.ret_type = |fir|::TY_UNIT;
-    ir.has_m18_ops = match set_m18 { true -> 1, _ -> 0 };
-    _ = |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: |arena|::COPY_COPY,
-        lifetime_origin: 0, type_id: |fir|::TY_BOOL, elem_type: 0,
-        name_start: 0, name_len: 0, byte_offset: 0, check_slot: 0, field_count: 1
-    }, 0);
+    |psi|::reset_terminal_machine(ir);
+    ir.ret_type = |psi|::TY_UNIT;
+    ir.has_m18_ops = match set_m18 {
+        true -> 1,
+        _ -> 0
+    };
+    _ = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 0,
+            copy_kind: |arena|::COPY_COPY,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_BOOL,
+            elem_type: 0,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: 0,
+            field_count: 1
+        },
+        0
+    );
     // Block 1: jump forward to block 2 (inst 1)
-    instruction(ir, |fir|::OP_JUMP, |fir|::TY_UNIT, 0, 2, 0, 0, 0);
+    instruction(ir, |psi|::OP_JUMP, |psi|::TY_UNIT, 0, 2, 0, 0, 0);
     block(ir, 1, 1);
     // Block 2: loop header (inst 2..3: read param bool; branch -> 3 / 4)
-    let cond: u64 = value(ir, |fir|::OP_READ, |fir|::VAL_READ_PLACE, |fir|::TY_BOOL, 1, 0, 0);
-    instruction(ir, |fir|::OP_BRANCH, |fir|::TY_UNIT, 0, cond, 3, 4, 0);
+    let cond: u64 = value(ir, |psi|::OP_READ, |psi|::VAL_READ_PLACE, |psi|::TY_BOOL, 1, 0, 0);
+    instruction(ir, |psi|::OP_BRANCH, |psi|::TY_UNIT, 0, cond, 3, 4, 0);
     block(ir, 2, 3);
     match set_header {
-        true -> { ir.block_flags[2] = |fir|::BLK_ASM_CYCLE_HEADER; },
-        _ -> {}
+        true -> {
+            ir.block_flags[2] = |psi|::BLK_ASM_CYCLE_HEADER;
+        },
+        _ -> {
+        }
     };
     // Block 3: backedge jump to block 2 (inst 4)
-    instruction(ir, |fir|::OP_JUMP, |fir|::TY_UNIT, 0, 2, 0, jump_imm, 0);
+    instruction(ir, |psi|::OP_JUMP, |psi|::TY_UNIT, 0, 2, 0, jump_imm, 0);
     block(ir, 4, 4);
     // Block 4: return unit (inst 5)
-    instruction(ir, |fir|::OP_RETURN, |fir|::TY_UNIT, 0, 0, 0, 0, 0);
+    instruction(ir, |psi|::OP_RETURN, |psi|::TY_UNIT, 0, 0, 0, 0, 0);
     block(ir, 5, 5);
     ir.ok = ir.place_count == 1 && ir.inst_count == 5 && ir.block_count == 4 && ir.val_count == 1;
     ir.ok && |checker|::check_machine(prog, ir, cs)
@@ -221,19 +380,16 @@ machine run_backedge_ir(
 
 machine check_asm_backedge_ir_gate(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies CheckIrTests::run
     crashes? Trap
     terminates?
 {
-    let ok_valid: bool = run_backedge_ir(prog, ir, cs, |fir|::JUMP_ASM_BACKEDGE, true, true);
-    let bad_plain_jmp: bool = !run_backedge_ir(prog, ir, cs, |fir|::JUMP_NORMAL, true, true)
-        && cs.err_kind == |cst|::CHK_BAD_IR;
-    let bad_no_hdr: bool = !run_backedge_ir(prog, ir, cs, |fir|::JUMP_ASM_BACKEDGE, false, true)
-        && cs.err_kind == |cst|::CHK_BAD_IR;
-    let bad_no_m18: bool = !run_backedge_ir(prog, ir, cs, |fir|::JUMP_ASM_BACKEDGE, true, false)
-        && cs.err_kind == |cst|::CHK_BAD_IR;
+    let ok_valid: bool = run_backedge_ir(prog, ir, cs, |psi|::JUMP_ASM_BACKEDGE, true, true);
+    let bad_plain_jmp: bool = !run_backedge_ir(prog, ir, cs, |psi|::JUMP_NORMAL, true, true) && cs.err_kind == |cst|::CHK_BAD_IR;
+    let bad_no_hdr: bool = !run_backedge_ir(prog, ir, cs, |psi|::JUMP_ASM_BACKEDGE, false, true) && cs.err_kind == |cst|::CHK_BAD_IR;
+    let bad_no_m18: bool = !run_backedge_ir(prog, ir, cs, |psi|::JUMP_ASM_BACKEDGE, true, false) && cs.err_kind == |cst|::CHK_BAD_IR;
     require_true(ok_valid && bad_plain_jmp && bad_no_hdr && bad_no_m18);
 }

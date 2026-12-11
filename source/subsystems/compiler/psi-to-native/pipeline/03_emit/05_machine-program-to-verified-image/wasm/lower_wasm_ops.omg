@@ -7,9 +7,9 @@ while preserving 1:1 parity with `source-rust/.../wasm/src/lower/`.
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/arena_slab.omg as slab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use representations/target_program.omg as tp;
-use pipeline/03_emit/05_machine-program-to-verified-image/wasm/codec.omg as codec;
+use pipeline/03_emit/05_machine-program-to-verified-image/wasm/codec.omg;
 
 public data WasmValCtx [copy] {
     is_m64: bool;
@@ -35,28 +35,60 @@ public data WasmValCtx [copy] {
     s_f64_a: u32;
 }
 
-machine emit_vget(loc: u32, wty: u8, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+machine emit_vget(
+    loc: u32,
+    wty: u8,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
     transition wty != 0 {
         true -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, loc),
         _ -> true
     }
 }
 
-machine emit_vset(loc: u32, wty: u8, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+machine emit_vset(
+    loc: u32,
+    wty: u8,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
     transition wty != 0 {
         true -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_SET, loc),
         _ -> true
     }
 }
 
-public machine push_name_pool(wprog: @mutable |tp|::WasmProgramTable, s: @[u8], s_len: u64) -> u32 terminates? {
+public machine push_name_pool(
+    wprog: @mutable |tp|::WasmProgramTable,
+    s: @[u8],
+    s_len: u64
+) -> u32
+    terminates?
+{
     let off: u32 = wprog.name_pool_len;
     transition s_len <= 4096 && off <= 4096 && (off as u64) <= 4096 - s_len && s_len <= s.length {
         true -> copy_n(wprog, off, s, s_len, 0),
-        _ -> { wprog.ok = false; wprog.err_code = |tp|::NATIVE_ERR_WASM_CAPACITY; 4294967295u32 }
+        _ -> {
+            wprog.ok = false;
+            wprog.err_code = |tp|::NATIVE_ERR_WASM_CAPACITY;
+            4294967295u32
+        }
     }
-    machine copy_n(wprog: @mutable |tp|::WasmProgramTable, off: u32, s: @[u8], s_len: u64, i: u64) -> u32
-    requires off <= 4096, s_len <= 4096, (off as u64) <= 4096 - s_len, s_len <= s.length terminates? {
+    machine copy_n(
+        wprog: @mutable |tp|::WasmProgramTable,
+        off: u32,
+        s: @[u8],
+        s_len: u64,
+        i: u64
+    ) -> u32
+        requires off <= 4096, s_len <= 4096, (off as u64) <= 4096 - s_len, s_len <= s.length
+        terminates?
+    {
         transition i < s_len && i < 4096 {
             true -> step_n(wprog, off, s, s_len, i),
             _ -> {
@@ -65,33 +97,66 @@ public machine push_name_pool(wprog: @mutable |tp|::WasmProgramTable, s: @[u8], 
             }
         }
     }
-    machine step_n(wprog: @mutable |tp|::WasmProgramTable, off: u32, s: @[u8], s_len: u64, i: u64) -> u32
-    requires off <= 4096, s_len <= 4096, (off as u64) <= 4096 - s_len, s_len <= s.length, i < s_len, i < 4096 terminates? {
+    machine step_n(
+        wprog: @mutable |tp|::WasmProgramTable,
+        off: u32,
+        s: @[u8],
+        s_len: u64,
+        i: u64
+    ) -> u32
+        requires off <= 4096, s_len <= 4096, (off as u64) <= 4096 - s_len, s_len <= s.length, i < s_len, i < 4096
+        terminates?
+    {
         let idx: u64 = (off as u64) + i;
         match idx < 4096 && i < s.length {
-            true -> { wprog.name_pool[idx] = s[i]; },
-            _ -> {}
+            true -> {
+                wprog.name_pool[idx] = s[i];
+            },
+            _ -> {
+            }
         };
         copy_n(wprog, off, s, s_len, i + 1)
     }
 }
 
-public machine intern_func_type(wprog: @mutable |tp|::WasmProgramTable, ft: |tp|::WasmFuncType) -> u32 terminates? {
+public machine intern_func_type(
+    wprog: @mutable |tp|::WasmProgramTable,
+    ft: |tp|::WasmFuncType
+) -> u32
+    terminates?
+{
     find_t(wprog, ft, 0)
-    machine find_t(wprog: @mutable |tp|::WasmProgramTable, ft: |tp|::WasmFuncType, i: u32) -> u32 terminates? {
+    machine find_t(
+        wprog: @mutable |tp|::WasmProgramTable,
+        ft: |tp|::WasmFuncType,
+        i: u32
+    ) -> u32
+        terminates?
+    {
         transition i < wprog.type_count && i < 64 {
             true -> chk_t(wprog, ft, i),
             _ -> add_t(wprog, ft)
         }
     }
-    machine chk_t(wprog: @mutable |tp|::WasmProgramTable, ft: |tp|::WasmFuncType, i: u32) -> u32
-    requires i < 64 terminates? {
+    machine chk_t(
+        wprog: @mutable |tp|::WasmProgramTable,
+        ft: |tp|::WasmFuncType,
+        i: u32
+    ) -> u32
+        requires i < 64
+        terminates?
+    {
         transition type_eq(wprog.types[i], ft) {
             true -> i,
             _ -> find_t(wprog, ft, i + 1)
         }
     }
-    machine add_t(wprog: @mutable |tp|::WasmProgramTable, ft: |tp|::WasmFuncType) -> u32 terminates? {
+    machine add_t(
+        wprog: @mutable |tp|::WasmProgramTable,
+        ft: |tp|::WasmFuncType
+    ) -> u32
+        terminates?
+    {
         let idx: u32 = wprog.type_count;
         transition idx < 64 {
             true -> {
@@ -99,33 +164,70 @@ public machine intern_func_type(wprog: @mutable |tp|::WasmProgramTable, ft: |tp|
                 wprog.type_count = idx + 1;
                 idx
             },
-            _ -> { wprog.ok = false; wprog.err_code = |tp|::NATIVE_ERR_WASM_CAPACITY; 0u32 }
+            _ -> {
+                wprog.ok = false;
+                wprog.err_code = |tp|::NATIVE_ERR_WASM_CAPACITY;
+                0u32
+            }
         }
     }
-    machine type_eq(a: |tp|::WasmFuncType, b: |tp|::WasmFuncType) -> bool terminates? {
+    machine type_eq(
+        a: |tp|::WasmFuncType,
+        b: |tp|::WasmFuncType
+    ) -> bool
+        terminates?
+    {
         transition a.param_count == b.param_count && a.result_count == b.result_count {
-            true -> { eq_p(a, b, 0) && eq_r(a, b, 0) },
+            true -> {
+                eq_p(a, b, 0) && eq_r(a, b, 0)
+            },
             _ -> false
         }
     }
-    machine eq_p(a: |tp|::WasmFuncType, b: |tp|::WasmFuncType, k: u8) -> bool terminates? {
+    machine eq_p(
+        a: |tp|::WasmFuncType,
+        b: |tp|::WasmFuncType,
+        k: u8
+    ) -> bool
+        terminates?
+    {
         transition k < a.param_count && k < 16 {
             true -> step_p(a, b, k),
             _ -> true
         }
-        machine step_p(a: |tp|::WasmFuncType, b: |tp|::WasmFuncType, k: u8) -> bool requires k < 16 terminates? {
+        machine step_p(
+            a: |tp|::WasmFuncType,
+            b: |tp|::WasmFuncType,
+            k: u8
+        ) -> bool
+            requires k < 16
+            terminates?
+        {
             transition a.params[k] == b.params[k] {
                 true -> eq_p(a, b, k + 1),
                 _ -> false
             }
         }
     }
-    machine eq_r(a: |tp|::WasmFuncType, b: |tp|::WasmFuncType, k: u8) -> bool terminates? {
+    machine eq_r(
+        a: |tp|::WasmFuncType,
+        b: |tp|::WasmFuncType,
+        k: u8
+    ) -> bool
+        terminates?
+    {
         transition k < a.result_count && k < 4 {
             true -> step_r(a, b, k),
             _ -> true
         }
-        machine step_r(a: |tp|::WasmFuncType, b: |tp|::WasmFuncType, k: u8) -> bool requires k < 4 terminates? {
+        machine step_r(
+            a: |tp|::WasmFuncType,
+            b: |tp|::WasmFuncType,
+            k: u8
+        ) -> bool
+            requires k < 4
+            terminates?
+        {
             transition a.results[k] == b.results[k] {
                 true -> eq_r(a, b, k + 1),
                 _ -> false
@@ -142,7 +244,9 @@ public machine register_wasm_export(
     name_len: u64,
     wit_kind: u8,
     decl_id: u32
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     let idx: u32 = wprog.export_count;
     transition idx < 32 && name_len <= 4096 {
         true -> {
@@ -150,7 +254,12 @@ public machine register_wasm_export(
             match noff != 4294967295 {
                 true -> {
                     wprog.exports[idx] = |tp|::WasmExportEntry {
-                        kind: kind, index: index, name_off: noff, name_len: name_len as u16, wit_kind: wit_kind, decl_id: decl_id
+                        kind: kind,
+                        index: index,
+                        name_off: noff,
+                        name_len: name_len as u16,
+                        wit_kind: wit_kind,
+                        decl_id: decl_id
                     };
                     wprog.export_count = idx + 1;
                     true
@@ -158,7 +267,11 @@ public machine register_wasm_export(
                 _ -> false
             }
         },
-        _ -> { wprog.ok = false; wprog.err_code = |tp|::NATIVE_ERR_WASM_CAPACITY; false }
+        _ -> {
+            wprog.ok = false;
+            wprog.err_code = |tp|::NATIVE_ERR_WASM_CAPACITY;
+            false
+        }
     }
 }
 
@@ -170,44 +283,92 @@ public machine register_wasm_import(
     field_len: u64,
     ft: |tp|::WasmFuncType,
     wasi_tag: u8
-) -> u32 terminates? {
+) -> u32
+    terminates?
+{
     find_imp(wprog, mod_name, mod_len, field_name, field_len, ft, wasi_tag, 0)
     machine find_imp(
-        wprog: @mutable |tp|::WasmProgramTable, mn: @[u8], ml: u64, fnm: @[u8], fl: u64,
-        ft: |tp|::WasmFuncType, tag: u8, i: u32
-    ) -> u32 terminates? {
+        wprog: @mutable |tp|::WasmProgramTable,
+        mn: @[u8],
+        ml: u64,
+        fnm: @[u8],
+        fl: u64,
+        ft: |tp|::WasmFuncType,
+        tag: u8,
+        i: u32
+    ) -> u32
+        terminates?
+    {
         transition i < wprog.import_count && i < 32 {
             true -> chk_imp(wprog, mn, ml, fnm, fl, ft, tag, i),
             _ -> add_imp(wprog, mn, ml, fnm, fl, ft, tag)
         }
     }
     machine chk_imp(
-        wprog: @mutable |tp|::WasmProgramTable, mn: @[u8], ml: u64, fnm: @[u8], fl: u64,
-        ft: |tp|::WasmFuncType, tag: u8, i: u32
-    ) -> u32 requires i < 32 terminates? {
+        wprog: @mutable |tp|::WasmProgramTable,
+        mn: @[u8],
+        ml: u64,
+        fnm: @[u8],
+        fl: u64,
+        ft: |tp|::WasmFuncType,
+        tag: u8,
+        i: u32
+    ) -> u32
+        requires i < 32
+        terminates?
+    {
         let e: |tp|::WasmImportEntry = wprog.imports[i];
         let same_tag: bool = tag != 0 && e.wasi_tag == tag;
-        let same_str: bool = span_pool_eq(@wprog.name_pool[..], e.mod_off as u64, e.mod_len as u64, mn, ml)
-            && span_pool_eq(@wprog.name_pool[..], e.name_off as u64, e.name_len as u64, fnm, fl);
+        let same_str: bool = span_pool_eq(@wprog.name_pool[..], e.mod_off as u64, e.mod_len as u64, mn, ml) && span_pool_eq(
+            @wprog.name_pool[..],
+            e.name_off as u64,
+            e.name_len as u64,
+            fnm,
+            fl
+        );
         transition same_tag || same_str {
             true -> i,
             _ -> find_imp(wprog, mn, ml, fnm, fl, ft, tag, i + 1)
         }
     }
-    machine span_pool_eq(pool: @[u8], poff: u64, plen: u64, s: @[u8], slen: u64) -> bool terminates? {
+    machine span_pool_eq(
+        pool: @[u8],
+        poff: u64,
+        plen: u64,
+        s: @[u8],
+        slen: u64
+    ) -> bool
+        terminates?
+    {
         transition plen == slen && slen <= s.length && poff <= pool.length && slen <= pool.length - poff {
             true -> cmp_b(pool, poff, s, slen, 0),
             _ -> false
         }
-        machine cmp_b(pool: @[u8], poff: u64, s: @[u8], slen: u64, k: u64) -> bool
-        requires slen <= s.length, poff <= pool.length, slen <= pool.length - poff terminates? {
+        machine cmp_b(
+            pool: @[u8],
+            poff: u64,
+            s: @[u8],
+            slen: u64,
+            k: u64
+        ) -> bool
+            requires slen <= s.length, poff <= pool.length, slen <= pool.length - poff
+            terminates?
+        {
             transition k < slen {
                 true -> step_cb(pool, poff, s, slen, k),
                 _ -> true
             }
         }
-        machine step_cb(pool: @[u8], poff: u64, s: @[u8], slen: u64, k: u64) -> bool
-        requires k < slen, slen <= s.length, poff <= pool.length, slen <= pool.length - poff terminates? {
+        machine step_cb(
+            pool: @[u8],
+            poff: u64,
+            s: @[u8],
+            slen: u64,
+            k: u64
+        ) -> bool
+            requires k < slen, slen <= s.length, poff <= pool.length, slen <= pool.length - poff
+            terminates?
+        {
             transition pool[poff + k] == s[k] {
                 true -> cmp_b(pool, poff, s, slen, k + 1),
                 _ -> false
@@ -215,9 +376,16 @@ public machine register_wasm_import(
         }
     }
     machine add_imp(
-        wprog: @mutable |tp|::WasmProgramTable, mn: @[u8], ml: u64, fnm: @[u8], fl: u64,
-        ft: |tp|::WasmFuncType, tag: u8
-    ) -> u32 terminates? {
+        wprog: @mutable |tp|::WasmProgramTable,
+        mn: @[u8],
+        ml: u64,
+        fnm: @[u8],
+        fl: u64,
+        ft: |tp|::WasmFuncType,
+        tag: u8
+    ) -> u32
+        terminates?
+    {
         let idx: u32 = wprog.import_count;
         transition idx < 32 && ml <= 4096 && fl <= 4096 {
             true -> {
@@ -241,45 +409,75 @@ public machine register_wasm_import(
                     _ -> 4294967295u32
                 }
             },
-            _ -> { wprog.ok = false; wprog.err_code = |tp|::NATIVE_ERR_WASM_CAPACITY; 4294967295u32 }
+            _ -> {
+                wprog.ok = false;
+                wprog.err_code = |tp|::NATIVE_ERR_WASM_CAPACITY;
+                4294967295u32
+            }
         }
     }
 }
 
-public machine type_to_wasm_val(ty: u16, is_m64: bool) -> u8 terminates? {
-    let bw: u64 = |fir|::int_bit_width(ty);
+public machine type_to_wasm_val(
+    ty: u16,
+    is_m64: bool
+) -> u8
+    terminates?
+{
+    let bw: u64 = |psi|::int_bit_width(ty);
     transition {
-        ty == |fir|::TY_NONE || ty == |fir|::TY_UNIT || ty == |fir|::TY_NEVER || (ty >= |fir|::TY_PROP && ty <= |fir|::TY_SQUASH) -> 0u8,
-        ty == |fir|::TY_F32 -> |tp|::WASM_VAL_F32,
-        ty == |fir|::TY_F64 -> |tp|::WASM_VAL_F64,
-        |fir|::is_simd_type(ty) -> |tp|::WASM_VAL_V128,
-        ty == |fir|::TY_I64 || ty == |fir|::TY_U64 || ty == |fir|::TY_U64_WRAP -> |tp|::WASM_VAL_I64,
-        ty == |fir|::TY_ADDRESS || |fir|::is_ptr_type(ty) || |fir|::is_borrow_type(ty) ->
-            match is_m64 { true -> |tp|::WASM_VAL_I64, _ -> |tp|::WASM_VAL_I32 },
-        |fir|::is_callable_type(ty) -> |tp|::WASM_VAL_I32,
-        |fir|::is_data_type(ty) || ty == |fir|::TY_ARRAY || ty == |fir|::TY_SLICE ->
-            match is_m64 { true -> |tp|::WASM_VAL_I64, _ -> |tp|::WASM_VAL_I32 },
+        ty == |psi|::TY_NONE || ty == |psi|::TY_UNIT || ty == |psi|::TY_NEVER || (ty >= |psi|::TY_PROP && ty <= |psi|::TY_SQUASH) -> 0u8,
+        ty == |psi|::TY_F32 -> |tp|::WASM_VAL_F32,
+        ty == |psi|::TY_F64 -> |tp|::WASM_VAL_F64,
+        |psi|::is_simd_type(ty) -> |tp|::WASM_VAL_V128,
+        ty == |psi|::TY_I64 || ty == |psi|::TY_U64 || ty == |psi|::TY_U64_WRAP -> |tp|::WASM_VAL_I64,
+        ty == |psi|::TY_ADDRESS || |psi|::is_ptr_type(ty) || |psi|::is_borrow_type(ty) ->
+            match is_m64 {
+                true -> |tp|::WASM_VAL_I64,
+                _ -> |tp|::WASM_VAL_I32
+            },
+        |psi|::is_callable_type(ty) -> |tp|::WASM_VAL_I32,
+        |psi|::is_data_type(ty) || ty == |psi|::TY_ARRAY || ty == |psi|::TY_SLICE ->
+            match is_m64 {
+                true -> |tp|::WASM_VAL_I64,
+                _ -> |tp|::WASM_VAL_I32
+            },
         bw > 32 -> |tp|::WASM_VAL_I64,
         _ -> |tp|::WASM_VAL_I32
     }
 }
 
-public machine type_is_signed_int(ty: u16) -> bool terminates? {
-    ty == |fir|::TY_I8 || ty == |fir|::TY_I16 || ty == |fir|::TY_I32 || ty == |fir|::TY_I64
-        || (ty >= |fir|::TY_SINT_BASE && ty < |fir|::TY_QUAL_BASE)
+public machine type_is_signed_int(
+    ty: u16
+) -> bool
+    terminates?
+{
+    ty == |psi|::TY_I8 || ty == |psi|::TY_I16 || ty == |psi|::TY_I32 || ty == |psi|::TY_I64 || (ty >= |psi|::TY_SINT_BASE && ty < |psi|::TY_QUAL_BASE)
 }
 
-public machine type_int_bits(ty: u16, is_m64: bool) -> u32 terminates? {
+public machine type_int_bits(
+    ty: u16,
+    is_m64: bool
+) -> u32
+    terminates?
+{
     transition {
-        ty == |fir|::TY_BOOL -> 1u32,
-        ty == |fir|::TY_I8 || ty == |fir|::TY_U8 -> 8u32,
-        ty == |fir|::TY_I16 || ty == |fir|::TY_U16 -> 16u32,
-        ty == |fir|::TY_I32 || ty == |fir|::TY_U32 || ty == |fir|::TY_U32_WRAP -> 32u32,
-        ty == |fir|::TY_I64 || ty == |fir|::TY_U64 || ty == |fir|::TY_U64_WRAP -> 64u32,
-        ty == |fir|::TY_ADDRESS -> match is_m64 { true -> 64u32, _ -> 32u32 },
+        ty == |psi|::TY_BOOL -> 1u32,
+        ty == |psi|::TY_I8 || ty == |psi|::TY_U8 -> 8u32,
+        ty == |psi|::TY_I16 || ty == |psi|::TY_U16 -> 16u32,
+        ty == |psi|::TY_I32 || ty == |psi|::TY_U32 || ty == |psi|::TY_U32_WRAP -> 32u32,
+        ty == |psi|::TY_I64 || ty == |psi|::TY_U64 || ty == |psi|::TY_U64_WRAP -> 64u32,
+        ty == |psi|::TY_ADDRESS ->
+            match is_m64 {
+                true -> 64u32,
+                _ -> 32u32
+            },
         _ -> {
-            let bw: u64 = |fir|::int_bit_width(ty);
-            match bw > 0 && bw <= 64 { true -> bw as u32, _ -> 64u32 }
+            let bw: u64 = |psi|::int_bit_width(ty);
+            match bw > 0 && bw <= 64 {
+                true -> bw as u32,
+                _ -> 64u32
+            }
         }
     }
 }
@@ -287,19 +485,37 @@ public machine type_int_bits(ty: u16, is_m64: bool) -> u32 terminates? {
 public machine prepare_wasm_imports_and_exports(
     src: @[u8],
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     wprog: @mutable |tp|::WasmProgramTable
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     scan_insts(src, prog, ir, wprog, 1)
-    machine scan_insts(src: @[u8], prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, wprog: @mutable |tp|::WasmProgramTable, i: u64) -> bool terminates? {
-        transition i <= ir.inst_count && i < |fir|::MAX_INSTS {
+    machine scan_insts(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        wprog: @mutable |tp|::WasmProgramTable,
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition i <= ir.inst_count && i < |psi|::MAX_INSTS {
             true -> step_sc(src, prog, ir, wprog, i),
             _ -> wprog.ok
         }
     }
-    machine step_sc(src: @[u8], prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, wprog: @mutable |tp|::WasmProgramTable, i: u64) -> bool
-    requires i < |fir|::MAX_INSTS terminates? {
-        let inst: |fir|::Inst = ir.insts[i];
+    machine step_sc(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        wprog: @mutable |tp|::WasmProgramTable,
+        i: u64
+    ) -> bool
+        requires i < |psi|::MAX_INSTS
+        terminates?
+    {
+        let inst: |psi|::Inst = ir.insts[i];
         let ok: bool = match inst.op {
             38 -> ensure_wasi_io_import(wprog, inst.imm),
             58 -> ensure_wasi_proc_exit(wprog),
@@ -307,12 +523,19 @@ public machine prepare_wasm_imports_and_exports(
             _ -> true
         };
         match inst.op >= 71 && inst.op <= 76 {
-            true -> { wprog.has_atomics = true; wprog.has_shared_mem = true; },
-            _ -> {}
+            true -> {
+                wprog.has_atomics = true;
+                wprog.has_shared_mem = true;
+            },
+            _ -> {
+            }
         };
         match inst.op >= 98 && inst.op <= 106 {
-            true -> { wprog.has_simd = true; },
-            _ -> {}
+            true -> {
+                wprog.has_simd = true;
+            },
+            _ -> {
+            }
         };
         transition ok {
             true -> scan_insts(src, prog, ir, wprog, i + 1),
@@ -321,28 +544,56 @@ public machine prepare_wasm_imports_and_exports(
     }
 }
 
-machine wasi_p1_mod_name(buf: @mutable [u8; 22]) -> u64 terminates? {
+machine wasi_p1_mod_name(
+    buf: @mutable [u8; 22]
+) -> u64
+    terminates?
+{
     let s: [u8; 22] = "wasi_snapshot_preview1";
     copy22(buf, @s[..], 0);
     22
-    machine copy22(dst: @mutable [u8; 22], src: @[u8], i: u64) terminates? {
+    machine copy22(
+        dst: @mutable [u8; 22],
+        src: @[u8],
+        i: u64
+    )
+        terminates?
+    {
         transition i < 22 && i < src.length {
             true -> step_c22(dst, src, i),
-            _ -> {}
+            _ -> {
+            }
         }
-        machine step_c22(dst: @mutable [u8; 22], src: @[u8], i: u64) requires i < 22, i < src.length terminates? {
+        machine step_c22(
+            dst: @mutable [u8; 22],
+            src: @[u8],
+            i: u64
+        )
+            requires i < 22, i < src.length
+            terminates?
+        {
             dst[i] = src[i];
-            transition { _ -> copy22(dst, src, i + 1) }
+            transition {
+                _ -> copy22(dst, src, i + 1)
+            }
         }
     }
 }
 
-public machine ensure_wasi_proc_exit(wprog: @mutable |tp|::WasmProgramTable) -> bool terminates? {
+public machine ensure_wasi_proc_exit(
+    wprog: @mutable |tp|::WasmProgramTable
+) -> bool
+    terminates?
+{
     transition |tp|::target_is_wasm_freestanding(wprog.target_id) {
         true -> true,
         _ -> reg_pe(wprog)
     }
-    machine reg_pe(wprog: @mutable |tp|::WasmProgramTable) -> bool terminates? {
+    machine reg_pe(
+        wprog: @mutable |tp|::WasmProgramTable
+    ) -> bool
+        terminates?
+    {
         mutable mn: [u8; 22];
         let ml: u64 = wasi_p1_mod_name(@mutable mn);
         let fn_s: [u8; 9] = "proc_exit";
@@ -351,12 +602,20 @@ public machine ensure_wasi_proc_exit(wprog: @mutable |tp|::WasmProgramTable) -> 
     }
 }
 
-public machine ensure_wasi_fd_write(wprog: @mutable |tp|::WasmProgramTable) -> u32 terminates? {
+public machine ensure_wasi_fd_write(
+    wprog: @mutable |tp|::WasmProgramTable
+) -> u32
+    terminates?
+{
     transition |tp|::target_is_wasm_freestanding(wprog.target_id) {
         true -> 4294967295u32,
         _ -> reg_fw(wprog)
     }
-    machine reg_fw(wprog: @mutable |tp|::WasmProgramTable) -> u32 terminates? {
+    machine reg_fw(
+        wprog: @mutable |tp|::WasmProgramTable
+    ) -> u32
+        terminates?
+    {
         mutable mn: [u8; 22];
         let ml: u64 = wasi_p1_mod_name(@mutable mn);
         let fn_s: [u8; 8] = "fd_write";
@@ -372,12 +631,20 @@ public machine ensure_wasi_fd_write(wprog: @mutable |tp|::WasmProgramTable) -> u
     }
 }
 
-public machine ensure_wasi_fd_read(wprog: @mutable |tp|::WasmProgramTable) -> u32 terminates? {
+public machine ensure_wasi_fd_read(
+    wprog: @mutable |tp|::WasmProgramTable
+) -> u32
+    terminates?
+{
     transition |tp|::target_is_wasm_freestanding(wprog.target_id) {
         true -> 4294967295u32,
         _ -> reg_fr(wprog)
     }
-    machine reg_fr(wprog: @mutable |tp|::WasmProgramTable) -> u32 terminates? {
+    machine reg_fr(
+        wprog: @mutable |tp|::WasmProgramTable
+    ) -> u32
+        terminates?
+    {
         mutable mn: [u8; 22];
         let ml: u64 = wasi_p1_mod_name(@mutable mn);
         let fn_s: [u8; 7] = "fd_read";
@@ -393,44 +660,79 @@ public machine ensure_wasi_fd_read(wprog: @mutable |tp|::WasmProgramTable) -> u3
     }
 }
 
-machine ensure_wasi_io_import(wprog: @mutable |tp|::WasmProgramTable, io_kind: u64) -> bool terminates? {
+machine ensure_wasi_io_import(
+    wprog: @mutable |tp|::WasmProgramTable,
+    io_kind: u64
+) -> bool
+    terminates?
+{
     transition {
-        io_kind == |fir|::IO_CONSOLE_WRITE || io_kind == |fir|::IO_CONSOLE_WRITE_LINE
-            || io_kind == |fir|::IO_ERROR_WRITE || io_kind == |fir|::IO_ERROR_WRITE_LINE
-            -> { ensure_wasi_fd_write(wprog) != 4294967295 },
-        io_kind == |fir|::IO_READ_IN
-            -> { ensure_wasi_fd_read(wprog) != 4294967295 },
-        io_kind == |fir|::IO_WRITE_OUT || io_kind == |fir|::IO_IN_GET
-            || io_kind == |fir|::IO_OUT_SET || io_kind == |fir|::IO_OUT_GET
-            -> { ensure_wasi_fd_write(wprog) != 4294967295 },
+        io_kind == |psi|::IO_CONSOLE_WRITE || io_kind == |psi|::IO_CONSOLE_WRITE_LINE || io_kind == |psi|::IO_ERROR_WRITE || io_kind == |psi|::IO_ERROR_WRITE_LINE -> {
+            ensure_wasi_fd_write(wprog) != 4294967295
+        },
+        io_kind == |psi|::IO_READ_IN -> {
+            ensure_wasi_fd_read(wprog) != 4294967295
+        },
+        io_kind == |psi|::IO_WRITE_OUT || io_kind == |psi|::IO_IN_GET || io_kind == |psi|::IO_OUT_SET || io_kind == |psi|::IO_OUT_GET -> {
+            ensure_wasi_fd_write(wprog) != 4294967295
+        },
         _ -> true
     }
 }
 
-public machine make_ft0(res: u8) -> |tp|::WasmFuncType terminates? {
+public machine make_ft0(
+    res: u8
+) -> |tp|::WasmFuncType
+    terminates?
+{
     mutable ft: |tp|::WasmFuncType;
     ft.param_count = 0;
-    ft.result_count = match res == 0 { true -> 0u8, _ -> 1u8 };
+    ft.result_count = match res == 0 {
+        true -> 0u8,
+        _ -> 1u8
+    };
     ft.results[0] = res;
     ft
 }
 
-public machine make_ft1(p0: u8, res: u8) -> |tp|::WasmFuncType terminates? {
+public machine make_ft1(
+    p0: u8,
+    res: u8
+) -> |tp|::WasmFuncType
+    terminates?
+{
     mutable ft: |tp|::WasmFuncType;
     ft.param_count = 1;
     ft.params[0] = p0;
-    ft.result_count = match res == 0 { true -> 0u8, _ -> 1u8 };
+    ft.result_count = match res == 0 {
+        true -> 0u8,
+        _ -> 1u8
+    };
     ft.results[0] = res;
     ft
 }
 
-public machine emit_trap_if_nz(ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
-    |codec|::emit_block(ov, ob, |codec|::OP_IF, |codec|::BLOCK_EMPTY)
-        && |codec|::emit_u8(ov, ob, |codec|::OP_UNREACHABLE)
-        && |codec|::emit_u8(ov, ob, |codec|::OP_END)
+public machine emit_trap_if_nz(
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
+    |codec|::emit_block(ov, ob, |codec|::OP_IF, |codec|::BLOCK_EMPTY) && |codec|::emit_u8(ov, ob, |codec|::OP_UNREACHABLE) && |codec|::emit_u8(
+        ov,
+        ob,
+        |codec|::OP_END
+    )
 }
 
-public machine emit_trap_binop(ctx: WasmValCtx, op: u8, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+public machine emit_trap_binop(
+    ctx: WasmValCtx,
+    op: u8,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
     let bits: u32 = type_int_bits(ctx.dst_raw_ty, ctx.is_m64);
     let signed: bool = type_is_signed_int(ctx.dst_raw_ty);
     let wty: u8 = type_to_wasm_val(ctx.dst_raw_ty, ctx.is_m64);
@@ -438,858 +740,1469 @@ public machine emit_trap_binop(ctx: WasmValCtx, op: u8, ov: @mutable |slab|::Out
         true -> emit_narrow_trap(ctx, wty, bits, signed, op, ov, ob),
         _ -> emit_64_trap(ctx, signed, op, ov, ob)
     }
-    machine load_as_i64(loc: u32, lw: u8, wty: u8, signed: bool, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+    machine load_as_i64(
+        loc: u32,
+        lw: u8,
+        wty: u8,
+        signed: bool,
+        ov: @mutable |slab|::OutputView,
+        ob: @mutable [u8]
+    ) -> bool
+        terminates?
+    {
         emit_vget(loc, lw, ov, ob) && match wty == |tp|::WASM_VAL_I32 {
-            true -> |codec|::emit_u8(ov, ob, match signed { true -> |codec|::OP_I64_EXTEND_I32_S, _ -> |codec|::OP_I64_EXTEND_I32_U }),
+            true ->
+                |codec|::emit_u8(
+                    ov,
+                    ob,
+                    match signed {
+                        true -> |codec|::OP_I64_EXTEND_I32_S,
+                        _ -> |codec|::OP_I64_EXTEND_I32_U
+                    }
+                ),
             _ -> true
         }
     }
     machine emit_narrow_trap(
-        ctx: WasmValCtx, wty: u8, bits: u32, signed: bool, op: u8, ov: @mutable |slab|::OutputView, ob: @mutable [u8]
-    ) -> bool terminates? {
+        ctx: WasmValCtx,
+        wty: u8,
+        bits: u32,
+        signed: bool,
+        op: u8,
+        ov: @mutable |slab|::OutputView,
+        ob: @mutable [u8]
+    ) -> bool
+        terminates?
+    {
         let tc: u32 = ctx.s_i64_c;
-        let alu: u8 = match op { 0 -> |codec|::OP_I64_ADD, 1 -> |codec|::OP_I64_SUB, _ -> |codec|::OP_I64_MUL };
-        let ok0: bool = load_as_i64(ctx.lhs_loc, ctx.lhs_wty, wty, signed, ov, ob)
-            && load_as_i64(ctx.rhs_loc, ctx.rhs_wty, wty, signed, ov, ob)
-            && |codec|::emit_u8(ov, ob, alu)
-            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, tc);
+        let alu: u8 = match op {
+            0 -> |codec|::OP_I64_ADD,
+            1 -> |codec|::OP_I64_SUB,
+            _ -> |codec|::OP_I64_MUL
+        };
+        let ok0: bool = load_as_i64(ctx.lhs_loc, ctx.lhs_wty, wty, signed, ov, ob) && load_as_i64(ctx.rhs_loc, ctx.rhs_wty, wty, signed, ov, ob)
+            && |codec|::emit_u8(ov, ob, alu) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, tc);
         let ok1: bool = ok0 && emit_range_trap_i64(bits, signed, tc, ov, ob);
-        ok1 && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tc)
-            && match wty == |tp|::WASM_VAL_I32 { true -> |codec|::emit_u8(ov, ob, |codec|::OP_I32_WRAP_I64), _ -> true }
-            && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+        ok1 && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tc) && match wty == |tp|::WASM_VAL_I32 {
+            true -> |codec|::emit_u8(ov, ob, |codec|::OP_I32_WRAP_I64),
+            _ -> true
+        } && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
     }
-    machine emit_range_trap_i64(bits: u32, signed: bool, tc: u32, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+    machine emit_range_trap_i64(
+        bits: u32,
+        signed: bool,
+        tc: u32,
+        ov: @mutable |slab|::OutputView,
+        ob: @mutable [u8]
+    ) -> bool
+        terminates?
+    {
         transition bits >= 2 && bits <= 63 {
             true -> do_rti(bits, signed, tc, ov, ob),
             _ -> true
         }
-        machine do_rti(bits: u32, signed: bool, tc: u32, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool
-        requires bits >= 2, bits <= 63 terminates? {
+        machine do_rti(
+            bits: u32,
+            signed: bool,
+            tc: u32,
+            ov: @mutable |slab|::OutputView,
+            ob: @mutable [u8]
+        ) -> bool
+            requires bits >= 2, bits <= 63
+            terminates?
+        {
             let sh: u32 = bits - 1;
             let max_s: u64 = (1u64 << sh) - 1;
             let min_s: u64 = 18446744073709551615u64 ^ max_s;
             let max_u: u64 = (1u64 << bits) - 1;
             transition signed {
                 true -> {
-                    |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tc)
-                        && |codec|::emit_i64_const(ov, ob, min_s) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_LT_S)
-                        && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tc)
-                        && |codec|::emit_i64_const(ov, ob, max_s) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_GT_S)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I32_OR)
-                        && emit_trap_if_nz(ov, ob)
+                    |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tc) && |codec|::emit_i64_const(ov, ob, min_s) && |codec|::emit_u8(
+                        ov,
+                        ob,
+                        |codec|::OP_I64_LT_S
+                    ) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tc) && |codec|::emit_i64_const(ov, ob, max_s) && |codec|::emit_u8(
+                        ov,
+                        ob,
+                        |codec|::OP_I64_GT_S
+                    ) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_OR) && emit_trap_if_nz(ov, ob)
                 },
                 _ -> {
-                    |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tc)
-                        && |codec|::emit_i64_const(ov, ob, max_u)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I64_GT_U)
-                        && emit_trap_if_nz(ov, ob)
+                    |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tc) && |codec|::emit_i64_const(ov, ob, max_u) && |codec|::emit_u8(
+                        ov,
+                        ob,
+                        |codec|::OP_I64_GT_U
+                    ) && emit_trap_if_nz(ov, ob)
                 }
             }
         }
     }
-    machine emit_64_trap(ctx: WasmValCtx, signed: bool, op: u8, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+    machine emit_64_trap(
+        ctx: WasmValCtx,
+        signed: bool,
+        op: u8,
+        ov: @mutable |slab|::OutputView,
+        ob: @mutable [u8]
+    ) -> bool
+        terminates?
+    {
         let ta: u32 = ctx.s_i64_a;
         let tb: u32 = ctx.s_i64_b;
         let tc: u32 = ctx.s_i64_c;
-        let ok0: bool = emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_SET, ta)
-            && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_SET, tb);
+        let ok0: bool = emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_SET, ta) && emit_vget(
+            ctx.rhs_loc,
+            ctx.rhs_wty,
+            ov,
+            ob
+        ) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_SET, tb);
         let ok1: bool = ok0 && match op {
-            0 -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, ta)
-                && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tb)
-                && |codec|::emit_u8(ov, ob, |codec|::OP_I64_ADD)
-                && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, tc)
-                && match signed {
+            0 ->
+                |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, ta) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tb) && |codec|::emit_u8(
+                    ov,
+                    ob,
+                    |codec|::OP_I64_ADD
+                ) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, tc) && match signed {
                     true ->
-                        |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, ta)
-                        && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tc)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I64_XOR)
-                        && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tb)
-                        && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tc)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I64_XOR)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND)
-                        && |codec|::emit_i64_const(ov, ob, 0)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I64_LT_S)
-                        && emit_trap_if_nz(ov, ob),
-                    _ -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tc)
-                        && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, ta)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I64_LT_U)
-                        && emit_trap_if_nz(ov, ob)
+                        |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, ta) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tc) && |codec|::emit_u8(
+                            ov,
+                            ob,
+                            |codec|::OP_I64_XOR
+                        ) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tb) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tc)
+                            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_XOR) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND) && |codec|::emit_i64_const(
+                            ov,
+                            ob,
+                            0
+                        ) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_LT_S) && emit_trap_if_nz(ov, ob),
+                    _ ->
+                        |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tc) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, ta) && |codec|::emit_u8(
+                            ov,
+                            ob,
+                            |codec|::OP_I64_LT_U
+                        ) && emit_trap_if_nz(ov, ob)
                 },
-            1 -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, ta)
-                && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tb)
-                && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SUB)
-                && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, tc)
-                && match signed {
-                    true -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, ta)
-                        && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tb)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I64_XOR)
-                        && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, ta)
-                        && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tc)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I64_XOR)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND)
-                        && |codec|::emit_i64_const(ov, ob, 0)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I64_LT_S)
-                        && emit_trap_if_nz(ov, ob),
-                    _ -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, ta)
-                        && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tb)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I64_LT_U)
-                        && emit_trap_if_nz(ov, ob)
+            1 ->
+                |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, ta) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tb) && |codec|::emit_u8(
+                    ov,
+                    ob,
+                    |codec|::OP_I64_SUB
+                ) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, tc) && match signed {
+                    true ->
+                        |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, ta) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tb) && |codec|::emit_u8(
+                            ov,
+                            ob,
+                            |codec|::OP_I64_XOR
+                        ) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, ta) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tc)
+                            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_XOR) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND) && |codec|::emit_i64_const(
+                            ov,
+                            ob,
+                            0
+                        ) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_LT_S) && emit_trap_if_nz(ov, ob),
+                    _ ->
+                        |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, ta) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tb) && |codec|::emit_u8(
+                            ov,
+                            ob,
+                            |codec|::OP_I64_LT_U
+                        ) && emit_trap_if_nz(ov, ob)
                 },
-            _ -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, ta)
-                && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tb)
-                && |codec|::emit_u8(ov, ob, |codec|::OP_I64_MUL)
-                && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, tc)
-                && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tb)
-                && |codec|::emit_i64_const(ov, ob, 0)
-                && |codec|::emit_u8(ov, ob, |codec|::OP_I64_NE)
-                && |codec|::emit_block(ov, ob, |codec|::OP_IF, |codec|::BLOCK_EMPTY)
-                && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tc)
-                && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tb)
-                && |codec|::emit_u8(ov, ob, match signed { true -> |codec|::OP_I64_DIV_S, _ -> |codec|::OP_I64_DIV_U })
-                && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, ta)
-                && |codec|::emit_u8(ov, ob, |codec|::OP_I64_NE)
-                && emit_trap_if_nz(ov, ob)
-                && |codec|::emit_u8(ov, ob, |codec|::OP_END)
+            _ ->
+                |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, ta) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tb) && |codec|::emit_u8(
+                    ov,
+                    ob,
+                    |codec|::OP_I64_MUL
+                ) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, tc) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tb) && |codec|::emit_i64_const(
+                    ov,
+                    ob,
+                    0
+                ) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_NE) && |codec|::emit_block(ov, ob, |codec|::OP_IF, |codec|::BLOCK_EMPTY) && |codec|::emit_u32_op(
+                    ov,
+                    ob,
+                    |codec|::OP_LOCAL_GET,
+                    tc
+                ) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tb) && |codec|::emit_u8(
+                    ov,
+                    ob,
+                    match signed {
+                        true -> |codec|::OP_I64_DIV_S,
+                        _ -> |codec|::OP_I64_DIV_U
+                    }
+                ) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, ta) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_NE) && emit_trap_if_nz(ov, ob)
+                    && |codec|::emit_u8(ov, ob, |codec|::OP_END)
         };
         ok1 && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, tc) && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
     }
 }
 
-public machine emit_div_mod_trap(ctx: WasmValCtx, is_mod: bool, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+public machine emit_div_mod_trap(
+    ctx: WasmValCtx,
+    is_mod: bool,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
     let wty: u8 = type_to_wasm_val(ctx.dst_raw_ty, ctx.is_m64);
     let signed: bool = type_is_signed_int(ctx.dst_raw_ty);
     let op: u8 = match {
-        wty == |tp|::WASM_VAL_I64 && is_mod && signed  -> |codec|::OP_I64_REM_S,
+        wty == |tp|::WASM_VAL_I64 && is_mod && signed -> |codec|::OP_I64_REM_S,
         wty == |tp|::WASM_VAL_I64 && is_mod && !signed -> |codec|::OP_I64_REM_U,
-        wty == |tp|::WASM_VAL_I64 && signed            -> |codec|::OP_I64_DIV_S,
-        wty == |tp|::WASM_VAL_I64                      -> |codec|::OP_I64_DIV_U,
-        is_mod && signed                               -> |codec|::OP_I32_REM_S,
-        is_mod                                         -> |codec|::OP_I32_REM_U,
-        signed                                         -> |codec|::OP_I32_DIV_S,
-        _                                              -> |codec|::OP_I32_DIV_U
+        wty == |tp|::WASM_VAL_I64 && signed -> |codec|::OP_I64_DIV_S,
+        wty == |tp|::WASM_VAL_I64 -> |codec|::OP_I64_DIV_U,
+        is_mod && signed -> |codec|::OP_I32_REM_S,
+        is_mod -> |codec|::OP_I32_REM_U,
+        signed -> |codec|::OP_I32_DIV_S,
+        _ -> |codec|::OP_I32_DIV_U
     };
-    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
-        && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob)
-        && |codec|::emit_u8(ov, ob, op)
-        && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob) && |codec|::emit_u8(ov, ob, op) && emit_vset(
+        ctx.dst_loc,
+        ctx.dst_wty,
+        ov,
+        ob
+    )
 }
 
-public machine emit_neg_trap(ctx: WasmValCtx, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+public machine emit_neg_trap(
+    ctx: WasmValCtx,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
     let wty: u8 = type_to_wasm_val(ctx.dst_raw_ty, ctx.is_m64);
     transition wty == |tp|::WASM_VAL_I64 {
         true -> {
-            |codec|::emit_i64_const(ov, ob, 0) && emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
-                && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SUB) && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+            |codec|::emit_i64_const(ov, ob, 0) && emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SUB)
+                && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
         },
         _ -> {
-            |codec|::emit_i32_const(ov, ob, 0) && emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
-                && |codec|::emit_u8(ov, ob, |codec|::OP_I32_SUB) && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+            |codec|::emit_i32_const(ov, ob, 0) && emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_SUB)
+                && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
         }
     }
 }
 
-public machine emit_wrap_binop(ctx: WasmValCtx, dw: u8, is_add: bool, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+public machine emit_wrap_binop(
+    ctx: WasmValCtx,
+    dw: u8,
+    is_add: bool,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
     let op: u8 = match {
-        dw == |tp|::WASM_VAL_I64 && is_add  -> |codec|::OP_I64_ADD,
+        dw == |tp|::WASM_VAL_I64 && is_add -> |codec|::OP_I64_ADD,
         dw == |tp|::WASM_VAL_I64 && !is_add -> |codec|::OP_I64_SUB,
-        is_add                              -> |codec|::OP_I32_ADD,
-        _                                   -> |codec|::OP_I32_SUB
+        is_add -> |codec|::OP_I32_ADD,
+        _ -> |codec|::OP_I32_SUB
     };
-    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob)
-        && |codec|::emit_u8(ov, ob, op) && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob) && |codec|::emit_u8(ov, ob, op) && emit_vset(
+        ctx.dst_loc,
+        ctx.dst_wty,
+        ov,
+        ob
+    )
 }
 
-public machine emit_bit_binop(ctx: WasmValCtx, dw: u8, kind: u8, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+public machine emit_bit_binop(
+    ctx: WasmValCtx,
+    dw: u8,
+    kind: u8,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
     let op: u8 = match {
         dw == |tp|::WASM_VAL_I64 && kind == 0 -> |codec|::OP_I64_AND,
         dw == |tp|::WASM_VAL_I64 && kind == 1 -> |codec|::OP_I64_OR,
-        dw == |tp|::WASM_VAL_I64              -> |codec|::OP_I64_XOR,
-        kind == 0                             -> |codec|::OP_I32_AND,
-        kind == 1                             -> |codec|::OP_I32_OR,
-        _                                     -> |codec|::OP_I32_XOR
+        dw == |tp|::WASM_VAL_I64 -> |codec|::OP_I64_XOR,
+        kind == 0 -> |codec|::OP_I32_AND,
+        kind == 1 -> |codec|::OP_I32_OR,
+        _ -> |codec|::OP_I32_XOR
     };
-    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob)
-        && |codec|::emit_u8(ov, ob, op) && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob) && |codec|::emit_u8(ov, ob, op) && emit_vset(
+        ctx.dst_loc,
+        ctx.dst_wty,
+        ov,
+        ob
+    )
 }
 
-public machine emit_bit_not(ctx: WasmValCtx, dw: u8, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+public machine emit_bit_not(
+    ctx: WasmValCtx,
+    dw: u8,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
     emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && match dw == |tp|::WASM_VAL_I64 {
         true -> |codec|::emit_i64_const(ov, ob, 18446744073709551615) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_XOR),
         _ -> |codec|::emit_i32_const(ov, ob, 4294967295) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_XOR)
     } && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
 }
 
-public machine emit_shift_op(ctx: WasmValCtx, dw: u8, is_shr: bool, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+public machine emit_shift_op(
+    ctx: WasmValCtx,
+    dw: u8,
+    is_shr: bool,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
     let signed: bool = type_is_signed_int(ctx.dst_raw_ty);
-    let rty: u8 = match ctx.rhs_wty != 0 { true -> ctx.rhs_wty, _ -> dw };
+    let rty: u8 = match ctx.rhs_wty != 0 {
+        true -> ctx.rhs_wty,
+        _ -> dw
+    };
     let op: u8 = match {
         dw == |tp|::WASM_VAL_I64 && is_shr && signed -> |codec|::OP_I64_SHR_S,
-        dw == |tp|::WASM_VAL_I64 && is_shr           -> |codec|::OP_I64_SHR_U,
-        dw == |tp|::WASM_VAL_I64                     -> |codec|::OP_I64_SHL,
-        is_shr && signed                             -> |codec|::OP_I32_SHR_S,
-        is_shr                                       -> |codec|::OP_I32_SHR_U,
-        _                                            -> |codec|::OP_I32_SHL
+        dw == |tp|::WASM_VAL_I64 && is_shr -> |codec|::OP_I64_SHR_U,
+        dw == |tp|::WASM_VAL_I64 -> |codec|::OP_I64_SHL,
+        is_shr && signed -> |codec|::OP_I32_SHR_S,
+        is_shr -> |codec|::OP_I32_SHR_U,
+        _ -> |codec|::OP_I32_SHL
     };
-    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
-        && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob)
-        && match {
-            dw == |tp|::WASM_VAL_I64 && rty == |tp|::WASM_VAL_I32 -> |codec|::emit_u8(ov, ob, |codec|::OP_I64_EXTEND_I32_U),
-            dw == |tp|::WASM_VAL_I32 && rty == |tp|::WASM_VAL_I64 -> |codec|::emit_u8(ov, ob, |codec|::OP_I32_WRAP_I64),
-            _ -> true
-        }
-        && |codec|::emit_u8(ov, ob, op)
-        && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob) && match {
+        dw == |tp|::WASM_VAL_I64 && rty == |tp|::WASM_VAL_I32 -> |codec|::emit_u8(ov, ob, |codec|::OP_I64_EXTEND_I32_U),
+        dw == |tp|::WASM_VAL_I32 && rty == |tp|::WASM_VAL_I64 -> |codec|::emit_u8(ov, ob, |codec|::OP_I32_WRAP_I64),
+        _ -> true
+    } && |codec|::emit_u8(ov, ob, op) && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
 }
 
-public machine emit_cmp_op(ctx: WasmValCtx, cmp_op: u8, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
-    let lty: u16 = match ctx.lhs_raw_ty == 0 { true -> |fir|::TY_I64, _ -> ctx.lhs_raw_ty };
+public machine emit_cmp_op(
+    ctx: WasmValCtx,
+    cmp_op: u8,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
+    let lty: u16 = match ctx.lhs_raw_ty == 0 {
+        true -> |psi|::TY_I64,
+        _ -> ctx.lhs_raw_ty
+    };
     let lw: u8 = type_to_wasm_val(lty, ctx.is_m64);
     let signed: bool = type_is_signed_int(lty);
     let op: u8 = match {
-        lw == |tp|::WASM_VAL_I64 && cmp_op == |fir|::OP_CMP_LT && signed -> |codec|::OP_I64_LT_S,
-        lw == |tp|::WASM_VAL_I64 && cmp_op == |fir|::OP_CMP_LT           -> |codec|::OP_I64_LT_U,
-        lw == |tp|::WASM_VAL_I64 && cmp_op == |fir|::OP_CMP_LE && signed -> |codec|::OP_I64_LE_S,
-        lw == |tp|::WASM_VAL_I64 && cmp_op == |fir|::OP_CMP_LE           -> |codec|::OP_I64_LE_U,
-        lw == |tp|::WASM_VAL_I64 && cmp_op == |fir|::OP_CMP_EQ           -> |codec|::OP_I64_EQ,
-        lw == |tp|::WASM_VAL_I64                                         -> |codec|::OP_I64_NE,
-        cmp_op == |fir|::OP_CMP_LT && signed                             -> |codec|::OP_I32_LT_S,
-        cmp_op == |fir|::OP_CMP_LT                                       -> |codec|::OP_I32_LT_U,
-        cmp_op == |fir|::OP_CMP_LE && signed                             -> |codec|::OP_I32_LE_S,
-        cmp_op == |fir|::OP_CMP_LE                                       -> |codec|::OP_I32_LE_U,
-        cmp_op == |fir|::OP_CMP_EQ                                       -> |codec|::OP_I32_EQ,
-        _                                                                -> |codec|::OP_I32_NE
+        lw == |tp|::WASM_VAL_I64 && cmp_op == |psi|::OP_CMP_LT && signed -> |codec|::OP_I64_LT_S,
+        lw == |tp|::WASM_VAL_I64 && cmp_op == |psi|::OP_CMP_LT -> |codec|::OP_I64_LT_U,
+        lw == |tp|::WASM_VAL_I64 && cmp_op == |psi|::OP_CMP_LE && signed -> |codec|::OP_I64_LE_S,
+        lw == |tp|::WASM_VAL_I64 && cmp_op == |psi|::OP_CMP_LE -> |codec|::OP_I64_LE_U,
+        lw == |tp|::WASM_VAL_I64 && cmp_op == |psi|::OP_CMP_EQ -> |codec|::OP_I64_EQ,
+        lw == |tp|::WASM_VAL_I64 -> |codec|::OP_I64_NE,
+        cmp_op == |psi|::OP_CMP_LT && signed -> |codec|::OP_I32_LT_S,
+        cmp_op == |psi|::OP_CMP_LT -> |codec|::OP_I32_LT_U,
+        cmp_op == |psi|::OP_CMP_LE && signed -> |codec|::OP_I32_LE_S,
+        cmp_op == |psi|::OP_CMP_LE -> |codec|::OP_I32_LE_U,
+        cmp_op == |psi|::OP_CMP_EQ -> |codec|::OP_I32_EQ,
+        _ -> |codec|::OP_I32_NE
     };
-    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob)
-        && |codec|::emit_u8(ov, ob, op) && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob) && |codec|::emit_u8(ov, ob, op) && emit_vset(
+        ctx.dst_loc,
+        ctx.dst_wty,
+        ov,
+        ob
+    )
 }
 
-public machine emit_cast(ctx: WasmValCtx, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
-    let sty: u16 = match ctx.lhs_raw_ty == 0 { true -> |fir|::TY_I64, _ -> ctx.lhs_raw_ty };
+public machine emit_cast(
+    ctx: WasmValCtx,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
+    let sty: u16 = match ctx.lhs_raw_ty == 0 {
+        true -> |psi|::TY_I64,
+        _ -> ctx.lhs_raw_ty
+    };
     let sw: u8 = type_to_wasm_val(sty, ctx.is_m64);
     let dw: u8 = type_to_wasm_val(ctx.dst_raw_ty, ctx.is_m64);
     let signed: bool = type_is_signed_int(sty);
     let ok0: bool = emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob);
     let ok1: bool = ok0 && match {
         sw == |tp|::WASM_VAL_I32 && dw == |tp|::WASM_VAL_I64 && signed -> |codec|::emit_u8(ov, ob, |codec|::OP_I64_EXTEND_I32_S),
-        sw == |tp|::WASM_VAL_I32 && dw == |tp|::WASM_VAL_I64           -> |codec|::emit_u8(ov, ob, |codec|::OP_I64_EXTEND_I32_U),
-        sw == |tp|::WASM_VAL_I64 && dw == |tp|::WASM_VAL_I32           -> |codec|::emit_u8(ov, ob, |codec|::OP_I32_WRAP_I64),
+        sw == |tp|::WASM_VAL_I32 && dw == |tp|::WASM_VAL_I64 -> |codec|::emit_u8(ov, ob, |codec|::OP_I64_EXTEND_I32_U),
+        sw == |tp|::WASM_VAL_I64 && dw == |tp|::WASM_VAL_I32 -> |codec|::emit_u8(ov, ob, |codec|::OP_I32_WRAP_I64),
         _ -> true
     };
     let ok2: bool = ok1 && match ctx.dst_raw_ty {
-        |fir|::TY_U8  -> |codec|::emit_i32_const(ov, ob, 255) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND),
-        |fir|::TY_I8  -> |codec|::emit_u8(ov, ob, |codec|::OP_I32_EXTEND8_S),
-        |fir|::TY_U16 -> |codec|::emit_i32_const(ov, ob, 65535) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND),
-        |fir|::TY_I16 -> |codec|::emit_u8(ov, ob, |codec|::OP_I32_EXTEND16_S),
+        |psi|::TY_U8 -> |codec|::emit_i32_const(ov, ob, 255) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND),
+        |psi|::TY_I8 -> |codec|::emit_u8(ov, ob, |codec|::OP_I32_EXTEND8_S),
+        |psi|::TY_U16 -> |codec|::emit_i32_const(ov, ob, 65535) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND),
+        |psi|::TY_I16 -> |codec|::emit_u8(ov, ob, |codec|::OP_I32_EXTEND16_S),
         _ -> true
     };
     ok2 && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
 }
 
-public machine emit_be_swap_i64(x: u32, w: u64, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+public machine emit_be_swap_i64(
+    x: u32,
+    w: u64,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
     transition w {
-        2 -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, x)
-            && |codec|::emit_i64_const(ov, ob, 8)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHR_U)
-            && |codec|::emit_i64_const(ov, ob, 255)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND)
-            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, x)
-            && |codec|::emit_i64_const(ov, ob, 255)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND)
-            && |codec|::emit_i64_const(ov, ob, 8)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHL)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR),
-        4 -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, x)
-            && |codec|::emit_i64_const(ov, ob, 24) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHR_U)
-            && |codec|::emit_i64_const(ov, ob, 255) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND)
-            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, x)
-            && |codec|::emit_i64_const(ov, ob, 8) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHR_U)
-            && |codec|::emit_i64_const(ov, ob, 65280) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR)
-            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, x)
-            && |codec|::emit_i64_const(ov, ob, 8) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHL)
-            && |codec|::emit_i64_const(ov, ob, 16711680) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR)
-            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, x)
-            && |codec|::emit_i64_const(ov, ob, 24) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHL)
-            && |codec|::emit_i64_const(ov, ob, 4278190080) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR),
-        8 -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, x)
-            && emit_bswap_64_step(x, 0, 56, 255, false, ov, ob)
-            && emit_bswap_64_step(x, 8, 40, 65280, true, ov, ob)
-            && emit_bswap_64_step(x, 16, 24, 16711680, true, ov, ob)
-            && emit_bswap_64_step(x, 24, 8, 4278190080, true, ov, ob)
-            && emit_bswap_64_step(x, 32, 8, 4278190080, false, ov, ob)
-            && emit_bswap_64_step(x, 40, 24, 16711680, false, ov, ob)
-            && emit_bswap_64_step(x, 48, 40, 65280, false, ov, ob)
-            && emit_bswap_64_step(x, 56, 56, 255, false, ov, ob)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR),
+        2 ->
+            |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, x) && |codec|::emit_i64_const(ov, ob, 8) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHR_U)
+                && |codec|::emit_i64_const(ov, ob, 255) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND) && |codec|::emit_u32_op(
+                ov,
+                ob,
+                |codec|::OP_LOCAL_GET,
+                x
+            ) && |codec|::emit_i64_const(ov, ob, 255) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND) && |codec|::emit_i64_const(ov, ob, 8) && |codec|::emit_u8(
+                ov,
+                ob,
+                |codec|::OP_I64_SHL
+            ) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR),
+        4 ->
+            |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, x) && |codec|::emit_i64_const(ov, ob, 24) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHR_U)
+                && |codec|::emit_i64_const(ov, ob, 255) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND) && |codec|::emit_u32_op(
+                ov,
+                ob,
+                |codec|::OP_LOCAL_GET,
+                x
+            ) && |codec|::emit_i64_const(ov, ob, 8) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHR_U) && |codec|::emit_i64_const(ov, ob, 65280)
+                && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR) && |codec|::emit_u32_op(
+                ov,
+                ob,
+                |codec|::OP_LOCAL_GET,
+                x
+            ) && |codec|::emit_i64_const(ov, ob, 8) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHL) && |codec|::emit_i64_const(ov, ob, 16711680)
+                && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR) && |codec|::emit_u32_op(
+                ov,
+                ob,
+                |codec|::OP_LOCAL_GET,
+                x
+            ) && |codec|::emit_i64_const(ov, ob, 24) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHL) && |codec|::emit_i64_const(ov, ob, 4278190080)
+                && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR),
+        8 ->
+            |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, x) && emit_bswap_64_step(x, 0, 56, 255, false, ov, ob) && emit_bswap_64_step(
+                x,
+                8,
+                40,
+                65280,
+                true,
+                ov,
+                ob
+            ) && emit_bswap_64_step(x, 16, 24, 16711680, true, ov, ob) && emit_bswap_64_step(x, 24, 8, 4278190080, true, ov, ob) && emit_bswap_64_step(
+                x,
+                32,
+                8,
+                4278190080,
+                false,
+                ov,
+                ob
+            ) && emit_bswap_64_step(x, 40, 24, 16711680, false, ov, ob) && emit_bswap_64_step(x, 48, 40, 65280, false, ov, ob) && emit_bswap_64_step(
+                x,
+                56,
+                56,
+                255,
+                false,
+                ov,
+                ob
+            ) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR)
+                && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR)
+                && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR),
         _ -> true
     }
-    machine emit_bswap_64_step(x: u32, is_get_first: u64, sh: u64, mask: u64, sh_left: bool, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
-        match is_get_first > 0 { true -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, x), _ -> true }
-            && match !sh_left {
-                true -> |codec|::emit_i64_const(ov, ob, sh) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHR_U) && |codec|::emit_i64_const(ov, ob, mask) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND),
-                _ -> |codec|::emit_i64_const(ov, ob, mask) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND) && |codec|::emit_i64_const(ov, ob, sh) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHL)
-            }
+    machine emit_bswap_64_step(
+        x: u32,
+        is_get_first: u64,
+        sh: u64,
+        mask: u64,
+        sh_left: bool,
+        ov: @mutable |slab|::OutputView,
+        ob: @mutable [u8]
+    ) -> bool
+        terminates?
+    {
+        match is_get_first > 0 {
+            true -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, x),
+            _ -> true
+        }
+        && match !sh_left {
+            true ->
+                |codec|::emit_i64_const(ov, ob, sh) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHR_U) && |codec|::emit_i64_const(ov, ob, mask)
+                    && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND),
+            _ ->
+                |codec|::emit_i64_const(ov, ob, mask) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND) && |codec|::emit_i64_const(ov, ob, sh)
+                    && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHL)
+        }
     }
 }
 
-public machine emit_atomic_load(ctx: WasmValCtx, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+public machine emit_atomic_load(
+    ctx: WasmValCtx,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
     let is64: bool = type_to_wasm_val(ctx.dst_raw_ty, ctx.is_m64) == |tp|::WASM_VAL_I64;
-    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
-        && |codec|::emit_atomic_mem(ov, ob, match is64 { true -> |codec|::ATOMIC_I64_LOAD, _ -> |codec|::ATOMIC_I32_LOAD }, match is64 { true -> 3u32, _ -> 2u32 }, 0)
-        && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && |codec|::emit_atomic_mem(
+        ov,
+        ob,
+        match is64 {
+            true -> |codec|::ATOMIC_I64_LOAD,
+            _ -> |codec|::ATOMIC_I32_LOAD
+        },
+        match is64 {
+            true -> 3u32,
+            _ -> 2u32
+        },
+        0
+    ) && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
 }
 
-public machine emit_atomic_store(ctx: WasmValCtx, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
-    let vty: u16 = match ctx.rhs_raw_ty == 0 { true -> |fir|::TY_I32, _ -> ctx.rhs_raw_ty };
+public machine emit_atomic_store(
+    ctx: WasmValCtx,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
+    let vty: u16 = match ctx.rhs_raw_ty == 0 {
+        true -> |psi|::TY_I32,
+        _ -> ctx.rhs_raw_ty
+    };
     let is64: bool = type_to_wasm_val(vty, ctx.is_m64) == |tp|::WASM_VAL_I64;
-    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
-        && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob)
-        && |codec|::emit_atomic_mem(ov, ob, match is64 { true -> |codec|::ATOMIC_I64_STORE, _ -> |codec|::ATOMIC_I32_STORE }, match is64 { true -> 3u32, _ -> 2u32 }, 0)
+    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob) && |codec|::emit_atomic_mem(
+        ov,
+        ob,
+        match is64 {
+            true -> |codec|::ATOMIC_I64_STORE,
+            _ -> |codec|::ATOMIC_I32_STORE
+        },
+        match is64 {
+            true -> 3u32,
+            _ -> 2u32
+        },
+        0
+    )
 }
 
-public machine emit_atomic_rmw(ctx: WasmValCtx, op32: u32, op64: u32, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+public machine emit_atomic_rmw(
+    ctx: WasmValCtx,
+    op32: u32,
+    op64: u32,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
     let is64: bool = type_to_wasm_val(ctx.dst_raw_ty, ctx.is_m64) == |tp|::WASM_VAL_I64;
-    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
-        && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob)
-        && |codec|::emit_atomic_mem(ov, ob, match is64 { true -> op64, _ -> op32 }, match is64 { true -> 3u32, _ -> 2u32 }, 0)
-        && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob) && |codec|::emit_atomic_mem(
+        ov,
+        ob,
+        match is64 {
+            true -> op64,
+            _ -> op32
+        },
+        match is64 {
+            true -> 3u32,
+            _ -> 2u32
+        },
+        0
+    ) && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
 }
 
-public machine emit_atomic_rmw_op(ctx: WasmValCtx, imm: u64, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+public machine emit_atomic_rmw_op(
+    ctx: WasmValCtx,
+    imm: u64,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
     let rkind: u64 = (imm >> 4) & 15;
-    let op32: u32 = match rkind { 0 -> |codec|::ATOMIC_I32_RMW_ADD, 1 -> |codec|::ATOMIC_I32_RMW_SUB, 2 -> |codec|::ATOMIC_I32_RMW_AND, 3 -> |codec|::ATOMIC_I32_RMW_OR, _ -> |codec|::ATOMIC_I32_RMW_XOR };
-    let op64: u32 = match rkind { 0 -> |codec|::ATOMIC_I64_RMW_ADD, 1 -> |codec|::ATOMIC_I64_RMW_SUB, 2 -> |codec|::ATOMIC_I64_RMW_AND, 3 -> |codec|::ATOMIC_I64_RMW_OR, _ -> |codec|::ATOMIC_I64_RMW_XOR };
+    let op32: u32 = match rkind {
+        0 -> |codec|::ATOMIC_I32_RMW_ADD,
+        1 -> |codec|::ATOMIC_I32_RMW_SUB,
+        2 -> |codec|::ATOMIC_I32_RMW_AND,
+        3 -> |codec|::ATOMIC_I32_RMW_OR,
+        _ -> |codec|::ATOMIC_I32_RMW_XOR
+    };
+    let op64: u32 = match rkind {
+        0 -> |codec|::ATOMIC_I64_RMW_ADD,
+        1 -> |codec|::ATOMIC_I64_RMW_SUB,
+        2 -> |codec|::ATOMIC_I64_RMW_AND,
+        3 -> |codec|::ATOMIC_I64_RMW_OR,
+        _ -> |codec|::ATOMIC_I64_RMW_XOR
+    };
     emit_atomic_rmw(ctx, op32, op64, ov, ob)
 }
 
-public machine emit_atomic_cas(ctx: WasmValCtx, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+public machine emit_atomic_cas(
+    ctx: WasmValCtx,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
     let is64: bool = type_to_wasm_val(ctx.dst_raw_ty, ctx.is_m64) == |tp|::WASM_VAL_I64;
-    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
-        && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob)
-        && emit_vget(ctx.imm_loc, ctx.imm_wty, ov, ob)
-        && |codec|::emit_atomic_mem(ov, ob, match is64 { true -> |codec|::ATOMIC_I64_RMW_CMPXCHG, _ -> |codec|::ATOMIC_I32_RMW_CMPXCHG }, match is64 { true -> 3u32, _ -> 2u32 }, 0)
-        && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob) && emit_vget(ctx.imm_loc, ctx.imm_wty, ov, ob)
+        && |codec|::emit_atomic_mem(
+        ov,
+        ob,
+        match is64 {
+            true -> |codec|::ATOMIC_I64_RMW_CMPXCHG,
+            _ -> |codec|::ATOMIC_I32_RMW_CMPXCHG
+        },
+        match is64 {
+            true -> 3u32,
+            _ -> 2u32
+        },
+        0
+    ) && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
 }
 
-public machine resolve_val_scalar_ty(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, vid: u64, fallback_ty: u16, depth: u64) -> u16 terminates? {
-    let fb: u16 = |fir|::strip_domains(prog, fallback_ty);
+public machine resolve_val_scalar_ty(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    vid: u64,
+    fallback_ty: u16,
+    depth: u64
+) -> u16
+    terminates?
+{
+    let fb: u16 = |psi|::strip_domains(prog, fallback_ty);
     transition depth < 6 && vid >= 1 && vid <= ir.val_count && vid < 1024 {
         true -> step_rvs(prog, ir, vid, fb, depth),
         _ -> fb
     }
-    machine step_rvs(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, vid: u64, fb: u16, depth: u64) -> u16
-    requires vid < 1024, depth < 6 terminates? {
-        let ty: u16 = |fir|::strip_domains(prog, ir.vals[vid].type_id);
+    machine step_rvs(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        vid: u64,
+        fb: u16,
+        depth: u64
+    ) -> u16
+        requires vid < 1024, depth < 6
+        terminates?
+    {
+        let ty: u16 = |psi|::strip_domains(prog, ir.vals[vid].type_id);
         let di: u64 = ir.vals[vid].def_inst;
         transition {
-            ty > 0 && (ty < |fir|::TY_QUAL_BASE || ty >= |fir|::TY_LAYOUT_BASE) -> ty,
-            di >= 1 && di <= ir.inst_count && di < |fir|::MAX_INSTS -> follow_rvs(prog, ir, ir.insts[di], fb, depth),
+            ty > 0 && (ty < |psi|::TY_QUAL_BASE || ty >= |psi|::TY_LAYOUT_BASE) -> ty,
+            di >= 1 && di <= ir.inst_count && di < |psi|::MAX_INSTS -> follow_rvs(prog, ir, ir.insts[di], fb, depth),
             _ -> fb
         }
     }
-    machine follow_rvs(prog: @|pops|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, fb: u16, depth: u64) -> u16
-    requires depth < 6 terminates? {
+    machine follow_rvs(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        ins: |psi|::Inst,
+        fb: u16,
+        depth: u64
+    ) -> u16
+        requires depth < 6
+        terminates?
+    {
         transition {
-            ins.op == |fir|::OP_ADMIT_DOMAIN || ins.op == |fir|::OP_STRIP_DOMAIN || ins.op == |fir|::OP_CAST ->
+            ins.op == |psi|::OP_ADMIT_DOMAIN || ins.op == |psi|::OP_STRIP_DOMAIN || ins.op == |psi|::OP_CAST ->
                 resolve_val_scalar_ty(prog, ir, ins.arg0, fb, depth + 1),
-            (ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE) && ins.arg0 >= 1 && ins.arg0 < |fir|::MAX_PLACES -> {
-                let pt: u16 = |fir|::strip_domains(prog, ir.places[ins.arg0].type_id);
-                match pt > 0 && (pt < |fir|::TY_QUAL_BASE || pt >= |fir|::TY_LAYOUT_BASE) { true -> pt, _ -> fb }
+            (ins.op == |psi|::OP_READ || ins.op == |psi|::OP_MOVE) && ins.arg0 >= 1 && ins.arg0 < |psi|::MAX_PLACES -> {
+                let pt: u16 = |psi|::strip_domains(prog, ir.places[ins.arg0].type_id);
+                match pt > 0 && (pt < |psi|::TY_QUAL_BASE || pt >= |psi|::TY_LAYOUT_BASE) {
+                    true -> pt,
+                    _ -> fb
+                }
             },
-            ins.op == |fir|::OP_CONST_FLOAT -> |fir|::strip_domains(prog, ins.type_id),
+            ins.op == |psi|::OP_CONST_FLOAT -> |psi|::strip_domains(prog, ins.type_id),
             _ -> fb
         }
     }
 }
 
-machine emit_float_is_finite_top(is_f64: bool, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+machine emit_float_is_finite_top(
+    is_f64: bool,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
     transition is_f64 {
         true -> {
-            |codec|::emit_u8(ov, ob, |codec|::OP_I64_REINTERPRET_F64)
-                && |codec|::emit_i64_const(ov, ob, 9223372036854775807u64)
-                && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND)
-                && |codec|::emit_i64_const(ov, ob, 9218868437227405312u64)
-                && |codec|::emit_u8(ov, ob, |codec|::OP_I64_LT_U)
+            |codec|::emit_u8(ov, ob, |codec|::OP_I64_REINTERPRET_F64) && |codec|::emit_i64_const(ov, ob, 9223372036854775807u64) && |codec|::emit_u8(
+                ov,
+                ob,
+                |codec|::OP_I64_AND
+            ) && |codec|::emit_i64_const(ov, ob, 9218868437227405312u64) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_LT_U)
         },
         _ -> {
-            |codec|::emit_u8(ov, ob, |codec|::OP_I32_REINTERPRET_F32)
-                && |codec|::emit_i32_const(ov, ob, 2147483647u32)
-                && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND)
-                && |codec|::emit_i32_const(ov, ob, 2139095040u32)
-                && |codec|::emit_u8(ov, ob, |codec|::OP_I32_LT_U)
+            |codec|::emit_u8(ov, ob, |codec|::OP_I32_REINTERPRET_F32) && |codec|::emit_i32_const(ov, ob, 2147483647u32) && |codec|::emit_u8(
+                ov,
+                ob,
+                |codec|::OP_I32_AND
+            ) && |codec|::emit_i32_const(ov, ob, 2139095040u32) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_LT_U)
         }
     }
 }
 
-public machine emit_float_binop(ctx: WasmValCtx, k: u8, imm: u64, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
-    let f64: bool = ctx.dst_sty == |fir|::TY_F64;
+public machine emit_float_binop(
+    ctx: WasmValCtx,
+    k: u8,
+    imm: u64,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
+    let f64: bool = ctx.dst_sty == |psi|::TY_F64;
     let pol: u64 = imm & 15;
     let op: u8 = match {
         f64 && k == 0 -> |codec|::OP_F64_ADD,
         f64 && k == 1 -> |codec|::OP_F64_SUB,
         f64 && k == 2 -> |codec|::OP_F64_MUL,
-        f64           -> |codec|::OP_F64_DIV,
-        k == 0        -> |codec|::OP_F32_ADD,
-        k == 1        -> |codec|::OP_F32_SUB,
-        k == 2        -> |codec|::OP_F32_MUL,
-        _             -> |codec|::OP_F32_DIV
+        f64 -> |codec|::OP_F64_DIV,
+        k == 0 -> |codec|::OP_F32_ADD,
+        k == 1 -> |codec|::OP_F32_SUB,
+        k == 2 -> |codec|::OP_F32_MUL,
+        _ -> |codec|::OP_F32_DIV
     };
     let ok0: bool = emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob) && |codec|::emit_u8(ov, ob, op);
     transition {
         !ok0 -> false,
-        pol == |fir|::ARITH_TRAP -> {
-            let sf: u32 = match f64 { true -> ctx.s_f64_a, _ -> ctx.s_f32_a };
-            |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, sf)
-                && emit_float_is_finite_top(f64, ov, ob)
-                && |codec|::emit_u8(ov, ob, |codec|::OP_I32_EQZ)
-                && emit_trap_if_nz(ov, ob)
-                && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, sf)
-                && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+        pol == |psi|::ARITH_TRAP -> {
+            let sf: u32 = match f64 {
+                true -> ctx.s_f64_a,
+                _ -> ctx.s_f32_a
+            };
+            |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, sf) && emit_float_is_finite_top(f64, ov, ob) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_EQZ)
+                && emit_trap_if_nz(ov, ob) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, sf) && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
         },
-        pol == |fir|::ARITH_SAT -> emit_float_sat_clamp(f64, ctx, ov, ob),
+        pol == |psi|::ARITH_SAT -> emit_float_sat_clamp(f64, ctx, ov, ob),
         _ -> emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
     }
-    machine emit_float_sat_clamp(f64: bool, ctx: WasmValCtx, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
-        let sf: u32 = match f64 { true -> ctx.s_f64_a, _ -> ctx.s_f32_a };
+    machine emit_float_sat_clamp(
+        f64: bool,
+        ctx: WasmValCtx,
+        ov: @mutable |slab|::OutputView,
+        ob: @mutable [u8]
+    ) -> bool
+        terminates?
+    {
+        let sf: u32 = match f64 {
+            true -> ctx.s_f64_a,
+            _ -> ctx.s_f32_a
+        };
         transition f64 {
             true -> {
                 let s64: u32 = ctx.s_i64_a;
                 let a64: u32 = ctx.s_i64_b;
-                |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, sf)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_I64_REINTERPRET_F64)
-                    && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, s64)
-                    && |codec|::emit_i64_const(ov, ob, 9223372036854775807u64)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND)
-                    && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, a64)
-                    && |codec|::emit_i64_const(ov, ob, 9218868437227405312u64)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_I64_GT_U)
-                    && emit_trap_if_nz(ov, ob)
-                    && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a64)
-                    && |codec|::emit_i64_const(ov, ob, 9218868437227405312u64)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_I64_EQ)
-                    && |codec|::emit_block(ov, ob, |codec|::OP_IF, |codec|::BLOCK_EMPTY)
-                    && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, s64)
-                    && |codec|::emit_i64_const(ov, ob, 9223372036854775808u64)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND)
-                    && |codec|::emit_i64_const(ov, ob, 9218868437227405311u64)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_F64_REINTERPRET_I64)
-                    && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_SET, sf)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_END)
-                    && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, sf)
-                    && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+                |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, sf) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_REINTERPRET_F64) && |codec|::emit_u32_op(
+                    ov,
+                    ob,
+                    |codec|::OP_LOCAL_TEE,
+                    s64
+                ) && |codec|::emit_i64_const(ov, ob, 9223372036854775807u64) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND) && |codec|::emit_u32_op(
+                    ov,
+                    ob,
+                    |codec|::OP_LOCAL_TEE,
+                    a64
+                ) && |codec|::emit_i64_const(ov, ob, 9218868437227405312u64) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_GT_U) && emit_trap_if_nz(ov, ob)
+                    && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a64) && |codec|::emit_i64_const(ov, ob, 9218868437227405312u64) && |codec|::emit_u8(
+                    ov,
+                    ob,
+                    |codec|::OP_I64_EQ
+                ) && |codec|::emit_block(ov, ob, |codec|::OP_IF, |codec|::BLOCK_EMPTY) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, s64)
+                    && |codec|::emit_i64_const(ov, ob, 9223372036854775808u64) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND) && |codec|::emit_i64_const(
+                    ov,
+                    ob,
+                    9218868437227405311u64
+                ) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR) && |codec|::emit_u8(ov, ob, |codec|::OP_F64_REINTERPRET_I64) && |codec|::emit_u32_op(
+                    ov,
+                    ob,
+                    |codec|::OP_LOCAL_SET,
+                    sf
+                ) && |codec|::emit_u8(ov, ob, |codec|::OP_END) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, sf) && emit_vset(
+                    ctx.dst_loc,
+                    ctx.dst_wty,
+                    ov,
+                    ob
+                )
             },
             _ -> {
                 let s32: u32 = ctx.s_i32_a;
                 let a32: u32 = ctx.s_i32_b;
-                |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, sf)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_I32_REINTERPRET_F32)
-                    && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, s32)
-                    && |codec|::emit_i32_const(ov, ob, 2147483647u32)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND)
-                    && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, a32)
-                    && |codec|::emit_i32_const(ov, ob, 2139095040u32)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_I32_GT_U)
-                    && emit_trap_if_nz(ov, ob)
-                    && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a32)
-                    && |codec|::emit_i32_const(ov, ob, 2139095040u32)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_I32_EQ)
-                    && |codec|::emit_block(ov, ob, |codec|::OP_IF, |codec|::BLOCK_EMPTY)
-                    && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, s32)
-                    && |codec|::emit_i32_const(ov, ob, 2147483648u32)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND)
-                    && |codec|::emit_i32_const(ov, ob, 2139095039u32)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_I32_OR)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_F32_REINTERPRET_I32)
-                    && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_SET, sf)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_END)
-                    && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, sf)
-                    && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+                |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, sf) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_REINTERPRET_F32) && |codec|::emit_u32_op(
+                    ov,
+                    ob,
+                    |codec|::OP_LOCAL_TEE,
+                    s32
+                ) && |codec|::emit_i32_const(ov, ob, 2147483647u32) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND) && |codec|::emit_u32_op(
+                    ov,
+                    ob,
+                    |codec|::OP_LOCAL_TEE,
+                    a32
+                ) && |codec|::emit_i32_const(ov, ob, 2139095040u32) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_GT_U) && emit_trap_if_nz(ov, ob)
+                    && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a32) && |codec|::emit_i32_const(ov, ob, 2139095040u32) && |codec|::emit_u8(
+                    ov,
+                    ob,
+                    |codec|::OP_I32_EQ
+                ) && |codec|::emit_block(ov, ob, |codec|::OP_IF, |codec|::BLOCK_EMPTY) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, s32)
+                    && |codec|::emit_i32_const(ov, ob, 2147483648u32) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND) && |codec|::emit_i32_const(
+                    ov,
+                    ob,
+                    2139095039u32
+                ) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_OR) && |codec|::emit_u8(ov, ob, |codec|::OP_F32_REINTERPRET_I32) && |codec|::emit_u32_op(
+                    ov,
+                    ob,
+                    |codec|::OP_LOCAL_SET,
+                    sf
+                ) && |codec|::emit_u8(ov, ob, |codec|::OP_END) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, sf) && emit_vset(
+                    ctx.dst_loc,
+                    ctx.dst_wty,
+                    ov,
+                    ob
+                )
             }
         }
     }
 }
 
-public machine emit_float_neg(ctx: WasmValCtx, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
-    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
-        && |codec|::emit_u8(ov, ob, match ctx.dst_sty == |fir|::TY_F64 { true -> |codec|::OP_F64_NEG, _ -> |codec|::OP_F32_NEG })
-        && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+public machine emit_float_neg(
+    ctx: WasmValCtx,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
+    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && |codec|::emit_u8(
+        ov,
+        ob,
+        match ctx.dst_sty == |psi|::TY_F64 {
+            true -> |codec|::OP_F64_NEG,
+            _ -> |codec|::OP_F32_NEG
+        }
+    ) && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
 }
 
-public machine emit_float_fma(ctx: WasmValCtx, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
-    let f64: bool = ctx.dst_sty == |fir|::TY_F64;
-    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
-        && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob)
-        && |codec|::emit_u8(ov, ob, match f64 { true -> |codec|::OP_F64_MUL, _ -> |codec|::OP_F32_MUL })
-        && emit_vget(ctx.imm_loc, ctx.imm_wty, ov, ob)
-        && |codec|::emit_u8(ov, ob, match f64 { true -> |codec|::OP_F64_ADD, _ -> |codec|::OP_F32_ADD })
-        && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+public machine emit_float_fma(
+    ctx: WasmValCtx,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
+    let f64: bool = ctx.dst_sty == |psi|::TY_F64;
+    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob) && |codec|::emit_u8(
+        ov,
+        ob,
+        match f64 {
+            true -> |codec|::OP_F64_MUL,
+            _ -> |codec|::OP_F32_MUL
+        }
+    ) && emit_vget(ctx.imm_loc, ctx.imm_wty, ov, ob) && |codec|::emit_u8(
+        ov,
+        ob,
+        match f64 {
+            true -> |codec|::OP_F64_ADD,
+            _ -> |codec|::OP_F32_ADD
+        }
+    ) && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
 }
 
-public machine emit_float_cmp(ctx: WasmValCtx, imm: u64, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
-    let f64: bool = ctx.lhs_sty == |fir|::TY_F64;
+public machine emit_float_cmp(
+    ctx: WasmValCtx,
+    imm: u64,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
+    let f64: bool = ctx.lhs_sty == |psi|::TY_F64;
     let cmp_k: u64 = imm & 15;
     let op: u8 = match {
-        f64 && cmp_k == |fir|::FCMP_EQ  -> |codec|::OP_F64_EQ,
-        f64 && cmp_k == |fir|::FCMP_NEQ -> |codec|::OP_F64_NE,
-        f64 && cmp_k == |fir|::FCMP_LT  -> |codec|::OP_F64_LT,
-        f64 && cmp_k == |fir|::FCMP_LE  -> |codec|::OP_F64_LE,
-        f64 && cmp_k == |fir|::FCMP_GT  -> |codec|::OP_F64_GT,
-        f64                             -> |codec|::OP_F64_GE,
-        cmp_k == |fir|::FCMP_EQ         -> |codec|::OP_F32_EQ,
-        cmp_k == |fir|::FCMP_NEQ        -> |codec|::OP_F32_NE,
-        cmp_k == |fir|::FCMP_LT         -> |codec|::OP_F32_LT,
-        cmp_k == |fir|::FCMP_LE         -> |codec|::OP_F32_LE,
-        cmp_k == |fir|::FCMP_GT         -> |codec|::OP_F32_GT,
-        _                               -> |codec|::OP_F32_GE
+        f64 && cmp_k == |psi|::FCMP_EQ -> |codec|::OP_F64_EQ,
+        f64 && cmp_k == |psi|::FCMP_NEQ -> |codec|::OP_F64_NE,
+        f64 && cmp_k == |psi|::FCMP_LT -> |codec|::OP_F64_LT,
+        f64 && cmp_k == |psi|::FCMP_LE -> |codec|::OP_F64_LE,
+        f64 && cmp_k == |psi|::FCMP_GT -> |codec|::OP_F64_GT,
+        f64 -> |codec|::OP_F64_GE,
+        cmp_k == |psi|::FCMP_EQ -> |codec|::OP_F32_EQ,
+        cmp_k == |psi|::FCMP_NEQ -> |codec|::OP_F32_NE,
+        cmp_k == |psi|::FCMP_LT -> |codec|::OP_F32_LT,
+        cmp_k == |psi|::FCMP_LE -> |codec|::OP_F32_LE,
+        cmp_k == |psi|::FCMP_GT -> |codec|::OP_F32_GT,
+        _ -> |codec|::OP_F32_GE
     };
-    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob)
-        && |codec|::emit_u8(ov, ob, op) && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob) && |codec|::emit_u8(ov, ob, op) && emit_vset(
+        ctx.dst_loc,
+        ctx.dst_wty,
+        ov,
+        ob
+    )
 }
 
-public machine emit_float_cvt(ctx: WasmValCtx, imm: u64, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+public machine emit_float_cvt(
+    ctx: WasmValCtx,
+    imm: u64,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
     let kind: u64 = (imm >> 4) & 15;
     let pol: u64 = imm & 15;
-    let sty: u16 = match ctx.lhs_sty == 0 { true -> |fir|::TY_I64, _ -> ctx.lhs_sty };
+    let sty: u16 = match ctx.lhs_sty == 0 {
+        true -> |psi|::TY_I64,
+        _ -> ctx.lhs_sty
+    };
     let rty: u16 = ctx.dst_sty;
-    let f64_dst: bool = rty == |fir|::TY_F64;
-    let f64_src: bool = sty == |fir|::TY_F64;
+    let f64_dst: bool = rty == |psi|::TY_F64;
+    let f64_src: bool = sty == |psi|::TY_F64;
     transition kind {
-        |fir|::FCVT_F2F -> {
-            emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
-                && match sty == rty {
-                    true -> true,
-                    _ -> |codec|::emit_u8(ov, ob, match f64_dst { true -> |codec|::OP_F64_PROMOTE_F32, _ -> |codec|::OP_F32_DEMOTE_F64 })
+        |psi|::FCVT_F2F -> {
+            emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && match sty == rty {
+                true -> true,
+                _ ->
+                    |codec|::emit_u8(
+                        ov,
+                        ob,
+                        match f64_dst {
+                            true -> |codec|::OP_F64_PROMOTE_F32,
+                            _ -> |codec|::OP_F32_DEMOTE_F64
+                        }
+                    )
+            } && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+        },
+        |psi|::FCVT_I2F -> emit_i2f(ctx, sty, f64_dst, ov, ob),
+        |psi|::FCVT_TO_BITS -> {
+            emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && |codec|::emit_u8(
+                ov,
+                ob,
+                match sty == |psi|::TY_F32 || rty == |psi|::TY_U32 || rty == |psi|::TY_I32 {
+                    true -> |codec|::OP_I32_REINTERPRET_F32,
+                    _ -> |codec|::OP_I64_REINTERPRET_F64
                 }
-                && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+            ) && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
         },
-        |fir|::FCVT_I2F -> emit_i2f(ctx, sty, f64_dst, ov, ob),
-        |fir|::FCVT_TO_BITS -> {
-            emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
-                && |codec|::emit_u8(ov, ob, match sty == |fir|::TY_F32 || rty == |fir|::TY_U32 || rty == |fir|::TY_I32 {
-                    true -> |codec|::OP_I32_REINTERPRET_F32, _ -> |codec|::OP_I64_REINTERPRET_F64
-                })
-                && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
-        },
-        |fir|::FCVT_FROM_BITS -> {
-            emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
-                && |codec|::emit_u8(ov, ob, match f64_dst { true -> |codec|::OP_F64_REINTERPRET_I64, _ -> |codec|::OP_F32_REINTERPRET_I32 })
-                && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+        |psi|::FCVT_FROM_BITS -> {
+            emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && |codec|::emit_u8(
+                ov,
+                ob,
+                match f64_dst {
+                    true -> |codec|::OP_F64_REINTERPRET_I64,
+                    _ -> |codec|::OP_F32_REINTERPRET_I32
+                }
+            ) && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
         },
         _ -> emit_f2i(ctx, f64_src, rty, pol, ov, ob)
     }
-    machine emit_i2f(ctx: WasmValCtx, sty: u16, f64_dst: bool, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+    machine emit_i2f(
+        ctx: WasmValCtx,
+        sty: u16,
+        f64_dst: bool,
+        ov: @mutable |slab|::OutputView,
+        ob: @mutable [u8]
+    ) -> bool
+        terminates?
+    {
         let ok0: bool = emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob);
         let ok1: bool = ok0 && match sty {
-            |fir|::TY_I8 -> |codec|::emit_u8(ov, ob, |codec|::OP_I32_EXTEND8_S)
-                && |codec|::emit_u8(ov, ob, match f64_dst { true -> |codec|::OP_F64_CONVERT_I32_S, _ -> |codec|::OP_F32_CONVERT_I32_S }),
-            |fir|::TY_I16 -> |codec|::emit_u8(ov, ob, |codec|::OP_I32_EXTEND16_S)
-                && |codec|::emit_u8(ov, ob, match f64_dst { true -> |codec|::OP_F64_CONVERT_I32_S, _ -> |codec|::OP_F32_CONVERT_I32_S }),
-            |fir|::TY_I32 -> |codec|::emit_u8(ov, ob, match f64_dst { true -> |codec|::OP_F64_CONVERT_I32_S, _ -> |codec|::OP_F32_CONVERT_I32_S }),
-            |fir|::TY_U8 -> |codec|::emit_i32_const(ov, ob, 255) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND)
-                && |codec|::emit_u8(ov, ob, match f64_dst { true -> |codec|::OP_F64_CONVERT_I32_U, _ -> |codec|::OP_F32_CONVERT_I32_U }),
-            |fir|::TY_U16 -> |codec|::emit_i32_const(ov, ob, 65535) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND)
-                && |codec|::emit_u8(ov, ob, match f64_dst { true -> |codec|::OP_F64_CONVERT_I32_U, _ -> |codec|::OP_F32_CONVERT_I32_U }),
-            |fir|::TY_U32 -> |codec|::emit_u8(ov, ob, match f64_dst { true -> |codec|::OP_F64_CONVERT_I32_U, _ -> |codec|::OP_F32_CONVERT_I32_U }),
-            |fir|::TY_BOOL -> |codec|::emit_u8(ov, ob, match f64_dst { true -> |codec|::OP_F64_CONVERT_I32_U, _ -> |codec|::OP_F32_CONVERT_I32_U }),
-            |fir|::TY_ADDRESS -> match ctx.is_m64 {
-                true -> |codec|::emit_u8(ov, ob, match f64_dst { true -> |codec|::OP_F64_CONVERT_I64_U, _ -> |codec|::OP_F32_CONVERT_I64_U }),
-                _ -> |codec|::emit_u8(ov, ob, match f64_dst { true -> |codec|::OP_F64_CONVERT_I32_U, _ -> |codec|::OP_F32_CONVERT_I32_U })
-            },
-            |fir|::TY_U64 -> |codec|::emit_u8(ov, ob, match f64_dst { true -> |codec|::OP_F64_CONVERT_I64_U, _ -> |codec|::OP_F32_CONVERT_I64_U }),
-            _ -> |codec|::emit_u8(ov, ob, match f64_dst { true -> |codec|::OP_F64_CONVERT_I64_S, _ -> |codec|::OP_F32_CONVERT_I64_S })
+            |psi|::TY_I8 ->
+                |codec|::emit_u8(ov, ob, |codec|::OP_I32_EXTEND8_S) && |codec|::emit_u8(
+                    ov,
+                    ob,
+                    match f64_dst {
+                        true -> |codec|::OP_F64_CONVERT_I32_S,
+                        _ -> |codec|::OP_F32_CONVERT_I32_S
+                    }
+                ),
+            |psi|::TY_I16 ->
+                |codec|::emit_u8(ov, ob, |codec|::OP_I32_EXTEND16_S) && |codec|::emit_u8(
+                    ov,
+                    ob,
+                    match f64_dst {
+                        true -> |codec|::OP_F64_CONVERT_I32_S,
+                        _ -> |codec|::OP_F32_CONVERT_I32_S
+                    }
+                ),
+            |psi|::TY_I32 ->
+                |codec|::emit_u8(
+                    ov,
+                    ob,
+                    match f64_dst {
+                        true -> |codec|::OP_F64_CONVERT_I32_S,
+                        _ -> |codec|::OP_F32_CONVERT_I32_S
+                    }
+                ),
+            |psi|::TY_U8 ->
+                |codec|::emit_i32_const(ov, ob, 255) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND) && |codec|::emit_u8(
+                    ov,
+                    ob,
+                    match f64_dst {
+                        true -> |codec|::OP_F64_CONVERT_I32_U,
+                        _ -> |codec|::OP_F32_CONVERT_I32_U
+                    }
+                ),
+            |psi|::TY_U16 ->
+                |codec|::emit_i32_const(ov, ob, 65535) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND) && |codec|::emit_u8(
+                    ov,
+                    ob,
+                    match f64_dst {
+                        true -> |codec|::OP_F64_CONVERT_I32_U,
+                        _ -> |codec|::OP_F32_CONVERT_I32_U
+                    }
+                ),
+            |psi|::TY_U32 ->
+                |codec|::emit_u8(
+                    ov,
+                    ob,
+                    match f64_dst {
+                        true -> |codec|::OP_F64_CONVERT_I32_U,
+                        _ -> |codec|::OP_F32_CONVERT_I32_U
+                    }
+                ),
+            |psi|::TY_BOOL ->
+                |codec|::emit_u8(
+                    ov,
+                    ob,
+                    match f64_dst {
+                        true -> |codec|::OP_F64_CONVERT_I32_U,
+                        _ -> |codec|::OP_F32_CONVERT_I32_U
+                    }
+                ),
+            |psi|::TY_ADDRESS ->
+                match ctx.is_m64 {
+                    true ->
+                        |codec|::emit_u8(
+                            ov,
+                            ob,
+                            match f64_dst {
+                                true -> |codec|::OP_F64_CONVERT_I64_U,
+                                _ -> |codec|::OP_F32_CONVERT_I64_U
+                            }
+                        ),
+                    _ ->
+                        |codec|::emit_u8(
+                            ov,
+                            ob,
+                            match f64_dst {
+                                true -> |codec|::OP_F64_CONVERT_I32_U,
+                                _ -> |codec|::OP_F32_CONVERT_I32_U
+                            }
+                        )
+                },
+            |psi|::TY_U64 ->
+                |codec|::emit_u8(
+                    ov,
+                    ob,
+                    match f64_dst {
+                        true -> |codec|::OP_F64_CONVERT_I64_U,
+                        _ -> |codec|::OP_F32_CONVERT_I64_U
+                    }
+                ),
+            _ ->
+                |codec|::emit_u8(
+                    ov,
+                    ob,
+                    match f64_dst {
+                        true -> |codec|::OP_F64_CONVERT_I64_S,
+                        _ -> |codec|::OP_F32_CONVERT_I64_S
+                    }
+                )
         };
         ok1 && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
     }
-    machine emit_f2i(ctx: WasmValCtx, f64_src: bool, rty: u16, pol: u64, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
-        let sat: bool = pol == |fir|::ARITH_SAT;
+    machine emit_f2i(
+        ctx: WasmValCtx,
+        f64_src: bool,
+        rty: u16,
+        pol: u64,
+        ov: @mutable |slab|::OutputView,
+        ob: @mutable [u8]
+    ) -> bool
+        terminates?
+    {
+        let sat: bool = pol == |psi|::ARITH_SAT;
         let dst_w: u8 = type_to_wasm_val(rty, ctx.is_m64);
         let is_sig: bool = type_is_signed_int(rty);
         let s32: u32 = ctx.s_i32_a;
         let ok0: bool = emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob);
         let ok1: bool = ok0 && match dst_w == |tp|::WASM_VAL_I64 {
-            true -> match {
-                sat && f64_src && is_sig  -> |codec|::emit_misc_op(ov, ob, |codec|::MISC_I64_TRUNC_SAT_F64_S),
-                sat && f64_src            -> |codec|::emit_misc_op(ov, ob, |codec|::MISC_I64_TRUNC_SAT_F64_U),
-                sat && is_sig             -> |codec|::emit_misc_op(ov, ob, |codec|::MISC_I64_TRUNC_SAT_F32_S),
-                sat                       -> |codec|::emit_misc_op(ov, ob, |codec|::MISC_I64_TRUNC_SAT_F32_U),
-                f64_src && is_sig         -> |codec|::emit_u8(ov, ob, |codec|::OP_I64_TRUNC_F64_S),
-                f64_src                   -> |codec|::emit_u8(ov, ob, |codec|::OP_I64_TRUNC_F64_U),
-                is_sig                    -> |codec|::emit_u8(ov, ob, |codec|::OP_I64_TRUNC_F32_S),
-                _                         -> |codec|::emit_u8(ov, ob, |codec|::OP_I64_TRUNC_F32_U)
-            },
-            _ -> match {
-                sat && f64_src && is_sig  -> |codec|::emit_misc_op(ov, ob, |codec|::MISC_I32_TRUNC_SAT_F64_S),
-                sat && f64_src            -> |codec|::emit_misc_op(ov, ob, |codec|::MISC_I32_TRUNC_SAT_F64_U),
-                sat && is_sig             -> |codec|::emit_misc_op(ov, ob, |codec|::MISC_I32_TRUNC_SAT_F32_S),
-                sat                       -> |codec|::emit_misc_op(ov, ob, |codec|::MISC_I32_TRUNC_SAT_F32_U),
-                f64_src && is_sig         -> |codec|::emit_u8(ov, ob, |codec|::OP_I32_TRUNC_F64_S),
-                f64_src                   -> |codec|::emit_u8(ov, ob, |codec|::OP_I32_TRUNC_F64_U),
-                is_sig                    -> |codec|::emit_u8(ov, ob, |codec|::OP_I32_TRUNC_F32_S),
-                _                         -> |codec|::emit_u8(ov, ob, |codec|::OP_I32_TRUNC_F32_U)
-            }
+            true ->
+                match {
+                    sat && f64_src && is_sig -> |codec|::emit_misc_op(ov, ob, |codec|::MISC_I64_TRUNC_SAT_F64_S),
+                    sat && f64_src -> |codec|::emit_misc_op(ov, ob, |codec|::MISC_I64_TRUNC_SAT_F64_U),
+                    sat && is_sig -> |codec|::emit_misc_op(ov, ob, |codec|::MISC_I64_TRUNC_SAT_F32_S),
+                    sat -> |codec|::emit_misc_op(ov, ob, |codec|::MISC_I64_TRUNC_SAT_F32_U),
+                    f64_src && is_sig -> |codec|::emit_u8(ov, ob, |codec|::OP_I64_TRUNC_F64_S),
+                    f64_src -> |codec|::emit_u8(ov, ob, |codec|::OP_I64_TRUNC_F64_U),
+                    is_sig -> |codec|::emit_u8(ov, ob, |codec|::OP_I64_TRUNC_F32_S),
+                    _ -> |codec|::emit_u8(ov, ob, |codec|::OP_I64_TRUNC_F32_U)
+                },
+            _ ->
+                match {
+                    sat && f64_src && is_sig -> |codec|::emit_misc_op(ov, ob, |codec|::MISC_I32_TRUNC_SAT_F64_S),
+                    sat && f64_src -> |codec|::emit_misc_op(ov, ob, |codec|::MISC_I32_TRUNC_SAT_F64_U),
+                    sat && is_sig -> |codec|::emit_misc_op(ov, ob, |codec|::MISC_I32_TRUNC_SAT_F32_S),
+                    sat -> |codec|::emit_misc_op(ov, ob, |codec|::MISC_I32_TRUNC_SAT_F32_U),
+                    f64_src && is_sig -> |codec|::emit_u8(ov, ob, |codec|::OP_I32_TRUNC_F64_S),
+                    f64_src -> |codec|::emit_u8(ov, ob, |codec|::OP_I32_TRUNC_F64_U),
+                    is_sig -> |codec|::emit_u8(ov, ob, |codec|::OP_I32_TRUNC_F32_S),
+                    _ -> |codec|::emit_u8(ov, ob, |codec|::OP_I32_TRUNC_F32_U)
+                }
         };
         let ok2: bool = ok1 && match rty {
-            |fir|::TY_U8 -> clamp_or_trap_u(s32, 255u32, sat, ov, ob),
-            |fir|::TY_U16 -> clamp_or_trap_u(s32, 65535u32, sat, ov, ob),
-            |fir|::TY_I8 -> clamp_or_trap_s(s32, 4294967168u32, 127u32, sat, ov, ob),
-            |fir|::TY_I16 -> clamp_or_trap_s(s32, 4294934528u32, 32767u32, sat, ov, ob),
+            |psi|::TY_U8 -> clamp_or_trap_u(s32, 255u32, sat, ov, ob),
+            |psi|::TY_U16 -> clamp_or_trap_u(s32, 65535u32, sat, ov, ob),
+            |psi|::TY_I8 -> clamp_or_trap_s(s32, 4294967168u32, 127u32, sat, ov, ob),
+            |psi|::TY_I16 -> clamp_or_trap_s(s32, 4294934528u32, 32767u32, sat, ov, ob),
             _ -> true
         };
         ok2 && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
     }
-    machine clamp_or_trap_u(s32: u32, max_v: u32, sat: bool, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+    machine clamp_or_trap_u(
+        s32: u32,
+        max_v: u32,
+        sat: bool,
+        ov: @mutable |slab|::OutputView,
+        ob: @mutable [u8]
+    ) -> bool
+        terminates?
+    {
         transition sat {
             true -> {
-                |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_SET, s32)
-                    && |codec|::emit_i32_const(ov, ob, max_v)
-                    && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, s32)
-                    && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, s32)
-                    && |codec|::emit_i32_const(ov, ob, max_v)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_I32_GT_U)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_SELECT)
+                |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_SET, s32) && |codec|::emit_i32_const(ov, ob, max_v) && |codec|::emit_u32_op(
+                    ov,
+                    ob,
+                    |codec|::OP_LOCAL_GET,
+                    s32
+                ) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, s32) && |codec|::emit_i32_const(ov, ob, max_v) && |codec|::emit_u8(
+                    ov,
+                    ob,
+                    |codec|::OP_I32_GT_U
+                ) && |codec|::emit_u8(ov, ob, |codec|::OP_SELECT)
             },
             _ -> {
-                |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, s32)
-                    && |codec|::emit_i32_const(ov, ob, max_v)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_I32_GT_U)
-                    && emit_trap_if_nz(ov, ob)
-                    && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, s32)
+                |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, s32) && |codec|::emit_i32_const(ov, ob, max_v) && |codec|::emit_u8(
+                    ov,
+                    ob,
+                    |codec|::OP_I32_GT_U
+                ) && emit_trap_if_nz(ov, ob) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, s32)
             }
         }
     }
-    machine clamp_or_trap_s(s32: u32, min_v: u32, max_v: u32, sat: bool, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+    machine clamp_or_trap_s(
+        s32: u32,
+        min_v: u32,
+        max_v: u32,
+        sat: bool,
+        ov: @mutable |slab|::OutputView,
+        ob: @mutable [u8]
+    ) -> bool
+        terminates?
+    {
         transition sat {
             true -> {
-                |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_SET, s32)
-                    && |codec|::emit_i32_const(ov, ob, min_v)
-                    && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, s32)
-                    && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, s32)
-                    && |codec|::emit_i32_const(ov, ob, min_v)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_I32_LT_S)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_SELECT)
-                    && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_SET, s32)
-                    && |codec|::emit_i32_const(ov, ob, max_v)
-                    && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, s32)
-                    && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, s32)
-                    && |codec|::emit_i32_const(ov, ob, max_v)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_I32_GT_S)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_SELECT)
+                |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_SET, s32) && |codec|::emit_i32_const(ov, ob, min_v) && |codec|::emit_u32_op(
+                    ov,
+                    ob,
+                    |codec|::OP_LOCAL_GET,
+                    s32
+                ) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, s32) && |codec|::emit_i32_const(ov, ob, min_v) && |codec|::emit_u8(
+                    ov,
+                    ob,
+                    |codec|::OP_I32_LT_S
+                ) && |codec|::emit_u8(ov, ob, |codec|::OP_SELECT) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_SET, s32) && |codec|::emit_i32_const(
+                    ov,
+                    ob,
+                    max_v
+                ) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, s32) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, s32) && |codec|::emit_i32_const(
+                    ov,
+                    ob,
+                    max_v
+                ) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_GT_S) && |codec|::emit_u8(ov, ob, |codec|::OP_SELECT)
             },
             _ -> {
-                |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, s32)
-                    && |codec|::emit_i32_const(ov, ob, min_v)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_I32_LT_S)
-                    && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, s32)
-                    && |codec|::emit_i32_const(ov, ob, max_v)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_I32_GT_S)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_I32_OR)
-                    && emit_trap_if_nz(ov, ob)
-                    && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, s32)
+                |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, s32) && |codec|::emit_i32_const(ov, ob, min_v) && |codec|::emit_u8(
+                    ov,
+                    ob,
+                    |codec|::OP_I32_LT_S
+                ) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, s32) && |codec|::emit_i32_const(ov, ob, max_v) && |codec|::emit_u8(
+                    ov,
+                    ob,
+                    |codec|::OP_I32_GT_S
+                ) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_OR) && emit_trap_if_nz(ov, ob) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, s32)
             }
         }
     }
 }
 
-public machine emit_float_class(ctx: WasmValCtx, imm: u64, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
-    let is_f64: bool = ctx.lhs_sty == |fir|::TY_F64 || ctx.lhs_sty == 0;
+public machine emit_float_class(
+    ctx: WasmValCtx,
+    imm: u64,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
+    let is_f64: bool = ctx.lhs_sty == |psi|::TY_F64 || ctx.lhs_sty == 0;
     let fc: u64 = imm & 255;
     let ok0: bool = emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob);
     transition {
         !ok0 -> false,
         is_f64 -> {
             let a64: u32 = ctx.s_i64_a;
-            |codec|::emit_u8(ov, ob, |codec|::OP_I64_REINTERPRET_F64)
-                && |codec|::emit_i64_const(ov, ob, 9223372036854775807u64)
-                && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND)
-                && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_SET, a64)
-                && match fc {
-                    |fir|::FCLASS_IS_NAN -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a64)
-                        && |codec|::emit_i64_const(ov, ob, 9218868437227405312u64)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I64_GT_U),
-                    |fir|::FCLASS_IS_FINITE -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a64)
-                        && |codec|::emit_i64_const(ov, ob, 9218868437227405312u64)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I64_LT_U),
-                    |fir|::FCLASS_IS_INF -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a64)
-                        && |codec|::emit_i64_const(ov, ob, 9218868437227405312u64)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I64_EQ),
-                    4 -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a64)
-                        && |codec|::emit_i64_const(ov, ob, 4503599627370496u64)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I64_GE_U)
-                        && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a64)
-                        && |codec|::emit_i64_const(ov, ob, 9218868437227405312u64)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I64_LT_U)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND),
-                    5 -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a64)
-                        && |codec|::emit_i64_const(ov, ob, 0u64)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I64_GT_U)
-                        && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a64)
-                        && |codec|::emit_i64_const(ov, ob, 4503599627370496u64)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I64_LT_U)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND),
-                    _ -> emit_classify_i64(a64, ov, ob)
-                }
-                && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+            |codec|::emit_u8(ov, ob, |codec|::OP_I64_REINTERPRET_F64) && |codec|::emit_i64_const(ov, ob, 9223372036854775807u64) && |codec|::emit_u8(
+                ov,
+                ob,
+                |codec|::OP_I64_AND
+            ) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_SET, a64) && match fc {
+                |psi|::FCLASS_IS_NAN ->
+                    |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a64) && |codec|::emit_i64_const(ov, ob, 9218868437227405312u64) && |codec|::emit_u8(
+                        ov,
+                        ob,
+                        |codec|::OP_I64_GT_U
+                    ),
+                |psi|::FCLASS_IS_FINITE ->
+                    |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a64) && |codec|::emit_i64_const(ov, ob, 9218868437227405312u64) && |codec|::emit_u8(
+                        ov,
+                        ob,
+                        |codec|::OP_I64_LT_U
+                    ),
+                |psi|::FCLASS_IS_INF ->
+                    |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a64) && |codec|::emit_i64_const(ov, ob, 9218868437227405312u64) && |codec|::emit_u8(
+                        ov,
+                        ob,
+                        |codec|::OP_I64_EQ
+                    ),
+                4 ->
+                    |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a64) && |codec|::emit_i64_const(ov, ob, 4503599627370496u64) && |codec|::emit_u8(
+                        ov,
+                        ob,
+                        |codec|::OP_I64_GE_U
+                    ) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a64) && |codec|::emit_i64_const(ov, ob, 9218868437227405312u64) && |codec|::emit_u8(
+                        ov,
+                        ob,
+                        |codec|::OP_I64_LT_U
+                    ) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND),
+                5 ->
+                    |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a64) && |codec|::emit_i64_const(ov, ob, 0u64) && |codec|::emit_u8(
+                        ov,
+                        ob,
+                        |codec|::OP_I64_GT_U
+                    ) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a64) && |codec|::emit_i64_const(ov, ob, 4503599627370496u64) && |codec|::emit_u8(
+                        ov,
+                        ob,
+                        |codec|::OP_I64_LT_U
+                    ) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND),
+                _ -> emit_classify_i64(a64, ov, ob)
+            } && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
         },
         _ -> {
             let a32: u32 = ctx.s_i32_a;
-            |codec|::emit_u8(ov, ob, |codec|::OP_I32_REINTERPRET_F32)
-                && |codec|::emit_i32_const(ov, ob, 2147483647u32)
-                && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND)
-                && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_SET, a32)
-                && match fc {
-                    |fir|::FCLASS_IS_NAN -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a32)
-                        && |codec|::emit_i32_const(ov, ob, 2139095040u32)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I32_GT_U),
-                    |fir|::FCLASS_IS_FINITE -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a32)
-                        && |codec|::emit_i32_const(ov, ob, 2139095040u32)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I32_LT_U),
-                    |fir|::FCLASS_IS_INF -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a32)
-                        && |codec|::emit_i32_const(ov, ob, 2139095040u32)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I32_EQ),
-                    4 -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a32)
-                        && |codec|::emit_i32_const(ov, ob, 8388608u32)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I32_GE_U)
-                        && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a32)
-                        && |codec|::emit_i32_const(ov, ob, 2139095040u32)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I32_LT_U)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND),
-                    5 -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a32)
-                        && |codec|::emit_i32_const(ov, ob, 0u32)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I32_GT_U)
-                        && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a32)
-                        && |codec|::emit_i32_const(ov, ob, 8388608u32)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I32_LT_U)
-                        && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND),
-                    _ -> emit_classify_i32(a32, ov, ob)
-                }
-                && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+            |codec|::emit_u8(ov, ob, |codec|::OP_I32_REINTERPRET_F32) && |codec|::emit_i32_const(ov, ob, 2147483647u32) && |codec|::emit_u8(
+                ov,
+                ob,
+                |codec|::OP_I32_AND
+            ) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_SET, a32) && match fc {
+                |psi|::FCLASS_IS_NAN ->
+                    |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a32) && |codec|::emit_i32_const(ov, ob, 2139095040u32) && |codec|::emit_u8(
+                        ov,
+                        ob,
+                        |codec|::OP_I32_GT_U
+                    ),
+                |psi|::FCLASS_IS_FINITE ->
+                    |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a32) && |codec|::emit_i32_const(ov, ob, 2139095040u32) && |codec|::emit_u8(
+                        ov,
+                        ob,
+                        |codec|::OP_I32_LT_U
+                    ),
+                |psi|::FCLASS_IS_INF ->
+                    |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a32) && |codec|::emit_i32_const(ov, ob, 2139095040u32) && |codec|::emit_u8(
+                        ov,
+                        ob,
+                        |codec|::OP_I32_EQ
+                    ),
+                4 ->
+                    |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a32) && |codec|::emit_i32_const(ov, ob, 8388608u32) && |codec|::emit_u8(
+                        ov,
+                        ob,
+                        |codec|::OP_I32_GE_U
+                    ) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a32) && |codec|::emit_i32_const(ov, ob, 2139095040u32) && |codec|::emit_u8(
+                        ov,
+                        ob,
+                        |codec|::OP_I32_LT_U
+                    ) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND),
+                5 ->
+                    |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a32) && |codec|::emit_i32_const(ov, ob, 0u32) && |codec|::emit_u8(
+                        ov,
+                        ob,
+                        |codec|::OP_I32_GT_U
+                    ) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a32) && |codec|::emit_i32_const(ov, ob, 8388608u32) && |codec|::emit_u8(
+                        ov,
+                        ob,
+                        |codec|::OP_I32_LT_U
+                    ) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND),
+                _ -> emit_classify_i32(a32, ov, ob)
+            } && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
         }
     }
-    machine emit_classify_i32(a32: u32, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
-        |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a32)
-            && |codec|::emit_i32_const(ov, ob, 2139095040u32)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I32_GT_U)
-            && |codec|::emit_block(ov, ob, |codec|::OP_IF, |tp|::WASM_VAL_I32)
-            && |codec|::emit_i32_const(ov, ob, 0)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_ELSE)
-            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a32)
-            && |codec|::emit_i32_const(ov, ob, 2139095040u32)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I32_EQ)
-            && |codec|::emit_block(ov, ob, |codec|::OP_IF, |tp|::WASM_VAL_I32)
-            && |codec|::emit_i32_const(ov, ob, 1)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_ELSE)
-            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a32)
-            && |codec|::emit_i32_const(ov, ob, 8388608u32)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I32_GE_U)
-            && |codec|::emit_block(ov, ob, |codec|::OP_IF, |tp|::WASM_VAL_I32)
-            && |codec|::emit_i32_const(ov, ob, 2)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_ELSE)
-            && |codec|::emit_i32_const(ov, ob, 3)
-            && |codec|::emit_i32_const(ov, ob, 4)
-            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a32)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I32_EQZ)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_SELECT)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_END)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_END)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_END)
+    machine emit_classify_i32(
+        a32: u32,
+        ov: @mutable |slab|::OutputView,
+        ob: @mutable [u8]
+    ) -> bool
+        terminates?
+    {
+        |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a32) && |codec|::emit_i32_const(ov, ob, 2139095040u32) && |codec|::emit_u8(
+            ov,
+            ob,
+            |codec|::OP_I32_GT_U
+        ) && |codec|::emit_block(ov, ob, |codec|::OP_IF, |tp|::WASM_VAL_I32) && |codec|::emit_i32_const(ov, ob, 0) && |codec|::emit_u8(ov, ob, |codec|::OP_ELSE)
+            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a32) && |codec|::emit_i32_const(ov, ob, 2139095040u32) && |codec|::emit_u8(
+            ov,
+            ob,
+            |codec|::OP_I32_EQ
+        ) && |codec|::emit_block(ov, ob, |codec|::OP_IF, |tp|::WASM_VAL_I32) && |codec|::emit_i32_const(ov, ob, 1) && |codec|::emit_u8(ov, ob, |codec|::OP_ELSE)
+            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a32) && |codec|::emit_i32_const(ov, ob, 8388608u32) && |codec|::emit_u8(
+            ov,
+            ob,
+            |codec|::OP_I32_GE_U
+        ) && |codec|::emit_block(ov, ob, |codec|::OP_IF, |tp|::WASM_VAL_I32) && |codec|::emit_i32_const(ov, ob, 2) && |codec|::emit_u8(ov, ob, |codec|::OP_ELSE)
+            && |codec|::emit_i32_const(ov, ob, 3) && |codec|::emit_i32_const(ov, ob, 4) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a32)
+            && |codec|::emit_u8(ov, ob, |codec|::OP_I32_EQZ) && |codec|::emit_u8(ov, ob, |codec|::OP_SELECT) && |codec|::emit_u8(ov, ob, |codec|::OP_END)
+            && |codec|::emit_u8(ov, ob, |codec|::OP_END) && |codec|::emit_u8(ov, ob, |codec|::OP_END)
     }
-    machine emit_classify_i64(a64: u32, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
-        |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a64)
-            && |codec|::emit_i64_const(ov, ob, 9218868437227405312u64)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_GT_U)
-            && |codec|::emit_block(ov, ob, |codec|::OP_IF, |tp|::WASM_VAL_I32)
-            && |codec|::emit_i32_const(ov, ob, 0)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_ELSE)
-            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a64)
-            && |codec|::emit_i64_const(ov, ob, 9218868437227405312u64)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_EQ)
-            && |codec|::emit_block(ov, ob, |codec|::OP_IF, |tp|::WASM_VAL_I32)
-            && |codec|::emit_i32_const(ov, ob, 1)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_ELSE)
-            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a64)
-            && |codec|::emit_i64_const(ov, ob, 4503599627370496u64)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_GE_U)
-            && |codec|::emit_block(ov, ob, |codec|::OP_IF, |tp|::WASM_VAL_I32)
-            && |codec|::emit_i32_const(ov, ob, 2)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_ELSE)
-            && |codec|::emit_i32_const(ov, ob, 3)
-            && |codec|::emit_i32_const(ov, ob, 4)
-            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a64)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_EQZ)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_SELECT)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_END)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_END)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_END)
+    machine emit_classify_i64(
+        a64: u32,
+        ov: @mutable |slab|::OutputView,
+        ob: @mutable [u8]
+    ) -> bool
+        terminates?
+    {
+        |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a64) && |codec|::emit_i64_const(ov, ob, 9218868437227405312u64) && |codec|::emit_u8(
+            ov,
+            ob,
+            |codec|::OP_I64_GT_U
+        ) && |codec|::emit_block(ov, ob, |codec|::OP_IF, |tp|::WASM_VAL_I32) && |codec|::emit_i32_const(ov, ob, 0) && |codec|::emit_u8(ov, ob, |codec|::OP_ELSE)
+            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a64) && |codec|::emit_i64_const(ov, ob, 9218868437227405312u64) && |codec|::emit_u8(
+            ov,
+            ob,
+            |codec|::OP_I64_EQ
+        ) && |codec|::emit_block(ov, ob, |codec|::OP_IF, |tp|::WASM_VAL_I32) && |codec|::emit_i32_const(ov, ob, 1) && |codec|::emit_u8(ov, ob, |codec|::OP_ELSE)
+            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a64) && |codec|::emit_i64_const(ov, ob, 4503599627370496u64) && |codec|::emit_u8(
+            ov,
+            ob,
+            |codec|::OP_I64_GE_U
+        ) && |codec|::emit_block(ov, ob, |codec|::OP_IF, |tp|::WASM_VAL_I32) && |codec|::emit_i32_const(ov, ob, 2) && |codec|::emit_u8(ov, ob, |codec|::OP_ELSE)
+            && |codec|::emit_i32_const(ov, ob, 3) && |codec|::emit_i32_const(ov, ob, 4) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, a64)
+            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_EQZ) && |codec|::emit_u8(ov, ob, |codec|::OP_SELECT) && |codec|::emit_u8(ov, ob, |codec|::OP_END)
+            && |codec|::emit_u8(ov, ob, |codec|::OP_END) && |codec|::emit_u8(ov, ob, |codec|::OP_END)
     }
 }
 
-public machine emit_simd_splat(ctx: WasmValCtx, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
-    let sty: u16 = match ctx.lhs_raw_ty == 0 { true -> |fir|::TY_I16, _ -> ctx.lhs_raw_ty };
+public machine emit_simd_splat(
+    ctx: WasmValCtx,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
+    let sty: u16 = match ctx.lhs_raw_ty == 0 {
+        true -> |psi|::TY_I16,
+        _ -> ctx.lhs_raw_ty
+    };
     let sub: u32 = match sty {
-        |fir|::TY_U8  -> |codec|::SIMD_I8X16_SPLAT,
-        |fir|::TY_I8  -> |codec|::SIMD_I8X16_SPLAT,
-        |fir|::TY_U16 -> |codec|::SIMD_I16X8_SPLAT,
-        |fir|::TY_I16 -> |codec|::SIMD_I16X8_SPLAT,
-        |fir|::TY_F32 -> |codec|::SIMD_F32X4_SPLAT,
-        |fir|::TY_F64 -> |codec|::SIMD_F64X2_SPLAT,
-        |fir|::TY_U64 -> |codec|::SIMD_I64X2_SPLAT,
-        |fir|::TY_I64 -> |codec|::SIMD_I64X2_SPLAT,
-        _             -> |codec|::SIMD_I32X4_SPLAT
+        |psi|::TY_U8 -> |codec|::SIMD_I8X16_SPLAT,
+        |psi|::TY_I8 -> |codec|::SIMD_I8X16_SPLAT,
+        |psi|::TY_U16 -> |codec|::SIMD_I16X8_SPLAT,
+        |psi|::TY_I16 -> |codec|::SIMD_I16X8_SPLAT,
+        |psi|::TY_F32 -> |codec|::SIMD_F32X4_SPLAT,
+        |psi|::TY_F64 -> |codec|::SIMD_F64X2_SPLAT,
+        |psi|::TY_U64 -> |codec|::SIMD_I64X2_SPLAT,
+        |psi|::TY_I64 -> |codec|::SIMD_I64X2_SPLAT,
+        _ -> |codec|::SIMD_I32X4_SPLAT
     };
     emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && |codec|::emit_simd_op(ov, ob, sub) && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
 }
 
-public machine emit_simd_binop(ctx: WasmValCtx, imm: u64, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+public machine emit_simd_binop(
+    ctx: WasmValCtx,
+    imm: u64,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
     let sub: u32 = match imm {
-        |fir|::SIMD_BIN_ADD_WRAP   -> |codec|::SIMD_I16X8_ADD,
-        |fir|::SIMD_BIN_SUB_WRAP   -> |codec|::SIMD_I16X8_SUB,
-        |fir|::SIMD_BIN_MIN_S16    -> |codec|::SIMD_I16X8_MIN_S,
-        |fir|::SIMD_BIN_GT_S16     -> |codec|::SIMD_I16X8_GT_S,
-        |fir|::SIMD_BIN_BIT_AND    -> |codec|::SIMD_V128_AND,
-        |fir|::SIMD_BIN_BIT_ANDNOT -> |codec|::SIMD_V128_ANDNOT,
-        |fir|::SIMD_BIN_FADD       -> |codec|::SIMD_F32X4_ADD,
-        |fir|::SIMD_BIN_FSUB       -> |codec|::SIMD_F32X4_SUB,
-        |fir|::SIMD_BIN_FMUL       -> |codec|::SIMD_F32X4_MUL,
-        _                          -> |codec|::SIMD_F32X4_DIV
+        |psi|::SIMD_BIN_ADD_WRAP -> |codec|::SIMD_I16X8_ADD,
+        |psi|::SIMD_BIN_SUB_WRAP -> |codec|::SIMD_I16X8_SUB,
+        |psi|::SIMD_BIN_MIN_S16 -> |codec|::SIMD_I16X8_MIN_S,
+        |psi|::SIMD_BIN_GT_S16 -> |codec|::SIMD_I16X8_GT_S,
+        |psi|::SIMD_BIN_BIT_AND -> |codec|::SIMD_V128_AND,
+        |psi|::SIMD_BIN_BIT_ANDNOT -> |codec|::SIMD_V128_ANDNOT,
+        |psi|::SIMD_BIN_FADD -> |codec|::SIMD_F32X4_ADD,
+        |psi|::SIMD_BIN_FSUB -> |codec|::SIMD_F32X4_SUB,
+        |psi|::SIMD_BIN_FMUL -> |codec|::SIMD_F32X4_MUL,
+        _ -> |codec|::SIMD_F32X4_DIV
     };
-    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob)
-        && |codec|::emit_simd_op(ov, ob, sub) && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob) && |codec|::emit_simd_op(ov, ob, sub) && emit_vset(
+        ctx.dst_loc,
+        ctx.dst_wty,
+        ov,
+        ob
+    )
 }
 
-public machine emit_simd_unop(ctx: WasmValCtx, imm: u64, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+public machine emit_simd_unop(
+    ctx: WasmValCtx,
+    imm: u64,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
     let kind: u64 = (imm >> 8) & 255;
     let param: u32 = (imm & 255) as u32;
-    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
-        && match kind {
-            |fir|::SIMD_UN_SAR_IMM -> |codec|::emit_i32_const(ov, ob, param) && |codec|::emit_simd_op(ov, ob, |codec|::SIMD_I16X8_SHR_S),
-            |fir|::SIMD_UN_WIDEN_U8_I16 -> |codec|::emit_simd_op(ov, ob, |codec|::SIMD_I16X8_EXTEND_LOW_I8X16_U),
-            |fir|::SIMD_UN_NARROW_SAT_I16_U8 -> |codec|::emit_simd_const(ov, ob, 0, 0) && |codec|::emit_simd_op(ov, ob, |codec|::SIMD_I8X16_NARROW_I16X8_U),
-            _ -> |codec|::emit_simd_op(ov, ob, |codec|::SIMD_I16X8_ABS)
-        }
-        && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && match kind {
+        |psi|::SIMD_UN_SAR_IMM -> |codec|::emit_i32_const(ov, ob, param) && |codec|::emit_simd_op(ov, ob, |codec|::SIMD_I16X8_SHR_S),
+        |psi|::SIMD_UN_WIDEN_U8_I16 -> |codec|::emit_simd_op(ov, ob, |codec|::SIMD_I16X8_EXTEND_LOW_I8X16_U),
+        |psi|::SIMD_UN_NARROW_SAT_I16_U8 -> |codec|::emit_simd_const(ov, ob, 0, 0) && |codec|::emit_simd_op(ov, ob, |codec|::SIMD_I8X16_NARROW_I16X8_U),
+        _ -> |codec|::emit_simd_op(ov, ob, |codec|::SIMD_I16X8_ABS)
+    } && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
 }
 
-public machine emit_simd_shuffle(ctx: WasmValCtx, imm: u64, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
-    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob)
-        && |codec|::emit_simd_op(ov, ob, |codec|::SIMD_I8X16_SHUFFLE)
-        && emit_lanes_8x2(imm, ov, ob, 0)
-        && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
-    machine emit_lanes_8x2(imm: u64, ov: @mutable |slab|::OutputView, ob: @mutable [u8], k: u64) -> bool terminates? {
+public machine emit_simd_shuffle(
+    ctx: WasmValCtx,
+    imm: u64,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
+    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob) && |codec|::emit_simd_op(ov, ob, |codec|::SIMD_I8X16_SHUFFLE)
+        && emit_lanes_8x2(imm, ov, ob, 0) && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+    machine emit_lanes_8x2(
+        imm: u64,
+        ov: @mutable |slab|::OutputView,
+        ob: @mutable [u8],
+        k: u64
+    ) -> bool
+        terminates?
+    {
         transition k < 8 {
             true -> do_l8(imm, ov, ob, k),
             _ -> true
         }
-        machine do_l8(imm: u64, ov: @mutable |slab|::OutputView, ob: @mutable [u8], k: u64) -> bool requires k < 8 terminates? {
-            let lane: u8 = (((imm >> (k * 8)) & 15) * 2) as u8;
+        machine do_l8(
+            imm: u64,
+            ov: @mutable |slab|::OutputView,
+            ob: @mutable [u8],
+            k: u64
+        ) -> bool
+            requires k < 8
+            terminates?
+        {
+            let lane: u8 = (((imm >>(k * 8)) & 15) * 2) as u8;
             transition |codec|::emit_u8(ov, ob, lane) && |codec|::emit_u8(ov, ob, lane + 1) {
                 true -> emit_lanes_8x2(imm, ov, ob, k + 1),
                 _ -> false
@@ -1298,26 +2211,40 @@ public machine emit_simd_shuffle(ctx: WasmValCtx, imm: u64, ov: @mutable |slab|:
     }
 }
 
-public machine emit_simd_lane(ctx: WasmValCtx, imm: u64, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+public machine emit_simd_lane(
+    ctx: WasmValCtx,
+    imm: u64,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
     let is_ins: bool = (imm >> 8) != 0;
     let lane: u8 = (imm & 15) as u8;
-    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
-        && match is_ins {
-            true -> emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob) && |codec|::emit_simd_lane(ov, ob, |codec|::SIMD_I16X8_REPLACE, lane),
-            _ -> |codec|::emit_simd_lane(ov, ob, |codec|::SIMD_I16X8_EXTRACT_U, lane)
-        }
-        && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+    emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && match is_ins {
+        true -> emit_vget(ctx.rhs_loc, ctx.rhs_wty, ov, ob) && |codec|::emit_simd_lane(ov, ob, |codec|::SIMD_I16X8_REPLACE, lane),
+        _ -> |codec|::emit_simd_lane(ov, ob, |codec|::SIMD_I16X8_EXTRACT_U, lane)
+    } && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
 }
 
 public machine finalize_wasm_wrappers(
     wprog: @mutable |tp|::WasmProgramTable,
     body_bytes: @mutable [u8],
     data_bytes: @mutable [u8]
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     let mem_s: [u8; 6] = "memory";
     let hc_s: [u8; 13] = "__heap_cursor";
-    let ok0: bool = register_wasm_export(wprog, |tp|::WASM_EXP_MEMORY, 0, @mem_s[..], 6, 0, 0)
-        && register_wasm_export(wprog, |tp|::WASM_EXP_GLOBAL, |codec|::GLOBAL_HEAP_CURSOR, @hc_s[..], 13, 0, 0);
+    let ok0: bool = register_wasm_export(wprog, |tp|::WASM_EXP_MEMORY, 0, @mem_s[..], 6, 0, 0) && register_wasm_export(
+        wprog,
+        |tp|::WASM_EXP_GLOBAL,
+        |codec|::GLOBAL_HEAP_CURSOR,
+        @hc_s[..],
+        13,
+        0,
+        0
+    );
     let main_idx: u32 = find_main_func_idx(wprog, 0);
     wprog.main_func_idx = main_idx;
     let ok1: bool = ok0 && match wprog.need_cabi_realloc {
@@ -1334,32 +2261,68 @@ public machine finalize_wasm_wrappers(
         _ -> true
     }
 
-    machine emit_p2_run_shim(wprog: @mutable |tp|::WasmProgramTable, body_bytes: @mutable [u8], main_idx: u32) -> bool terminates? {
-        let rel: u32 = match main_idx >= wprog.import_count { true -> main_idx - wprog.import_count, _ -> 64u32 };
+    machine emit_p2_run_shim(
+        wprog: @mutable |tp|::WasmProgramTable,
+        body_bytes: @mutable [u8],
+        main_idx: u32
+    ) -> bool
+        terminates?
+    {
+        let rel: u32 = match main_idx >= wprog.import_count {
+            true -> main_idx - wprog.import_count,
+            _ -> 64u32
+        };
         let frel: u32 = wprog.func_count;
         let off: u64 = wprog.body_pool_len;
         transition rel < 64 && frel < 64 && off < body_bytes.length && wprog.import_count <= 32 {
             true -> do_p2_shim(wprog, body_bytes, main_idx, rel, frel, off),
             _ -> false
         }
-        machine do_p2_shim(wprog: @mutable |tp|::WasmProgramTable, body_bytes: @mutable [u8], main_idx: u32, rel: u32, frel: u32, off: u64) -> bool
-        requires rel < 64, frel < 64, off < body_bytes.length, wprog.import_count <= 32 terminates? {
+        machine do_p2_shim(
+            wprog: @mutable |tp|::WasmProgramTable,
+            body_bytes: @mutable [u8],
+            main_idx: u32,
+            rel: u32,
+            frel: u32,
+            off: u64
+        ) -> bool
+            requires rel < 64, frel < 64, off < body_bytes.length, wprog.import_count <= 32
+            terminates?
+        {
             let ft: |tp|::WasmFuncType = make_ft0(|tp|::WASM_VAL_I32);
             let tidx: u32 = intern_func_type(wprog, ft);
             let m_tidx: u32 = wprog.funcs[rel].type_idx;
             let has_ret: bool = m_tidx < 64 && wprog.types[m_tidx].result_count > 0;
             mutable bv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, body_bytes.length - off, 0, 0);
-            let ok0: bool = |codec|::emit_local_groups(@mutable bv, @mutable body_bytes[off..], 0, 0, 0, 0, 0)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_CALL, main_idx)
-                && match has_ret { true -> |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_DROP), _ -> true }
-                && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 0)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_END);
+            let ok0: bool = |codec|::emit_local_groups(@mutable bv, @mutable body_bytes[off..], 0, 0, 0, 0, 0) && |codec|::emit_u32_op(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_CALL,
+                main_idx
+            ) && match has_ret {
+                true -> |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_DROP),
+                _ -> true
+            } && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 0) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_END
+            );
             transition ok0 && bv.ok && bv.len <= body_bytes.length - off {
                 true -> {
                     let abs_idx: u32 = wprog.import_count + frel;
                     wprog.funcs[frel] = |tp|::WasmFuncEntry {
-                        decl_id: 0, type_idx: tidx, local_i32: 0, local_i64: 0, local_f32: 0, local_f64: 0, local_v128: 0,
-                        body_off: off, body_len: bv.len, is_main: false, is_exported: true, is_coro: false
+                        decl_id: 0,
+                        type_idx: tidx,
+                        local_i32: 0,
+                        local_i64: 0,
+                        local_f32: 0,
+                        local_f64: 0,
+                        local_v128: 0,
+                        body_off: off,
+                        body_len: bv.len,
+                        is_main: false,
+                        is_exported: true,
+                        is_coro: false
                     };
                     wprog.func_count = frel + 1;
                     wprog.body_pool_len = off + bv.len;
@@ -1371,28 +2334,57 @@ public machine finalize_wasm_wrappers(
         }
     }
 
-    machine find_main_func_idx(wprog: @|tp|::WasmProgramTable, i: u32) -> u32 terminates? {
+    machine find_main_func_idx(
+        wprog: @|tp|::WasmProgramTable,
+        i: u32
+    ) -> u32
+        terminates?
+    {
         transition i < wprog.func_count && i < 64 {
             true -> chk_m(wprog, i),
-            _ -> match wprog.func_count > 0 { true -> wprog.import_count, _ -> 4294967295u32 }
+            _ ->
+                match wprog.func_count > 0 {
+                    true -> wprog.import_count,
+                    _ -> 4294967295u32
+                }
         }
-        machine chk_m(wprog: @|tp|::WasmProgramTable, i: u32) -> u32 requires i < 64 terminates? {
+        machine chk_m(
+            wprog: @|tp|::WasmProgramTable,
+            i: u32
+        ) -> u32
+            requires i < 64
+            terminates?
+        {
             transition wprog.funcs[i].is_main && wprog.import_count <= 32 {
-                true -> { wprog.import_count + i },
+                true -> {
+                    wprog.import_count + i
+                },
                 _ -> find_main_func_idx(wprog, i + 1)
             }
         }
     }
 
-    machine emit_cabi_realloc_fn(wprog: @mutable |tp|::WasmProgramTable, body_bytes: @mutable [u8]) -> bool terminates? {
+    machine emit_cabi_realloc_fn(
+        wprog: @mutable |tp|::WasmProgramTable,
+        body_bytes: @mutable [u8]
+    ) -> bool
+        terminates?
+    {
         let frel: u32 = wprog.func_count;
         let off: u64 = wprog.body_pool_len;
         transition frel < 64 && off < body_bytes.length && wprog.import_count <= 32 {
             true -> do_cr(wprog, body_bytes, frel, off),
             _ -> false
         }
-        machine do_cr(wprog: @mutable |tp|::WasmProgramTable, body_bytes: @mutable [u8], frel: u32, off: u64) -> bool
-        requires frel < 64, off < body_bytes.length, wprog.import_count <= 32 terminates? {
+        machine do_cr(
+            wprog: @mutable |tp|::WasmProgramTable,
+            body_bytes: @mutable [u8],
+            frel: u32,
+            off: u64
+        ) -> bool
+            requires frel < 64, off < body_bytes.length, wprog.import_count <= 32
+            terminates?
+        {
             mutable ft: |tp|::WasmFuncType;
             ft.param_count = 4;
             ft.params[0] = |tp|::WASM_VAL_I32;
@@ -1403,114 +2395,247 @@ public machine finalize_wasm_wrappers(
             ft.results[0] = |tp|::WASM_VAL_I32;
             let tidx: u32 = intern_func_type(wprog, ft);
             mutable bv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, body_bytes.length - off, 0, 0);
-            let ok: bool = |codec|::emit_local_groups(@mutable bv, @mutable body_bytes[off..], 5, 2, 0, 0, 0)
-                && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 1)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 2)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 2)
-                && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 1)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I32_LE_U)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_SELECT)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_SET, 4)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 0)
-                && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 0)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I32_NE)
-                && |codec|::emit_block(@mutable bv, @mutable body_bytes[off..], |codec|::OP_IF, |codec|::BLOCK_EMPTY)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 3)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 1)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I32_LE_U)
-                && |codec|::emit_block(@mutable bv, @mutable body_bytes[off..], |codec|::OP_IF, |codec|::BLOCK_EMPTY)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 0)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_RETURN)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_END)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_END)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 3)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I32_EQZ)
-                && |codec|::emit_block(@mutable bv, @mutable body_bytes[off..], |codec|::OP_IF, |codec|::BLOCK_EMPTY)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 4)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_RETURN)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_END)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_GLOBAL_GET, |codec|::GLOBAL_HEAP_CURSOR)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 4)
-                && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 1)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I32_SUB)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I32_ADD)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 4)
-                && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 1)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I32_SUB)
-                && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 4294967295)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I32_XOR)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I32_AND)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_SET, 5)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 5)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I64_EXTEND_I32_U)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 3)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I64_EXTEND_I32_U)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I64_ADD)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_TEE, 9)
-                && |codec|::emit_i64_const(@mutable bv, @mutable body_bytes[off..], 4294967295)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I64_GT_U)
-                && |codec|::emit_block(@mutable bv, @mutable body_bytes[off..], |codec|::OP_IF, |codec|::BLOCK_EMPTY)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_UNREACHABLE)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_END)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_MEMORY_SIZE)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], 0)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_TEE, 8)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I64_EXTEND_I32_U)
-                && |codec|::emit_i64_const(@mutable bv, @mutable body_bytes[off..], 16)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I64_SHL)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_SET, 10)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 9)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 10)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I64_GT_U)
-                && |codec|::emit_block(@mutable bv, @mutable body_bytes[off..], |codec|::OP_IF, |codec|::BLOCK_EMPTY)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 9)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 10)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I64_SUB)
-                && |codec|::emit_i64_const(@mutable bv, @mutable body_bytes[off..], 65535)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I64_ADD)
-                && |codec|::emit_i64_const(@mutable bv, @mutable body_bytes[off..], 16)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I64_SHR_U)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I32_WRAP_I64)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_MEMORY_GROW)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], 0)
-                && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 4294967295)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I32_EQ)
-                && |codec|::emit_block(@mutable bv, @mutable body_bytes[off..], |codec|::OP_IF, |codec|::BLOCK_EMPTY)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_UNREACHABLE)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_END)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_END)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 9)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I32_WRAP_I64)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_GLOBAL_SET, |codec|::GLOBAL_HEAP_CURSOR)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 0)
-                && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 0)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I32_NE)
-                && |codec|::emit_block(@mutable bv, @mutable body_bytes[off..], |codec|::OP_IF, |codec|::BLOCK_EMPTY)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 1)
-                && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 0)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I32_NE)
-                && |codec|::emit_block(@mutable bv, @mutable body_bytes[off..], |codec|::OP_IF, |codec|::BLOCK_EMPTY)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 1)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 3)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 1)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 3)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I32_LT_U)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_SELECT)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_SET, 7)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 5)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 0)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 7)
-                && |codec|::emit_memory_copy(@mutable bv, @mutable body_bytes[off..])
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_END)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_END)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 5)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_END);
+            let ok: bool = |codec|::emit_local_groups(@mutable bv, @mutable body_bytes[off..], 5, 2, 0, 0, 0) && |codec|::emit_i32_const(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                1
+            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 2) && |codec|::emit_u32_op(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_LOCAL_GET,
+                2
+            ) && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 1) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_I32_LE_U
+            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_SELECT) && |codec|::emit_u32_op(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_LOCAL_SET,
+                4
+            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 0) && |codec|::emit_i32_const(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                0
+            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I32_NE) && |codec|::emit_block(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_IF,
+                |codec|::BLOCK_EMPTY
+            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 3) && |codec|::emit_u32_op(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_LOCAL_GET,
+                1
+            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I32_LE_U) && |codec|::emit_block(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_IF,
+                |codec|::BLOCK_EMPTY
+            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 0) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_RETURN
+            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_END) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_END
+            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 3) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_I32_EQZ
+            ) && |codec|::emit_block(@mutable bv, @mutable body_bytes[off..], |codec|::OP_IF, |codec|::BLOCK_EMPTY) && |codec|::emit_u32_op(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_LOCAL_GET,
+                4
+            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_RETURN) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_END
+            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_GLOBAL_GET, |codec|::GLOBAL_HEAP_CURSOR) && |codec|::emit_u32_op(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_LOCAL_GET,
+                4
+            ) && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 1) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_I32_SUB
+            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I32_ADD) && |codec|::emit_u32_op(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_LOCAL_GET,
+                4
+            ) && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 1) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_I32_SUB
+            ) && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 4294967295) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_I32_XOR
+            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I32_AND) && |codec|::emit_u32_op(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_LOCAL_SET,
+                5
+            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 5) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_I64_EXTEND_I32_U
+            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 3) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_I64_EXTEND_I32_U
+            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I64_ADD) && |codec|::emit_u32_op(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_LOCAL_TEE,
+                9
+            ) && |codec|::emit_i64_const(@mutable bv, @mutable body_bytes[off..], 4294967295) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_I64_GT_U
+            ) && |codec|::emit_block(@mutable bv, @mutable body_bytes[off..], |codec|::OP_IF, |codec|::BLOCK_EMPTY) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_UNREACHABLE
+            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_END) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_MEMORY_SIZE
+            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], 0) && |codec|::emit_u32_op(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_LOCAL_TEE,
+                8
+            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I64_EXTEND_I32_U) && |codec|::emit_i64_const(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                16
+            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I64_SHL) && |codec|::emit_u32_op(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_LOCAL_SET,
+                10
+            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 9) && |codec|::emit_u32_op(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_LOCAL_GET,
+                10
+            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I64_GT_U) && |codec|::emit_block(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_IF,
+                |codec|::BLOCK_EMPTY
+            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 9) && |codec|::emit_u32_op(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_LOCAL_GET,
+                10
+            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I64_SUB) && |codec|::emit_i64_const(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                65535
+            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I64_ADD) && |codec|::emit_i64_const(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                16
+            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I64_SHR_U) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_I32_WRAP_I64
+            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_MEMORY_GROW) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                0
+            ) && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 4294967295) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_I32_EQ
+            ) && |codec|::emit_block(@mutable bv, @mutable body_bytes[off..], |codec|::OP_IF, |codec|::BLOCK_EMPTY) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_UNREACHABLE
+            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_END) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_END
+            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 9) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_I32_WRAP_I64
+            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_GLOBAL_SET, |codec|::GLOBAL_HEAP_CURSOR) && |codec|::emit_u32_op(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_LOCAL_GET,
+                0
+            ) && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 0) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_I32_NE
+            ) && |codec|::emit_block(@mutable bv, @mutable body_bytes[off..], |codec|::OP_IF, |codec|::BLOCK_EMPTY) && |codec|::emit_u32_op(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_LOCAL_GET,
+                1
+            ) && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 0) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_I32_NE
+            ) && |codec|::emit_block(@mutable bv, @mutable body_bytes[off..], |codec|::OP_IF, |codec|::BLOCK_EMPTY) && |codec|::emit_u32_op(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_LOCAL_GET,
+                1
+            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 3) && |codec|::emit_u32_op(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_LOCAL_GET,
+                1
+            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 3) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_I32_LT_U
+            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_SELECT) && |codec|::emit_u32_op(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_LOCAL_SET,
+                7
+            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 5) && |codec|::emit_u32_op(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_LOCAL_GET,
+                0
+            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 7) && |codec|::emit_memory_copy(
+                @mutable bv,
+                @mutable body_bytes[off..]
+            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_END) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_END
+            ) && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_LOCAL_GET, 5) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_END
+            );
             transition ok && bv.ok && bv.len <= body_bytes.length - off {
                 true -> {
                     let abs_idx: u32 = wprog.import_count + frel;
                     wprog.funcs[frel] = |tp|::WasmFuncEntry {
-                        decl_id: 0, type_idx: tidx, local_i32: 5, local_i64: 2, local_f32: 0, local_f64: 0, local_v128: 0,
-                        body_off: off, body_len: bv.len, is_main: false, is_exported: true, is_coro: false
+                        decl_id: 0,
+                        type_idx: tidx,
+                        local_i32: 5,
+                        local_i64: 2,
+                        local_f32: 0,
+                        local_f64: 0,
+                        local_v128: 0,
+                        body_off: off,
+                        body_len: bv.len,
+                        is_main: false,
+                        is_exported: true,
+                        is_coro: false
                     };
                     wprog.func_count = frel + 1;
                     wprog.body_pool_len = off + bv.len;
@@ -1523,34 +2648,67 @@ public machine finalize_wasm_wrappers(
         }
     }
 
-    machine emit_shared_init_fn(wprog: @mutable |tp|::WasmProgramTable, body_bytes: @mutable [u8]) -> bool terminates? {
+    machine emit_shared_init_fn(
+        wprog: @mutable |tp|::WasmProgramTable,
+        body_bytes: @mutable [u8]
+    ) -> bool
+        terminates?
+    {
         let frel: u32 = wprog.func_count;
         let off: u64 = wprog.body_pool_len;
         transition frel < 64 && off < body_bytes.length && wprog.import_count <= 32 {
             true -> do_si(wprog, body_bytes, frel, off),
             _ -> false
         }
-        machine do_si(wprog: @mutable |tp|::WasmProgramTable, body_bytes: @mutable [u8], frel: u32, off: u64) -> bool
-        requires frel < 64, off < body_bytes.length, wprog.import_count <= 32 terminates? {
+        machine do_si(
+            wprog: @mutable |tp|::WasmProgramTable,
+            body_bytes: @mutable [u8],
+            frel: u32,
+            off: u64
+        ) -> bool
+            requires frel < 64, off < body_bytes.length, wprog.import_count <= 32
+            terminates?
+        {
             let ft: |tp|::WasmFuncType = make_ft0(0);
             let tidx: u32 = intern_func_type(wprog, ft);
             mutable bv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, body_bytes.length - off, 0, 0);
             let is_m64: bool = |tp|::target_is_wasm64(wprog.target_id);
-            let ok0: bool = |codec|::emit_local_groups(@mutable bv, @mutable body_bytes[off..], 0, 0, 0, 0, 0)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_GLOBAL_GET, |codec|::GLOBAL_INIT_ONCE)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I32_EQZ)
-                && |codec|::emit_block(@mutable bv, @mutable body_bytes[off..], |codec|::OP_IF, |codec|::BLOCK_EMPTY)
-                && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 1)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_GLOBAL_SET, |codec|::GLOBAL_INIT_ONCE)
-                && init_passive_segs(wprog, is_m64, @mutable bv, @mutable body_bytes[off..], 0)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_END)
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_END);
+            let ok0: bool = |codec|::emit_local_groups(@mutable bv, @mutable body_bytes[off..], 0, 0, 0, 0, 0) && |codec|::emit_u32_op(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_GLOBAL_GET,
+                |codec|::GLOBAL_INIT_ONCE
+            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_I32_EQZ) && |codec|::emit_block(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_IF,
+                |codec|::BLOCK_EMPTY
+            ) && |codec|::emit_i32_const(@mutable bv, @mutable body_bytes[off..], 1) && |codec|::emit_u32_op(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_GLOBAL_SET,
+                |codec|::GLOBAL_INIT_ONCE
+            ) && init_passive_segs(wprog, is_m64, @mutable bv, @mutable body_bytes[off..], 0) && |codec|::emit_u8(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_END
+            ) && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_END);
             transition ok0 && bv.ok && bv.len <= body_bytes.length - off {
                 true -> {
                     let abs_idx: u32 = wprog.import_count + frel;
                     wprog.funcs[frel] = |tp|::WasmFuncEntry {
-                        decl_id: 0, type_idx: tidx, local_i32: 0, local_i64: 0, local_f32: 0, local_f64: 0, local_v128: 0,
-                        body_off: off, body_len: bv.len, is_main: false, is_exported: false, is_coro: false
+                        decl_id: 0,
+                        type_idx: tidx,
+                        local_i32: 0,
+                        local_i64: 0,
+                        local_f32: 0,
+                        local_f64: 0,
+                        local_v128: 0,
+                        body_off: off,
+                        body_len: bv.len,
+                        is_main: false,
+                        is_exported: false,
+                        is_coro: false
                     };
                     wprog.func_count = frel + 1;
                     wprog.body_pool_len = off + bv.len;
@@ -1560,21 +2718,37 @@ public machine finalize_wasm_wrappers(
                 _ -> false
             }
         }
-        machine init_passive_segs(wprog: @|tp|::WasmProgramTable, is_m64: bool, bv: @mutable |slab|::OutputView, b: @mutable [u8], i: u32) -> bool terminates? {
+        machine init_passive_segs(
+            wprog: @|tp|::WasmProgramTable,
+            is_m64: bool,
+            bv: @mutable |slab|::OutputView,
+            b: @mutable [u8],
+            i: u32
+        ) -> bool
+            terminates?
+        {
             transition i < wprog.data_count && i < 32 {
                 true -> step_ps(wprog, is_m64, bv, b, i),
                 _ -> true
             }
-            machine step_ps(wprog: @|tp|::WasmProgramTable, is_m64: bool, bv: @mutable |slab|::OutputView, b: @mutable [u8], i: u32) -> bool requires i < 32 terminates? {
+            machine step_ps(
+                wprog: @|tp|::WasmProgramTable,
+                is_m64: bool,
+                bv: @mutable |slab|::OutputView,
+                b: @mutable [u8],
+                i: u32
+            ) -> bool
+                requires i < 32
+                terminates?
+            {
                 let ds: |tp|::WasmDataSeg = wprog.data_segs[i];
                 let ok: bool = match ds.passive {
-                    true -> match is_m64 {
-                        true -> |codec|::emit_i64_const(bv, b, ds.offset),
-                        _ -> |codec|::emit_i32_const(bv, b, (ds.offset & 4294967295) as u32)
-                    } && |codec|::emit_i32_const(bv, b, 0)
-                      && |codec|::emit_i32_const(bv, b, ds.len)
-                      && |codec|::emit_memory_init(bv, b, i)
-                      && |codec|::emit_data_drop(bv, b, i),
+                    true ->
+                        match is_m64 {
+                            true -> |codec|::emit_i64_const(bv, b, ds.offset),
+                            _ -> |codec|::emit_i32_const(bv, b, (ds.offset & 4294967295) as u32)
+                        } && |codec|::emit_i32_const(bv, b, 0) && |codec|::emit_i32_const(bv, b, ds.len) && |codec|::emit_memory_init(bv, b, i)
+                            && |codec|::emit_data_drop(bv, b, i),
                     _ -> true
                 };
                 transition ok {
@@ -1585,16 +2759,31 @@ public machine finalize_wasm_wrappers(
         }
     }
 
-    machine emit_entry_exports(wprog: @mutable |tp|::WasmProgramTable, body_bytes: @mutable [u8], main_idx: u32) -> bool terminates? {
+    machine emit_entry_exports(
+        wprog: @mutable |tp|::WasmProgramTable,
+        body_bytes: @mutable [u8],
+        main_idx: u32
+    ) -> bool
+        terminates?
+    {
         transition main_idx == 4294967295 {
             true -> true,
             _ -> do_ee(wprog, body_bytes, main_idx)
         }
-        machine do_ee(wprog: @mutable |tp|::WasmProgramTable, body_bytes: @mutable [u8], main_idx: u32) -> bool terminates? {
+        machine do_ee(
+            wprog: @mutable |tp|::WasmProgramTable,
+            body_bytes: @mutable [u8],
+            main_idx: u32
+        ) -> bool
+            terminates?
+        {
             let main_s: [u8; 4] = "main";
             let md: u32 = wprog.main_decl_id;
             let ok0: bool = register_wasm_export(wprog, |tp|::WASM_EXP_FUNC, main_idx, @main_s[..], 4, 1, md);
-            let rel: u32 = match main_idx >= wprog.import_count { true -> main_idx - wprog.import_count, _ -> 64u32 };
+            let rel: u32 = match main_idx >= wprog.import_count {
+                true -> main_idx - wprog.import_count,
+                _ -> 64u32
+            };
             let need_wrap: bool = rel < 64 && has_result_or_params(wprog, rel);
             let st_s: [u8; 6] = "_start";
             let is_app: bool = wprog.artifact_kind == |tp|::WASM_KIND_APP;
@@ -1605,12 +2794,26 @@ public machine finalize_wasm_wrappers(
                 _ -> emit_start_wrapper(wprog, body_bytes, main_idx, rel, @st_s[..])
             }
         }
-        machine has_result_or_params(wprog: @|tp|::WasmProgramTable, rel: u32) -> bool requires rel < 64 terminates? {
+        machine has_result_or_params(
+            wprog: @|tp|::WasmProgramTable,
+            rel: u32
+        ) -> bool
+            requires rel < 64
+            terminates?
+        {
             let tidx: u32 = wprog.funcs[rel].type_idx;
             tidx < 64 && (wprog.types[tidx].result_count > 0 || wprog.types[tidx].param_count > 0)
         }
-        machine emit_start_wrapper(wprog: @mutable |tp|::WasmProgramTable, body_bytes: @mutable [u8], main_idx: u32, rel: u32, st_s: @[u8]) -> bool
-        requires rel < 64 terminates? {
+        machine emit_start_wrapper(
+            wprog: @mutable |tp|::WasmProgramTable,
+            body_bytes: @mutable [u8],
+            main_idx: u32,
+            rel: u32,
+            st_s: @[u8]
+        ) -> bool
+            requires rel < 64
+            terminates?
+        {
             let frel: u32 = wprog.func_count;
             let off: u64 = wprog.body_pool_len;
             transition frel < 64 && off < body_bytes.length && wprog.import_count <= 32 {
@@ -1618,23 +2821,48 @@ public machine finalize_wasm_wrappers(
                 _ -> false
             }
         }
-        machine do_sw(wprog: @mutable |tp|::WasmProgramTable, body_bytes: @mutable [u8], main_idx: u32, rel: u32, st_s: @[u8], frel: u32, off: u64) -> bool
-        requires rel < 64, frel < 64, off < body_bytes.length, wprog.import_count <= 32 terminates? {
+        machine do_sw(
+            wprog: @mutable |tp|::WasmProgramTable,
+            body_bytes: @mutable [u8],
+            main_idx: u32,
+            rel: u32,
+            st_s: @[u8],
+            frel: u32,
+            off: u64
+        ) -> bool
+            requires rel < 64, frel < 64, off < body_bytes.length, wprog.import_count <= 32
+            terminates?
+        {
             let ft: |tp|::WasmFuncType = make_ft0(0);
             let tidx: u32 = intern_func_type(wprog, ft);
             let m_tidx: u32 = wprog.funcs[rel].type_idx;
             let has_ret: bool = m_tidx < 64 && wprog.types[m_tidx].result_count > 0;
             mutable bv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, body_bytes.length - off, 0, 0);
-            let ok0: bool = |codec|::emit_local_groups(@mutable bv, @mutable body_bytes[off..], 0, 0, 0, 0, 0)
-                && |codec|::emit_u32_op(@mutable bv, @mutable body_bytes[off..], |codec|::OP_CALL, main_idx)
-                && match has_ret { true -> |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_DROP), _ -> true }
-                && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_END);
+            let ok0: bool = |codec|::emit_local_groups(@mutable bv, @mutable body_bytes[off..], 0, 0, 0, 0, 0) && |codec|::emit_u32_op(
+                @mutable bv,
+                @mutable body_bytes[off..],
+                |codec|::OP_CALL,
+                main_idx
+            ) && match has_ret {
+                true -> |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_DROP),
+                _ -> true
+            } && |codec|::emit_u8(@mutable bv, @mutable body_bytes[off..], |codec|::OP_END);
             transition ok0 && bv.ok && bv.len <= body_bytes.length - off {
                 true -> {
                     let abs_idx: u32 = wprog.import_count + frel;
                     wprog.funcs[frel] = |tp|::WasmFuncEntry {
-                        decl_id: 0, type_idx: tidx, local_i32: 0, local_i64: 0, local_f32: 0, local_f64: 0, local_v128: 0,
-                        body_off: off, body_len: bv.len, is_main: false, is_exported: true, is_coro: false
+                        decl_id: 0,
+                        type_idx: tidx,
+                        local_i32: 0,
+                        local_i64: 0,
+                        local_f32: 0,
+                        local_f64: 0,
+                        local_v128: 0,
+                        body_off: off,
+                        body_len: bv.len,
+                        is_main: false,
+                        is_exported: true,
+                        is_coro: false
                     };
                     wprog.func_count = frel + 1;
                     wprog.body_pool_len = off + bv.len;
@@ -1648,104 +2876,136 @@ public machine finalize_wasm_wrappers(
 }
 
 // Lower OP_INT_BIT_OP (0=ctz, 1=clz, 2=bswap, 3=ror_imm) on u32/u64 to WebAssembly bytecode.
-public machine emit_int_bit_op(ctx: WasmValCtx, bop: u64, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
-    let is_64: bool = ctx.dst_sty == |fir|::TY_U64 || ctx.dst_sty == |fir|::TY_U64_WRAP;
-    let want_wty: u8 = match is_64 { true -> 126u8, _ -> 127u8 };
-    transition |fir|::is_valid_int_bit_op(ctx.dst_sty, bop) && ctx.dst_wty == want_wty && ctx.lhs_wty == want_wty {
+public machine emit_int_bit_op(
+    ctx: WasmValCtx,
+    bop: u64,
+    ov: @mutable |slab|::OutputView,
+    ob: @mutable [u8]
+) -> bool
+    terminates?
+{
+    let is_64: bool = ctx.dst_sty == |psi|::TY_U64 || ctx.dst_sty == |psi|::TY_U64_WRAP;
+    let want_wty: u8 = match is_64 {
+        true -> 126u8,
+        _ -> 127u8
+    };
+    transition |psi|::is_valid_int_bit_op(ctx.dst_sty, bop) && ctx.dst_wty == want_wty && ctx.lhs_wty == want_wty {
         true -> do_bitop(ctx, is_64, bop, ov, ob),
         _ -> false
     }
-    machine do_bitop(ctx: WasmValCtx, is_64: bool, bop: u64, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+    machine do_bitop(
+        ctx: WasmValCtx,
+        is_64: bool,
+        bop: u64,
+        ov: @mutable |slab|::OutputView,
+        ob: @mutable [u8]
+    ) -> bool
+        terminates?
+    {
         let kind: u64 = bop & 255;
         let sh: u64 = (bop >> 8) & 63;
         transition {
-            kind == |fir|::BITOP_CTZ -> {
-                emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
-                    && |codec|::emit_u8(ov, ob, match is_64 { true -> |codec|::OP_I64_CTZ, _ -> |codec|::OP_I32_CTZ })
+            kind == |psi|::BITOP_CTZ -> {
+                emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && |codec|::emit_u8(
+                    ov,
+                    ob,
+                    match is_64 {
+                        true -> |codec|::OP_I64_CTZ,
+                        _ -> |codec|::OP_I32_CTZ
+                    }
+                ) && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+            },
+            kind == |psi|::BITOP_CLZ -> {
+                emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && |codec|::emit_u8(
+                    ov,
+                    ob,
+                    match is_64 {
+                        true -> |codec|::OP_I64_CLZ,
+                        _ -> |codec|::OP_I32_CLZ
+                    }
+                ) && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+            },
+            kind == |psi|::BITOP_ROR_IMM && is_64 -> {
+                emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && |codec|::emit_i64_const(ov, ob, sh) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_ROTR)
                     && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
             },
-            kind == |fir|::BITOP_CLZ -> {
-                emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
-                    && |codec|::emit_u8(ov, ob, match is_64 { true -> |codec|::OP_I64_CLZ, _ -> |codec|::OP_I32_CLZ })
-                    && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
-            },
-            kind == |fir|::BITOP_ROR_IMM && is_64 -> {
-                emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
-                    && |codec|::emit_i64_const(ov, ob, sh)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_I64_ROTR)
-                    && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
-            },
-            kind == |fir|::BITOP_ROR_IMM -> {
-                emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
-                    && |codec|::emit_i32_const(ov, ob, sh as u32)
-                    && |codec|::emit_u8(ov, ob, |codec|::OP_I32_ROTR)
+            kind == |psi|::BITOP_ROR_IMM -> {
+                emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && |codec|::emit_i32_const(ov, ob, sh as u32) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_ROTR)
                     && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
             },
             is_64 -> emit_bswap64(ctx, ov, ob),
             _ -> emit_bswap32(ctx, ov, ob)
         }
     }
-    machine emit_bswap32(ctx: WasmValCtx, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+    machine emit_bswap32(
+        ctx: WasmValCtx,
+        ov: @mutable |slab|::OutputView,
+        ob: @mutable [u8]
+    ) -> bool
+        terminates?
+    {
         // ((x & 0x00FF00FF) rotr 8) | ((x & 0xFF00FF00) rotl 8)
         let t: u32 = ctx.s_i32_a;
-        emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
-            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, t)
-            && |codec|::emit_i32_const(ov, ob, 16711935u32)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND)
-            && |codec|::emit_i32_const(ov, ob, 8u32)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I32_ROTR)
-            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, t)
-            && |codec|::emit_i32_const(ov, ob, 4278255360u32)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND)
-            && |codec|::emit_i32_const(ov, ob, 8u32)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I32_ROTL)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I32_OR)
+        emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, t) && |codec|::emit_i32_const(ov, ob, 16711935u32)
+            && |codec|::emit_u8(ov, ob, |codec|::OP_I32_AND) && |codec|::emit_i32_const(ov, ob, 8u32) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_ROTR)
+            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, t) && |codec|::emit_i32_const(ov, ob, 4278255360u32) && |codec|::emit_u8(
+            ov,
+            ob,
+            |codec|::OP_I32_AND
+        ) && |codec|::emit_i32_const(ov, ob, 8u32) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_ROTL) && |codec|::emit_u8(ov, ob, |codec|::OP_I32_OR)
             && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
     }
-    machine emit_bswap64(ctx: WasmValCtx, ov: @mutable |slab|::OutputView, ob: @mutable [u8]) -> bool terminates? {
+    machine emit_bswap64(
+        ctx: WasmValCtx,
+        ov: @mutable |slab|::OutputView,
+        ob: @mutable [u8]
+    ) -> bool
+        terminates?
+    {
         // 3-step logarithmic byte swap: swap adjacent bytes -> swap 16-bit pairs -> rotr 32.
         let t: u32 = ctx.s_i64_a;
-        let ok1: bool = emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob)
-            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, t)
-            && |codec|::emit_i64_const(ov, ob, 71777214294589695u64)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND)
-            && |codec|::emit_i64_const(ov, ob, 8u64)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHL)
-            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, t)
-            && |codec|::emit_i64_const(ov, ob, 8u64)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHR_U)
-            && |codec|::emit_i64_const(ov, ob, 71777214294589695u64)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR)
-            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, t);
-        let ok2: bool = ok1
-            && |codec|::emit_i64_const(ov, ob, 281470681808895u64)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND)
-            && |codec|::emit_i64_const(ov, ob, 16u64)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHL)
-            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, t)
-            && |codec|::emit_i64_const(ov, ob, 16u64)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHR_U)
-            && |codec|::emit_i64_const(ov, ob, 281470681808895u64)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR);
-        ok2
-            && |codec|::emit_i64_const(ov, ob, 32u64)
-            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_ROTR)
-            && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
+        let ok1: bool = emit_vget(ctx.lhs_loc, ctx.lhs_wty, ov, ob) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, t) && |codec|::emit_i64_const(
+            ov,
+            ob,
+            71777214294589695u64
+        ) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND) && |codec|::emit_i64_const(ov, ob, 8u64) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHL)
+            && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, t) && |codec|::emit_i64_const(ov, ob, 8u64) && |codec|::emit_u8(
+            ov,
+            ob,
+            |codec|::OP_I64_SHR_U
+        ) && |codec|::emit_i64_const(ov, ob, 71777214294589695u64) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND) && |codec|::emit_u8(
+            ov,
+            ob,
+            |codec|::OP_I64_OR
+        ) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, t);
+        let ok2: bool = ok1 && |codec|::emit_i64_const(ov, ob, 281470681808895u64) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_AND) && |codec|::emit_i64_const(
+            ov,
+            ob,
+            16u64
+        ) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHL) && |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, t) && |codec|::emit_i64_const(ov, ob, 16u64)
+            && |codec|::emit_u8(ov, ob, |codec|::OP_I64_SHR_U) && |codec|::emit_i64_const(ov, ob, 281470681808895u64) && |codec|::emit_u8(
+            ov,
+            ob,
+            |codec|::OP_I64_AND
+        ) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_OR);
+        ok2 && |codec|::emit_i64_const(ov, ob, 32u64) && |codec|::emit_u8(ov, ob, |codec|::OP_I64_ROTR) && emit_vset(ctx.dst_loc, ctx.dst_wty, ov, ob)
     }
 }
 
 // Binary packed-SIMD (`SIMD_PK_*`) -> Wasm 0xFD sub-opcode table (matches Rust wasm/src/simd.rs).
-public machine simd_pk_wasm_binop(pk: u64) -> u32 terminates? {
+public machine simd_pk_wasm_binop(
+    pk: u64
+) -> u32
+    terminates?
+{
     transition pk {
-        1  -> |codec|::SIMD_I16X8_ADD,
-        2  -> |codec|::SIMD_I16X8_SUB,
-        3  -> |codec|::SIMD_I8X16_ADD,
-        4  -> |codec|::SIMD_I16X8_MIN_S,
-        5  -> |codec|::SIMD_I16X8_GT_S,
-        6  -> |codec|::SIMD_V128_AND,
-        7  -> |codec|::SIMD_V128_ANDNOT,
+        1 -> |codec|::SIMD_I16X8_ADD,
+        2 -> |codec|::SIMD_I16X8_SUB,
+        3 -> |codec|::SIMD_I8X16_ADD,
+        4 -> |codec|::SIMD_I16X8_MIN_S,
+        5 -> |codec|::SIMD_I16X8_GT_S,
+        6 -> |codec|::SIMD_V128_AND,
+        7 -> |codec|::SIMD_V128_ANDNOT,
         10 -> |codec|::SIMD_I16X8_MUL,
         11 -> |codec|::SIMD_I8X16_SWIZZLE,
         12 -> |codec|::SIMD_V128_OR,
@@ -1819,14 +3079,18 @@ public machine simd_pk_wasm_binop(pk: u64) -> u32 terminates? {
 }
 
 // Unary packed-SIMD (`SIMD_PK_*`) -> Wasm 0xFD sub-opcode table.
-public machine simd_pk_wasm_unop(pk: u64) -> u32 terminates? {
+public machine simd_pk_wasm_unop(
+    pk: u64
+) -> u32
+    terminates?
+{
     transition pk {
-        8   -> |codec|::SIMD_I16X8_ABS,
-        16  -> |codec|::SIMD_I32X4_EXTEND_LOW_I16X8_S,
-        17  -> |codec|::SIMD_I32X4_EXTEND_HIGH_I16X8_S,
-        28  -> |codec|::SIMD_I16X8_EXTEND_LOW_I8X16_U,
-        44  -> |codec|::SIMD_I32X4_EXTEND_LOW_I16X8_S,
-        45  -> |codec|::SIMD_I32X4_EXTEND_HIGH_I16X8_S,
+        8 -> |codec|::SIMD_I16X8_ABS,
+        16 -> |codec|::SIMD_I32X4_EXTEND_LOW_I16X8_S,
+        17 -> |codec|::SIMD_I32X4_EXTEND_HIGH_I16X8_S,
+        28 -> |codec|::SIMD_I16X8_EXTEND_LOW_I8X16_U,
+        44 -> |codec|::SIMD_I32X4_EXTEND_LOW_I16X8_S,
+        45 -> |codec|::SIMD_I32X4_EXTEND_HIGH_I16X8_S,
         110 -> |codec|::SIMD_F32X4_SQRT,
         111 -> |codec|::SIMD_F64X2_SQRT,
         123 -> |codec|::SIMD_I8X16_ABS,
@@ -1834,34 +3098,40 @@ public machine simd_pk_wasm_unop(pk: u64) -> u32 terminates? {
         127 -> |codec|::SIMD_F32X4_CONVERT_I32X4_S,
         128 -> |codec|::SIMD_I32X4_TRUNC_SAT_F32X4_S,
         138 -> |codec|::SIMD_F32X4_NEG,
-        _   -> 0u32
+        _ -> 0u32
     }
 }
 
 // Immediate-shift packed-SIMD (`SIMD_PK_*`) -> Wasm 0xFD sub-opcode table.
-public machine simd_pk_wasm_shift_op(pk: u64) -> u32 terminates? {
+public machine simd_pk_wasm_shift_op(
+    pk: u64
+) -> u32
+    terminates?
+{
     transition pk {
-        15  -> |codec|::SIMD_I32X4_SHR_S,
-        21  -> |codec|::SIMD_I16X8_SHR_S,
-        60  -> |codec|::SIMD_I32X4_SHL,
-        61  -> |codec|::SIMD_I32X4_SHR_U,
+        15 -> |codec|::SIMD_I32X4_SHR_S,
+        21 -> |codec|::SIMD_I16X8_SHR_S,
+        60 -> |codec|::SIMD_I32X4_SHL,
+        61 -> |codec|::SIMD_I32X4_SHR_U,
         112 -> |codec|::SIMD_I16X8_SHL,
         113 -> |codec|::SIMD_I16X8_SHR_U,
         114 -> |codec|::SIMD_I64X2_SHL,
         115 -> |codec|::SIMD_I64X2_SHR_U,
-        _   -> 0u32
+        _ -> 0u32
     }
 }
 
-public machine simd_pk_wasm_shift_mask(pk: u64) -> u64 terminates? {
+public machine simd_pk_wasm_shift_mask(
+    pk: u64
+) -> u64
+    terminates?
+{
     transition pk {
-        21  -> 15,
+        21 -> 15,
         112 -> 15,
         113 -> 15,
         114 -> 63,
         115 -> 63,
-        _   -> 31
+        _ -> 31
     }
 }
-
-

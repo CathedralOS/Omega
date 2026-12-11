@@ -1,5 +1,5 @@
 // Pass 3 branch-condition fact tightening.
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_intervals.omg as cint;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_relations.omg as crel;
@@ -7,7 +7,7 @@ use pipeline/03_check/06_lowered-psi-to-checked-psi/check_ownership.omg as cown;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_crash_guards.omg as cguard;
 
 public machine tighten_branch(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     cond_v: u64,
     is_true: bool,
     cs: @mutable |cst|::CheckState
@@ -40,16 +40,16 @@ public machine tighten_branch(
     // whenever one disjunct is now provably false and all referenced places are unmodified since
     // entry, tighten the surviving disjunct.
     machine apply_entry_or_assumes(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
     )
         terminates?
     {
         let b1_first: u64 = ir.blocks[1].first_inst;
         let b1_cnt: u64 = ir.blocks[1].inst_count;
-        let b1_end0: u64 = match b1_first <= |fir|::MAX_INSTS && b1_cnt <= |fir|::MAX_INSTS - b1_first {
+        let b1_end0: u64 = match b1_first <= |psi|::MAX_INSTS && b1_cnt <= |psi|::MAX_INSTS - b1_first {
             true -> b1_first + b1_cnt,
-            _ -> |fir|::MAX_INSTS
+            _ -> |psi|::MAX_INSTS
         };
         let b1_end: u64 = match b1_end0 <= ir.inst_count {
             true -> b1_end0,
@@ -57,30 +57,30 @@ public machine tighten_branch(
         };
         walk_eoa(ir, b1_first, b1_end, cs);
         machine walk_eoa(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             k: u64,
             end_k: u64,
             cs: @mutable |cst|::CheckState
         )
             terminates?
         {
-            transition k < end_k && k < |fir|::MAX_INSTS && cs.blk_dead == 0 {
+            transition k < end_k && k < |psi|::MAX_INSTS && cs.blk_dead == 0 {
                 true -> step_eoa(ir, k, end_k, cs),
                 _ -> {
                 }
             }
         }
         machine step_eoa(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             k: u64,
             end_k: u64,
             cs: @mutable |cst|::CheckState
         )
-            requires k < |fir|::MAX_INSTS
+            requires k < |psi|::MAX_INSTS
             terminates?
         {
-            let ins: |fir|::Inst = ir.insts[k];
-            let is_a: bool = ins.op == |fir|::OP_ASSUME && (ir.inst_flags[k] & |fir|::INST_ERASED) != 0 && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS;
+            let ins: |psi|::Inst = ir.insts[k];
+            let is_a: bool = ins.op == |psi|::OP_ASSUME && (ir.inst_flags[k] & |psi|::INST_ERASED) != 0 && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS;
             match is_a {
                 true -> try_or_assume(ir, ins.arg0, cs),
                 _ -> {
@@ -91,18 +91,18 @@ public machine tighten_branch(
             }
         }
         machine try_or_assume(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             av: u64,
             cs: @mutable |cst|::CheckState
         )
-            requires av < |fir|::MAX_VALS
+            requires av < |psi|::MAX_VALS
             terminates?
         {
             mutable awl: [u64; 16];
             awl[0] = av;
             run_awl(ir, @mutable awl, 1, 0, cs);
             machine run_awl(
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 awl: @mutable [u64; 16],
                 cnt: u64,
                 steps: u64,
@@ -118,7 +118,7 @@ public machine tighten_branch(
                 }
             }
             machine pop_awl(
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 awl: @mutable [u64; 16],
                 ncnt: u64,
                 steps: u64,
@@ -128,28 +128,28 @@ public machine tighten_branch(
                 terminates?
             {
                 let v: u64 = awl[ncnt];
-                let di: u64 = match v > 0 && v < |fir|::MAX_VALS {
+                let di: u64 = match v > 0 && v < |psi|::MAX_VALS {
                     true -> ir.vals[v].def_inst,
                     _ -> 0
                 };
-                transition di > 0 && di < |fir|::MAX_INSTS {
+                transition di > 0 && di < |psi|::MAX_INSTS {
                     true -> step_awl(ir, awl, ncnt, steps, ir.insts[di], cs),
                     _ -> run_awl(ir, awl, ncnt, steps + 1, cs)
                 }
             }
             machine step_awl(
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 awl: @mutable [u64; 16],
                 ncnt: u64,
                 steps: u64,
-                ins: |fir|::Inst,
+                ins: |psi|::Inst,
                 cs: @mutable |cst|::CheckState
             )
                 requires ncnt < 16, steps < 16
                 terminates?
             {
                 transition {
-                    ins.op == |fir|::OP_LOG_AND && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> {
+                    ins.op == |psi|::OP_LOG_AND && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS -> {
                         let c1: u64 = match ncnt < 16 {
                             true -> {
                                 awl[ncnt] = ins.arg0;
@@ -166,7 +166,7 @@ public machine tighten_branch(
                         };
                         run_awl(ir, awl, c2, steps + 1, cs)
                     },
-                    ins.op == |fir|::OP_LOG_OR && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> {
+                    ins.op == |psi|::OP_LOG_OR && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS -> {
                         eval_or_disjuncts(ir, ins.arg0, ins.arg1, cs);
                         run_awl(ir, awl, ncnt, steps + 1, cs)
                     },
@@ -174,7 +174,7 @@ public machine tighten_branch(
                 }
             }
             machine eval_or_disjuncts(
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 a0: u64,
                 b0: u64,
                 cs: @mutable |cst|::CheckState
@@ -192,7 +192,7 @@ public machine tighten_branch(
                     }
                 }
                 machine flatten_or(
-                    ir: @|fir|::FlatIR,
+                    ir: @|psi|::TerminalMachine,
                     stk: @mutable [u64; 16],
                     sc: u64,
                     disj: @mutable [u64; 16],
@@ -209,7 +209,7 @@ public machine tighten_branch(
                     }
                 }
                 machine pop_or(
-                    ir: @|fir|::FlatIR,
+                    ir: @|psi|::TerminalMachine,
                     stk: @mutable [u64; 16],
                     nsc: u64,
                     disj: @mutable [u64; 16],
@@ -220,14 +220,14 @@ public machine tighten_branch(
                     terminates?
                 {
                     let v: u64 = stk[nsc];
-                    let di: u64 = match v > 0 && v < |fir|::MAX_VALS {
+                    let di: u64 = match v > 0 && v < |psi|::MAX_VALS {
                         true -> ir.vals[v].def_inst,
                         _ -> 0
                     };
-                    let is_or: bool = di > 0 && di < |fir|::MAX_INSTS && ir.insts[di].op == |fir|::OP_LOG_OR && ir.insts[di].arg0 > 0 && ir.insts[di].arg0 < |fir|::MAX_VALS
-                        && ir.insts[di].arg1 > 0 && ir.insts[di].arg1 < |fir|::MAX_VALS;
+                    let is_or: bool = di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_LOG_OR && ir.insts[di].arg0 > 0 && ir.insts[di].arg0 < |psi|::MAX_VALS
+                        && ir.insts[di].arg1 > 0 && ir.insts[di].arg1 < |psi|::MAX_VALS;
                     transition {
-                        is_or && di < |fir|::MAX_INSTS && nsc + 1 < 16 -> {
+                        is_or && di < |psi|::MAX_INSTS && nsc + 1 < 16 -> {
                             stk[nsc] = ir.insts[di].arg0;
                             stk[nsc + 1] = ir.insts[di].arg1;
                             flatten_or(ir, stk, nsc + 2, disj, dc, steps + 1)
@@ -240,7 +240,7 @@ public machine tighten_branch(
                     }
                 }
                 machine scan_disj(
-                    ir: @|fir|::FlatIR,
+                    ir: @|psi|::TerminalMachine,
                     disj: @[u64; 16],
                     dcnt: u64,
                     i: u64,
@@ -257,7 +257,7 @@ public machine tighten_branch(
                                 live_cnt == 0 -> {
                                     cs.blk_dead = 1;
                                 },
-                                live_cnt == 1 && surv > 0 && surv < |fir|::MAX_VALS -> apply_flat_wl(ir, surv, true, cs),
+                                live_cnt == 1 && surv > 0 && surv < |psi|::MAX_VALS -> apply_flat_wl(ir, surv, true, cs),
                                 _ -> {
                                 }
                             },
@@ -286,7 +286,7 @@ public machine tighten_branch(
             }
         }
         machine expr_intact(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             cs: @|cst|::CheckState,
             root_v: u64
         ) -> bool
@@ -296,7 +296,7 @@ public machine tighten_branch(
             ewl[0] = root_v;
             run_ewl(ir, cs, @mutable ewl, 1, 0)
             machine run_ewl(
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 cs: @|cst|::CheckState,
                 ewl: @mutable [u64; 16],
                 cnt: u64,
@@ -312,7 +312,7 @@ public machine tighten_branch(
                 }
             }
             machine pop_ewl(
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 cs: @|cst|::CheckState,
                 ewl: @mutable [u64; 16],
                 ncnt: u64,
@@ -322,38 +322,38 @@ public machine tighten_branch(
                 terminates?
             {
                 let v: u64 = ewl[ncnt];
-                let di: u64 = match v > 0 && v < |fir|::MAX_VALS {
+                let di: u64 = match v > 0 && v < |psi|::MAX_VALS {
                     true -> ir.vals[v].def_inst,
                     _ -> 0
                 };
-                transition di > 0 && di < |fir|::MAX_INSTS {
+                transition di > 0 && di < |psi|::MAX_INSTS {
                     true -> step_ewl(ir, cs, ewl, ncnt, steps, ir.insts[di]),
                     _ -> false
                 }
             }
             machine step_ewl(
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 cs: @|cst|::CheckState,
                 ewl: @mutable [u64; 16],
                 ncnt: u64,
                 steps: u64,
-                ins: |fir|::Inst
+                ins: |psi|::Inst
             ) -> bool
                 requires ncnt < 16, steps < 32
                 terminates?
             {
                 let op: u8 = ins.op;
                 let pid: u64 = ins.arg0;
-                let p_ok: bool = pid > 0 && pid < |fir|::MAX_PLACES && cs.place_ver[pid] == 0;
+                let p_ok: bool = pid > 0 && pid < |psi|::MAX_PLACES && cs.place_ver[pid] == 0;
                 transition {
-                    op == |fir|::OP_CONST_INT -> run_ewl(ir, cs, ewl, ncnt, steps + 1),
-                    (op == |fir|::OP_READ || op == |fir|::OP_FIELD_READ || op == |fir|::OP_DEREF_FIELD_READ || op == |fir|::OP_SLICE_LEN || op == |fir|::OP_GET_TAG || op == |fir|::OP_CASE_PAYLOAD) && p_ok ->
+                    op == |psi|::OP_CONST_INT -> run_ewl(ir, cs, ewl, ncnt, steps + 1),
+                    (op == |psi|::OP_READ || op == |psi|::OP_FIELD_READ || op == |psi|::OP_DEREF_FIELD_READ || op == |psi|::OP_SLICE_LEN || op == |psi|::OP_GET_TAG || op == |psi|::OP_CASE_PAYLOAD) && p_ok ->
                         run_ewl(ir, cs, ewl, ncnt, steps + 1),
-                    op == |fir|::OP_LOG_NOT || op == |fir|::OP_CAST || op == |fir|::OP_STRIP_DOMAIN || op == |fir|::OP_ADMIT_DOMAIN -> {
+                    op == |psi|::OP_LOG_NOT || op == |psi|::OP_CAST || op == |psi|::OP_STRIP_DOMAIN || op == |psi|::OP_ADMIT_DOMAIN -> {
                         ewl[ncnt] = ins.arg0;
                         run_ewl(ir, cs, ewl, ncnt + 1, steps + 1)
                     },
-                    (op == |fir|::OP_CMP_LT || op == |fir|::OP_CMP_LE || op == |fir|::OP_CMP_EQ || op == |fir|::OP_CMP_NEQ || op == |fir|::OP_LOG_AND || op == |fir|::OP_LOG_OR) && ncnt + 1 < 16 -> {
+                    (op == |psi|::OP_CMP_LT || op == |psi|::OP_CMP_LE || op == |psi|::OP_CMP_EQ || op == |psi|::OP_CMP_NEQ || op == |psi|::OP_LOG_AND || op == |psi|::OP_LOG_OR) && ncnt + 1 < 16 -> {
                         ewl[ncnt] = ins.arg0;
                         ewl[ncnt + 1] = ins.arg1;
                         run_ewl(ir, cs, ewl, ncnt + 2, steps + 1)
@@ -364,7 +364,7 @@ public machine tighten_branch(
         }
         // Returns 0 = unknown, 1 = provably false, 2 = provably true under current place/value bounds.
         machine eval_cur_bool(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             cs: @|cst|::CheckState,
             v: u64
         ) -> u8
@@ -372,32 +372,32 @@ public machine tighten_branch(
         {
             eval_eb2(ir, cs, v)
             machine eval_eb0(
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 cs: @|cst|::CheckState,
                 v: u64
             ) -> u8
                 terminates?
             {
-                transition v > 0 && v < |fir|::MAX_VALS {
+                transition v > 0 && v < |psi|::MAX_VALS {
                     true -> chk_eb0(ir, cs, v),
                     _ -> 0
                 }
             }
             machine chk_eb0(
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 cs: @|cst|::CheckState,
                 v: u64
             ) -> u8
-                requires v < |fir|::MAX_VALS
+                requires v < |psi|::MAX_VALS
                 terminates?
             {
                 let di: u64 = ir.vals[v].def_inst;
-                transition di > 0 && di < |fir|::MAX_INSTS {
+                transition di > 0 && di < |psi|::MAX_INSTS {
                     true -> {
-                        let ins: |fir|::Inst = ir.insts[di];
+                        let ins: |psi|::Inst = ir.insts[di];
                         let op: u8 = ins.op;
-                        match (op == |fir|::OP_CMP_LT || op == |fir|::OP_CMP_LE || op == |fir|::OP_CMP_EQ || op == |fir|::OP_CMP_NEQ) && ins.arg0 > 0
-                                && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS {
+                        match (op == |psi|::OP_CMP_LT || op == |psi|::OP_CMP_LE || op == |psi|::OP_CMP_EQ || op == |psi|::OP_CMP_NEQ) && ins.arg0 > 0
+                                && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS {
                             true -> eval_cmp_cur(ir, cs, op, ins.arg0, ins.arg1),
                             _ -> 0
                         }
@@ -406,37 +406,37 @@ public machine tighten_branch(
                 }
             }
             machine eval_eb1(
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 cs: @|cst|::CheckState,
                 v: u64
             ) -> u8
                 terminates?
             {
-                transition v > 0 && v < |fir|::MAX_VALS {
+                transition v > 0 && v < |psi|::MAX_VALS {
                     true -> chk_eb1(ir, cs, v),
                     _ -> 0
                 }
             }
             machine chk_eb1(
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 cs: @|cst|::CheckState,
                 v: u64
             ) -> u8
-                requires v < |fir|::MAX_VALS
+                requires v < |psi|::MAX_VALS
                 terminates?
             {
                 let di: u64 = ir.vals[v].def_inst;
-                transition di > 0 && di < |fir|::MAX_INSTS {
+                transition di > 0 && di < |psi|::MAX_INSTS {
                     true -> {
-                        let ins: |fir|::Inst = ir.insts[di];
+                        let ins: |psi|::Inst = ir.insts[di];
                         match ins.op {
-                            |fir|::OP_LOG_NOT ->
+                            |psi|::OP_LOG_NOT ->
                                 match eval_eb0(ir, cs, ins.arg0) {
                                     1 -> 2,
                                     2 -> 1,
                                     _ -> 0
                                 },
-                            |fir|::OP_LOG_AND -> {
+                            |psi|::OP_LOG_AND -> {
                                 let r0: u8 = eval_eb0(ir, cs, ins.arg0);
                                 let r1: u8 = eval_eb0(ir, cs, ins.arg1);
                                 match {
@@ -445,7 +445,7 @@ public machine tighten_branch(
                                     _ -> 0
                                 }
                             },
-                            |fir|::OP_LOG_OR -> {
+                            |psi|::OP_LOG_OR -> {
                                 let r0: u8 = eval_eb0(ir, cs, ins.arg0);
                                 let r1: u8 = eval_eb0(ir, cs, ins.arg1);
                                 match {
@@ -461,37 +461,37 @@ public machine tighten_branch(
                 }
             }
             machine eval_eb2(
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 cs: @|cst|::CheckState,
                 v: u64
             ) -> u8
                 terminates?
             {
-                transition v > 0 && v < |fir|::MAX_VALS {
+                transition v > 0 && v < |psi|::MAX_VALS {
                     true -> chk_eb2(ir, cs, v),
                     _ -> 0
                 }
             }
             machine chk_eb2(
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 cs: @|cst|::CheckState,
                 v: u64
             ) -> u8
-                requires v < |fir|::MAX_VALS
+                requires v < |psi|::MAX_VALS
                 terminates?
             {
                 let di: u64 = ir.vals[v].def_inst;
-                transition di > 0 && di < |fir|::MAX_INSTS {
+                transition di > 0 && di < |psi|::MAX_INSTS {
                     true -> {
-                        let ins: |fir|::Inst = ir.insts[di];
+                        let ins: |psi|::Inst = ir.insts[di];
                         match ins.op {
-                            |fir|::OP_LOG_NOT ->
+                            |psi|::OP_LOG_NOT ->
                                 match eval_eb1(ir, cs, ins.arg0) {
                                     1 -> 2,
                                     2 -> 1,
                                     _ -> 0
                                 },
-                            |fir|::OP_LOG_AND -> {
+                            |psi|::OP_LOG_AND -> {
                                 let r0: u8 = eval_eb1(ir, cs, ins.arg0);
                                 let r1: u8 = eval_eb1(ir, cs, ins.arg1);
                                 match {
@@ -500,7 +500,7 @@ public machine tighten_branch(
                                     _ -> 0
                                 }
                             },
-                            |fir|::OP_LOG_OR -> {
+                            |psi|::OP_LOG_OR -> {
                                 let r0: u8 = eval_eb1(ir, cs, ins.arg0);
                                 let r1: u8 = eval_eb1(ir, cs, ins.arg1);
                                 match {
@@ -516,15 +516,15 @@ public machine tighten_branch(
                 }
             }
             machine cur_lo(
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 cs: @|cst|::CheckState,
                 v: u64
             ) -> |cint|::SmOpt
-                requires v < |fir|::MAX_VALS
+                requires v < |psi|::MAX_VALS
                 terminates?
             {
                 let di: u64 = ir.vals[v].def_inst;
-                let has_di: bool = di > 0 && di < |fir|::MAX_INSTS;
+                let has_di: bool = di > 0 && di < |psi|::MAX_INSTS;
                 let op: u8 = match has_di {
                     true -> ir.insts[di].op,
                     _ -> 0
@@ -537,20 +537,20 @@ public machine tighten_branch(
                     true -> ir.insts[di].arg1,
                     _ -> 0
                 };
-                let base: u64 = match (op == |fir|::OP_READ || op == |fir|::OP_FIELD_READ || op == |fir|::OP_DEREF_FIELD_READ) && pid > 0 && pid < |fir|::MAX_PLACES {
+                let base: u64 = match (op == |psi|::OP_READ || op == |psi|::OP_FIELD_READ || op == |psi|::OP_DEREF_FIELD_READ) && pid > 0 && pid < |psi|::MAX_PLACES {
                     true -> |cint|::place_slot(ir, pid),
                     _ -> 0
                 };
-                let sl: u64 = match op == |fir|::OP_READ {
+                let sl: u64 = match op == |psi|::OP_READ {
                     true -> base,
                     _ ->
-                        match (op == |fir|::OP_FIELD_READ || op == |fir|::OP_DEREF_FIELD_READ) && base > 0 && base < 128 && fidx < 128 && base + fidx < |fir|::MAX_PLACES {
+                        match (op == |psi|::OP_FIELD_READ || op == |psi|::OP_DEREF_FIELD_READ) && base > 0 && base < 128 && fidx < 128 && base + fidx < |psi|::MAX_PLACES {
                             true -> base + fidx,
                             _ -> 0
                         }
                 };
                 transition {
-                    sl > 0 && sl < |fir|::MAX_PLACES && cs.place_live[sl] == 1 ->
+                    sl > 0 && sl < |psi|::MAX_PLACES && cs.place_live[sl] == 1 ->
                         |cint|::SmOpt {
                             ok: true,
                             val: |cint|::SmInt { neg: cs.place_lo_neg[sl], mag: cs.place_lo[sl] }
@@ -563,15 +563,15 @@ public machine tighten_branch(
                 }
             }
             machine cur_hi(
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 cs: @|cst|::CheckState,
                 v: u64
             ) -> |cint|::SmOpt
-                requires v < |fir|::MAX_VALS
+                requires v < |psi|::MAX_VALS
                 terminates?
             {
                 let di: u64 = ir.vals[v].def_inst;
-                let has_di: bool = di > 0 && di < |fir|::MAX_INSTS;
+                let has_di: bool = di > 0 && di < |psi|::MAX_INSTS;
                 let op: u8 = match has_di {
                     true -> ir.insts[di].op,
                     _ -> 0
@@ -584,20 +584,20 @@ public machine tighten_branch(
                     true -> ir.insts[di].arg1,
                     _ -> 0
                 };
-                let base: u64 = match (op == |fir|::OP_READ || op == |fir|::OP_FIELD_READ || op == |fir|::OP_DEREF_FIELD_READ) && pid > 0 && pid < |fir|::MAX_PLACES {
+                let base: u64 = match (op == |psi|::OP_READ || op == |psi|::OP_FIELD_READ || op == |psi|::OP_DEREF_FIELD_READ) && pid > 0 && pid < |psi|::MAX_PLACES {
                     true -> |cint|::place_slot(ir, pid),
                     _ -> 0
                 };
-                let sl: u64 = match op == |fir|::OP_READ {
+                let sl: u64 = match op == |psi|::OP_READ {
                     true -> base,
                     _ ->
-                        match (op == |fir|::OP_FIELD_READ || op == |fir|::OP_DEREF_FIELD_READ) && base > 0 && base < 128 && fidx < 128 && base + fidx < |fir|::MAX_PLACES {
+                        match (op == |psi|::OP_FIELD_READ || op == |psi|::OP_DEREF_FIELD_READ) && base > 0 && base < 128 && fidx < 128 && base + fidx < |psi|::MAX_PLACES {
                             true -> base + fidx,
                             _ -> 0
                         }
                 };
                 transition {
-                    sl > 0 && sl < |fir|::MAX_PLACES && cs.place_live[sl] == 1 ->
+                    sl > 0 && sl < |psi|::MAX_PLACES && cs.place_live[sl] == 1 ->
                         |cint|::SmOpt {
                             ok: true,
                             val: |cint|::SmInt { neg: cs.place_hi_neg[sl], mag: cs.place_hi[sl] }
@@ -610,25 +610,25 @@ public machine tighten_branch(
                 }
             }
             machine eval_tag_cmp(
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 cs: @|cst|::CheckState,
                 op: u8,
                 tv: u64,
                 cv: u64
             ) -> u8
-                requires tv < |fir|::MAX_VALS, cv < |fir|::MAX_VALS
+                requires tv < |psi|::MAX_VALS, cv < |psi|::MAX_VALS
                 terminates?
             {
                 let dtv: u64 = ir.vals[tv].def_inst;
-                let is_gt: bool = dtv > 0 && dtv < |fir|::MAX_INSTS && ir.insts[dtv].op == |fir|::OP_GET_TAG;
-                let tpid: u64 = match is_gt && dtv < |fir|::MAX_INSTS {
+                let is_gt: bool = dtv > 0 && dtv < |psi|::MAX_INSTS && ir.insts[dtv].op == |psi|::OP_GET_TAG;
+                let tpid: u64 = match is_gt && dtv < |psi|::MAX_INSTS {
                     true -> ir.insts[dtv].arg0,
                     _ -> 0
                 };
                 let clo: |cint|::SmOpt = cur_lo(ir, cs, cv);
                 let chi: |cint|::SmOpt = cur_hi(ir, cs, cv);
                 let c_ok: bool = clo.ok && chi.ok && clo.val.neg == 0 && |cint|::sm_eq(clo.val, chi.val) && clo.val.mag < 64;
-                transition tpid > 0 && tpid < |fir|::MAX_PLACES && c_ok && (op == |fir|::OP_CMP_EQ || op == |fir|::OP_CMP_NEQ) {
+                transition tpid > 0 && tpid < |psi|::MAX_PLACES && c_ok && (op == |psi|::OP_CMP_EQ || op == |psi|::OP_CMP_NEQ) {
                     true -> {
                         let pcv: |cst|::CaseValue = cs.place_case[tpid];
                         let km: u64 = |cint|::known_tags(cs, pcv, 1, |cint|::possible_tags(pcv.mask));
@@ -639,7 +639,7 @@ public machine tighten_branch(
                         let bit: u64 = 1u64 << clo.val.mag;
                         let absent: bool = eff_m != 0 && (eff_m & bit) == 0;
                         let exact: bool = eff_m != 0 && eff_m == bit;
-                        match op == |fir|::OP_CMP_EQ {
+                        match op == |psi|::OP_CMP_EQ {
                             true ->
                                 match {
                                     absent -> 1,
@@ -658,13 +658,13 @@ public machine tighten_branch(
                 }
             }
             machine eval_cmp_cur(
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 cs: @|cst|::CheckState,
                 op: u8,
                 a: u64,
                 b: u64
             ) -> u8
-                requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS
+                requires a < |psi|::MAX_VALS, b < |psi|::MAX_VALS
                 terminates?
             {
                 let tc1: u8 = eval_tag_cmp(ir, cs, op, a, b);
@@ -681,25 +681,25 @@ public machine tighten_branch(
                     !(la.ok && ha.ok && lb.ok && hb.ok) -> 0,
                     _ ->
                         match op {
-                            |fir|::OP_CMP_LE ->
+                            |psi|::OP_CMP_LE ->
                                 match {
                                     |cint|::sm_lt(hb.val, la.val) -> 1,
                                     |cint|::sm_le(ha.val, lb.val) -> 2,
                                     _ -> 0
                                 },
-                            |fir|::OP_CMP_LT ->
+                            |psi|::OP_CMP_LT ->
                                 match {
                                     |cint|::sm_le(hb.val, la.val) -> 1,
                                     |cint|::sm_lt(ha.val, lb.val) -> 2,
                                     _ -> 0
                                 },
-                            |fir|::OP_CMP_EQ ->
+                            |psi|::OP_CMP_EQ ->
                                 match {
                                     |cint|::sm_lt(ha.val, lb.val) || |cint|::sm_lt(hb.val, la.val) -> 1,
                                     |cint|::sm_eq(la.val, ha.val) && |cint|::sm_eq(lb.val, hb.val) && |cint|::sm_eq(la.val, lb.val) -> 2,
                                     _ -> 0
                                 },
-                            |fir|::OP_CMP_NEQ ->
+                            |psi|::OP_CMP_NEQ ->
                                 match {
                                     |cint|::sm_eq(la.val, ha.val) && |cint|::sm_eq(lb.val, hb.val) && |cint|::sm_eq(la.val, lb.val) -> 1,
                                     |cint|::sm_lt(ha.val, lb.val) || |cint|::sm_lt(hb.val, la.val) -> 2,
@@ -858,7 +858,7 @@ public machine tighten_branch(
     }
 
     machine step_chain(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cv: u64,
         is_t: bool,
         depth: u64,
@@ -872,7 +872,7 @@ public machine tighten_branch(
             }
         }
         machine do_sc(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             cv: u64,
             is_t: bool,
             depth: u64,
@@ -889,7 +889,7 @@ public machine tighten_branch(
     }
 
     machine step(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cv: u64,
         is_t: bool,
         cs: @mutable |cst|::CheckState
@@ -902,7 +902,7 @@ public machine tighten_branch(
         }
     }
     machine check_static(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cv: u64,
         is_t: bool,
         cs: @mutable |cst|::CheckState
@@ -918,7 +918,7 @@ public machine tighten_branch(
         }
     }
     machine narrow_self_and_def(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cv: u64,
         is_t: bool,
         cs: @mutable |cst|::CheckState
@@ -953,7 +953,7 @@ public machine tighten_branch(
         0
     }
     machine load_def(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cv: u64,
         is_t: bool,
         cs: @mutable |cst|::CheckState
@@ -962,52 +962,52 @@ public machine tighten_branch(
         terminates?
     {
         let di: u64 = ir.vals[cv].def_inst;
-        transition di > 0 && di < |fir|::MAX_INSTS {
+        transition di > 0 && di < |psi|::MAX_INSTS {
             true -> inspect_cmp(ir, di, is_t, cs),
             _ -> 0
         }
     }
     machine inspect_cmp(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         di: u64,
         is_t: bool,
         cs: @mutable |cst|::CheckState
     ) -> u64
-        requires di < |fir|::MAX_INSTS
+        requires di < |psi|::MAX_INSTS
         terminates?
     {
-        let ins: |fir|::Inst = ir.insts[di];
+        let ins: |psi|::Inst = ir.insts[di];
         transition {
-            ins.op == |fir|::OP_MATH_APP && is_t -> {
+            ins.op == |psi|::OP_MATH_APP && is_t -> {
                 |cown|::record_math_app_fact(ir, ins.arg0, ins.arg1, ins.imm, cs);
                 0
             },
-            ins.op == |fir|::OP_BYTE_OBS && ins.dst > 0 && ins.dst < 1024 -> |cown|::record_bobs_from_val(ins.dst, ins.imm, is_t, cs),
-            ins.op == |fir|::OP_FCLASS && ins.imm == |fir|::FCLASS_IS_FINITE && is_t && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS ->
+            ins.op == |psi|::OP_BYTE_OBS && ins.dst > 0 && ins.dst < 1024 -> |cown|::record_bobs_from_val(ins.dst, ins.imm, is_t, cs),
+            ins.op == |psi|::OP_FCLASS && ins.imm == |psi|::FCLASS_IS_FINITE && is_t && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS ->
                 establish_finite_val(ir, ins.arg0, cs),
-            ins.op == |fir|::OP_FCMP && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS ->
+            ins.op == |psi|::OP_FCMP && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS ->
                 tighten_fcmp(ir, ins.imm, ins.arg0, ins.arg1, is_t, cs),
-            ins.op == |fir|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> invert_not(ir, ins.arg0, !is_t, cs),
-            is_t && ins.op == |fir|::OP_LOG_AND -> tighten_and(ir, ins.arg0, ins.arg1, cs),
-            ins.op == |fir|::OP_READ && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES -> tighten_read_cond(ir, di, ins.arg0, is_t, cs),
-            is_t && ins.op == |fir|::OP_LOG_OR && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS ->
+            ins.op == |psi|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS -> invert_not(ir, ins.arg0, !is_t, cs),
+            is_t && ins.op == |psi|::OP_LOG_AND -> tighten_and(ir, ins.arg0, ins.arg1, cs),
+            ins.op == |psi|::OP_READ && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES -> tighten_read_cond(ir, di, ins.arg0, is_t, cs),
+            is_t && ins.op == |psi|::OP_LOG_OR && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS ->
                 tighten_or_true(ir, ins.arg0, ins.arg1, cs),
-            !is_t && ins.op == |fir|::OP_LOG_OR && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS ->
+            !is_t && ins.op == |psi|::OP_LOG_OR && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS ->
                 tighten_or_false(ir, ins.arg0, ins.arg1, cs),
-            !is_t && ins.op == |fir|::OP_LOG_AND && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS ->
+            !is_t && ins.op == |psi|::OP_LOG_AND && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS ->
                 tighten_and_false(ir, ins.arg0, ins.arg1, cs),
-            ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> apply_ret(ir, ins.op, ins.arg0, ins.arg1, is_t, cs),
+            ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS -> apply_ret(ir, ins.op, ins.arg0, ins.arg1, is_t, cs),
             _ -> 0
         }
     }
     machine tighten_read_cond(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         di: u64,
         pid: u64,
         is_t: bool,
         cs: @mutable |cst|::CheckState
     ) -> u64
-        requires di < |fir|::MAX_INSTS, pid < |fir|::MAX_PLACES
+        requires di < |psi|::MAX_INSTS, pid < |psi|::MAX_PLACES
         terminates?
     {
         let sc_r: u64 = match {
@@ -1025,7 +1025,7 @@ public machine tighten_branch(
             _ -> 0
         };
         let sl: u64 = |cint|::place_slot(ir, pid);
-        match sl > 0 && sl < |fir|::MAX_PLACES && cs.place_live[sl] == 1 {
+        match sl > 0 && sl < |psi|::MAX_PLACES && cs.place_live[sl] == 1 {
             true -> {
                 let bv: u64 = match is_t {
                     true -> 1,
@@ -1040,7 +1040,7 @@ public machine tighten_branch(
             _ -> {
             }
         };
-        let pv: u64 = match sl > 0 && sl < |fir|::MAX_PLACES {
+        let pv: u64 = match sl > 0 && sl < |psi|::MAX_PLACES {
             true -> cs.place_val[sl],
             _ -> 0
         };
@@ -1051,17 +1051,17 @@ public machine tighten_branch(
         }
     }
     machine establish_finite_val(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         vid: u64,
         cs: @mutable |cst|::CheckState
     ) -> u64
-        requires vid < |fir|::MAX_VALS
+        requires vid < |psi|::MAX_VALS
         terminates?
     {
         |cint|::tb_log_val(cs, vid);
         cs.val_flt_flags[vid] = cs.val_flt_flags[vid] | |cst|::FLT_KNOWN_FINITE;
         let di: u64 = ir.vals[vid].def_inst;
-        match di > 0 && di < |fir|::MAX_INSTS {
+        match di > 0 && di < |psi|::MAX_INSTS {
             true -> prop_place(ir, di, vid, cs),
             _ -> {
             }
@@ -1071,34 +1071,34 @@ public machine tighten_branch(
     // Sound IEEE 754 ordered float branch tightening: only tightens ordered comparisons when true,
     // or `!(a != b)` (which implies both operands are non-NaN and numerically equal).
     machine tighten_fcmp(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cmp_op: u64,
         a: u64,
         b: u64,
         is_t: bool,
         cs: @mutable |cst|::CheckState
     ) -> u64
-        requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS
+        requires a < |psi|::MAX_VALS, b < |psi|::MAX_VALS
         terminates?
     {
-        let is_f64: bool = ir.vals[a].type_id == |fir|::TY_F64 || ir.vals[b].type_id == |fir|::TY_F64;
-        let is_f32: bool = ir.vals[a].type_id == |fir|::TY_F32 || ir.vals[b].type_id == |fir|::TY_F32;
+        let is_f64: bool = ir.vals[a].type_id == |psi|::TY_F64 || ir.vals[b].type_id == |psi|::TY_F64;
+        let is_f32: bool = ir.vals[a].type_id == |psi|::TY_F32 || ir.vals[b].type_id == |psi|::TY_F32;
         match is_f64 != is_f32 {
             true ->
                 match {
-                    is_t && cmp_op == |fir|::FCMP_LT -> {
+                    is_t && cmp_op == |psi|::FCMP_LT -> {
                         tighten_fcmp_le(ir, a, b, true, is_f64, cs);
                     },
-                    is_t && cmp_op == |fir|::FCMP_LE -> {
+                    is_t && cmp_op == |psi|::FCMP_LE -> {
                         tighten_fcmp_le(ir, a, b, false, is_f64, cs);
                     },
-                    is_t && cmp_op == |fir|::FCMP_GT -> {
+                    is_t && cmp_op == |psi|::FCMP_GT -> {
                         tighten_fcmp_le(ir, b, a, true, is_f64, cs);
                     },
-                    is_t && cmp_op == |fir|::FCMP_GE -> {
+                    is_t && cmp_op == |psi|::FCMP_GE -> {
                         tighten_fcmp_le(ir, b, a, false, is_f64, cs);
                     },
-                    (is_t && cmp_op == |fir|::FCMP_EQ) || (!is_t && cmp_op == |fir|::FCMP_NEQ) -> {
+                    (is_t && cmp_op == |psi|::FCMP_EQ) || (!is_t && cmp_op == |psi|::FCMP_NEQ) -> {
                         tighten_fcmp_le(ir, a, b, false, is_f64, cs);
                         tighten_fcmp_le(ir, b, a, false, is_f64, cs);
                     },
@@ -1112,14 +1112,14 @@ public machine tighten_branch(
         0
     }
     machine tighten_fcmp_le(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         lhs: u64,
         rhs: u64,
         strict: bool,
         is_f64: bool,
         cs: @mutable |cst|::CheckState
     )
-        requires lhs < |fir|::MAX_VALS, rhs < |fir|::MAX_VALS
+        requires lhs < |psi|::MAX_VALS, rhs < |psi|::MAX_VALS
         terminates?
     {
         ensure_val_known(ir, lhs, cs);
@@ -1144,14 +1144,14 @@ public machine tighten_branch(
         };
     }
     machine raise_flt_lo(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         dst: u64,
         bound: u64,
         strict: bool,
         is_f64: bool,
         cs: @mutable |cst|::CheckState
     )
-        requires dst < |fir|::MAX_VALS
+        requires dst < |psi|::MAX_VALS
         terminates?
     {
         let is_const: bool = (cs.val_flt_flags[dst] & |cst|::FLT_KNOWN_CONST) != 0;
@@ -1209,14 +1209,14 @@ public machine tighten_branch(
         };
     }
     machine lower_flt_hi(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         dst: u64,
         bound: u64,
         strict: bool,
         is_f64: bool,
         cs: @mutable |cst|::CheckState
     )
-        requires dst < |fir|::MAX_VALS
+        requires dst < |psi|::MAX_VALS
         terminates?
     {
         let is_const: bool = (cs.val_flt_flags[dst] & |cst|::FLT_KNOWN_CONST) != 0;
@@ -1274,32 +1274,32 @@ public machine tighten_branch(
         };
     }
     machine prop_place(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         di: u64,
         vid: u64,
         cs: @mutable |cst|::CheckState
     )
-        requires di < |fir|::MAX_INSTS, vid < |fir|::MAX_VALS
+        requires di < |psi|::MAX_INSTS, vid < |psi|::MAX_VALS
         terminates?
     {
-        let ins: |fir|::Inst = ir.insts[di];
-        match ins.op == |fir|::OP_READ && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES {
+        let ins: |psi|::Inst = ir.insts[di];
+        match ins.op == |psi|::OP_READ && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES {
             true -> mark_pv(ir, ins.arg0, vid, cs),
             _ -> {
             }
         };
     }
     machine mark_pv(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         pid: u64,
         vid: u64,
         cs: @mutable |cst|::CheckState
     )
-        requires pid < |fir|::MAX_PLACES, vid < |fir|::MAX_VALS
+        requires pid < |psi|::MAX_PLACES, vid < |psi|::MAX_VALS
         terminates?
     {
         let sl: u64 = |cint|::place_slot(ir, pid);
-        match sl > 0 && sl < |fir|::MAX_PLACES {
+        match sl > 0 && sl < |psi|::MAX_PLACES {
             true -> {
                 let pv: u64 = cs.place_val[sl];
                 match pv > 0 && pv < 1024 {
@@ -1318,7 +1318,7 @@ public machine tighten_branch(
         };
     }
     machine prev_non_nop(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         k: u64
     ) -> u64
         terminates?
@@ -1328,25 +1328,25 @@ public machine tighten_branch(
             _ -> 0
         }
         machine chk_n(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             k: u64
         ) -> u64
             requires k > 0, k < 1024
             terminates?
         {
-            transition ir.insts[k].op == |fir|::OP_NOP {
+            transition ir.insts[k].op == |psi|::OP_NOP {
                 true -> prev_non_nop(ir, k - 1),
                 _ -> k
             }
         }
     }
     machine tighten_sc_and(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         di: u64,
         res_p: u64,
         cs: @mutable |cst|::CheckState
     ) -> u64
-        requires di >= 3, di < |fir|::MAX_INSTS
+        requires di >= 3, di < |psi|::MAX_INSTS
         terminates?
     {
         let jmp_k: u64 = prev_non_nop(ir, di - 1);
@@ -1354,14 +1354,14 @@ public machine tighten_branch(
             true -> prev_non_nop(ir, jmp_k - 1),
             _ -> 0
         };
-        let ok_pat: bool = res_p > 0 && jmp_k > 0 && jmp_k < 1024 && ir.insts[jmp_k].op == |fir|::OP_JUMP && st_k >= 2 && st_k < 1024 && ir.insts[st_k].op == |fir|::OP_STORE
+        let ok_pat: bool = res_p > 0 && jmp_k > 0 && jmp_k < 1024 && ir.insts[jmp_k].op == |psi|::OP_JUMP && st_k >= 2 && st_k < 1024 && ir.insts[st_k].op == |psi|::OP_STORE
             && ir.insts[st_k].dst == res_p;
         transition ok_pat && jmp_k < 1024 && st_k >= 2 && st_k < 1024 {
             true -> find_init(ir, st_k, res_p, ir.insts[jmp_k].arg0, ir.insts[st_k].arg0, st_k - 1, 0, cs),
             _ -> 0
         }
         machine find_init(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             st_k: u64,
             res_p: u64,
             join_blk: u64,
@@ -1373,7 +1373,7 @@ public machine tighten_branch(
             requires st_k >= 2, st_k < 1024, k < 1024
             terminates?
         {
-            let is_init: bool = k > 0 && ir.insts[k].op == |fir|::OP_STORE && ir.insts[k].dst == res_p;
+            let is_init: bool = k > 0 && ir.insts[k].op == |psi|::OP_STORE && ir.insts[k].dst == res_p;
             transition {
                 is_init -> verify_zero_init(ir, st_k, join_blk, rhs_v, k, ir.insts[k].arg0, cs),
                 k > 1 && steps < 192 -> find_init(ir, st_k, res_p, join_blk, rhs_v, k - 1, steps + 1, cs),
@@ -1381,7 +1381,7 @@ public machine tighten_branch(
             }
         }
         machine verify_zero_init(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             st_k: u64,
             join_blk: u64,
             rhs_v: u64,
@@ -1396,14 +1396,14 @@ public machine tighten_branch(
                 true -> ir.vals[init_v].def_inst,
                 _ -> 0
             };
-            let is_z: bool = vdi > 0 && vdi < 1024 && ir.insts[vdi].op == |fir|::OP_CONST_INT && ir.insts[vdi].imm == 0;
+            let is_z: bool = vdi > 0 && vdi < 1024 && ir.insts[vdi].op == |psi|::OP_CONST_INT && ir.insts[vdi].imm == 0;
             transition is_z && init_k + 1 < 1024 {
                 true -> walk_branches(ir, st_k, join_blk, rhs_v, init_k + 1, 0, cs),
                 _ -> 0
             }
         }
         machine walk_branches(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             st_k: u64,
             join_blk: u64,
             rhs_v: u64,
@@ -1420,7 +1420,7 @@ public machine tighten_branch(
             }
         }
         machine peel_all(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             cv: u64,
             depth: u64,
             cs: @mutable |cst|::CheckState
@@ -1433,7 +1433,7 @@ public machine tighten_branch(
                 }
             }
             machine do_pa(
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 cv: u64,
                 depth: u64,
                 cs: @mutable |cst|::CheckState
@@ -1448,7 +1448,7 @@ public machine tighten_branch(
             }
         }
         machine check_br(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             st_k: u64,
             join_blk: u64,
             rhs_v: u64,
@@ -1459,7 +1459,7 @@ public machine tighten_branch(
             requires st_k >= 2, st_k < 1024, k < 1024
             terminates?
         {
-            let is_sc_br: bool = ir.insts[k].op == |fir|::OP_BRANCH && ir.insts[k].imm == join_blk;
+            let is_sc_br: bool = ir.insts[k].op == |psi|::OP_BRANCH && ir.insts[k].imm == join_blk;
             let cv: u64 = match is_sc_br {
                 true -> ir.insts[k].arg0,
                 _ -> 0
@@ -1475,7 +1475,7 @@ public machine tighten_branch(
             }
         }
         machine finish_sc(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             rhs_v: u64,
             first_cv: u64,
             cs: @mutable |cst|::CheckState
@@ -1486,7 +1486,7 @@ public machine tighten_branch(
             first_cv
         }
         machine peel_conj(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             cv: u64,
             cs: @mutable |cst|::CheckState
         ) -> u64
@@ -1498,7 +1498,7 @@ public machine tighten_branch(
             }
         }
         machine inspect_conj(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             cv: u64,
             cs: @mutable |cst|::CheckState
         ) -> u64
@@ -1512,7 +1512,7 @@ public machine tighten_branch(
             }
         }
         machine step_conj(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             cv: u64,
             cdi: u64,
             cs: @mutable |cst|::CheckState
@@ -1520,14 +1520,14 @@ public machine tighten_branch(
             requires cv < 1024, cdi < 1024
             terminates?
         {
-            let cins: |fir|::Inst = ir.insts[cdi];
-            transition cins.op == |fir|::OP_LOG_AND {
+            let cins: |psi|::Inst = ir.insts[cdi];
+            transition cins.op == |psi|::OP_LOG_AND {
                 true -> split_conj(ir, cins.arg0, cins.arg1, cs),
                 _ -> do_leaf(ir, cv, cs)
             }
         }
         machine split_conj(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             a: u64,
             b: u64,
             cs: @mutable |cst|::CheckState
@@ -1538,7 +1538,7 @@ public machine tighten_branch(
             a
         }
         machine do_leaf(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             cv: u64,
             cs: @mutable |cst|::CheckState
         ) -> u64
@@ -1553,12 +1553,12 @@ public machine tighten_branch(
     // and the final arm stores rhs_v into res_p before jumping to join_blk.
     // When res_p == 0, every short-circuit condition AND rhs_v must be FALSE.
     machine tighten_sc_or_false(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         di: u64,
         res_p: u64,
         cs: @mutable |cst|::CheckState
     ) -> u64
-        requires di >= 3, di < |fir|::MAX_INSTS
+        requires di >= 3, di < |psi|::MAX_INSTS
         terminates?
     {
         let jmp_k: u64 = prev_non_nop(ir, di - 1);
@@ -1566,14 +1566,14 @@ public machine tighten_branch(
             true -> prev_non_nop(ir, jmp_k - 1),
             _ -> 0
         };
-        let ok_pat: bool = res_p > 0 && jmp_k > 0 && jmp_k < 1024 && ir.insts[jmp_k].op == |fir|::OP_JUMP && st_k >= 2 && st_k < 1024 && ir.insts[st_k].op == |fir|::OP_STORE
+        let ok_pat: bool = res_p > 0 && jmp_k > 0 && jmp_k < 1024 && ir.insts[jmp_k].op == |psi|::OP_JUMP && st_k >= 2 && st_k < 1024 && ir.insts[st_k].op == |psi|::OP_STORE
             && ir.insts[st_k].dst == res_p;
         transition ok_pat && jmp_k < 1024 && st_k >= 2 && st_k < 1024 {
             true -> find_init_o(ir, st_k, res_p, ir.insts[jmp_k].arg0, ir.insts[st_k].arg0, st_k - 1, 0, cs),
             _ -> 0
         }
         machine find_init_o(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             st_k: u64,
             res_p: u64,
             join_blk: u64,
@@ -1585,7 +1585,7 @@ public machine tighten_branch(
             requires st_k >= 2, st_k < 1024, k < 1024
             terminates?
         {
-            let is_init: bool = k > 0 && ir.insts[k].op == |fir|::OP_STORE && ir.insts[k].dst == res_p;
+            let is_init: bool = k > 0 && ir.insts[k].op == |psi|::OP_STORE && ir.insts[k].dst == res_p;
             transition {
                 is_init -> verify_one_init(ir, st_k, join_blk, rhs_v, k, ir.insts[k].arg0, cs),
                 k > 1 && steps < 192 -> find_init_o(ir, st_k, res_p, join_blk, rhs_v, k - 1, steps + 1, cs),
@@ -1593,7 +1593,7 @@ public machine tighten_branch(
             }
         }
         machine verify_one_init(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             st_k: u64,
             join_blk: u64,
             rhs_v: u64,
@@ -1608,14 +1608,14 @@ public machine tighten_branch(
                 true -> ir.vals[init_v].def_inst,
                 _ -> 0
             };
-            let is_one: bool = vdi > 0 && vdi < 1024 && ir.insts[vdi].op == |fir|::OP_CONST_INT && ir.insts[vdi].imm == 1;
+            let is_one: bool = vdi > 0 && vdi < 1024 && ir.insts[vdi].op == |psi|::OP_CONST_INT && ir.insts[vdi].imm == 1;
             transition is_one && init_k + 1 < 1024 {
                 true -> walk_br_o(ir, st_k, join_blk, rhs_v, init_k + 1, 0, cs),
                 _ -> 0
             }
         }
         machine walk_br_o(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             st_k: u64,
             join_blk: u64,
             rhs_v: u64,
@@ -1632,7 +1632,7 @@ public machine tighten_branch(
             }
         }
         machine peel_all_f(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             cv: u64,
             depth: u64,
             cs: @mutable |cst|::CheckState
@@ -1645,7 +1645,7 @@ public machine tighten_branch(
                 }
             }
             machine do_pf(
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 cv: u64,
                 depth: u64,
                 cs: @mutable |cst|::CheckState
@@ -1660,7 +1660,7 @@ public machine tighten_branch(
             }
         }
         machine check_br_o(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             st_k: u64,
             join_blk: u64,
             rhs_v: u64,
@@ -1671,7 +1671,7 @@ public machine tighten_branch(
             requires st_k >= 2, st_k < 1024, k < 1024
             terminates?
         {
-            let is_sc_br: bool = ir.insts[k].op == |fir|::OP_BRANCH && ir.insts[k].arg1 == join_blk;
+            let is_sc_br: bool = ir.insts[k].op == |psi|::OP_BRANCH && ir.insts[k].arg1 == join_blk;
             let cv: u64 = match is_sc_br {
                 true -> ir.insts[k].arg0,
                 _ -> 0
@@ -1687,7 +1687,7 @@ public machine tighten_branch(
             }
         }
         machine finish_sc_o(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             rhs_v: u64,
             first_cv: u64,
             cs: @mutable |cst|::CheckState
@@ -1698,7 +1698,7 @@ public machine tighten_branch(
             first_cv
         }
         machine peel_disj(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             cv: u64,
             cs: @mutable |cst|::CheckState
         ) -> u64
@@ -1710,7 +1710,7 @@ public machine tighten_branch(
             }
         }
         machine inspect_disj(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             cv: u64,
             cs: @mutable |cst|::CheckState
         ) -> u64
@@ -1724,7 +1724,7 @@ public machine tighten_branch(
             }
         }
         machine step_disj(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             cv: u64,
             cdi: u64,
             cs: @mutable |cst|::CheckState
@@ -1732,26 +1732,26 @@ public machine tighten_branch(
             requires cv < 1024, cdi < 1024
             terminates?
         {
-            let cins: |fir|::Inst = ir.insts[cdi];
-            transition cins.op == |fir|::OP_LOG_OR && cins.arg1 > 0 && cins.arg1 < 1024 {
+            let cins: |psi|::Inst = ir.insts[cdi];
+            transition cins.op == |psi|::OP_LOG_OR && cins.arg1 > 0 && cins.arg1 < 1024 {
                 true -> split_disj(ir, cins.arg0, cins.arg1, cs),
                 _ -> do_leaf_f(ir, cv, cs)
             }
         }
         machine split_disj(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             a: u64,
             b: u64,
             cs: @mutable |cst|::CheckState
         ) -> u64
-            requires b < |fir|::MAX_VALS
+            requires b < |psi|::MAX_VALS
             terminates?
         {
             _ = tighten_leaf_dir(ir, b, false, cs);
             a
         }
         machine do_leaf_f(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             cv: u64,
             cs: @mutable |cst|::CheckState
         ) -> u64
@@ -1777,7 +1777,7 @@ public machine tighten_branch(
         }
     }
     machine join_disj_bound(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
         a: |crel|::DisjBound,
         b: |crel|::DisjBound
@@ -1807,7 +1807,7 @@ public machine tighten_branch(
         }
     }
     machine extract_disj_bound(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
         cv: u64,
         depth: u64
@@ -1816,7 +1816,7 @@ public machine tighten_branch(
     {
         walk_or(ir, cs, cv, depth, false, empty_disj())
         machine walk_or(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             cs: @|cst|::CheckState,
             cv: u64,
             depth: u64,
@@ -1831,7 +1831,7 @@ public machine tighten_branch(
             }
         }
         machine inspect(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             cs: @|cst|::CheckState,
             cv: u64,
             depth: u64,
@@ -1842,33 +1842,33 @@ public machine tighten_branch(
             terminates?
         {
             let di: u64 = ir.vals[cv].def_inst;
-            transition di > 0 && di < |fir|::MAX_INSTS {
+            transition di > 0 && di < |psi|::MAX_INSTS {
                 true -> dec(ir, cs, di, depth, has_acc, acc),
                 _ -> empty_disj()
             }
         }
         machine dec(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             cs: @|cst|::CheckState,
             di: u64,
             depth: u64,
             has_acc: bool,
             acc: |crel|::DisjBound
         ) -> |crel|::DisjBound
-            requires di < |fir|::MAX_INSTS, depth < 8
+            requires di < |psi|::MAX_INSTS, depth < 8
             terminates?
         {
-            let ins: |fir|::Inst = ir.insts[di];
+            let ins: |psi|::Inst = ir.insts[di];
             transition {
-                ins.op == |fir|::OP_LOG_OR && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS ->
+                ins.op == |psi|::OP_LOG_OR && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS ->
                     step_or(ir, cs, ins.arg0, ins.arg1, depth, has_acc, acc),
-                ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS ->
+                ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS ->
                     finish_leaf(ir, cs, cmp_bound(ir, cs, ins.op, ins.arg0, ins.arg1), has_acc, acc),
                 _ -> empty_disj()
             }
         }
         machine step_or(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             cs: @|cst|::CheckState,
             lhs: u64,
             rhs: u64,
@@ -1876,7 +1876,7 @@ public machine tighten_branch(
             has_acc: bool,
             acc: |crel|::DisjBound
         ) -> |crel|::DisjBound
-            requires lhs < |fir|::MAX_VALS, rhs < |fir|::MAX_VALS, depth < 8
+            requires lhs < |psi|::MAX_VALS, rhs < |psi|::MAX_VALS, depth < 8
             terminates?
         {
             let rb: |crel|::DisjBound = leaf_bound(ir, cs, rhs);
@@ -1890,7 +1890,7 @@ public machine tighten_branch(
             }
         }
         machine finish_leaf(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             cs: @|cst|::CheckState,
             lb: |crel|::DisjBound,
             has_acc: bool,
@@ -1904,47 +1904,47 @@ public machine tighten_branch(
             }
         }
         machine leaf_bound(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             cs: @|cst|::CheckState,
             v: u64
         ) -> |crel|::DisjBound
-            requires v < |fir|::MAX_VALS
+            requires v < |psi|::MAX_VALS
             terminates?
         {
             let di: u64 = ir.vals[v].def_inst;
-            transition di > 0 && di < |fir|::MAX_INSTS {
+            transition di > 0 && di < |psi|::MAX_INSTS {
                 true -> leaf_dec(ir, cs, ir.insts[di]),
                 _ -> empty_disj()
             }
         }
         machine leaf_dec(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             cs: @|cst|::CheckState,
-            ins: |fir|::Inst
+            ins: |psi|::Inst
         ) -> |crel|::DisjBound
             terminates?
         {
-            transition ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS {
+            transition ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS {
                 true -> cmp_bound(ir, cs, ins.op, ins.arg0, ins.arg1),
                 _ -> empty_disj()
             }
         }
         machine cmp_bound(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             cs: @|cst|::CheckState,
             op: u8,
             a: u64,
             b: u64
         ) -> |crel|::DisjBound
-            requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS
+            requires a < |psi|::MAX_VALS, b < |psi|::MAX_VALS
             terminates?
         {
             let da: u64 = ir.vals[a].def_inst;
             let db: u64 = ir.vals[b].def_inst;
-            let a_imm_c: bool = da > 0 && da < 1024 && ir.insts[da].op == |fir|::OP_CONST_INT;
-            let b_imm_c: bool = db > 0 && db < 1024 && ir.insts[db].op == |fir|::OP_CONST_INT;
-            let a_rd: bool = da > 0 && da < 1024 && ir.insts[da].op == |fir|::OP_READ && ir.insts[da].arg0 > 0 && ir.insts[da].arg0 < 128;
-            let b_rd: bool = db > 0 && db < 1024 && ir.insts[db].op == |fir|::OP_READ && ir.insts[db].arg0 > 0 && ir.insts[db].arg0 < 128;
+            let a_imm_c: bool = da > 0 && da < 1024 && ir.insts[da].op == |psi|::OP_CONST_INT;
+            let b_imm_c: bool = db > 0 && db < 1024 && ir.insts[db].op == |psi|::OP_CONST_INT;
+            let a_rd: bool = da > 0 && da < 1024 && ir.insts[da].op == |psi|::OP_READ && ir.insts[da].arg0 > 0 && ir.insts[da].arg0 < 128;
+            let b_rd: bool = db > 0 && db < 1024 && ir.insts[db].op == |psi|::OP_READ && ir.insts[db].arg0 > 0 && ir.insts[db].arg0 < 128;
             let a_ok: bool = cs.val_known[a] == 1 || a_rd;
             let b_ok: bool = cs.val_known[b] == 1 || b_rd;
             let la: |cint|::SmInt = match cs.val_known[a] == 1 {
@@ -1988,7 +1988,7 @@ public machine tighten_branch(
             let ap1: |cint|::SmOpt = |cint|::sm_add_checked(la, one);
             let am1: |cint|::SmOpt = |cint|::sm_sub_checked(la, one);
             transition {
-                a_ok && b_c && op == |fir|::OP_CMP_EQ -> |crel|::DisjBound {
+                a_ok && b_c && op == |psi|::OP_CMP_EQ -> |crel|::DisjBound {
                         ok: true,
                         target: a,
                         has_lo: true,
@@ -1996,7 +1996,7 @@ public machine tighten_branch(
                         has_hi: true,
                         hi: lb
                     },
-                b_ok && a_c && op == |fir|::OP_CMP_EQ -> |crel|::DisjBound {
+                b_ok && a_c && op == |psi|::OP_CMP_EQ -> |crel|::DisjBound {
                         ok: true,
                         target: b,
                         has_lo: true,
@@ -2004,7 +2004,7 @@ public machine tighten_branch(
                         has_hi: true,
                         hi: la
                     },
-                a_ok && b_c && op == |fir|::OP_CMP_LE -> |crel|::DisjBound {
+                a_ok && b_c && op == |psi|::OP_CMP_LE -> |crel|::DisjBound {
                         ok: true,
                         target: a,
                         has_lo: false,
@@ -2012,7 +2012,7 @@ public machine tighten_branch(
                         has_hi: true,
                         hi: lb
                     },
-                a_ok && b_c && op == |fir|::OP_CMP_LT && bm1.ok -> |crel|::DisjBound {
+                a_ok && b_c && op == |psi|::OP_CMP_LT && bm1.ok -> |crel|::DisjBound {
                         ok: true,
                         target: a,
                         has_lo: false,
@@ -2020,7 +2020,7 @@ public machine tighten_branch(
                         has_hi: true,
                         hi: bm1.val
                     },
-                b_ok && a_c && op == |fir|::OP_CMP_LE -> |crel|::DisjBound {
+                b_ok && a_c && op == |psi|::OP_CMP_LE -> |crel|::DisjBound {
                         ok: true,
                         target: b,
                         has_lo: true,
@@ -2028,7 +2028,7 @@ public machine tighten_branch(
                         has_hi: false,
                         hi: z
                     },
-                b_ok && a_c && op == |fir|::OP_CMP_LT && ap1.ok -> |crel|::DisjBound {
+                b_ok && a_c && op == |psi|::OP_CMP_LT && ap1.ok -> |crel|::DisjBound {
                         ok: true,
                         target: b,
                         has_lo: true,
@@ -2041,7 +2041,7 @@ public machine tighten_branch(
         }
     }
     machine apply_disj_bound(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         db: |crel|::DisjBound,
         cs: @mutable |cst|::CheckState
     )
@@ -2053,7 +2053,7 @@ public machine tighten_branch(
             }
         }
         machine do_apply(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             db: |crel|::DisjBound,
             t: u64,
             cs: @mutable |cst|::CheckState
@@ -2062,11 +2062,11 @@ public machine tighten_branch(
             terminates?
         {
             let pid: u64 = |cint|::val_read_place(ir, t);
-            let sl: u64 = match pid > 0 && pid < |fir|::MAX_PLACES {
+            let sl: u64 = match pid > 0 && pid < |psi|::MAX_PLACES {
                 true -> |cint|::place_slot(ir, pid),
                 _ -> 0
             };
-            let live_v: u64 = match sl > 0 && sl < |fir|::MAX_PLACES && cs.place_live[sl] == 1 {
+            let live_v: u64 = match sl > 0 && sl < |psi|::MAX_PLACES && cs.place_live[sl] == 1 {
                 true -> cs.place_val[sl],
                 _ -> 0
             };
@@ -2081,7 +2081,7 @@ public machine tighten_branch(
             match eff_t > 0 && eff_t < 1024 {
                 true -> apply_known(ir, db, eff_t, cs),
                 _ ->
-                    match sl > 0 && sl < |fir|::MAX_PLACES && cs.place_live[sl] == 1 {
+                    match sl > 0 && sl < |psi|::MAX_PLACES && cs.place_live[sl] == 1 {
                         true -> apply_slot(db, sl, cs),
                         _ -> {
                         }
@@ -2089,7 +2089,7 @@ public machine tighten_branch(
             };
         }
         machine apply_known(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             db: |crel|::DisjBound,
             eff_t: u64,
             cs: @mutable |cst|::CheckState
@@ -2114,7 +2114,7 @@ public machine tighten_branch(
             sl: u64,
             cs: @mutable |cst|::CheckState
         )
-            requires sl < |fir|::MAX_PLACES
+            requires sl < |psi|::MAX_PLACES
             terminates?
         {
             let cur_lo: |cint|::SmInt = |cint|::SmInt { neg: cs.place_lo_neg[sl], mag: cs.place_lo[sl] };
@@ -2141,12 +2141,12 @@ public machine tighten_branch(
         }
     }
     machine tighten_sc_or_true(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         di: u64,
         res_p: u64,
         cs: @mutable |cst|::CheckState
     )
-        requires di >= 3, di < |fir|::MAX_INSTS
+        requires di >= 3, di < |psi|::MAX_INSTS
         terminates?
     {
         let jmp_k: u64 = prev_non_nop(ir, di - 1);
@@ -2154,7 +2154,7 @@ public machine tighten_branch(
             true -> prev_non_nop(ir, jmp_k - 1),
             _ -> 0
         };
-        let ok_pat: bool = res_p > 0 && jmp_k > 0 && jmp_k < 1024 && ir.insts[jmp_k].op == |fir|::OP_JUMP && st_k >= 2 && st_k < 1024 && ir.insts[st_k].op == |fir|::OP_STORE
+        let ok_pat: bool = res_p > 0 && jmp_k > 0 && jmp_k < 1024 && ir.insts[jmp_k].op == |psi|::OP_JUMP && st_k >= 2 && st_k < 1024 && ir.insts[st_k].op == |psi|::OP_STORE
             && ir.insts[st_k].dst == res_p;
         transition ok_pat && jmp_k < 1024 && st_k >= 2 && st_k < 1024 {
             true -> find_init_ot(ir, st_k, res_p, ir.insts[jmp_k].arg0, ir.insts[st_k].arg0, st_k - 1, 0, cs),
@@ -2162,7 +2162,7 @@ public machine tighten_branch(
             }
         }
         machine find_init_ot(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             st_k: u64,
             res_p: u64,
             join_blk: u64,
@@ -2174,7 +2174,7 @@ public machine tighten_branch(
             requires st_k >= 2, st_k < 1024, k < 1024
             terminates?
         {
-            let is_init: bool = k > 0 && ir.insts[k].op == |fir|::OP_STORE && ir.insts[k].dst == res_p;
+            let is_init: bool = k > 0 && ir.insts[k].op == |psi|::OP_STORE && ir.insts[k].dst == res_p;
             transition {
                 is_init -> verify_one_ot(ir, st_k, join_blk, rhs_v, k, ir.insts[k].arg0, cs),
                 k > 1 && steps < 192 -> find_init_ot(ir, st_k, res_p, join_blk, rhs_v, k - 1, steps + 1, cs),
@@ -2183,7 +2183,7 @@ public machine tighten_branch(
             }
         }
         machine verify_one_ot(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             st_k: u64,
             join_blk: u64,
             rhs_v: u64,
@@ -2198,7 +2198,7 @@ public machine tighten_branch(
                 true -> ir.vals[init_v].def_inst,
                 _ -> 0
             };
-            let is_one: bool = vdi > 0 && vdi < 1024 && ir.insts[vdi].op == |fir|::OP_CONST_INT && ir.insts[vdi].imm == 1;
+            let is_one: bool = vdi > 0 && vdi < 1024 && ir.insts[vdi].op == |psi|::OP_CONST_INT && ir.insts[vdi].imm == 1;
             let acc0: |crel|::DisjBound = extract_disj_bound(ir, cs, rhs_v, 0);
             transition is_one && init_k + 1 < 1024 && acc0.ok {
                 true -> walk_br_ot(ir, st_k, join_blk, init_k + 1, acc0, false, cs),
@@ -2207,7 +2207,7 @@ public machine tighten_branch(
             }
         }
         machine walk_br_ot(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             st_k: u64,
             join_blk: u64,
             k: u64,
@@ -2229,7 +2229,7 @@ public machine tighten_branch(
             }
         }
         machine step_br_ot(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             st_k: u64,
             join_blk: u64,
             k: u64,
@@ -2240,7 +2240,7 @@ public machine tighten_branch(
             requires st_k >= 2, st_k < 1024, k < 1024
             terminates?
         {
-            let is_sc_br: bool = ir.insts[k].op == |fir|::OP_BRANCH && ir.insts[k].arg1 == join_blk;
+            let is_sc_br: bool = ir.insts[k].op == |psi|::OP_BRANCH && ir.insts[k].arg1 == join_blk;
             let next_acc: |crel|::DisjBound = match is_sc_br {
                 true -> join_disj_bound(ir, cs, acc, extract_disj_bound(ir, cs, ir.insts[k].arg0, 0)),
                 _ -> acc
@@ -2258,7 +2258,7 @@ public machine tighten_branch(
         }
     }
     machine record_or_cg(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cond_v: u64,
         payload_v: u64,
         cs: @mutable |cst|::CheckState
@@ -2267,14 +2267,14 @@ public machine tighten_branch(
         terminates?
     {
         let di: u64 = ir.vals[cond_v].def_inst;
-        transition di > 0 && di < |fir|::MAX_INSTS {
+        transition di > 0 && di < |psi|::MAX_INSTS {
             true -> chk_oc(ir, ir.insts[di], payload_v, cs),
             _ -> {
             }
         }
         machine chk_oc(
-            ir: @|fir|::FlatIR,
-            ins: |fir|::Inst,
+            ir: @|psi|::TerminalMachine,
+            ins: |psi|::Inst,
             payload_v: u64,
             cs: @mutable |cst|::CheckState
         )
@@ -2282,21 +2282,21 @@ public machine tighten_branch(
             terminates?
         {
             transition {
-                ins.op == |fir|::OP_READ && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES -> {
+                ins.op == |psi|::OP_READ && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES -> {
                     let sl: u64 = |cint|::place_slot(ir, ins.arg0);
-                    match sl > 0 && sl < |fir|::MAX_PLACES {
+                    match sl > 0 && sl < |psi|::MAX_PLACES {
                         true -> |crel|::record_cmp_cg(ir, sl as u8, 1, payload_v, cs),
                         _ -> {
                         }
                     };
                 },
-                ins.op == |fir|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> {
+                ins.op == |psi|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS -> {
                     let pid: u64 = |cint|::val_read_place(ir, ins.arg0);
-                    let sl: u64 = match pid > 0 && pid < |fir|::MAX_PLACES {
+                    let sl: u64 = match pid > 0 && pid < |psi|::MAX_PLACES {
                         true -> |cint|::place_slot(ir, pid),
                         _ -> 0
                     };
-                    match sl > 0 && sl < |fir|::MAX_PLACES {
+                    match sl > 0 && sl < |psi|::MAX_PLACES {
                         true -> |crel|::record_cmp_cg(ir, sl as u8, 0, payload_v, cs),
                         _ -> {
                         }
@@ -2308,12 +2308,12 @@ public machine tighten_branch(
         }
     }
     machine tighten_or_true(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         a: u64,
         b: u64,
         cs: @mutable |cst|::CheckState
     ) -> u64
-        requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS
+        requires a < |psi|::MAX_VALS, b < |psi|::MAX_VALS
         terminates?
     {
         let a_false: bool = cs.val_known[a] == 1 && cs.val_lo[a] == 0 && cs.val_hi[a] == 0;
@@ -2331,24 +2331,24 @@ public machine tighten_branch(
         }
     }
     machine tighten_or_false(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         a: u64,
         b: u64,
         cs: @mutable |cst|::CheckState
     ) -> u64
-        requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS
+        requires a < |psi|::MAX_VALS, b < |psi|::MAX_VALS
         terminates?
     {
         _ = tighten_leaf_dir(ir, b, false, cs);
         a
     }
     machine tighten_and_false(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         a: u64,
         b: u64,
         cs: @mutable |cst|::CheckState
     ) -> u64
-        requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS
+        requires a < |psi|::MAX_VALS, b < |psi|::MAX_VALS
         terminates?
     {
         let a_true: bool = cs.val_known[a] == 1 && cs.val_lo[a] == 1 && cs.val_hi[a] == 1;
@@ -2361,7 +2361,7 @@ public machine tighten_branch(
         }
     }
     machine tighten_leaf_dir(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cv: u64,
         is_t: bool,
         cs: @mutable |cst|::CheckState
@@ -2370,46 +2370,46 @@ public machine tighten_branch(
         terminates?
     {
         let di: u64 = ir.vals[cv].def_inst;
-        transition di > 0 && di < |fir|::MAX_INSTS {
+        transition di > 0 && di < |psi|::MAX_INSTS {
             true -> do_ld(ir, di, is_t, cs),
             _ -> 0
         }
     }
     machine do_ld(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         di: u64,
         is_t: bool,
         cs: @mutable |cst|::CheckState
     ) -> u64
-        requires di < |fir|::MAX_INSTS
+        requires di < |psi|::MAX_INSTS
         terminates?
     {
-        let ins: |fir|::Inst = ir.insts[di];
+        let ins: |psi|::Inst = ir.insts[di];
         transition {
-            ins.op == |fir|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> invert_not(ir, ins.arg0, !is_t, cs),
-            (ins.op == |fir|::OP_LOG_AND || ins.op == |fir|::OP_LOG_OR) && ins.dst > 0 && ins.dst < |fir|::MAX_VALS -> {
+            ins.op == |psi|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS -> invert_not(ir, ins.arg0, !is_t, cs),
+            (ins.op == |psi|::OP_LOG_AND || ins.op == |psi|::OP_LOG_OR) && ins.dst > 0 && ins.dst < |psi|::MAX_VALS -> {
                 apply_flat_wl(ir, ins.dst, is_t, cs);
                 0
             },
-            ins.op == |fir|::OP_READ && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES -> follow_ld_read(ir, di, ins.arg0, is_t, cs),
-            ins.op == |fir|::OP_FCMP && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS ->
+            ins.op == |psi|::OP_READ && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES -> follow_ld_read(ir, di, ins.arg0, is_t, cs),
+            ins.op == |psi|::OP_FCMP && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS ->
                 tighten_fcmp(ir, ins.imm, ins.arg0, ins.arg1, is_t, cs),
-            ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> apply_ret(ir, ins.op, ins.arg0, ins.arg1, is_t, cs),
+            ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS -> apply_ret(ir, ins.op, ins.arg0, ins.arg1, is_t, cs),
             _ -> 0
         }
     }
     machine follow_ld_read(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         di: u64,
         pid: u64,
         is_t: bool,
         cs: @mutable |cst|::CheckState
     ) -> u64
-        requires di < |fir|::MAX_INSTS, pid < |fir|::MAX_PLACES
+        requires di < |psi|::MAX_INSTS, pid < |psi|::MAX_PLACES
         terminates?
     {
         let sl: u64 = |cint|::place_slot(ir, pid);
-        match sl > 0 && sl < |fir|::MAX_PLACES && cs.place_live[sl] == 1 {
+        match sl > 0 && sl < |psi|::MAX_PLACES && cs.place_live[sl] == 1 {
             true -> {
                 let bv: u64 = match is_t {
                     true -> 1,
@@ -2424,7 +2424,7 @@ public machine tighten_branch(
             _ -> {
             }
         };
-        let pv: u64 = match sl > 0 && sl < |fir|::MAX_PLACES {
+        let pv: u64 = match sl > 0 && sl < |psi|::MAX_PLACES {
             true -> cs.place_val[sl],
             _ -> 0
         };
@@ -2434,13 +2434,13 @@ public machine tighten_branch(
         }
     }
     machine follow_ld_pv(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         di: u64,
         pv: u64,
         is_t: bool,
         cs: @mutable |cst|::CheckState
     ) -> u64
-        requires di < |fir|::MAX_INSTS, pv < 1024
+        requires di < |psi|::MAX_INSTS, pv < 1024
         terminates?
     {
         let pdi: u64 = ir.vals[pv].def_inst;
@@ -2450,7 +2450,7 @@ public machine tighten_branch(
         }
     }
     machine do_ld_pv(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         pdi: u64,
         is_t: bool,
         cs: @mutable |cst|::CheckState
@@ -2458,23 +2458,23 @@ public machine tighten_branch(
         requires pdi < 1024
         terminates?
     {
-        let ins: |fir|::Inst = ir.insts[pdi];
+        let ins: |psi|::Inst = ir.insts[pdi];
         transition {
-            ins.op == |fir|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> invert_not(ir, ins.arg0, !is_t, cs),
-            is_t && ins.op == |fir|::OP_READ && pdi >= 3 && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES -> tighten_sc_flat(ir, pdi, ins.arg0, true, cs),
-            !is_t && ins.op == |fir|::OP_READ && pdi >= 3 && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES -> tighten_sc_flat(ir, pdi, ins.arg0, false, cs),
-            (ins.op == |fir|::OP_LOG_AND || ins.op == |fir|::OP_LOG_OR) && ins.dst > 0 && ins.dst < |fir|::MAX_VALS -> {
+            ins.op == |psi|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS -> invert_not(ir, ins.arg0, !is_t, cs),
+            is_t && ins.op == |psi|::OP_READ && pdi >= 3 && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES -> tighten_sc_flat(ir, pdi, ins.arg0, true, cs),
+            !is_t && ins.op == |psi|::OP_READ && pdi >= 3 && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES -> tighten_sc_flat(ir, pdi, ins.arg0, false, cs),
+            (ins.op == |psi|::OP_LOG_AND || ins.op == |psi|::OP_LOG_OR) && ins.dst > 0 && ins.dst < |psi|::MAX_VALS -> {
                 apply_flat_wl(ir, ins.dst, is_t, cs);
                 0
             },
-            ins.op == |fir|::OP_FCMP && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS ->
+            ins.op == |psi|::OP_FCMP && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS ->
                 tighten_fcmp(ir, ins.imm, ins.arg0, ins.arg1, is_t, cs),
-            ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> apply_ret(ir, ins.op, ins.arg0, ins.arg1, is_t, cs),
+            ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS -> apply_ret(ir, ins.op, ins.arg0, ins.arg1, is_t, cs),
             _ -> 0
         }
     }
     machine apply_flat_wl(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         root_v: u64,
         is_t: bool,
         cs: @mutable |cst|::CheckState
@@ -2482,7 +2482,7 @@ public machine tighten_branch(
         terminates?
     {
         mutable wl: [u64; 32];
-        let rv: u64 = match root_v < |fir|::MAX_VALS {
+        let rv: u64 = match root_v < |psi|::MAX_VALS {
             true -> root_v,
             _ -> 0
         };
@@ -2493,7 +2493,7 @@ public machine tighten_branch(
         wl[0] = (rv << 1) | rbit;
         run_fwl(ir, @mutable wl, 1, 0, cs)
         machine run_fwl(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             wl: @mutable [u64; 32],
             cnt: u64,
             steps: u64,
@@ -2509,7 +2509,7 @@ public machine tighten_branch(
             }
         }
         machine pop_fwl(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             wl: @mutable [u64; 32],
             ncnt: u64,
             steps: u64,
@@ -2521,40 +2521,40 @@ public machine tighten_branch(
             let item: u64 = wl[ncnt];
             let v: u64 = item >> 1;
             let is_t: bool = (item & 1) != 0;
-            let di: u64 = match v > 0 && v < |fir|::MAX_VALS {
+            let di: u64 = match v > 0 && v < |psi|::MAX_VALS {
                 true -> ir.vals[v].def_inst,
                 _ -> 0
             };
-            transition di > 0 && di < |fir|::MAX_INSTS {
+            transition di > 0 && di < |psi|::MAX_INSTS {
                 true -> step_fwl(ir, is_t, wl, ncnt, steps, di, ir.insts[di], cs),
                 _ -> run_fwl(ir, wl, ncnt, steps + 1, cs)
             }
         }
         machine step_fwl(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             is_t: bool,
             wl: @mutable [u64; 32],
             ncnt: u64,
             steps: u64,
             di: u64,
-            ins: |fir|::Inst,
+            ins: |psi|::Inst,
             cs: @mutable |cst|::CheckState
         )
-            requires ncnt < 32, steps < 64, di < |fir|::MAX_INSTS
+            requires ncnt < 32, steps < 64, di < |psi|::MAX_INSTS
             terminates?
         {
-            let valid_bin: bool = ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS;
+            let valid_bin: bool = ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS;
             transition {
-                ins.op == |fir|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> {
+                ins.op == |psi|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS -> {
                     let c1: u64 = push_fwl(wl, ncnt, ins.arg0, !is_t);
                     run_fwl(ir, wl, c1, steps + 1, cs)
                 },
-                ((is_t && ins.op == |fir|::OP_LOG_AND) || (!is_t && ins.op == |fir|::OP_LOG_OR)) && valid_bin -> {
+                ((is_t && ins.op == |psi|::OP_LOG_AND) || (!is_t && ins.op == |psi|::OP_LOG_OR)) && valid_bin -> {
                     let c1: u64 = push_fwl(wl, ncnt, ins.arg0, is_t);
                     let c2: u64 = push_fwl(wl, c1, ins.arg1, is_t);
                     run_fwl(ir, wl, c2, steps + 1, cs)
                 },
-                is_t && ins.op == |fir|::OP_LOG_OR && valid_bin -> {
+                is_t && ins.op == |psi|::OP_LOG_OR && valid_bin -> {
                     let a: u64 = ins.arg0;
                     let b: u64 = ins.arg1;
                     let a_f: bool = cs.val_known[a] == 1 && cs.val_lo[a] == 0 && cs.val_hi[a] == 0;
@@ -2581,7 +2581,7 @@ public machine tighten_branch(
                         }
                     }
                 },
-                !is_t && ins.op == |fir|::OP_LOG_AND && valid_bin -> {
+                !is_t && ins.op == |psi|::OP_LOG_AND && valid_bin -> {
                     let a: u64 = ins.arg0;
                     let b: u64 = ins.arg1;
                     let a_t: bool = cs.val_known[a] == 1 && cs.val_lo[a] == 1 && cs.val_hi[a] == 1;
@@ -2602,7 +2602,7 @@ public machine tighten_branch(
                         _ -> run_fwl(ir, wl, ncnt, steps + 1, cs)
                     }
                 },
-                ins.op == |fir|::OP_READ && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES -> {
+                ins.op == |psi|::OP_READ && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES -> {
                     let pid: u64 = ins.arg0;
                     let c1: u64 = match di >= 3 {
                         true -> push_sc_fwl(ir, di, pid, is_t, wl, ncnt),
@@ -2616,7 +2616,7 @@ public machine tighten_branch(
                                 }
                             };
                             let sl: u64 = |cint|::place_slot(ir, pid);
-                            match sl > 0 && sl < |fir|::MAX_PLACES && cs.place_live[sl] == 1 {
+                            match sl > 0 && sl < |psi|::MAX_PLACES && cs.place_live[sl] == 1 {
                                 true -> {
                                     let bv: u64 = match is_t {
                                         true -> 1,
@@ -2631,7 +2631,7 @@ public machine tighten_branch(
                                 _ -> {
                                 }
                             };
-                            let pv: u64 = match sl > 0 && sl < |fir|::MAX_PLACES {
+                            let pv: u64 = match sl > 0 && sl < |psi|::MAX_PLACES {
                                 true -> cs.place_val[sl],
                                 _ -> 0
                             };
@@ -2651,7 +2651,7 @@ public machine tighten_branch(
                             }
                     }
                 },
-                ins.op == |fir|::OP_FCMP && valid_bin -> {
+                ins.op == |psi|::OP_FCMP && valid_bin -> {
                     _ = tighten_fcmp(ir, ins.imm, ins.arg0, ins.arg1, is_t, cs);
                     run_fwl(ir, wl, ncnt, steps + 1, cs)
                 },
@@ -2676,7 +2676,7 @@ public machine tighten_branch(
                 true -> 1,
                 _ -> 0
             };
-            transition cnt < 32 && v > 0 && v < |fir|::MAX_VALS {
+            transition cnt < 32 && v > 0 && v < |psi|::MAX_VALS {
                 true -> {
                     wl[cnt] = (v << 1) | bit;
                     cnt + 1
@@ -2685,14 +2685,14 @@ public machine tighten_branch(
             }
         }
         machine push_sc_fwl(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             di: u64,
             res_p: u64,
             is_t: bool,
             wl: @mutable [u64; 32],
             cnt: u64
         ) -> u64
-            requires di >= 3, di < |fir|::MAX_INSTS, cnt <= 32
+            requires di >= 3, di < |psi|::MAX_INSTS, cnt <= 32
             ensures result <= 32
             terminates?
         {
@@ -2701,14 +2701,14 @@ public machine tighten_branch(
                 true -> prev_non_nop(ir, jmp_k - 1),
                 _ -> 0
             };
-            let ok_pat: bool = res_p > 0 && jmp_k > 0 && jmp_k < 1024 && ir.insts[jmp_k].op == |fir|::OP_JUMP && st_k >= 2 && st_k < 1024 && ir.insts[st_k].op == |fir|::OP_STORE
+            let ok_pat: bool = res_p > 0 && jmp_k > 0 && jmp_k < 1024 && ir.insts[jmp_k].op == |psi|::OP_JUMP && st_k >= 2 && st_k < 1024 && ir.insts[st_k].op == |psi|::OP_STORE
                 && ir.insts[st_k].dst == res_p;
             transition ok_pat && jmp_k < 1024 && st_k >= 2 && st_k < 1024 {
                 true -> find_init_f(ir, st_k, res_p, ir.insts[jmp_k].arg0, ir.insts[st_k].arg0, st_k - 1, 0, is_t, wl, cnt),
                 _ -> cnt
             }
             machine find_init_f(
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 st_k: u64,
                 res_p: u64,
                 join_blk: u64,
@@ -2723,7 +2723,7 @@ public machine tighten_branch(
                 ensures result <= 32
                 terminates?
             {
-                let is_init: bool = k > 0 && ir.insts[k].op == |fir|::OP_STORE && ir.insts[k].dst == res_p;
+                let is_init: bool = k > 0 && ir.insts[k].op == |psi|::OP_STORE && ir.insts[k].dst == res_p;
                 transition {
                     is_init -> verify_init_f(ir, st_k, join_blk, rhs_v, k, ir.insts[k].arg0, is_t, wl, cnt),
                     k > 1 && steps < 192 -> find_init_f(ir, st_k, res_p, join_blk, rhs_v, k - 1, steps + 1, is_t, wl, cnt),
@@ -2731,7 +2731,7 @@ public machine tighten_branch(
                 }
             }
             machine verify_init_f(
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 st_k: u64,
                 join_blk: u64,
                 rhs_v: u64,
@@ -2753,14 +2753,14 @@ public machine tighten_branch(
                     true -> 0,
                     _ -> 1
                 };
-                let ok_i: bool = vdi > 0 && vdi < 1024 && ir.insts[vdi].op == |fir|::OP_CONST_INT && ir.insts[vdi].imm == want_imm;
+                let ok_i: bool = vdi > 0 && vdi < 1024 && ir.insts[vdi].op == |psi|::OP_CONST_INT && ir.insts[vdi].imm == want_imm;
                 transition ok_i && init_k + 1 < 1024 {
                     true -> walk_f(ir, st_k, join_blk, rhs_v, init_k + 1, is_t, wl, cnt),
                     _ -> cnt
                 }
             }
             machine walk_f(
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 st_k: u64,
                 join_blk: u64,
                 rhs_v: u64,
@@ -2779,7 +2779,7 @@ public machine tighten_branch(
                 }
             }
             machine step_f(
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 st_k: u64,
                 join_blk: u64,
                 rhs_v: u64,
@@ -2792,8 +2792,8 @@ public machine tighten_branch(
                 ensures result <= 32
                 terminates?
             {
-                let ins: |fir|::Inst = ir.insts[k];
-                let is_br: bool = ins.op == |fir|::OP_BRANCH && match is_t {
+                let ins: |psi|::Inst = ir.insts[k];
+                let is_br: bool = ins.op == |psi|::OP_BRANCH && match is_t {
                     true -> ins.imm == join_blk,
                     _ -> ins.arg1 == join_blk
                 };
@@ -2810,17 +2810,17 @@ public machine tighten_branch(
     }
     // Multi-level short-circuit `&&` (is_t=true) / `||` (is_t=false) reader for bool locals.
     machine tighten_sc_flat(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         di: u64,
         res_p: u64,
         is_t: bool,
         cs: @mutable |cst|::CheckState
     ) -> u64
-        requires di >= 3, di < |fir|::MAX_INSTS
+        requires di >= 3, di < |psi|::MAX_INSTS
         terminates?
     {
         let vid: u64 = ir.insts[di].dst;
-        match vid > 0 && vid < |fir|::MAX_VALS {
+        match vid > 0 && vid < |psi|::MAX_VALS {
             true -> apply_flat_wl(ir, vid, is_t, cs),
             _ -> {
             }
@@ -2828,7 +2828,7 @@ public machine tighten_branch(
         0
     }
     machine invert_not(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         inner_v: u64,
         is_t: bool,
         cs: @mutable |cst|::CheckState
@@ -2861,48 +2861,48 @@ public machine tighten_branch(
                 }
         };
         let di: u64 = ir.vals[inner_v].def_inst;
-        transition di > 0 && di < |fir|::MAX_INSTS {
+        transition di > 0 && di < |psi|::MAX_INSTS {
             true -> not_apply(ir, di, is_t, cs),
             _ -> 0
         }
     }
     machine not_apply(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         di: u64,
         is_t: bool,
         cs: @mutable |cst|::CheckState
     ) -> u64
-        requires di < |fir|::MAX_INSTS
+        requires di < |psi|::MAX_INSTS
         terminates?
     {
-        let ins: |fir|::Inst = ir.insts[di];
+        let ins: |psi|::Inst = ir.insts[di];
         transition {
-            (ins.op == |fir|::OP_LOG_AND || ins.op == |fir|::OP_LOG_OR) && ins.dst > 0 && ins.dst < |fir|::MAX_VALS -> {
+            (ins.op == |psi|::OP_LOG_AND || ins.op == |psi|::OP_LOG_OR) && ins.dst > 0 && ins.dst < |psi|::MAX_VALS -> {
                 apply_flat_wl(ir, ins.dst, is_t, cs);
                 0
             },
-            ins.op == |fir|::OP_FCMP && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS ->
+            ins.op == |psi|::OP_FCMP && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS ->
                 tighten_fcmp(ir, ins.imm, ins.arg0, ins.arg1, is_t, cs),
-            ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> apply_ret(ir, ins.op, ins.arg0, ins.arg1, is_t, cs),
+            ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS -> apply_ret(ir, ins.op, ins.arg0, ins.arg1, is_t, cs),
             _ -> 0
         }
     }
     machine apply_ret(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         op: u8,
         a: u64,
         b: u64,
         is_t: bool,
         cs: @mutable |cst|::CheckState
     ) -> u64
-        requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS
+        requires a < |psi|::MAX_VALS, b < |psi|::MAX_VALS
         terminates?
     {
         apply(ir, op, a, b, is_t, cs);
         0
     }
     machine tighten_and(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         lhs_v: u64,
         rhs_v: u64,
         cs: @mutable |cst|::CheckState
@@ -2913,7 +2913,7 @@ public machine tighten_branch(
         lhs_v
     }
     machine tighten_leaf(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cv: u64,
         cs: @mutable |cst|::CheckState
     )
@@ -2926,7 +2926,7 @@ public machine tighten_branch(
         }
     }
     machine leaf_def(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cv: u64,
         cs: @mutable |cst|::CheckState
     )
@@ -2934,43 +2934,43 @@ public machine tighten_branch(
         terminates?
     {
         let di: u64 = ir.vals[cv].def_inst;
-        transition di > 0 && di < |fir|::MAX_INSTS {
+        transition di > 0 && di < |psi|::MAX_INSTS {
             true -> leaf_apply(ir, di, cs),
             _ -> {
             }
         }
     }
     machine leaf_apply(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         di: u64,
         cs: @mutable |cst|::CheckState
     )
-        requires di < |fir|::MAX_INSTS
+        requires di < |psi|::MAX_INSTS
         terminates?
     {
-        let ins: |fir|::Inst = ir.insts[di];
+        let ins: |psi|::Inst = ir.insts[di];
         transition {
-            ins.op == |fir|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS -> {
+            ins.op == |psi|::OP_LOG_NOT && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS -> {
                 _ = invert_not(ir, ins.arg0, false, cs);
             },
-            (ins.op == |fir|::OP_LOG_AND || ins.op == |fir|::OP_LOG_OR) && ins.dst > 0 && ins.dst < |fir|::MAX_VALS -> apply_flat_wl(ir, ins.dst, true, cs),
-            ins.op == |fir|::OP_READ && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_PLACES -> {
+            (ins.op == |psi|::OP_LOG_AND || ins.op == |psi|::OP_LOG_OR) && ins.dst > 0 && ins.dst < |psi|::MAX_VALS -> apply_flat_wl(ir, ins.dst, true, cs),
+            ins.op == |psi|::OP_READ && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES -> {
                 _ = follow_ld_read(ir, di, ins.arg0, true, cs);
             },
-            ins.op == |fir|::OP_FCMP && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> {
+            ins.op == |psi|::OP_FCMP && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS -> {
                 _ = tighten_fcmp(ir, ins.imm, ins.arg0, ins.arg1, true, cs);
             },
-            ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS -> apply(ir, ins.op, ins.arg0, ins.arg1, true, cs),
+            ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS -> apply(ir, ins.op, ins.arg0, ins.arg1, true, cs),
             _ -> {
             }
         }
     }
     machine ensure_val_known(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         v: u64,
         cs: @mutable |cst|::CheckState
     )
-        requires v < |fir|::MAX_VALS
+        requires v < |psi|::MAX_VALS
         terminates?
     {
         transition cs.val_known[v] == 1 {
@@ -2979,37 +2979,37 @@ public machine tighten_branch(
             _ -> init_v(ir, v, cs)
         }
         machine init_v(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             v: u64,
             cs: @mutable |cst|::CheckState
         )
-            requires v < |fir|::MAX_VALS
+            requires v < |psi|::MAX_VALS
             terminates?
         {
             let di: u64 = ir.vals[v].def_inst;
             let ty: u16 = ir.vals[v].type_id;
-            let op: u8 = match di > 0 && di < |fir|::MAX_INSTS {
+            let op: u8 = match di > 0 && di < |psi|::MAX_INSTS {
                 true -> ir.insts[di].op,
                 _ -> 0
             };
-            let is_c: bool = op == |fir|::OP_CONST_INT;
-            let is_fc: bool = op == |fir|::OP_CONST_FLOAT;
-            let is_rd: bool = op == |fir|::OP_READ && di < |fir|::MAX_INSTS && ir.insts[di].arg0 > 0 && ir.insts[di].arg0 < 128;
-            let is_frd: bool = (op == |fir|::OP_FIELD_READ || op == |fir|::OP_DEREF_FIELD_READ) && di < |fir|::MAX_INSTS && ir.insts[di].arg0 > 0
+            let is_c: bool = op == |psi|::OP_CONST_INT;
+            let is_fc: bool = op == |psi|::OP_CONST_FLOAT;
+            let is_rd: bool = op == |psi|::OP_READ && di < |psi|::MAX_INSTS && ir.insts[di].arg0 > 0 && ir.insts[di].arg0 < 128;
+            let is_frd: bool = (op == |psi|::OP_FIELD_READ || op == |psi|::OP_DEREF_FIELD_READ) && di < |psi|::MAX_INSTS && ir.insts[di].arg0 > 0
                 && ir.insts[di].arg0 < 128 && ir.insts[di].arg1 < 128;
-            let is_sl: bool = op == |fir|::OP_SLICE_LEN && di < |fir|::MAX_INSTS && ir.insts[di].arg0 > 0 && ir.insts[di].arg0 < 128;
-            let is_cast: bool = op == |fir|::OP_CAST && di < |fir|::MAX_INSTS && ir.insts[di].arg0 > 0 && ir.insts[di].arg0 < 1024;
-            let is_arith: bool = (op == |fir|::OP_ADD_TRAP || op == |fir|::OP_SUB_TRAP) && di > 0 && di < |fir|::MAX_INSTS && ir.insts[di].arg0 > 0
+            let is_sl: bool = op == |psi|::OP_SLICE_LEN && di < |psi|::MAX_INSTS && ir.insts[di].arg0 > 0 && ir.insts[di].arg0 < 128;
+            let is_cast: bool = op == |psi|::OP_CAST && di < |psi|::MAX_INSTS && ir.insts[di].arg0 > 0 && ir.insts[di].arg0 < 1024;
+            let is_arith: bool = (op == |psi|::OP_ADD_TRAP || op == |psi|::OP_SUB_TRAP) && di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].arg0 > 0
                 && ir.insts[di].arg0 < 1024 && ir.insts[di].arg1 > 0 && ir.insts[di].arg1 < 1024;
             transition {
-                is_c && di < |fir|::MAX_INSTS -> set_v(v, |cint|::SmInt { neg: 0, mag: ir.insts[di].imm }, |cint|::SmInt { neg: 0, mag: ir.insts[di].imm }, cs),
-                is_fc && di < |fir|::MAX_INSTS -> set_fc(v, ir.insts[di].imm, ty == |fir|::TY_F64, cs),
-                is_rd && di < |fir|::MAX_INSTS && ir.insts[di].arg0 < 128 -> init_from_place(ir, v, ir.insts[di].arg0, 0, ty, cs),
-                is_frd && di < |fir|::MAX_INSTS && ir.insts[di].arg0 < 128 && ir.insts[di].arg1 < 128 ->
+                is_c && di < |psi|::MAX_INSTS -> set_v(v, |cint|::SmInt { neg: 0, mag: ir.insts[di].imm }, |cint|::SmInt { neg: 0, mag: ir.insts[di].imm }, cs),
+                is_fc && di < |psi|::MAX_INSTS -> set_fc(v, ir.insts[di].imm, ty == |psi|::TY_F64, cs),
+                is_rd && di < |psi|::MAX_INSTS && ir.insts[di].arg0 < 128 -> init_from_place(ir, v, ir.insts[di].arg0, 0, ty, cs),
+                is_frd && di < |psi|::MAX_INSTS && ir.insts[di].arg0 < 128 && ir.insts[di].arg1 < 128 ->
                     init_from_place(ir, v, ir.insts[di].arg0, ir.insts[di].arg1, ty, cs),
-                is_sl && di < |fir|::MAX_INSTS && ir.insts[di].arg0 < 128 -> init_from_sl(v, ir.insts[di].arg0, ty, cs),
-                is_cast && di < |fir|::MAX_INSTS && ir.insts[di].arg0 < 1024 -> init_from_cast(v, ir.insts[di].arg0, ty, cs),
-                is_arith && di > 0 && di < |fir|::MAX_INSTS -> init_from_arith(ir, v, di, ty, cs),
+                is_sl && di < |psi|::MAX_INSTS && ir.insts[di].arg0 < 128 -> init_from_sl(v, ir.insts[di].arg0, ty, cs),
+                is_cast && di < |psi|::MAX_INSTS && ir.insts[di].arg0 < 1024 -> init_from_cast(v, ir.insts[di].arg0, ty, cs),
+                is_arith && di > 0 && di < |psi|::MAX_INSTS -> init_from_arith(ir, v, di, ty, cs),
                 _ -> set_v(v, |cint|::carrier_min(ty), |cint|::carrier_max_sm(ty), cs)
             }
         }
@@ -3019,7 +3019,7 @@ public machine tighten_branch(
             is_f64: bool,
             cs: @mutable |cst|::CheckState
         )
-            requires v < |fir|::MAX_VALS
+            requires v < |psi|::MAX_VALS
             terminates?
         {
             let cf_fin: u8 = match |cint|::flt_is_finite(bits, is_f64) {
@@ -3060,7 +3060,7 @@ public machine tighten_branch(
             ty: u16,
             cs: @mutable |cst|::CheckState
         )
-            requires v < |fir|::MAX_VALS, pid < |fir|::MAX_PLACES
+            requires v < |psi|::MAX_VALS, pid < |psi|::MAX_PLACES
             terminates?
         {
             let prev: u64 = cs.slice_len_val[pid];
@@ -3075,7 +3075,7 @@ public machine tighten_branch(
             ty: u16,
             cs: @mutable |cst|::CheckState
         )
-            requires v < |fir|::MAX_VALS, prev < 1024
+            requires v < |psi|::MAX_VALS, prev < 1024
             terminates?
         {
             let lo: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[prev], mag: cs.val_lo[prev] };
@@ -3091,7 +3091,7 @@ public machine tighten_branch(
             ty: u16,
             cs: @mutable |cst|::CheckState
         )
-            requires v < |fir|::MAX_VALS, sv < 1024
+            requires v < |psi|::MAX_VALS, sv < 1024
             terminates?
         {
             let cmin: |cint|::SmInt = |cint|::carrier_min(ty);
@@ -3104,7 +3104,7 @@ public machine tighten_branch(
             }
         }
         machine const_or_known_bound(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             cs: @|cst|::CheckState,
             x: u64,
             is_hi: bool
@@ -3122,39 +3122,39 @@ public machine tighten_branch(
                             _ -> |cint|::SmInt { neg: cs.val_lo_neg[x], mag: cs.val_lo[x] }
                         }
                     },
-                xdi > 0 && xdi < 1024 && ir.insts[xdi].op == |fir|::OP_CONST_INT ->
+                xdi > 0 && xdi < 1024 && ir.insts[xdi].op == |psi|::OP_CONST_INT ->
                     |cint|::SmOpt {
                         ok: true,
                         val: |cint|::SmInt { neg: 0, mag: ir.insts[xdi].imm }
                     },
-                xdi > 0 && xdi < 1024 && ir.insts[xdi].op == |fir|::OP_READ -> read_place_bound(ir, cs, ir.insts[xdi].arg0, is_hi),
+                xdi > 0 && xdi < 1024 && ir.insts[xdi].op == |psi|::OP_READ -> read_place_bound(ir, cs, ir.insts[xdi].arg0, is_hi),
                 _ -> |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } }
             }
         }
         machine read_place_bound(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             cs: @|cst|::CheckState,
             pid: u64,
             is_hi: bool
         ) -> |cint|::SmOpt
             terminates?
         {
-            transition pid > 0 && pid < |fir|::MAX_PLACES {
+            transition pid > 0 && pid < |psi|::MAX_PLACES {
                 true -> read_sl_b(ir, cs, pid, is_hi),
                 _ -> |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } }
             }
         }
         machine read_sl_b(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             cs: @|cst|::CheckState,
             pid: u64,
             is_hi: bool
         ) -> |cint|::SmOpt
-            requires pid < |fir|::MAX_PLACES
+            requires pid < |psi|::MAX_PLACES
             terminates?
         {
             let sl: u64 = |cint|::place_slot(ir, pid);
-            transition sl > 0 && sl < |fir|::MAX_PLACES && cs.place_live[sl] == 1 {
+            transition sl > 0 && sl < |psi|::MAX_PLACES && cs.place_live[sl] == 1 {
                 true ->
                     |cint|::SmOpt {
                         ok: true,
@@ -3167,23 +3167,23 @@ public machine tighten_branch(
             }
         }
         machine init_from_arith(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             v: u64,
             di: u64,
             ty: u16,
             cs: @mutable |cst|::CheckState
         )
-            requires v < |fir|::MAX_VALS, di < |fir|::MAX_INSTS
+            requires v < |psi|::MAX_VALS, di < |psi|::MAX_INSTS
             terminates?
         {
-            let ins: |fir|::Inst = ir.insts[di];
-            transition ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS {
+            let ins: |psi|::Inst = ir.insts[di];
+            transition ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS {
                 true -> fold_a(ir, v, ins.op, ins.arg0, ins.arg1, ty, cs),
                 _ -> set_v(v, |cint|::carrier_min(ty), |cint|::carrier_max_sm(ty), cs)
             }
         }
         machine fold_a(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             v: u64,
             op: u8,
             a0: u64,
@@ -3191,14 +3191,14 @@ public machine tighten_branch(
             ty: u16,
             cs: @mutable |cst|::CheckState
         )
-            requires v < |fir|::MAX_VALS, a0 < |fir|::MAX_VALS, a1 < |fir|::MAX_VALS
+            requires v < |psi|::MAX_VALS, a0 < |psi|::MAX_VALS, a1 < |psi|::MAX_VALS
             terminates?
         {
             let lo0: |cint|::SmOpt = const_or_known_bound(ir, cs, a0, false);
             let hi0: |cint|::SmOpt = const_or_known_bound(ir, cs, a0, true);
             let lo1: |cint|::SmOpt = const_or_known_bound(ir, cs, a1, false);
             let hi1: |cint|::SmOpt = const_or_known_bound(ir, cs, a1, true);
-            let rlo: |cint|::SmOpt = match op == |fir|::OP_ADD_TRAP {
+            let rlo: |cint|::SmOpt = match op == |psi|::OP_ADD_TRAP {
                 true ->
                     match lo0.ok && lo1.ok {
                         true -> |cint|::sm_add_checked(lo0.val, lo1.val),
@@ -3210,7 +3210,7 @@ public machine tighten_branch(
                         _ -> |cint|::SmOpt { ok: false, val: |cint|::SmInt { neg: 0, mag: 0 } }
                     }
             };
-            let rhi: |cint|::SmOpt = match op == |fir|::OP_ADD_TRAP {
+            let rhi: |cint|::SmOpt = match op == |psi|::OP_ADD_TRAP {
                 true ->
                     match hi0.ok && hi1.ok {
                         true -> |cint|::sm_add_checked(hi0.val, hi1.val),
@@ -3238,20 +3238,20 @@ public machine tighten_branch(
             }
         }
         machine init_from_place(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             v: u64,
             pid: u64,
             f_idx: u64,
             ty: u16,
             cs: @mutable |cst|::CheckState
         )
-            requires v < |fir|::MAX_VALS, pid < |fir|::MAX_PLACES, f_idx < 128
+            requires v < |psi|::MAX_VALS, pid < |psi|::MAX_PLACES, f_idx < 128
             terminates?
         {
             let base: u64 = |cint|::place_slot(ir, pid);
             let raw_fc: u64 = ir.places[pid].field_count;
             let pty: u16 = ir.places[pid].type_id;
-            let max_f: u64 = match pty == |fir|::TY_ARRAY || pty == |fir|::TY_SLICE || raw_fc > 16 || (ir.place_flags[pid] & |fir|::PLACE_COLLAPSE_SLOTS) != 0 {
+            let max_f: u64 = match pty == |psi|::TY_ARRAY || pty == |psi|::TY_SLICE || raw_fc > 16 || (ir.place_flags[pid] & |psi|::PLACE_COLLAPSE_SLOTS) != 0 {
                 true -> 1,
                 _ -> raw_fc
             };
@@ -3266,12 +3266,12 @@ public machine tighten_branch(
             ty: u16,
             cs: @mutable |cst|::CheckState
         )
-            requires v < |fir|::MAX_VALS, sl < |fir|::MAX_PLACES
+            requires v < |psi|::MAX_VALS, sl < |psi|::MAX_PLACES
             terminates?
         {
-            let is_flt: bool = ty == |fir|::TY_F32 || ty == |fir|::TY_F64;
+            let is_flt: bool = ty == |psi|::TY_F32 || ty == |psi|::TY_F64;
             transition is_flt {
-                true -> init_from_flt_slot(v, sl, ty == |fir|::TY_F64, cs),
+                true -> init_from_flt_slot(v, sl, ty == |psi|::TY_F64, cs),
                 _ -> init_from_int_slot(v, sl, ty, cs)
             }
         }
@@ -3281,7 +3281,7 @@ public machine tighten_branch(
             is_f64: bool,
             cs: @mutable |cst|::CheckState
         )
-            requires v < |fir|::MAX_VALS, sl < |fir|::MAX_PLACES
+            requires v < |psi|::MAX_VALS, sl < |psi|::MAX_PLACES
             terminates?
         {
             match cs.place_live[sl] == 1 && cs.place_bits_known[sl] == 1 {
@@ -3336,7 +3336,7 @@ public machine tighten_branch(
             ty: u16,
             cs: @mutable |cst|::CheckState
         )
-            requires v < |fir|::MAX_VALS, sl < |fir|::MAX_PLACES
+            requires v < |psi|::MAX_VALS, sl < |psi|::MAX_PLACES
             terminates?
         {
             let pv: u64 = cs.place_val[sl];
@@ -3362,7 +3362,7 @@ public machine tighten_branch(
             hi: |cint|::SmInt,
             cs: @mutable |cst|::CheckState
         )
-            requires v < |fir|::MAX_VALS
+            requires v < |psi|::MAX_VALS
             terminates?
         {
             |cint|::tb_log_val(cs, v);
@@ -3382,14 +3382,14 @@ public machine tighten_branch(
         }
     }
     machine apply(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         op: u8,
         a: u64,
         b: u64,
         is_true: bool,
         cs: @mutable |cst|::CheckState
     )
-        requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS
+        requires a < |psi|::MAX_VALS, b < |psi|::MAX_VALS
         terminates?
     {
         ensure_val_known(ir, a, cs);
@@ -3404,24 +3404,24 @@ public machine tighten_branch(
         let hi_b_m1: |cint|::SmOpt = |cint|::sm_sub_checked(hi_b, one);
         transition {
             // a <= b (true): hi(a) <= hi(b), lo(b) >= lo(a), plus sum-bound if a = x + y
-            op == |fir|::OP_CMP_LE && is_true -> set_le_full(ir, a, b, lo_a, hi_a, lo_b, hi_b, cs),
+            op == |psi|::OP_CMP_LE && is_true -> set_le_full(ir, a, b, lo_a, hi_a, lo_b, hi_b, cs),
             // !(a <= b) => b < a (false): hi(b) <= hi(a) - 1, lo(a) >= lo(b) + 1, AND relational b < a
-            op == |fir|::OP_CMP_LE && !is_true && hi_a_m1.ok -> set_lt(ir, b, a, lo_b, hi_b, lo_a, hi_a_m1.val, cs),
-            op == |fir|::OP_CMP_LE && !is_true && lo_b_p1.ok -> set_gt(ir, a, b, lo_a, lo_b_p1.val, cs),
+            op == |psi|::OP_CMP_LE && !is_true && hi_a_m1.ok -> set_lt(ir, b, a, lo_b, hi_b, lo_a, hi_a_m1.val, cs),
+            op == |psi|::OP_CMP_LE && !is_true && lo_b_p1.ok -> set_gt(ir, a, b, lo_a, lo_b_p1.val, cs),
             // a < b (true): hi(a) <= hi(b) - 1 AND relational a < b
-            op == |fir|::OP_CMP_LT && is_true && hi_b_m1.ok -> set_lt(ir, a, b, lo_a, hi_a, lo_b, hi_b_m1.val, cs),
+            op == |psi|::OP_CMP_LT && is_true && hi_b_m1.ok -> set_lt(ir, a, b, lo_a, hi_a, lo_b, hi_b_m1.val, cs),
             // !(a < b) => b <= a (false): hi(b) <= hi(a), lo(a) >= lo(b)
-            op == |fir|::OP_CMP_LT && !is_true -> set_le_full(ir, b, a, lo_b, hi_b, lo_a, hi_a, cs),
+            op == |psi|::OP_CMP_LT && !is_true -> set_le_full(ir, b, a, lo_b, hi_b, lo_a, hi_a, cs),
             // a == b (true) or a != b (false): intersect [max(lo), min(hi)] + refine sum tag mask
-            (op == |fir|::OP_CMP_EQ && is_true) || (op == |fir|::OP_CMP_NEQ && !is_true) -> set_eq(ir, a, b, lo_a, hi_a, lo_b, hi_b, cs),
+            (op == |psi|::OP_CMP_EQ && is_true) || (op == |psi|::OP_CMP_NEQ && !is_true) -> set_eq(ir, a, b, lo_a, hi_a, lo_b, hi_b, cs),
             // a != b (true) or a == b (false): exclude singleton endpoint + refine sum tag mask
-            (op == |fir|::OP_CMP_EQ && !is_true) || (op == |fir|::OP_CMP_NEQ && is_true) -> set_neq(ir, a, b, lo_a, hi_a, lo_b, hi_b, cs),
+            (op == |psi|::OP_CMP_EQ && !is_true) || (op == |psi|::OP_CMP_NEQ && is_true) -> set_neq(ir, a, b, lo_a, hi_a, lo_b, hi_b, cs),
             _ -> {
             }
         }
     }
     machine set_le_full(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         a: u64,
         b: u64,
         lo_a: |cint|::SmInt,
@@ -3430,7 +3430,7 @@ public machine tighten_branch(
         hi_b: |cint|::SmInt,
         cs: @mutable |cst|::CheckState
     )
-        requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS
+        requires a < |psi|::MAX_VALS, b < |psi|::MAX_VALS
         terminates?
     {
         |crel|::record_rel_le(a, b, cs);
@@ -3438,41 +3438,41 @@ public machine tighten_branch(
         try_record_sum_le(ir, a, lo_b, hi_b, cs);
     }
     machine try_record_sum_le(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         a: u64,
         lo_b: |cint|::SmInt,
         hi_b: |cint|::SmInt,
         cs: @mutable |cst|::CheckState
     )
-        requires a < |fir|::MAX_VALS
+        requires a < |psi|::MAX_VALS
         terminates?
     {
         let di: u64 = ir.vals[a].def_inst;
-        transition di > 0 && di < |fir|::MAX_INSTS && hi_b.neg == 0 && |cint|::sm_eq(lo_b, hi_b) {
+        transition di > 0 && di < |psi|::MAX_INSTS && hi_b.neg == 0 && |cint|::sm_eq(lo_b, hi_b) {
             true -> check_sum_def(ir, di, hi_b.mag, cs),
             _ -> {
             }
         }
     }
     machine check_sum_def(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         di: u64,
         bound: u64,
         cs: @mutable |cst|::CheckState
     )
-        requires di < |fir|::MAX_INSTS
+        requires di < |psi|::MAX_INSTS
         terminates?
     {
-        let ins: |fir|::Inst = ir.insts[di];
-        transition ins.op == |fir|::OP_ADD_TRAP && ins.imm != |fir|::ARITH_WRAP && ins.imm != |fir|::ARITH_SAT && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS
-                && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS {
+        let ins: |psi|::Inst = ir.insts[di];
+        transition ins.op == |psi|::OP_ADD_TRAP && ins.imm != |psi|::ARITH_WRAP && ins.imm != |psi|::ARITH_SAT && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS
+                && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS {
             true -> commit_sum(ir, ins.arg0, ins.arg1, bound, cs),
             _ -> {
             }
         }
     }
     machine commit_sum(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         x: u64,
         y: u64,
         bound: u64,
@@ -3490,7 +3490,7 @@ public machine tighten_branch(
         }
     }
     machine cap_xy(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         x: u64,
         y: u64,
         bound: u64,
@@ -3504,7 +3504,7 @@ public machine tighten_branch(
         let ly: u64 = match cs.val_known[y] == 1 {
             true -> cs.val_lo[y],
             _ ->
-                match y_di > 0 && y_di < 1024 && ir.insts[y_di].op == |fir|::OP_CONST_INT {
+                match y_di > 0 && y_di < 1024 && ir.insts[y_di].op == |psi|::OP_CONST_INT {
                     true -> ir.insts[y_di].imm,
                     _ -> 0
                 }
@@ -3512,7 +3512,7 @@ public machine tighten_branch(
         let lx: u64 = match cs.val_known[x] == 1 {
             true -> cs.val_lo[x],
             _ ->
-                match x_di > 0 && x_di < 1024 && ir.insts[x_di].op == |fir|::OP_CONST_INT {
+                match x_di > 0 && x_di < 1024 && ir.insts[x_di].op == |psi|::OP_CONST_INT {
                     true -> ir.insts[x_di].imm,
                     _ -> 0
                 }
@@ -3529,7 +3529,7 @@ public machine tighten_branch(
         set_le_hi(ir, y, |cint|::SmInt { neg: 0, mag: by }, cs);
     }
     machine set_eq(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         a: u64,
         b: u64,
         lo_a: |cint|::SmInt,
@@ -3538,7 +3538,7 @@ public machine tighten_branch(
         hi_b: |cint|::SmInt,
         cs: @mutable |cst|::CheckState
     )
-        requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS
+        requires a < |psi|::MAX_VALS, b < |psi|::MAX_VALS
         terminates?
     {
         refine_tag_eq(a, lo_b, hi_b, cs);
@@ -3550,14 +3550,14 @@ public machine tighten_branch(
         }
     }
     machine commit_eq_and_sum(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         a: u64,
         b: u64,
         new_lo: |cint|::SmInt,
         new_hi: |cint|::SmInt,
         cs: @mutable |cst|::CheckState
     )
-        requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS
+        requires a < |psi|::MAX_VALS, b < |psi|::MAX_VALS
         terminates?
     {
         |crel|::record_rel_le(a, b, cs);
@@ -3567,71 +3567,71 @@ public machine tighten_branch(
         try_tighten_sum_eq(ir, a, new_lo, new_hi, cs);
     }
     machine try_tighten_sum_eq(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         a: u64,
         slo: |cint|::SmInt,
         shi: |cint|::SmInt,
         cs: @mutable |cst|::CheckState
     )
-        requires a < |fir|::MAX_VALS
+        requires a < |psi|::MAX_VALS
         terminates?
     {
         let di: u64 = ir.vals[a].def_inst;
-        transition di > 0 && di < |fir|::MAX_INSTS && |cint|::sm_eq(slo, shi) {
+        transition di > 0 && di < |psi|::MAX_INSTS && |cint|::sm_eq(slo, shi) {
             true -> chk_sum_eq_def(ir, di, shi, cs),
             _ -> {
             }
         }
     }
     machine chk_sum_eq_def(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         di: u64,
         cval: |cint|::SmInt,
         cs: @mutable |cst|::CheckState
     )
-        requires di < |fir|::MAX_INSTS
+        requires di < |psi|::MAX_INSTS
         terminates?
     {
-        let ins: |fir|::Inst = ir.insts[di];
-        transition ins.op == |fir|::OP_ADD_TRAP && ins.imm != |fir|::ARITH_WRAP && ins.imm != |fir|::ARITH_SAT && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS
-                && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS {
+        let ins: |psi|::Inst = ir.insts[di];
+        transition ins.op == |psi|::OP_ADD_TRAP && ins.imm != |psi|::ARITH_WRAP && ins.imm != |psi|::ARITH_SAT && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS
+                && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS {
             true -> tighten_sum_pair(ir, ins.arg0, ins.arg1, cval, cs),
             _ -> {
             }
         }
     }
     machine read_eff_lo(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
         v: u64
     ) -> |cint|::SmInt
-        requires v < |fir|::MAX_VALS
+        requires v < |psi|::MAX_VALS
         terminates?
     {
         let vlo: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[v], mag: cs.val_lo[v] };
         let pid: u64 = |cint|::val_read_place(ir, v);
-        transition pid > 0 && pid < |fir|::MAX_PLACES {
+        transition pid > 0 && pid < |psi|::MAX_PLACES {
             true -> chk_pl_lo(ir, cs, vlo, pid),
             _ -> vlo
         }
     }
     machine chk_pl_lo(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
         vlo: |cint|::SmInt,
         pid: u64
     ) -> |cint|::SmInt
-        requires pid < |fir|::MAX_PLACES
+        requires pid < |psi|::MAX_PLACES
         terminates?
     {
         let sl: u64 = |cint|::place_slot(ir, pid);
-        transition sl > 0 && sl < |fir|::MAX_PLACES && cs.place_live[sl] == 1 {
+        transition sl > 0 && sl < |psi|::MAX_PLACES && cs.place_live[sl] == 1 {
             true -> |cint|::sm_max(vlo, |cint|::SmInt { neg: cs.place_lo_neg[sl], mag: cs.place_lo[sl] }),
             _ -> vlo
         }
     }
     machine tighten_sum_pair(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         x: u64,
         y: u64,
         cval: |cint|::SmInt,
@@ -3680,11 +3680,11 @@ public machine tighten_branch(
         hi_b: |cint|::SmInt,
         cs: @mutable |cst|::CheckState
     )
-        requires a < |fir|::MAX_VALS
+        requires a < |psi|::MAX_VALS
         terminates?
     {
         let pid: u64 = cs.val_tag_place[a];
-        transition pid > 0 && pid < |fir|::MAX_PLACES && lo_b.neg == 0 && |cint|::sm_eq(lo_b, hi_b) && lo_b.mag < 64 {
+        transition pid > 0 && pid < |psi|::MAX_PLACES && lo_b.neg == 0 && |cint|::sm_eq(lo_b, hi_b) && lo_b.mag < 64 {
             true -> |cint|::narrow_observed_tag(a, 1u64 << lo_b.mag, cs),
             _ -> {
             }
@@ -3696,25 +3696,25 @@ public machine tighten_branch(
         hi_b: |cint|::SmInt,
         cs: @mutable |cst|::CheckState
     )
-        requires a < |fir|::MAX_VALS
+        requires a < |psi|::MAX_VALS
         terminates?
     {
         let pid: u64 = cs.val_tag_place[a];
-        transition pid > 0 && pid < |fir|::MAX_PLACES && lo_b.neg == 0 && |cint|::sm_eq(lo_b, hi_b) && lo_b.mag < 64 {
+        transition pid > 0 && pid < |psi|::MAX_PLACES && lo_b.neg == 0 && |cint|::sm_eq(lo_b, hi_b) && lo_b.mag < 64 {
             true -> |cint|::narrow_observed_tag(a, ~(1u64 << lo_b.mag), cs),
             _ -> {
             }
         }
     }
     machine commit_eq(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         a: u64,
         b: u64,
         new_lo: |cint|::SmInt,
         new_hi: |cint|::SmInt,
         cs: @mutable |cst|::CheckState
     )
-        requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS
+        requires a < |psi|::MAX_VALS, b < |psi|::MAX_VALS
         terminates?
     {
         _ = |cint|::set_val_bounds(a, new_lo, new_hi, cs);
@@ -3725,7 +3725,7 @@ public machine tighten_branch(
         try_bind_to_bits(ir, b, new_lo, new_hi, cs);
     }
     machine try_bind_to_bits(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         v: u64,
         new_lo: |cint|::SmInt,
         new_hi: |cint|::SmInt,
@@ -3741,7 +3741,7 @@ public machine tighten_branch(
             }
         }
         machine chk_tb_inst(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             di: u64,
             bits: u64,
             cs: @mutable |cst|::CheckState
@@ -3749,16 +3749,16 @@ public machine tighten_branch(
             requires di < 1024
             terminates?
         {
-            let ins: |fir|::Inst = ir.insts[di];
+            let ins: |psi|::Inst = ir.insts[di];
             let fv: u64 = ins.arg0;
-            transition ins.op == |fir|::OP_FCVT && (ins.imm >> 4) == |fir|::FCVT_TO_BITS && fv > 0 && fv < 1024 {
+            transition ins.op == |psi|::OP_FCVT && (ins.imm >> 4) == |psi|::FCVT_TO_BITS && fv > 0 && fv < 1024 {
                 true -> bind_fval_bits(ir, fv, bits, cs),
                 _ -> {
                 }
             }
         }
         machine bind_fval_bits(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             fv: u64,
             bits: u64,
             cs: @mutable |cst|::CheckState
@@ -3799,7 +3799,7 @@ public machine tighten_branch(
         }
     }
     machine set_neq(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         a: u64,
         b: u64,
         lo_a: |cint|::SmInt,
@@ -3808,7 +3808,7 @@ public machine tighten_branch(
         hi_b: |cint|::SmInt,
         cs: @mutable |cst|::CheckState
     )
-        requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS
+        requires a < |psi|::MAX_VALS, b < |psi|::MAX_VALS
         terminates?
     {
         refine_tag_neq(a, lo_b, hi_b, cs);
@@ -3840,12 +3840,12 @@ public machine tighten_branch(
         }
     }
     machine set_le_hi(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         a: u64,
         cap: |cint|::SmInt,
         cs: @mutable |cst|::CheckState
     )
-        requires a < |fir|::MAX_VALS
+        requires a < |psi|::MAX_VALS
         terminates?
     {
         let cur_lo: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[a], mag: cs.val_lo[a] };
@@ -3863,38 +3863,38 @@ public machine tighten_branch(
         prop_rel_hi(ir, a, nh, cs);
     }
     machine prop_shr_hi(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         a: u64,
         cap: |cint|::SmInt,
         cs: @mutable |cst|::CheckState
     )
-        requires a < |fir|::MAX_VALS
+        requires a < |psi|::MAX_VALS
         terminates?
     {
         let di: u64 = ir.vals[a].def_inst;
-        transition di > 0 && di < |fir|::MAX_INSTS && cap.neg == 0 {
+        transition di > 0 && di < |psi|::MAX_INSTS && cap.neg == 0 {
             true -> chk_shr(ir, di, cap.mag, cs),
             _ -> {
             }
         }
         machine chk_shr(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             di: u64,
             cap_m: u64,
             cs: @mutable |cst|::CheckState
         )
-            requires di < |fir|::MAX_INSTS
+            requires di < |psi|::MAX_INSTS
             terminates?
         {
-            let ins: |fir|::Inst = ir.insts[di];
-            transition ins.op == |fir|::OP_SHR && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |fir|::MAX_VALS {
+            let ins: |psi|::Inst = ir.insts[di];
+            transition ins.op == |psi|::OP_SHR && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS {
                 true -> apply_shr(ir, ins.arg0, ins.arg1, cap_m, cs),
                 _ -> {
                 }
             }
         }
         machine apply_shr(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             x: u64,
             sv: u64,
             cap_m: u64,
@@ -3939,7 +3939,7 @@ public machine tighten_branch(
         }
     }
     machine set_lt(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         a: u64,
         b: u64,
         lo_a: |cint|::SmInt,
@@ -3948,7 +3948,7 @@ public machine tighten_branch(
         cap_b: |cint|::SmInt,
         cs: @mutable |cst|::CheckState
     )
-        requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS
+        requires a < |psi|::MAX_VALS, b < |psi|::MAX_VALS
         terminates?
     {
         |crel|::record_rel_lt(a, b, cs);
@@ -3961,21 +3961,21 @@ public machine tighten_branch(
         try_record_sum_le(ir, a, cap_b, cap_b, cs);
     }
     machine set_gt(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         a: u64,
         b: u64,
         lo_a: |cint|::SmInt,
         floor_a: |cint|::SmInt,
         cs: @mutable |cst|::CheckState
     )
-        requires a < |fir|::MAX_VALS
+        requires a < |psi|::MAX_VALS
         terminates?
     {
         |crel|::record_rel_lt(b, a, cs);
         set_ge(ir, a, lo_a, floor_a, cs);
     }
     machine set_le(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         a: u64,
         b: u64,
         lo_a: |cint|::SmInt,
@@ -3984,7 +3984,7 @@ public machine tighten_branch(
         cap_b: |cint|::SmInt,
         cs: @mutable |cst|::CheckState
     )
-        requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS
+        requires a < |psi|::MAX_VALS, b < |psi|::MAX_VALS
         terminates?
     {
         let new_hi_a: |cint|::SmInt = |cint|::sm_min(cap_b, hi_a);
@@ -4007,13 +4007,13 @@ public machine tighten_branch(
         prop_rel_lo(ir, b, new_lo_b, cs);
     }
     machine set_ge(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         a: u64,
         lo_a: |cint|::SmInt,
         floor_a: |cint|::SmInt,
         cs: @mutable |cst|::CheckState
     )
-        requires a < |fir|::MAX_VALS
+        requires a < |psi|::MAX_VALS
         terminates?
     {
         let new_lo_a: |cint|::SmInt = |cint|::sm_max(floor_a, lo_a);
@@ -4029,7 +4029,7 @@ public machine tighten_branch(
         prop_rel_lo(ir, a, new_lo_a, cs);
     }
     machine prop_rel_lo(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         src_v: u64,
         new_lo: |cint|::SmInt,
         cs: @mutable |cst|::CheckState
@@ -4039,7 +4039,7 @@ public machine tighten_branch(
     {
         walk_le_p(ir, src_v, new_lo, 0, cs);
         machine walk_le_p(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             src_v: u64,
             new_lo: |cint|::SmInt,
             k: u64,
@@ -4055,7 +4055,7 @@ public machine tighten_branch(
             }
         }
         machine step_le_p(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             src_v: u64,
             new_lo: |cint|::SmInt,
             k: u64,
@@ -4066,7 +4066,7 @@ public machine tighten_branch(
         {
             let lhs: u64 = cs.rel_le_lhs[k];
             let rhs: u64 = cs.rel_le_rhs[k];
-            match lhs > 0 && rhs > 0 && rhs < |fir|::MAX_VALS && cs.val_known[rhs] == 1 && |crel|::same_val_cs(ir, cs, lhs, src_v) {
+            match lhs > 0 && rhs > 0 && rhs < |psi|::MAX_VALS && cs.val_known[rhs] == 1 && |crel|::same_val_cs(ir, cs, lhs, src_v) {
                 true -> raise_rhs(ir, rhs, new_lo, cs),
                 _ -> {
                 }
@@ -4076,12 +4076,12 @@ public machine tighten_branch(
             }
         }
         machine raise_rhs(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             rhs: u64,
             new_lo: |cint|::SmInt,
             cs: @mutable |cst|::CheckState
         )
-            requires rhs < |fir|::MAX_VALS
+            requires rhs < |psi|::MAX_VALS
             terminates?
         {
             let cur_lo: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[rhs], mag: cs.val_lo[rhs] };
@@ -4103,7 +4103,7 @@ public machine tighten_branch(
         }
     }
     machine prop_rel_hi(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         src_v: u64,
         new_hi: |cint|::SmInt,
         cs: @mutable |cst|::CheckState
@@ -4113,7 +4113,7 @@ public machine tighten_branch(
     {
         walk_le_h(ir, src_v, new_hi, 0, cs);
         machine walk_le_h(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             src_v: u64,
             new_hi: |cint|::SmInt,
             k: u64,
@@ -4129,7 +4129,7 @@ public machine tighten_branch(
             }
         }
         machine step_le_h(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             src_v: u64,
             new_hi: |cint|::SmInt,
             k: u64,
@@ -4140,7 +4140,7 @@ public machine tighten_branch(
         {
             let lhs: u64 = cs.rel_le_lhs[k];
             let rhs: u64 = cs.rel_le_rhs[k];
-            match lhs > 0 && lhs < |fir|::MAX_VALS && rhs > 0 && cs.val_known[lhs] == 1 && |crel|::same_val_cs(ir, cs, rhs, src_v) {
+            match lhs > 0 && lhs < |psi|::MAX_VALS && rhs > 0 && cs.val_known[lhs] == 1 && |crel|::same_val_cs(ir, cs, rhs, src_v) {
                 true -> lower_lhs(ir, lhs, new_hi, cs),
                 _ -> {
                 }
@@ -4150,12 +4150,12 @@ public machine tighten_branch(
             }
         }
         machine lower_lhs(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             lhs: u64,
             new_hi: |cint|::SmInt,
             cs: @mutable |cst|::CheckState
         )
-            requires lhs < |fir|::MAX_VALS
+            requires lhs < |psi|::MAX_VALS
             terminates?
         {
             let cur_lo: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[lhs], mag: cs.val_lo[lhs] };
@@ -4183,7 +4183,7 @@ machine copy_eq_val_key(
     b: u64,
     cs: @mutable |cst|::CheckState
 )
-    requires a < |fir|::MAX_VALS, b < |fir|::MAX_VALS
+    requires a < |psi|::MAX_VALS, b < |psi|::MAX_VALS
     terminates?
 {
     transition {

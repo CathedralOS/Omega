@@ -6,6 +6,7 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "psi_to_native_admit_loop_fusion_tests" };
     let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
+    let psi: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi" }));
     let psi_to_native: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../.." }));
     _ = builder.tests.group::<|lf_test|::LoopFusionTests::run, |lf_test|::with_loop_fusion_arenas>();
 }

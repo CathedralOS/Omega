@@ -8,6 +8,7 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "compiler_psi_to_native" };
     let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation" }));
+    let psi: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi" }));
     _ = builder.tests.group::<|ls_test|::LayoutStorageEmitTests::run, |ls_test|::with_layout_emit_arenas>();
     _ = builder.tests.group::<|ipra_test|::AllocateIpraTests::run>();
     _ = builder.tests.group::<|pressure_test|::RegisterPressureTests::run>();

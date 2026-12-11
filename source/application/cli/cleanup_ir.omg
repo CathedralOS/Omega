@@ -1,12 +1,12 @@
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use cli/standalone_core.omg as sa_cor;
 use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
 
-// Post-check FlatIR normalization helpers owned by the CLI driver:
+// Post-check TerminalMachine normalization helpers owned by the CLI driver:
 // 1. Overwrite cleanup on `OP_DEREF_WRITE` (`$slot = rhs;`) for types with `dropped by`.
 // 2. Per-arm partial-move cleanup when a `dropped by` local is moved in one branch of a
 //    diamond `OP_BRANCH` and left live in the sibling branch.
@@ -18,9 +18,9 @@ machine decl_byte_size_or_8(
 ) -> u64
     terminates?
 {
-    let bty: u16 = |fir|::strip_domains(prog, ty);
-    let did: u64 = match |fir|::is_data_type(bty) {
-        true -> |fir|::data_decl_id(bty),
+    let bty: u16 = |psi|::strip_domains(prog, ty);
+    let did: u64 = match |psi|::is_data_type(bty) {
+        true -> |psi|::data_decl_id(bty),
         _ -> 0
     };
     transition did > 0 && did < |arena|::MAX_DECLS {
@@ -36,24 +36,24 @@ machine decl_byte_size_or_8(
 }
 
 machine insert_inst_at(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     blk: u64,
     at: u64,
-    ins: |fir|::Inst
+    ins: |psi|::Inst
 ) -> bool
     terminates?
 {
-    transition blk >= 1 && blk <= ir.block_count && blk < |fir|::MAX_BLOCKS && ir.inst_count < |fir|::MAX_INSTS - 1 && at >= 1 && at <= ir.inst_count + 1 {
+    transition blk >= 1 && blk <= ir.block_count && blk < |psi|::MAX_BLOCKS && ir.inst_count < |psi|::MAX_INSTS - 1 && at >= 1 && at <= ir.inst_count + 1 {
         true -> do_ins(ir, blk, at, ins),
         _ -> false
     }
     machine do_ins(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         blk: u64,
         at: u64,
-        ins: |fir|::Inst
+        ins: |psi|::Inst
     ) -> bool
-        requires blk >= 1, blk < |fir|::MAX_BLOCKS, ir.inst_count < |fir|::MAX_INSTS - 1, at >= 1, at <= ir.inst_count + 1
+        requires blk >= 1, blk < |psi|::MAX_BLOCKS, ir.inst_count < |psi|::MAX_INSTS - 1, at >= 1, at <= ir.inst_count + 1
         terminates?
     {
         let ic: u64 = ir.inst_count;
@@ -71,23 +71,23 @@ machine insert_inst_at(
         true
     }
     machine shift_down(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         k: u64,
         at: u64
     )
         terminates?
     {
-        transition k >= at && k < |fir|::MAX_INSTS - 1 {
+        transition k >= at && k < |psi|::MAX_INSTS - 1 {
             true -> step_sd(ir, k, at),
             _ -> {
             }
         }
         machine step_sd(
-            ir: @mutable |fir|::FlatIR,
+            ir: @mutable |psi|::TerminalMachine,
             k: u64,
             at: u64
         )
-            requires k >= at, k < |fir|::MAX_INSTS - 1
+            requires k >= at, k < |psi|::MAX_INSTS - 1
             terminates?
         {
             ir.insts[k + 1] = ir.insts[k];
@@ -105,27 +105,27 @@ machine insert_inst_at(
         }
     }
     machine fix_vals(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         v: u64,
         at: u64
     )
         terminates?
     {
-        transition v <= ir.val_count && v < |fir|::MAX_VALS {
+        transition v <= ir.val_count && v < |psi|::MAX_VALS {
             true -> step_fv(ir, v, at),
             _ -> {
             }
         }
         machine step_fv(
-            ir: @mutable |fir|::FlatIR,
+            ir: @mutable |psi|::TerminalMachine,
             v: u64,
             at: u64
         )
-            requires v < |fir|::MAX_VALS
+            requires v < |psi|::MAX_VALS
             terminates?
         {
             let di: u64 = ir.vals[v].def_inst;
-            match di >= at && di < |fir|::MAX_INSTS {
+            match di >= at && di < |psi|::MAX_INSTS {
                 true -> {
                     ir.vals[v].def_inst = di + 1;
                 },
@@ -136,25 +136,25 @@ machine insert_inst_at(
         }
     }
     machine fix_blocks(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         j: u64,
         blk: u64,
         at: u64
     )
         terminates?
     {
-        transition j <= ir.block_count && j < |fir|::MAX_BLOCKS {
+        transition j <= ir.block_count && j < |psi|::MAX_BLOCKS {
             true -> step_fb(ir, j, blk, at),
             _ -> {
             }
         }
         machine step_fb(
-            ir: @mutable |fir|::FlatIR,
+            ir: @mutable |psi|::TerminalMachine,
             j: u64,
             blk: u64,
             at: u64
         )
-            requires j < |fir|::MAX_BLOCKS
+            requires j < |psi|::MAX_BLOCKS
             terminates?
         {
             let fi: u64 = ir.blocks[j].first_inst;
@@ -162,11 +162,11 @@ machine insert_inst_at(
             let ti: u64 = ir.blocks[j].term_inst;
             match j == blk {
                 true -> {
-                    ir.blocks[j].inst_count = match ic < |fir|::MAX_INSTS {
+                    ir.blocks[j].inst_count = match ic < |psi|::MAX_INSTS {
                         true -> ic + 1,
                         _ -> ic
                     };
-                    match ti >= at && ti < |fir|::MAX_INSTS {
+                    match ti >= at && ti < |psi|::MAX_INSTS {
                         true -> {
                             ir.blocks[j].term_inst = ti + 1;
                         },
@@ -175,14 +175,14 @@ machine insert_inst_at(
                     };
                 },
                 _ -> {
-                    match fi >= at && fi < |fir|::MAX_INSTS {
+                    match fi >= at && fi < |psi|::MAX_INSTS {
                         true -> {
                             ir.blocks[j].first_inst = fi + 1;
                         },
                         _ -> {
                         }
                     };
-                    match ti >= at && ti < |fir|::MAX_INSTS {
+                    match ti >= at && ti < |psi|::MAX_INSTS {
                         true -> {
                             ir.blocks[j].term_inst = ti + 1;
                         },
@@ -197,48 +197,48 @@ machine insert_inst_at(
 }
 
 machine block_moves_place(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     blk: u64,
     pid: u64
 ) -> bool
     terminates?
 {
-    transition blk >= 1 && blk <= ir.block_count && blk < |fir|::MAX_BLOCKS {
+    transition blk >= 1 && blk <= ir.block_count && blk < |psi|::MAX_BLOCKS {
         true -> {
             let fi: u64 = ir.blocks[blk].first_inst;
             let ic: u64 = ir.blocks[blk].inst_count;
-            let end_k: u64 = match fi <= |fir|::MAX_INSTS && ic <= |fir|::MAX_INSTS - fi {
+            let end_k: u64 = match fi <= |psi|::MAX_INSTS && ic <= |psi|::MAX_INSTS - fi {
                 true -> fi + ic,
-                _ -> |fir|::MAX_INSTS
+                _ -> |psi|::MAX_INSTS
             };
             walk(ir, fi, end_k, pid)
         },
         _ -> false
     }
     machine walk(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         k: u64,
         end_k: u64,
         pid: u64
     ) -> bool
         terminates?
     {
-        transition k < end_k && k <= ir.inst_count && k < |fir|::MAX_INSTS {
+        transition k < end_k && k <= ir.inst_count && k < |psi|::MAX_INSTS {
             true -> step(ir, k, end_k, pid),
             _ -> false
         }
     }
     machine step(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         k: u64,
         end_k: u64,
         pid: u64
     ) -> bool
-        requires k < |fir|::MAX_INSTS
+        requires k < |psi|::MAX_INSTS
         terminates?
     {
-        let ins: |fir|::Inst = ir.insts[k];
-        let hit: bool = (ir.inst_flags[k] & |fir|::INST_ERASED) == 0 && ins.op == |fir|::OP_MOVE && ins.arg0 == pid && ins.arg1 == |fir|::FIELD_WHOLE;
+        let ins: |psi|::Inst = ir.insts[k];
+        let hit: bool = (ir.inst_flags[k] & |psi|::INST_ERASED) == 0 && ins.op == |psi|::OP_MOVE && ins.arg0 == pid && ins.arg1 == |psi|::FIELD_WHOLE;
         transition hit {
             true -> true,
             _ -> walk(ir, k + 1, end_k, pid)
@@ -247,7 +247,7 @@ machine block_moves_place(
 }
 
 machine place_moved_outside(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     b1: u64,
     b2: u64,
     pid: u64
@@ -256,7 +256,7 @@ machine place_moved_outside(
 {
     walk(ir, 1, b1, b2, pid)
     machine walk(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         b: u64,
         b1: u64,
         b2: u64,
@@ -264,7 +264,7 @@ machine place_moved_outside(
     ) -> bool
         terminates?
     {
-        transition b <= ir.block_count && b < |fir|::MAX_BLOCKS {
+        transition b <= ir.block_count && b < |psi|::MAX_BLOCKS {
             true ->
                 match b != b1 && b != b2 && block_moves_place(ir, b, pid) {
                     true -> true,
@@ -276,24 +276,24 @@ machine place_moved_outside(
 }
 
 machine block_jump_target(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     blk: u64
 ) -> u64
     terminates?
 {
-    transition blk >= 1 && blk <= ir.block_count && blk < |fir|::MAX_BLOCKS {
+    transition blk >= 1 && blk <= ir.block_count && blk < |psi|::MAX_BLOCKS {
         true -> chk_t(ir, ir.blocks[blk].term_inst),
         _ -> 0
     }
     machine chk_t(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         ti: u64
     ) -> u64
         terminates?
     {
-        transition ti >= 1 && ti <= ir.inst_count && ti < |fir|::MAX_INSTS {
+        transition ti >= 1 && ti <= ir.inst_count && ti < |psi|::MAX_INSTS {
             true ->
-                match ir.insts[ti].op == |fir|::OP_JUMP {
+                match ir.insts[ti].op == |psi|::OP_JUMP {
                     true -> ir.insts[ti].arg0,
                     _ -> 0
                 },
@@ -304,7 +304,7 @@ machine block_jump_target(
 
 public machine fixup_cleanup_ir(
     prog: @|pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -314,12 +314,12 @@ public machine fixup_cleanup_ir(
 
     machine fix_deref_writes(
         prog: @|pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         b: u64
     ) -> bool
         terminates?
     {
-        transition b <= ir.block_count && b < |fir|::MAX_BLOCKS {
+        transition b <= ir.block_count && b < |psi|::MAX_BLOCKS {
             true ->
                 match walk_dw_blk(prog, ir, b, 0) {
                     true -> fix_deref_writes(prog, ir, b + 1),
@@ -330,34 +330,34 @@ public machine fixup_cleanup_ir(
     }
     machine walk_dw_blk(
         prog: @|pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         b: u64,
         off: u64
     ) -> bool
-        requires b < |fir|::MAX_BLOCKS
+        requires b < |psi|::MAX_BLOCKS
         terminates?
     {
         let fi: u64 = ir.blocks[b].first_inst;
         let ic: u64 = ir.blocks[b].inst_count;
-        transition off < ic && off < |fir|::MAX_INSTS && fi <= |fir|::MAX_INSTS && off < |fir|::MAX_INSTS - fi {
+        transition off < ic && off < |psi|::MAX_INSTS && fi <= |psi|::MAX_INSTS && off < |psi|::MAX_INSTS - fi {
             true -> step_dw(prog, ir, b, off, fi + off),
             _ -> true
         }
     }
     machine step_dw(
         prog: @|pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         b: u64,
         off: u64,
         k: u64
     ) -> bool
-        requires b < |fir|::MAX_BLOCKS, off < |fir|::MAX_INSTS, k < |fir|::MAX_INSTS
+        requires b < |psi|::MAX_BLOCKS, off < |psi|::MAX_INSTS, k < |psi|::MAX_INSTS
         terminates?
     {
-        let ins: |fir|::Inst = ir.insts[k];
-        let is_dw: bool = (ir.inst_flags[k] & |fir|::INST_ERASED) == 0 && ins.op == |fir|::OP_DEREF_WRITE;
+        let ins: |psi|::Inst = ir.insts[k];
+        let is_dw: bool = (ir.inst_flags[k] & |psi|::INST_ERASED) == 0 && ins.op == |psi|::OP_DEREF_WRITE;
         let cl_did: u64 = match is_dw {
-            true -> |fir|::type_cleanup_decl(prog, ins.type_id),
+            true -> |psi|::type_cleanup_decl(prog, ins.type_id),
             _ -> 0
         };
         let need: bool = is_dw && cl_did > 0 && cl_did != ir.decl_id;
@@ -368,24 +368,24 @@ public machine fixup_cleanup_ir(
     }
     machine emit_dw_drop(
         prog: @|pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         b: u64,
         off: u64,
         k: u64,
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         cl_did: u64
     ) -> bool
-        requires b < |fir|::MAX_BLOCKS, off < |fir|::MAX_INSTS, k < |fir|::MAX_INSTS
+        requires b < |psi|::MAX_BLOCKS, off < |psi|::MAX_INSTS, k < |psi|::MAX_INSTS
         terminates?
     {
         let ty: u16 = ins.type_id;
         let borrow_p: u64 = ins.dst;
         let pos: u64 = ins.src_tok;
         let sz: u64 = decl_byte_size_or_8(prog, ty);
-        let tmp_p: u64 = |fir|::push_place_sized_anon(
+        let tmp_p: u64 = |psi|::push_place_sized_anon(
             ir,
-            |fir|::Place {
-                kind: |fir|::PLACE_LOCAL,
+            |psi|::Place {
+                kind: |psi|::PLACE_LOCAL,
                 mutable_flag: 1,
                 copy_kind: |arena|::COPY_AFFINE,
                 lifetime_origin: 0,
@@ -402,23 +402,23 @@ public machine fixup_cleanup_ir(
             pos
         );
         let old_v: u64 = match tmp_p > 0 {
-            true -> |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: ty, def_inst: 0, src_tok: pos }, pos),
+            true -> |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: ty, def_inst: 0, src_tok: pos }, pos),
             _ -> 0
         };
         let mv_v: u64 = match old_v > 0 {
-            true -> |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: ty, def_inst: 0, src_tok: pos }, pos),
+            true -> |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: ty, def_inst: 0, src_tok: pos }, pos),
             _ -> 0
         };
         let ca: u64 = match mv_v > 0 {
-            true -> |fir|::push_call_arg(ir, mv_v, pos),
+            true -> |psi|::push_call_arg(ir, mv_v, pos),
             _ -> 0
         };
         let ok: bool = ca > 0 && insert_inst_at(
             ir,
             b,
             k,
-            |fir|::Inst {
-                op: |fir|::OP_DEREF_READ,
+            |psi|::Inst {
+                op: |psi|::OP_DEREF_READ,
                 type_id: ty,
                 dst: old_v,
                 arg0: borrow_p,
@@ -426,22 +426,22 @@ public machine fixup_cleanup_ir(
                 imm: 0,
                 src_tok: pos
             }
-        ) && insert_inst_at(ir, b, k + 1, |fir|::Inst { op: |fir|::OP_STORE, type_id: ty, dst: tmp_p, arg0: old_v, arg1: 0, imm: 0, src_tok: pos })
+        ) && insert_inst_at(ir, b, k + 1, |psi|::Inst { op: |psi|::OP_STORE, type_id: ty, dst: tmp_p, arg0: old_v, arg1: 0, imm: 0, src_tok: pos })
             && insert_inst_at(
             ir,
             b,
             k + 3,
-            |fir|::Inst {
-                op: |fir|::OP_MOVE,
+            |psi|::Inst {
+                op: |psi|::OP_MOVE,
                 type_id: ty,
                 dst: mv_v,
                 arg0: tmp_p,
-                arg1: |fir|::FIELD_WHOLE,
+                arg1: |psi|::FIELD_WHOLE,
                 imm: 0,
                 src_tok: pos
             }
-        ) && insert_inst_at(ir, b, k + 4, |fir|::Inst { op: |fir|::OP_CALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: cl_did, arg1: ca, imm: 1, src_tok: pos });
-        match ok && old_v < |fir|::MAX_VALS && mv_v < |fir|::MAX_VALS {
+        ) && insert_inst_at(ir, b, k + 4, |psi|::Inst { op: |psi|::OP_CALL, type_id: |psi|::TY_UNIT, dst: 0, arg0: cl_did, arg1: ca, imm: 1, src_tok: pos });
+        match ok && old_v < |psi|::MAX_VALS && mv_v < |psi|::MAX_VALS {
             true -> {
                 ir.vals[old_v].def_inst = k;
                 ir.vals[mv_v].def_inst = k + 3;
@@ -457,41 +457,41 @@ public machine fixup_cleanup_ir(
 
     machine fix_diamond_arm_drops(
         prog: @|pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         b: u64
     ) -> bool
         terminates?
     {
-        transition b <= ir.block_count && b < |fir|::MAX_BLOCKS {
+        transition b <= ir.block_count && b < |psi|::MAX_BLOCKS {
             true -> step_dia(prog, ir, b),
             _ -> true
         }
     }
     machine step_dia(
         prog: @|pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         b: u64
     ) -> bool
-        requires b < |fir|::MAX_BLOCKS
+        requires b < |psi|::MAX_BLOCKS
         terminates?
     {
         let ti: u64 = ir.blocks[b].term_inst;
-        transition ti >= 1 && ti <= ir.inst_count && ti < |fir|::MAX_INSTS {
+        transition ti >= 1 && ti <= ir.inst_count && ti < |psi|::MAX_INSTS {
             true -> step_dia_ti(prog, ir, b, ti),
             _ -> fix_diamond_arm_drops(prog, ir, b + 1)
         }
     }
     machine step_dia_ti(
         prog: @|pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         b: u64,
         ti: u64
     ) -> bool
-        requires b < |fir|::MAX_BLOCKS, ti < |fir|::MAX_INSTS
+        requires b < |psi|::MAX_BLOCKS, ti < |psi|::MAX_INSTS
         terminates?
     {
-        let ins_t: |fir|::Inst = ir.insts[ti];
-        let is_br: bool = ins_t.op == |fir|::OP_BRANCH;
+        let ins_t: |psi|::Inst = ir.insts[ti];
+        let is_br: bool = ins_t.op == |psi|::OP_BRANCH;
         let bt: u64 = match is_br {
             true -> ins_t.arg1,
             _ -> 0
@@ -520,31 +520,31 @@ public machine fixup_cleanup_ir(
     }
     machine walk_places(
         prog: @|pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         bt: u64,
         bf: u64,
         p: u64
     ) -> bool
         terminates?
     {
-        transition p >= 1 && p <= ir.place_count && p < |fir|::MAX_PLACES {
+        transition p >= 1 && p <= ir.place_count && p < |psi|::MAX_PLACES {
             true -> step_p(prog, ir, bt, bf, p),
             _ -> true
         }
     }
     machine step_p(
         prog: @|pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         bt: u64,
         bf: u64,
         p: u64
     ) -> bool
-        requires p >= 1, p < |fir|::MAX_PLACES
+        requires p >= 1, p < |psi|::MAX_PLACES
         terminates?
     {
-        let pl: |fir|::Place = ir.places[p];
-        let cl_did: u64 = match pl.kind == |fir|::PLACE_LOCAL && pl.name_len > 0 {
-            true -> |fir|::type_cleanup_decl(prog, pl.type_id),
+        let pl: |psi|::Place = ir.places[p];
+        let cl_did: u64 = match pl.kind == |psi|::PLACE_LOCAL && pl.name_len > 0 {
+            true -> |psi|::type_cleanup_decl(prog, pl.type_id),
             _ -> 0
         };
         let mt: bool = cl_did > 0 && cl_did != ir.decl_id && block_moves_place(ir, bt, p);
@@ -564,7 +564,7 @@ public machine fixup_cleanup_ir(
         }
     }
     machine emit_arm_drop(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         drop_blk: u64,
         p: u64,
         ty: u16,
@@ -572,36 +572,36 @@ public machine fixup_cleanup_ir(
     ) -> bool
         terminates?
     {
-        transition drop_blk >= 1 && drop_blk <= ir.block_count && drop_blk < |fir|::MAX_BLOCKS {
+        transition drop_blk >= 1 && drop_blk <= ir.block_count && drop_blk < |psi|::MAX_BLOCKS {
             true -> do_ad(ir, drop_blk, p, ty, cl_did),
             _ -> false
         }
         machine do_ad(
-            ir: @mutable |fir|::FlatIR,
+            ir: @mutable |psi|::TerminalMachine,
             drop_blk: u64,
             p: u64,
             ty: u16,
             cl_did: u64
         ) -> bool
-            requires drop_blk >= 1, drop_blk < |fir|::MAX_BLOCKS
+            requires drop_blk >= 1, drop_blk < |psi|::MAX_BLOCKS
             terminates?
         {
             let at: u64 = ir.blocks[drop_blk].term_inst;
-            let mv_v: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: ty, def_inst: 0, src_tok: 0 }, 0);
+            let mv_v: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: ty, def_inst: 0, src_tok: 0 }, 0);
             let ca: u64 = match mv_v > 0 {
-                true -> |fir|::push_call_arg(ir, mv_v, 0),
+                true -> |psi|::push_call_arg(ir, mv_v, 0),
                 _ -> 0
             };
-            let ok: bool = at >= 1 && at < |fir|::MAX_INSTS - 1 && ca > 0 && insert_inst_at(
+            let ok: bool = at >= 1 && at < |psi|::MAX_INSTS - 1 && ca > 0 && insert_inst_at(
                 ir,
                 drop_blk,
                 at,
-                |fir|::Inst {
-                    op: |fir|::OP_MOVE,
+                |psi|::Inst {
+                    op: |psi|::OP_MOVE,
                     type_id: ty,
                     dst: mv_v,
                     arg0: p,
-                    arg1: |fir|::FIELD_WHOLE,
+                    arg1: |psi|::FIELD_WHOLE,
                     imm: 0,
                     src_tok: 0
                 }
@@ -609,9 +609,9 @@ public machine fixup_cleanup_ir(
                 ir,
                 drop_blk,
                 at + 1,
-                |fir|::Inst {
-                    op: |fir|::OP_CALL,
-                    type_id: |fir|::TY_UNIT,
+                |psi|::Inst {
+                    op: |psi|::OP_CALL,
+                    type_id: |psi|::TY_UNIT,
                     dst: 0,
                     arg0: cl_did,
                     arg1: ca,
@@ -619,7 +619,7 @@ public machine fixup_cleanup_ir(
                     src_tok: 0
                 }
             );
-            match ok && mv_v < |fir|::MAX_VALS {
+            match ok && mv_v < |psi|::MAX_VALS {
                 true -> {
                     ir.vals[mv_v].def_inst = at;
                 },
@@ -681,7 +681,7 @@ public machine rewrite_psi_mod_nat_ffi(
             true -> find_sym(req_dids, syms, cnt, pm.op_arg0[o], 0),
             _ -> 0
         };
-        let extent: u64 = match sym == |sa_cor|::NAT_SYM_MEMSET && pm.op_res_ty[o] == |fir|::TY_BORROW_MUT && pm.op_imm[o] == 3 {
+        let extent: u64 = match sym == |sa_cor|::NAT_SYM_MEMSET && pm.op_res_ty[o] == |psi|::TY_BORROW_MUT && pm.op_imm[o] == 3 {
             true -> fill_extent(src, prog, pm.op_arg0[o]),
             _ -> 0
         };
@@ -771,13 +771,13 @@ machine fill_referent_extent(
 ) -> u64
     terminates?
 {
-    let did: u64 = |fir|::data_decl_id(ty);
+    let did: u64 = |psi|::data_decl_id(ty);
     transition {
-        is_byte_fill_integer(ty) -> |fir|::scalar_byte_size(ty),
+        is_byte_fill_integer(ty) -> |psi|::scalar_byte_size(ty),
         did > 0 && did < |arena|::MAX_DECLS -> {
             let decl: |ptab|::Decl = prog.decls[did];
             match decl.kind == |arena|::DECL_DATA && (decl.flags & (|arena|::FLAG_IS_SUM | |arena|::FLAG_BOUNDARY_OP)) == 0 && decl.req_count == 0
-                    && decl.contract_count == 0 && |fir|::type_cleanup_decl(prog, ty) == 0 && decl.member_count > 0 && integer_fields(
+                    && decl.contract_count == 0 && |psi|::type_cleanup_decl(prog, ty) == 0 && decl.member_count > 0 && integer_fields(
                     prog,
                     decl.first_member,
                     decl.member_count
@@ -808,7 +808,7 @@ machine is_byte_fill_integer(
 ) -> bool
     terminates?
 {
-    let bits: u64 = |fir|::int_bit_width(ty);
+    let bits: u64 = |psi|::int_bit_width(ty);
     transition {
         bits >= 8 && bits <= 64 && (bits & 7) == 0 -> true,
         _ -> false
@@ -822,8 +822,8 @@ machine is_division_result(
 ) -> bool
     terminates?
 {
-    transition |fir|::is_data_type(result_ty) {
-        true -> check_record(prog, |fir|::data_decl_id(result_ty)),
+    transition |psi|::is_data_type(result_ty) {
+        true -> check_record(prog, |psi|::data_decl_id(result_ty)),
         _ -> false
     }
     machine check_record(
@@ -838,8 +838,8 @@ machine is_division_result(
                 let field: u64 = rec.first_member;
                 rec.kind == |arena|::DECL_DATA && (rec.flags & |arena|::FLAG_IS_SUM) == 0 && rec.copy_kind == |arena|::COPY_COPY && rec.member_count == 2
                     && rec.byte_size == 16 && rec.align == 8 && field < |arena|::MAX_MEMBERS - 1 && prog.members[field].kind == |arena|::MEMBER_FIELD
-                    && prog.members[field].type_id == |fir|::TY_I64 && prog.members[field].byte_offset == 0 && prog.members[field + 1].kind == |arena|::MEMBER_FIELD
-                    && prog.members[field + 1].type_id == |fir|::TY_I64 && prog.members[field + 1].byte_offset == 8
+                    && prog.members[field].type_id == |psi|::TY_I64 && prog.members[field].byte_offset == 0 && prog.members[field + 1].kind == |arena|::MEMBER_FIELD
+                    && prog.members[field + 1].type_id == |psi|::TY_I64 && prog.members[field + 1].byte_offset == 8
             },
             _ -> false
         }

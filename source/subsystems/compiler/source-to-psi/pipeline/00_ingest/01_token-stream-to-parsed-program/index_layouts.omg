@@ -4,7 +4,7 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg as icor;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_types.omg as ityp;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_contracts.omg as icon;
@@ -691,7 +691,7 @@ public machine resolve_field_tid(
         requires start < src.length, len > 0, len <= src.length - start, start <= 1000000000, len <= 1000000000, eff > 0, eff < len, eff <= src.length - start, st.depth < 8
         terminates?
     {
-        let in_off: u64 = |fir|::find_in_kw_offset(src, start, len);
+        let in_off: u64 = |psi|::find_in_kw_offset(src, start, len);
         let d: u64 = st.depth;
         let dom_end: u64 = start + len;
         let ok_in: bool = in_off > start && in_off <= 1000000000 && in_off + 2 < dom_end && dom_end - (in_off + 2) <= 1000000000;
@@ -984,7 +984,7 @@ public machine resolve_field_tid(
         };
         unwrap_loop(src, prog, next_ty, idx, max_did, st)
     }
-    machine te_to_base_fir(
+    machine type_entry_to_base_psi(
         prog: @|pops|::ProgramArena,
         ety: u16
     ) -> u16
@@ -997,20 +997,20 @@ public machine resolve_field_tid(
         transition ete.kind {
             5 ->
                 match ete.decl_id > 0 && ete.decl_id < |arena|::MAX_DECLS {
-                    true -> (|fir|::TY_DATA_BASE + (ete.decl_id as u16)),
-                    _ -> |fir|::TY_NONE
+                    true -> (|psi|::TY_DATA_BASE + (ete.decl_id as u16)),
+                    _ -> |psi|::TY_NONE
                 },
             6 ->
                 match ete.decl_id > 0 && ete.decl_id < |arena|::MAX_DECLS {
-                    true -> (|fir|::TY_DATA_BASE + (ete.decl_id as u16)),
-                    _ -> |fir|::TY_NONE
+                    true -> (|psi|::TY_DATA_BASE + (ete.decl_id as u16)),
+                    _ -> |psi|::TY_NONE
                 },
-            2 -> |fir|::TY_ARRAY,
-            3 -> |fir|::TY_SLICE,
+            2 -> |psi|::TY_ARRAY,
+            3 -> |psi|::TY_SLICE,
             19 ->
                 match ete.decl_id < 65536 {
                     true -> ete.decl_id as u16,
-                    _ -> |fir|::TY_NONE
+                    _ -> |psi|::TY_NONE
                 },
             1 ->
                 match ete.elem_ty != 0 {
@@ -1020,16 +1020,16 @@ public machine resolve_field_tid(
                             true -> ety,
                             _ ->
                                 match ete.bit_width {
-                                    1 -> |fir|::TY_BOOL,
-                                    8 -> |fir|::TY_U8,
-                                    16 -> |fir|::TY_U16,
-                                    32 -> |fir|::TY_U32,
-                                    64 -> |fir|::TY_U64,
-                                    _ -> |fir|::TY_NONE
+                                    1 -> |psi|::TY_BOOL,
+                                    8 -> |psi|::TY_U8,
+                                    16 -> |psi|::TY_U16,
+                                    32 -> |psi|::TY_U32,
+                                    64 -> |psi|::TY_U64,
+                                    _ -> |psi|::TY_NONE
                                 }
                         }
                 },
-            _ -> |fir|::TY_NONE
+            _ -> |psi|::TY_NONE
         }
     }
     machine intern_qual_te(
@@ -1057,21 +1057,21 @@ public machine resolve_field_tid(
                 },
             _ -> prog.mods.active_fid
         };
-        let base_fir: u16 = te_to_base_fir(prog, ety);
-        let dm: u64 = match base_fir != |fir|::TY_NONE && dom_s <= 1000000000 && dom_l <= 1000000000 && dom_s <= src.length && dom_l <= src.length - dom_s {
-            true -> |fir|::resolve_domain_list_mask_in_file(src, prog, base_fir, dom_s, dom_s + dom_l, afid),
+        let base_psi_type: u16 = type_entry_to_base_psi(prog, ety);
+        let dm: u64 = match base_psi_type != |psi|::TY_NONE && dom_s <= 1000000000 && dom_l <= 1000000000 && dom_s <= src.length && dom_l <= src.length - dom_s {
+            true -> |psi|::resolve_domain_list_mask_in_file(src, prog, base_psi_type, dom_s, dom_s + dom_l, afid),
             _ -> 0
         };
         let cln: u64 = match dm != 0 {
-            true -> |fir|::resolve_mask_cleanup(prog, base_fir, dm),
+            true -> |psi|::resolve_mask_cleanup(prog, base_psi_type, dm),
             _ -> 0
         };
-        let q_fir: u16 = match dm != 0 {
-            true -> |fir|::intern_qual_type(prog, base_fir, dm, cln),
-            _ -> |fir|::TY_NONE
+        let qualified_psi_type: u16 = match dm != 0 {
+            true -> |psi|::intern_qual_type(prog, base_psi_type, dm, cln),
+            _ -> |psi|::TY_NONE
         };
         let te: |ptab|::TypeEntry = prog.types[ety as u64];
-        transition q_fir != |fir|::TY_NONE {
+        transition qualified_psi_type != |psi|::TY_NONE {
             true ->
                 |arena|::intern_type(
                     prog,
@@ -1082,7 +1082,7 @@ public machine resolve_field_tid(
                         copy_kind: te.copy_kind,
                         lifetime_id: 0,
                         elem_ty: ety,
-                        decl_id: q_fir as u64,
+                        decl_id: qualified_psi_type as u64,
                         array_len: dm,
                         bit_width: te.bit_width,
                         byte_size: te.byte_size,
@@ -2822,7 +2822,7 @@ public machine resolve_one_gparam(
     {
         prog.gparams[i].kind = |arena|::GPARAM_CONST;
         prog.gparams[i].const_ty_id = match ddid > 0 && ddid < |arena|::MAX_DECLS {
-            true -> (|fir|::TY_DATA_BASE + (ddid as u16)),
+            true -> (|psi|::TY_DATA_BASE + (ddid as u16)),
             _ -> 0
         };
         prog.gparams[i].trait_decl_id = ddid;
@@ -5812,7 +5812,7 @@ public machine resolve_m16_decls(
                 };
                 transition {
                     !ok -> |arena|::CHK_CONST_NON_HERMETIC,
-                    ty != |fir|::TY_U64 && |fir|::int_bit_width(ty) > 0 && layout_query_at(src, prog, d, @ts, 1) && !has_explicit_cast(@ts, 1) ->
+                    ty != |psi|::TY_U64 && |psi|::int_bit_width(ty) > 0 && layout_query_at(src, prog, d, @ts, 1) && !has_explicit_cast(@ts, 1) ->
                         |arena|::CHK_CONST_NOT_MATERIALIZABLE,
                     callee > 0 && callee < |arena|::MAX_DECLS -> check_layout_call(src, prog, d, prog.decls[callee], @ts),
                     _ -> 0

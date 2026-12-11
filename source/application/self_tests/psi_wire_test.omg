@@ -23,14 +23,14 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
-use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg as lower;
+use {compiler_psi}/psi.omg;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
+use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
-use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64_arm64.omg as elf_a64;
@@ -42,40 +42,78 @@ use app_test_fixtures.omg as fix;
 
 // --- Helpers ---
 
-machine read_u16_le_arr(b: @[u8], pos: u64) -> u16
-requires pos < 1000000, pos + 1 < b.length terminates? {
+machine read_u16_le_arr(
+    b: @[u8],
+    pos: u64
+) -> u16
+    requires pos < 1000000, pos + 1 < b.length
+    terminates?
+{
     (b[pos] as u16) | ((b[pos + 1] as u16) << 8)
 }
 
-machine read_u32_le_arr(b: @[u8], pos: u64) -> u32 terminates? {
+machine read_u32_le_arr(
+    b: @[u8],
+    pos: u64
+) -> u32
+    terminates?
+{
     transition pos < 1000000 && pos + 3 < b.length {
         true -> rd(b, pos),
         _ -> 0
     }
-    machine rd(b: @[u8], pos: u64) -> u32
-    requires pos < 1000000, pos + 3 < b.length terminates? {
+    machine rd(
+        b: @[u8],
+        pos: u64
+    ) -> u32
+        requires pos < 1000000, pos + 3 < b.length
+        terminates?
+    {
         (b[pos] as u32) | ((b[pos + 1] as u32) << 8) | ((b[pos + 2] as u32) << 16) | ((b[pos + 3] as u32) << 24)
     }
 }
 
-machine read_u32_be_arr(b: @[u8], pos: u64) -> u32
-requires pos < 1000000, pos + 3 < b.length terminates? {
+machine read_u32_be_arr(
+    b: @[u8],
+    pos: u64
+) -> u32
+    requires pos < 1000000, pos + 3 < b.length
+    terminates?
+{
     ((b[pos] as u32) << 24) | ((b[pos + 1] as u32) << 16) | ((b[pos + 2] as u32) << 8) | (b[pos + 3] as u32)
 }
 
-machine hash_psi_buf(buf: @|pw_cod|::PsiBuffer) -> u64 terminates? {
+machine hash_psi_buf(
+    buf: @|pw_cod|::PsiBuffer
+) -> u64
+    terminates?
+{
     walk(buf, 0, 14695981039346656037)
-    machine walk(buf: @|pw_cod|::PsiBuffer, i: u64, h: u64) -> u64 terminates? {
+    machine walk(
+        buf: @|pw_cod|::PsiBuffer,
+        i: u64,
+        h: u64
+    ) -> u64
+        terminates?
+    {
         transition i < buf.len && i < 65536 {
             true -> step(buf, i, h),
             _ -> h
         }
     }
-    machine step(buf: @|pw_cod|::PsiBuffer, i: u64, h: u64) -> u64
-    requires i < 65536 terminates? {
+    machine step(
+        buf: @|pw_cod|::PsiBuffer,
+        i: u64,
+        h: u64
+    ) -> u64
+        requires i < 65536
+        terminates?
+    {
         let p: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
         let x: u64 in |numeric_policy|::Wrapping = (h ^ (buf.bytes[i] as u64)) as + |numeric_policy|::Wrapping;
-        transition { _ -> walk(buf, i + 1, (x * p) as - |numeric_policy|::Wrapping) }
+        transition {
+            _ -> walk(buf, i + 1, (x * p) as - |numeric_policy|::Wrapping)
+        }
     }
 }
 
@@ -84,41 +122,37 @@ machine hash_psi_buf(buf: @|pw_cod|::PsiBuffer) -> u64 terminates? {
 machine test_group1_psi_header_roundtrip(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable pm: |pw_cod|::PsiModule;
     mutable buf: |pw_cod|::PsiBuffer;
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
-    |psi|::reset_psi_module(@mutable pm);
-    let prep: bool = |index|::scan_file(@src[..], ts, prog)
-        && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
-        && |chk|::check_machine(prog, ir, cs)
-        && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let prep: bool = |index|::scan_file(@src[..], ts, prog) && |lower|::lower_machine(@src[..], prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 1;
-    let enc1: bool = prep && |psi|::encode_psi_module(prog, @pm, @mutable buf);
+    let enc1: bool = prep && |psi_wire|::encode_psi_module(prog, @pm, @mutable buf);
     let len1: u64 = buf.len;
     let h1: u64 = hash_psi_buf(@buf);
-    let hdr_ok: bool = enc1 && len1 >= 12
-        && buf.bytes[0] == 80 && buf.bytes[1] == 83 && buf.bytes[2] == 73 && buf.bytes[3] == 84
-        && buf.bytes[4] == 69 && buf.bytes[5] == 82 && buf.bytes[6] == 77 && buf.bytes[7] == 0
-        && read_u16_le_arr(@buf.bytes[..], 8) == |psi|::PSI_FORMAT_MARKER
-        && read_u16_le_arr(@buf.bytes[..], 10) == |psi|::PSI_VOCAB_MARKER;
-    let dec_ok: bool = hdr_ok && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm);
-    let enc2: bool = dec_ok && |psi|::encode_psi_module(prog, @pm, @mutable buf);
+    let hdr_ok: bool = enc1 && len1 >= 12 && buf.bytes[0] == 80 && buf.bytes[1] == 83 && buf.bytes[2] == 73 && buf.bytes[3] == 84 && buf.bytes[4] == 69
+        && buf.bytes[5] == 82 && buf.bytes[6] == 77 && buf.bytes[7] == 0 && read_u16_le_arr(@buf.bytes[..], 8) == |psi_wire|::PSI_FORMAT_MARKER
+        && read_u16_le_arr(@buf.bytes[..], 10) == |psi_wire|::PSI_VOCAB_MARKER;
+    let dec_ok: bool = hdr_ok && |psi_wire|::decode_psi_module(@mutable buf, |psi_wire|::PSI_MAX_BYTES, @mutable pm);
+    let enc2: bool = dec_ok && |psi_wire|::encode_psi_module(prog, @pm, @mutable buf);
     let rt_ok: bool = enc2 && buf.len == len1 && hash_psi_buf(@buf) == h1;
 
     // Negative twin A: corrupt magic byte ('M' -> 'X')
     buf.bytes[6] = 88;
-    let neg_magic_ok: bool = !|psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm)
-        && buf.err_code == |psi|::PSI_ERR_MAGIC;
+    let neg_magic_ok: bool = !|psi_wire|::decode_psi_module(@mutable buf, |psi_wire|::PSI_MAX_BYTES, @mutable pm) && buf.err_code == |psi_wire|::PSI_ERR_MAGIC;
     buf.bytes[6] = 77;
 
     // Negative twin B: stale FORMAT_MARKER = 314 (0x013A)
     buf.bytes[8] = 58;
     buf.bytes[9] = 1;
-    let neg_ver_ok: bool = !|psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm)
-        && buf.err_code == |psi|::PSI_ERR_VERSION;
+    let neg_ver_ok: bool = !|psi_wire|::decode_psi_module(@mutable buf, |psi_wire|::PSI_MAX_BYTES, @mutable pm) && buf.err_code == |psi_wire|::PSI_ERR_VERSION;
 
     rt_ok && neg_magic_ok && neg_ver_ok
 }
@@ -128,58 +162,54 @@ machine test_group1_psi_header_roundtrip(
 machine test_group2_psi_tags_trailing(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable pm: |pw_cod|::PsiModule;
     mutable buf: |pw_cod|::PsiBuffer;
     let src: [u8; 143] = "machine add(a: u8, b: u8) -> u8 requires a <= 100, b <= 100 { a + b } machine main() -> u8 { transition 1 < 2 { true -> add(20, 22), _ -> 0 } }";
-    |psi|::reset_psi_module(@mutable pm);
-    let ok1: bool = |index|::scan_file(@src[..], ts, prog)
-        && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
-        && |chk|::check_machine(prog, ir, cs)
-        && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm)
-        && |lower|::lower_machine(@src[..], prog, 2, ts, ir)
-        && |chk|::check_machine(prog, ir, cs)
-        && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let ok1: bool = |index|::scan_file(@src[..], ts, prog) && |lower|::lower_machine(@src[..], prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm) && |lower|::lower_machine(@src[..], prog, 2, ts, ir) && |chk|::check_machine(
+        prog,
+        ir,
+        cs
+    ) && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 2;
-    let pos_ok: bool = ok1
-        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
-        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm)
-        && pm.machine_count == 2
-        && pm.blk_count >= 3;
+    let pos_ok: bool = ok1 && |psi_wire|::encode_psi_module(prog, @pm, @mutable buf) && |psi_wire|::decode_psi_module(
+        @mutable buf,
+        |psi_wire|::PSI_MAX_BYTES,
+        @mutable pm
+    ) && pm.machine_count == 2 && pm.blk_count >= 3;
 
     // Negative twin A: append 1 trailing byte -> PSI_ERR_TRAILING
     let orig_len: u64 = buf.len;
-    buf.len = match orig_len < 65536 { true -> orig_len + 1, _ -> orig_len };
-    let neg_trail: bool = !|psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm)
-        && buf.err_code == |psi|::PSI_ERR_TRAILING;
+    buf.len = match orig_len < 65536 {
+        true -> orig_len + 1,
+        _ -> orig_len
+    };
+    let neg_trail: bool = !|psi_wire|::decode_psi_module(@mutable buf, |psi_wire|::PSI_MAX_BYTES, @mutable pm) && buf.err_code == |psi_wire|::PSI_ERR_TRAILING;
     buf.len = orig_len;
 
     // Negative twin B: retired op tags (51, 80) & retired terminator tags (1, 10) always reject
-    let neg_retired: bool = !|psi|::is_valid_psi_op_tag(51)
-        && !|psi|::is_valid_psi_op_tag(80)
-        && !|psi|::is_valid_psi_op_tag(87)
-        && !|psi|::is_valid_psi_term_tag(1)
-        && !|psi|::is_valid_psi_term_tag(10);
+    let neg_retired: bool = !|psi_wire|::is_valid_psi_op_tag(51) && !|psi_wire|::is_valid_psi_op_tag(80) && !|psi_wire|::is_valid_psi_op_tag(87)
+        && !|psi_wire|::is_valid_psi_term_tag(1) && !|psi_wire|::is_valid_psi_term_tag(10);
 
     // Also mutate an op tag inside wire stream to retired tag 51 and verify decode rejects with PSI_ERR_UNKNOWN_TAG:
     // Re-encode a minimal 1-op module where op_tag offset is deterministic:
     let src_min: [u8; 27] = "machine main() -> u8 { 42 }";
-    |psi|::reset_psi_module(@mutable pm);
-    let _m_ok: bool = |index|::scan_file(@src_min[..], ts, prog)
-        && |lower|::lower_machine(@src_min[..], prog, 1, ts, ir)
-        && |chk|::check_machine(prog, ir, cs)
-        && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let _m_ok: bool = |index|::scan_file(@src_min[..], ts, prog) && |lower|::lower_machine(@src_min[..], prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 1;
-    let enc_min: bool = |psi|::encode_psi_module(prog, @pm, @mutable buf);
+    let enc_min: bool = |psi_wire|::encode_psi_module(prog, @pm, @mutable buf);
     // Header(12) + entry(9) + 4*u32(16) + m_cnt(4) + mid(8)+nid(4)+rty(4)+pcnt(4)+bcnt(4) + bid(8)+bpcnt(4)+ocnt(4)
     // = 81 bytes to op0; inside op0: oid(8)+reach(1)+rtag(1)+vid(8)+rty(4)+qset(8) = 30 => op_tag at offset 111!
     let tag_was_1: bool = enc_min && buf.len > 111 && buf.bytes[111] == 1;
     buf.bytes[111] = 51; // Retired tag 51
-    let neg_wire_tag: bool = tag_was_1
-        && !|psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm)
-        && buf.err_code == |psi|::PSI_ERR_UNKNOWN_TAG;
+    let neg_wire_tag: bool = tag_was_1 && !|psi_wire|::decode_psi_module(@mutable buf, |psi_wire|::PSI_MAX_BYTES, @mutable pm) && buf.err_code == |psi_wire|::PSI_ERR_UNKNOWN_TAG;
 
     pos_ok && neg_trail && neg_retired && neg_wire_tag
 }
@@ -189,37 +219,39 @@ machine test_group2_psi_tags_trailing(
 machine test_group3_psi_limits(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable pm: |pw_cod|::PsiModule;
     mutable buf: |pw_cod|::PsiBuffer;
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
-    |psi|::reset_psi_module(@mutable pm);
-    let ok0: bool = |index|::scan_file(@src[..], ts, prog)
-        && |lower|::lower_machine(@src[..], prog, 1, ts, ir)
-        && |chk|::check_machine(prog, ir, cs)
-        && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let ok0: bool = |index|::scan_file(@src[..], ts, prog) && |lower|::lower_machine(@src[..], prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 1;
-    let enc: bool = ok0 && |psi|::encode_psi_module(prog, @pm, @mutable buf);
+    let enc: bool = ok0 && |psi_wire|::encode_psi_module(prog, @pm, @mutable buf);
     let orig_len: u64 = buf.len;
-    let pos_ok: bool = enc && |psi|::decode_psi_module(@mutable buf, orig_len, @mutable pm);
+    let pos_ok: bool = enc && |psi_wire|::decode_psi_module(@mutable buf, orig_len, @mutable pm);
 
     // Negative twin A: exceeds max_input_bytes -> PSI_ERR_LIMIT
-    let neg_lim: bool = orig_len > 1
-        && !|psi|::decode_psi_module(@mutable buf, orig_len - 1, @mutable pm)
-        && buf.err_code == |psi|::PSI_ERR_LIMIT;
+    let neg_lim: bool = orig_len > 1 && !|psi_wire|::decode_psi_module(@mutable buf, orig_len - 1, @mutable pm) && buf.err_code == |psi_wire|::PSI_ERR_LIMIT;
 
     // Negative twin B: truncated payload -> PSI_ERR_TRUNCATED
-    buf.len = match orig_len > 8 { true -> orig_len - 4, _ -> 0 };
-    let neg_trunc: bool = !|psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm)
-        && buf.err_code == |psi|::PSI_ERR_TRUNCATED;
+    buf.len = match orig_len > 8 {
+        true -> orig_len - 4,
+        _ -> 0
+    };
+    let neg_trunc: bool = !|psi_wire|::decode_psi_module(@mutable buf, |psi_wire|::PSI_MAX_BYTES, @mutable pm) && buf.err_code == |psi_wire|::PSI_ERR_TRUNCATED;
     buf.len = orig_len;
 
     // Negative twin C: oversized machines count (999999 at offset 37) -> PSI_ERR_TRUNCATED before loop
-    buf.bytes[37] = 63; buf.bytes[38] = 66; buf.bytes[39] = 15; buf.bytes[40] = 0; // 999999 LE
-    let neg_cnt: bool = !|psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm)
-        && buf.err_code == |psi|::PSI_ERR_TRUNCATED;
+    buf.bytes[37] = 63;
+    buf.bytes[38] = 66;
+    buf.bytes[39] = 15;
+    buf.bytes[40] = 0; // 999999 LE
+    let neg_cnt: bool = !|psi_wire|::decode_psi_module(@mutable buf, |psi_wire|::PSI_MAX_BYTES, @mutable pm) && buf.err_code == |psi_wire|::PSI_ERR_TRUNCATED;
 
     pos_ok && neg_lim && neg_trunc && neg_cnt
 }
@@ -229,35 +261,53 @@ machine test_group3_psi_limits(
 machine test_group4_psi_interpreter(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable pm: |pw_cod|::PsiModule;
     mutable buf: |pw_cod|::PsiBuffer;
     mutable st: |pw_cod|::PsiExecState;
     let src: [u8; 106] = "machine add(a: u8, b: u8) -> u8 requires a <= 100, b <= 100 { a + b } machine main() -> u8 { add(20, 22) }";
     let r_pos: |pw_cod|::PsiExecResult = |cli|::cli_run_source_psi(@src[..], 1000, ts, prog, ir, cs, @mutable pm, @mutable buf, @mutable st);
-    let pos_ok: bool = r_pos.outcome == |psi|::PSI_OUTCOME_RETURNED && r_pos.exit_code == 42;
+    let pos_ok: bool = r_pos.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_pos.exit_code == 42;
 
     // Negative twin: tiny work budget (2 steps) pauses instead of returning 0 or hanging
-    let r_neg: |pw_cod|::PsiExecResult = |psi|::run_psi_module(@pm, 2, @mutable st);
-    let neg_ok: bool = r_neg.outcome == |psi|::PSI_OUTCOME_PAUSED && r_neg.steps_used == 2;
+    let r_neg: |pw_cod|::PsiExecResult = |psi_wire|::run_psi_module(@pm, 2, @mutable st);
+    let neg_ok: bool = r_neg.outcome == |psi_wire|::PSI_OUTCOME_PAUSED && r_neg.steps_used == 2;
 
     pos_ok && neg_ok
 }
 
 // --- Group 5: AArch64 Instruction Encoding, Fixups, `x18` Safety & Refusal ---
 
-machine check_no_x18_in_prologue_and_body(out: @|obuf|::OutputBuffer) -> bool terminates? {
+machine check_no_x18_in_prologue_and_body(
+    out: @|obuf|::OutputBuffer
+) -> bool
+    terminates?
+{
     walk(out, 0, false)
-    machine walk(out: @|obuf|::OutputBuffer, off: u64, saw_ret: bool) -> bool terminates? {
+    machine walk(
+        out: @|obuf|::OutputBuffer,
+        off: u64,
+        saw_ret: bool
+    ) -> bool
+        terminates?
+    {
         transition off <= 65532 && off + 4 <= out.len {
             true -> step(out, off, saw_ret),
             _ -> saw_ret
         }
     }
-    machine step(out: @|obuf|::OutputBuffer, off: u64, saw_ret: bool) -> bool
-    requires off <= 65532 terminates? {
+    machine step(
+        out: @|obuf|::OutputBuffer,
+        off: u64,
+        saw_ret: bool
+    ) -> bool
+        requires off <= 65532
+        terminates?
+    {
         let w: u32 = read_u32_le_arr(@out.bytes[..], off);
         let is_ret: bool = w == |a64|::enc_ret();
         // Verify no movz/ldr/str/add/sub uses Rd == 18 (0x12) — x18 strictly reserved!
@@ -273,17 +323,15 @@ machine check_no_x18_in_prologue_and_body(out: @|obuf|::OutputBuffer) -> bool te
 machine test_group5_arm64_emit_fixups(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     let src: [u8; 143] = "machine add(a: u8, b: u8) -> u8 requires a <= 100, b <= 100 { a + b } machine main() -> u8 { transition 1 < 2 { true -> add(20, 22), _ -> 0 } }";
     let main_id: u64 = |cli|::cli_build_emit_code(@src[..], |cli|::TGT_WINDOWS_ARM64, ts, prog, ir, cs, out);
-    let pos_ok: bool = main_id == 2
-        && out.ok
-        && out.len >= 16
-        && (out.len & 3) == 0
-        && read_u32_le_arr(@out.bytes[..], out.decl_offsets[2]) == |a64|::enc_stp_fp_lr_pre()
+    let pos_ok: bool = main_id == 2 && out.ok && out.len >= 16 && (out.len & 3) == 0 && read_u32_le_arr(@out.bytes[..], out.decl_offsets[2]) == |a64|::enc_stp_fp_lr_pre()
         && check_no_x18_in_prologue_and_body(out);
 
     // Negative twin A: `!cs.ok` refuses emission
@@ -303,28 +351,28 @@ machine test_group5_arm64_emit_fixups(
 machine test_group6_linux_arm64_elf(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable img: |elf_a64|::Elf64Arm64Image;
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     let main_id: u64 = |cli|::cli_build_emit_code(@src[..], |cli|::TGT_LINUX_ARM64, ts, prog, ir, cs, out);
-    let pos_ok: bool = main_id == 1
-        && |elf_a64|::emit_elf64_arm64(out, main_id, @mutable img)
-        && img.ok
-        && img.bytes[0] == 127 && img.bytes[1] == 69 && img.bytes[2] == 76 && img.bytes[3] == 70
-        && read_u16_le_arr(@img.bytes[..], 18) == |elf_a64|::EM_AARCH64
-        && read_u32_le_arr(@img.bytes[..], 112) == 65536
-        && read_u32_le_arr(@img.bytes[..], 124) == |a64|::enc_movz(|a64|::REG_X8, 94, 0)
-        && read_u32_le_arr(@img.bytes[..], 128) == |a64|::enc_svc(0);
+    let pos_ok: bool = main_id == 1 && |elf_a64|::emit_elf64_arm64(out, main_id, @mutable img) && img.ok && img.bytes[0] == 127 && img.bytes[1] == 69
+        && img.bytes[2] == 76 && img.bytes[3] == 70 && read_u16_le_arr(@img.bytes[..], 18) == |elf_a64|::EM_AARCH64 && read_u32_le_arr(@img.bytes[..], 112) == 65536
+        && read_u32_le_arr(@img.bytes[..], 124) == |a64|::enc_movz(|a64|::REG_X8, 94, 0) && read_u32_le_arr(@img.bytes[..], 128) == |a64|::enc_svc(0);
 
     // Negative twin A: unemitted decl_id -> false
     let neg_decl: bool = !|elf_a64|::emit_elf64_arm64(out, 99, @mutable img) && !img.ok;
 
     // Negative twin B: unaligned out.len -> false
     let saved_len: u64 = out.len;
-    out.len = match saved_len > 1 { true -> saved_len - 1, _ -> 1 };
+    out.len = match saved_len > 1 {
+        true -> saved_len - 1,
+        _ -> 1
+    };
     let neg_align: bool = !|elf_a64|::emit_elf64_arm64(out, main_id, @mutable img) && !img.ok;
     out.len = saved_len;
 
@@ -336,23 +384,21 @@ machine test_group6_linux_arm64_elf(
 machine test_group7_macos_arm64_macho(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable img: |macho_a64|::MachO64Arm64Image;
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     let main_id: u64 = |cli|::cli_build_emit_code(@src[..], |cli|::TGT_MACOS_ARM64, ts, prog, ir, cs, out);
-    let pos_ok: bool = main_id == 1
-        && |macho_a64|::emit_macho64_arm64(out, main_id, @mutable img)
-        && img.ok
-        && read_u32_le_arr(@img.bytes[..], 0) == |macho_a64|::MACHO_MAGIC_64
-        && read_u32_le_arr(@img.bytes[..], 4) == |macho_a64|::CPU_TYPE_ARM64
-        && read_u32_le_arr(@img.bytes[..], 488) == 2147483688 // LC_MAIN
-        && read_u32_le_arr(@img.bytes[..], 512) == 29         // LC_CODE_SIGNATURE
+    let pos_ok: bool = main_id == 1 && |macho_a64|::emit_macho64_arm64(out, main_id, @mutable img) && img.ok && read_u32_le_arr(@img.bytes[..], 0) == |macho_a64|::MACHO_MAGIC_64
+        && read_u32_le_arr(@img.bytes[..], 4) == |macho_a64|::CPU_TYPE_ARM64 && read_u32_le_arr(@img.bytes[..], 488) == 2147483688 // LC_MAIN
+        && read_u32_le_arr(@img.bytes[..], 512) == 29 // LC_CODE_SIGNATURE
         && read_u32_be_arr(@img.bytes[..], 65536) == 4208856256 // CS_SuperBlob 0xFADE0CC0
         && read_u32_be_arr(@img.bytes[..], 65556) == 4208856066 // CS_CodeDirectory 0xFADE0C02
-        && read_u32_be_arr(@img.bytes[..], 65656) != 0;         // SHA-256 page 0 digest populated
+        && read_u32_be_arr(@img.bytes[..], 65656) != 0; // SHA-256 page 0 digest populated
 
     // Negative twin: oversized code buffer (> 49136) -> false
     let saved_len: u64 = out.len;
@@ -368,23 +414,22 @@ machine test_group7_macos_arm64_macho(
 machine test_group8_windows_arm64_pe(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable img: |pe_a64|::Pe64Arm64Image;
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     let main_id: u64 = |cli|::cli_build_emit_code(@src[..], |cli|::TGT_WINDOWS_ARM64, ts, prog, ir, cs, out);
-    let pos_ok: bool = main_id == 1
-        && |pe_a64|::emit_pe64_arm64(out, main_id, @mutable img)
-        && img.ok
-        && img.bytes[0] == 77 && img.bytes[1] == 90           // "MZ"
-        && img.bytes[128] == 80 && img.bytes[129] == 69       // "PE"
-        && read_u16_le_arr(@img.bytes[..], 132) == |pe_a64|::IMAGE_FILE_MACHINE_ARM64
-        && read_u32_le_arr(@img.bytes[..], 520) == |a64|::enc_adrp(|a64|::REG_X16, 16)
-        && read_u32_le_arr(@img.bytes[..], 524) == |a64|::enc_ldr_uimm(|a64|::REG_X16, |a64|::REG_X16, 88)
-        && read_u32_le_arr(@img.bytes[..], 528) == |a64|::enc_blr(|a64|::REG_X16)
-        && img.bytes[66184] == 75 && img.bytes[66185] == 69;  // "KE" of KERNEL32.dll
+    let pos_ok: bool = main_id == 1 && |pe_a64|::emit_pe64_arm64(out, main_id, @mutable img) && img.ok && img.bytes[0] == 77 && img.bytes[1] == 90 // "MZ"
+        && img.bytes[128] == 80 && img.bytes[129] == 69 // "PE"
+        && read_u16_le_arr(@img.bytes[..], 132) == |pe_a64|::IMAGE_FILE_MACHINE_ARM64 && read_u32_le_arr(@img.bytes[..], 520) == |a64|::enc_adrp(
+        |a64|::REG_X16,
+        16
+    ) && read_u32_le_arr(@img.bytes[..], 524) == |a64|::enc_ldr_uimm(|a64|::REG_X16, |a64|::REG_X16, 88) && read_u32_le_arr(@img.bytes[..], 528) == |a64|::enc_blr(|a64|::REG_X16)
+        && img.bytes[66184] == 75 && img.bytes[66185] == 69; // "KE" of KERNEL32.dll
 
     // Negative twin: missing main_decl_id -> false
     let neg_decl: bool = !|pe_a64|::emit_pe64_arm64(out, 99, @mutable img) && !img.ok;
@@ -397,23 +442,22 @@ machine test_group8_windows_arm64_pe(
 machine test_group9_build_and_cli(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable cfg: |sa_cor|::BuildConfig;
     mutable prov: |ptab|::ProviderTable;
 
     // Positive: build.omg with all 5 hosted targets
     let b_all: [u8; 353] = "use main.omg as app; machine build(builder: @mutable BuildPlan) { Build::bind(builder, linux_x86_64::ProgramEntry, entry); Build::bind(builder, linux_arm64::ProgramEntry, entry); Build::bind(builder, macos_arm64::ProgramEntry, entry); Build::bind(builder, windows_x86_64::ProgramEntry, entry); Build::bind(builder, windows_arm64::ProgramEntry, entry); }";
-    let p_all: bool = |cli|::parse_build_file(@b_all[..], ts, @mutable cfg, @mutable prov)
-        && cfg.ok
-        && cfg.bound_targets == 62
-        && |cli|::validate_build_target(@cfg, |cli|::TGT_LINUX_X86_64) == 0
-        && |cli|::validate_build_target(@cfg, |cli|::TGT_LINUX_ARM64) == 0
-        && |cli|::validate_build_target(@cfg, |cli|::TGT_MACOS_ARM64) == 0
-        && |cli|::validate_build_target(@cfg, |cli|::TGT_WINDOWS_X86_64) == 0
-        && |cli|::validate_build_target(@cfg, |cli|::TGT_WINDOWS_ARM64) == 0;
+    let p_all: bool = |cli|::parse_build_file(@b_all[..], ts, @mutable cfg, @mutable prov) && cfg.ok && cfg.bound_targets == 62 && |cli|::validate_build_target(
+        @cfg,
+        |cli|::TGT_LINUX_X86_64
+    ) == 0 && |cli|::validate_build_target(@cfg, |cli|::TGT_LINUX_ARM64) == 0 && |cli|::validate_build_target(@cfg, |cli|::TGT_MACOS_ARM64) == 0
+        && |cli|::validate_build_target(@cfg, |cli|::TGT_WINDOWS_X86_64) == 0 && |cli|::validate_build_target(@cfg, |cli|::TGT_WINDOWS_ARM64) == 0;
 
     // CLI parsing & dispatch positive checks
     let cmd1: [u8; 13] = "check app.omg";
@@ -423,10 +467,8 @@ machine test_group9_build_and_cli(
     let r2: |sa_cor|::CliRequest = |cli|::parse_cli_line(@cmd2[..], |cli|::TGT_WINDOWS_X86_64);
     let r3: |sa_cor|::CliRequest = |cli|::parse_cli_line(@cmd3[..], |cli|::TGT_WINDOWS_X86_64);
     let src_ok: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
-    let cli_pos: bool = r1.ok && r1.cmd == |cli|::CMD_CHECK
-        && r2.ok && r2.cmd == |cli|::CMD_RUN && r2.target == |cli|::TGT_LINUX_ARM64
-        && r3.ok && r3.cmd == |cli|::CMD_BUILD && r3.target == |cli|::TGT_WINDOWS_ARM64 && r3.emit_psi
-        && |cli|::cli_check_source(@src_ok[..], ts, prog, ir, cs)
+    let cli_pos: bool = r1.ok && r1.cmd == |cli|::CMD_CHECK && r2.ok && r2.cmd == |cli|::CMD_RUN && r2.target == |cli|::TGT_LINUX_ARM64 && r3.ok
+        && r3.cmd == |cli|::CMD_BUILD && r3.target == |cli|::TGT_WINDOWS_ARM64 && r3.emit_psi && |cli|::cli_check_source(@src_ok[..], ts, prog, ir, cs)
         && |cli|::cli_build_emit_code(@src_ok[..], r3.target, ts, prog, ir, cs, out) == 1;
 
     // Negative twin A: unknown `--target solaris_sparc` -> CHK_BUILD_UNKNOWN_TARGET
@@ -436,36 +478,33 @@ machine test_group9_build_and_cli(
 
     // Negative twin B: duplicate ProgramEntry bind -> CHK_BUILD_DUP_ENTRY
     let b_dup: [u8; 150] = "machine build(builder: @mutable BuildPlan) { Build::bind(builder, linux_arm64::ProgramEntry, a); Build::bind(builder, linux_arm64::ProgramEntry, b); }";
-    let neg_dup: bool = !|cli|::parse_build_file(@b_dup[..], ts, @mutable cfg, @mutable prov)
-        && cfg.err_code == |cli|::CHK_BUILD_DUP_ENTRY;
+    let neg_dup: bool = !|cli|::parse_build_file(@b_dup[..], ts, @mutable cfg, @mutable prov) && cfg.err_code == |cli|::CHK_BUILD_DUP_ENTRY;
 
     // Negative twin C: missing ProgramEntry for selected target -> CHK_BUILD_MISSING_ENTRY
     let b_one: [u8; 99] = "machine build(builder: @mutable BuildPlan) { Build::bind(builder, linux_x86_64::ProgramEntry, a); }";
-    let neg_miss: bool = |cli|::parse_build_file(@b_one[..], ts, @mutable cfg, @mutable prov)
-        && |cli|::validate_build_target(@cfg, |cli|::TGT_WINDOWS_ARM64) == |cli|::CHK_BUILD_MISSING_ENTRY;
+    let neg_miss: bool = |cli|::parse_build_file(@b_one[..], ts, @mutable cfg, @mutable prov) && |cli|::validate_build_target(@cfg, |cli|::TGT_WINDOWS_ARM64) == |cli|::CHK_BUILD_MISSING_ENTRY;
 
-    p_all && cli_pos && neg_tgt && neg_dup && neg_miss
-        && test_group9_enable_unsafe(ts, prog, ir, cs, out, @mutable cfg, @mutable prov)
+    p_all && cli_pos && neg_tgt && neg_dup && neg_miss && test_group9_enable_unsafe(ts, prog, ir, cs, out, @mutable cfg, @mutable prov)
 }
 
 machine test_group9_enable_unsafe_part1(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     cfg: @mutable |sa_cor|::BuildConfig,
     prov: @mutable |ptab|::ProviderTable
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     // 1. Positive: all 4 core UnsafeAtom boundary traits admitted (bits 3,4,5,7 -> mask 4+8+16+64 = 92)
     let b_all4: @[u8] = "use {omega}/language/core/memory/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::RawMemoryRead>(builder); Build::enable_unsafe::<|unsafe|::RawMemoryWrite>(builder); Build::enable_unsafe::<|unsafe|::BorrowMutabilityUpgrade>(builder); Build::enable_unsafe::<|unsafe|::ForeignCodeExecution>(builder); }";
-    let ok_all4: bool = |cli|::parse_build_file(b_all4, ts, cfg, prov)
-        && cfg.ok && prov.ok && !cfg.unsafe_parent_rejected
-        && prov.admitted_unsafe_mask == 92 && cfg.admitted_unsafe_mask == 92;
+    let ok_all4: bool = |cli|::parse_build_file(b_all4, ts, cfg, prov) && cfg.ok && prov.ok && !cfg.unsafe_parent_rejected && prov.admitted_unsafe_mask == 92
+        && cfg.admitted_unsafe_mask == 92;
 
     // 2. Positive: core alias `trust` and default `|<stem>|` alias (`|unsafe|`) for unaliased core import
     let b_alias: @[u8] = "use {omega}/language/core/memory/unsafe.omg as trust; use {omega}/language/core/memory/unsafe.omg; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder); Build::enable_unsafe::<|unsafe|::BorrowMutabilityUpgrade>(builder); }";
-    let ok_alias: bool = |cli|::parse_build_file(b_alias, ts, cfg, prov)
-        && cfg.ok && prov.ok && prov.admitted_unsafe_mask == 80;
+    let ok_alias: bool = |cli|::parse_build_file(b_alias, ts, cfg, prov) && cfg.ok && prov.ok && prov.admitted_unsafe_mask == 80;
 
     // 2b. Negative twins for unqualified / missing core import / lookalike bypass (B2 / R2-B5):
     let b_unqual_alias_only: @[u8] = "use {omega}/language/core/memory/unsafe.omg as trust; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<BorrowMutabilityUpgrade>(builder); }";
@@ -473,41 +512,40 @@ machine test_group9_enable_unsafe_part1(
     let b_qual_nocore: @[u8] = "machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::BorrowMutabilityUpgrade>(builder); }";
     let b_look_unq: @[u8] = "use {omega}/language/core/memory/unsafe.omg; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<BorrowMutabilityUpgrade>(builder); }";
     let p_look_bmu: @[u8] = "public boundary trait BorrowMutabilityUpgrade {} machine main() {}";
-    let neg_b2: bool = !|cli|::parse_build_file(b_unqual_alias_only, ts, cfg, prov) && cfg.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED
-        && !|cli|::parse_build_file(b_unqual_nocore, ts, cfg, prov) && cfg.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED
-        && !|cli|::parse_build_file(b_qual_nocore, ts, cfg, prov) && cfg.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED
-        && !|cli|::parse_build_file(b_look_unq, ts, cfg, prov) && cfg.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED
-        && |index|::scan_file(p_look_bmu, ts, prog)
+    let neg_b2: bool = !|cli|::parse_build_file(b_unqual_alias_only, ts, cfg, prov) && cfg.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED && !|cli|::parse_build_file(
+        b_unqual_nocore,
+        ts,
+        cfg,
+        prov
+    ) && cfg.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED && !|cli|::parse_build_file(b_qual_nocore, ts, cfg, prov) && cfg.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED
+        && !|cli|::parse_build_file(b_look_unq, ts, cfg, prov) && cfg.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED && |index|::scan_file(p_look_bmu, ts, prog)
         && !|cli|::cli_check_loaded_prog_prov(p_look_bmu, ts, prog, prov, ir, cs);
 
     // 3. Negative twin A: parent `Unsafe` MUST be rejected with CHK_UNSAFE_NOT_ADMITTED + unsafe_parent_rejected
     let b_par: @[u8] = "use {omega}/language/core/memory/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::Unsafe>(builder); }";
-    let neg_par: bool = !|cli|::parse_build_file(b_par, ts, cfg, prov)
-        && !cfg.ok && !prov.ok && cfg.unsafe_parent_rejected
-        && cfg.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED
+    let neg_par: bool = !|cli|::parse_build_file(b_par, ts, cfg, prov) && !cfg.ok && !prov.ok && cfg.unsafe_parent_rejected && cfg.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED
         && prov.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED;
 
     // 4. Negative twin B: `NativeImageLoad` is NOT an UnsafeAtom -> rejected
     let b_nil: @[u8] = "machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<NativeImageLoad>(builder); }";
-    let neg_nil: bool = !|cli|::parse_build_file(b_nil, ts, cfg, prov)
-        && !cfg.ok && cfg.unsafe_parent_rejected
-        && cfg.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED;
+    let neg_nil: bool = !|cli|::parse_build_file(b_nil, ts, cfg, prov) && !cfg.ok && cfg.unsafe_parent_rejected && cfg.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED;
 
     // 5. Negative twin C: user-defined lookalike alias -> rejected
     let b_fake: @[u8] = "use main.omg as unsafe; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::BorrowMutabilityUpgrade>(builder); }";
-    let neg_fake: bool = !|cli|::parse_build_file(b_fake, ts, cfg, prov)
-        && !cfg.ok && cfg.unsafe_parent_rejected
-        && cfg.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED;
+    let neg_fake: bool = !|cli|::parse_build_file(b_fake, ts, cfg, prov) && !cfg.ok && cfg.unsafe_parent_rejected && cfg.err_code == |arena|::CHK_UNSAFE_NOT_ADMITTED;
 
     // 6. Negative twin D: receiver-style, missing builder arg, multi type args, missing turbofish -> rejected
     let b_recv: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.enable_unsafe::<RawMemoryRead>(); }";
     let b_noarg: @[u8] = "machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<RawMemoryRead>(); }";
     let b_multi: @[u8] = "machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<RawMemoryRead, RawMemoryWrite>(builder); }";
     let b_notf: @[u8] = "machine build(builder: @mutable BuildPlan) { Build::enable_unsafe(builder); }";
-    let neg_forms: bool = !|cli|::parse_build_file(b_recv, ts, cfg, prov) && cfg.unsafe_parent_rejected
-        && !|cli|::parse_build_file(b_noarg, ts, cfg, prov) && cfg.unsafe_parent_rejected
-        && !|cli|::parse_build_file(b_multi, ts, cfg, prov) && cfg.unsafe_parent_rejected
-        && !|cli|::parse_build_file(b_notf, ts, cfg, prov) && cfg.unsafe_parent_rejected;
+    let neg_forms: bool = !|cli|::parse_build_file(b_recv, ts, cfg, prov) && cfg.unsafe_parent_rejected && !|cli|::parse_build_file(b_noarg, ts, cfg, prov)
+        && cfg.unsafe_parent_rejected && !|cli|::parse_build_file(b_multi, ts, cfg, prov) && cfg.unsafe_parent_rejected && !|cli|::parse_build_file(
+        b_notf,
+        ts,
+        cfg,
+        prov
+    ) && cfg.unsafe_parent_rejected;
 
     ok_all4 && ok_alias && neg_b2 && neg_par && neg_nil && neg_fake && neg_forms
 }
@@ -515,34 +553,60 @@ machine test_group9_enable_unsafe_part1(
 machine test_group9_enable_unsafe_part2(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     cfg: @mutable |sa_cor|::BuildConfig,
     prov: @mutable |ptab|::ProviderTable
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     // 7. End-to-end `cli_check_loaded_prog_prov` & `cli_build_loaded_prog_emit_mask_prov` with `upgrade_mutability`
     let prog_up: @[u8] = "use {omega}/language/core/memory/unsafe.omg as unsafe; machine main(r:@u64)->u64 reaches BorrowMutabilityUpgrade{let m:@mutable u64=|unsafe|::upgrade_mutability::<u64>(r);$m=7;$r}";
     let b_up_ok: @[u8] = "use {omega}/language/core/memory/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::BorrowMutabilityUpgrade>(builder); }";
-    let e2e_pos: bool = |cli|::parse_build_file(b_up_ok, ts, cfg, prov)
-        && |index|::scan_file(prog_up, ts, prog)
-        && |cli|::cli_check_loaded_prog_prov(prog_up, ts, prog, prov, ir, cs)
-        && |index|::scan_file(prog_up, ts, prog)
-        && |cli|::cli_build_loaded_prog_emit_mask_prov(prog_up, 0, 0, 0, |cli|::TGT_WINDOWS_X86_64, 0, ts, prog, prov, ir, cs, out) == 1;
+    let e2e_pos: bool = |cli|::parse_build_file(b_up_ok, ts, cfg, prov) && |index|::scan_file(prog_up, ts, prog) && |cli|::cli_check_loaded_prog_prov(
+        prog_up,
+        ts,
+        prog,
+        prov,
+        ir,
+        cs
+    ) && |index|::scan_file(prog_up, ts, prog) && |cli|::cli_build_loaded_prog_emit_mask_prov(
+        prog_up,
+        0,
+        0,
+        0,
+        |cli|::TGT_WINDOWS_X86_64,
+        0,
+        ts,
+        prog,
+        prov,
+        ir,
+        cs,
+        out
+    ) == 1;
 
     // Negative end-to-end: wrong atom (`RawMemoryRead` instead of `BorrowMutabilityUpgrade`) -> CHK_UNSAFE_NOT_ADMITTED
     let b_up_bad: @[u8] = "use {omega}/language/core/memory/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::RawMemoryRead>(builder); }";
-    let e2e_neg_atom: bool = |cli|::parse_build_file(b_up_bad, ts, cfg, prov)
-        && |index|::scan_file(prog_up, ts, prog)
-        && !|cli|::cli_check_loaded_prog_prov(prog_up, ts, prog, prov, ir, cs)
-        && cs.err_kind == |arena|::CHK_UNSAFE_NOT_ADMITTED;
+    let e2e_neg_atom: bool = |cli|::parse_build_file(b_up_bad, ts, cfg, prov) && |index|::scan_file(prog_up, ts, prog) && !|cli|::cli_check_loaded_prog_prov(
+        prog_up,
+        ts,
+        prog,
+        prov,
+        ir,
+        cs
+    ) && cs.err_kind == |arena|::CHK_UNSAFE_NOT_ADMITTED;
 
     // Negative end-to-end: failed parent `Unsafe` ProviderTable passed into pipeline -> CHK_UNSAFE_NOT_ADMITTED
     let b_par: @[u8] = "use {omega}/language/core/memory/unsafe.omg as unsafe; machine build(builder: @mutable BuildPlan) { Build::enable_unsafe::<|unsafe|::Unsafe>(builder); }";
-    let e2e_neg_par: bool = !|cli|::parse_build_file(b_par, ts, cfg, prov)
-        && |index|::scan_file(prog_up, ts, prog)
-        && !|cli|::cli_check_loaded_prog_prov(prog_up, ts, prog, prov, ir, cs)
-        && cs.err_kind == |arena|::CHK_UNSAFE_NOT_ADMITTED;
+    let e2e_neg_par: bool = !|cli|::parse_build_file(b_par, ts, cfg, prov) && |index|::scan_file(prog_up, ts, prog) && !|cli|::cli_check_loaded_prog_prov(
+        prog_up,
+        ts,
+        prog,
+        prov,
+        ir,
+        cs
+    ) && cs.err_kind == |arena|::CHK_UNSAFE_NOT_ADMITTED;
 
     e2e_pos && e2e_neg_atom && e2e_neg_par
 }
@@ -550,28 +614,46 @@ machine test_group9_enable_unsafe_part2(
 machine test_group9_enable_unsafe(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     cfg: @mutable |sa_cor|::BuildConfig,
     prov: @mutable |ptab|::ProviderTable
-) -> bool terminates? {
-    test_group9_enable_unsafe_part1(ts, prog, ir, cs, cfg, prov)
-        && test_group9_enable_unsafe_part2(ts, prog, ir, cs, out, cfg, prov)
+) -> bool
+    terminates?
+{
+    test_group9_enable_unsafe_part1(ts, prog, ir, cs, cfg, prov) && test_group9_enable_unsafe_part2(ts, prog, ir, cs, out, cfg, prov)
 }
 
 // --- Group 10: AArch64 Atomic Instruction Emission (`OP_ATOMIC_LOAD..FENCE`, ops 71..76) ---
 
-machine buf_contains_word(out: @|obuf|::OutputBuffer, target: u32) -> bool terminates? {
+machine buf_contains_word(
+    out: @|obuf|::OutputBuffer,
+    target: u32
+) -> bool
+    terminates?
+{
     walk(out, 0, target)
-    machine walk(out: @|obuf|::OutputBuffer, off: u64, target: u32) -> bool terminates? {
+    machine walk(
+        out: @|obuf|::OutputBuffer,
+        off: u64,
+        target: u32
+    ) -> bool
+        terminates?
+    {
         transition off <= 65532 && off + 4 <= out.len {
             true -> step(out, off, target),
             _ -> false
         }
     }
-    machine step(out: @|obuf|::OutputBuffer, off: u64, target: u32) -> bool
-    requires off <= 65532 terminates? {
+    machine step(
+        out: @|obuf|::OutputBuffer,
+        off: u64,
+        target: u32
+    ) -> bool
+        requires off <= 65532
+        terminates?
+    {
         transition read_u32_le_arr(@out.bytes[..], off) == target {
             true -> true,
             _ -> walk(out, off + 4, target)
@@ -579,16 +661,36 @@ machine buf_contains_word(out: @|obuf|::OutputBuffer, target: u32) -> bool termi
     }
 }
 
-machine buf_contains_pair(out: @|obuf|::OutputBuffer, w0: u32, w1: u32) -> bool terminates? {
+machine buf_contains_pair(
+    out: @|obuf|::OutputBuffer,
+    w0: u32,
+    w1: u32
+) -> bool
+    terminates?
+{
     walk(out, 0, w0, w1)
-    machine walk(out: @|obuf|::OutputBuffer, off: u64, w0: u32, w1: u32) -> bool terminates? {
+    machine walk(
+        out: @|obuf|::OutputBuffer,
+        off: u64,
+        w0: u32,
+        w1: u32
+    ) -> bool
+        terminates?
+    {
         transition off <= 65528 && off + 8 <= out.len {
             true -> step(out, off, w0, w1),
             _ -> false
         }
     }
-    machine step(out: @|obuf|::OutputBuffer, off: u64, w0: u32, w1: u32) -> bool
-    requires off <= 65528 terminates? {
+    machine step(
+        out: @|obuf|::OutputBuffer,
+        off: u64,
+        w0: u32,
+        w1: u32
+    ) -> bool
+        requires off <= 65528
+        terminates?
+    {
         transition read_u32_le_arr(@out.bytes[..], off) == w0 && read_u32_le_arr(@out.bytes[..], off + 4) == w1 {
             true -> true,
             _ -> walk(out, off + 4, w0, w1)
@@ -598,45 +700,54 @@ machine buf_contains_pair(out: @|obuf|::OutputBuffer, w0: u32, w1: u32) -> bool 
 
 machine build_atomic_ir(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     op: u8,
     elem_ty: u16,
     imm: u64
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     |arena|::reset_program(prog);
-    |fir|::reset_flat_ir(ir);
+    |psi|::reset_terminal_machine(ir);
     ir.decl_id = 1;
     ir.ret_type = elem_ty;
     |chk|::reset_check_state(cs);
-    let pid: u64 = |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_LOCAL,
-        mutable_flag: 1,
-        copy_kind: 1,
-        lifetime_origin: 0,
-        type_id: elem_ty,
-        elem_type: 0,
-        name_start: 0,
-        name_len: 0,
-        byte_offset: 0,
-        check_slot: 0,
-        field_count: 1
-    }, 0);
-    let b1: u64 = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 4, term_inst: 4 }, 0);
-    let c1: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: elem_ty, def_inst: 1, src_tok: 0 }, 0);
-    let _i1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: elem_ty, dst: c1, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
-    let c2: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: elem_ty, def_inst: 2, src_tok: 0 }, 0);
-    let _i2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: elem_ty, dst: c2, arg0: 0, arg1: 0, imm: 2, src_tok: 0 }, 0);
-    let ca: u64 = match op == |fir|::OP_ATOMIC_CAS {
+    let pid: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: elem_ty,
+            elem_type: 0,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: 0,
+            field_count: 1
+        },
+        0
+    );
+    let b1: u64 = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 4, term_inst: 4 }, 0);
+    let c1: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: elem_ty, def_inst: 1, src_tok: 0 }, 0);
+    let _i1: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: elem_ty, dst: c1, arg0: 0, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    let c2: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: elem_ty, def_inst: 2, src_tok: 0 }, 0);
+    let _i2: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: elem_ty, dst: c2, arg0: 0, arg1: 0, imm: 2, src_tok: 0 }, 0);
+    let ca: u64 = match op == |psi|::OP_ATOMIC_CAS {
         true -> push_cas_args(ir, c1, c2),
         _ -> 0
     };
-    let has_dst: bool = op == |fir|::OP_ATOMIC_LOAD || op == |fir|::OP_ATOMIC_SWAP || op == |fir|::OP_ATOMIC_CAS || op == |fir|::OP_ATOMIC_RMW;
+    let has_dst: bool = op == |psi|::OP_ATOMIC_LOAD || op == |psi|::OP_ATOMIC_SWAP || op == |psi|::OP_ATOMIC_CAS || op == |psi|::OP_ATOMIC_RMW;
     let res_v: u64 = match has_dst {
-        true -> |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: elem_ty, def_inst: 3, src_tok: 0 }, 0),
+        true -> |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: elem_ty, def_inst: 3, src_tok: 0 }, 0),
         _ -> 0
     };
-    let a0: u64 = match op == |fir|::OP_ATOMIC_FENCE { true -> 0, _ -> pid };
+    let a0: u64 = match op == |psi|::OP_ATOMIC_FENCE {
+        true -> 0,
+        _ -> pid
+    };
     let a1: u64 = match op {
         72 -> c1,
         73 -> c1,
@@ -644,29 +755,39 @@ machine build_atomic_ir(
         75 -> c1,
         _ -> 0
     };
-    let _ia: u64 = |fir|::push_inst(ir, |fir|::Inst { op: op, type_id: elem_ty, dst: res_v, arg0: a0, arg1: a1, imm: imm, src_tok: 0 }, 0);
-    let ret_v: u64 = match has_dst { true -> res_v, _ -> c1 };
-    let _ir: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: elem_ty, dst: 0, arg0: ret_v, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let _ia: u64 = |psi|::push_inst(ir, |psi|::Inst { op: op, type_id: elem_ty, dst: res_v, arg0: a0, arg1: a1, imm: imm, src_tok: 0 }, 0);
+    let ret_v: u64 = match has_dst {
+        true -> res_v,
+        _ -> c1
+    };
+    let _ir: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: elem_ty, dst: 0, arg0: ret_v, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = pid > 0 && b1 > 0 && c1 > 0 && c2 > 0;
     cs.ok = ir.ok;
     ir.ok
 
-    machine push_cas_args(ir: @mutable |fir|::FlatIR, v0: u64, v1: u64) -> u64 terminates? {
-        let f: u64 = |fir|::push_call_arg(ir, v0, 0);
-        let _s: u64 = |fir|::push_call_arg(ir, v1, 0);
+    machine push_cas_args(
+        ir: @mutable |psi|::TerminalMachine,
+        v0: u64,
+        v1: u64
+    ) -> u64
+        terminates?
+    {
+        let f: u64 = |psi|::push_call_arg(ir, v0, 0);
+        let _s: u64 = |psi|::push_call_arg(ir, v1, 0);
         f
     }
 }
 
 machine test_group10_arm64_atomics(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     // 1. Direct AArch64 instruction encoding checks (32-bit & 64-bit):
-    let enc_ok: bool =
-        |a64|::enc_ldar(2, |a64|::REG_X17, |a64|::REG_X16) == 2296380945u32    // 0x88DFFE11: ldar w17, [x16]
+    let enc_ok: bool = |a64|::enc_ldar(2, |a64|::REG_X17, |a64|::REG_X16) == 2296380945u32 // 0x88DFFE11: ldar w17, [x16]
         && |a64|::enc_ldar(3, |a64|::REG_X17, |a64|::REG_X16) == 3370122769u32 // 0xC8DFFE11: ldar x17, [x16]
         && |a64|::enc_stlr(2, |a64|::REG_X17, |a64|::REG_X16) == 2292186641u32 // 0x889FFE11: stlr w17, [x16]
         && |a64|::enc_stlr(3, |a64|::REG_X17, |a64|::REG_X16) == 3365928465u32 // 0xC89FFE11: stlr x17, [x16]
@@ -674,87 +795,143 @@ machine test_group10_arm64_atomics(
         && |a64|::enc_ldaxr(3, |a64|::REG_X8, |a64|::REG_X16) == 3361734152u32 // 0xC85FFE08: ldaxr x8, [x16]
         && |a64|::enc_stlxr(2, |a64|::REG_X17, |a64|::REG_X7, |a64|::REG_X16) == 2282880519u32 // 0x8811FE07
         && |a64|::enc_stlxr(3, |a64|::REG_X17, |a64|::REG_X6, |a64|::REG_X16) == 3356622342u32 // 0xC811FE06
-        && |a64|::enc_dmb_ish() == 3573758911u32                               // 0xD5033BBF
-        && |a64|::enc_dmb_ishld() == 3573758399u32                             // 0xD50339BF
-        && |a64|::enc_clrex() == 3573759839u32                                 // 0xD5033F5F
-        && |a64|::enc_cbnz_w(|a64|::REG_X17, 524286) == 905969617u32           // 0x35FFFFD1: cbnz w17, #-2
-        && |a64|::enc_cbnz_w(|a64|::REG_X17, 524285) == 905969585u32           // 0x35FFFFB1: cbnz w17, #-3
-        && |a64|::enc_cbnz_w(|a64|::REG_X17, 524284) == 905969553u32;          // 0x35FFFF91: cbnz w17, #-4
+        && |a64|::enc_dmb_ish() == 3573758911u32 // 0xD5033BBF
+        && |a64|::enc_dmb_ishld() == 3573758399u32 // 0xD50339BF
+        && |a64|::enc_clrex() == 3573759839u32 // 0xD5033F5F
+        && |a64|::enc_cbnz_w(|a64|::REG_X17, 524286) == 905969617u32 // 0x35FFFFD1: cbnz w17, #-2
+        && |a64|::enc_cbnz_w(|a64|::REG_X17, 524285) == 905969585u32 // 0x35FFFFB1: cbnz w17, #-3
+        && |a64|::enc_cbnz_w(|a64|::REG_X17, 524284) == 905969553u32; // 0x35FFFF91: cbnz w17, #-4
 
     // 2. OP_ATOMIC_LOAD (71) 32-bit & 64-bit:
-    let ld32_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_LOAD, |fir|::TY_U32, |fir|::ORD_RECEIVE)
-        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out)
-        && buf_contains_word(out, 2296380945u32)
-        && check_no_x18_in_prologue_and_body(out);
-    let ld64_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_LOAD, |fir|::TY_U64, |fir|::ORD_GLOBAL_ORDER)
-        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_WIN_ARM64, out)
-        && buf_contains_word(out, 3370122769u32)
-        && check_no_x18_in_prologue_and_body(out);
+    let ld32_ok: bool = build_atomic_ir(prog, ir, cs, |psi|::OP_ATOMIC_LOAD, |psi|::TY_U32, |psi|::ORD_RECEIVE) && |a64|::emit_arm64(
+        prog,
+        ir,
+        cs,
+        |a64|::ABI_AAPCS64,
+        out
+    ) && buf_contains_word(out, 2296380945u32) && check_no_x18_in_prologue_and_body(out);
+    let ld64_ok: bool = build_atomic_ir(prog, ir, cs, |psi|::OP_ATOMIC_LOAD, |psi|::TY_U64, |psi|::ORD_GLOBAL_ORDER) && |a64|::emit_arm64(
+        prog,
+        ir,
+        cs,
+        |a64|::ABI_WIN_ARM64,
+        out
+    ) && buf_contains_word(out, 3370122769u32) && check_no_x18_in_prologue_and_body(out);
 
     // 3. OP_ATOMIC_STORE (72) 32-bit & 64-bit:
-    let st32_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_STORE, |fir|::TY_U32, |fir|::ORD_PUBLISH)
-        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out)
-        && buf_contains_word(out, 2292186641u32);
-    let st64_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_STORE, |fir|::TY_U64, |fir|::ORD_GLOBAL_ORDER)
-        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out)
-        && buf_contains_word(out, 3365928465u32);
+    let st32_ok: bool = build_atomic_ir(prog, ir, cs, |psi|::OP_ATOMIC_STORE, |psi|::TY_U32, |psi|::ORD_PUBLISH) && |a64|::emit_arm64(
+        prog,
+        ir,
+        cs,
+        |a64|::ABI_AAPCS64,
+        out
+    ) && buf_contains_word(out, 2292186641u32);
+    let st64_ok: bool = build_atomic_ir(prog, ir, cs, |psi|::OP_ATOMIC_STORE, |psi|::TY_U64, |psi|::ORD_GLOBAL_ORDER) && |a64|::emit_arm64(
+        prog,
+        ir,
+        cs,
+        |a64|::ABI_MACOS_ARM64,
+        out
+    ) && buf_contains_word(out, 3365928465u32);
 
     // 4. OP_ATOMIC_SWAP (73) 32-bit & 64-bit: ldaxr + stlxr + cbnz w17, #-2 + dmb ish
-    let sw32_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_SWAP, |fir|::TY_U32, |fir|::ORD_RECEIVE_PUBLISH)
-        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out)
-        && buf_contains_pair(out, 2287992328u32, 2282880519u32)
-        && buf_contains_pair(out, 905969617u32, 3573758911u32);
-    let sw64_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_SWAP, |fir|::TY_U64, |fir|::ORD_GLOBAL_ORDER)
-        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_WIN_ARM64, out)
-        && buf_contains_pair(out, 3361734152u32, |a64|::enc_stlxr(3, |a64|::REG_X17, |a64|::REG_X7, |a64|::REG_X16))
-        && buf_contains_pair(out, 905969617u32, 3573758911u32);
+    let sw32_ok: bool = build_atomic_ir(prog, ir, cs, |psi|::OP_ATOMIC_SWAP, |psi|::TY_U32, |psi|::ORD_RECEIVE_PUBLISH) && |a64|::emit_arm64(
+        prog,
+        ir,
+        cs,
+        |a64|::ABI_AAPCS64,
+        out
+    ) && buf_contains_pair(out, 2287992328u32, 2282880519u32) && buf_contains_pair(out, 905969617u32, 3573758911u32);
+    let sw64_ok: bool = build_atomic_ir(prog, ir, cs, |psi|::OP_ATOMIC_SWAP, |psi|::TY_U64, |psi|::ORD_GLOBAL_ORDER) && |a64|::emit_arm64(
+        prog,
+        ir,
+        cs,
+        |a64|::ABI_WIN_ARM64,
+        out
+    ) && buf_contains_pair(out, 3361734152u32, |a64|::enc_stlxr(3, |a64|::REG_X17, |a64|::REG_X7, |a64|::REG_X16)) && buf_contains_pair(
+        out,
+        905969617u32,
+        3573758911u32
+    );
 
     // 5. OP_ATOMIC_CAS (74) 32-bit & 64-bit: ldaxr + cmp + b.ne +5 + stlxr + cbnz w17, #-4 + ... + clrex + ... + dmb ish
-    let cas_imm: u64 = (|fir|::ORD_RECEIVE << 4) | |fir|::ORD_RECEIVE_PUBLISH;
-    let cas32_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_CAS, |fir|::TY_U32, cas_imm)
-        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out)
-        && buf_contains_pair(out, 2287992328u32, |a64|::enc_cmp_w(|a64|::REG_X8, |a64|::REG_X7))
-        && buf_contains_pair(out, |a64|::enc_stlxr(2, |a64|::REG_X17, |a64|::REG_X6, |a64|::REG_X16), 905969553u32)
-        && buf_contains_word(out, 3573759839u32)
-        && buf_contains_word(out, 3573758911u32);
-    let cas64_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_CAS, |fir|::TY_U64, cas_imm)
-        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_WIN_ARM64, out)
-        && buf_contains_pair(out, 3361734152u32, |a64|::enc_cmp(|a64|::REG_X8, |a64|::REG_X7))
-        && buf_contains_pair(out, 3356622342u32, 905969553u32)
+    let cas_imm: u64 = (|psi|::ORD_RECEIVE << 4) | |psi|::ORD_RECEIVE_PUBLISH;
+    let cas32_ok: bool = build_atomic_ir(prog, ir, cs, |psi|::OP_ATOMIC_CAS, |psi|::TY_U32, cas_imm) && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out)
+        && buf_contains_pair(out, 2287992328u32, |a64|::enc_cmp_w(|a64|::REG_X8, |a64|::REG_X7)) && buf_contains_pair(
+        out,
+        |a64|::enc_stlxr(2, |a64|::REG_X17, |a64|::REG_X6, |a64|::REG_X16),
+        905969553u32
+    ) && buf_contains_word(out, 3573759839u32) && buf_contains_word(out, 3573758911u32);
+    let cas64_ok: bool = build_atomic_ir(prog, ir, cs, |psi|::OP_ATOMIC_CAS, |psi|::TY_U64, cas_imm) && |a64|::emit_arm64(
+        prog,
+        ir,
+        cs,
+        |a64|::ABI_WIN_ARM64,
+        out
+    ) && buf_contains_pair(out, 3361734152u32, |a64|::enc_cmp(|a64|::REG_X8, |a64|::REG_X7)) && buf_contains_pair(out, 3356622342u32, 905969553u32)
         && buf_contains_word(out, 3573759839u32);
 
     // 6. OP_ATOMIC_RMW (75, RMW_ADD = fetch_add) 32-bit & 64-bit: ldaxr + add + stlxr + cbnz w17, #-3 + dmb ish
-    let rmw_add_imm: u64 = (|fir|::RMW_ADD << 4) | |fir|::ORD_RECEIVE_PUBLISH;
-    let rmw32_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_RMW, |fir|::TY_U32, rmw_add_imm)
-        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out)
-        && buf_contains_pair(out, 2287992328u32, |a64|::enc_alu_w_or_x(false, 184549376u32, |a64|::REG_X6, |a64|::REG_X8, |a64|::REG_X7))
-        && buf_contains_pair(out, |a64|::enc_stlxr(2, |a64|::REG_X17, |a64|::REG_X6, |a64|::REG_X16), 905969585u32)
-        && buf_contains_word(out, 3573758911u32);
-    let rmw64_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_RMW, |fir|::TY_U64, rmw_add_imm)
-        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out)
-        && buf_contains_pair(out, 3361734152u32, |a64|::enc_alu_w_or_x(true, 184549376u32, |a64|::REG_X6, |a64|::REG_X8, |a64|::REG_X7))
-        && buf_contains_pair(out, 3356622342u32, 905969585u32)
-        && buf_contains_word(out, 3573758911u32);
+    let rmw_add_imm: u64 = (|psi|::RMW_ADD << 4) | |psi|::ORD_RECEIVE_PUBLISH;
+    let rmw32_ok: bool = build_atomic_ir(prog, ir, cs, |psi|::OP_ATOMIC_RMW, |psi|::TY_U32, rmw_add_imm) && |a64|::emit_arm64(
+        prog,
+        ir,
+        cs,
+        |a64|::ABI_AAPCS64,
+        out
+    ) && buf_contains_pair(out, 2287992328u32, |a64|::enc_alu_w_or_x(false, 184549376u32, |a64|::REG_X6, |a64|::REG_X8, |a64|::REG_X7)) && buf_contains_pair(
+        out,
+        |a64|::enc_stlxr(2, |a64|::REG_X17, |a64|::REG_X6, |a64|::REG_X16),
+        905969585u32
+    ) && buf_contains_word(out, 3573758911u32);
+    let rmw64_ok: bool = build_atomic_ir(prog, ir, cs, |psi|::OP_ATOMIC_RMW, |psi|::TY_U64, rmw_add_imm) && |a64|::emit_arm64(
+        prog,
+        ir,
+        cs,
+        |a64|::ABI_MACOS_ARM64,
+        out
+    ) && buf_contains_pair(out, 3361734152u32, |a64|::enc_alu_w_or_x(true, 184549376u32, |a64|::REG_X6, |a64|::REG_X8, |a64|::REG_X7)) && buf_contains_pair(
+        out,
+        3356622342u32,
+        905969585u32
+    ) && buf_contains_word(out, 3573758911u32);
 
     // 7. OP_ATOMIC_FENCE (76): Receive -> DMB ISHLD, GlobalOrder -> DMB ISH, invalid -> fail-closed
-    let f_acq_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_FENCE, |fir|::TY_U64, |fir|::ORD_RECEIVE)
-        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out)
-        && buf_contains_word(out, 3573758399u32);
-    let f_seq_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_FENCE, |fir|::TY_U64, |fir|::ORD_GLOBAL_ORDER)
-        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_WIN_ARM64, out)
-        && buf_contains_word(out, 3573758911u32);
-    let f_neg_ok: bool = build_atomic_ir(prog, ir, cs, |fir|::OP_ATOMIC_FENCE, |fir|::TY_U64, |fir|::ORD_INVALID)
-        && !|a64|::emit_arm64(prog, ir, cs, |a64|::ABI_AAPCS64, out)
-        && !out.ok;
+    let f_acq_ok: bool = build_atomic_ir(prog, ir, cs, |psi|::OP_ATOMIC_FENCE, |psi|::TY_U64, |psi|::ORD_RECEIVE) && |a64|::emit_arm64(
+        prog,
+        ir,
+        cs,
+        |a64|::ABI_AAPCS64,
+        out
+    ) && buf_contains_word(out, 3573758399u32);
+    let f_seq_ok: bool = build_atomic_ir(prog, ir, cs, |psi|::OP_ATOMIC_FENCE, |psi|::TY_U64, |psi|::ORD_GLOBAL_ORDER) && |a64|::emit_arm64(
+        prog,
+        ir,
+        cs,
+        |a64|::ABI_WIN_ARM64,
+        out
+    ) && buf_contains_word(out, 3573758911u32);
+    let f_neg_ok: bool = build_atomic_ir(prog, ir, cs, |psi|::OP_ATOMIC_FENCE, |psi|::TY_U64, |psi|::ORD_INVALID) && !|a64|::emit_arm64(
+        prog,
+        ir,
+        cs,
+        |a64|::ABI_AAPCS64,
+        out
+    ) && !out.ok;
 
-    enc_ok && ld32_ok && ld64_ok && st32_ok && st64_ok && sw32_ok && sw64_ok
-        && cas32_ok && cas64_ok && rmw32_ok && rmw64_ok && f_acq_ok && f_seq_ok && f_neg_ok
+    enc_ok && ld32_ok && ld64_ok && st32_ok && st64_ok && sw32_ok && sw64_ok && cas32_ok && cas64_ok && rmw32_ok && rmw64_ok && f_acq_ok && f_seq_ok
+        && f_neg_ok
 }
 
 // --- Group 11: Psi Parity Ops (Signed Cast, Float Cmp, Aggregate/Slice, Track A-C Wire & Execution + Negative Twins) ---
 
-machine init_1m_psi(pm: @mutable |pw_cod|::PsiModule, ret_ty: u16) terminates? {
-    |psi|::reset_psi_module(pm);
+machine init_1m_psi(
+    pm: @mutable |pw_cod|::PsiModule,
+    ret_ty: u16
+)
+    terminates?
+{
+    |psi_wire|::reset_psi_module(pm);
     pm.ok = true;
     pm.entry_machine_id = 1;
     pm.machine_count = 1;
@@ -768,7 +945,7 @@ machine init_1m_psi(pm: @mutable |pw_cod|::PsiModule, ret_ty: u16) terminates? {
     pm.blk_ids[1] = 1;
     pm.blk_first_op[1] = 1;
     pm.blk_op_count[1] = 0;
-    pm.blk_term_tag[1] = |psi|::P_TERM_CRASH;
+    pm.blk_term_tag[1] = |psi_wire|::P_TERM_CRASH;
 }
 
 machine push_1m_op(
@@ -780,7 +957,9 @@ machine push_1m_op(
     a1: u64,
     imm: u64
 ) -> u64
-ensures result < 2048 terminates? {
+    ensures result < 2048
+    terminates?
+{
     transition pm.op_count < 2047 && pm.blk_op_count[1] < 2048 {
         true -> {
             let s: u64 = pm.op_count + 1;
@@ -803,74 +982,89 @@ machine rt_1m_run(
     pm: @mutable |pw_cod|::PsiModule,
     buf: @mutable |pw_cod|::PsiBuffer,
     st: @mutable |pw_cod|::PsiExecState
-) -> |pw_cod|::PsiExecResult terminates? {
-    transition |psi|::encode_psi_module(prog, pm, buf)
-        && |psi|::decode_psi_module(buf, |psi|::PSI_MAX_BYTES, pm) {
-        true -> |psi|::run_psi_module(pm, 2000, st),
-        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+) -> |pw_cod|::PsiExecResult
+    terminates?
+{
+    transition |psi_wire|::encode_psi_module(prog, pm, buf) && |psi_wire|::decode_psi_module(buf, |psi_wire|::PSI_MAX_BYTES, pm) {
+        true -> |psi_wire|::run_psi_module(pm, 2000, st),
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
     }
 }
 
 machine test_g11_e2e_sources(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable pm: |pw_cod|::PsiModule;
     mutable buf: |pw_cod|::PsiBuffer;
     mutable st: |pw_cod|::PsiExecState;
 
     // Positive 1: signed i8 -> i64 sign extension + f64 comparison + encode/decode round-trip
     let s1: @[u8] = "machine main() -> u64 { let x: i8 = -5; let y: i64 = x as i64; let f: f64 = 1.5; let g: f64 = 2.5; transition y == -5 && f < g { true -> 42, _ -> 1 } }";
-    let ok1_cmp: bool = |index|::scan_file(s1, ts, prog)
-        && |lower|::lower_machine(s1, prog, 1, ts, ir)
-        && |chk|::check_machine(prog, ir, cs);
-    |psi|::reset_psi_module(@mutable pm);
-    let ok1_app: bool = ok1_cmp && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    let ok1_cmp: bool = |index|::scan_file(s1, ts, prog) && |lower|::lower_machine(s1, prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let ok1_app: bool = ok1_cmp && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 1;
     let r1: |pw_cod|::PsiExecResult = match ok1_app {
         true -> rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st),
-        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
     };
-    let ok1: bool = r1.outcome == |psi|::PSI_OUTCOME_RETURNED && r1.exit_code == 42;
+    let ok1: bool = r1.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r1.exit_code == 42;
 
     // Positive 2: nested aggregate data field read + fixed array index
     let s2: @[u8] = "data Inner [copy] { a: u64; b: u64; } data Outer [copy] { x: Inner; y: u64; } machine main() -> u64 { let o: Outer = Outer { x: Inner { a: 10, b: 20 }, y: 12 }; let arr: [u64; 3] = [10, 20, 12]; transition o.x.a == 10 && o.y == 12 && arr[1] == 20 { true -> 42, _ -> 0 } }";
-    let ok2_cmp: bool = |index|::scan_file(s2, ts, prog)
-        && |lower|::lower_machine(s2, prog, 3, ts, ir)
-        && |chk|::check_machine(prog, ir, cs);
-    |psi|::reset_psi_module(@mutable pm);
-    let ok2_app: bool = ok2_cmp && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    let ok2_cmp: bool = |index|::scan_file(s2, ts, prog) && |lower|::lower_machine(s2, prog, 3, ts, ir) && |chk|::check_machine(prog, ir, cs);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let ok2_app: bool = ok2_cmp && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 3;
     let r2: |pw_cod|::PsiExecResult = match ok2_app {
         true -> rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st),
-        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
     };
-    let ok2: bool = r2.outcome == |psi|::PSI_OUTCOME_RETURNED && r2.exit_code == 42;
+    let ok2: bool = r2.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r2.exit_code == 42;
 
     // Positive 3: domain-qualified i32 array literal initialization & element read
     let s3: @[u8] = "domain i32::Sel requires self == 10 || self == 32; machine main() -> u64 { let xs: [i32 in Sel; 2] = [10i32 as +Sel, 32i32 as +Sel]; transition (xs[0] as -Sel) == 10 && (xs[1] as -Sel) == 32 { true -> 42, _ -> 0 } }";
-    let ok3_cmp: bool = |index|::scan_file(s3, ts, prog)
-        && |lower|::lower_machine(s3, prog, 2, ts, ir)
-        && |chk|::check_machine(prog, ir, cs);
-    |psi|::reset_psi_module(@mutable pm);
-    let ok3_app: bool = ok3_cmp && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    let ok3_cmp: bool = |index|::scan_file(s3, ts, prog) && |lower|::lower_machine(s3, prog, 2, ts, ir) && |chk|::check_machine(prog, ir, cs);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let ok3_app: bool = ok3_cmp && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 2;
     let r3: |pw_cod|::PsiExecResult = match ok3_app {
         true -> rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st),
-        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
     };
-    let ok3: bool = r3.outcome == |psi|::PSI_OUTCOME_RETURNED && r3.exit_code == 42;
+    let ok3: bool = r3.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r3.exit_code == 42;
 
     ok1 && ok2 && ok3
 }
 
 machine test_g11_wire_bounds_and_fail_closed(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable pm: |pw_cod|::PsiModule;
     mutable buf: |pw_cod|::PsiBuffer;
     mutable st: |pw_cod|::PsiExecState;
@@ -878,164 +1072,180 @@ machine test_g11_wire_bounds_and_fail_closed(
     prog.ok = true;
 
     // 1. arg0 >= 512 (val 600) succeeds & round-trips; TY_ARRAY preserves wire tag 6
-    |fir|::reset_flat_ir(ir);
+    |psi|::reset_terminal_machine(ir);
     ir.decl_id = 1;
-    ir.ret_type = |fir|::TY_U64;
-    let b1: u64 = |fir|::open_block(ir, 0);
+    ir.ret_type = |psi|::TY_U64;
+    let b1: u64 = |psi|::open_block(ir, 0);
     let _seed: bool = seed_u64_vals(ir, 600);
-    ir.vals[599].type_id = |fir|::TY_ARRAY;
-    let _i0: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_ARRAY, dst: 599, arg0: 0, arg1: 0, imm: 7, src_tok: 0 }, 0);
-    let _i1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U64, dst: 600, arg0: 0, arg1: 0, imm: 42, src_tok: 0 }, 0);
-    let ir1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: 600, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.vals[599].type_id = |psi|::TY_ARRAY;
+    let _i0: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_ARRAY, dst: 599, arg0: 0, arg1: 0, imm: 7, src_tok: 0 }, 0);
+    let _i1: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U64, dst: 600, arg0: 0, arg1: 0, imm: 42, src_tok: 0 }, 0);
+    let ir1: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: 600, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
     cs.ok = true;
-    |psi|::reset_psi_module(@mutable pm);
-    let pos_ok: bool = b1 > 0 && _seed
-        && |fir|::close_block(ir, ir1, 0)
-        && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let pos_ok: bool = b1 > 0 && _seed && |psi|::close_block(ir, ir1, 0) && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 1;
     let r_pos: |pw_cod|::PsiExecResult = match pos_ok {
         true -> rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st),
-        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
     };
-    let arr_preserved: bool = pm.op_count >= 1 && pm.op_res_ty[1] == |fir|::TY_ARRAY;
-    let high_val_ok: bool = r_pos.outcome == |psi|::PSI_OUTCOME_RETURNED && r_pos.exit_code == 42 && arr_preserved;
+    let arr_preserved: bool = pm.op_count >= 1 && pm.op_res_ty[1] == |psi|::TY_ARRAY;
+    let high_val_ok: bool = r_pos.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_pos.exit_code == 42 && arr_preserved;
 
-    // 2. Negative twin: unmapped non-erased FlatIR op (250) fails closed with PSI_ERR_UNKNOWN_TAG
-    |fir|::reset_flat_ir(ir);
+    // 2. Negative twin: unmapped non-erased TerminalMachine op (250) fails closed with PSI_ERR_UNKNOWN_TAG
+    |psi|::reset_terminal_machine(ir);
     ir.decl_id = 1;
-    ir.ret_type = |fir|::TY_U64;
-    let b2: u64 = |fir|::open_block(ir, 0);
-    let _ib: u64 = |fir|::push_inst(ir, |fir|::Inst { op: 250, type_id: |fir|::TY_U64, dst: 1, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let ir2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    ir.ret_type = |psi|::TY_U64;
+    let b2: u64 = |psi|::open_block(ir, 0);
+    let _ib: u64 = |psi|::push_inst(ir, |psi|::Inst { op: 250, type_id: |psi|::TY_U64, dst: 1, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let ir2: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
     ir.ok = true;
     cs.ok = true;
-    |psi|::reset_psi_module(@mutable pm);
-    let neg_ok: bool = b2 > 0
-        && |fir|::close_block(ir, ir2, 0)
-        && !|psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm)
-        && pm.err_code == |psi|::PSI_ERR_UNKNOWN_TAG;
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let neg_ok: bool = b2 > 0 && |psi|::close_block(ir, ir2, 0) && !|psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm) && pm.err_code == |psi_wire|::PSI_ERR_UNKNOWN_TAG;
 
     high_val_ok && neg_ok
 
-    machine seed_u64_vals(ir: @mutable |fir|::FlatIR, n: u64) -> bool terminates? {
+    machine seed_u64_vals(
+        ir: @mutable |psi|::TerminalMachine,
+        n: u64
+    ) -> bool
+        terminates?
+    {
         walk(ir, 0, n)
-        machine walk(ir: @mutable |fir|::FlatIR, k: u64, n: u64) -> bool terminates? {
+        machine walk(
+            ir: @mutable |psi|::TerminalMachine,
+            k: u64,
+            n: u64
+        ) -> bool
+            terminates?
+        {
             transition k < n && k < 1020 {
                 true -> {
-                    let _v: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+                    let _v: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
                     walk(ir, k + 1, n)
                 },
-                _ -> { k >= n }
+                _ -> {
+                    k >= n
+                }
             }
         }
     }
 }
 
-machine test_g11_track_ac_wire_exec(prog: @|pops|::ProgramArena) -> bool terminates? {
+machine test_g11_track_ac_wire_exec(
+    prog: @|pops|::ProgramArena
+) -> bool
+    terminates?
+{
     mutable pm: |pw_cod|::PsiModule;
     mutable buf: |pw_cod|::PsiBuffer;
     mutable st: |pw_cod|::PsiExecState;
 
     // 1. BitsInsert + BitsExtract positive + negative (>64)
-    init_1m_psi(@mutable pm, |fir|::TY_U64);
-    let _a1: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 1, 0, 0, 0);
-    let _a2: u64 = push_1m_op(@mutable pm, |psi|::P_OP_STORE, |fir|::TY_UNIT, 1, 1, 0, 0);
-    let _a3: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 2, 0, 0, 171);
-    let _a4: u64 = push_1m_op(@mutable pm, |psi|::P_OP_BITS_INSERT, |fir|::TY_UNIT, 1, 2, 0, (8u64 << 16) | 8);
-    let _a5: u64 = push_1m_op(@mutable pm, |psi|::P_OP_READ, |fir|::TY_U64, 3, 1, 0, 0);
-    let _a6: u64 = push_1m_op(@mutable pm, |psi|::P_OP_BITS_EXTRACT, |fir|::TY_U64, 4, 3, 0, (8u64 << 16) | 8);
-    pm.blk_term_tag[1] = |psi|::P_TERM_RETURN;
+    init_1m_psi(@mutable pm, |psi|::TY_U64);
+    let _a1: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 1, 0, 0, 0);
+    let _a2: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_STORE, |psi|::TY_UNIT, 1, 1, 0, 0);
+    let _a3: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 2, 0, 0, 171);
+    let _a4: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_BITS_INSERT, |psi|::TY_UNIT, 1, 2, 0, (8u64 << 16) | 8);
+    let _a5: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_READ, |psi|::TY_U64, 3, 1, 0, 0);
+    let _a6: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_BITS_EXTRACT, |psi|::TY_U64, 4, 3, 0, (8u64 << 16) | 8);
+    pm.blk_term_tag[1] = |psi_wire|::P_TERM_RETURN;
     pm.blk_term_arg0[1] = 4;
     let r_bits: |pw_cod|::PsiExecResult = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st);
-    let bits_pos: bool = r_bits.outcome == |psi|::PSI_OUTCOME_RETURNED && r_bits.exit_code == 171;
+    let bits_pos: bool = r_bits.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_bits.exit_code == 171;
 
     // Negative bits extract: off=60, width=8 > 64 -> PSI_OUTCOME_FAULTED
     pm.op_imm[6] = (60u64 << 16) | 8;
     let r_bits_neg: |pw_cod|::PsiExecResult = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st);
-    let bits_neg: bool = r_bits_neg.outcome == |psi|::PSI_OUTCOME_FAULTED;
+    let bits_neg: bool = r_bits_neg.outcome == |psi_wire|::PSI_OUTCOME_FAULTED;
 
     // 2. WireStore + WireLoad positive BE u32 + negative narrow overflow
-    init_1m_psi(@mutable pm, |fir|::TY_U64);
-    let _w1: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 1, 0, 0, 0);
-    let _w2: u64 = push_1m_op(@mutable pm, |psi|::P_OP_STORE, |fir|::TY_UNIT, 1, 1, 0, 0);
-    let _w3: u64 = push_1m_op(@mutable pm, |psi|::P_OP_MAKE_SLICE, |fir|::TY_SLICE, 3, 1, 10, 16);
-    let _w4: u64 = push_1m_op(@mutable pm, |psi|::P_OP_STORE, |fir|::TY_UNIT, 2, 3, 0, 0);
-    let _w5: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 4, 0, 0, 305419896u64);
-    let _w6: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 5, 0, 0, 0);
-    let _w7: u64 = push_1m_op(@mutable pm, |psi|::P_OP_WIRE_STORE, |fir|::TY_UNIT, 2, 5, 4, ((|arena|::BYTE_ORDER_BE as u64) << 8) | 4);
-    let _w8: u64 = push_1m_op(@mutable pm, |psi|::P_OP_WIRE_LOAD, |fir|::TY_U32, 6, 2, 5, ((|arena|::BYTE_ORDER_BE as u64) << 8) | 4);
-    pm.blk_term_tag[1] = |psi|::P_TERM_RETURN;
+    init_1m_psi(@mutable pm, |psi|::TY_U64);
+    let _w1: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 1, 0, 0, 0);
+    let _w2: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_STORE, |psi|::TY_UNIT, 1, 1, 0, 0);
+    let _w3: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_MAKE_SLICE, |psi|::TY_SLICE, 3, 1, 10, 16);
+    let _w4: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_STORE, |psi|::TY_UNIT, 2, 3, 0, 0);
+    let _w5: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 4, 0, 0, 305419896u64);
+    let _w6: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 5, 0, 0, 0);
+    let _w7: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_WIRE_STORE, |psi|::TY_UNIT, 2, 5, 4, ((|arena|::BYTE_ORDER_BE as u64) << 8) | 4);
+    let _w8: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_WIRE_LOAD, |psi|::TY_U32, 6, 2, 5, ((|arena|::BYTE_ORDER_BE as u64) << 8) | 4);
+    pm.blk_term_tag[1] = |psi_wire|::P_TERM_RETURN;
     pm.blk_term_arg0[1] = 6;
     let r_wire: |pw_cod|::PsiExecResult = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st);
-    let wire_pos: bool = r_wire.outcome == |psi|::PSI_OUTCOME_RETURNED && r_wire.exit_code == 305419896u64;
+    let wire_pos: bool = r_wire.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_wire.exit_code == 305419896u64;
 
     // Negative narrow overflow: w=1, narrow=1, val=0x12345678 > 255 -> fault
     pm.op_imm[7] = (1u64 << 16) | 1;
     let r_wire_neg: |pw_cod|::PsiExecResult = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st);
-    let wire_neg: bool = r_wire_neg.outcome == |psi|::PSI_OUTCOME_FAULTED;
+    let wire_neg: bool = r_wire_neg.outcome == |psi_wire|::PSI_OUTCOME_FAULTED;
 
     // 3. MakeSubslice + SliceLen positive [1..3] (len=2) + negative OOB [1..5]
-    init_1m_psi(@mutable pm, |fir|::TY_U64);
-    let _sv1: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 1, 0, 0, 1);
-    let _sv2: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 2, 0, 0, 3);
-    let _sv3: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 3, 0, 0, 5);
-    let _sp1: u64 = push_1m_op(@mutable pm, |psi|::P_OP_STORE, |fir|::TY_UNIT, 1, 1, 0, 0);
-    let sub_op_i: u64 = push_1m_op(@mutable pm, |psi|::P_OP_MAKE_SUBSLICE, |fir|::TY_SLICE, 4, 1, 10, (3u64 << 44) | (8u64 << 32) | (1u64 << 16) | 2);
-    let _s4: u64 = push_1m_op(@mutable pm, |psi|::P_OP_STORE, |fir|::TY_UNIT, 2, 4, 0, 0);
-    let _s5: u64 = push_1m_op(@mutable pm, |psi|::P_OP_SLICE_LEN, |fir|::TY_U64, 5, 2, 0, 0);
-    pm.blk_term_tag[1] = |psi|::P_TERM_RETURN;
+    init_1m_psi(@mutable pm, |psi|::TY_U64);
+    let _sv1: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 1, 0, 0, 1);
+    let _sv2: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 2, 0, 0, 3);
+    let _sv3: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 3, 0, 0, 5);
+    let _sp1: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_STORE, |psi|::TY_UNIT, 1, 1, 0, 0);
+    let sub_op_i: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_MAKE_SUBSLICE, |psi|::TY_SLICE, 4, 1, 10, (3u64 << 44) | (8u64 << 32) | (1u64 << 16) | 2);
+    let _s4: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_STORE, |psi|::TY_UNIT, 2, 4, 0, 0);
+    let _s5: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_SLICE_LEN, |psi|::TY_U64, 5, 2, 0, 0);
+    pm.blk_term_tag[1] = |psi_wire|::P_TERM_RETURN;
     pm.blk_term_arg0[1] = 5;
     let r_sub: |pw_cod|::PsiExecResult = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st);
-    let sub_pos: bool = r_sub.outcome == |psi|::PSI_OUTCOME_RETURNED && r_sub.exit_code == 2;
+    let sub_pos: bool = r_sub.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_sub.exit_code == 2;
 
     pm.op_imm[sub_op_i] = (3u64 << 44) | (8u64 << 32) | (1u64 << 16) | 3; // hi=v3(5) > arr_len=3
     let r_sub_neg: |pw_cod|::PsiExecResult = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st);
-    let sub_neg: bool = r_sub_neg.outcome == |psi|::PSI_OUTCOME_FAULTED;
+    let sub_neg: bool = r_sub_neg.outcome == |psi_wire|::PSI_OUTCOME_FAULTED;
 
     // 4. AtomicAccess events 1..=6 + Fence + BorrowAt + UpgradeMut + Recast + ExtentSplit/Merge
-    init_1m_psi(@mutable pm, |fir|::TY_U64);
-    let _t1: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 1, 0, 0, 10);
-    let _t2: u64 = push_1m_op(@mutable pm, |psi|::P_OP_STORE, |fir|::TY_UNIT, 1, 1, 0, 0);
-    let _t3: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 2, 0, 0, 5);
-    let _t4: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 3, 0, 0, 15);
-    let _t5: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 4, 0, 0, 42);
-    let _t6: u64 = push_1m_op(@mutable pm, |psi|::P_OP_ATOMIC_ACCESS, |fir|::TY_UNIT, 0, 1, 1, (2u64 << 8) | 4); // Store(10, SeqCst)
-    let _t7: u64 = push_1m_op(@mutable pm, |psi|::P_OP_ATOMIC_ACCESS, |fir|::TY_U64, 5, 1, 2, (3u64 << 8) | 4);  // RMW Add(5) -> old 10, mem=15
+    init_1m_psi(@mutable pm, |psi|::TY_U64);
+    let _t1: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 1, 0, 0, 10);
+    let _t2: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_STORE, |psi|::TY_UNIT, 1, 1, 0, 0);
+    let _t3: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 2, 0, 0, 5);
+    let _t4: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 3, 0, 0, 15);
+    let _t5: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 4, 0, 0, 42);
+    let _t6: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_ATOMIC_ACCESS, |psi|::TY_UNIT, 0, 1, 1, (2u64 << 8) | 4); // Store(10, SeqCst)
+    let _t7: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_ATOMIC_ACCESS, |psi|::TY_U64, 5, 1, 2, (3u64 << 8) | 4); // RMW Add(5) -> old 10, mem=15
     pm.call_args[1] = 3;
     pm.call_args[2] = 4;
     pm.call_arg_count = 2;
-    let _t8: u64 = push_1m_op(@mutable pm, |psi|::P_OP_ATOMIC_ACCESS, |fir|::TY_BOOL, 6, 1, 1, (5u64 << 8) | 4); // CAS(15 -> 42) -> 1
-    let _t9: u64 = push_1m_op(@mutable pm, |psi|::P_OP_ATOMIC_FENCE, |fir|::TY_UNIT, 0, 0, 0, 4);
-    let _t10: u64 = push_1m_op(@mutable pm, |psi|::P_OP_BORROW, |fir|::TY_BORROW, 7, 1, 0, 0);
-    let _t11: u64 = push_1m_op(@mutable pm, |psi|::P_OP_BORROW_AT, |fir|::TY_BORROW, 8, 7, 0, 0);
-    let _t12: u64 = push_1m_op(@mutable pm, |psi|::P_OP_UPGRADE_MUT, |fir|::TY_BORROW_MUT, 9, 1, 0, 0);
-    let _t13: u64 = push_1m_op(@mutable pm, |psi|::P_OP_RECAST, |fir|::TY_U64, 10, 8, 0, 0);
-    let _t14: u64 = push_1m_op(@mutable pm, |psi|::P_OP_EXTENT_SPLIT, |fir|::TY_U64, 11, 1, 0, 0);
-    let _t15: u64 = push_1m_op(@mutable pm, |psi|::P_OP_EXTENT_MERGE, |fir|::TY_U64, 12, 1, 0, 0);
-    let _t16: u64 = push_1m_op(@mutable pm, |psi|::P_OP_ATOMIC_ACCESS, |fir|::TY_U64, 13, 1, 0, (1u64 << 8) | 4); // Load -> 42
-    pm.blk_term_tag[1] = |psi|::P_TERM_RETURN;
+    let _t8: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_ATOMIC_ACCESS, |psi|::TY_BOOL, 6, 1, 1, (5u64 << 8) | 4); // CAS(15 -> 42) -> 1
+    let _t9: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_ATOMIC_FENCE, |psi|::TY_UNIT, 0, 0, 0, 4);
+    let _t10: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_BORROW, |psi|::TY_BORROW, 7, 1, 0, 0);
+    let _t11: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_BORROW_AT, |psi|::TY_BORROW, 8, 7, 0, 0);
+    let _t12: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_UPGRADE_MUT, |psi|::TY_BORROW_MUT, 9, 1, 0, 0);
+    let _t13: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_RECAST, |psi|::TY_U64, 10, 8, 0, 0);
+    let _t14: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_EXTENT_SPLIT, |psi|::TY_U64, 11, 1, 0, 0);
+    let _t15: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_EXTENT_MERGE, |psi|::TY_U64, 12, 1, 0, 0);
+    let _t16: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_ATOMIC_ACCESS, |psi|::TY_U64, 13, 1, 0, (1u64 << 8) | 4); // Load -> 42
+    pm.blk_term_tag[1] = |psi_wire|::P_TERM_RETURN;
     pm.blk_term_arg0[1] = 13;
     let r_atom: |pw_cod|::PsiExecResult = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st);
-    let atom_pos: bool = r_atom.outcome == |psi|::PSI_OUTCOME_RETURNED && r_atom.exit_code == 42;
+    let atom_pos: bool = r_atom.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_atom.exit_code == 42;
 
     // Negative BorrowAt zero address -> PSI_OUTCOME_FAULTED
-    init_1m_psi(@mutable pm, |fir|::TY_U64);
-    let _n1: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 1, 0, 0, 0);
-    let _n2: u64 = push_1m_op(@mutable pm, |psi|::P_OP_BORROW_AT, |fir|::TY_BORROW, 2, 1, 0, 0);
-    pm.blk_term_tag[1] = |psi|::P_TERM_RETURN;
+    init_1m_psi(@mutable pm, |psi|::TY_U64);
+    let _n1: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 1, 0, 0, 0);
+    let _n2: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_BORROW_AT, |psi|::TY_BORROW, 2, 1, 0, 0);
+    pm.blk_term_tag[1] = |psi_wire|::P_TERM_RETURN;
     pm.blk_term_arg0[1] = 2;
     let r_bor_neg: |pw_cod|::PsiExecResult = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st);
-    let bor_neg: bool = r_bor_neg.outcome == |psi|::PSI_OUTCOME_FAULTED;
+    let bor_neg: bool = r_bor_neg.outcome == |psi_wire|::PSI_OUTCOME_FAULTED;
 
     // Negative AtomicFence invalid order (9) -> PSI_OUTCOME_FAULTED
-    init_1m_psi(@mutable pm, |fir|::TY_U64);
-    let _f1: u64 = push_1m_op(@mutable pm, |psi|::P_OP_ATOMIC_FENCE, |fir|::TY_UNIT, 0, 0, 0, 9);
-    let _f2: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 1, 0, 0, 1);
-    pm.blk_term_tag[1] = |psi|::P_TERM_RETURN;
+    init_1m_psi(@mutable pm, |psi|::TY_U64);
+    let _f1: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_ATOMIC_FENCE, |psi|::TY_UNIT, 0, 0, 0, 9);
+    let _f2: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 1, 0, 0, 1);
+    pm.blk_term_tag[1] = |psi_wire|::P_TERM_RETURN;
     pm.blk_term_arg0[1] = 1;
     let r_f_neg: |pw_cod|::PsiExecResult = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st);
-    let fence_neg: bool = r_f_neg.outcome == |psi|::PSI_OUTCOME_FAULTED;
+    let fence_neg: bool = r_f_neg.outcome == |psi_wire|::PSI_OUTCOME_FAULTED;
 
     bits_pos && bits_neg && wire_pos && wire_neg && sub_pos && sub_neg && atom_pos && bor_neg && fence_neg
 }
@@ -1043,71 +1253,82 @@ machine test_g11_track_ac_wire_exec(prog: @|pops|::ProgramArena) -> bool termina
 machine test_g11_iter2_aggregates(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable pm: |pw_cod|::PsiModule;
     mutable buf: |pw_cod|::PsiBuffer;
     mutable st: |pw_cod|::PsiExecState;
 
     // 1. Adjacent aggregate field write (`Pair { a: Small, b: Small }`) & deref field write do not clobber `b`
     let s_adj: @[u8] = "data Small [copy] { x: u64; y: u64; } data Pair [copy] { a: Small; b: Small; } machine main() -> u64 { mutable p: Pair = Pair { a: Small { x: 1, y: 2 }, b: Small { x: 33, y: 44 } }; p.a = Small { x: 11, y: 22 }; p.a.x + p.b.x + p.b.y }";
-    let ok_adj_cmp: bool = |index|::scan_file(s_adj, ts, prog)
-        && |lower|::lower_machine(s_adj, prog, 3, ts, ir)
-        && |chk|::check_machine(prog, ir, cs);
-    |psi|::reset_psi_module(@mutable pm);
-    let ok_adj_app: bool = ok_adj_cmp && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    let ok_adj_cmp: bool = |index|::scan_file(s_adj, ts, prog) && |lower|::lower_machine(s_adj, prog, 3, ts, ir) && |chk|::check_machine(prog, ir, cs);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let ok_adj_app: bool = ok_adj_cmp && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 3;
     let r_adj: |pw_cod|::PsiExecResult = match ok_adj_app {
         true -> rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st),
-        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
     };
-    let ok_adj: bool = r_adj.outcome == |psi|::PSI_OUTCOME_RETURNED && r_adj.exit_code == 88;
+    let ok_adj: bool = r_adj.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_adj.exit_code == 88;
 
     let s_df: @[u8] = "data Small [copy] { x: u64; y: u64; } data Pair [copy] { a: Small; b: Small; } machine helper(p: @mutable Pair) -> u64 requires p.b.x <= 1000 { p.a = Small { x: 5, y: 6 }; p.a.x + p.b.x } machine main() -> u64 { mutable q: Pair = Pair { a: Small { x: 1, y: 2 }, b: Small { x: 33, y: 44 } }; helper(@mutable q) }";
     let ok_df_cmp: bool = |index|::scan_file(s_df, ts, prog);
-    |psi|::reset_psi_module(@mutable pm);
-    let ok_df_app: bool = ok_df_cmp
-        && |lower|::lower_machine(s_df, prog, 3, ts, ir)
-        && |chk|::check_machine(prog, ir, cs)
-        && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm)
-        && |lower|::lower_machine(s_df, prog, 4, ts, ir)
-        && |chk|::check_machine(prog, ir, cs)
-        && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let ok_df_app: bool = ok_df_cmp && |lower|::lower_machine(s_df, prog, 3, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi_wire|::append_checked_ir_to_psi(
+        prog,
+        ir,
+        cs,
+        @mutable pm
+    ) && |lower|::lower_machine(s_df, prog, 4, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 4;
     let r_df: |pw_cod|::PsiExecResult = match ok_df_app {
         true -> rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st),
-        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
     };
-    let ok_df: bool = r_df.outcome == |psi|::PSI_OUTCOME_RETURNED && r_df.exit_code == 38;
+    let ok_df: bool = r_df.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_df.exit_code == 38;
 
     // 2. Struct-array `[Small; 3]` literal init + indexed write preserves adjacent elements
     let s_sarr: @[u8] = "data Small [copy] { x: u64; y: u64; } machine main() -> u64 { mutable arr: [Small; 3] = [Small { x: 1, y: 2 }, Small { x: 10, y: 20 }, Small { x: 100, y: 200 }]; arr[0] = Small { x: 7, y: 8 }; transition arr[0].x == 7 && arr[0].y == 8 && arr[1].x == 10 && arr[1].y == 20 && arr[2].x == 100 && arr[2].y == 200 { true -> 217, _ -> 0 } }";
-    let ok_sa_cmp: bool = |index|::scan_file(s_sarr, ts, prog)
-        && |lower|::lower_machine(s_sarr, prog, 2, ts, ir)
-        && |chk|::check_machine(prog, ir, cs);
-    |psi|::reset_psi_module(@mutable pm);
-    let ok_sa_app: bool = ok_sa_cmp && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    let ok_sa_cmp: bool = |index|::scan_file(s_sarr, ts, prog) && |lower|::lower_machine(s_sarr, prog, 2, ts, ir) && |chk|::check_machine(prog, ir, cs);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let ok_sa_app: bool = ok_sa_cmp && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 2;
     let r_sa: |pw_cod|::PsiExecResult = match ok_sa_app {
         true -> rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st),
-        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
     };
-    let ok_sa: bool = r_sa.outcome == |psi|::PSI_OUTCOME_RETURNED && r_sa.exit_code == 217;
+    let ok_sa: bool = r_sa.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_sa.exit_code == 217;
 
     // 3. >64-byte `[u64; 10]` aggregate local (80 bytes)
     let s_big: @[u8] = "machine main() -> u64 { mutable a: [u64; 10] = [10, 0, 0, 0, 0, 0, 0, 0, 0, 90]; a[9] = 123; transition a[0] == 10 && a[8] == 0 && a[9] == 123 { true -> 100, _ -> 0 } }";
-    let ok_big_cmp: bool = |index|::scan_file(s_big, ts, prog)
-        && |lower|::lower_machine(s_big, prog, 1, ts, ir)
-        && |chk|::check_machine(prog, ir, cs);
-    |psi|::reset_psi_module(@mutable pm);
-    let ok_big_app: bool = ok_big_cmp && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    let ok_big_cmp: bool = |index|::scan_file(s_big, ts, prog) && |lower|::lower_machine(s_big, prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let ok_big_app: bool = ok_big_cmp && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 1;
     let r_big: |pw_cod|::PsiExecResult = match ok_big_app {
         true -> rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st),
-        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
     };
-    let ok_big: bool = r_big.outcome == |psi|::PSI_OUTCOME_RETURNED && r_big.exit_code == 100;
+    let ok_big: bool = r_big.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_big.exit_code == 100;
 
     ok_adj && ok_df && ok_sa && ok_big
 }
@@ -1115,112 +1336,116 @@ machine test_g11_iter2_aggregates(
 machine test_g11_iter2_ops_and_bounds_diag(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> u64 terminates? {
+) -> u64
+    terminates?
+{
     mutable pm: |pw_cod|::PsiModule;
     mutable buf: |pw_cod|::PsiBuffer;
     mutable st: |pw_cod|::PsiExecState;
 
     // 4. Signed `div`, `mod`, `mul`, `shr` across i8/i32/i64 + negative `i64::MIN / -1` trap
     let s_sig: @[u8] = "machine main() -> i64 { let a: i64 = 0i64 - 10i64; let b: i64 = 0i64 - 7i64; let c: i32 = 0i32 - 3i32; let d: i8 = 0i8 - 64i8; let q: i64 = a / 2i64; let r: i64 = b % 2i64; let m: i64 = (c * 4i32) as i64; let s: i64 = (d >> 1u8) as i64; transition q == (0i64 - 5i64) && r == (0i64 - 1i64) && m == (0i64 - 12i64) && s == (0i64 - 32i64) { true -> 42, _ -> 0 } }";
-    let ok_sig_cmp: bool = |index|::scan_file(s_sig, ts, prog)
-        && |lower|::lower_machine(s_sig, prog, 1, ts, ir)
-        && |chk|::check_machine(prog, ir, cs);
-    |psi|::reset_psi_module(@mutable pm);
-    let ok_sig_app: bool = ok_sig_cmp && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    let ok_sig_cmp: bool = |index|::scan_file(s_sig, ts, prog) && |lower|::lower_machine(s_sig, prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let ok_sig_app: bool = ok_sig_cmp && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 1;
     let r_sig: |pw_cod|::PsiExecResult = match ok_sig_app {
         true -> rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st),
-        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
     };
-    let ok_sig_pos: bool = r_sig.outcome == |psi|::PSI_OUTCOME_RETURNED && r_sig.exit_code == 42;
+    let ok_sig_pos: bool = r_sig.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_sig.exit_code == 42;
 
     |arena|::reset_program(prog);
     prog.ok = true;
-    init_1m_psi(@mutable pm, |fir|::TY_I64);
-    let _dm1: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_I64, 1, 0, 0, 9223372036854775808u64); // i64::MIN
-    let _dm2: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_I64, 2, 0, 0, 18446744073709551615u64); // -1
-    let _dm3: u64 = push_1m_op(@mutable pm, |psi|::P_OP_DIV_TRAP, |fir|::TY_I64, 3, 1, 2, 0);
-    pm.blk_term_tag[1] = |psi|::P_TERM_RETURN;
+    init_1m_psi(@mutable pm, |psi|::TY_I64);
+    let _dm1: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_I64, 1, 0, 0, 9223372036854775808u64); // i64::MIN
+    let _dm2: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_I64, 2, 0, 0, 18446744073709551615u64); // -1
+    let _dm3: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_DIV_TRAP, |psi|::TY_I64, 3, 1, 2, 0);
+    pm.blk_term_tag[1] = |psi_wire|::P_TERM_RETURN;
     pm.blk_term_arg0[1] = 3;
     let r_div_neg: |pw_cod|::PsiExecResult = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st);
-    let ok_div_neg: bool = r_div_neg.outcome == |psi|::PSI_OUTCOME_FAULTED;
+    let ok_div_neg: bool = r_div_neg.outcome == |psi_wire|::PSI_OUTCOME_FAULTED;
 
     // 5. Atomic CAS `event == 6` with TY_U64 returns 1/0 boolean, NOT prior cell value
-    init_1m_psi(@mutable pm, |fir|::TY_U64);
-    let _c1: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 1, 0, 0, 15);
-    let _c2: u64 = push_1m_op(@mutable pm, |psi|::P_OP_STORE, |fir|::TY_UNIT, 1, 1, 0, 0);
-    let _c3: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 2, 0, 0, 42);
+    init_1m_psi(@mutable pm, |psi|::TY_U64);
+    let _c1: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 1, 0, 0, 15);
+    let _c2: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_STORE, |psi|::TY_UNIT, 1, 1, 0, 0);
+    let _c3: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 2, 0, 0, 42);
     pm.call_args[1] = 1; // expected 15
     pm.call_args[2] = 2; // desired 42
     pm.call_arg_count = 2;
-    let _c4: u64 = push_1m_op(@mutable pm, |psi|::P_OP_ATOMIC_ACCESS, |fir|::TY_U64, 3, 1, 1, (6u64 << 8) | 4); // returns 1, cell=42
-    let _c5: u64 = push_1m_op(@mutable pm, |psi|::P_OP_ATOMIC_ACCESS, |fir|::TY_U64, 4, 1, 1, (6u64 << 8) | 4); // returns 0 (42 != 15)
-    let _c6: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 5, 0, 0, 10);
-    let _c7: u64 = push_1m_op(@mutable pm, |psi|::P_OP_MUL_TRAP, |fir|::TY_U64, 6, 3, 5, 0);
-    let _c8: u64 = push_1m_op(@mutable pm, |psi|::P_OP_ADD_TRAP, |fir|::TY_U64, 7, 6, 4, 0); // 1*10 + 0 == 10
-    pm.blk_term_tag[1] = |psi|::P_TERM_RETURN;
+    let _c4: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_ATOMIC_ACCESS, |psi|::TY_U64, 3, 1, 1, (6u64 << 8) | 4); // returns 1, cell=42
+    let _c5: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_ATOMIC_ACCESS, |psi|::TY_U64, 4, 1, 1, (6u64 << 8) | 4); // returns 0 (42 != 15)
+    let _c6: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 5, 0, 0, 10);
+    let _c7: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_MUL_TRAP, |psi|::TY_U64, 6, 3, 5, 0);
+    let _c8: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_ADD_TRAP, |psi|::TY_U64, 7, 6, 4, 0); // 1*10 + 0 == 10
+    pm.blk_term_tag[1] = |psi_wire|::P_TERM_RETURN;
     pm.blk_term_arg0[1] = 7;
     let r_cas6: |pw_cod|::PsiExecResult = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st);
-    let ok_cas6: bool = r_cas6.outcome == |psi|::PSI_OUTCOME_RETURNED && r_cas6.exit_code == 10;
+    let ok_cas6: bool = r_cas6.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_cas6.exit_code == 10;
 
     // 6. BitsExtract/BitsInsert OOB `lsb=64` / `width=65` fail closed (no silent `& 63` wrap)
-    init_1m_psi(@mutable pm, |fir|::TY_U64);
-    let _bx1: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 1, 0, 0, 1);
-    let _bx2: u64 = push_1m_op(@mutable pm, |psi|::P_OP_BITS_EXTRACT, |fir|::TY_U64, 2, 1, 0, (64u64 << 16) | 1);
-    pm.blk_term_tag[1] = |psi|::P_TERM_RETURN;
+    init_1m_psi(@mutable pm, |psi|::TY_U64);
+    let _bx1: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 1, 0, 0, 1);
+    let _bx2: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_BITS_EXTRACT, |psi|::TY_U64, 2, 1, 0, (64u64 << 16) | 1);
+    pm.blk_term_tag[1] = |psi_wire|::P_TERM_RETURN;
     pm.blk_term_arg0[1] = 2;
-    let ok_bx_oob: bool = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st).outcome == |psi|::PSI_OUTCOME_FAULTED;
+    let ok_bx_oob: bool = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st).outcome == |psi_wire|::PSI_OUTCOME_FAULTED;
 
-    init_1m_psi(@mutable pm, |fir|::TY_U64);
-    let _bi1: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 1, 0, 0, 1);
-    let _bi2: u64 = push_1m_op(@mutable pm, |psi|::P_OP_STORE, |fir|::TY_UNIT, 1, 1, 0, 0);
-    let _bi3: u64 = push_1m_op(@mutable pm, |psi|::P_OP_BITS_INSERT, |fir|::TY_UNIT, 1, 1, 0, (0u64 << 16) | 65);
-    let _bi4: u64 = push_1m_op(@mutable pm, |psi|::P_OP_READ, |fir|::TY_U64, 2, 1, 0, 0);
-    pm.blk_term_tag[1] = |psi|::P_TERM_RETURN;
+    init_1m_psi(@mutable pm, |psi|::TY_U64);
+    let _bi1: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 1, 0, 0, 1);
+    let _bi2: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_STORE, |psi|::TY_UNIT, 1, 1, 0, 0);
+    let _bi3: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_BITS_INSERT, |psi|::TY_UNIT, 1, 1, 0, (0u64 << 16) | 65);
+    let _bi4: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_READ, |psi|::TY_U64, 2, 1, 0, 0);
+    pm.blk_term_tag[1] = |psi_wire|::P_TERM_RETURN;
     pm.blk_term_arg0[1] = 2;
-    let ok_bi_oob: bool = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st).outcome == |psi|::PSI_OUTCOME_FAULTED;
+    let ok_bi_oob: bool = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st).outcome == |psi_wire|::PSI_OUTCOME_FAULTED;
 
     // 7. `len == 0` empty-slice OOB MakeSubslice / WireLoad / WireStore & bounded `arr_len == 0` IndexRead fail closed
-    init_1m_psi(@mutable pm, |fir|::TY_U64);
-    let _e0: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 1, 0, 0, 0);
-    let _e1: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 2, 0, 0, 1);
-    let _e2: u64 = push_1m_op(@mutable pm, |psi|::P_OP_MAKE_SLICE, |fir|::TY_SLICE, 3, 1, 10, 0); // len == 0 slice
-    let _e3: u64 = push_1m_op(@mutable pm, |psi|::P_OP_STORE, |fir|::TY_UNIT, 2, 3, 0, 0);
-    let _e4: u64 = push_1m_op(@mutable pm, |psi|::P_OP_MAKE_SUBSLICE, |fir|::TY_SLICE, 4, 2, 11, (2u64 << 60) | (1u64 << 32) | (1u64 << 16) | 2); // [0..1] on len==0
-    pm.blk_term_tag[1] = |psi|::P_TERM_RETURN;
+    init_1m_psi(@mutable pm, |psi|::TY_U64);
+    let _e0: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 1, 0, 0, 0);
+    let _e1: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 2, 0, 0, 1);
+    let _e2: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_MAKE_SLICE, |psi|::TY_SLICE, 3, 1, 10, 0); // len == 0 slice
+    let _e3: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_STORE, |psi|::TY_UNIT, 2, 3, 0, 0);
+    let _e4: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_MAKE_SUBSLICE, |psi|::TY_SLICE, 4, 2, 11, (2u64 << 60) | (1u64 << 32) | (1u64 << 16) | 2); // [0..1] on len==0
+    pm.blk_term_tag[1] = |psi_wire|::P_TERM_RETURN;
     pm.blk_term_arg0[1] = 4;
-    let ok_esub_oob: bool = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st).outcome == |psi|::PSI_OUTCOME_FAULTED;
+    let ok_esub_oob: bool = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st).outcome == |psi_wire|::PSI_OUTCOME_FAULTED;
 
     pm.blk_op_count[1] = 4;
     pm.op_count = 4;
-    let _ewl: u64 = push_1m_op(@mutable pm, |psi|::P_OP_WIRE_LOAD, |fir|::TY_U8, 4, 2, 1, 1); // off=0, w=1 on len==0 slice
-    let ok_ewl_oob: bool = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st).outcome == |psi|::PSI_OUTCOME_FAULTED;
+    let _ewl: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_WIRE_LOAD, |psi|::TY_U8, 4, 2, 1, 1); // off=0, w=1 on len==0 slice
+    let ok_ewl_oob: bool = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st).outcome == |psi_wire|::PSI_OUTCOME_FAULTED;
 
     pm.blk_op_count[1] = 3;
     pm.op_count = 3;
-    let _ews: u64 = push_1m_op(@mutable pm, |psi|::P_OP_WIRE_STORE, |fir|::TY_UNIT, 2, 1, 2, 1); // off=0, w=1 on len==0 slice
-    let ok_ews_oob: bool = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st).outcome == |psi|::PSI_OUTCOME_FAULTED;
+    let _ews: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_WIRE_STORE, |psi|::TY_UNIT, 2, 1, 2, 1); // off=0, w=1 on len==0 slice
+    let ok_ews_oob: bool = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st).outcome == |psi_wire|::PSI_OUTCOME_FAULTED;
 
-    init_1m_psi(@mutable pm, |fir|::TY_U64);
-    let _ir1: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 1, 0, 0, 0);
-    let _ir2: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INDEX_READ, |fir|::TY_U64, 2, 1, 1, 4611686018427387904u64); // has_bnd=1, arr_len=0, idx=0
-    pm.blk_term_tag[1] = |psi|::P_TERM_RETURN;
+    init_1m_psi(@mutable pm, |psi|::TY_U64);
+    let _ir1: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 1, 0, 0, 0);
+    let _ir2: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INDEX_READ, |psi|::TY_U64, 2, 1, 1, 4611686018427387904u64); // has_bnd=1, arr_len=0, idx=0
+    pm.blk_term_tag[1] = |psi_wire|::P_TERM_RETURN;
     pm.blk_term_arg0[1] = 2;
-    let ok_eir_oob: bool = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st).outcome == |psi|::PSI_OUTCOME_FAULTED;
+    let ok_eir_oob: bool = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st).outcome == |psi_wire|::PSI_OUTCOME_FAULTED;
 
     // 8. >=16-byte `do_byte_view_est`: 32-byte u8 slice -> 16-byte element view yields len == 2 (no `& 15 -> 0` truncation)
-    init_1m_psi(@mutable pm, |fir|::TY_U64);
-    let _bv1: u64 = push_1m_op(@mutable pm, |psi|::P_OP_MAKE_SLICE, |fir|::TY_SLICE, 1, 1, 10, 32);
-    let _bv2: u64 = push_1m_op(@mutable pm, |psi|::P_OP_STORE, |fir|::TY_UNIT, 2, 1, 0, 0);
-    let _bv3: u64 = push_1m_op(@mutable pm, |psi|::P_OP_BYTE_VIEW_EST, |fir|::TY_SLICE, 2, 2, 11, (1u64 << 50) | (16u64 << 38) | (2u64 << 12));
-    let _bv4: u64 = push_1m_op(@mutable pm, |psi|::P_OP_STORE, |fir|::TY_UNIT, 3, 2, 0, 0);
-    let _bv5: u64 = push_1m_op(@mutable pm, |psi|::P_OP_SLICE_LEN, |fir|::TY_U64, 3, 3, 0, 0);
-    pm.blk_term_tag[1] = |psi|::P_TERM_RETURN;
+    init_1m_psi(@mutable pm, |psi|::TY_U64);
+    let _bv1: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_MAKE_SLICE, |psi|::TY_SLICE, 1, 1, 10, 32);
+    let _bv2: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_STORE, |psi|::TY_UNIT, 2, 1, 0, 0);
+    let _bv3: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_BYTE_VIEW_EST, |psi|::TY_SLICE, 2, 2, 11, (1u64 << 50) | (16u64 << 38) | (2u64 << 12));
+    let _bv4: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_STORE, |psi|::TY_UNIT, 3, 2, 0, 0);
+    let _bv5: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_SLICE_LEN, |psi|::TY_U64, 3, 3, 0, 0);
+    pm.blk_term_tag[1] = |psi_wire|::P_TERM_RETURN;
     pm.blk_term_arg0[1] = 3;
     let r_bve: |pw_cod|::PsiExecResult = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st);
-    let ok_bve: bool = r_bve.outcome == |psi|::PSI_OUTCOME_RETURNED && r_bve.exit_code == 2;
+    let ok_bve: bool = r_bve.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_bve.exit_code == 2;
 
     transition {
         !ok_sig_pos -> 150,
@@ -1240,9 +1465,11 @@ machine test_g11_iter2_ops_and_bounds_diag(
 machine test_g11_iter3_parity(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable pm: |pw_cod|::PsiModule;
     mutable buf: |pw_cod|::PsiBuffer;
     mutable st: |pw_cod|::PsiExecState;
@@ -1250,68 +1477,124 @@ machine test_g11_iter3_parity(
     // 1. Consecutive aggregate-returning calls (<=64B Pair & >64B Big80) + negative aliasing check
     let s_two_sm: @[u8] = "data Pair [copy] { a: u64; b: u64; } machine make_p(a: u64, b: u64) -> Pair { Pair { a: a, b: b } } machine check_two(p1: Pair, p2: Pair) -> u64 { transition p1.a == 1 && p1.b == 10 && p2.a == 2 && p2.b == 20 { true -> 42, _ -> 0 } } machine main() -> u64 { check_two(make_p(1, 10), make_p(2, 20)) }";
     let ok_t2s_app: bool = |index|::scan_file(s_two_sm, ts, prog);
-    |psi|::reset_psi_module(@mutable pm);
-    let ok_t2s_prep: bool = ok_t2s_app
-        && |lower|::lower_machine(s_two_sm, prog, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm)
-        && |lower|::lower_machine(s_two_sm, prog, 3, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm)
-        && |lower|::lower_machine(s_two_sm, prog, 4, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let ok_t2s_prep: bool = ok_t2s_app && |lower|::lower_machine(s_two_sm, prog, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi_wire|::append_checked_ir_to_psi(
+        prog,
+        ir,
+        cs,
+        @mutable pm
+    ) && |lower|::lower_machine(s_two_sm, prog, 3, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi_wire|::append_checked_ir_to_psi(
+        prog,
+        ir,
+        cs,
+        @mutable pm
+    ) && |lower|::lower_machine(s_two_sm, prog, 4, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi_wire|::append_checked_ir_to_psi(
+        prog,
+        ir,
+        cs,
+        @mutable pm
+    );
     pm.entry_machine_id = 4;
     let r_t2s: |pw_cod|::PsiExecResult = match ok_t2s_prep {
         true -> rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st),
-        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
     };
-    let ok_two_sm: bool = r_t2s.outcome == |psi|::PSI_OUTCOME_RETURNED && r_t2s.exit_code == 42;
+    let ok_two_sm: bool = r_t2s.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_t2s.exit_code == 42;
 
     let s_two_sm_neg: @[u8] = "data Pair [copy] { a: u64; b: u64; } machine make_p(a: u64, b: u64) -> Pair { Pair { a: a, b: b } } machine check_two(p1: Pair, p2: Pair) -> u64 { transition p1.a == 2 && p1.b == 20 && p2.a == 2 && p2.b == 20 { true -> 99, _ -> 0 } } machine main() -> u64 { check_two(make_p(1, 10), make_p(2, 20)) }";
-    |psi|::reset_psi_module(@mutable pm);
-    let ok_t2sn_prep: bool = |index|::scan_file(s_two_sm_neg, ts, prog)
-        && |lower|::lower_machine(s_two_sm_neg, prog, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm)
-        && |lower|::lower_machine(s_two_sm_neg, prog, 3, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm)
-        && |lower|::lower_machine(s_two_sm_neg, prog, 4, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let ok_t2sn_prep: bool = |index|::scan_file(s_two_sm_neg, ts, prog) && |lower|::lower_machine(s_two_sm_neg, prog, 2, ts, ir) && |chk|::check_machine(
+        prog,
+        ir,
+        cs
+    ) && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm) && |lower|::lower_machine(s_two_sm_neg, prog, 3, ts, ir) && |chk|::check_machine(
+        prog,
+        ir,
+        cs
+    ) && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm) && |lower|::lower_machine(s_two_sm_neg, prog, 4, ts, ir) && |chk|::check_machine(
+        prog,
+        ir,
+        cs
+    ) && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 4;
     let r_t2sn: |pw_cod|::PsiExecResult = match ok_t2sn_prep {
         true -> rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st),
-        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
     };
-    let ok_two_sm_neg: bool = r_t2sn.outcome == |psi|::PSI_OUTCOME_RETURNED && r_t2sn.exit_code == 0;
+    let ok_two_sm_neg: bool = r_t2sn.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_t2sn.exit_code == 0;
 
     let s_two_big: @[u8] = "data Big80 [copy] { a0: u64; a1: u64; a2: u64; a3: u64; a4: u64; a5: u64; a6: u64; a7: u64; a8: u64; a9: u64; } machine make_b(x: u64, y: u64) -> Big80 { Big80 { a0: x, a1: 0, a2: 0, a3: 0, a4: 0, a5: 0, a6: 0, a7: 0, a8: 0, a9: y } } machine check_b(p1: Big80, p2: Big80) -> u64 { transition p1.a0 == 1 && p1.a9 == 100 && p2.a0 == 2 && p2.a9 == 200 { true -> 42, _ -> 0 } } machine main() -> u64 { check_b(make_b(1, 100), make_b(2, 200)) }";
-    |psi|::reset_psi_module(@mutable pm);
-    let ok_t2b_prep: bool = |index|::scan_file(s_two_big, ts, prog)
-        && |lower|::lower_machine(s_two_big, prog, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm)
-        && |lower|::lower_machine(s_two_big, prog, 3, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm)
-        && |lower|::lower_machine(s_two_big, prog, 4, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let ok_t2b_prep: bool = |index|::scan_file(s_two_big, ts, prog) && |lower|::lower_machine(s_two_big, prog, 2, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm) && |lower|::lower_machine(s_two_big, prog, 3, ts, ir) && |chk|::check_machine(
+        prog,
+        ir,
+        cs
+    ) && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm) && |lower|::lower_machine(s_two_big, prog, 4, ts, ir) && |chk|::check_machine(
+        prog,
+        ir,
+        cs
+    ) && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 4;
     let r_t2b: |pw_cod|::PsiExecResult = match ok_t2b_prep {
         true -> rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st),
-        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
     };
-    let ok_two_big: bool = r_t2b.outcome == |psi|::PSI_OUTCOME_RETURNED && r_t2b.exit_code == 42;
+    let ok_two_big: bool = r_t2b.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_t2b.exit_code == 42;
 
     // 2. By-value [u64; 3] parameter + negative 1-byte truncation check
     let s_arr_p: @[u8] = "machine check_arr(x: [u64; 3]) -> u64 { transition x[0] == 10 && x[1] == 20 && x[2] == 30 { true -> 42, _ -> 0 } } machine main() -> u64 { let a: [u64; 3] = [10, 20, 30]; check_arr(a) }";
-    |psi|::reset_psi_module(@mutable pm);
-    let ok_ap_prep: bool = |index|::scan_file(s_arr_p, ts, prog)
-        && |lower|::lower_machine(s_arr_p, prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm)
-        && |lower|::lower_machine(s_arr_p, prog, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let ok_ap_prep: bool = |index|::scan_file(s_arr_p, ts, prog) && |lower|::lower_machine(s_arr_p, prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm) && |lower|::lower_machine(s_arr_p, prog, 2, ts, ir) && |chk|::check_machine(
+        prog,
+        ir,
+        cs
+    ) && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 2;
     let r_ap: |pw_cod|::PsiExecResult = match ok_ap_prep {
         true -> rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st),
-        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
     };
-    let ok_arr_param: bool = r_ap.outcome == |psi|::PSI_OUTCOME_RETURNED && r_ap.exit_code == 42;
+    let ok_arr_param: bool = r_ap.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_ap.exit_code == 42;
 
     let s_arr_p_neg: @[u8] = "machine check_arr(x: [u64; 3]) -> u64 { transition x[0] == 10 && x[1] == 0 && x[2] == 0 { true -> 99, _ -> 0 } } machine main() -> u64 { let a: [u64; 3] = [10, 20, 30]; check_arr(a) }";
-    |psi|::reset_psi_module(@mutable pm);
-    let ok_apn_prep: bool = |index|::scan_file(s_arr_p_neg, ts, prog)
-        && |lower|::lower_machine(s_arr_p_neg, prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm)
-        && |lower|::lower_machine(s_arr_p_neg, prog, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let ok_apn_prep: bool = |index|::scan_file(s_arr_p_neg, ts, prog) && |lower|::lower_machine(s_arr_p_neg, prog, 1, ts, ir) && |chk|::check_machine(
+        prog,
+        ir,
+        cs
+    ) && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm) && |lower|::lower_machine(s_arr_p_neg, prog, 2, ts, ir) && |chk|::check_machine(
+        prog,
+        ir,
+        cs
+    ) && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 2;
     let r_apn: |pw_cod|::PsiExecResult = match ok_apn_prep {
         true -> rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st),
-        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
     };
-    let ok_arr_param_neg: bool = r_apn.outcome == |psi|::PSI_OUTCOME_RETURNED && r_apn.exit_code == 0;
+    let ok_arr_param_neg: bool = r_apn.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_apn.exit_code == 0;
 
     ok_two_sm && ok_two_sm_neg && ok_two_big && ok_arr_param && ok_arr_param_neg
 }
@@ -1319,51 +1602,73 @@ machine test_g11_iter3_parity(
 machine test_g11_iter3_parity_b(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable pm: |pw_cod|::PsiModule;
     mutable buf: |pw_cod|::PsiBuffer;
     mutable st: |pw_cod|::PsiExecState;
 
     // 3. Holder { pad: 99, arr: a, tail: 77 } construction + h.arr = tmp + set_arr(@mutable h, tmp) + negative 1B check
     let s_hold: @[u8] = "data Holder [copy] { pad: u64; arr: [u64; 3]; tail: u64; } machine set_arr(h: @mutable Holder, v: [u64; 3]) { h.arr = v; } machine main() -> u64 { let a: [u64; 3] = [10, 20, 30]; mutable h: Holder = Holder { pad: 99, arr: a, tail: 77 }; let ok0: bool = h.pad == 99 && h.arr[0] == 10 && h.arr[1] == 20 && h.arr[2] == 30 && h.tail == 77; let t1: [u64; 3] = [11, 22, 33]; h.arr = t1; let ok1: bool = h.pad == 99 && h.arr[0] == 11 && h.arr[1] == 22 && h.arr[2] == 33 && h.tail == 77; let t2: [u64; 3] = [44, 55, 66]; set_arr(@mutable h, t2); let ok2: bool = h.pad == 99 && h.arr[0] == 44 && h.arr[1] == 55 && h.arr[2] == 66 && h.tail == 77; transition ok0 && ok1 && ok2 { true -> 42, _ -> 0 } }";
-    |psi|::reset_psi_module(@mutable pm);
-    let ok_hold_prep: bool = |index|::scan_file(s_hold, ts, prog)
-        && |lower|::lower_machine(s_hold, prog, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm)
-        && |lower|::lower_machine(s_hold, prog, 3, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let ok_hold_prep: bool = |index|::scan_file(s_hold, ts, prog) && |lower|::lower_machine(s_hold, prog, 2, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm) && |lower|::lower_machine(s_hold, prog, 3, ts, ir) && |chk|::check_machine(
+        prog,
+        ir,
+        cs
+    ) && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 3;
     let r_hold: |pw_cod|::PsiExecResult = match ok_hold_prep {
         true -> rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st),
-        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
     };
-    let ok_holder: bool = r_hold.outcome == |psi|::PSI_OUTCOME_RETURNED && r_hold.exit_code == 42;
+    let ok_holder: bool = r_hold.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_hold.exit_code == 42;
 
     let s_hold_neg: @[u8] = "data Holder [copy] { pad: u64; arr: [u64; 3]; tail: u64; } machine main() -> u64 { let a: [u64; 3] = [10, 20, 30]; mutable h: Holder = Holder { pad: 99, arr: a, tail: 77 }; let t1: [u64; 3] = [11, 22, 33]; h.arr = t1; transition h.arr[0] == 11 && h.arr[1] == 20 && h.tail == 77 { true -> 99, _ -> 0 } }";
-    |psi|::reset_psi_module(@mutable pm);
-    let ok_hn_prep: bool = |index|::scan_file(s_hold_neg, ts, prog)
-        && |lower|::lower_machine(s_hold_neg, prog, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let ok_hn_prep: bool = |index|::scan_file(s_hold_neg, ts, prog) && |lower|::lower_machine(s_hold_neg, prog, 2, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 2;
     let r_hn: |pw_cod|::PsiExecResult = match ok_hn_prep {
         true -> rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st),
-        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
     };
-    let ok_holder_neg: bool = r_hn.outcome == |psi|::PSI_OUTCOME_RETURNED && r_hn.exit_code == 0;
+    let ok_holder_neg: bool = r_hn.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_hn.exit_code == 0;
 
     // 4. Deep multi-frame recursion with >64B locals (19 frames holding [u64; 10])
     let s_deep: @[u8] = "machine rec_big(n: u64) -> u64 requires n <= 20 terminates? { mutable a: [u64; 10] = [n, 1, 2, 3, 4, 5, 6, 7, 8, 9]; a[9] = n + 100; transition n == 0 { true -> a[9], _ -> match a[0] == n && a[9] == n + 100 { true -> rec_big(n - 1), _ -> 0 } } } machine main() -> u64 terminates? { rec_big(18) }";
-    |psi|::reset_psi_module(@mutable pm);
-    let ok_deep_prep: bool = |index|::scan_file(s_deep, ts, prog)
-        && |lower|::lower_machine(s_deep, prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm)
-        && |lower|::lower_machine(s_deep, prog, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let ok_deep_prep: bool = |index|::scan_file(s_deep, ts, prog) && |lower|::lower_machine(s_deep, prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm) && |lower|::lower_machine(s_deep, prog, 2, ts, ir) && |chk|::check_machine(
+        prog,
+        ir,
+        cs
+    ) && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 2;
-    let r_deep: |pw_cod|::PsiExecResult = match ok_deep_prep
-        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
-        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm) {
-        true -> |psi|::run_psi_module(@pm, 5000, @mutable st),
-        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+    let r_deep: |pw_cod|::PsiExecResult = match ok_deep_prep && |psi_wire|::encode_psi_module(prog, @pm, @mutable buf) && |psi_wire|::decode_psi_module(
+            @mutable buf,
+            |psi_wire|::PSI_MAX_BYTES,
+            @mutable pm
+        ) {
+        true -> |psi_wire|::run_psi_module(@pm, 5000, @mutable st),
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
     };
-    let ok_deep: bool = r_deep.outcome == |psi|::PSI_OUTCOME_RETURNED && r_deep.exit_code == 100;
+    let ok_deep: bool = r_deep.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_deep.exit_code == 100;
 
     ok_holder && ok_holder_neg && ok_deep
 }
@@ -1371,95 +1676,126 @@ machine test_g11_iter3_parity_b(
 machine test_g11_iter4_parity(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable pm: |pw_cod|::PsiModule;
     mutable buf: |pw_cod|::PsiBuffer;
     mutable st: |pw_cod|::PsiExecState;
 
     // 1. Bug 3: Negative integer constants + signed arithmetic right shift across i64/i32/i16/i8
     let s_shr: @[u8] = "machine main() -> u64 { let a64: i64 = (-17i64) >> 2i64; let b64: i64 = (-1i64) >> 5i64; let c64: i64 = (-100i64) / 7i64; let a32: i32 = (-17i32) >> 2i32; let a16: i16 = (-17i16) >> 2i16; let a8: i8 = (-17i8) >> 2i8; transition a64 == -5i64 && b64 == -1i64 && c64 == -14i64 && a32 == -5i32 && a16 == -5i16 && a8 == -5i8 { true -> 42, _ -> 0 } }";
-    |psi|::reset_psi_module(@mutable pm);
-    let ok_shr_prep: bool = |index|::scan_file(s_shr, ts, prog)
-        && |lower|::lower_machine(s_shr, prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let ok_shr_prep: bool = |index|::scan_file(s_shr, ts, prog) && |lower|::lower_machine(s_shr, prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 1;
     let r_shr: |pw_cod|::PsiExecResult = match ok_shr_prep {
         true -> rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st),
-        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
     };
-    let ok_shr: bool = r_shr.outcome == |psi|::PSI_OUTCOME_RETURNED && r_shr.exit_code == 42;
+    let ok_shr: bool = r_shr.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_shr.exit_code == 42;
 
     // Negative twin: i8 right shift by count >= 8 faults cleanly
-    init_1m_psi(@mutable pm, |fir|::TY_I8);
-    let _sh1: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_I8, 1, 0, 0, 239); // -17i8
-    let _sh2: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_I8, 2, 0, 0, 8);
-    let _sh3: u64 = push_1m_op(@mutable pm, |psi|::P_OP_SHR, |fir|::TY_I8, 3, 1, 2, 0);
-    pm.blk_term_tag[1] = |psi|::P_TERM_RETURN;
+    init_1m_psi(@mutable pm, |psi|::TY_I8);
+    let _sh1: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_I8, 1, 0, 0, 239); // -17i8
+    let _sh2: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_I8, 2, 0, 0, 8);
+    let _sh3: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_SHR, |psi|::TY_I8, 3, 1, 2, 0);
+    pm.blk_term_tag[1] = |psi_wire|::P_TERM_RETURN;
     pm.blk_term_arg0[1] = 3;
     let r_shr_oob: |pw_cod|::PsiExecResult = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st);
-    let ok_shr_oob: bool = r_shr_oob.outcome == |psi|::PSI_OUTCOME_FAULTED;
+    let ok_shr_oob: bool = r_shr_oob.outcome == |psi_wire|::PSI_OUTCOME_FAULTED;
 
     // 2. Bug 4: Deep scalar recursion (150 frames > 2048 slots) + deep Big80+[u64;10] recursion (35 frames > 64KiB / > 2048 slots)
     let s_c150: @[u8] = "machine countdown(n: u64) -> u64 requires n <= 160 terminates? { transition n == 0 { true -> 42, _ -> countdown(n - 1) } } machine main() -> u64 terminates? { countdown(150) }";
-    |psi|::reset_psi_module(@mutable pm);
-    let ok_c150_prep: bool = |index|::scan_file(s_c150, ts, prog)
-        && |lower|::lower_machine(s_c150, prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm)
-        && |lower|::lower_machine(s_c150, prog, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let ok_c150_prep: bool = |index|::scan_file(s_c150, ts, prog) && |lower|::lower_machine(s_c150, prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm) && |lower|::lower_machine(s_c150, prog, 2, ts, ir) && |chk|::check_machine(
+        prog,
+        ir,
+        cs
+    ) && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 2;
-    let r_c150: |pw_cod|::PsiExecResult = match ok_c150_prep
-        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
-        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm) {
-        true -> |psi|::run_psi_module(@pm, 50000, @mutable st),
-        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+    let r_c150: |pw_cod|::PsiExecResult = match ok_c150_prep && |psi_wire|::encode_psi_module(prog, @pm, @mutable buf) && |psi_wire|::decode_psi_module(
+            @mutable buf,
+            |psi_wire|::PSI_MAX_BYTES,
+            @mutable pm
+        ) {
+        true -> |psi_wire|::run_psi_module(@pm, 50000, @mutable st),
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
     };
-    let ok_c150: bool = r_c150.outcome == |psi|::PSI_OUTCOME_RETURNED && r_c150.exit_code == 42;
+    let ok_c150: bool = r_c150.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_c150.exit_code == 42;
 
     let s_big35: @[u8] = "data Big80 [copy] { a0: u64; a1: u64; a2: u64; a3: u64; a4: u64; a5: u64; a6: u64; a7: u64; a8: u64; a9: u64; } machine rec_big(n: u64) -> u64 requires n <= 40 terminates? { mutable b: Big80 = Big80 { a0: n, a1: 1, a2: 2, a3: 3, a4: 4, a5: 5, a6: 6, a7: 7, a8: 8, a9: n + 200 }; mutable a: [u64; 10] = [n, 1, 2, 3, 4, 5, 6, 7, 8, n + 100]; transition n == 0 { true -> match b.a9 == 200 && a[9] == 100 { true -> 300, _ -> 0 }, _ -> match a[0] == n && b.a0 == n && a[9] == n + 100 { true -> rec_big(n - 1), _ -> 0 } } } machine main() -> u64 terminates? { rec_big(35) }";
-    |psi|::reset_psi_module(@mutable pm);
-    let ok_b35_prep: bool = |index|::scan_file(s_big35, ts, prog)
-        && |lower|::lower_machine(s_big35, prog, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm)
-        && |lower|::lower_machine(s_big35, prog, 3, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let ok_b35_prep: bool = |index|::scan_file(s_big35, ts, prog) && |lower|::lower_machine(s_big35, prog, 2, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm) && |lower|::lower_machine(s_big35, prog, 3, ts, ir) && |chk|::check_machine(
+        prog,
+        ir,
+        cs
+    ) && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 3;
-    let r_b35: |pw_cod|::PsiExecResult = match ok_b35_prep
-        && |psi|::encode_psi_module(prog, @pm, @mutable buf)
-        && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm) {
-        true -> |psi|::run_psi_module(@pm, 100000, @mutable st),
-        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+    let r_b35: |pw_cod|::PsiExecResult = match ok_b35_prep && |psi_wire|::encode_psi_module(prog, @pm, @mutable buf) && |psi_wire|::decode_psi_module(
+            @mutable buf,
+            |psi_wire|::PSI_MAX_BYTES,
+            @mutable pm
+        ) {
+        true -> |psi_wire|::run_psi_module(@pm, 100000, @mutable st),
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
     };
-    let ok_b35: bool = r_b35.outcome == |psi|::PSI_OUTCOME_RETURNED && r_b35.exit_code == 300;
+    let ok_b35: bool = r_b35.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_b35.exit_code == 300;
 
     // 3. Bug 2: widen_u8_to_u32 cross-machine Psi lowering and execution
     let s_wid: @[u8] = "public machine widen_u8_to_u32(value: u8) -> u32 { value as u32 } machine main() -> u32 { widen_u8_to_u32(7u8) + widen_u8_to_u32(200u8) }";
-    |psi|::reset_psi_module(@mutable pm);
-    let ok_wid_prep: bool = |index|::scan_file(s_wid, ts, prog)
-        && |lower|::lower_machine(s_wid, prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm)
-        && |lower|::lower_machine(s_wid, prog, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
+    |psi_wire|::reset_psi_module(@mutable pm);
+    let ok_wid_prep: bool = |index|::scan_file(s_wid, ts, prog) && |lower|::lower_machine(s_wid, prog, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm) && |lower|::lower_machine(s_wid, prog, 2, ts, ir) && |chk|::check_machine(
+        prog,
+        ir,
+        cs
+    ) && |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, @mutable pm);
     pm.entry_machine_id = 2;
     let r_wid: |pw_cod|::PsiExecResult = match ok_wid_prep {
         true -> rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st),
-        _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
+            }
     };
-    let ok_wid: bool = r_wid.outcome == |psi|::PSI_OUTCOME_RETURNED && r_wid.exit_code == 207;
+    let ok_wid: bool = r_wid.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_wid.exit_code == 207;
 
     // 4. Minor 6: AtomicAccess on direct place holding value >= 64 uses place_addr, NOT pv
-    init_1m_psi(@mutable pm, |fir|::TY_U64);
-    let _ap1: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 1, 0, 0, 100);
-    let _ap2: u64 = push_1m_op(@mutable pm, |psi|::P_OP_STORE, |fir|::TY_UNIT, 1, 1, 0, 0);
-    let _ap3: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 2, 0, 0, 5);
-    let _ap4: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 3, 0, 0, 105);
-    let _ap5: u64 = push_1m_op(@mutable pm, |psi|::P_OP_INT_CONST, |fir|::TY_U64, 4, 0, 0, 200);
-    let _ap6: u64 = push_1m_op(@mutable pm, |psi|::P_OP_ATOMIC_ACCESS, |fir|::TY_U64, 5, 1, 2, (3u64 << 8) | 4); // RMW Add(5): 100->105
+    init_1m_psi(@mutable pm, |psi|::TY_U64);
+    let _ap1: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 1, 0, 0, 100);
+    let _ap2: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_STORE, |psi|::TY_UNIT, 1, 1, 0, 0);
+    let _ap3: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 2, 0, 0, 5);
+    let _ap4: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 3, 0, 0, 105);
+    let _ap5: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_INT_CONST, |psi|::TY_U64, 4, 0, 0, 200);
+    let _ap6: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_ATOMIC_ACCESS, |psi|::TY_U64, 5, 1, 2, (3u64 << 8) | 4); // RMW Add(5): 100->105
     pm.call_args[1] = 3;
     pm.call_args[2] = 4;
     pm.call_arg_count = 2;
-    let _ap7: u64 = push_1m_op(@mutable pm, |psi|::P_OP_ATOMIC_ACCESS, |fir|::TY_BOOL, 6, 1, 1, (5u64 << 8) | 4); // CAS(105->200) -> 1
-    let _ap8: u64 = push_1m_op(@mutable pm, |psi|::P_OP_ATOMIC_ACCESS, |fir|::TY_U64, 7, 1, 0, (1u64 << 8) | 4); // Load -> 200
-    let _ap9: u64 = push_1m_op(@mutable pm, |psi|::P_OP_ADD_TRAP, |fir|::TY_U64, 8, 7, 6, 0); // 200 + 1 == 201
-    pm.blk_term_tag[1] = |psi|::P_TERM_RETURN;
+    let _ap7: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_ATOMIC_ACCESS, |psi|::TY_BOOL, 6, 1, 1, (5u64 << 8) | 4); // CAS(105->200) -> 1
+    let _ap8: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_ATOMIC_ACCESS, |psi|::TY_U64, 7, 1, 0, (1u64 << 8) | 4); // Load -> 200
+    let _ap9: u64 = push_1m_op(@mutable pm, |psi_wire|::P_OP_ADD_TRAP, |psi|::TY_U64, 8, 7, 6, 0); // 200 + 1 == 201
+    pm.blk_term_tag[1] = |psi_wire|::P_TERM_RETURN;
     pm.blk_term_arg0[1] = 8;
     let r_ap_dir: |pw_cod|::PsiExecResult = rt_1m_run(prog, @mutable pm, @mutable buf, @mutable st);
-    let ok_ap_dir: bool = r_ap_dir.outcome == |psi|::PSI_OUTCOME_RETURNED && r_ap_dir.exit_code == 201;
+    let ok_ap_dir: bool = r_ap_dir.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r_ap_dir.exit_code == 201;
 
     ok_shr && ok_shr_oob && ok_c150 && ok_b35 && ok_wid && ok_ap_dir
 }
@@ -1467,7 +1803,7 @@ machine test_g11_iter4_parity(
 machine m14_g1_psi_header_roundtrip(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgIrCsTests::run
@@ -1480,7 +1816,7 @@ machine m14_g1_psi_header_roundtrip(
 machine m14_g2_psi_tags_trailing(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgIrCsTests::run
@@ -1493,7 +1829,7 @@ machine m14_g2_psi_tags_trailing(
 machine m14_g3_psi_limits(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgIrCsTests::run
@@ -1506,7 +1842,7 @@ machine m14_g3_psi_limits(
 machine m14_g4_psi_interpreter(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgIrCsTests::run
@@ -1519,7 +1855,7 @@ machine m14_g4_psi_interpreter(
 machine m14_g5_arm64_emit_fixups(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )
@@ -1533,7 +1869,7 @@ machine m14_g5_arm64_emit_fixups(
 machine m14_g6_linux_arm64_elf(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )
@@ -1547,7 +1883,7 @@ machine m14_g6_linux_arm64_elf(
 machine m14_g7_macos_arm64_macho(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )
@@ -1561,7 +1897,7 @@ machine m14_g7_macos_arm64_macho(
 machine m14_g8_windows_arm64_pe(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )
@@ -1575,7 +1911,7 @@ machine m14_g8_windows_arm64_pe(
 machine m14_g9_build_and_cli(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )
@@ -1588,7 +1924,7 @@ machine m14_g9_build_and_cli(
 
 machine m14_g10_arm64_atomics(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer
 )
@@ -1602,7 +1938,7 @@ machine m14_g10_arm64_atomics(
 machine m14_g11_e2e_sources(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgIrCsTests::run
@@ -1614,7 +1950,7 @@ machine m14_g11_e2e_sources(
 
 machine m14_g11_wire_bounds_and_fail_closed(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppProgIrCsTests::run
@@ -1639,7 +1975,7 @@ machine m14_g11_track_ac_wire_exec(
 machine m14_g11_iter2_aggregates(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgIrCsTests::run
@@ -1652,7 +1988,7 @@ machine m14_g11_iter2_aggregates(
 machine m14_g11_iter2_ops_and_bounds(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgIrCsTests::run
@@ -1665,7 +2001,7 @@ machine m14_g11_iter2_ops_and_bounds(
 machine m14_g11_iter3_parity(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgIrCsTests::run
@@ -1678,7 +2014,7 @@ machine m14_g11_iter3_parity(
 machine m14_g11_iter3_parity_b(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgIrCsTests::run
@@ -1691,7 +2027,7 @@ machine m14_g11_iter3_parity_b(
 machine m14_g11_iter4_parity(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     satisfies |fix|::AppTsProgIrCsTests::run

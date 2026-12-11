@@ -24,20 +24,20 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/arena_slab.omg as slab;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg as pe64;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg as elf64;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/pe64.omg;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/obj_verify.omg as ov;
-use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {omega_package_manager}/package_key.omg as pkey;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
-use {compiler_source_to_psi}/representations/mono.omg as mono;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
+use {compiler_source_to_psi}/representations/mono.omg;
 use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
-use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg as lower;
+use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
@@ -47,17 +47,16 @@ use app_test_fixtures.omg as fix;
 
 // --- Group 1: Extent-backed growable slab & linear conservation ---
 
-machine g1_extent_slab_conservation() -> bool terminates? {
+machine g1_extent_slab_conservation(
+) -> bool
+    terminates?
+{
     mutable led: |slab|::ExtentLedger = |slab|::extent_ledger_init();
     mutable e1: |slab|::SlabExtent = |slab|::extent_grant(@mutable led, 4096);
     mutable e2: |slab|::SlabExtent = |slab|::extent_grow_2x(@mutable led, @mutable e1);
     mutable e3: |slab|::SlabExtent = |slab|::extent_grow_2x(@mutable led, @mutable e2);
     let rel_ok: bool = |slab|::extent_release(@mutable led, @mutable e3);
-    let pos_ok: bool = rel_ok
-        && e3.bytes == 16384
-        && !e1.in_use && !e2.in_use && !e3.in_use
-        && led.granted_bytes == 28672
-        && led.released_bytes == 28672
+    let pos_ok: bool = rel_ok && e3.bytes == 16384 && !e1.in_use && !e2.in_use && !e3.in_use && led.granted_bytes == 28672 && led.released_bytes == 28672
         && |slab|::extent_verify_conservation(@led) == 0;
 
     // Negative twin A: leaked extent fails conservation check
@@ -83,613 +82,875 @@ machine g1_extent_slab_conservation() -> bool terminates? {
 // --- Group 2: >4096 tokens & >512 decls scaling with widened u32 buckets ---
 // Split into 10 independent test machines so cohorts execute across workers in parallel.
 
-    machine test_tokens_5000() -> bool terminates? {
-        mutable sk: [u16; 256];
-        mutable ss: [u64; 256];
-        mutable sl: [u64; 256];
-        mutable dk: [u16; 4250];
-        mutable ds: [u64; 4250];
-        mutable dl: [u64; 4250];
-        mutable tv: |slab|::TokenStreamView = |slab|::ts_view_init(|slab|::SLAB_MODE_EXTENT, 256, 1);
-        let p1: bool = push_n(@mutable tv, @mutable sk[..], @mutable ss[..], @mutable sl[..], 0, 128);
-        let grew: bool = p1 && |slab|::ts_view_grow_copy(@mutable tv, @sk[..], @ss[..], @sl[..], @mutable dk[..], @mutable ds[..], @mutable dl[..], 2);
-        // Advance past legacy 4096 cap and push live tokens 4097..=4160 (>4096!)
-        tv.count = 4096;
-        let p2: bool = grew && push_n(@mutable tv, @mutable dk[..], @mutable ds[..], @mutable dl[..], 4096, 4160);
-        let pos_ok: bool = p2 && tv.ok && tv.count == 4160 && tv.growth_count == 1
-            && dk[1] == |lex|::TOK_IDENT && ds[1] == 0
-            && dk[128] == |lex|::TOK_IDENT && ds[128] == 127
-            && dk[4097] == |lex|::TOK_IDENT && ds[4097] == 4096
-            && dk[4160] == |lex|::TOK_IDENT && ds[4160] == 4159;
+machine test_tokens_5000(
+) -> bool
+    terminates?
+{
+    mutable sk: [u16; 256];
+    mutable ss: [u64; 256];
+    mutable sl: [u64; 256];
+    mutable dk: [u16; 4250];
+    mutable ds: [u64; 4250];
+    mutable dl: [u64; 4250];
+    mutable tv: |slab|::TokenStreamView = |slab|::ts_view_init(|slab|::SLAB_MODE_EXTENT, 256, 1);
+    let p1: bool = push_n(@mutable tv, @mutable sk[..], @mutable ss[..], @mutable sl[..], 0, 128);
+    let grew: bool = p1 && |slab|::ts_view_grow_copy(@mutable tv, @sk[..], @ss[..], @sl[..], @mutable dk[..], @mutable ds[..], @mutable dl[..], 2);
+    // Advance past legacy 4096 cap and push live tokens 4097..=4160 (>4096!)
+    tv.count = 4096;
+    let p2: bool = grew && push_n(@mutable tv, @mutable dk[..], @mutable ds[..], @mutable dl[..], 4096, 4160);
+    let pos_ok: bool = p2 && tv.ok && tv.count == 4160 && tv.growth_count == 1 && dk[1] == |lex|::TOK_IDENT && ds[1] == 0 && dk[128] == |lex|::TOK_IDENT
+        && ds[128] == 127 && dk[4097] == |lex|::TOK_IDENT && ds[4097] == 4096 && dk[4160] == |lex|::TOK_IDENT && ds[4160] == 4159;
 
-        // Negative twin: pushing past small capacity fails closed with SLAB_ERR_CAPACITY
-        mutable tiny_k: [u16; 4];
-        mutable tiny_s: [u64; 4];
-        mutable tiny_l: [u64; 4];
-        mutable tiny_v: |slab|::TokenStreamView = |slab|::ts_view_init(|slab|::SLAB_MODE_STACK, 4, 0);
-        let fill_ok: bool = push_n(@mutable tiny_v, @mutable tiny_k[..], @mutable tiny_s[..], @mutable tiny_l[..], 0, 3);
-        let over_ok: bool = |slab|::ts_view_push(@mutable tiny_v, @mutable tiny_k[..], @mutable tiny_s[..], @mutable tiny_l[..], |lex|::TOK_IDENT, 9, 1);
-        let neg_ok: bool = fill_ok && !over_ok && !tiny_v.ok && tiny_v.err_code == |slab|::SLAB_ERR_CAPACITY;
-        pos_ok && neg_ok
+    // Negative twin: pushing past small capacity fails closed with SLAB_ERR_CAPACITY
+    mutable tiny_k: [u16; 4];
+    mutable tiny_s: [u64; 4];
+    mutable tiny_l: [u64; 4];
+    mutable tiny_v: |slab|::TokenStreamView = |slab|::ts_view_init(|slab|::SLAB_MODE_STACK, 4, 0);
+    let fill_ok: bool = push_n(@mutable tiny_v, @mutable tiny_k[..], @mutable tiny_s[..], @mutable tiny_l[..], 0, 3);
+    let over_ok: bool = |slab|::ts_view_push(@mutable tiny_v, @mutable tiny_k[..], @mutable tiny_s[..], @mutable tiny_l[..], |lex|::TOK_IDENT, 9, 1);
+    let neg_ok: bool = fill_ok && !over_ok && !tiny_v.ok && tiny_v.err_code == |slab|::SLAB_ERR_CAPACITY;
+    pos_ok && neg_ok
+}
+
+machine push_n(
+    tv: @mutable |slab|::TokenStreamView,
+    k: @mutable [u16],
+    s: @mutable [u64],
+    l: @mutable [u64],
+    i: u64,
+    limit: u64
+) -> bool
+    requires limit <= 5050
+    terminates?
+{
+    transition i < limit {
+        true -> step_p(tv, k, s, l, i, limit),
+        _ -> true
     }
+}
+machine step_p(
+    tv: @mutable |slab|::TokenStreamView,
+    k: @mutable [u16],
+    s: @mutable [u64],
+    l: @mutable [u64],
+    i: u64,
+    limit: u64
+) -> bool
+    requires i < limit, limit <= 5050
+    terminates?
+{
+    transition |slab|::ts_view_push(tv, k, s, l, |lex|::TOK_IDENT, i, 4) {
+        true -> push_n(tv, k, s, l, i + 1, limit),
+        _ -> false
+    }
+}
 
-    machine push_n(
-        tv: @mutable |slab|::TokenStreamView,
-        k: @mutable [u16], s: @mutable [u64], l: @mutable [u64],
-        i: u64, limit: u64
-    ) -> bool
-    requires limit <= 5050 terminates? {
-        transition i < limit {
-            true -> step_p(tv, k, s, l, i, limit),
-            _ -> true
+machine test_decls_550(
+) -> bool
+    terminates?
+{
+    mutable kinds: [u8; 600];
+    mutable hashes: [u64; 600];
+    mutable buckets: [u32; 2048];
+    mutable pv: |slab|::ProgramView = |slab|::prog_view_init(|slab|::SLAB_MODE_EXTENT, 600, 2048, 3);
+    let p1: bool = push_decls(@mutable pv, @mutable kinds[..], @mutable hashes[..], @mutable buckets[..], 1, 64);
+    // Advance past legacy 512 decl cap and push live decls 513..=550 (>512!)
+    pv.decl_count = 512;
+    let p2: bool = p1 && push_decls(@mutable pv, @mutable kinds[..], @mutable hashes[..], @mutable buckets[..], 513, 550);
+    let h1: u64 = 1000003u64;
+    let h513: u64 = 513u64 * 1000003u64;
+    let h550: u64 = 550u64 * 1000003u64;
+    let pos_ok: bool = p2 && pv.ok && pv.decl_count == 550 && |slab|::prog_view_lookup_hash(@pv, @hashes[..], @buckets[..], h1) == 1 && |slab|::prog_view_lookup_hash(
+        @pv,
+        @hashes[..],
+        @buckets[..],
+        h513
+    ) == 513 && |slab|::prog_view_lookup_hash(@pv, @hashes[..], @buckets[..], h550) == 550 && |slab|::prog_view_lookup_hash(
+        @pv,
+        @hashes[..],
+        @buckets[..],
+        999999999u64
+    ) == 0;
+
+    // Negative twin: non-power-of-2 bucket capacity rejected
+    let bad_pv: |slab|::ProgramView = |slab|::prog_view_init(|slab|::SLAB_MODE_EXTENT, 600, 1500, 4);
+    pos_ok && !bad_pv.ok && bad_pv.err_code == |slab|::SLAB_ERR_CAPACITY
+}
+
+machine push_decls(
+    pv: @mutable |slab|::ProgramView,
+    kinds: @mutable [u8],
+    hashes: @mutable [u64],
+    buckets: @mutable [u32],
+    i: u64,
+    limit: u64
+) -> bool
+    requires limit <= 600
+    terminates?
+{
+    transition i <= limit {
+        true -> step_d(pv, kinds, hashes, buckets, i, limit),
+        _ -> true
+    }
+}
+machine step_d(
+    pv: @mutable |slab|::ProgramView,
+    kinds: @mutable [u8],
+    hashes: @mutable [u64],
+    buckets: @mutable [u32],
+    i: u64,
+    limit: u64
+) -> bool
+    requires i <= limit, limit <= 600
+    terminates?
+{
+    let did: u32 = |slab|::prog_view_push_decl(pv, kinds, hashes, buckets, |arena|::DECL_MACHINE, i * 1000003u64);
+    transition did > 0 {
+        true -> push_decls(pv, kinds, hashes, buckets, i + 1, limit),
+        _ -> false
+    }
+}
+
+// M5c end-to-end >512 & >950 decl ProgramArena test (index -> mono -> lower -> check -> emit + Psi + neg overflow twin).
+machine test_program_arena_1000(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool
+    terminates?
+{
+    mutable src: [u8; 20480];
+    let p0: u64 = fill_consts(@mutable src, 0, 0, 960);
+    let tail: [u8; 184] = "data Pair [copy] { a: u64; b: u64; } machine addp(p: Pair) -> u64 requires p.a <= 1000, p.b <= 1000 { p.a + p.b } machine main() -> u64 { let p: Pair = Pair { a: 20, b: 22 }; addp(p) }";
+    let slen: u64 = match p0 <= 19500 {
+        true -> copy_tail(@mutable src, p0, @tail[..], 0),
+        _ -> 0
+    };
+    let idx_ok: bool = match slen <= 20480 {
+        true -> slen == 19384 && |index|::scan_file(@src[0..slen], ts, prog) && prog.ok && prog.decl_count == 963,
+        _ -> false
+    };
+
+    // Verify TypeId re-basing past the legacy 900 TY_UINT_BASE collision:
+    let ty961: u16 = |psi|::TY_DATA_BASE + 961;
+    let ty_ok: bool = |psi|::is_data_type(ty961) && !|psi|::is_uint_width(ty961) && |psi|::data_decl_id(ty961) == 961;
+
+    let compile_ok: bool = match idx_ok && slen <= 20480 {
+        true -> ty_ok && run_compile_and_psi(@src[0..slen], ts, prog, out),
+        _ -> false
+    };
+    let neg_ok: bool = compile_ok && test_arena_cap_negative(prog);
+
+    |lex|::reset_tokens(ts);
+    |arena|::reset_program(prog);
+    |emit|::reset_output(out);
+    neg_ok
+
+    machine fill_consts(
+        buf: @mutable [u8; 20480],
+        pos: u64,
+        idx: u64,
+        lim: u64
+    ) -> u64
+        requires pos <= 19500, idx <= lim, lim <= 960
+        terminates?
+    {
+        transition idx < lim && pos <= 19200 {
+            true -> write_one(buf, pos, idx, lim),
+            _ -> pos
+        }
+        machine write_one(
+            buf: @mutable [u8; 20480],
+            pos: u64,
+            idx: u64,
+            lim: u64
+        ) -> u64
+            requires pos <= 19200, idx < lim, lim <= 960
+            terminates?
+        {
+            // "const c000: u64 = 1;" = 20 bytes
+            buf[pos] = 99;
+            buf[pos + 1] = 111;
+            buf[pos + 2] = 110;
+            buf[pos + 3] = 115;
+            buf[pos + 4] = 116;
+            buf[pos + 5] = 32;
+            buf[pos + 6] = 99;
+            buf[pos + 7] = (48 + ((idx / 100) % 10)) as u8;
+            buf[pos + 8] = (48 + ((idx / 10) % 10)) as u8;
+            buf[pos + 9] = (48 + (idx % 10)) as u8;
+            buf[pos + 10] = 58;
+            buf[pos + 11] = 32;
+            buf[pos + 12] = 117;
+            buf[pos + 13] = 54;
+            buf[pos + 14] = 52;
+            buf[pos + 15] = 32;
+            buf[pos + 16] = 61;
+            buf[pos + 17] = 32;
+            buf[pos + 18] = 49;
+            buf[pos + 19] = 59;
+            fill_consts(buf, pos + 20, idx + 1, lim)
         }
     }
-    machine step_p(
-        tv: @mutable |slab|::TokenStreamView,
-        k: @mutable [u16], s: @mutable [u64], l: @mutable [u64],
-        i: u64, limit: u64
-    ) -> bool
-    requires i < limit, limit <= 5050 terminates? {
-        transition |slab|::ts_view_push(tv, k, s, l, |lex|::TOK_IDENT, i, 4) {
-            true -> push_n(tv, k, s, l, i + 1, limit),
-            _ -> false
+
+    machine copy_tail(
+        buf: @mutable [u8; 20480],
+        pos: u64,
+        tail: @[u8],
+        i: u64
+    ) -> u64
+        requires pos <= 19500, tail.length <= 256, i <= tail.length
+        terminates?
+    {
+        transition i < tail.length {
+            true -> step_tail(buf, pos, tail, i),
+            _ -> done_tail(pos, tail.length)
+        }
+        machine step_tail(
+            buf: @mutable [u8; 20480],
+            pos: u64,
+            tail: @[u8],
+            i: u64
+        ) -> u64
+            requires pos <= 19500, tail.length <= 256, i < tail.length
+            terminates?
+        {
+            buf[pos + i] = tail[i];
+            copy_tail(buf, pos, tail, i + 1)
+        }
+        machine done_tail(
+            pos: u64,
+            len: u64
+        ) -> u64
+            requires pos <= 19500, len <= 256
+            terminates?
+        {
+            pos + len
         }
     }
 
-    machine test_decls_550() -> bool terminates? {
-        mutable kinds: [u8; 600];
-        mutable hashes: [u64; 600];
-        mutable buckets: [u32; 2048];
-        mutable pv: |slab|::ProgramView = |slab|::prog_view_init(|slab|::SLAB_MODE_EXTENT, 600, 2048, 3);
-        let p1: bool = push_decls(@mutable pv, @mutable kinds[..], @mutable hashes[..], @mutable buckets[..], 1, 64);
-        // Advance past legacy 512 decl cap and push live decls 513..=550 (>512!)
-        pv.decl_count = 512;
-        let p2: bool = p1 && push_decls(@mutable pv, @mutable kinds[..], @mutable hashes[..], @mutable buckets[..], 513, 550);
-        let h1: u64 = 1000003u64;
-        let h513: u64 = 513u64 * 1000003u64;
-        let h550: u64 = 550u64 * 1000003u64;
-        let pos_ok: bool = p2 && pv.ok && pv.decl_count == 550
-            && |slab|::prog_view_lookup_hash(@pv, @hashes[..], @buckets[..], h1) == 1
-            && |slab|::prog_view_lookup_hash(@pv, @hashes[..], @buckets[..], h513) == 513
-            && |slab|::prog_view_lookup_hash(@pv, @hashes[..], @buckets[..], h550) == 550
-            && |slab|::prog_view_lookup_hash(@pv, @hashes[..], @buckets[..], 999999999u64) == 0;
-
-        // Negative twin: non-power-of-2 bucket capacity rejected
-        let bad_pv: |slab|::ProgramView = |slab|::prog_view_init(|slab|::SLAB_MODE_EXTENT, 600, 1500, 4);
-        pos_ok && !bad_pv.ok && bad_pv.err_code == |slab|::SLAB_ERR_CAPACITY
-    }
-
-    machine push_decls(
-        pv: @mutable |slab|::ProgramView,
-        kinds: @mutable [u8], hashes: @mutable [u64], buckets: @mutable [u32],
-        i: u64, limit: u64
-    ) -> bool
-    requires limit <= 600 terminates? {
-        transition i <= limit {
-            true -> step_d(pv, kinds, hashes, buckets, i, limit),
-            _ -> true
-        }
-    }
-    machine step_d(
-        pv: @mutable |slab|::ProgramView,
-        kinds: @mutable [u8], hashes: @mutable [u64], buckets: @mutable [u32],
-        i: u64, limit: u64
-    ) -> bool
-    requires i <= limit, limit <= 600 terminates? {
-        let did: u32 = |slab|::prog_view_push_decl(pv, kinds, hashes, buckets, |arena|::DECL_MACHINE, i * 1000003u64);
-        transition did > 0 {
-            true -> push_decls(pv, kinds, hashes, buckets, i + 1, limit),
-            _ -> false
-        }
-    }
-
-    // M5c end-to-end >512 & >950 decl ProgramArena test (index -> mono -> lower -> check -> emit + Psi + neg overflow twin).
-    machine test_program_arena_1000(
+    machine run_compile_and_psi(
+        src: @[u8],
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         out: @mutable |obuf|::OutputBuffer
-    ) -> bool terminates? {
-        mutable src: [u8; 20480];
-        let p0: u64 = fill_consts(@mutable src, 0, 0, 960);
-        let tail: [u8; 184] = "data Pair [copy] { a: u64; b: u64; } machine addp(p: Pair) -> u64 requires p.a <= 1000, p.b <= 1000 { p.a + p.b } machine main() -> u64 { let p: Pair = Pair { a: 20, b: 22 }; addp(p) }";
-        let slen: u64 = match p0 <= 19500 {
-            true -> copy_tail(@mutable src, p0, @tail[..], 0),
-            _ -> 0
-        };
-        let idx_ok: bool = match slen <= 20480 {
-            true -> slen == 19384 && |index|::scan_file(@src[0..slen], ts, prog)
-                && prog.ok && prog.decl_count == 963,
-            _ -> false
-        };
+    ) -> bool
+        terminates?
+    {
+        mutable mt: |mcor|::MonoTable;
+        mutable ir: |psi|::TerminalMachine;
+        mutable cs: |cst|::CheckState;
+        mutable pm: |pw_cod|::PsiModule;
+        mutable buf: |pw_cod|::PsiBuffer;
+        mutable st: |pw_cod|::PsiExecState;
 
-        // Verify TypeId re-basing past the legacy 900 TY_UINT_BASE collision:
-        let ty961: u16 = |fir|::TY_DATA_BASE + 961;
-        let ty_ok: bool = |fir|::is_data_type(ty961)
-            && !|fir|::is_uint_width(ty961)
-            && |fir|::data_decl_id(ty961) == 961;
-
-        let compile_ok: bool = match idx_ok && slen <= 20480 {
-            true -> ty_ok && run_compile_and_psi(@src[0..slen], ts, prog, out),
-            _ -> false
-        };
-        let neg_ok: bool = compile_ok && test_arena_cap_negative(prog);
-
-        |lex|::reset_tokens(ts);
-        |arena|::reset_program(prog);
+        |mono|::reset_mono(@mutable mt);
         |emit|::reset_output(out);
-        neg_ok
+        |psi_wire|::reset_psi_module(@mutable pm);
+        let es: |mcor|::TypeSubst = |mono|::empty_subst();
 
-        machine fill_consts(buf: @mutable [u8; 20480], pos: u64, idx: u64, lim: u64) -> u64
-        requires pos <= 19500, idx <= lim, lim <= 960 terminates? {
-            transition idx < lim && pos <= 19200 {
-                true -> write_one(buf, pos, idx, lim),
-                _ -> pos
-            }
-            machine write_one(buf: @mutable [u8; 20480], pos: u64, idx: u64, lim: u64) -> u64
-            requires pos <= 19200, idx < lim, lim <= 960 terminates? {
-                // "const c000: u64 = 1;" = 20 bytes
-                buf[pos]      = 99;  buf[pos + 1]  = 111; buf[pos + 2]  = 110; buf[pos + 3]  = 115; buf[pos + 4]  = 116; buf[pos + 5] = 32;
-                buf[pos + 6]  = 99;
-                buf[pos + 7]  = (48 + ((idx / 100) % 10)) as u8;
-                buf[pos + 8]  = (48 + ((idx / 10) % 10)) as u8;
-                buf[pos + 9]  = (48 + (idx % 10)) as u8;
-                buf[pos + 10] = 58;  buf[pos + 11] = 32;
-                buf[pos + 12] = 117; buf[pos + 13] = 54;  buf[pos + 14] = 52; buf[pos + 15] = 32;
-                buf[pos + 16] = 61;  buf[pos + 17] = 32;  buf[pos + 18] = 49; buf[pos + 19] = 59;
-                fill_consts(buf, pos + 20, idx + 1, lim)
-            }
-        }
+        let ok_addp: bool = |lower|::lower_machine_mono(src, prog, @mutable mt, 962, @es, 0, ts, @mutable ir) && |chk|::check_machine(
+            prog,
+            @mutable ir,
+            @mutable cs
+        ) && |emit|::emit_x64_append(prog, @ir, @cs, |emit|::ABI_WIN64, out) && |psi_wire|::append_checked_ir_to_psi(prog, @ir, @cs, @mutable pm);
 
-        machine copy_tail(buf: @mutable [u8; 20480], pos: u64, tail: @[u8], i: u64) -> u64
-        requires pos <= 19500, tail.length <= 256, i <= tail.length terminates? {
-            transition i < tail.length {
-                true -> step_tail(buf, pos, tail, i),
-                _ -> done_tail(pos, tail.length)
-            }
-            machine step_tail(buf: @mutable [u8; 20480], pos: u64, tail: @[u8], i: u64) -> u64
-            requires pos <= 19500, tail.length <= 256, i < tail.length terminates? {
-                buf[pos + i] = tail[i];
-                copy_tail(buf, pos, tail, i + 1)
-            }
-            machine done_tail(pos: u64, len: u64) -> u64
-            requires pos <= 19500, len <= 256 terminates? {
-                pos + len
-            }
-        }
+        |mono|::reset_mono(@mutable mt);
+        let ok_main: bool = ok_addp && |lower|::lower_machine_mono(src, prog, @mutable mt, 963, @es, 0, ts, @mutable ir) && |chk|::check_machine(
+            prog,
+            @mutable ir,
+            @mutable cs
+        ) && |emit|::emit_x64_append(prog, @ir, @cs, |emit|::ABI_WIN64, out) && |psi_wire|::append_checked_ir_to_psi(prog, @ir, @cs, @mutable pm)
+            && |emit|::patch_call_fixups(out);
 
-        machine run_compile_and_psi(
-            src: @[u8],
-            ts: @mutable |lex|::TokenStream,
-            prog: @mutable |pops|::ProgramArena,
-            out: @mutable |obuf|::OutputBuffer
-        ) -> bool terminates? {
-            mutable mt: |mcor|::MonoTable;
-            mutable ir: |fir|::FlatIR;
-            mutable cs: |cst|::CheckState;
-            mutable pm: |pw_cod|::PsiModule;
-            mutable buf: |pw_cod|::PsiBuffer;
-            mutable st: |pw_cod|::PsiExecState;
+        pm.entry_machine_id = 963;
+        let psi_ok: bool = ok_main && out.ok && out.decl_emitted[962] == 1 && out.decl_emitted[963] == 1 && |psi_wire|::encode_psi_module(
+            prog,
+            @pm,
+            @mutable buf
+        ) && |psi_wire|::decode_psi_module(@mutable buf, |psi_wire|::PSI_MAX_BYTES, @mutable pm) && pm.decl_byte_sizes[961] == 16;
 
-            |mono|::reset_mono(@mutable mt);
-            |emit|::reset_output(out);
-            |psi|::reset_psi_module(@mutable pm);
-            let es: |mcor|::TypeSubst = |mono|::empty_subst();
-
-            let ok_addp: bool = |lower|::lower_machine_mono(src, prog, @mutable mt, 962, @es, 0, ts, @mutable ir)
-                && |chk|::check_machine(prog, @mutable ir, @mutable cs)
-                && |emit|::emit_x64_append(prog, @ir, @cs, |emit|::ABI_WIN64, out)
-                && |psi|::append_checked_ir_to_psi(prog, @ir, @cs, @mutable pm);
-
-            |mono|::reset_mono(@mutable mt);
-            let ok_main: bool = ok_addp
-                && |lower|::lower_machine_mono(src, prog, @mutable mt, 963, @es, 0, ts, @mutable ir)
-                && |chk|::check_machine(prog, @mutable ir, @mutable cs)
-                && |emit|::emit_x64_append(prog, @ir, @cs, |emit|::ABI_WIN64, out)
-                && |psi|::append_checked_ir_to_psi(prog, @ir, @cs, @mutable pm)
-                && |emit|::patch_call_fixups(out);
-
-            pm.entry_machine_id = 963;
-            let psi_ok: bool = ok_main
-                && out.ok
-                && out.decl_emitted[962] == 1
-                && out.decl_emitted[963] == 1
-                && |psi|::encode_psi_module(prog, @pm, @mutable buf)
-                && |psi|::decode_psi_module(@mutable buf, |psi|::PSI_MAX_BYTES, @mutable pm)
-                && pm.decl_byte_sizes[961] == 16;
-
-            let r: |pw_cod|::PsiExecResult = match psi_ok {
-                true -> |psi|::run_psi_module(@pm, 5000, @mutable st),
-                _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
-            };
-            psi_ok && r.outcome == |psi|::PSI_OUTCOME_RETURNED && r.exit_code == 42
-        }
-
-        machine test_arena_cap_negative(prog: @mutable |pops|::ProgramArena) -> bool terminates? {
-            let filled: bool = fill_to_cap(prog);
-            let d_over: |ptab|::Decl = prog.decls[1];
-            let push_over: bool = |arena|::push_decl(prog, d_over, 1);
-            filled && prog.decl_count == |arena|::MAX_DECLS - 1 && !push_over && !prog.ok
-
-            machine fill_to_cap(prog: @mutable |pops|::ProgramArena) -> bool terminates? {
-                transition prog.decl_count < |arena|::MAX_DECLS - 1 {
-                    true -> step_cap(prog),
-                    _ -> prog.ok
+        let r: |pw_cod|::PsiExecResult = match psi_ok {
+            true -> |psi_wire|::run_psi_module(@pm, 5000, @mutable st),
+            _ -> |pw_cod|::PsiExecResult {
+                    outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                    exit_code: 0,
+                    steps_used: 0
                 }
+        };
+        psi_ok && r.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r.exit_code == 42
+    }
+
+    machine test_arena_cap_negative(
+        prog: @mutable |pops|::ProgramArena
+    ) -> bool
+        terminates?
+    {
+        let filled: bool = fill_to_cap(prog);
+        let d_over: |ptab|::Decl = prog.decls[1];
+        let push_over: bool = |arena|::push_decl(prog, d_over, 1);
+        filled && prog.decl_count == |arena|::MAX_DECLS - 1 && !push_over && !prog.ok
+
+        machine fill_to_cap(
+            prog: @mutable |pops|::ProgramArena
+        ) -> bool
+            terminates?
+        {
+            transition prog.decl_count < |arena|::MAX_DECLS - 1 {
+                true -> step_cap(prog),
+                _ -> prog.ok
             }
-            machine step_cap(prog: @mutable |pops|::ProgramArena) -> bool terminates? {
-                let d: |ptab|::Decl = prog.decls[1];
-                transition |arena|::push_decl(prog, d, 1) {
-                    true -> fill_to_cap(prog),
-                    _ -> false
-                }
+        }
+        machine step_cap(
+            prog: @mutable |pops|::ProgramArena
+        ) -> bool
+            terminates?
+        {
+            let d: |ptab|::Decl = prog.decls[1];
+            transition |arena|::push_decl(prog, d, 1) {
+                true -> fill_to_cap(prog),
+                _ -> false
             }
         }
     }
+}
 
-    // M5c >= 512 positive late generic/plain record twin & negative soundness twins (term, mono requires, satisfies ensures).
+// M5c >= 512 positive late generic/plain record twin & negative soundness twins (term, mono requires, satisfies ensures).
 
-        machine fill_c520(buf: @mutable [u8; 12288], pos: u64, idx: u64, lim: u64) -> u64
-        requires pos <= 11000, idx <= lim, lim <= 520 terminates? {
-            transition idx < lim && pos <= 10400 {
-                true -> wr_c(buf, pos, idx, lim),
-                _ -> pos
+machine fill_c520(
+    buf: @mutable [u8; 12288],
+    pos: u64,
+    idx: u64,
+    lim: u64
+) -> u64
+    requires pos <= 11000, idx <= lim, lim <= 520
+    terminates?
+{
+    transition idx < lim && pos <= 10400 {
+        true -> wr_c(buf, pos, idx, lim),
+        _ -> pos
+    }
+    machine wr_c(
+        buf: @mutable [u8; 12288],
+        pos: u64,
+        idx: u64,
+        lim: u64
+    ) -> u64
+        requires pos <= 10400, idx < lim, lim <= 520
+        terminates?
+    {
+        // "const c000: u64 = 1;" = 20 bytes
+        buf[pos] = 99;
+        buf[pos + 1] = 111;
+        buf[pos + 2] = 110;
+        buf[pos + 3] = 115;
+        buf[pos + 4] = 116;
+        buf[pos + 5] = 32;
+        buf[pos + 6] = 99;
+        buf[pos + 7] = (48 + ((idx / 100) % 10)) as u8;
+        buf[pos + 8] = (48 + ((idx / 10) % 10)) as u8;
+        buf[pos + 9] = (48 + (idx % 10)) as u8;
+        buf[pos + 10] = 58;
+        buf[pos + 11] = 32;
+        buf[pos + 12] = 117;
+        buf[pos + 13] = 54;
+        buf[pos + 14] = 52;
+        buf[pos + 15] = 32;
+        buf[pos + 16] = 61;
+        buf[pos + 17] = 32;
+        buf[pos + 18] = 49;
+        buf[pos + 19] = 59;
+        fill_c520(buf, pos + 20, idx + 1, lim)
+    }
+}
+
+machine copy_tail_12k(
+    buf: @mutable [u8; 12288],
+    pos: u64,
+    tail: @[u8],
+    i: u64
+) -> u64
+    requires pos <= 11000, tail.length <= 512, i <= tail.length
+    terminates?
+{
+    transition i < tail.length {
+        true -> step_t(buf, pos, tail, i),
+        _ -> done_t(pos, tail.length)
+    }
+    machine step_t(
+        buf: @mutable [u8; 12288],
+        pos: u64,
+        tail: @[u8],
+        i: u64
+    ) -> u64
+        requires pos <= 11000, tail.length <= 512, i < tail.length
+        terminates?
+    {
+        buf[pos + i] = tail[i];
+        copy_tail_12k(buf, pos, tail, i + 1)
+    }
+    machine done_t(
+        pos: u64,
+        len: u64
+    ) -> u64
+        requires pos <= 11000, len <= 512
+        terminates?
+    {
+        pos + len
+    }
+}
+
+machine copy_rep(
+    buf: @mutable [u8; 12288],
+    pos: u64,
+    pat: @[u8],
+    i: u64
+) -> u64
+    requires pos <= 11000, pat.length <= 256, i <= pat.length
+    ensures result == pos + pat.length
+    terminates?
+{
+    transition i < pat.length {
+        true -> step_r(buf, pos, pat, i),
+        _ -> done_r(pos, pat.length)
+    }
+    machine step_r(
+        buf: @mutable [u8; 12288],
+        pos: u64,
+        pat: @[u8],
+        i: u64
+    ) -> u64
+        requires pos <= 11000, pat.length <= 256, i < pat.length
+        ensures result == pos + pat.length
+        terminates?
+    {
+        buf[pos + i] = pat[i];
+        copy_rep(buf, pos, pat, i + 1)
+    }
+    machine done_r(
+        pos: u64,
+        len: u64
+    ) -> u64
+        requires pos <= 11000, len <= 256
+        ensures result == pos + len
+        terminates?
+    {
+        pos + len
+    }
+}
+
+machine fill_55_req_machines(
+    buf: @mutable [u8; 12288],
+    pos: u64,
+    idx: u64,
+    lim: u64
+) -> u64
+    requires pos <= 6000, idx <= lim, lim <= 55
+    terminates?
+{
+    transition idx < lim && pos <= 5600 {
+        true -> wr_m(buf, pos, idx, lim),
+        _ -> pos
+    }
+    machine wr_m(
+        buf: @mutable [u8; 12288],
+        pos: u64,
+        idx: u64,
+        lim: u64
+    ) -> u64
+        requires pos <= 5600, idx < lim, lim <= 55
+        terminates?
+    {
+        let tpl: [u8; 101] = "machine m00(x: u64) -> u64 requires x<=10,x<=10,x<=10,x<=10,x<=10,x<=10,x<=10,x<=10,x<=10,x<=10 { x }";
+        let nxt: u64 = copy_rep(buf, pos, @tpl[..], 0);
+        // Patch "00" at offsets pos+9, pos+10
+        buf[pos + 9] = (48 + ((idx / 10) % 10)) as u8;
+        buf[pos + 10] = (48 + (idx % 10)) as u8;
+        fill_55_req_machines(buf, nxt, idx + 1, lim)
+    }
+}
+
+machine fill_55_ens_machines(
+    buf: @mutable [u8; 12288],
+    pos: u64,
+    idx: u64,
+    lim: u64
+) -> u64
+    requires pos <= 8500, idx <= lim, lim <= 55
+    terminates?
+{
+    transition idx < lim && pos <= 8100 {
+        true -> wr_e(buf, pos, idx, lim),
+        _ -> pos
+    }
+    machine wr_e(
+        buf: @mutable [u8; 12288],
+        pos: u64,
+        idx: u64,
+        lim: u64
+    ) -> u64
+        requires pos <= 8100, idx < lim, lim <= 55
+        terminates?
+    {
+        let tpl: [u8; 140] = "machine e00(x: u64) -> u64 ensures result==x,result==x,result==x,result==x,result==x,result==x,result==x,result==x,result==x,result==x { x }";
+        let nxt: u64 = copy_rep(buf, pos, @tpl[..], 0);
+        // Patch "00" at offsets pos+9, pos+10
+        buf[pos + 9] = (48 + ((idx / 10) % 10)) as u8;
+        buf[pos + 10] = (48 + (idx % 10)) as u8;
+        fill_55_ens_machines(buf, nxt, idx + 1, lim)
+    }
+}
+
+machine pos_late_512(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
+    mutable src: [u8; 12288];
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    mutable pm: |pw_cod|::PsiModule;
+    mutable buf: |pw_cod|::PsiBuffer;
+    mutable st: |pw_cod|::PsiExecState;
+    let p0: u64 = fill_c520(@mutable src, 0, 0, 520);
+    let tail: [u8; 308] = "data LateBox<T> [copy] { item: T; } data LateRec [copy] { x: u64; y: u64; } machine take_rec(r: LateRec) -> u64 requires r.x <= 1000, r.y <= 1000 ensures result == r.x + r.y { r.x + r.y } machine main() -> u64 { let b: LateBox<u64> = LateBox::<u64> { item: 20 }; b.item + take_rec(LateRec { x: 10, y: 12 }) }";
+    let slen: u64 = match p0 <= 11000 {
+        true -> copy_tail_12k(@mutable src, p0, @tail[..], 0),
+        _ -> 0
+    };
+    |lex|::reset_tokens(ts);
+    |arena|::reset_program(prog);
+    ir.ok = true;
+    ir.err_kind = 0;
+    ir.err_pos = 0;
+    cs.ok = true;
+    cs.err_kind = 0;
+    cs.err_pos = 0;
+    let r: |pw_cod|::PsiExecResult = match slen > 0 && slen <= 12288 {
+        true -> |cli|::cli_run_source_psi(@src[0..slen], 10000, ts, prog, @mutable ir, @mutable cs, @mutable pm, @mutable buf, @mutable st),
+        _ -> |pw_cod|::PsiExecResult {
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                exit_code: 0,
+                steps_used: 0
             }
-            machine wr_c(buf: @mutable [u8; 12288], pos: u64, idx: u64, lim: u64) -> u64
-            requires pos <= 10400, idx < lim, lim <= 520 terminates? {
-                // "const c000: u64 = 1;" = 20 bytes
-                buf[pos]      = 99;  buf[pos + 1]  = 111; buf[pos + 2]  = 110; buf[pos + 3]  = 115; buf[pos + 4]  = 116; buf[pos + 5] = 32;
-                buf[pos + 6]  = 99;
-                buf[pos + 7]  = (48 + ((idx / 100) % 10)) as u8;
-                buf[pos + 8]  = (48 + ((idx / 10) % 10)) as u8;
-                buf[pos + 9]  = (48 + (idx % 10)) as u8;
-                buf[pos + 10] = 58;  buf[pos + 11] = 32;
-                buf[pos + 12] = 117; buf[pos + 13] = 54;  buf[pos + 14] = 52; buf[pos + 15] = 32;
-                buf[pos + 16] = 61;  buf[pos + 17] = 32;  buf[pos + 18] = 49; buf[pos + 19] = 59;
-                fill_c520(buf, pos + 20, idx + 1, lim)
-            }
-        }
+    };
+    let ok: bool = prog.ok && prog.decl_count >= 524 && r.outcome == |psi_wire|::PSI_OUTCOME_RETURNED && r.exit_code == 42;
+    |lex|::reset_tokens(ts);
+    |arena|::reset_program(prog);
+    ok
+}
 
-        machine copy_tail_12k(buf: @mutable [u8; 12288], pos: u64, tail: @[u8], i: u64) -> u64
-        requires pos <= 11000, tail.length <= 512, i <= tail.length terminates? {
-            transition i < tail.length {
-                true -> step_t(buf, pos, tail, i),
-                _ -> done_t(pos, tail.length)
-            }
-            machine step_t(buf: @mutable [u8; 12288], pos: u64, tail: @[u8], i: u64) -> u64
-            requires pos <= 11000, tail.length <= 512, i < tail.length terminates? {
-                buf[pos + i] = tail[i];
-                copy_tail_12k(buf, pos, tail, i + 1)
-            }
-            machine done_t(pos: u64, len: u64) -> u64
-            requires pos <= 11000, len <= 512 terminates? {
-                pos + len
-            }
-        }
+machine neg_term_512(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
+    mutable src: [u8; 12288];
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    let p0: u64 = fill_c520(@mutable src, 0, 0, 520);
+    let tail: [u8; 68] = "machine nt() -> u64 terminates? { 1 } machine main() -> u64 { nt() }";
+    let slen: u64 = match p0 <= 11000 {
+        true -> copy_tail_12k(@mutable src, p0, @tail[..], 0),
+        _ -> 0
+    };
+    |lex|::reset_tokens(ts);
+    |arena|::reset_program(prog);
+    ir.ok = true;
+    ir.err_kind = 0;
+    ir.err_pos = 0;
+    cs.ok = true;
+    cs.err_kind = 0;
+    cs.err_pos = 0;
+    let chk_ok: bool = match slen > 0 && slen <= 12288 {
+        true -> |cli|::cli_check_source(@src[0..slen], ts, prog, @mutable ir, @mutable cs),
+        _ -> true
+    };
+    let ok: bool = !chk_ok && !cs.ok && cs.err_kind == |cst|::CHK_TERM_CALLS_NONTERM && prog.decl_count == 522;
+    |lex|::reset_tokens(ts);
+    |arena|::reset_program(prog);
+    ok
+}
 
-        machine copy_rep(buf: @mutable [u8; 12288], pos: u64, pat: @[u8], i: u64) -> u64
-        requires pos <= 11000, pat.length <= 256, i <= pat.length
-        ensures result == pos + pat.length terminates? {
-            transition i < pat.length {
-                true -> step_r(buf, pos, pat, i),
-                _ -> done_r(pos, pat.length)
-            }
-            machine step_r(buf: @mutable [u8; 12288], pos: u64, pat: @[u8], i: u64) -> u64
-            requires pos <= 11000, pat.length <= 256, i < pat.length
-            ensures result == pos + pat.length terminates? {
-                buf[pos + i] = pat[i];
-                copy_rep(buf, pos, pat, i + 1)
-            }
-            machine done_r(pos: u64, len: u64) -> u64
-            requires pos <= 11000, len <= 256
-            ensures result == pos + len terminates? {
-                pos + len
-            }
-        }
+machine neg_mono_req_512(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
+    mutable src: [u8; 12288];
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    let p0: u64 = fill_55_req_machines(@mutable src, 0, 0, 55);
+    let tail: [u8; 97] = "machine req_t<T>(x: u64) -> u64 requires x <= 10 { x } machine main() -> u64 { req_t::<u64>(99) }";
+    let slen: u64 = match p0 <= 11000 {
+        true -> copy_tail_12k(@mutable src, p0, @tail[..], 0),
+        _ -> 0
+    };
+    |lex|::reset_tokens(ts);
+    |arena|::reset_program(prog);
+    ir.ok = true;
+    ir.err_kind = 0;
+    ir.err_pos = 0;
+    cs.ok = true;
+    cs.err_kind = 0;
+    cs.err_pos = 0;
+    let chk_ok: bool = match slen > 0 && slen <= 12288 {
+        true -> |cli|::cli_check_source(@src[0..slen], ts, prog, @mutable ir, @mutable cs),
+        _ -> true
+    };
+    let ok: bool = !chk_ok && !cs.ok && prog.req_count > 512;
+    |lex|::reset_tokens(ts);
+    |arena|::reset_program(prog);
+    ok
+}
 
-        machine fill_55_req_machines(buf: @mutable [u8; 12288], pos: u64, idx: u64, lim: u64) -> u64
-        requires pos <= 6000, idx <= lim, lim <= 55 terminates? {
-            transition idx < lim && pos <= 5600 {
-                true -> wr_m(buf, pos, idx, lim),
-                _ -> pos
-            }
-            machine wr_m(buf: @mutable [u8; 12288], pos: u64, idx: u64, lim: u64) -> u64
-            requires pos <= 5600, idx < lim, lim <= 55 terminates? {
-                let tpl: [u8; 101] = "machine m00(x: u64) -> u64 requires x<=10,x<=10,x<=10,x<=10,x<=10,x<=10,x<=10,x<=10,x<=10,x<=10 { x }";
-                let nxt: u64 = copy_rep(buf, pos, @tpl[..], 0);
-                // Patch "00" at offsets pos+9, pos+10
-                buf[pos + 9] = (48 + ((idx / 10) % 10)) as u8;
-                buf[pos + 10] = (48 + (idx % 10)) as u8;
-                fill_55_req_machines(buf, nxt, idx + 1, lim)
-            }
-        }
+machine neg_trait_ensures_512(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
+    mutable src: [u8; 12288];
+    let p0: u64 = fill_55_ens_machines(@mutable src, 0, 0, 55);
+    let neg_tail: [u8; 118] = "trait TReq { machine op(x: u64) -> u64 ensures result == 1; } SImpl satisfies TReq { machine op(x: u64) -> u64 { x } }";
+    let slen_n: u64 = match p0 <= 11000 {
+        true -> copy_tail_12k(@mutable src, p0, @neg_tail[..], 0),
+        _ -> 0
+    };
+    |lex|::reset_tokens(ts);
+    |arena|::reset_program(prog);
+    let neg_scan: bool = match slen_n > 0 && slen_n <= 12288 {
+        true -> |index|::scan_file(@src[0..slen_n], ts, prog),
+        _ -> true
+    };
+    let neg_ok: bool = !neg_scan && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_CONTRACT_MISMATCH && prog.contract_count > 512;
 
-        machine fill_55_ens_machines(buf: @mutable [u8; 12288], pos: u64, idx: u64, lim: u64) -> u64
-        requires pos <= 8500, idx <= lim, lim <= 55 terminates? {
-            transition idx < lim && pos <= 8100 {
-                true -> wr_e(buf, pos, idx, lim),
-                _ -> pos
-            }
-            machine wr_e(buf: @mutable [u8; 12288], pos: u64, idx: u64, lim: u64) -> u64
-            requires pos <= 8100, idx < lim, lim <= 55 terminates? {
-                let tpl: [u8; 140] = "machine e00(x: u64) -> u64 ensures result==x,result==x,result==x,result==x,result==x,result==x,result==x,result==x,result==x,result==x { x }";
-                let nxt: u64 = copy_rep(buf, pos, @tpl[..], 0);
-                // Patch "00" at offsets pos+9, pos+10
-                buf[pos + 9] = (48 + ((idx / 10) % 10)) as u8;
-                buf[pos + 10] = (48 + (idx % 10)) as u8;
-                fill_55_ens_machines(buf, nxt, idx + 1, lim)
-            }
-        }
+    // Positive twin with matching ensures past 512 contracts
+    let pos_tail: [u8; 138] = "trait TReq { machine op(x: u64) -> u64 ensures result == 1; } SImpl satisfies TReq { machine op(x: u64) -> u64 ensures result == 1 { 1 } }";
+    let slen_p: u64 = match p0 <= 11000 {
+        true -> copy_tail_12k(@mutable src, p0, @pos_tail[..], 0),
+        _ -> 0
+    };
+    |lex|::reset_tokens(ts);
+    |arena|::reset_program(prog);
+    let pos_scan: bool = match slen_p > 0 && slen_p <= 12288 {
+        true -> |index|::scan_file(@src[0..slen_p], ts, prog),
+        _ -> false
+    };
+    let pos_ok: bool = pos_scan && prog.ok && prog.contract_count > 512;
+    |lex|::reset_tokens(ts);
+    |arena|::reset_program(prog);
+    neg_ok && pos_ok
+}
 
-        machine pos_late_512(
-            ts: @mutable |lex|::TokenStream,
-            prog: @mutable |pops|::ProgramArena
-        ) -> bool terminates? {
-            mutable src: [u8; 12288];
-            mutable ir: |fir|::FlatIR;
-            mutable cs: |cst|::CheckState;
-            mutable pm: |pw_cod|::PsiModule;
-            mutable buf: |pw_cod|::PsiBuffer;
-            mutable st: |pw_cod|::PsiExecState;
-            let p0: u64 = fill_c520(@mutable src, 0, 0, 520);
-            let tail: [u8; 308] = "data LateBox<T> [copy] { item: T; } data LateRec [copy] { x: u64; y: u64; } machine take_rec(r: LateRec) -> u64 requires r.x <= 1000, r.y <= 1000 ensures result == r.x + r.y { r.x + r.y } machine main() -> u64 { let b: LateBox<u64> = LateBox::<u64> { item: 20 }; b.item + take_rec(LateRec { x: 10, y: 12 }) }";
-            let slen: u64 = match p0 <= 11000 { true -> copy_tail_12k(@mutable src, p0, @tail[..], 0), _ -> 0 };
-            |lex|::reset_tokens(ts);
-            |arena|::reset_program(prog);
-            ir.ok = true; ir.err_kind = 0; ir.err_pos = 0;
-            cs.ok = true; cs.err_kind = 0; cs.err_pos = 0;
-            let r: |pw_cod|::PsiExecResult = match slen > 0 && slen <= 12288 {
-                true -> |cli|::cli_run_source_psi(@src[0..slen], 10000, ts, prog, @mutable ir, @mutable cs, @mutable pm, @mutable buf, @mutable st),
-                _ -> |pw_cod|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
-            };
-            let ok: bool = prog.ok && prog.decl_count >= 524 && r.outcome == |psi|::PSI_OUTCOME_RETURNED && r.exit_code == 42;
-            |lex|::reset_tokens(ts);
-            |arena|::reset_program(prog);
-            ok
-        }
+machine neg_trait_520_decls(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
+    mutable src: [u8; 12288];
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
+    let p0: u64 = fill_c520(@mutable src, 0, 0, 520);
+    let neg_tail: [u8; 147] = "trait TReq { machine op(x: u64) -> u64 ensures result == 1; } SImpl satisfies TReq { machine op(x: u64) -> u64 { x } } machine main() -> u64 { 42 }";
+    let slen_n: u64 = match p0 <= 11000 {
+        true -> copy_tail_12k(@mutable src, p0, @neg_tail[..], 0),
+        _ -> 0
+    };
+    |lex|::reset_tokens(ts);
+    |arena|::reset_program(prog);
+    ir.ok = true;
+    ir.err_kind = 0;
+    ir.err_pos = 0;
+    cs.ok = true;
+    cs.err_kind = 0;
+    cs.err_pos = 0;
+    let neg_chk: bool = match slen_n > 0 && slen_n <= 12288 {
+        true -> |cli|::cli_check_source(@src[0..slen_n], ts, prog, @mutable ir, @mutable cs),
+        _ -> true
+    };
+    let neg_ok: bool = !neg_chk && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_CONTRACT_MISMATCH && prog.decl_count > 520;
 
-        machine neg_term_512(
-            ts: @mutable |lex|::TokenStream,
-            prog: @mutable |pops|::ProgramArena
-        ) -> bool terminates? {
-            mutable src: [u8; 12288];
-            mutable ir: |fir|::FlatIR;
-            mutable cs: |cst|::CheckState;
-            let p0: u64 = fill_c520(@mutable src, 0, 0, 520);
-            let tail: [u8; 68] = "machine nt() -> u64 terminates? { 1 } machine main() -> u64 { nt() }";
-            let slen: u64 = match p0 <= 11000 { true -> copy_tail_12k(@mutable src, p0, @tail[..], 0), _ -> 0 };
-            |lex|::reset_tokens(ts);
-            |arena|::reset_program(prog);
-            ir.ok = true; ir.err_kind = 0; ir.err_pos = 0;
-            cs.ok = true; cs.err_kind = 0; cs.err_pos = 0;
-            let chk_ok: bool = match slen > 0 && slen <= 12288 {
-                true -> |cli|::cli_check_source(@src[0..slen], ts, prog, @mutable ir, @mutable cs),
-                _ -> true
-            };
-            let ok: bool = !chk_ok && !cs.ok && cs.err_kind == |cst|::CHK_TERM_CALLS_NONTERM && prog.decl_count == 522;
-            |lex|::reset_tokens(ts);
-            |arena|::reset_program(prog);
-            ok
-        }
+    let pos_tail: [u8; 167] = "trait TReq { machine op(x: u64) -> u64 ensures result == 1; } SImpl satisfies TReq { machine op(x: u64) -> u64 ensures result == 1 { 1 } } machine main() -> u64 { 42 }";
+    let slen_p: u64 = match p0 <= 11000 {
+        true -> copy_tail_12k(@mutable src, p0, @pos_tail[..], 0),
+        _ -> 0
+    };
+    |lex|::reset_tokens(ts);
+    |arena|::reset_program(prog);
+    ir.ok = true;
+    ir.err_kind = 0;
+    ir.err_pos = 0;
+    cs.ok = true;
+    cs.err_kind = 0;
+    cs.err_pos = 0;
+    let pos_chk: bool = match slen_p > 0 && slen_p <= 12288 {
+        true -> |cli|::cli_check_source(@src[0..slen_p], ts, prog, @mutable ir, @mutable cs),
+        _ -> false
+    };
+    let pos_ok: bool = pos_chk && prog.ok && cs.ok && prog.decl_count > 520;
+    |lex|::reset_tokens(ts);
+    |arena|::reset_program(prog);
+    neg_ok && pos_ok
+}
 
-        machine neg_mono_req_512(
-            ts: @mutable |lex|::TokenStream,
-            prog: @mutable |pops|::ProgramArena
-        ) -> bool terminates? {
-            mutable src: [u8; 12288];
-            mutable ir: |fir|::FlatIR;
-            mutable cs: |cst|::CheckState;
-            let p0: u64 = fill_55_req_machines(@mutable src, 0, 0, 55);
-            let tail: [u8; 97] = "machine req_t<T>(x: u64) -> u64 requires x <= 10 { x } machine main() -> u64 { req_t::<u64>(99) }";
-            let slen: u64 = match p0 <= 11000 { true -> copy_tail_12k(@mutable src, p0, @tail[..], 0), _ -> 0 };
-            |lex|::reset_tokens(ts);
-            |arena|::reset_program(prog);
-            ir.ok = true; ir.err_kind = 0; ir.err_pos = 0;
-            cs.ok = true; cs.err_kind = 0; cs.err_pos = 0;
-            let chk_ok: bool = match slen > 0 && slen <= 12288 {
-                true -> |cli|::cli_check_source(@src[0..slen], ts, prog, @mutable ir, @mutable cs),
-                _ -> true
-            };
-            let ok: bool = !chk_ok && !cs.ok && prog.req_count > 512;
-            |lex|::reset_tokens(ts);
-            |arena|::reset_program(prog);
-            ok
-        }
+machine run_sidx_sat_case(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    sidx: @|pops|::StreamDeclIndex
+) -> bool
+    terminates?
+{
+    |lex|::reset_tokens(ts);
+    let fid: u64 = |index|::begin_stream_file_batch(src, 0, 0, 0, 0, 0, src.length, prog);
+    let ok_lex: bool = fid > 0 && |lex|::lex_slice(src, ts);
+    let ok_scan: bool = ok_lex && |index|::scan_declarations(src, ts, prog);
+    let ok_fin: bool = ok_scan && |index|::finish_stream_file_batch(src, fid, ts, prog);
+    ok_fin && |index|::validate_stream_sat_sidx(src, prog, sidx)
+}
 
-        machine neg_trait_ensures_512(
-            ts: @mutable |lex|::TokenStream,
-            prog: @mutable |pops|::ProgramArena
-        ) -> bool terminates? {
-            mutable src: [u8; 12288];
-            let p0: u64 = fill_55_ens_machines(@mutable src, 0, 0, 55);
-            let neg_tail: [u8; 118] = "trait TReq { machine op(x: u64) -> u64 ensures result == 1; } SImpl satisfies TReq { machine op(x: u64) -> u64 { x } }";
-            let slen_n: u64 = match p0 <= 11000 { true -> copy_tail_12k(@mutable src, p0, @neg_tail[..], 0), _ -> 0 };
-            |lex|::reset_tokens(ts);
-            |arena|::reset_program(prog);
-            let neg_scan: bool = match slen_n > 0 && slen_n <= 12288 {
-                true -> |index|::scan_file(@src[0..slen_n], ts, prog),
-                _ -> true
-            };
-            let neg_ok: bool = !neg_scan && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_CONTRACT_MISMATCH && prog.contract_count > 512;
+machine neg_stream_sat_sidx(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
+    mutable sidx: |pops|::StreamDeclIndex;
+    |lex|::reset_tokens(ts);
+    |arena|::reset_program(prog);
+    |arena|::reset_stream_decl_index(@mutable sidx);
 
-            // Positive twin with matching ensures past 512 contracts
-            let pos_tail: [u8; 138] = "trait TReq { machine op(x: u64) -> u64 ensures result == 1; } SImpl satisfies TReq { machine op(x: u64) -> u64 ensures result == 1 { 1 } }";
-            let slen_p: u64 = match p0 <= 11000 { true -> copy_tail_12k(@mutable src, p0, @pos_tail[..], 0), _ -> 0 };
-            |lex|::reset_tokens(ts);
-            |arena|::reset_program(prog);
-            let pos_scan: bool = match slen_p > 0 && slen_p <= 12288 {
-                true -> |index|::scan_file(@src[0..slen_p], ts, prog),
-                _ -> false
-            };
-            let pos_ok: bool = pos_scan && prog.ok && prog.contract_count > 512;
-            |lex|::reset_tokens(ts);
-            |arena|::reset_program(prog);
-            neg_ok && pos_ok
-        }
+    let t_src: @[u8] = "public data BoxA [copy] { v: u64; } public data BoxB [copy] { v: u64; } public trait TReq { machine op(x: u64) -> u64 ensures result == 1; } public trait TBox { machine make() -> BoxA; }";
+    let t_ok: bool = |index|::scan_file(t_src, ts, prog) && prog.ok;
+    |arena|::stream_decl_record_batch(t_src, prog, 0, 1, true, @mutable sidx);
 
-        machine neg_trait_520_decls(
-            ts: @mutable |lex|::TokenStream,
-            prog: @mutable |pops|::ProgramArena
-        ) -> bool terminates? {
-            mutable src: [u8; 12288];
-            mutable ir: |fir|::FlatIR;
-            mutable cs: |cst|::CheckState;
-            let p0: u64 = fill_c520(@mutable src, 0, 0, 520);
-            let neg_tail: [u8; 147] = "trait TReq { machine op(x: u64) -> u64 ensures result == 1; } SImpl satisfies TReq { machine op(x: u64) -> u64 { x } } machine main() -> u64 { 42 }";
-            let slen_n: u64 = match p0 <= 11000 { true -> copy_tail_12k(@mutable src, p0, @neg_tail[..], 0), _ -> 0 };
-            |lex|::reset_tokens(ts);
-            |arena|::reset_program(prog);
-            ir.ok = true; ir.err_kind = 0; ir.err_pos = 0;
-            cs.ok = true; cs.err_kind = 0; cs.err_pos = 0;
-            let neg_chk: bool = match slen_n > 0 && slen_n <= 12288 {
-                true -> |cli|::cli_check_source(@src[0..slen_n], ts, prog, @mutable ir, @mutable cs),
-                _ -> true
-            };
-            let neg_ok: bool = !neg_chk && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_CONTRACT_MISMATCH && prog.decl_count > 520;
+    // 1. Wrong ensures (`result == 2` vs `result == 1`) -> CHK_TRAIT_CONTRACT_MISMATCH (36)
+    let s_ens: @[u8] = "data SImpl { v: u64; } SImpl satisfies TReq { machine op(x: u64) -> u64 ensures result == 2 { 2 } }";
+    let ok_ens: bool = !run_sidx_sat_case(s_ens, ts, prog, @sidx) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_CONTRACT_MISMATCH;
 
-            let pos_tail: [u8; 167] = "trait TReq { machine op(x: u64) -> u64 ensures result == 1; } SImpl satisfies TReq { machine op(x: u64) -> u64 ensures result == 1 { 1 } } machine main() -> u64 { 42 }";
-            let slen_p: u64 = match p0 <= 11000 { true -> copy_tail_12k(@mutable src, p0, @pos_tail[..], 0), _ -> 0 };
-            |lex|::reset_tokens(ts);
-            |arena|::reset_program(prog);
-            ir.ok = true; ir.err_kind = 0; ir.err_pos = 0;
-            cs.ok = true; cs.err_kind = 0; cs.err_pos = 0;
-            let pos_chk: bool = match slen_p > 0 && slen_p <= 12288 {
-                true -> |cli|::cli_check_source(@src[0..slen_p], ts, prog, @mutable ir, @mutable cs),
-                _ -> false
-            };
-            let pos_ok: bool = pos_chk && prog.ok && cs.ok && prog.decl_count > 520;
-            |lex|::reset_tokens(ts);
-            |arena|::reset_program(prog);
-            neg_ok && pos_ok
-        }
+    // 2. Wrong scalar return type (`-> u8` vs `-> u64`) -> CHK_TRAIT_SIG_MISMATCH (35)
+    let r_ret_only: @[u8] = "data SImpl { v: u64; } SImpl satisfies TReq { machine op(x: u64) -> u8 ensures result == 1 { 1 } }";
+    let ok_ret: bool = !run_sidx_sat_case(r_ret_only, ts, prog, @sidx) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_SIG_MISMATCH;
 
-        machine run_sidx_sat_case(
-            src: @[u8],
-            ts: @mutable |lex|::TokenStream,
-            prog: @mutable |pops|::ProgramArena,
-            sidx: @|pops|::StreamDeclIndex
-        ) -> bool terminates? {
-            |lex|::reset_tokens(ts);
-            let fid: u64 = |index|::begin_stream_file_batch(src, 0, 0, 0, 0, 0, src.length, prog);
-            let ok_lex: bool = fid > 0 && |lex|::lex_slice(src, ts);
-            let ok_scan: bool = ok_lex && |index|::scan_declarations(src, ts, prog);
-            let ok_fin: bool = ok_scan && |index|::finish_stream_file_batch(src, fid, ts, prog);
-            ok_fin && |index|::validate_stream_sat_sidx(src, prog, sidx)
-        }
+    // 3. Wrong non-scalar return type (`BoxB` vs `BoxA`) -> CHK_TRAIT_SIG_MISMATCH (35)
+    let s_aret: @[u8] = "data BoxB [copy] { v: u64; } data SImpl { v: u64; } SImpl satisfies TBox { machine make() -> BoxB { BoxB { v: 1 } } }";
+    let ok_aret: bool = !run_sidx_sat_case(s_aret, ts, prog, @sidx) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_SIG_MISMATCH;
 
-        machine neg_stream_sat_sidx(
-            ts: @mutable |lex|::TokenStream,
-            prog: @mutable |pops|::ProgramArena
-        ) -> bool terminates? {
-            mutable sidx: |pops|::StreamDeclIndex;
-            |lex|::reset_tokens(ts);
-            |arena|::reset_program(prog);
-            |arena|::reset_stream_decl_index(@mutable sidx);
+    // 4. Wrong parameter type (`x: bool` vs `x: u64`) -> CHK_TRAIT_SIG_MISMATCH (35)
+    let s_pty: @[u8] = "data SImpl { v: u64; } SImpl satisfies TReq { machine op(x: bool) -> u64 ensures result == 1 { 1 } }";
+    let ok_pty: bool = !run_sidx_sat_case(s_pty, ts, prog, @sidx) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_SIG_MISMATCH;
 
-            let t_src: @[u8] = "public data BoxA [copy] { v: u64; } public data BoxB [copy] { v: u64; } public trait TReq { machine op(x: u64) -> u64 ensures result == 1; } public trait TBox { machine make() -> BoxA; }";
-            let t_ok: bool = |index|::scan_file(t_src, ts, prog) && prog.ok;
-            |arena|::stream_decl_record_batch(t_src, prog, 0, 1, true, @mutable sidx);
+    // 5. Undefined trait (`NoSuchTrait`) -> CHK_TRAIT_IMPL_MISMATCH (37)
+    let s_undef: @[u8] = "data SImpl { v: u64; } SImpl satisfies NoSuchTrait { machine op(x: u64) -> u64 { x } }";
+    let ok_undef: bool = !run_sidx_sat_case(s_undef, ts, prog, @sidx) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH;
 
-            // 1. Wrong ensures (`result == 2` vs `result == 1`) -> CHK_TRAIT_CONTRACT_MISMATCH (36)
-            let s_ens: @[u8] = "data SImpl { v: u64; } SImpl satisfies TReq { machine op(x: u64) -> u64 ensures result == 2 { 2 } }";
-            let ok_ens: bool = !run_sidx_sat_case(s_ens, ts, prog, @sidx) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_CONTRACT_MISMATCH;
+    // 6. Positive twin matching signature and ensures -> accepted
+    let s_pos: @[u8] = "data SImpl { v: u64; } SImpl satisfies TReq { machine op(x: u64) -> u64 ensures result == 1 { let _u: u64 = x; 1 } }";
+    let ok_pos: bool = run_sidx_sat_case(s_pos, ts, prog, @sidx) && prog.ok;
 
-            // 2. Wrong scalar return type (`-> u8` vs `-> u64`) -> CHK_TRAIT_SIG_MISMATCH (35)
-            let r_ret_only: @[u8] = "data SImpl { v: u64; } SImpl satisfies TReq { machine op(x: u64) -> u8 ensures result == 1 { 1 } }";
-            let ok_ret: bool = !run_sidx_sat_case(r_ret_only, ts, prog, @sidx) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_SIG_MISMATCH;
+    // 7. Generic streaming trait & cross-module type identity tests
+    |lex|::reset_tokens(ts);
+    |arena|::reset_program(prog);
+    |arena|::reset_stream_decl_index(@mutable sidx);
+    let t_path: @[u8] = "t.omg";
+    let oth_path: @[u8] = "oth.omg";
+    let fhash_t: u32 = |arena|::fnv1a_span32(t_path, 0, t_path.length);
+    let fhash_oth: u32 = |arena|::fnv1a_span32(oth_path, 0, oth_path.length);
+    let tg_src: @[u8] = "public data BoxA [copy] { v: u64; } public data BoxB [copy] { v: u64; } public trait TReqM { machine op(x: BoxA) -> u64; } public trait TGen<T> { machine op(x: u64, y: T) -> T; machine box_op(x: T) -> BoxA; } public trait TPair<A, B> { machine first(a: A, b: B) -> A; }";
+    let tg_ok: bool = |index|::scan_file(tg_src, ts, prog) && prog.ok;
+    |arena|::stream_decl_record_batch(tg_src, prog, 0, fhash_t, true, @mutable sidx);
+    let oth_src: @[u8] = "public data BoxA [copy] { b: bool; }";
+    let oth_ok: bool = |index|::scan_file(oth_src, ts, prog) && prog.ok;
+    |arena|::stream_decl_record_batch(oth_src, prog, 0, fhash_oth, true, @mutable sidx);
 
-            // 3. Wrong non-scalar return type (`BoxB` vs `BoxA`) -> CHK_TRAIT_SIG_MISMATCH (35)
-            let s_aret: @[u8] = "data BoxB [copy] { v: u64; } data SImpl { v: u64; } SImpl satisfies TBox { machine make() -> BoxB { BoxB { v: 1 } } }";
-            let ok_aret: bool = !run_sidx_sat_case(s_aret, ts, prog, @sidx) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_SIG_MISMATCH;
+    // 7a. Generic wrong scalar param (`x: bool` vs `x: u64`) -> CHK_TRAIT_SIG_MISMATCH (35)
+    let g_bad_p: @[u8] = "use t.omg as t; data SImpl { v: u64; } SImpl satisfies |t|::TGen<u64> { machine op(x: bool, y: u64) -> u64 { 1 } machine box_op(x: u64) -> |t|::BoxA { |t|::BoxA { v: x } } }";
+    let ok_gbp: bool = !run_sidx_sat_case(g_bad_p, ts, prog, @sidx) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_SIG_MISMATCH;
 
-            // 4. Wrong parameter type (`x: bool` vs `x: u64`) -> CHK_TRAIT_SIG_MISMATCH (35)
-            let s_pty: @[u8] = "data SImpl { v: u64; } SImpl satisfies TReq { machine op(x: bool) -> u64 ensures result == 1 { 1 } }";
-            let ok_pty: bool = !run_sidx_sat_case(s_pty, ts, prog, @sidx) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_SIG_MISMATCH;
+    // 7b. Generic wrong T substitution (`y: bool -> bool` for `T = u64`) -> CHK_TRAIT_SIG_MISMATCH (35)
+    let g_bad_t: @[u8] = "use t.omg as t; data SImpl { v: u64; } SImpl satisfies |t|::TGen<u64> { machine op(x: u64, y: bool) -> bool { y } machine box_op(x: u64) -> |t|::BoxA { |t|::BoxA { v: x } } }";
+    let ok_gbt: bool = !run_sidx_sat_case(g_bad_t, ts, prog, @sidx) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_SIG_MISMATCH;
 
-            // 5. Undefined trait (`NoSuchTrait`) -> CHK_TRAIT_IMPL_MISMATCH (37)
-            let s_undef: @[u8] = "data SImpl { v: u64; } SImpl satisfies NoSuchTrait { machine op(x: u64) -> u64 { x } }";
-            let ok_undef: bool = !run_sidx_sat_case(s_undef, ts, prog, @sidx) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_IMPL_MISMATCH;
+    // 7c. Generic wrong non-scalar return (`BoxB` vs `BoxA`) -> CHK_TRAIT_SIG_MISMATCH (35)
+    let g_bad_ret: @[u8] = "use t.omg as t; data SImpl { v: u64; } SImpl satisfies |t|::TGen<u64> { machine op(x: u64, y: u64) -> u64 { x } machine box_op(x: u64) -> |t|::BoxB { |t|::BoxB { v: x } } }";
+    let ok_gbr: bool = !run_sidx_sat_case(g_bad_ret, ts, prog, @sidx) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_SIG_MISMATCH;
 
-            // 6. Positive twin matching signature and ensures -> accepted
-            let s_pos: @[u8] = "data SImpl { v: u64; } SImpl satisfies TReq { machine op(x: u64) -> u64 ensures result == 1 { let _u: u64 = x; 1 } }";
-            let ok_pos: bool = run_sidx_sat_case(s_pos, ts, prog, @sidx) && prog.ok;
+    // 7d. Generic positive twin (`TGen<u64>` + multi-param `TPair<u64, bool>`) -> accepted
+    let g_pos: @[u8] = "use t.omg as t; data SImpl { v: u64; } SImpl satisfies |t|::TGen<u64> { machine op(x: u64, y: u64) -> u64 { x } machine box_op(x: u64) -> |t|::BoxA { |t|::BoxA { v: x } } } data SImpl2 { v: u64; } SImpl2 satisfies |t|::TPair<u64, bool> { machine first(a: u64, b: bool) -> u64 { a } }";
+    let ok_gpos: bool = run_sidx_sat_case(g_pos, ts, prog, @sidx) && prog.ok;
 
-            // 7. Generic streaming trait & cross-module type identity tests
-            |lex|::reset_tokens(ts);
-            |arena|::reset_program(prog);
-            |arena|::reset_stream_decl_index(@mutable sidx);
-            let t_path: @[u8] = "t.omg";
-            let oth_path: @[u8] = "oth.omg";
-            let fhash_t: u32 = |arena|::fnv1a_span32(t_path, 0, t_path.length);
-            let fhash_oth: u32 = |arena|::fnv1a_span32(oth_path, 0, oth_path.length);
-            let tg_src: @[u8] = "public data BoxA [copy] { v: u64; } public data BoxB [copy] { v: u64; } public trait TReqM { machine op(x: BoxA) -> u64; } public trait TGen<T> { machine op(x: u64, y: T) -> T; machine box_op(x: T) -> BoxA; } public trait TPair<A, B> { machine first(a: A, b: B) -> A; }";
-            let tg_ok: bool = |index|::scan_file(tg_src, ts, prog) && prog.ok;
-            |arena|::stream_decl_record_batch(tg_src, prog, 0, fhash_t, true, @mutable sidx);
-            let oth_src: @[u8] = "public data BoxA [copy] { b: bool; }";
-            let oth_ok: bool = |index|::scan_file(oth_src, ts, prog) && prog.ok;
-            |arena|::stream_decl_record_batch(oth_src, prog, 0, fhash_oth, true, @mutable sidx);
+    // 8. Cross-module same-named struct collision (`|oth|::BoxA` vs `|t|::BoxA`) -> CHK_TRAIT_SIG_MISMATCH (35) + positive twin
+    let xm_neg: @[u8] = "use t.omg as t; use oth.omg as oth; data SImpl { v: u64; } SImpl satisfies |t|::TReqM { machine op(x: |oth|::BoxA) -> u64 { 1 } }";
+    let ok_xm_neg: bool = !run_sidx_sat_case(xm_neg, ts, prog, @sidx) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_SIG_MISMATCH;
 
-            // 7a. Generic wrong scalar param (`x: bool` vs `x: u64`) -> CHK_TRAIT_SIG_MISMATCH (35)
-            let g_bad_p: @[u8] = "use t.omg as t; data SImpl { v: u64; } SImpl satisfies |t|::TGen<u64> { machine op(x: bool, y: u64) -> u64 { 1 } machine box_op(x: u64) -> |t|::BoxA { |t|::BoxA { v: x } } }";
-            let ok_gbp: bool = !run_sidx_sat_case(g_bad_p, ts, prog, @sidx) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_SIG_MISMATCH;
+    let xm_pos: @[u8] = "use t.omg as t; use oth.omg as oth; data SImpl { v: u64; } SImpl satisfies |t|::TReqM { machine op(x: |t|::BoxA) -> u64 { x.v } }";
+    let ok_xm_pos: bool = run_sidx_sat_case(xm_pos, ts, prog, @sidx) && prog.ok;
 
-            // 7b. Generic wrong T substitution (`y: bool -> bool` for `T = u64`) -> CHK_TRAIT_SIG_MISMATCH (35)
-            let g_bad_t: @[u8] = "use t.omg as t; data SImpl { v: u64; } SImpl satisfies |t|::TGen<u64> { machine op(x: u64, y: bool) -> bool { y } machine box_op(x: u64) -> |t|::BoxA { |t|::BoxA { v: x } } }";
-            let ok_gbt: bool = !run_sidx_sat_case(g_bad_t, ts, prog, @sidx) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_SIG_MISMATCH;
+    |lex|::reset_tokens(ts);
+    |arena|::reset_program(prog);
+    t_ok && ok_ens && ok_ret && ok_aret && ok_pty && ok_undef && ok_pos && tg_ok && oth_ok && ok_gbp && ok_gbt && ok_gbr && ok_gpos && ok_xm_neg
+        && ok_xm_pos
+}
 
-            // 7c. Generic wrong non-scalar return (`BoxB` vs `BoxA`) -> CHK_TRAIT_SIG_MISMATCH (35)
-            let g_bad_ret: @[u8] = "use t.omg as t; data SImpl { v: u64; } SImpl satisfies |t|::TGen<u64> { machine op(x: u64, y: u64) -> u64 { x } machine box_op(x: u64) -> |t|::BoxB { |t|::BoxB { v: x } } }";
-            let ok_gbr: bool = !run_sidx_sat_case(g_bad_ret, ts, prog, @sidx) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_SIG_MISMATCH;
+machine neg_arr_dom_idx(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
+    mutable ir: |psi|::TerminalMachine;
+    mutable cs: |cst|::CheckState;
 
-            // 7d. Generic positive twin (`TGen<u64>` + multi-param `TPair<u64, bool>`) -> accepted
-            let g_pos: @[u8] = "use t.omg as t; data SImpl { v: u64; } SImpl satisfies |t|::TGen<u64> { machine op(x: u64, y: u64) -> u64 { x } machine box_op(x: u64) -> |t|::BoxA { |t|::BoxA { v: x } } } data SImpl2 { v: u64; } SImpl2 satisfies |t|::TPair<u64, bool> { machine first(a: u64, b: bool) -> u64 { a } }";
-            let ok_gpos: bool = run_sidx_sat_case(g_pos, ts, prog, @sidx) && prog.ok;
+    let neg_read: @[u8] = "domain [u64; 4]::Aligned; machine read_bad(a: @[u64; 4] in Aligned) -> u64 { a[0] } machine main() -> u64 { 0 }";
+    |lex|::reset_tokens(ts);
+    |arena|::reset_program(prog);
+    ir.ok = true;
+    ir.err_kind = 0;
+    ir.err_pos = 0;
+    cs.ok = true;
+    cs.err_kind = 0;
+    cs.err_pos = 0;
+    let nr_ok: bool = !|cli|::cli_check_source(neg_read, ts, prog, @mutable ir, @mutable cs) && !ir.ok && ir.err_kind == |arena|::CHK_DOMAIN_MISMATCH;
 
-            // 8. Cross-module same-named struct collision (`|oth|::BoxA` vs `|t|::BoxA`) -> CHK_TRAIT_SIG_MISMATCH (35) + positive twin
-            let xm_neg: @[u8] = "use t.omg as t; use oth.omg as oth; data SImpl { v: u64; } SImpl satisfies |t|::TReqM { machine op(x: |oth|::BoxA) -> u64 { 1 } }";
-            let ok_xm_neg: bool = !run_sidx_sat_case(xm_neg, ts, prog, @sidx) && !prog.ok && prog.err_kind == |arena|::CHK_TRAIT_SIG_MISMATCH;
+    let neg_write: @[u8] = "domain [u64; 4]::Aligned; machine write_bad(a: @mutable [u64; 4] in Aligned) { a[0] = 42; } machine main() -> u64 { 0 }";
+    |lex|::reset_tokens(ts);
+    |arena|::reset_program(prog);
+    ir.ok = true;
+    ir.err_kind = 0;
+    ir.err_pos = 0;
+    cs.ok = true;
+    cs.err_kind = 0;
+    cs.err_pos = 0;
+    let nw_ok: bool = !|cli|::cli_check_source(neg_write, ts, prog, @mutable ir, @mutable cs) && !ir.ok && ir.err_kind == |arena|::CHK_DOMAIN_MISMATCH;
 
-            let xm_pos: @[u8] = "use t.omg as t; use oth.omg as oth; data SImpl { v: u64; } SImpl satisfies |t|::TReqM { machine op(x: |t|::BoxA) -> u64 { x.v } }";
-            let ok_xm_pos: bool = run_sidx_sat_case(xm_pos, ts, prog, @sidx) && prog.ok;
+    let pos_read: @[u8] = "domain [u64; 4]::Aligned; machine read_ok(a: @[u64; 4] in Aligned) -> u64 { let b: @[u64; 4] = a as -Aligned; b[0] } machine main() -> u64 { 0 }";
+    |lex|::reset_tokens(ts);
+    |arena|::reset_program(prog);
+    ir.ok = true;
+    ir.err_kind = 0;
+    ir.err_pos = 0;
+    cs.ok = true;
+    cs.err_kind = 0;
+    cs.err_pos = 0;
+    let pr_ok: bool = |cli|::cli_check_source(pos_read, ts, prog, @mutable ir, @mutable cs) && prog.ok && cs.ok;
 
-            |lex|::reset_tokens(ts);
-            |arena|::reset_program(prog);
-            t_ok && ok_ens && ok_ret && ok_aret && ok_pty && ok_undef && ok_pos
-                && tg_ok && oth_ok && ok_gbp && ok_gbt && ok_gbr && ok_gpos && ok_xm_neg && ok_xm_pos
-        }
-
-        machine neg_arr_dom_idx(
-            ts: @mutable |lex|::TokenStream,
-            prog: @mutable |pops|::ProgramArena
-        ) -> bool terminates? {
-            mutable ir: |fir|::FlatIR;
-            mutable cs: |cst|::CheckState;
-
-            let neg_read: @[u8] = "domain [u64; 4]::Aligned; machine read_bad(a: @[u64; 4] in Aligned) -> u64 { a[0] } machine main() -> u64 { 0 }";
-            |lex|::reset_tokens(ts); |arena|::reset_program(prog);
-            ir.ok = true; ir.err_kind = 0; ir.err_pos = 0;
-            cs.ok = true; cs.err_kind = 0; cs.err_pos = 0;
-            let nr_ok: bool = !|cli|::cli_check_source(neg_read, ts, prog, @mutable ir, @mutable cs) && !ir.ok && ir.err_kind == |arena|::CHK_DOMAIN_MISMATCH;
-
-            let neg_write: @[u8] = "domain [u64; 4]::Aligned; machine write_bad(a: @mutable [u64; 4] in Aligned) { a[0] = 42; } machine main() -> u64 { 0 }";
-            |lex|::reset_tokens(ts); |arena|::reset_program(prog);
-            ir.ok = true; ir.err_kind = 0; ir.err_pos = 0;
-            cs.ok = true; cs.err_kind = 0; cs.err_pos = 0;
-            let nw_ok: bool = !|cli|::cli_check_source(neg_write, ts, prog, @mutable ir, @mutable cs) && !ir.ok && ir.err_kind == |arena|::CHK_DOMAIN_MISMATCH;
-
-            let pos_read: @[u8] = "domain [u64; 4]::Aligned; machine read_ok(a: @[u64; 4] in Aligned) -> u64 { let b: @[u64; 4] = a as -Aligned; b[0] } machine main() -> u64 { 0 }";
-            |lex|::reset_tokens(ts); |arena|::reset_program(prog);
-            ir.ok = true; ir.err_kind = 0; ir.err_pos = 0;
-            cs.ok = true; cs.err_kind = 0; cs.err_pos = 0;
-            let pr_ok: bool = |cli|::cli_check_source(pos_read, ts, prog, @mutable ir, @mutable cs) && prog.ok && cs.ok;
-
-            |lex|::reset_tokens(ts);
-            |arena|::reset_program(prog);
-            nr_ok && nw_ok && pr_ok
-        }
+    |lex|::reset_tokens(ts);
+    |arena|::reset_program(prog);
+    nr_ok && nw_ok && pr_ok
+}
 
 // --- Group 3: `.psi` Section 6 Package Interface Summary round-trip & ABI mismatch refusal ---
 
-machine g3_psi_sec6_summary(prog: @mutable |pops|::ProgramArena) -> bool terminates? {
+machine g3_psi_sec6_summary(
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
     mutable m: |pw_cod|::PsiModule;
     mutable m_dec: |pw_cod|::PsiModule;
     mutable buf: |pw_cod|::PsiBuffer;
@@ -698,61 +959,91 @@ machine g3_psi_sec6_summary(prog: @mutable |pops|::ProgramArena) -> bool termina
 
     |arena|::reset_program(prog);
     prog.ok = true;
-    |psi|::reset_psi_module(@mutable m);
+    |psi_wire|::reset_psi_module(@mutable m);
     m.entry_machine_id = 0;
     m.ok = true;
 
-    |psi|::reset_psi_summary(@mutable sum_in);
+    |psi_wire|::reset_psi_summary(@mutable sum_in);
     sum_in.pkg_name_hash = 123456789u64;
     sum_in.abi_hash = 987654321012345u64;
     sum_in.content_blake3[0] = 171;
     sum_in.content_blake3[31] = 205;
-    let add1: bool = |psi|::psi_summary_add_decl(@mutable sum_in, |pw_cod|::PsiPublicDeclSummary {
-        decl_id: 1, name_hash: 111111u64, kind: |arena|::DECL_MACHINE, ret_type: 5,
-        param_count: 2, field_count: 0, contract_mask: 3, effect_mask: 4, wcsu_bytes: 128, write_frame_mask: 1
-    });
-    let add2: bool = |psi|::psi_summary_add_decl(@mutable sum_in, |pw_cod|::PsiPublicDeclSummary {
-        decl_id: 2, name_hash: 222222u64, kind: |arena|::DECL_DATA, ret_type: 0,
-        param_count: 0, field_count: 4, contract_mask: 0, effect_mask: 0, wcsu_bytes: 0, write_frame_mask: 0
-    });
+    let add1: bool = |psi_wire|::psi_summary_add_decl(
+        @mutable sum_in,
+        |pw_cod|::PsiPublicDeclSummary {
+            decl_id: 1,
+            name_hash: 111111u64,
+            kind: |arena|::DECL_MACHINE,
+            ret_type: 5,
+            param_count: 2,
+            field_count: 0,
+            contract_mask: 3,
+            effect_mask: 4,
+            wcsu_bytes: 128,
+            write_frame_mask: 1
+        }
+    );
+    let add2: bool = |psi_wire|::psi_summary_add_decl(
+        @mutable sum_in,
+        |pw_cod|::PsiPublicDeclSummary {
+            decl_id: 2,
+            name_hash: 222222u64,
+            kind: |arena|::DECL_DATA,
+            ret_type: 0,
+            param_count: 0,
+            field_count: 4,
+            contract_mask: 0,
+            effect_mask: 0,
+            wcsu_bytes: 0,
+            write_frame_mask: 0
+        }
+    );
     sum_in.ok = add1 && add2;
 
     // Positive: encode with Section 6 & decode with matching ABI hash
-    let enc_ok: bool = |psi|::encode_psi_with_summary(prog, @m, @sum_in, @mutable buf);
-    let dec_ok: bool = enc_ok && |psi|::load_psi_interface_summary(@mutable buf, 65536, 987654321012345u64, @mutable m_dec, @mutable sum_out);
-    let pos_ok: bool = dec_ok && sum_out.ok
-        && sum_out.pkg_name_hash == 123456789u64
-        && sum_out.abi_hash == 987654321012345u64
-        && sum_out.content_blake3[0] == 171
-        && sum_out.content_blake3[31] == 205
-        && sum_out.decl_count == 2
-        && sum_out.decls[0].wcsu_bytes == 128
-        && sum_out.decls[1].field_count == 4;
+    let enc_ok: bool = |psi_wire|::encode_psi_with_summary(prog, @m, @sum_in, @mutable buf);
+    let dec_ok: bool = enc_ok && |psi_wire|::load_psi_interface_summary(@mutable buf, 65536, 987654321012345u64, @mutable m_dec, @mutable sum_out);
+    let pos_ok: bool = dec_ok && sum_out.ok && sum_out.pkg_name_hash == 123456789u64 && sum_out.abi_hash == 987654321012345u64 && sum_out.content_blake3[0] == 171
+        && sum_out.content_blake3[31] == 205 && sum_out.decl_count == 2 && sum_out.decls[0].wcsu_bytes == 128 && sum_out.decls[1].field_count == 4;
 
     // Negative twin A: ABI hash mismatch fails closed with PSI_ERR_SUMMARY_ABI
-    let dec_bad_abi: bool = |psi|::load_psi_interface_summary(@mutable buf, 65536, 111111111u64, @mutable m_dec, @mutable sum_out);
-    let neg_abi: bool = !dec_bad_abi && !sum_out.ok && sum_out.err_code == |psi|::PSI_ERR_SUMMARY_ABI;
+    let dec_bad_abi: bool = |psi_wire|::load_psi_interface_summary(@mutable buf, 65536, 111111111u64, @mutable m_dec, @mutable sum_out);
+    let neg_abi: bool = !dec_bad_abi && !sum_out.ok && sum_out.err_code == |psi_wire|::PSI_ERR_SUMMARY_ABI;
 
     // Negative twin B: M14–M19 plain decoder still rejects trailing Section 6 bytes (strict backward compat)
-    let plain_reject: bool = !|psi|::decode_psi_module(@mutable buf, 65536, @mutable m_dec) && m_dec.err_code == |psi|::PSI_ERR_TRAILING;
+    let plain_reject: bool = !|psi_wire|::decode_psi_module(@mutable buf, 65536, @mutable m_dec) && m_dec.err_code == |psi_wire|::PSI_ERR_TRAILING;
 
     // Positive compat: plain encode_psi_module decodes cleanly via decode_psi_module
-    let plain_ok: bool = |psi|::encode_psi_module(prog, @m, @mutable buf) && |psi|::decode_psi_module(@mutable buf, 65536, @mutable m_dec);
+    let plain_ok: bool = |psi_wire|::encode_psi_module(prog, @m, @mutable buf) && |psi_wire|::decode_psi_module(@mutable buf, 65536, @mutable m_dec);
 
     pos_ok && neg_abi && plain_reject && plain_ok
 }
 
 // --- Group 4: Zero-re-lexing cross-package import & topological OutputView linker ---
 
-machine g4_zero_relex_cross_pkg_link() -> bool terminates? {
+machine g4_zero_relex_cross_pkg_link(
+) -> bool
+    terminates?
+{
     mutable sum: |pw_cod|::PsiInterfaceSummary;
-    |psi|::reset_psi_summary(@mutable sum);
+    |psi_wire|::reset_psi_summary(@mutable sum);
     sum.pkg_name_hash = 42u64;
     sum.abi_hash = 777777u64;
-    let a1: bool = |psi|::psi_summary_add_decl(@mutable sum, |pw_cod|::PsiPublicDeclSummary {
-        decl_id: 1, name_hash: 55555u64, kind: |arena|::DECL_MACHINE, ret_type: 5,
-        param_count: 1, field_count: 0, contract_mask: 1, effect_mask: 0, wcsu_bytes: 64, write_frame_mask: 0
-    });
+    let a1: bool = |psi_wire|::psi_summary_add_decl(
+        @mutable sum,
+        |pw_cod|::PsiPublicDeclSummary {
+            decl_id: 1,
+            name_hash: 55555u64,
+            kind: |arena|::DECL_MACHINE,
+            ret_type: 5,
+            param_count: 1,
+            field_count: 0,
+            contract_mask: 1,
+            effect_mask: 0,
+            wcsu_bytes: 64,
+            write_frame_mask: 0
+        }
+    );
     sum.ok = a1;
 
     // Import upstream summary directly into downstream ProgramView (zero re-lexing / re-checking!)
@@ -760,33 +1051,67 @@ machine g4_zero_relex_cross_pkg_link() -> bool terminates? {
     mutable hashes: [u64; 32];
     mutable buckets: [u32; 64];
     mutable pv: |slab|::ProgramView = |slab|::prog_view_init(|slab|::SLAB_MODE_STACK, 32, 64, 0);
-    let imp_rc: u8 = |psi|::import_summary_into_program_view(@sum, 777777u64, @mutable pv, @mutable kinds[..], @mutable hashes[..], @mutable buckets[..]);
+    let imp_rc: u8 = |psi_wire|::import_summary_into_program_view(@sum, 777777u64, @mutable pv, @mutable kinds[..], @mutable hashes[..], @mutable buckets[..]);
     let imp_ok: bool = imp_rc == 0 && |slab|::prog_view_lookup_hash(@pv, @hashes[..], @buckets[..], 55555u64) == 1;
 
     // Negative twin A: ABI mismatch refused with CHK_PSI_SUMMARY_ABI
-    let imp_bad: u8 = |psi|::import_summary_into_program_view(@sum, 999999u64, @mutable pv, @mutable kinds[..], @mutable hashes[..], @mutable buckets[..]);
+    let imp_bad: u8 = |psi_wire|::import_summary_into_program_view(@sum, 999999u64, @mutable pv, @mutable kinds[..], @mutable hashes[..], @mutable buckets[..]);
 
     // Topological cross-package linker: Pkg A (16B, export at off 0) + Pkg B (8B, E8 rel32 at local pos 1)
-    let pkg_a: [u8; 16] = [144, 144, 144, 144, 144, 144, 144, 144, 144, 144, 144, 144, 144, 144, 144, 195];
-    let pkg_b: [u8; 8]  = [232, 0, 0, 0, 0, 144, 144, 195]; // call rel32 at local offset 1 (global offset 17, next_pc = 21 -> target 0 => rel = -21 = 0xFFFFFFEB)
+    let pkg_a: [u8; 16] = [
+        144,
+        144,
+        144,
+        144,
+        144,
+        144,
+        144,
+        144,
+        144,
+        144,
+        144,
+        144,
+        144,
+        144,
+        144,
+        195
+    ];
+    let pkg_b: [u8; 8] = [232, 0, 0, 0, 0, 144, 144, 195]; // call rel32 at local offset 1 (global offset 17, next_pc = 21 -> target 0 => rel = -21 = 0xFFFFFFEB)
     let exp_h: [u64; 1] = [55555u64];
     let exp_o: [u64; 1] = [0u64];
     let fix_p: [u64; 1] = [1u64];
     let fix_h: [u64; 1] = [55555u64];
     mutable out_bytes: [u8; 64];
     mutable ov: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 64, 8, 0);
-    let link_rc: u8 = |psi|::link_psi_packages_into_output(
-        @pkg_a[..], @pkg_b[..], @exp_h[..], @exp_o[..], 1, @fix_p[..], @fix_h[..], 1, @mutable ov, @mutable out_bytes[..]
+    let link_rc: u8 = |psi_wire|::link_psi_packages_into_output(
+        @pkg_a[..],
+        @pkg_b[..],
+        @exp_h[..],
+        @exp_o[..],
+        1,
+        @fix_p[..],
+        @fix_h[..],
+        1,
+        @mutable ov,
+        @mutable out_bytes[..]
     );
     // -21 in 32-bit two's complement = 0xFFFFFFEB -> [235, 255, 255, 255]
-    let link_ok: bool = link_rc == 0 && ov.len == 24
-        && out_bytes[17] == 235 && out_bytes[18] == 255 && out_bytes[19] == 255 && out_bytes[20] == 255;
+    let link_ok: bool = link_rc == 0 && ov.len == 24 && out_bytes[17] == 235 && out_bytes[18] == 255 && out_bytes[19] == 255 && out_bytes[20] == 255;
 
     // Negative twin B: unresolved cross-package symbol fails closed with CHK_PSI_LINK_UNRESOLVED
     let bad_h: [u64; 1] = [88888u64];
     mutable ov_bad: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_STACK, 64, 8, 0);
-    let link_bad: u8 = |psi|::link_psi_packages_into_output(
-        @pkg_a[..], @pkg_b[..], @exp_h[..], @exp_o[..], 1, @fix_p[..], @bad_h[..], 1, @mutable ov_bad, @mutable out_bytes[..]
+    let link_bad: u8 = |psi_wire|::link_psi_packages_into_output(
+        @pkg_a[..],
+        @pkg_b[..],
+        @exp_h[..],
+        @exp_o[..],
+        1,
+        @fix_p[..],
+        @bad_h[..],
+        1,
+        @mutable ov_bad,
+        @mutable out_bytes[..]
     );
 
     imp_ok && imp_bad == |arena|::CHK_PSI_SUMMARY_ABI && link_ok && link_bad == |arena|::CHK_PSI_LINK_UNRESOLVED
@@ -794,7 +1119,11 @@ machine g4_zero_relex_cross_pkg_link() -> bool terminates? {
 
 // --- Group 5: Dynamic >64 KiB `.text` + `.rdata` PE64 & ELF64 + Win64 `__chkstk` ---
 
-machine g5_dynamic_pe64_elf64_chkstk(out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+machine g5_dynamic_pe64_elf64_chkstk(
+    out: @mutable |obuf|::OutputBuffer
+) -> bool
+    terminates?
+{
     // Leaf-allocated compact code (4096 B) + 12 KiB image buffer (reused for PE64 then ELF64)
     mutable code: [u8; 4096];
     code[0] = 195; // ret
@@ -811,93 +1140,173 @@ machine g5_dynamic_pe64_elf64_chkstk(out: @mutable |obuf|::OutputBuffer) -> bool
     mutable pe_view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_EXTENT, 12288, 10);
     let pe_lay: |pe64|::Pe64DynamicLayout = |pe64|::emit_pe64_dynamic(@code[..], 4096, 0, @rdata[..], 47, 65536, @mutable pe_view, @mutable img_buf[..]);
     let ts_zero: bool = img_buf[136] == 0 && img_buf[137] == 0 && img_buf[138] == 0 && img_buf[139] == 0;
-    let pe_ok: bool = pe_lay.ok && pe_view.ok
-        && pe_lay.text_vsize == 8192        // 0x2000 (2 pages)
-        && img_buf[0] == 77 && img_buf[1] == 90
-        && img_buf[134] == 4                // NumberOfSections = 4
-        && ts_zero
-        && byte_at(@img_buf[..], pe_lay.rdata_file as u64) == 79; // 'O' from .rdata
+    let pe_ok: bool = pe_lay.ok && pe_view.ok && pe_lay.text_vsize == 8192 // 0x2000 (2 pages)
+        && img_buf[0] == 77 && img_buf[1] == 90 && img_buf[134] == 4 // NumberOfSections = 4
+        && ts_zero && byte_at(@img_buf[..], pe_lay.rdata_file as u64) == 79; // 'O' from .rdata
 
     // Positive B: Emit dynamic ELF64 with .text + .rdata PT_LOAD
     mutable elf_view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_EXTENT, 12288, 11);
     let elf_lay: |elf64|::Elf64DynamicLayout = |elf64|::emit_elf64_dynamic(@code[..], 4096, 0, @rdata[..], 47, @mutable elf_view, @mutable img_buf[..]);
-    let elf_ok: bool = elf_lay.ok && elf_view.ok
-        && elf_lay.text_seg_size == 4286    // 190 + 4096
-        && img_buf[0] == 127 && img_buf[1] == 69 && img_buf[2] == 76 && img_buf[3] == 70
-        && img_buf[56] == 2                 // e_phnum = 2 (code + .rdata)
+    let elf_ok: bool = elf_lay.ok && elf_view.ok && elf_lay.text_seg_size == 4286 // 190 + 4096
+        && img_buf[0] == 127 && img_buf[1] == 69 && img_buf[2] == 76 && img_buf[3] == 70 && img_buf[56] == 2 // e_phnum = 2 (code + .rdata)
         && byte_at(@img_buf[..], elf_lay.rdata_file_off) == 79; // 'O' from .rdata
 
     // Positive C: Win64 __chkstk inline 4 KiB stack-probe prologue for frames >= 4096 B vs fast 11B for < 4096 B
     |emit|::reset_output(out);
     let p_small: bool = |emit|::emit_win64_prologue_checked(out, 256) && out.len == 11;
     |emit|::reset_output(out);
-    let p_large: bool = |emit|::emit_win64_prologue_checked(out, 8192)
-        && out.len == 42
-        && out.bytes[26] == 198 && out.bytes[27] == 4 && out.bytes[28] == 36 && out.bytes[29] == 0; // mov byte [rsp], 0
+    let p_large: bool = |emit|::emit_win64_prologue_checked(out, 8192) && out.len == 42 && out.bytes[26] == 198 && out.bytes[27] == 4 && out.bytes[28] == 36
+        && out.bytes[29] == 0; // mov byte [rsp], 0
 
     // Negative twin: 0-byte code or undersized ImageView fails closed
     let bad_lay: |pe64|::Pe64DynamicLayout = |pe64|::compute_pe64_dynamic_layout(0, 0, 0);
     mutable tiny_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 1024, 0);
     let bad_emit: |pe64|::Pe64DynamicLayout = |pe64|::emit_pe64_dynamic(@code[..], 4096, 0, @rdata[..], 47, 4096, @mutable tiny_v, @mutable img_buf[..]);
 
-    lay80_ok && pe_ok && elf_ok && p_small && p_large && !bad_lay.ok && !bad_emit.ok && !tiny_v.ok
-        && g5_multi_mib_pe64_streaming()
-        && g5_multi_dll_thread_synch_idata()
+    lay80_ok && pe_ok && elf_ok && p_small && p_large && !bad_lay.ok && !bad_emit.ok && !tiny_v.ok && g5_multi_mib_pe64_streaming() && g5_multi_dll_thread_synch_idata()
         && g5_cross_batch_fixup_call_16k()
 
-    machine byte_at(b: @[u8], idx: u64) -> u8 terminates? {
+    machine byte_at(
+        b: @[u8],
+        idx: u64
+    ) -> u8
+        terminates?
+    {
         transition idx < b.length {
             true -> read_b(b, idx),
             _ -> 0
         }
     }
-    machine read_b(b: @[u8], idx: u64) -> u8
-    requires idx < b.length terminates? {
+    machine read_b(
+        b: @[u8],
+        idx: u64
+    ) -> u8
+        requires idx < b.length
+        terminates?
+    {
         b[idx]
     }
 }
 
-machine m20_rd_u8(b: @[u8], off: u64) -> u8 terminates? {
-    transition off < b.length { true -> r(b, off), _ -> 0 }
-    machine r(b: @[u8], off: u64) -> u8 requires off < b.length terminates? { b[off] }
+machine m20_rd_u8(
+    b: @[u8],
+    off: u64
+) -> u8
+    terminates?
+{
+    transition off < b.length {
+        true -> r(b, off),
+        _ -> 0
+    }
+    machine r(
+        b: @[u8],
+        off: u64
+    ) -> u8
+        requires off < b.length
+        terminates?
+    {
+        b[off]
+    }
 }
 
-machine m20_rd_u16(b: @[u8], off: u64) -> u16
-requires off <= 268435456, off + 2 <= b.length terminates? {
+machine m20_rd_u16(
+    b: @[u8],
+    off: u64
+) -> u16
+    requires off <= 268435456, off + 2 <= b.length
+    terminates?
+{
     (b[off] as u16) | ((b[off + 1] as u16) << 8)
 }
 
-machine m20_rd_u32(b: @[u8], off: u64) -> u32 terminates? {
-    transition off <= 268435456 && off + 4 <= b.length { true -> r(b, off), _ -> 0 }
-    machine r(b: @[u8], off: u64) -> u32 requires off <= 268435456, off + 4 <= b.length terminates? {
+machine m20_rd_u32(
+    b: @[u8],
+    off: u64
+) -> u32
+    terminates?
+{
+    transition off <= 268435456 && off + 4 <= b.length {
+        true -> r(b, off),
+        _ -> 0
+    }
+    machine r(
+        b: @[u8],
+        off: u64
+    ) -> u32
+        requires off <= 268435456, off + 4 <= b.length
+        terminates?
+    {
         (b[off] as u32) | ((b[off + 1] as u32) << 8) | ((b[off + 2] as u32) << 16) | ((b[off + 3] as u32) << 24)
     }
 }
 
-machine m20_rd_u64(b: @[u8], off: u64) -> u64 terminates? {
-    transition off <= 268435456 && off + 8 <= b.length { true -> r(b, off), _ -> 0 }
-    machine r(b: @[u8], off: u64) -> u64 requires off <= 268435456, off + 8 <= b.length terminates? {
+machine m20_rd_u64(
+    b: @[u8],
+    off: u64
+) -> u64
+    terminates?
+{
+    transition off <= 268435456 && off + 8 <= b.length {
+        true -> r(b, off),
+        _ -> 0
+    }
+    machine r(
+        b: @[u8],
+        off: u64
+    ) -> u64
+        requires off <= 268435456, off + 8 <= b.length
+        terminates?
+    {
         (m20_rd_u32(b, off) as u64) | ((m20_rd_u32(b, off + 4) as u64) << 32)
     }
 }
 
-machine m20_str_eq_at(b: @[u8], off: u64, want: @[u8]) -> bool terminates? {
+machine m20_str_eq_at(
+    b: @[u8],
+    off: u64,
+    want: @[u8]
+) -> bool
+    terminates?
+{
     transition off <= 268435456 && want.length <= 1024 && off + want.length <= b.length {
         true -> walk(b, off, want, 0),
         _ -> false
     }
-    machine walk(b: @[u8], off: u64, want: @[u8], i: u64) -> bool
-    requires off <= 268435456, want.length <= 1024 terminates? {
-        transition i < want.length { true -> step(b, off, want, i), _ -> true }
+    machine walk(
+        b: @[u8],
+        off: u64,
+        want: @[u8],
+        i: u64
+    ) -> bool
+        requires off <= 268435456, want.length <= 1024
+        terminates?
+    {
+        transition i < want.length {
+            true -> step(b, off, want, i),
+            _ -> true
+        }
     }
-    machine step(b: @[u8], off: u64, want: @[u8], i: u64) -> bool
-    requires off <= 268435456, want.length <= 1024, i < want.length terminates? {
-        transition m20_rd_u8(b, off + i) == want[i] { true -> walk(b, off, want, i + 1), _ -> false }
+    machine step(
+        b: @[u8],
+        off: u64,
+        want: @[u8],
+        i: u64
+    ) -> bool
+        requires off <= 268435456, want.length <= 1024, i < want.length
+        terminates?
+    {
+        transition m20_rd_u8(b, off + i) == want[i] {
+            true -> walk(b, off, want, i + 1),
+            _ -> false
+        }
     }
 }
 
 // Sub-test 5A: Multi-MiB (>2 MiB and 20 MiB .text) streaming PE64 header/section alignment & ImageView growth
-machine g5_multi_mib_pe64_streaming() -> bool terminates? {
+machine g5_multi_mib_pe64_streaming(
+) -> bool
+    terminates?
+{
     mutable spec: |pe64|::PeLinkSpec;
     |pe64|::pe_link_spec_init(|pe64|::PE_SUBSYS_CONSOLE, false, false, @mutable spec);
     mutable imp_map: [u8; 36];
@@ -919,38 +1328,33 @@ machine g5_multi_mib_pe64_streaming() -> bool terminates? {
     let grow_ok: bool = |slab|::img_view_grow_copy(@mutable iv, @hdr_small[..], @mutable hdr_big[..], 1024, e3.id);
     let rel_ok: bool = |slab|::extent_release(@mutable led, @mutable e3) && |slab|::extent_verify_conservation(@led) == 0;
 
-    let hdr2m_valid: bool = lay2m.ok && h2m_ok && grow_ok && rel_ok
-        && hdr_big[0] == 77 && hdr_big[1] == 90                        // "MZ"
-        && hdr_big[128] == 80 && hdr_big[129] == 69                    // "PE\0\0"
-        && m20_rd_u16(@hdr_big[..], 132) == 34404                      // AMD64
-        && m20_rd_u16(@hdr_big[..], 134) == 2                          // .text + .idata
-        && m20_rd_u32(@hdr_big[..], 156) == lay2m.text_raw             // SizeOfCode
-        && m20_rd_u32(@hdr_big[..], 184) == 4096                       // SectionAlignment
-        && m20_rd_u32(@hdr_big[..], 188) == 512                        // FileAlignment
-        && m20_rd_u32(@hdr_big[..], 208) == lay2m.size_of_image        // SizeOfImage
-        && (lay2m.text_vsize & 4095) == 0 && lay2m.text_vsize > 2621440
-        && (lay2m.text_raw & 511) == 0 && lay2m.text_raw > 2621440
-        && (lay2m.idata_rva as u64) == (lay2m.text_rva as u64) + (lay2m.text_vsize as u64)
-        && (lay2m.idata_file as u64) == (lay2m.text_file as u64) + (lay2m.text_raw as u64)
-        && m20_rd_u32(@hdr_big[..], 400) == lay2m.text_vsize           // .text VirtualSize
-        && m20_rd_u32(@hdr_big[..], 404) == 4096                       // .text VirtualAddress
-        && m20_rd_u32(@hdr_big[..], 408) == lay2m.text_raw             // .text SizeOfRawData
-        && m20_rd_u32(@hdr_big[..], 412) == 1024                       // .text PointerToRawData
-        && m20_rd_u32(@hdr_big[..], 444) == lay2m.idata_rva            // .idata VirtualAddress
-        && m20_rd_u32(@hdr_big[..], 452) == lay2m.idata_file           // .idata PointerToRawData
-        && m20_rd_u32(@hdr_big[..], 272) == lay2m.idata_rva            // DataDirectory[1] Import RVA
-        && m20_rd_u32(@hdr_big[..], 360) == lay2m.iat_rva;             // DataDirectory[12] IAT RVA
+    let hdr2m_valid: bool = lay2m.ok && h2m_ok && grow_ok && rel_ok && hdr_big[0] == 77 && hdr_big[1] == 90 // "MZ"
+        && hdr_big[128] == 80 && hdr_big[129] == 69 // "PE\0\0"
+        && m20_rd_u16(@hdr_big[..], 132) == 34404 // AMD64
+        && m20_rd_u16(@hdr_big[..], 134) == 2 // .text + .idata
+        && m20_rd_u32(@hdr_big[..], 156) == lay2m.text_raw // SizeOfCode
+        && m20_rd_u32(@hdr_big[..], 184) == 4096 // SectionAlignment
+        && m20_rd_u32(@hdr_big[..], 188) == 512 // FileAlignment
+        && m20_rd_u32(@hdr_big[..], 208) == lay2m.size_of_image // SizeOfImage
+        && (lay2m.text_vsize & 4095) == 0 && lay2m.text_vsize > 2621440 && (lay2m.text_raw & 511) == 0 && lay2m.text_raw > 2621440 && (lay2m.idata_rva as u64) == (lay2m.text_rva as u64) + (lay2m.text_vsize as u64)
+        && (lay2m.idata_file as u64) == (lay2m.text_file as u64) + (lay2m.text_raw as u64) && m20_rd_u32(@hdr_big[..], 400) == lay2m.text_vsize // .text VirtualSize
+        && m20_rd_u32(@hdr_big[..], 404) == 4096 // .text VirtualAddress
+        && m20_rd_u32(@hdr_big[..], 408) == lay2m.text_raw // .text SizeOfRawData
+        && m20_rd_u32(@hdr_big[..], 412) == 1024 // .text PointerToRawData
+        && m20_rd_u32(@hdr_big[..], 444) == lay2m.idata_rva // .idata VirtualAddress
+        && m20_rd_u32(@hdr_big[..], 452) == lay2m.idata_file // .idata PointerToRawData
+        && m20_rd_u32(@hdr_big[..], 272) == lay2m.idata_rva // DataDirectory[1] Import RVA
+        && m20_rd_u32(@hdr_big[..], 360) == lay2m.iat_rva; // DataDirectory[12] IAT RVA
 
     // 2. 20 MiB (20,971,520 B) .text streaming layout + headers:
     let lay20m: |pe64|::Pe64LinkedLayout = |pe64|::compute_pe64_linked_layout(@spec, 20971520);
     let z20_ok: bool = |slab|::img_view_zero_range(@mutable iv, @mutable hdr_big[..], 0, 1024);
     let h20m_ok: bool = z20_ok && |pe64|::write_pe64_linked_headers(@spec, lay20m, @mutable iv, @mutable hdr_big[..]);
-    let hdr20m_valid: bool = lay20m.ok && h20m_ok
-        && lay20m.text_vsize > 20971520 && (lay20m.text_vsize & 4095) == 0
-        && (lay20m.idata_rva as u64) == (lay20m.text_rva as u64) + (lay20m.text_vsize as u64)
-        && (lay20m.size_of_image as u64) == (lay20m.idata_rva as u64) + 4096
-        && m20_rd_u32(@hdr_big[..], 208) == lay20m.size_of_image
-        && m20_rd_u32(@hdr_big[..], 272) == lay20m.idata_rva;
+    let hdr20m_valid: bool = lay20m.ok && h20m_ok && lay20m.text_vsize > 20971520 && (lay20m.text_vsize & 4095) == 0 && (lay20m.idata_rva as u64) == (lay20m.text_rva as u64) + (lay20m.text_vsize as u64)
+        && (lay20m.size_of_image as u64) == (lay20m.idata_rva as u64) + 4096 && m20_rd_u32(@hdr_big[..], 208) == lay20m.size_of_image && m20_rd_u32(
+        @hdr_big[..],
+        272
+    ) == lay20m.idata_rva;
 
     // Negative twin: > 128 MiB code_len fails closed
     let bad_lay: |pe64|::Pe64LinkedLayout = |pe64|::compute_pe64_linked_layout(@spec, 200000000);
@@ -958,7 +1362,10 @@ machine g5_multi_mib_pe64_streaming() -> bool terminates? {
 }
 
 // Sub-test 5B: Multi-DLL `.idata` (`KERNEL32.dll` + `api-ms-win-core-synch-l1-2-0.dll`) RVA resolution & linked image
-machine g5_multi_dll_thread_synch_idata() -> bool terminates? {
+machine g5_multi_dll_thread_synch_idata(
+) -> bool
+    terminates?
+{
     mutable spec: |pe64|::PeLinkSpec;
     |pe64|::pe_link_spec_init(|pe64|::PE_SUBSYS_CONSOLE, false, false, @mutable spec);
     mutable imp_map: [u8; 36];
@@ -973,36 +1380,57 @@ machine g5_multi_dll_thread_synch_idata() -> bool terminates? {
     let ir: u64 = lay20m.idata_rva as u64;
     let d0_name_rva: u64 = m20_rd_u32(@idata_buf[..], 12) as u64;
     let d1_name_rva: u64 = m20_rd_u32(@idata_buf[..], 32) as u64;
-    let d0_iat_rva: u64  = m20_rd_u32(@idata_buf[..], 16) as u64;
-    let d1_iat_rva: u64  = m20_rd_u32(@idata_buf[..], 36) as u64;
-    let d2_zero: bool    = m20_rd_u32(@idata_buf[..], 40) == 0 && m20_rd_u32(@idata_buf[..], 52) == 0 && m20_rd_u32(@idata_buf[..], 56) == 0;
+    let d0_iat_rva: u64 = m20_rd_u32(@idata_buf[..], 16) as u64;
+    let d1_iat_rva: u64 = m20_rd_u32(@idata_buf[..], 36) as u64;
+    let d2_zero: bool = m20_rd_u32(@idata_buf[..], 40) == 0 && m20_rd_u32(@idata_buf[..], 52) == 0 && m20_rd_u32(@idata_buf[..], 56) == 0;
 
-    let want_k32: [u8; 12]   = "KERNEL32.dll";
+    let want_k32: [u8; 12] = "KERNEL32.dll";
     let want_synch: [u8; 32] = "api-ms-win-core-synch-l1-2-0.dll";
-    let want_ct: [u8; 12]    = "CreateThread";
-    let want_woa: [u8; 13]   = "WaitOnAddress";
-    let want_wba: [u8; 16]   = "WakeByAddressAll";
+    let want_ct: [u8; 12] = "CreateThread";
+    let want_woa: [u8; 13] = "WaitOnAddress";
+    let want_wba: [u8; 16] = "WakeByAddressAll";
 
-    let dll_names_ok: bool = d0_name_rva >= ir && d1_name_rva >= ir
-        && m20_str_eq_at(@idata_buf[..], d0_name_rva - ir, @want_k32[..])
-        && m20_str_eq_at(@idata_buf[..], d1_name_rva - ir, @want_synch[..]);
+    let dll_names_ok: bool = d0_name_rva >= ir && d1_name_rva >= ir && m20_str_eq_at(@idata_buf[..], d0_name_rva - ir, @want_k32[..]) && m20_str_eq_at(
+        @idata_buf[..],
+        d1_name_rva - ir,
+        @want_synch[..]
+    );
 
     // Verify IAT entries for CreateThread (imp_map[12]), WaitOnAddress (imp_map[15]), WakeByAddressAll (imp_map[17]):
-    let ct_idx: u64  = imp_map[12] as u64;
+    let ct_idx: u64 = imp_map[12] as u64;
     let woa_idx: u64 = imp_map[15] as u64;
     let wba_idx: u64 = imp_map[17] as u64;
-    let ct_iat_rva: u64  = match ct_idx < 32 { true -> lay20m.iat_rvas[ct_idx] as u64, _ -> 0 };
-    let woa_iat_rva: u64 = match woa_idx < 32 { true -> lay20m.iat_rvas[woa_idx] as u64, _ -> 0 };
-    let wba_iat_rva: u64 = match wba_idx < 32 { true -> lay20m.iat_rvas[wba_idx] as u64, _ -> 0 };
-    let ct_hn: u64  = match ct_iat_rva >= ir { true -> m20_rd_u64(@idata_buf[..], ct_iat_rva - ir), _ -> 0 };
-    let woa_hn: u64 = match woa_iat_rva >= ir { true -> m20_rd_u64(@idata_buf[..], woa_iat_rva - ir), _ -> 0 };
-    let wba_hn: u64 = match wba_iat_rva >= ir { true -> m20_rd_u64(@idata_buf[..], wba_iat_rva - ir), _ -> 0 };
+    let ct_iat_rva: u64 = match ct_idx < 32 {
+        true -> lay20m.iat_rvas[ct_idx] as u64,
+        _ -> 0
+    };
+    let woa_iat_rva: u64 = match woa_idx < 32 {
+        true -> lay20m.iat_rvas[woa_idx] as u64,
+        _ -> 0
+    };
+    let wba_iat_rva: u64 = match wba_idx < 32 {
+        true -> lay20m.iat_rvas[wba_idx] as u64,
+        _ -> 0
+    };
+    let ct_hn: u64 = match ct_iat_rva >= ir {
+        true -> m20_rd_u64(@idata_buf[..], ct_iat_rva - ir),
+        _ -> 0
+    };
+    let woa_hn: u64 = match woa_iat_rva >= ir {
+        true -> m20_rd_u64(@idata_buf[..], woa_iat_rva - ir),
+        _ -> 0
+    };
+    let wba_hn: u64 = match wba_iat_rva >= ir {
+        true -> m20_rd_u64(@idata_buf[..], wba_iat_rva - ir),
+        _ -> 0
+    };
 
-    let syms_ok: bool = ct_hn >= ir && ct_hn <= 268435456 && woa_hn >= ir && woa_hn <= 268435456 && wba_hn >= ir && wba_hn <= 268435456
-        && d0_iat_rva >= ir && d1_iat_rva == woa_iat_rva
-        && m20_str_eq_at(@idata_buf[..], (ct_hn - ir) + 2, @want_ct[..])
-        && m20_str_eq_at(@idata_buf[..], (woa_hn - ir) + 2, @want_woa[..])
-        && m20_str_eq_at(@idata_buf[..], (wba_hn - ir) + 2, @want_wba[..]);
+    let syms_ok: bool = ct_hn >= ir && ct_hn <= 268435456 && woa_hn >= ir && woa_hn <= 268435456 && wba_hn >= ir && wba_hn <= 268435456 && d0_iat_rva >= ir
+        && d1_iat_rva == woa_iat_rva && m20_str_eq_at(@idata_buf[..], (ct_hn - ir) + 2, @want_ct[..]) && m20_str_eq_at(
+        @idata_buf[..],
+        (woa_hn - ir) + 2,
+        @want_woa[..]
+    ) && m20_str_eq_at(@idata_buf[..], (wba_hn - ir) + 2, @want_wba[..]);
 
     // 2. Full contiguous PE64 executable via `emit_pe64_linked_from_view` + `verify_pe64_image`:
     let code: [u8; 16] = [232, 0, 0, 0, 0, 232, 0, 0, 0, 0, 184, 0, 0, 0, 0, 195];
@@ -1011,56 +1439,96 @@ machine g5_multi_dll_thread_synch_idata() -> bool terminates? {
     mutable fk: [u8; 4];
     mutable fp: [u32; 4];
     mutable ft: [u32; 4];
-    let app_ok: bool = |slab|::out_view_append_slice(@mutable out_v, @mutable out_b[..], @code[..], 16)
-        && |slab|::out_view_push_fixup(@mutable out_v, @mutable fk[..], @mutable fp[..], @mutable ft[..], |emit|::FIXUP_DLL_IMPORT, 0, |pe64|::PE_IMP_CREATE_THREAD)
-        && |slab|::out_view_push_fixup(@mutable out_v, @mutable fk[..], @mutable fp[..], @mutable ft[..], |emit|::FIXUP_DLL_IMPORT, 5, |pe64|::PE_IMP_WAIT_ON_ADDRESS);
+    let app_ok: bool = |slab|::out_view_append_slice(@mutable out_v, @mutable out_b[..], @code[..], 16) && |slab|::out_view_push_fixup(
+        @mutable out_v,
+        @mutable fk[..],
+        @mutable fp[..],
+        @mutable ft[..],
+        |emit|::FIXUP_DLL_IMPORT,
+        0,
+        |pe64|::PE_IMP_CREATE_THREAD
+    ) && |slab|::out_view_push_fixup(
+        @mutable out_v,
+        @mutable fk[..],
+        @mutable fp[..],
+        @mutable ft[..],
+        |emit|::FIXUP_DLL_IMPORT,
+        5,
+        |pe64|::PE_IMP_WAIT_ON_ADDRESS
+    );
 
     mutable img_buf: [u8; 12288];
     mutable img_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 12288, 0);
     let lay_e: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_linked_from_view(
-        @out_v, @out_b[..], 0, |pe64|::PE_IMP_THREAD_SYNCH_MASK, @fk[..], @fp[..], @ft[..], @mutable img_v, @mutable img_buf[..]
+        @out_v,
+        @out_b[..],
+        0,
+        |pe64|::PE_IMP_THREAD_SYNCH_MASK,
+        @fk[..],
+        @fp[..],
+        @ft[..],
+        @mutable img_v,
+        @mutable img_buf[..]
     );
     let vr: |ov|::ObjVerifyResult = |ov|::verify_pe64_image(@img_buf[..], img_v.len);
     let ucf: u64 = lay_e.user_code_file as u64;
-    let calls_ok: bool = lay_e.ok && img_v.ok && vr.ok && vr.machine_arch == 34404
-        && lay_e.idata_dir_size == 60 // 2 DLL descriptors + 1 null descriptor
-        && m20_rd_u32(@img_buf[..], ucf + 1) != 0
-        && m20_rd_u32(@img_buf[..], ucf + 6) != 0;
+    let calls_ok: bool = lay_e.ok && img_v.ok && vr.ok && vr.machine_arch == 34404 && lay_e.idata_dir_size == 60 // 2 DLL descriptors + 1 null descriptor
+        && m20_rd_u32(@img_buf[..], ucf + 1) != 0 && m20_rd_u32(@img_buf[..], ucf + 6) != 0;
 
     // Negative twin: unmapped import ID (31) fails closed
     ft[0] = 31;
     mutable bad_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 12288, 0);
     let bad_l: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_linked_from_view(
-        @out_v, @out_b[..], 0, |pe64|::PE_IMP_THREAD_SYNCH_MASK, @fk[..], @fp[..], @ft[..], @mutable bad_v, @mutable img_buf[..]
+        @out_v,
+        @out_b[..],
+        0,
+        |pe64|::PE_IMP_THREAD_SYNCH_MASK,
+        @fk[..],
+        @fp[..],
+        @ft[..],
+        @mutable bad_v,
+        @mutable img_buf[..]
     );
 
     pop_ok && id_ok && d2_zero && dll_names_ok && syms_ok && app_ok && calls_ok && !bad_l.ok && !bad_v.ok
 }
 
 // Sub-test 5C: Cross-batch `FIXUP_CALL` rel32 patching across >64 KiB offsets with 16,400 relocations & 5,200 machines
-machine g5_cross_batch_fixup_call_16k() -> bool terminates? {
+machine g5_cross_batch_fixup_call_16k(
+) -> bool
+    terminates?
+{
     mutable code_buf: [u8; 73728]; // 72 KiB (> 64 KiB!)
     mutable sk: [u8; 16];
     mutable sp: [u32; 16];
     mutable st: [u32; 16];
-    mutable fk: [u8; 16500];       // > 16,384 relocations!
+    mutable fk: [u8; 16500]; // > 16,384 relocations!
     mutable fp: [u32; 16500];
     mutable ft: [u32; 16500];
-    mutable doff: [u64; 5200];     // > 5,100 machines!
+    mutable doff: [u64; 5200]; // > 5,100 machines!
     mutable dem: [u8; 5200];
 
     mutable ov: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 73728, 16, 30);
     ov.len = 70000; // > 65,536 B!
-    code_buf[16] = 232;    // E8 call at 16 (rel32 patch_pos = 17, next_ip = 21 -> target 69632 => +69611 = 0x00010FEB)
+    code_buf[16] = 232; // E8 call at 16 (rel32 patch_pos = 17, next_ip = 21 -> target 69632 => +69611 = 0x00010FEB)
     code_buf[69648] = 232; // E8 call at 69648 (rel32 patch_pos = 69649, next_ip = 69653 -> target 16 => -69637 = 0xFFFEEFFB)
 
     // Register 5,200 machines (batch 0 @ 16, batch N @ 69632):
-    doff[1] = 16;    dem[1] = 1;
-    doff[5199] = 69632; dem[5199] = 1;
+    doff[1] = 16;
+    dem[1] = 1;
+    doff[5199] = 69632;
+    dem[5199] = 1;
 
     // Seed 2 initial cross-batch >64 KiB fixups into small 16-slot table, then grow to 16,500 slots:
-    let p0: bool = |slab|::out_view_push_fixup(@mutable ov, @mutable sk[..], @mutable sp[..], @mutable st[..], |emit|::FIXUP_CALL, 17, 5199)
-        && |slab|::out_view_push_fixup(@mutable ov, @mutable sk[..], @mutable sp[..], @mutable st[..], |emit|::FIXUP_CALL, 69649, 1);
+    let p0: bool = |slab|::out_view_push_fixup(@mutable ov, @mutable sk[..], @mutable sp[..], @mutable st[..], |emit|::FIXUP_CALL, 17, 5199) && |slab|::out_view_push_fixup(
+        @mutable ov,
+        @mutable sk[..],
+        @mutable sp[..],
+        @mutable st[..],
+        |emit|::FIXUP_CALL,
+        69649,
+        1
+    );
     let grew: bool = p0 && |slab|::out_view_grow_fixups(@mutable ov, @sk[..], @sp[..], @st[..], @mutable fk[..], @mutable fp[..], @mutable ft[..]);
 
     // Fill 16,398 more FIXUP_CALL entries (total 16,400 > 16,384) across offsets 32..65624:
@@ -1077,18 +1545,19 @@ machine g5_cross_batch_fixup_call_16k() -> bool terminates? {
     ft[0] = 5198;
     let neg_unemitted: bool = !|pe64|::patch_output_view_call_fixups(@mutable ov, @mutable code_buf[..], @fk[..], @fp[..], @ft[..], @doff[..], @dem[..]);
 
-    patched && ov.fixup_count == 16400 && ov.growth_count == 1
-        && fwd_rel == 69611u32
-        && bwd_rel == 4294897659u32
-        && tail_rel == 4008u32
-        && neg_unemitted
+    patched && ov.fixup_count == 16400 && ov.growth_count == 1 && fwd_rel == 69611u32 && bwd_rel == 4294897659u32 && tail_rel == 4008u32 && neg_unemitted
 
     machine fill_fixups(
         ov: @mutable |slab|::OutputView,
-        fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32],
-        i: u64, limit: u64
+        fk: @mutable [u8],
+        fp: @mutable [u32],
+        ft: @mutable [u32],
+        i: u64,
+        limit: u64
     ) -> bool
-    requires i >= 2, limit <= 16500 terminates? {
+        requires i >= 2, limit <= 16500
+        terminates?
+    {
         transition i < limit {
             true -> step_ff(ov, fk, fp, ft, i, limit),
             _ -> true
@@ -1096,10 +1565,15 @@ machine g5_cross_batch_fixup_call_16k() -> bool terminates? {
     }
     machine step_ff(
         ov: @mutable |slab|::OutputView,
-        fk: @mutable [u8], fp: @mutable [u32], ft: @mutable [u32],
-        i: u64, limit: u64
+        fk: @mutable [u8],
+        fp: @mutable [u32],
+        ft: @mutable [u32],
+        i: u64,
+        limit: u64
     ) -> bool
-    requires i >= 2, i < limit, limit <= 16500 terminates? {
+        requires i >= 2, i < limit, limit <= 16500
+        terminates?
+    {
         let ppos: u32 = (32 + (i - 2) * 4) as u32;
         transition |slab|::out_view_push_fixup(ov, fk, fp, ft, |emit|::FIXUP_CALL, ppos, 5199) {
             true -> fill_fixups(ov, fk, fp, ft, i + 1, limit),
@@ -1110,25 +1584,24 @@ machine g5_cross_batch_fixup_call_16k() -> bool terminates? {
 
 // --- Group 6: Multi-package `build.omg` dependency parser + Kahn DAG & cycle refusal ---
 
-machine g6_build_dag_and_cycle(ts: @mutable |lex|::TokenStream) -> bool terminates? {
+machine g6_build_dag_and_cycle(
+    ts: @mutable |lex|::TokenStream
+) -> bool
+    terminates?
+{
     let src: [u8; 121] = "let a = from_source(Source::Path { location: \"../foundation\" }); let b = from_source(Source::Bundled { name: \"system\" });";
     let lex_ok: bool = |lex|::lex_slice(@src[..], ts);
     mutable deps: |sa_cor|::BuildDepList;
-    let parse_ok: bool = lex_ok && |cli|::parse_build_dependencies(@src[..], ts, @mutable deps)
-        && deps.ok && deps.count == 2
-        && deps.entries[0].kind == |cli|::DEP_SRC_PATH && deps.entries[0].loc_len == 13
-        && deps.entries[1].kind == |cli|::DEP_SRC_BUNDLED && deps.entries[1].loc_len == 6;
+    let parse_ok: bool = lex_ok && |cli|::parse_build_dependencies(@src[..], ts, @mutable deps) && deps.ok && deps.count == 2 && deps.entries[0].kind == |cli|::DEP_SRC_PATH
+        && deps.entries[0].loc_len == 13 && deps.entries[1].kind == |cli|::DEP_SRC_BUNDLED && deps.entries[1].loc_len == 6;
 
     // Positive DAG: diamond 0 <- 1, 0 <- 2, 1 <- 3, 2 <- 3 => deterministic order [0, 1, 2, 3]
     mutable dag: |sa_cor|::BuildDag;
-    let init_ok: bool = |cli|::build_dag_init(@mutable dag, 4)
-        && |cli|::build_dag_add_dep(@mutable dag, 1, 0)
-        && |cli|::build_dag_add_dep(@mutable dag, 2, 0)
-        && |cli|::build_dag_add_dep(@mutable dag, 3, 1)
-        && |cli|::build_dag_add_dep(@mutable dag, 3, 2);
+    let init_ok: bool = |cli|::build_dag_init(@mutable dag, 4) && |cli|::build_dag_add_dep(@mutable dag, 1, 0) && |cli|::build_dag_add_dep(@mutable dag, 2, 0)
+        && |cli|::build_dag_add_dep(@mutable dag, 3, 1) && |cli|::build_dag_add_dep(@mutable dag, 3, 2);
     let sort_rc: u8 = |cli|::build_dag_kahn_sort(@mutable dag);
-    let dag_ok: bool = init_ok && sort_rc == 0 && dag.ok && dag.topo_count == 4
-        && dag.topo_order[0] == 0 && dag.topo_order[1] == 1 && dag.topo_order[2] == 2 && dag.topo_order[3] == 3;
+    let dag_ok: bool = init_ok && sort_rc == 0 && dag.ok && dag.topo_count == 4 && dag.topo_order[0] == 0 && dag.topo_order[1] == 1 && dag.topo_order[2] == 2
+        && dag.topo_order[3] == 3;
 
     // Negative twin: adding cycle edge 0 depends on 3 fails closed with CHK_BUILD_DEP_CYCLE
     let cyc_add: bool = |cli|::build_dag_add_dep(@mutable dag, 0, 3);
@@ -1138,34 +1611,31 @@ machine g6_build_dag_and_cycle(ts: @mutable |lex|::TokenStream) -> bool terminat
 
     parse_ok && dag_ok && neg_cyc && ok_chain
 
-    machine test_build_chain_depth_and_cycle() -> bool terminates? {
+    machine test_build_chain_depth_and_cycle(
+    ) -> bool
+        terminates?
+    {
         mutable pool: |pl_pool|::ProjectPool;
         |loader|::project_pool_init(@mutable pool);
-        let p0: [u8; 6]  = "b0.omg";
+        let p0: [u8; 6] = "b0.omg";
         let p1: [u8; 13] = "sub/../b1.omg";
-        let p2: [u8; 6]  = "b2.omg";
-        let p3: [u8; 6]  = "b3.omg";
-        let p4: [u8; 6]  = "b4.omg";
-        let p5: [u8; 6]  = "b5.omg";
-        let ok_6hop: bool = |loader|::build_chain_record_visit(@mutable pool, @p0[..], 0)
-            && |loader|::build_chain_record_visit(@mutable pool, @p1[..], 1)
-            && |loader|::build_chain_record_visit(@mutable pool, @p2[..], 2)
-            && |loader|::build_chain_record_visit(@mutable pool, @p3[..], 3)
-            && |loader|::build_chain_record_visit(@mutable pool, @p4[..], 4)
-            && |loader|::build_chain_record_visit(@mutable pool, @p5[..], 5)
-            && pool.ok
-            && pool.build_chain_count == 6;
+        let p2: [u8; 6] = "b2.omg";
+        let p3: [u8; 6] = "b3.omg";
+        let p4: [u8; 6] = "b4.omg";
+        let p5: [u8; 6] = "b5.omg";
+        let ok_6hop: bool = |loader|::build_chain_record_visit(@mutable pool, @p0[..], 0) && |loader|::build_chain_record_visit(@mutable pool, @p1[..], 1)
+            && |loader|::build_chain_record_visit(@mutable pool, @p2[..], 2) && |loader|::build_chain_record_visit(@mutable pool, @p3[..], 3)
+            && |loader|::build_chain_record_visit(@mutable pool, @p4[..], 4) && |loader|::build_chain_record_visit(@mutable pool, @p5[..], 5)
+            && pool.ok && pool.build_chain_count == 6;
 
         // Negative twin A: cycle back to normalized b0.omg fails closed with LOAD_ERR_BUILD_PARSE
         let cyc_p: [u8; 13] = "sub/../b0.omg";
-        let cyc_rej: bool = !|loader|::build_chain_record_visit(@mutable pool, @cyc_p[..], 6)
-            && !pool.ok && pool.err_stage == |loader|::LOAD_ERR_BUILD_PARSE;
+        let cyc_rej: bool = !|loader|::build_chain_record_visit(@mutable pool, @cyc_p[..], 6) && !pool.ok && pool.err_stage == |loader|::LOAD_ERR_BUILD_PARSE;
 
         // Negative twin B: exceeding MAX_BUILD_CHAIN_DEPTH fails closed with LOAD_ERR_BUILD_PARSE
         |loader|::project_pool_init(@mutable pool);
         let over_p: [u8; 10] = "b_over.omg";
-        let over_rej: bool = !|loader|::build_chain_record_visit(@mutable pool, @over_p[..], |loader|::MAX_BUILD_CHAIN_DEPTH)
-            && !pool.ok && pool.err_stage == |loader|::LOAD_ERR_BUILD_PARSE;
+        let over_rej: bool = !|loader|::build_chain_record_visit(@mutable pool, @over_p[..], |loader|::MAX_BUILD_CHAIN_DEPTH) && !pool.ok && pool.err_stage == |loader|::LOAD_ERR_BUILD_PARSE;
 
         ok_6hop && cyc_rej && over_rej
     }
@@ -1173,18 +1643,18 @@ machine g6_build_dag_and_cycle(ts: @mutable |lex|::TokenStream) -> bool terminat
 
 // --- Group 7: Host filesystem path validation & deterministic artifact framing round-trip ---
 
-machine g7_host_io_path_and_framing() -> bool terminates? {
+machine g7_host_io_path_and_framing(
+) -> bool
+    terminates?
+{
     let p_ok1: [u8; 28] = "source/application/build.omg";
     let p_ok2: [u8; 22] = "build/omega_stage2.exe";
     let p_trav: [u8; 13] = "../etc/passwd";
     let p_nul: [u8; 5] = [97, 98, 0, 99, 100];
     let p_empty: [u8; 0] = [];
 
-    let paths_ok: bool = |cli|::validate_host_path(@p_ok1[..]) == 0
-        && |cli|::validate_host_path(@p_ok2[..]) == 0
-        && |cli|::validate_host_path(@p_trav[..]) == |arena|::CHK_HOST_IO_PATH
-        && |cli|::validate_host_path(@p_nul[..]) == |arena|::CHK_HOST_IO_PATH
-        && |cli|::validate_host_path(@p_empty[..]) == |arena|::CHK_HOST_IO_PATH;
+    let paths_ok: bool = |cli|::validate_host_path(@p_ok1[..]) == 0 && |cli|::validate_host_path(@p_ok2[..]) == 0 && |cli|::validate_host_path(@p_trav[..]) == |arena|::CHK_HOST_IO_PATH
+        && |cli|::validate_host_path(@p_nul[..]) == |arena|::CHK_HOST_IO_PATH && |cli|::validate_host_path(@p_empty[..]) == |arena|::CHK_HOST_IO_PATH;
 
     // Deterministic artifact framing round-trip through ImageView + SHA-256 verification
     let payload: [u8; 16] = [80, 83, 73, 84, 69, 82, 77, 0, 59, 1, 143, 0, 0, 0, 0, 0];
@@ -1205,16 +1675,28 @@ machine g7_host_io_path_and_framing() -> bool terminates? {
 
 // --- Group 8: Deterministic Stage-2 == Stage-3 BLAKE3 bit-exact fixed-point proof ---
 
-machine g8_deterministic_blake3_fixed_point() -> bool terminates? {
+machine g8_deterministic_blake3_fixed_point(
+) -> bool
+    terminates?
+{
     mutable code: [u8; 64];
-    code[0] = 184; code[1] = 42; code[2] = 0; code[3] = 0; code[4] = 0; code[5] = 195; // mov eax, 42; ret
+    code[0] = 184;
+    code[1] = 42;
+    code[2] = 0;
+    code[3] = 0;
+    code[4] = 0;
+    code[5] = 195; // mov eax, 42; ret
     mutable rdata: [u8; 32];
-    rdata[0] = 79; rdata[1] = 77; rdata[2] = 69; rdata[3] = 71; rdata[4] = 65;
+    rdata[0] = 79;
+    rdata[1] = 77;
+    rdata[2] = 69;
+    rdata[3] = 71;
+    rdata[4] = 65;
 
     mutable buf_a: [u8; 3072];
     mutable buf_b: [u8; 3072];
     fill_dirty(@mutable buf_a[..], 0, 2560, 170); // 0xAA dirty pattern
-    fill_dirty(@mutable buf_b[..], 0, 2560, 85);  // 0x55 dirty pattern
+    fill_dirty(@mutable buf_b[..], 0, 2560, 85); // 0x55 dirty pattern
 
     mutable va: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 3072, 0);
     mutable vb: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 3072, 0);
@@ -1247,44 +1729,87 @@ machine g8_deterministic_blake3_fixed_point() -> bool terminates? {
     |pkey|::blake3_update_span(@mutable cc, @buf_b[..], lc.rdata_file as u64, 32);
     let dig_mut: |pkey|::Digest32 = |pkey|::blake3_final(@mutable cc);
 
-    la.ok && lb.ok && lc.ok
-        && bytes_exact
-        && |pkey|::digest_eq(dig_stage2, dig_stage3)
-        && !|pkey|::digest_eq(dig_stage2, dig_mut)
+    la.ok && lb.ok && lc.ok && bytes_exact && |pkey|::digest_eq(dig_stage2, dig_stage3) && !|pkey|::digest_eq(dig_stage2, dig_mut)
 
-    machine slices_eq(a: @[u8], b: @[u8], i: u64, lim: u64) -> bool
-    requires lim <= 4096 terminates? {
+    machine slices_eq(
+        a: @[u8],
+        b: @[u8],
+        i: u64,
+        lim: u64
+    ) -> bool
+        requires lim <= 4096
+        terminates?
+    {
         transition i < lim && i < a.length && i < b.length {
             true -> step_eq(a, b, i, lim),
             _ -> true
         }
     }
-    machine step_eq(a: @[u8], b: @[u8], i: u64, lim: u64) -> bool
-    requires i < lim, lim <= 4096, i < a.length, i < b.length terminates? {
+    machine step_eq(
+        a: @[u8],
+        b: @[u8],
+        i: u64,
+        lim: u64
+    ) -> bool
+        requires i < lim, lim <= 4096, i < a.length, i < b.length
+        terminates?
+    {
         transition a[i] == b[i] {
             true -> slices_eq(a, b, i + 1, lim),
             _ -> false
         }
     }
 
-    machine fill_dirty(buf: @mutable [u8], i: u64, lim: u64, pat: u8)
-    requires lim <= 4096, lim <= buf.length terminates? {
+    machine fill_dirty(
+        buf: @mutable [u8],
+        i: u64,
+        lim: u64,
+        pat: u8
+    )
+        requires lim <= 4096, lim <= buf.length
+        terminates?
+    {
         transition {
             lim >= 8 && i <= lim - 8 -> step8(buf, i, lim, pat),
             i < lim -> step_f(buf, i, lim, pat),
-            _ -> {}
+            _ -> {
+            }
         }
     }
-    machine step8(buf: @mutable [u8], i: u64, lim: u64, pat: u8)
-    requires lim >= 8, i <= lim - 8, lim <= 4096, lim <= buf.length terminates? {
-        buf[i]     = pat; buf[i + 1] = pat; buf[i + 2] = pat; buf[i + 3] = pat;
-        buf[i + 4] = pat; buf[i + 5] = pat; buf[i + 6] = pat; buf[i + 7] = pat;
-        transition { _ -> fill_dirty(buf, i + 8, lim, pat) }
-    }
-    machine step_f(buf: @mutable [u8], i: u64, lim: u64, pat: u8)
-    requires i < lim, lim <= 4096, lim <= buf.length terminates? {
+    machine step8(
+        buf: @mutable [u8],
+        i: u64,
+        lim: u64,
+        pat: u8
+    )
+        requires lim >= 8, i <= lim - 8, lim <= 4096, lim <= buf.length
+        terminates?
+    {
         buf[i] = pat;
-        transition { _ -> fill_dirty(buf, i + 1, lim, pat) }
+        buf[i + 1] = pat;
+        buf[i + 2] = pat;
+        buf[i + 3] = pat;
+        buf[i + 4] = pat;
+        buf[i + 5] = pat;
+        buf[i + 6] = pat;
+        buf[i + 7] = pat;
+        transition {
+            _ -> fill_dirty(buf, i + 8, lim, pat)
+        }
+    }
+    machine step_f(
+        buf: @mutable [u8],
+        i: u64,
+        lim: u64,
+        pat: u8
+    )
+        requires i < lim, lim <= 4096, lim <= buf.length
+        terminates?
+    {
+        buf[i] = pat;
+        transition {
+            _ -> fill_dirty(buf, i + 1, lim, pat)
+        }
     }
 }
 

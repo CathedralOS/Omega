@@ -4,7 +4,7 @@
 
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_psi_to_native}/representations/target_program.omg as tp;
 use {compiler_psi_to_native}/representations/operation-evidence/value_ranges.omg as vr;
@@ -18,95 +18,121 @@ use {compiler_psi_to_native}/pipeline/01_select/02_target-operations-to-target-o
 public trait SelectParityTests {
     machine run(
         prog: @mutable |pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         ae: @mutable |aedp|::AeGraph
-    ) crashes? Trap terminates?;
+    )
+        crashes? Trap
+        terminates?;
 }
 
 public data SelectParityTestFn = machine(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     ae: @mutable |aedp|::AeGraph
 ) crashes? Trap terminates?;
 
 public machine with_select_arenas<const Test: SelectParityTestFn>()
-crashes? Trap
-terminates?
+    crashes? Trap
+    terminates?
 {
     mutable prog: |pops|::ProgramArena;
-    mutable ir: |fir|::FlatIR;
+    mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
     mutable ae: |aedp|::AeGraph;
     Test(@mutable prog, @mutable ir, @mutable cs, @mutable ae);
 }
 
-machine require_true(ok: bool) crashes? Trap {
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
     }
-    machine pass() {}
-    machine fail() crashes? Trap { crash Trap; }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
 }
 
-machine add_param(ir: @mutable |fir|::FlatIR, ty: u16, mut_flag: u8) -> u64 terminates? {
-    |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_PARAM,
-        mutable_flag: mut_flag,
-        copy_kind: 1u8,
-        lifetime_origin: 0u8,
-        type_id: ty,
-        elem_type: |fir|::TY_NONE,
-        name_start: 0,
-        name_len: 0,
-        byte_offset: 0,
-        check_slot: 1,
-        field_count: 1
-    }, 0)
+machine add_param(
+    ir: @mutable |psi|::TerminalMachine,
+    ty: u16,
+    mut_flag: u8
+) -> u64
+    terminates?
+{
+    |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: mut_flag,
+            copy_kind: 1u8,
+            lifetime_origin: 0u8,
+            type_id: ty,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 0,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 1
+        },
+        0
+    )
 }
 
-machine emit_raw_inst(ir: @mutable |fir|::FlatIR, ins: |fir|::Inst, flags: u8) -> u64 terminates? {
-    let id: u64 = |fir|::push_inst(ir, ins, 0);
-    match id > 0 && id < |fir|::MAX_INSTS {
-        true -> { ir.inst_flags[id] = flags; },
-        _ -> {}
+machine emit_raw_inst(
+    ir: @mutable |psi|::TerminalMachine,
+    ins: |psi|::Inst,
+    flags: u8
+) -> u64
+    terminates?
+{
+    let id: u64 = |psi|::push_inst(ir, ins, 0);
+    match id > 0 && id < |psi|::MAX_INSTS {
+        true -> {
+            ir.inst_flags[id] = flags;
+        },
+        _ -> {
+        }
     };
     id
 }
 
 machine emit_val_inst(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     op: u8,
     ty: u16,
     arg0: u64,
     arg1: u64,
     imm: u64,
     flags: u8
-) -> u64 terminates? {
-    let next_i: u64 = match ir.inst_count < |fir|::MAX_INSTS { true -> ir.inst_count + 1, _ -> 0 };
-    let v: u64 = |fir|::push_val(ir, |fir|::Val {
-        kind: |fir|::VAL_OP_RESULT,
-        type_id: ty,
-        def_inst: next_i,
-        src_tok: 0
-    }, 0);
-    _ = emit_raw_inst(ir, |fir|::Inst {
-        op: op,
-        type_id: ty,
-        dst: v,
-        arg0: arg0,
-        arg1: arg1,
-        imm: imm,
-        src_tok: 0
-    }, flags);
+) -> u64
+    terminates?
+{
+    let next_i: u64 = match ir.inst_count < |psi|::MAX_INSTS {
+        true -> ir.inst_count + 1,
+        _ -> 0
+    };
+    let v: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: ty, def_inst: next_i, src_tok: 0 }, 0);
+    _ = emit_raw_inst(ir, |psi|::Inst { op: op, type_id: ty, dst: v, arg0: arg0, arg1: arg1, imm: imm, src_tok: 0 }, flags);
     v
 }
 
-machine close_single_block(ir: @mutable |fir|::FlatIR) terminates? {
+machine close_single_block(
+    ir: @mutable |psi|::TerminalMachine
+)
+    terminates?
+{
     ir.block_count = 1;
-    ir.blocks[1] = |fir|::Block {
+    ir.blocks[1] = |psi|::Block {
         first_inst: 1,
         inst_count: ir.inst_count,
         term_inst: ir.inst_count
@@ -116,7 +142,7 @@ machine close_single_block(ir: @mutable |fir|::FlatIR) terminates? {
 // Test 1: Wave 1 (#10731) ProvedValueRanges extraction + redundant low-bit mask elision.
 machine t1_wave1_vr_extract_and_mask_elision(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     ae: @mutable |aedp|::AeGraph
 )
@@ -126,21 +152,21 @@ machine t1_wave1_vr_extract_and_mask_elision(
 {
     // --- Positive twin: `requires x < 16` -> `(x & 255) & 15` elides both masks ---
     |arena|::reset_program(prog);
-    |fir|::reset_flat_ir(ir);
+    |psi|::reset_terminal_machine(ir);
     ir.ok = true;
-    ir.ret_type = |fir|::TY_U64;
+    ir.ret_type = |psi|::TY_U64;
     cs.ok = true;
 
-    let px: u64 = add_param(ir, |fir|::TY_U64, 0u8);
-    let vx: u64 = emit_val_inst(ir, |fir|::OP_READ, |fir|::TY_U64, px, 0, 0, 0u8);
-    let c16: u64 = emit_val_inst(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 16, |fir|::INST_ERASED);
-    let cmp_lt: u64 = emit_val_inst(ir, |fir|::OP_CMP_LT, |fir|::TY_BOOL, vx, c16, 0, |fir|::INST_ERASED);
-    _ = emit_raw_inst(ir, |fir|::Inst { op: |fir|::OP_ASSUME, type_id: |fir|::TY_NONE, dst: 0, arg0: cmp_lt, arg1: 0, imm: 0, src_tok: 0 }, |fir|::INST_ERASED);
-    let c255: u64 = emit_val_inst(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 255, 0u8);
-    let m1: u64 = emit_val_inst(ir, |fir|::OP_BIT_AND, |fir|::TY_U64, vx, c255, 0, 0u8);
-    let c15: u64 = emit_val_inst(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 15, 0u8);
-    let m2: u64 = emit_val_inst(ir, |fir|::OP_BIT_AND, |fir|::TY_U64, m1, c15, 0, 0u8);
-    let ret_i: u64 = emit_raw_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: m2, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    let px: u64 = add_param(ir, |psi|::TY_U64, 0u8);
+    let vx: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_U64, px, 0, 0, 0u8);
+    let c16: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 16, |psi|::INST_ERASED);
+    let cmp_lt: u64 = emit_val_inst(ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, vx, c16, 0, |psi|::INST_ERASED);
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_ASSUME, type_id: |psi|::TY_NONE, dst: 0, arg0: cmp_lt, arg1: 0, imm: 0, src_tok: 0 }, |psi|::INST_ERASED);
+    let c255: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 255, 0u8);
+    let m1: u64 = emit_val_inst(ir, |psi|::OP_BIT_AND, |psi|::TY_U64, vx, c255, 0, 0u8);
+    let c15: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 15, 0u8);
+    let m2: u64 = emit_val_inst(ir, |psi|::OP_BIT_AND, |psi|::TY_U64, m1, c15, 0, 0u8);
+    let ret_i: u64 = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: m2, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
     close_single_block(ir);
 
     let hdr: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_MACOS_ARM64, prog, ir, cs);
@@ -149,19 +175,19 @@ machine t1_wave1_vr_extract_and_mask_elision(
     let pr: |vr|::OptValueRange = |vr|::machine_ranges_parameter(@ranges, px);
     let pw: |vr|::OptWidth = |vr|::value_range_unsigned_bit_width(pr.value);
     let elided_pos: u32 = |ree|::eliminate_redundant_extensions(ir, @ranges, false);
-    let ret_fwd_ok: bool = ret_i > 0 && ret_i < |fir|::MAX_INSTS && ir.insts[ret_i].arg0 == vx;
+    let ret_fwd_ok: bool = ret_i > 0 && ret_i < |psi|::MAX_INSTS && ir.insts[ret_i].arg0 == vx;
 
     // --- Negative twin: unconstrained `x: u64` keeps both masks ---
-    |fir|::reset_flat_ir(ir);
+    |psi|::reset_terminal_machine(ir);
     ir.ok = true;
-    ir.ret_type = |fir|::TY_U64;
-    let px2: u64 = add_param(ir, |fir|::TY_U64, 0u8);
-    let vx2: u64 = emit_val_inst(ir, |fir|::OP_READ, |fir|::TY_U64, px2, 0, 0, 0u8);
-    let c255_2: u64 = emit_val_inst(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 255, 0u8);
-    let m1_2: u64 = emit_val_inst(ir, |fir|::OP_BIT_AND, |fir|::TY_U64, vx2, c255_2, 0, 0u8);
-    let c15_2: u64 = emit_val_inst(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 15, 0u8);
-    let m2_2: u64 = emit_val_inst(ir, |fir|::OP_BIT_AND, |fir|::TY_U64, m1_2, c15_2, 0, 0u8);
-    _ = emit_raw_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: m2_2, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    ir.ret_type = |psi|::TY_U64;
+    let px2: u64 = add_param(ir, |psi|::TY_U64, 0u8);
+    let vx2: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_U64, px2, 0, 0, 0u8);
+    let c255_2: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 255, 0u8);
+    let m1_2: u64 = emit_val_inst(ir, |psi|::OP_BIT_AND, |psi|::TY_U64, vx2, c255_2, 0, 0u8);
+    let c15_2: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 15, 0u8);
+    let m2_2: u64 = emit_val_inst(ir, |psi|::OP_BIT_AND, |psi|::TY_U64, m1_2, c15_2, 0, 0u8);
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: m2_2, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
     close_single_block(ir);
 
     let hdr2: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_X86_64, prog, ir, cs);
@@ -175,16 +201,14 @@ machine t1_wave1_vr_extract_and_mask_elision(
     let bad_vr: bool = |adm|::admit_value_ranges(hdr2, ir, cs, @mutable ranges_bad);
 
     let _unused: u64 = ae.node_count;
-    require_true(hdr.ok && ok_vr && pr.some && pw.some && pw.bits == 4u8
-        && elided_pos == 2u32 && ret_fwd_ok
-        && hdr2.ok && ok_vr2 && elided_neg == 0u32
+    require_true(hdr.ok && ok_vr && pr.some && pw.some && pw.bits == 4u8 && elided_pos == 2u32 && ret_fwd_ok && hdr2.ok && ok_vr2 && elided_neg == 0u32
         && !bad_vr && |vr|::machine_ranges_is_empty(@ranges_bad));
 }
 
 // Test 2: Wave 1 narrow-ABI entry soundness + known-zero-bit propagation (`SHR` + `SELECT`).
 machine t2_wave1_narrow_abi_and_bitwidth_prop(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     ae: @mutable |aedp|::AeGraph
 )
@@ -193,62 +217,61 @@ machine t2_wave1_narrow_abi_and_bitwidth_prop(
     terminates?
 {
     |arena|::reset_program(prog);
-    |fir|::reset_flat_ir(ir);
+    |psi|::reset_terminal_machine(ir);
     ir.ok = true;
-    ir.ret_type = |fir|::TY_U64;
+    ir.ret_type = |psi|::TY_U64;
     cs.ok = true;
 
     // Narrow-ABI entry param `x: u8`: entry-block normalizing cast MUST NOT be elided,
     // while a redundant `& 255` AFTER normalization IS elided!
-    let px: u64 = add_param(ir, |fir|::TY_U8, 0u8);
-    let vx_raw: u64 = emit_val_inst(ir, |fir|::OP_READ, |fir|::TY_U8, px, 0, 0, 0u8);
-    let vx_norm: u64 = emit_val_inst(ir, |fir|::OP_CAST, |fir|::TY_U64, vx_raw, 0, 0, 0u8);
+    let px: u64 = add_param(ir, |psi|::TY_U8, 0u8);
+    let vx_raw: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_U8, px, 0, 0, 0u8);
+    let vx_norm: u64 = emit_val_inst(ir, |psi|::OP_CAST, |psi|::TY_U64, vx_raw, 0, 0, 0u8);
     let cast_i: u64 = ir.inst_count;
-    let c255: u64 = emit_val_inst(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 255, 0u8);
-    let masked: u64 = emit_val_inst(ir, |fir|::OP_BIT_AND, |fir|::TY_U64, vx_norm, c255, 0, 0u8);
-    let ret_i: u64 = emit_raw_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: masked, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    let c255: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 255, 0u8);
+    let masked: u64 = emit_val_inst(ir, |psi|::OP_BIT_AND, |psi|::TY_U64, vx_norm, c255, 0, 0u8);
+    let ret_i: u64 = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: masked, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
     close_single_block(ir);
 
     let hdr: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_MACOS_ARM64, prog, ir, cs);
     mutable ranges: |vr|::MachineValueRanges;
     _ = |adm|::admit_value_ranges(hdr, ir, cs, @mutable ranges);
     let elided_narrow: u32 = |ree|::eliminate_redundant_extensions(ir, @ranges, false);
-    let cast_kept: bool = cast_i < |fir|::MAX_INSTS && ir.insts[cast_i].op == |fir|::OP_CAST;
-    let ret_uses_norm: bool = ret_i < |fir|::MAX_INSTS && ir.insts[ret_i].arg0 == vx_norm;
+    let cast_kept: bool = cast_i < |psi|::MAX_INSTS && ir.insts[cast_i].op == |psi|::OP_CAST;
+    let ret_uses_norm: bool = ret_i < |psi|::MAX_INSTS && ir.insts[ret_i].arg0 == vx_norm;
 
     // Known-zero-bit propagation across `OP_SHR(u64, 56)` + `OP_SELECT` -> trailing `& 255` elided!
-    |fir|::reset_flat_ir(ir);
+    |psi|::reset_terminal_machine(ir);
     ir.ok = true;
-    ir.ret_type = |fir|::TY_U64;
-    let pa: u64 = add_param(ir, |fir|::TY_U64, 0u8);
-    let pb: u64 = add_param(ir, |fir|::TY_U64, 0u8);
-    let va: u64 = emit_val_inst(ir, |fir|::OP_READ, |fir|::TY_U64, pa, 0, 0, 0u8);
-    let vb: u64 = emit_val_inst(ir, |fir|::OP_READ, |fir|::TY_U64, pb, 0, 0, 0u8);
-    let cond: u64 = emit_val_inst(ir, |fir|::OP_CMP_LT, |fir|::TY_BOOL, va, vb, 0, 0u8);
-    let c56: u64 = emit_val_inst(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 56, 0u8);
-    let sa: u64 = emit_val_inst(ir, |fir|::OP_SHR, |fir|::TY_U64, va, c56, 0, 0u8);
-    let sb: u64 = emit_val_inst(ir, |fir|::OP_SHR, |fir|::TY_U64, vb, c56, 0, 0u8);
-    let sel_v: u64 = emit_val_inst(ir, |fir|::OP_SELECT, |fir|::TY_U64, cond, sa, sb, 0u8);
-    let c255_b: u64 = emit_val_inst(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 255, 0u8);
-    let masked_b: u64 = emit_val_inst(ir, |fir|::OP_BIT_AND, |fir|::TY_U64, sel_v, c255_b, 0, 0u8);
-    let ret_b: u64 = emit_raw_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: masked_b, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    ir.ret_type = |psi|::TY_U64;
+    let pa: u64 = add_param(ir, |psi|::TY_U64, 0u8);
+    let pb: u64 = add_param(ir, |psi|::TY_U64, 0u8);
+    let va: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_U64, pa, 0, 0, 0u8);
+    let vb: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_U64, pb, 0, 0, 0u8);
+    let cond: u64 = emit_val_inst(ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, va, vb, 0, 0u8);
+    let c56: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 56, 0u8);
+    let sa: u64 = emit_val_inst(ir, |psi|::OP_SHR, |psi|::TY_U64, va, c56, 0, 0u8);
+    let sb: u64 = emit_val_inst(ir, |psi|::OP_SHR, |psi|::TY_U64, vb, c56, 0, 0u8);
+    let sel_v: u64 = emit_val_inst(ir, |psi|::OP_SELECT, |psi|::TY_U64, cond, sa, sb, 0u8);
+    let c255_b: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 255, 0u8);
+    let masked_b: u64 = emit_val_inst(ir, |psi|::OP_BIT_AND, |psi|::TY_U64, sel_v, c255_b, 0, 0u8);
+    let ret_b: u64 = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: masked_b, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
     close_single_block(ir);
 
     let hdr_b: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_X86_64, prog, ir, cs);
     mutable ranges_b: |vr|::MachineValueRanges;
     _ = |adm|::admit_value_ranges(hdr_b, ir, cs, @mutable ranges_b);
     let elided_sel: u32 = |ree|::eliminate_redundant_extensions(ir, @ranges_b, false);
-    let ret_uses_sel: bool = ret_b < |fir|::MAX_INSTS && ir.insts[ret_b].arg0 == sel_v;
+    let ret_uses_sel: bool = ret_b < |psi|::MAX_INSTS && ir.insts[ret_b].arg0 == sel_v;
 
     let _unused: u64 = ae.node_count;
-    require_true(elided_narrow == 1u32 && cast_kept && ret_uses_norm
-        && elided_sel == 1u32 && ret_uses_sel);
+    require_true(elided_narrow == 1u32 && cast_kept && ret_uses_norm && elided_sel == 1u32 && ret_uses_sel);
 }
 
 // Test 3: Wave 3 (#10760) signed power-of-two `div`/`rem` positive & negative twins.
 machine t3_wave3_signed_pow2_div_rem_twins(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     ae: @mutable |aedp|::AeGraph
 )
@@ -260,65 +283,63 @@ machine t3_wave3_signed_pow2_div_rem_twins(
     cs.ok = true;
 
     // --- Positive twin: `x: i64 requires 0 <= x` -> `x / 8` becomes `OP_SHR`, `x % 8` becomes `OP_BIT_AND` ---
-    |fir|::reset_flat_ir(ir);
+    |psi|::reset_terminal_machine(ir);
     ir.ok = true;
-    ir.ret_type = |fir|::TY_I64;
-    let px: u64 = add_param(ir, |fir|::TY_I64, 0u8);
-    let vx: u64 = emit_val_inst(ir, |fir|::OP_READ, |fir|::TY_I64, px, 0, 0, 0u8);
-    let c0: u64 = emit_val_inst(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0, 0, 0, |fir|::INST_ERASED);
-    let ge0: u64 = emit_val_inst(ir, |fir|::OP_CMP_LE, |fir|::TY_BOOL, c0, vx, 0, |fir|::INST_ERASED);
-    _ = emit_raw_inst(ir, |fir|::Inst { op: |fir|::OP_ASSUME, type_id: |fir|::TY_NONE, dst: 0, arg0: ge0, arg1: 0, imm: 0, src_tok: 0 }, |fir|::INST_ERASED);
-    let c8a: u64 = emit_val_inst(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0, 0, 8, 0u8);
-    let q: u64 = emit_val_inst(ir, |fir|::OP_DIV_TRAP, |fir|::TY_I64, vx, c8a, 0, 0u8);
+    ir.ret_type = |psi|::TY_I64;
+    let px: u64 = add_param(ir, |psi|::TY_I64, 0u8);
+    let vx: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_I64, px, 0, 0, 0u8);
+    let c0: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_I64, 0, 0, 0, |psi|::INST_ERASED);
+    let ge0: u64 = emit_val_inst(ir, |psi|::OP_CMP_LE, |psi|::TY_BOOL, c0, vx, 0, |psi|::INST_ERASED);
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_ASSUME, type_id: |psi|::TY_NONE, dst: 0, arg0: ge0, arg1: 0, imm: 0, src_tok: 0 }, |psi|::INST_ERASED);
+    let c8a: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_I64, 0, 0, 8, 0u8);
+    let q: u64 = emit_val_inst(ir, |psi|::OP_DIV_TRAP, |psi|::TY_I64, vx, c8a, 0, 0u8);
     let div_i: u64 = ir.inst_count;
-    let c8b: u64 = emit_val_inst(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0, 0, 8, 0u8);
-    let r: u64 = emit_val_inst(ir, |fir|::OP_MOD_TRAP, |fir|::TY_I64, vx, c8b, 0, 0u8);
+    let c8b: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_I64, 0, 0, 8, 0u8);
+    let r: u64 = emit_val_inst(ir, |psi|::OP_MOD_TRAP, |psi|::TY_I64, vx, c8b, 0, 0u8);
     let mod_i: u64 = ir.inst_count;
-    let sum: u64 = emit_val_inst(ir, |fir|::OP_ADD_TRAP, |fir|::TY_I64, q, r, 0, 0u8);
-    _ = emit_raw_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_I64, dst: 0, arg0: sum, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    let sum: u64 = emit_val_inst(ir, |psi|::OP_ADD_TRAP, |psi|::TY_I64, q, r, 0, 0u8);
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_I64, dst: 0, arg0: sum, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
     close_single_block(ir);
 
     let hdr: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_MACOS_ARM64, prog, ir, cs);
     mutable ranges: |vr|::MachineValueRanges;
     _ = |adm|::admit_value_ranges(hdr, ir, cs, @mutable ranges);
     let sr_pos: |rsr|::StrengthReduceCounts = |sel01|::strength_reduce_from_proved_ranges(hdr, ir, @ranges, false);
-    let div_is_shr: bool = div_i < |fir|::MAX_INSTS && ir.insts[div_i].op == |fir|::OP_SHR && ir.insts[div_i].type_id == |fir|::TY_U64;
-    let mod_is_and: bool = mod_i < |fir|::MAX_INSTS && ir.insts[mod_i].op == |fir|::OP_BIT_AND;
-    let sh_val_ok: bool = c8a < |fir|::MAX_VALS && ir.vals[c8a].def_inst < |fir|::MAX_INSTS && ir.insts[ir.vals[c8a].def_inst].imm == 3;
-    let mask_val_ok: bool = c8b < |fir|::MAX_VALS && ir.vals[c8b].def_inst < |fir|::MAX_INSTS && ir.insts[ir.vals[c8b].def_inst].imm == 7;
+    let div_is_shr: bool = div_i < |psi|::MAX_INSTS && ir.insts[div_i].op == |psi|::OP_SHR && ir.insts[div_i].type_id == |psi|::TY_U64;
+    let mod_is_and: bool = mod_i < |psi|::MAX_INSTS && ir.insts[mod_i].op == |psi|::OP_BIT_AND;
+    let sh_val_ok: bool = c8a < |psi|::MAX_VALS && ir.vals[c8a].def_inst < |psi|::MAX_INSTS && ir.insts[ir.vals[c8a].def_inst].imm == 3;
+    let mask_val_ok: bool = c8b < |psi|::MAX_VALS && ir.vals[c8b].def_inst < |psi|::MAX_INSTS && ir.insts[ir.vals[c8b].def_inst].imm == 7;
 
     // --- Negative twin: unconstrained `x: i64` keeps exact signed `OP_DIV_TRAP` / `OP_MOD_TRAP` ---
-    |fir|::reset_flat_ir(ir);
+    |psi|::reset_terminal_machine(ir);
     ir.ok = true;
-    ir.ret_type = |fir|::TY_I64;
-    let pxn: u64 = add_param(ir, |fir|::TY_I64, 0u8);
-    let vxn: u64 = emit_val_inst(ir, |fir|::OP_READ, |fir|::TY_I64, pxn, 0, 0, 0u8);
-    let c8n1: u64 = emit_val_inst(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0, 0, 8, 0u8);
-    let qn: u64 = emit_val_inst(ir, |fir|::OP_DIV_TRAP, |fir|::TY_I64, vxn, c8n1, 0, 0u8);
+    ir.ret_type = |psi|::TY_I64;
+    let pxn: u64 = add_param(ir, |psi|::TY_I64, 0u8);
+    let vxn: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_I64, pxn, 0, 0, 0u8);
+    let c8n1: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_I64, 0, 0, 8, 0u8);
+    let qn: u64 = emit_val_inst(ir, |psi|::OP_DIV_TRAP, |psi|::TY_I64, vxn, c8n1, 0, 0u8);
     let div_ni: u64 = ir.inst_count;
-    let c8n2: u64 = emit_val_inst(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0, 0, 8, 0u8);
-    let rn: u64 = emit_val_inst(ir, |fir|::OP_MOD_TRAP, |fir|::TY_I64, vxn, c8n2, 0, 0u8);
+    let c8n2: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_I64, 0, 0, 8, 0u8);
+    let rn: u64 = emit_val_inst(ir, |psi|::OP_MOD_TRAP, |psi|::TY_I64, vxn, c8n2, 0, 0u8);
     let mod_ni: u64 = ir.inst_count;
-    let sumn: u64 = emit_val_inst(ir, |fir|::OP_ADD_TRAP, |fir|::TY_I64, qn, rn, 0, 0u8);
-    _ = emit_raw_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_I64, dst: 0, arg0: sumn, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    let sumn: u64 = emit_val_inst(ir, |psi|::OP_ADD_TRAP, |psi|::TY_I64, qn, rn, 0, 0u8);
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_I64, dst: 0, arg0: sumn, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
     close_single_block(ir);
 
     let hdrn: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_LINUX_X86_64, prog, ir, cs);
     mutable rangesn: |vr|::MachineValueRanges;
     _ = |adm|::admit_value_ranges(hdrn, ir, cs, @mutable rangesn);
     let sr_neg: |rsr|::StrengthReduceCounts = |sel01|::strength_reduce_from_proved_ranges(hdrn, ir, @rangesn, false);
-    let neg_kept: bool = div_ni < |fir|::MAX_INSTS && ir.insts[div_ni].op == |fir|::OP_DIV_TRAP
-        && mod_ni < |fir|::MAX_INSTS && ir.insts[mod_ni].op == |fir|::OP_MOD_TRAP;
+    let neg_kept: bool = div_ni < |psi|::MAX_INSTS && ir.insts[div_ni].op == |psi|::OP_DIV_TRAP && mod_ni < |psi|::MAX_INSTS && ir.insts[mod_ni].op == |psi|::OP_MOD_TRAP;
 
     let _unused: u64 = ae.node_count;
-    require_true(sr_pos.div_rem_reduced == 2u32 && div_is_shr && mod_is_and && sh_val_ok && mask_val_ok
-        && sr_neg.div_rem_reduced == 0u32 && neg_kept);
+    require_true(sr_pos.div_rem_reduced == 2u32 && div_is_shr && mod_is_and && sh_val_ok && mask_val_ok && sr_neg.div_rem_reduced == 0u32 && neg_kept);
 }
 
 // Test 4: Wave 3 (#10760) static comparison + dead-clamp branch / select folding.
 machine t4_wave3_static_compare_and_dead_clamp(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     ae: @mutable |aedp|::AeGraph
 )
@@ -333,60 +354,57 @@ machine t4_wave3_static_compare_and_dead_clamp(
     //   `c_lo = (x < 0)` folds to `0`, `c_hi = (255 < x)` folds to `0`,
     //   `sel1 = select(c_lo, 0, x)` -> `x`, `sel2 = select(c_hi, 255, sel1)` -> `sel1`,
     //   `branch(c_lo, 2, 3)` -> `jump 3`.
-    |fir|::reset_flat_ir(ir);
+    |psi|::reset_terminal_machine(ir);
     ir.ok = true;
-    ir.ret_type = |fir|::TY_I64;
-    let px: u64 = add_param(ir, |fir|::TY_I64, 0u8);
-    let vx: u64 = emit_val_inst(ir, |fir|::OP_READ, |fir|::TY_I64, px, 0, 0, 0u8);
-    let c0_e: u64 = emit_val_inst(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0, 0, 0, |fir|::INST_ERASED);
-    let ge0: u64 = emit_val_inst(ir, |fir|::OP_CMP_LE, |fir|::TY_BOOL, c0_e, vx, 0, |fir|::INST_ERASED);
-    _ = emit_raw_inst(ir, |fir|::Inst { op: |fir|::OP_ASSUME, type_id: |fir|::TY_NONE, dst: 0, arg0: ge0, arg1: 0, imm: 0, src_tok: 0 }, |fir|::INST_ERASED);
-    let c255_e: u64 = emit_val_inst(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0, 0, 255, |fir|::INST_ERASED);
-    let le255: u64 = emit_val_inst(ir, |fir|::OP_CMP_LE, |fir|::TY_BOOL, vx, c255_e, 0, |fir|::INST_ERASED);
-    _ = emit_raw_inst(ir, |fir|::Inst { op: |fir|::OP_ASSUME, type_id: |fir|::TY_NONE, dst: 0, arg0: le255, arg1: 0, imm: 0, src_tok: 0 }, |fir|::INST_ERASED);
+    ir.ret_type = |psi|::TY_I64;
+    let px: u64 = add_param(ir, |psi|::TY_I64, 0u8);
+    let vx: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_I64, px, 0, 0, 0u8);
+    let c0_e: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_I64, 0, 0, 0, |psi|::INST_ERASED);
+    let ge0: u64 = emit_val_inst(ir, |psi|::OP_CMP_LE, |psi|::TY_BOOL, c0_e, vx, 0, |psi|::INST_ERASED);
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_ASSUME, type_id: |psi|::TY_NONE, dst: 0, arg0: ge0, arg1: 0, imm: 0, src_tok: 0 }, |psi|::INST_ERASED);
+    let c255_e: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_I64, 0, 0, 255, |psi|::INST_ERASED);
+    let le255: u64 = emit_val_inst(ir, |psi|::OP_CMP_LE, |psi|::TY_BOOL, vx, c255_e, 0, |psi|::INST_ERASED);
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_ASSUME, type_id: |psi|::TY_NONE, dst: 0, arg0: le255, arg1: 0, imm: 0, src_tok: 0 }, |psi|::INST_ERASED);
 
-    let c0: u64 = emit_val_inst(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0, 0, 0, 0u8);
-    let c255: u64 = emit_val_inst(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0, 0, 255, 0u8);
-    let cmp_lo: u64 = emit_val_inst(ir, |fir|::OP_CMP_LT, |fir|::TY_BOOL, vx, c0, 0, 0u8);
+    let c0: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_I64, 0, 0, 0, 0u8);
+    let c255: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_I64, 0, 0, 255, 0u8);
+    let cmp_lo: u64 = emit_val_inst(ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, vx, c0, 0, 0u8);
     let cmp_lo_i: u64 = ir.inst_count;
-    let sel_lo: u64 = emit_val_inst(ir, |fir|::OP_SELECT, |fir|::TY_I64, cmp_lo, c0, vx, 0u8);
+    let sel_lo: u64 = emit_val_inst(ir, |psi|::OP_SELECT, |psi|::TY_I64, cmp_lo, c0, vx, 0u8);
     let sel_lo_i: u64 = ir.inst_count;
-    let cmp_hi: u64 = emit_val_inst(ir, |fir|::OP_CMP_LT, |fir|::TY_BOOL, c255, vx, 0, 0u8);
+    let cmp_hi: u64 = emit_val_inst(ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, c255, vx, 0, 0u8);
     let cmp_hi_i: u64 = ir.inst_count;
-    let sel_hi: u64 = emit_val_inst(ir, |fir|::OP_SELECT, |fir|::TY_I64, cmp_hi, c255, sel_lo, 0u8);
+    let sel_hi: u64 = emit_val_inst(ir, |psi|::OP_SELECT, |psi|::TY_I64, cmp_hi, c255, sel_lo, 0u8);
     let sel_hi_i: u64 = ir.inst_count;
-    let br_i: u64 = emit_raw_inst(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_NONE, dst: 0, arg0: cmp_lo, arg1: 2, imm: 3, src_tok: 0 }, 0u8);
+    let br_i: u64 = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_NONE, dst: 0, arg0: cmp_lo, arg1: 2, imm: 3, src_tok: 0 }, 0u8);
     close_single_block(ir);
 
     let hdr: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_MACOS_ARM64, prog, ir, cs);
     mutable ranges: |vr|::MachineValueRanges;
     _ = |adm|::admit_value_ranges(hdr, ir, cs, @mutable ranges);
     let sr: |rsr|::StrengthReduceCounts = |sel01|::strength_reduce_from_proved_ranges(hdr, ir, @ranges, false);
-    let folded_ok: bool = sr.static_cmp_folded == 2u32
-        && sr.dead_branch_folded == 3u32
-        && cmp_lo_i < |fir|::MAX_INSTS && ir.insts[cmp_lo_i].op == |fir|::OP_CONST_INT && ir.insts[cmp_lo_i].imm == 0
-        && cmp_hi_i < |fir|::MAX_INSTS && ir.insts[cmp_hi_i].op == |fir|::OP_CONST_INT && ir.insts[cmp_hi_i].imm == 0
-        && sel_lo_i < |fir|::MAX_INSTS && ir.insts[sel_lo_i].op == |fir|::OP_CAST && ir.insts[sel_lo_i].arg0 == vx
-        && sel_hi_i < |fir|::MAX_INSTS && ir.insts[sel_hi_i].op == |fir|::OP_CAST && ir.insts[sel_hi_i].arg0 == sel_lo
-        && br_i < |fir|::MAX_INSTS && ir.insts[br_i].op == |fir|::OP_JUMP && ir.insts[br_i].arg0 == 3;
+    let folded_ok: bool = sr.static_cmp_folded == 2u32 && sr.dead_branch_folded == 3u32 && cmp_lo_i < |psi|::MAX_INSTS && ir.insts[cmp_lo_i].op == |psi|::OP_CONST_INT
+        && ir.insts[cmp_lo_i].imm == 0 && cmp_hi_i < |psi|::MAX_INSTS && ir.insts[cmp_hi_i].op == |psi|::OP_CONST_INT && ir.insts[cmp_hi_i].imm == 0
+        && sel_lo_i < |psi|::MAX_INSTS && ir.insts[sel_lo_i].op == |psi|::OP_CAST && ir.insts[sel_lo_i].arg0 == vx && sel_hi_i < |psi|::MAX_INSTS
+        && ir.insts[sel_hi_i].op == |psi|::OP_CAST && ir.insts[sel_hi_i].arg0 == sel_lo && br_i < |psi|::MAX_INSTS && ir.insts[br_i].op == |psi|::OP_JUMP
+        && ir.insts[br_i].arg0 == 3;
     let _unused_sh: u64 = sel_hi;
 
     // Negative twin: unconstrained `x: i64` folds nothing!
-    |fir|::reset_flat_ir(ir);
+    |psi|::reset_terminal_machine(ir);
     ir.ok = true;
-    ir.ret_type = |fir|::TY_I64;
-    let px2: u64 = add_param(ir, |fir|::TY_I64, 0u8);
-    let vx2: u64 = emit_val_inst(ir, |fir|::OP_READ, |fir|::TY_I64, px2, 0, 0, 0u8);
-    let c0_2: u64 = emit_val_inst(ir, |fir|::OP_CONST_INT, |fir|::TY_I64, 0, 0, 0, 0u8);
-    let cmp_lo2: u64 = emit_val_inst(ir, |fir|::OP_CMP_LT, |fir|::TY_BOOL, vx2, c0_2, 0, 0u8);
-    let br2_i: u64 = emit_raw_inst(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_NONE, dst: 0, arg0: cmp_lo2, arg1: 2, imm: 3, src_tok: 0 }, 0u8);
+    ir.ret_type = |psi|::TY_I64;
+    let px2: u64 = add_param(ir, |psi|::TY_I64, 0u8);
+    let vx2: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_I64, px2, 0, 0, 0u8);
+    let c0_2: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_I64, 0, 0, 0, 0u8);
+    let cmp_lo2: u64 = emit_val_inst(ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, vx2, c0_2, 0, 0u8);
+    let br2_i: u64 = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_NONE, dst: 0, arg0: cmp_lo2, arg1: 2, imm: 3, src_tok: 0 }, 0u8);
     close_single_block(ir);
 
     mutable ranges2: |vr|::MachineValueRanges;
     _ = |adm|::admit_value_ranges(hdr, ir, cs, @mutable ranges2);
     let sr_neg: |rsr|::StrengthReduceCounts = |sel01|::strength_reduce_from_proved_ranges(hdr, ir, @ranges2, false);
-    let neg_ok: bool = sr_neg.static_cmp_folded == 0u32 && sr_neg.dead_branch_folded == 0u32
-        && br2_i < |fir|::MAX_INSTS && ir.insts[br2_i].op == |fir|::OP_BRANCH;
+    let neg_ok: bool = sr_neg.static_cmp_folded == 0u32 && sr_neg.dead_branch_folded == 0u32 && br2_i < |psi|::MAX_INSTS && ir.insts[br2_i].op == |psi|::OP_BRANCH;
 
     let _unused: u64 = ae.node_count;
     require_true(folded_ok && neg_ok);
@@ -395,7 +413,7 @@ machine t4_wave3_static_compare_and_dead_clamp(
 // Test 5: Wave 2 (`aegraph` + Sethi-Ullman DP) identities, mul->shl, madd, DP ordering, and disable_opt bypass.
 machine t5_wave2_aegraph_and_sethi_ullman_dp(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     ae: @mutable |aedp|::AeGraph
 )
@@ -404,46 +422,46 @@ machine t5_wave2_aegraph_and_sethi_ullman_dp(
     terminates?
 {
     |arena|::reset_program(prog);
-    |fir|::reset_flat_ir(ir);
+    |psi|::reset_terminal_machine(ir);
     ir.ok = true;
-    ir.ret_type = |fir|::TY_U64;
+    ir.ret_type = |psi|::TY_U64;
     cs.ok = true;
 
-    let pa: u64 = add_param(ir, |fir|::TY_U64, 0u8);
-    let pb: u64 = add_param(ir, |fir|::TY_U64, 0u8);
-    let pc: u64 = add_param(ir, |fir|::TY_U64, 0u8);
-    let pd: u64 = add_param(ir, |fir|::TY_U64, 0u8);
-    let pe: u64 = add_param(ir, |fir|::TY_U64, 0u8);
-    let va: u64 = emit_val_inst(ir, |fir|::OP_READ, |fir|::TY_U64, pa, 0, 0, 0u8);
-    let vb: u64 = emit_val_inst(ir, |fir|::OP_READ, |fir|::TY_U64, pb, 0, 0, 0u8);
-    let vc: u64 = emit_val_inst(ir, |fir|::OP_READ, |fir|::TY_U64, pc, 0, 0, 0u8);
-    let vd: u64 = emit_val_inst(ir, |fir|::OP_READ, |fir|::TY_U64, pd, 0, 0, 0u8);
-    let ve: u64 = emit_val_inst(ir, |fir|::OP_READ, |fir|::TY_U64, pe, 0, 0, 0u8);
+    let pa: u64 = add_param(ir, |psi|::TY_U64, 0u8);
+    let pb: u64 = add_param(ir, |psi|::TY_U64, 0u8);
+    let pc: u64 = add_param(ir, |psi|::TY_U64, 0u8);
+    let pd: u64 = add_param(ir, |psi|::TY_U64, 0u8);
+    let pe: u64 = add_param(ir, |psi|::TY_U64, 0u8);
+    let va: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_U64, pa, 0, 0, 0u8);
+    let vb: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_U64, pb, 0, 0, 0u8);
+    let vc: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_U64, pc, 0, 0, 0u8);
+    let vd: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_U64, pd, 0, 0, 0u8);
+    let ve: u64 = emit_val_inst(ir, |psi|::OP_READ, |psi|::TY_U64, pe, 0, 0, 0u8);
 
     // 1. Identity `va + 0 -> va` and absorbing `va ^ va -> 0`
-    let c0: u64 = emit_val_inst(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 0, 0u8);
-    let _add0: u64 = emit_val_inst(ir, |fir|::OP_ADD_TRAP, |fir|::TY_U64, va, c0, 0, 0u8);
+    let c0: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 0, 0u8);
+    let _add0: u64 = emit_val_inst(ir, |psi|::OP_ADD_TRAP, |psi|::TY_U64, va, c0, 0, 0u8);
     let add0_i: u64 = ir.inst_count;
-    let _xor0: u64 = emit_val_inst(ir, |fir|::OP_BIT_XOR, |fir|::TY_U64, va, va, 0, 0u8);
+    let _xor0: u64 = emit_val_inst(ir, |psi|::OP_BIT_XOR, |psi|::TY_U64, va, va, 0, 0u8);
     let xor0_i: u64 = ir.inst_count;
 
     // 2. Power-of-two `va * 8 -> va << 3`
-    let c8: u64 = emit_val_inst(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 8, 0u8);
-    let _mul8: u64 = emit_val_inst(ir, |fir|::OP_MUL_TRAP, |fir|::TY_U64, va, c8, 0, 0u8);
+    let c8: u64 = emit_val_inst(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 8, 0u8);
+    let _mul8: u64 = emit_val_inst(ir, |psi|::OP_MUL_TRAP, |psi|::TY_U64, va, c8, 0, 0u8);
     let mul8_i: u64 = ir.inst_count;
 
     // 3. Fused `madd`: `(vb * vc) + vd` (3 cycles on AArch64 vs 4)
-    let prod: u64 = emit_val_inst(ir, |fir|::OP_MUL_TRAP, |fir|::TY_U64, vb, vc, 0, 0u8);
-    let _madd_v: u64 = emit_val_inst(ir, |fir|::OP_ADD_TRAP, |fir|::TY_U64, prod, vd, 0, 0u8);
+    let prod: u64 = emit_val_inst(ir, |psi|::OP_MUL_TRAP, |psi|::TY_U64, vb, vc, 0, 0u8);
+    let _madd_v: u64 = emit_val_inst(ir, |psi|::OP_ADD_TRAP, |psi|::TY_U64, prod, vd, 0, 0u8);
 
     // 4. Sethi-Ullman DP asymmetric tree: `va + ((vb + vc) * (vd + ve))`
     //    `regs(va) = 1`, `regs(vb+vc) = 2`, `regs(vd+ve) = 2`, `regs(mul) = 3` -> swaps outer `+` operands!
-    let sum_bc: u64 = emit_val_inst(ir, |fir|::OP_ADD_TRAP, |fir|::TY_U64, vb, vc, 0, 0u8);
-    let sum_de: u64 = emit_val_inst(ir, |fir|::OP_ADD_TRAP, |fir|::TY_U64, vd, ve, 0, 0u8);
-    let heavy: u64 = emit_val_inst(ir, |fir|::OP_MUL_TRAP, |fir|::TY_U64, sum_bc, sum_de, 0, 0u8);
-    let outer_v: u64 = emit_val_inst(ir, |fir|::OP_ADD_TRAP, |fir|::TY_U64, va, heavy, 0, 0u8);
+    let sum_bc: u64 = emit_val_inst(ir, |psi|::OP_ADD_TRAP, |psi|::TY_U64, vb, vc, 0, 0u8);
+    let sum_de: u64 = emit_val_inst(ir, |psi|::OP_ADD_TRAP, |psi|::TY_U64, vd, ve, 0, 0u8);
+    let heavy: u64 = emit_val_inst(ir, |psi|::OP_MUL_TRAP, |psi|::TY_U64, sum_bc, sum_de, 0, 0u8);
+    let outer_v: u64 = emit_val_inst(ir, |psi|::OP_ADD_TRAP, |psi|::TY_U64, va, heavy, 0, 0u8);
     let outer_i: u64 = ir.inst_count;
-    _ = emit_raw_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: outer_v, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
+    _ = emit_raw_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: outer_v, arg1: 0, imm: 0, src_tok: 0 }, 0u8);
     close_single_block(ir);
 
     let hdr: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_MACOS_ARM64, prog, ir, cs);
@@ -452,17 +470,15 @@ machine t5_wave2_aegraph_and_sethi_ullman_dp(
 
     // First verify `disable_opt == true` leaves IR untouched!
     let st_bypass: |tp|::SelectOptStats = |sel02|::optimize_target_ir(hdr, ir, @ranges, ae, true);
-    let bypass_ok: bool = st_bypass.ext_elided == 0u32 && st_bypass.div_rem_reduced == 0u32
-        && st_bypass.aegraph_rewrites == 0u32 && st_bypass.dp_reordered == 0u32
-        && mul8_i < |fir|::MAX_INSTS && ir.insts[mul8_i].op == |fir|::OP_MUL_TRAP;
+    let bypass_ok: bool = st_bypass.ext_elided == 0u32 && st_bypass.div_rem_reduced == 0u32 && st_bypass.aegraph_rewrites == 0u32 && st_bypass.dp_reordered == 0u32
+        && mul8_i < |psi|::MAX_INSTS && ir.insts[mul8_i].op == |psi|::OP_MUL_TRAP;
 
     // Now run full `optimize_target_ir(..., false)`:
     let st: |tp|::SelectOptStats = |sel02|::optimize_target_ir(hdr, ir, @ranges, ae, false);
-    let add0_ok: bool = add0_i < |fir|::MAX_INSTS && ir.insts[add0_i].op == |fir|::OP_CAST && ir.insts[add0_i].arg0 == va;
-    let xor0_ok: bool = xor0_i < |fir|::MAX_INSTS && ir.insts[xor0_i].op == |fir|::OP_CONST_INT && ir.insts[xor0_i].imm == 0;
-    let mul8_ok: bool = mul8_i < |fir|::MAX_INSTS && ir.insts[mul8_i].op == |fir|::OP_SHL;
-    let su_ok: bool = outer_i < |fir|::MAX_INSTS && ir.insts[outer_i].arg0 == heavy && ir.insts[outer_i].arg1 == va;
+    let add0_ok: bool = add0_i < |psi|::MAX_INSTS && ir.insts[add0_i].op == |psi|::OP_CAST && ir.insts[add0_i].arg0 == va;
+    let xor0_ok: bool = xor0_i < |psi|::MAX_INSTS && ir.insts[xor0_i].op == |psi|::OP_CONST_INT && ir.insts[xor0_i].imm == 0;
+    let mul8_ok: bool = mul8_i < |psi|::MAX_INSTS && ir.insts[mul8_i].op == |psi|::OP_SHL;
+    let su_ok: bool = outer_i < |psi|::MAX_INSTS && ir.insts[outer_i].arg0 == heavy && ir.insts[outer_i].arg1 == va;
 
-    require_true(bypass_ok && st.aegraph_rewrites >= 4u32 && st.dp_reordered >= 1u32
-        && add0_ok && xor0_ok && mul8_ok && su_ok);
+    require_true(bypass_ok && st.aegraph_rewrites >= 4u32 && st.dp_reordered >= 1u32 && add0_ok && xor0_ok && mul8_ok && su_ok);
 }

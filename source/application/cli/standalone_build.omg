@@ -3,12 +3,12 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
 use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
-use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use cli/standalone_core.omg as sa_cor;
 
@@ -3463,7 +3463,7 @@ public machine pol_std_excl_mask_for_ref(
 public machine rec_io_call_reach(
     psrc: @[u8],
     prog: @|pops|::ProgramArena,
-    ins: |fir|::Inst
+    ins: |psi|::Inst
 ) -> u64
     terminates?
 {
@@ -3504,7 +3504,7 @@ public machine rec_io_call_reach(
     };
     let fb_r: u64 = match {
         is_econ -> |sa_cor|::rec_bnd_reach_by_lit(psrc, prog, "StandardError"),
-        is_con || ins.imm == |fir|::IO_CONSOLE_WRITE || ins.imm == |fir|::IO_CONSOLE_WRITE_LINE -> |sa_cor|::rec_bnd_reach_by_lit(psrc, prog, "StandardOutput"),
+        is_con || ins.imm == |psi|::IO_CONSOLE_WRITE || ins.imm == |psi|::IO_CONSOLE_WRITE_LINE -> |sa_cor|::rec_bnd_reach_by_lit(psrc, prog, "StandardOutput"),
         _ -> 0
     };
     op_r | fb_r
@@ -3512,7 +3512,7 @@ public machine rec_io_call_reach(
 
 public machine rec_io_call_std_reach(
     psrc: @[u8],
-    ins: |fir|::Inst
+    ins: |psi|::Inst
 ) -> u64
     terminates?
 {
@@ -3552,7 +3552,7 @@ public machine rec_io_call_std_reach(
         is_con && ml > 0 && (|sa_cor|::span_eq(psrc, ms, ml, "read_line") || |sa_cor|::span_eq(psrc, ms, ml, "read_byte")) ->
             (1u64 << (|sa_cor|::STD_BIT_CONSOLE as u64)) | (1u64 << (|sa_cor|::STD_BIT_STDIN as u64)),
         is_con -> (1u64 << (|sa_cor|::STD_BIT_CONSOLE as u64)) | (1u64 << (|sa_cor|::STD_BIT_STDOUT as u64)),
-        ins.imm == |fir|::IO_CONSOLE_WRITE || ins.imm == |fir|::IO_CONSOLE_WRITE_LINE -> (1u64 << (|sa_cor|::STD_BIT_STDOUT as u64)),
+        ins.imm == |psi|::IO_CONSOLE_WRITE || ins.imm == |psi|::IO_CONSOLE_WRITE_LINE -> (1u64 << (|sa_cor|::STD_BIT_STDOUT as u64)),
         _ -> 0
     }
 }
@@ -3591,7 +3591,7 @@ public machine rec_sys_op_std_reach(
 
 public machine rec_const_sys_std_reach(
     psrc: @[u8],
-    ins: |fir|::Inst
+    ins: |psi|::Inst
 ) -> u64
     terminates?
 {
@@ -3636,7 +3636,7 @@ public machine rec_const_sys_std_reach(
 public machine rec_const_sys_call_reach(
     psrc: @[u8],
     prog: @|pops|::ProgramArena,
-    ins: |fir|::Inst
+    ins: |psi|::Inst
 ) -> u64
     terminates?
 {
@@ -4625,7 +4625,7 @@ public machine parse_cli_line(
         target: default_target,
         input_is_psi: false,
         emit_psi: false,
-        max_psi_input_bytes: |psi|::PSI_MAX_BYTES,
+        max_psi_input_bytes: |psi_wire|::PSI_MAX_BYTES,
         input_start: 0,
         input_len: 0,
         out_start: 0,
@@ -4996,7 +4996,7 @@ machine remap_build_host_calls(
     )
         terminates?
     {
-        transition oi <= m.op_count && oi < |psi|::PSI_MAX_OPS {
+        transition oi <= m.op_count && oi < |psi_wire|::PSI_MAX_OPS {
             true -> step_op(src, prog, m, oi),
             _ -> {
             }
@@ -5008,12 +5008,12 @@ machine remap_build_host_calls(
         m: @mutable |pw_cod|::PsiModule,
         oi: u64
     )
-        requires oi < |psi|::PSI_MAX_OPS
+        requires oi < |psi_wire|::PSI_MAX_OPS
         terminates?
     {
         let tag: u8 = m.op_tag[oi];
         let cid: u64 = m.op_arg0[oi];
-        match (tag == |psi|::P_OP_CALL || tag == |psi|::P_OP_CALL_UNIT) && cid > 0 && cid <= prog.decl_count && cid < |arena|::MAX_DECLS {
+        match (tag == |psi_wire|::P_OP_CALL || tag == |psi_wire|::P_OP_CALL_UNIT) && cid > 0 && cid <= prog.decl_count && cid < |arena|::MAX_DECLS {
             true -> check_remap(src, prog, m, oi, cid),
             _ -> {
             }
@@ -5029,12 +5029,12 @@ machine remap_build_host_calls(
         oi: u64,
         cid: u64
     )
-        requires oi < |psi|::PSI_MAX_OPS, cid < |arena|::MAX_DECLS
+        requires oi < |psi_wire|::PSI_MAX_OPS, cid < |arena|::MAX_DECLS
         terminates?
     {
         let d: |ptab|::Decl = prog.decls[cid];
         let hid: u64 = |sa_cor|::build_host_id_for_name(src, d.name_start, d.name_len);
-        match hid >= |psi|::HOST_BUILD_PRODUCT && hid <= |psi|::HOST_BUILD_OPT_ENABLE {
+        match hid >= |psi_wire|::HOST_BUILD_PRODUCT && hid <= |psi_wire|::HOST_BUILD_OPT_ENABLE {
             true -> {
                 m.op_arg0[oi] = hid;
             },
@@ -5052,7 +5052,7 @@ public machine cli_eval_build_source(
     ticket: u64,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     psi_mod: @mutable |pw_cod|::PsiModule,
     psi_buf: @mutable |pw_cod|::PsiBuffer,
@@ -5061,12 +5061,12 @@ public machine cli_eval_build_source(
 ) -> |pw_cod|::PsiExecResult
     terminates?
 {
-    |psi|::reset_psi_module(psi_mod);
-    |psi|::reset_build_plan_host(host, ticket);
+    |psi_wire|::reset_psi_module(psi_mod);
+    |psi_wire|::reset_build_plan_host(host, ticket);
     transition |index|::scan_file(src, ts, prog) {
         true -> walk(src, ts, prog, 1, 0, ir, cs, psi_mod, psi_buf, exec_st, host, budget, ticket),
         _ -> |pw_cod|::PsiExecResult {
-                outcome: |psi|::PSI_OUTCOME_FAULTED,
+                outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
                 exit_code: 0,
                 steps_used: 0
             }
@@ -5077,7 +5077,7 @@ public machine cli_eval_build_source(
         prog: @mutable |pops|::ProgramArena,
         did: u64,
         entry_id: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
         psi_buf: @mutable |pw_cod|::PsiBuffer,
@@ -5099,7 +5099,7 @@ public machine cli_eval_build_source(
         prog: @mutable |pops|::ProgramArena,
         did: u64,
         entry_id: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         psi_mod: @mutable |pw_cod|::PsiModule,
         psi_buf: @mutable |pw_cod|::PsiBuffer,
@@ -5120,13 +5120,18 @@ public machine cli_eval_build_source(
         };
         let ok: bool = match is_m && !is_stub {
             true ->
-                |lower|::lower_machine(src, prog, did, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi|::append_checked_ir_to_psi(prog, ir, cs, psi_mod),
+                |lower|::lower_machine(src, prog, did, ts, ir) && |chk|::check_machine(prog, ir, cs) && |psi_wire|::append_checked_ir_to_psi(
+                    prog,
+                    ir,
+                    cs,
+                    psi_mod
+                ),
             _ -> true
         };
         transition ok {
             true -> walk(src, ts, prog, did + 1, next_entry, ir, cs, psi_mod, psi_buf, exec_st, host, budget, ticket),
             _ -> |pw_cod|::PsiExecResult {
-                    outcome: |psi|::PSI_OUTCOME_FAULTED,
+                    outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
                     exit_code: 0,
                     steps_used: 0
                 }
@@ -5147,11 +5152,15 @@ public machine cli_eval_build_source(
     {
         remap_build_host_calls(src, prog, psi_mod);
         psi_mod.entry_machine_id = entry_id;
-        let ok: bool = entry_id > 0 && |psi|::encode_psi_module(prog, psi_mod, psi_buf) && |psi|::decode_psi_module(psi_buf, |psi|::PSI_MAX_BYTES, psi_mod);
+        let ok: bool = entry_id > 0 && |psi_wire|::encode_psi_module(prog, psi_mod, psi_buf) && |psi_wire|::decode_psi_module(
+            psi_buf,
+            |psi_wire|::PSI_MAX_BYTES,
+            psi_mod
+        );
         transition ok {
-            true -> |psi|::run_psi_build_module(psi_mod, budget, ticket, exec_st, host),
+            true -> |psi_wire|::run_psi_build_module(psi_mod, budget, ticket, exec_st, host),
             _ -> |pw_cod|::PsiExecResult {
-                    outcome: |psi|::PSI_OUTCOME_FAULTED,
+                    outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
                     exit_code: 0,
                     steps_used: 0
                 }

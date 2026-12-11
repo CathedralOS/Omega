@@ -1,7 +1,7 @@
 // Native/Psi comparisons for spill decisions and the corresponding encodings.
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use representations/regalloc_plan.omg as ra;
 use representations/regalloc_next_use.omg as next;
 use representations/output_buffer.omg as obuf;
@@ -34,7 +34,7 @@ machine require_true(
 const PACKED_TYPE: u16 = 4012u16; // Simd<u8, 16>
 
 machine pressure_next_inst(
-    ir: @|fir|::FlatIR
+    ir: @|psi|::TerminalMachine
 ) -> u64 {
     match ir.inst_count < 1024u64 {
         true -> ir.inst_count + 1u64,
@@ -43,19 +43,19 @@ machine pressure_next_inst(
 }
 
 machine pressure_scalar(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     bits: u64
 ) -> u64
     terminates?
 {
     let def: u64 = pressure_next_inst(ir);
-    let val: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U8, def_inst: def, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U8, dst: val, arg0: 0, arg1: 0, imm: bits, src_tok: 0 }, 0);
+    let val: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_CONST_INT, type_id: |psi|::TY_U8, def_inst: def, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: |psi|::TY_U8, dst: val, arg0: 0, arg1: 0, imm: bits, src_tok: 0 }, 0);
     val
 }
 
 machine pressure_vector(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     op: u8,
     arg0: u64,
     arg1: u64,
@@ -64,13 +64,13 @@ machine pressure_vector(
     terminates?
 {
     let def: u64 = pressure_next_inst(ir);
-    let val: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: PACKED_TYPE, def_inst: def, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: op, type_id: PACKED_TYPE, dst: val, arg0: arg0, arg1: arg1, imm: pk, src_tok: 0 }, 0);
+    let val: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: PACKED_TYPE, def_inst: def, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: op, type_id: PACKED_TYPE, dst: val, arg0: arg0, arg1: arg1, imm: pk, src_tok: 0 }, 0);
     val
 }
 
 machine pressure_vectors(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     op: u8,
     src0: u64,
     src1: u64,
@@ -92,19 +92,19 @@ machine pressure_vectors(
 }
 
 machine output_place(
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> u64
     terminates?
 {
-    |fir|::push_place_sized(
+    |psi|::push_place_sized(
         ir,
-        |fir|::Place {
-            kind: |fir|::PLACE_LOCAL,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
             mutable_flag: 1,
             copy_kind: 1,
             lifetime_origin: 0,
             type_id: PACKED_TYPE,
-            elem_type: |fir|::TY_U8,
+            elem_type: |psi|::TY_U8,
             name_start: 0,
             name_len: 0,
             byte_offset: 0,
@@ -118,7 +118,7 @@ machine output_place(
 }
 
 machine pressure_stores(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     dest: u64,
     offset: u64,
     val: u64,
@@ -128,7 +128,7 @@ machine pressure_stores(
 {
     transition val <= last && val < 1024 {
         true -> {
-            _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SIMD_STORE, type_id: PACKED_TYPE, dst: dest, arg0: offset, arg1: val, imm: 16, src_tok: 0 }, 0);
+            _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_SIMD_STORE, type_id: PACKED_TYPE, dst: dest, arg0: offset, arg1: val, imm: 16, src_tok: 0 }, 0);
             transition {
                 _ -> pressure_stores(ir, dest, offset, val + 1, last)
             }
@@ -139,7 +139,7 @@ machine pressure_stores(
 }
 
 machine finish_pressure_block(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     first: u64,
     op: u8,
     arg0: u64,
@@ -148,10 +148,10 @@ machine finish_pressure_block(
 )
     terminates?
 {
-    let term: u64 = |fir|::push_inst(ir, |fir|::Inst { op: op, type_id: |fir|::TY_UNIT, dst: 0, arg0: arg0, arg1: arg1, imm: imm, src_tok: 0 }, 0);
+    let term: u64 = |psi|::push_inst(ir, |psi|::Inst { op: op, type_id: |psi|::TY_UNIT, dst: 0, arg0: arg0, arg1: arg1, imm: imm, src_tok: 0 }, 0);
     match term >= first && term < 1024 {
         true -> {
-            _ = |fir|::push_block(ir, |fir|::Block { first_inst: first, inst_count: term - first + 1, term_inst: term }, 0);
+            _ = |psi|::push_block(ir, |psi|::Block { first_inst: first, inst_count: term - first + 1, term_inst: term }, 0);
         },
         _ -> {
         }
@@ -160,24 +160,24 @@ machine finish_pressure_block(
 
 machine zero_pressure_plan(
     prog: @|pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     arch: u8,
     zeros: bool
 ) -> bool
     terminates?
 {
-    |fir|::reset_flat_ir(ir);
-    |fir|::set_flat_ir_addr_bytes(ir, 8);
-    ir.ret_type = |fir|::TY_UNIT;
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 8);
+    ir.ret_type = |psi|::TY_UNIT;
     ir.ok = true;
     let scalar: u64 = pressure_scalar(ir, 0u64);
     let dest: u64 = output_place(ir);
     match zeros {
-        true -> pressure_vectors(ir, |fir|::OP_SIMD_SPLAT, scalar, 0, 0, 40),
-        _ -> pressure_vectors(ir, |fir|::OP_SIMD_LOAD, dest, scalar, 16, 40)
+        true -> pressure_vectors(ir, |psi|::OP_SIMD_SPLAT, scalar, 0, 0, 40),
+        _ -> pressure_vectors(ir, |psi|::OP_SIMD_LOAD, dest, scalar, 16, 40)
     };
     pressure_stores(ir, dest, scalar, 2, 41);
-    finish_pressure_block(ir, 1, |fir|::OP_RETURN, 0, 0, 0);
+    finish_pressure_block(ir, 1, |psi|::OP_RETURN, 0, 0, 0);
     mutable plan: |ra|::RegAllocPlan;
     |ra|::plan_regalloc(prog, ir, arch, false, @mutable plan);
     let slot: u64 = |ra|::get_val_spill_slot(@plan, 41);
@@ -197,7 +197,7 @@ machine packed_zero_encoding(
     arch: u8,
     val: u64
 ) -> bool
-    requires val <= |fir|::MAX_VALS
+    requires val <= |psi|::MAX_VALS
     terminates?
 {
     mutable out: |obuf|::OutputBuffer;
@@ -218,7 +218,7 @@ machine packed_zero_omits_spill_slots()
     terminates?
 {
     mutable prog: |pops|::ProgramArena;
-    mutable ir: |fir|::FlatIR;
+    mutable ir: |psi|::TerminalMachine;
     |arena|::reset_program(@mutable prog);
     require_true(zero_pressure_plan(@prog, @mutable ir, |ra|::ARCH_A64, true));
     require_true(zero_pressure_plan(@prog, @mutable ir, |ra|::ARCH_X64_SYSV, true));
@@ -228,35 +228,35 @@ machine packed_zero_omits_spill_slots()
 
 machine loop_pressure_plan(
     prog: @|pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     arch: u8,
     homes: u64
 ) -> bool
     requires homes <= 21
     terminates?
 {
-    |fir|::reset_flat_ir(ir);
-    |fir|::set_flat_ir_addr_bytes(ir, 8);
-    ir.ret_type = |fir|::TY_UNIT;
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 8);
+    ir.ret_type = |psi|::TY_UNIT;
     ir.ok = true;
     let scalar: u64 = pressure_scalar(ir, 1u64);
     let dest: u64 = output_place(ir);
     // All homes are taken on entry to the first loop.
-    pressure_vectors(ir, |fir|::OP_SIMD_SPLAT, scalar, 0, 0, homes);
-    finish_pressure_block(ir, 1, |fir|::OP_JUMP, 2, 0, 0);
+    pressure_vectors(ir, |psi|::OP_SIMD_SPLAT, scalar, 0, 0, homes);
+    finish_pressure_block(ir, 1, |psi|::OP_JUMP, 2, 0, 0);
     let hot_start: u64 = pressure_next_inst(ir);
-    let incoming: u64 = pressure_vector(ir, |fir|::OP_SIMD_SPLAT, scalar, 0, 0);
+    let incoming: u64 = pressure_vector(ir, |psi|::OP_SIMD_SPLAT, scalar, 0, 0);
     pressure_stores(ir, dest, scalar, 3, homes + 2u64);
     let back_edge: u64 = pressure_next_inst(ir);
-    finish_pressure_block(ir, hot_start, |fir|::OP_BRANCH, scalar, 2, 3);
+    finish_pressure_block(ir, hot_start, |psi|::OP_BRANCH, scalar, 2, 3);
     let later_start: u64 = pressure_next_inst(ir);
     // Give the live-through value many reads, all in a sibling loop.
     pressure_stores(ir, dest, scalar, 2, 2);
     pressure_stores(ir, dest, scalar, 2, 2);
     pressure_stores(ir, dest, scalar, 2, 2);
-    finish_pressure_block(ir, later_start, |fir|::OP_BRANCH, scalar, 3, 4);
+    finish_pressure_block(ir, later_start, |psi|::OP_BRANCH, scalar, 3, 4);
     let exit_start: u64 = pressure_next_inst(ir);
-    finish_pressure_block(ir, exit_start, |fir|::OP_RETURN, 0, 0, 0);
+    finish_pressure_block(ir, exit_start, |psi|::OP_RETURN, 0, 0, 0);
 
     mutable plan: |ra|::RegAllocPlan;
     |ra|::plan_regalloc(prog, ir, arch, false, @mutable plan);
@@ -272,7 +272,7 @@ machine spills_value_used_after_loop_exit()
     terminates?
 {
     mutable prog: |pops|::ProgramArena;
-    mutable ir: |fir|::FlatIR;
+    mutable ir: |psi|::TerminalMachine;
     |arena|::reset_program(@mutable prog);
     require_true(loop_pressure_plan(@prog, @mutable ir, |ra|::ARCH_A64, 21u64));
     require_true(loop_pressure_plan(@prog, @mutable ir, |ra|::ARCH_X64_SYSV, 6u64));

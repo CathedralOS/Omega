@@ -450,7 +450,7 @@ public machine seed_builtin_types(
 {
     let np: u8 = |ptab|::TYF_NO_PADDING;
     let np_all: u8 = |ptab|::TYF_NO_PADDING | |ptab|::TYF_ALL_BITS_VALID;
-    // Pre-seeded builtin TypeIds 1..=26 (matching arena/flat_ir.omg TY_* constants):
+    // Pre-seeded builtin TypeIds 1..=26 (matching psi/psi.omg TY_* constants):
     prog.types[1] = |ptab|::TypeEntry {
         kind: |ptab|::TYK_PRIM,
         flags: |ptab|::TYF_UNIT,

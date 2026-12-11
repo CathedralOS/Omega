@@ -7,7 +7,7 @@ and low-level register/stack load-store helpers operating on `OutputBuffer`.
 Shared by `emit_arm64.omg` and `emit_arm64_simd.omg`.
 */
 
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use representations/output_buffer.omg as obuf;
 use representations/regalloc_plan.omg as ra;
 
@@ -722,8 +722,8 @@ public machine enc_ldr_reg_typed(
 ) -> u32
     terminates?
 {
-    let sz: u64 = |fir|::scalar_byte_size(ty);
-    let sig: bool = |fir|::is_signed_type(ty);
+    let sz: u64 = |psi|::scalar_byte_size(ty);
+    let sig: bool = |psi|::is_signed_type(ty);
     let op: u32 = match {
         sz == 1 && !sig -> 945842176u32, // LDRB  Wt, [Xn, Xm] (0x38606800)
         sz == 1 && sig -> 950036480u32, // LDRSB Xt, [Xn, Xm] (0x38A06800)
@@ -752,7 +752,7 @@ public machine enc_str_reg_typed(
 ) -> u32
     terminates?
 {
-    let sz: u64 = |fir|::scalar_byte_size(ty);
+    let sz: u64 = |psi|::scalar_byte_size(ty);
     let op: u32 = match {
         sz == 1 -> 941647872u32, // STRB Wt, [Xn, Xm] (0x38206800)
         sz == 2 -> 2015389696u32, // STRH Wt, [Xn, Xm] (0x78206800)
@@ -815,8 +815,8 @@ public machine enc_ldr_uimm_typed(
 ) -> u32
     terminates?
 {
-    let sz: u64 = |fir|::scalar_byte_size(ty);
-    let sig: bool = |fir|::is_signed_type(ty);
+    let sz: u64 = |psi|::scalar_byte_size(ty);
+    let sig: bool = |psi|::is_signed_type(ty);
     let op: u32 = match {
         sz == 1 && !sig -> 960495616u32, // LDRB  Wt, [Xn, #imm12]   (0x39400000)
         sz == 1 && sig -> 964689920u32, // LDRSB Xt, [Xn, #imm12]   (0x39800000)
@@ -846,7 +846,7 @@ public machine enc_str_uimm_typed(
 ) -> u32
     terminates?
 {
-    let sz: u64 = |fir|::scalar_byte_size(ty);
+    let sz: u64 = |psi|::scalar_byte_size(ty);
     let op: u32 = match {
         sz == 1 -> 956301312u32, // STRB Wt, [Xn, #imm12]   (0x39000000)
         sz == 2 -> 2030043136u32, // STRH Wt, [Xn, #imm12*2] (0x79000000)
@@ -875,7 +875,7 @@ public machine a64_ldr_uimm_typed(
 ) -> bool
     terminates?
 {
-    let sz: u64 = |fir|::scalar_byte_size(ty);
+    let sz: u64 = |psi|::scalar_byte_size(ty);
     let direct: bool = match {
         sz == 1 -> byte_off <= 4095,
         sz == 2 -> (byte_off & 1) == 0 && byte_off <= 8190,
@@ -903,7 +903,7 @@ public machine a64_str_uimm_typed(
 ) -> bool
     terminates?
 {
-    let sz: u64 = |fir|::scalar_byte_size(ty);
+    let sz: u64 = |psi|::scalar_byte_size(ty);
     let direct: bool = match {
         sz == 1 -> byte_off <= 4095,
         sz == 2 -> (byte_off & 1) == 0 && byte_off <= 8190,
@@ -2170,19 +2170,19 @@ public machine place_off(
 }
 
 public machine a64_places_bytes(
-    ir: @|fir|::FlatIR
+    ir: @|psi|::TerminalMachine
 ) -> u64
     terminates?
 {
     transition {
-        ir.frame_bytes > 0 && ir.frame_bytes <= 24560 -> |fir|::align_up(ir.frame_bytes, 16),
-        ir.frame_bytes == 0 && ir.place_count < 128 -> |fir|::align_up(ir.place_count * 8, 16),
+        ir.frame_bytes > 0 && ir.frame_bytes <= 24560 -> |psi|::align_up(ir.frame_bytes, 16),
+        ir.frame_bytes == 0 && ir.place_count < 128 -> |psi|::align_up(ir.place_count * 8, 16),
         _ -> 0
     }
 }
 
 public machine a64_places_slots(
-    ir: @|fir|::FlatIR
+    ir: @|psi|::TerminalMachine
 ) -> u64
     terminates?
 {
@@ -2192,7 +2192,7 @@ public machine a64_places_slots(
 // Compute the low-address `[sp + off]` offset for Place `pid`, matching x86-64's `[rbp - byte_offset]` layout
 // (with fields and array elements ascending from `+0` upward) and falling back to `(pid - 1) * 8` when `frame_bytes == 0`.
 public machine a64_place_off(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     pid: u64
 ) -> u32
     terminates?
@@ -2202,13 +2202,13 @@ public machine a64_place_off(
         _ -> place_off(pid)
     }
     machine do_po(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         pid: u64
     ) -> u32
         requires ir.frame_bytes <= 24560, pid < 128
         terminates?
     {
-        let pb: u64 = |fir|::align_up(ir.frame_bytes, 16);
+        let pb: u64 = |psi|::align_up(ir.frame_bytes, 16);
         let bo: u64 = ir.places[pid].byte_offset;
         transition bo > 0 && bo <= pb && pb <= 24576 {
             true -> ((pb - bo) as u32),
@@ -2219,7 +2219,7 @@ public machine a64_place_off(
 
 // Exact frame byte capacity reserved for Place `pid` (skipping interleaved 0-byte erased places).
 public machine a64_place_span(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     pid: u64
 ) -> u64
     terminates?
@@ -2230,7 +2230,7 @@ public machine a64_place_span(
         _ -> 0
     }
     machine do_span(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         pid: u64
     ) -> u64
         requires pid >= 1, pid < 128
@@ -2244,7 +2244,7 @@ public machine a64_place_span(
         }
     }
     machine prev_end(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         k: u64
     ) -> u64
         terminates?
@@ -2255,7 +2255,7 @@ public machine a64_place_span(
         }
     }
     machine step_pe(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         k: u64
     ) -> u64
         requires k >= 1, k < 128
@@ -2396,7 +2396,7 @@ public machine a64_str_d_sp(
 }
 
 public machine a64_load_val_gpr(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     plan: @|ra|::RegAllocPlan,
     pc: u64,
     vid: u64,

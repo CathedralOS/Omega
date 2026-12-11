@@ -9,7 +9,7 @@
 
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/pipeline_ir.omg as pir;
@@ -20,9 +20,17 @@ use pipeline/03_emit/05_machine-program-to-verified-image/wasm/cfg_relooper.omg 
 use pipeline/03_emit/05_machine-program-to-verified-image/wasm/lower_wasm.omg as wasm_lower;
 use pipeline/03_emit/05_machine-program-to-verified-image/wasm/validate_wasm.omg as wasm_val;
 
-machine reset_clean_ir(ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, decl_id: u64, ret_ty: u16, addr_bytes: u8) terminates? {
-    |fir|::reset_flat_ir(ir);
-    |fir|::set_flat_ir_addr_bytes(ir, addr_bytes);
+machine reset_clean_ir(
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    decl_id: u64,
+    ret_ty: u16,
+    addr_bytes: u8
+)
+    terminates?
+{
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, addr_bytes);
     ir.decl_id = decl_id;
     ir.ret_type = ret_ty;
     ir.ok = true;
@@ -31,98 +39,164 @@ machine reset_clean_ir(ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckStat
     cs.err_pos = 0;
 }
 
-machine push_simple_val(ir: @mutable |fir|::FlatIR, kind: u8, ty: u16) -> u64 terminates? {
-    let nxt: u64 = match ir.inst_count < |fir|::MAX_INSTS { true -> ir.inst_count + 1, _ -> 1 };
-    |fir|::push_val(ir, |fir|::Val {
-        kind: kind,
-        type_id: ty,
-        def_inst: nxt,
-        src_tok: 0
-    }, 0)
+machine push_simple_val(
+    ir: @mutable |psi|::TerminalMachine,
+    kind: u8,
+    ty: u16
+) -> u64
+    terminates?
+{
+    let nxt: u64 = match ir.inst_count < |psi|::MAX_INSTS {
+        true -> ir.inst_count + 1,
+        _ -> 1
+    };
+    |psi|::push_val(ir, |psi|::Val { kind: kind, type_id: ty, def_inst: nxt, src_tok: 0 }, 0)
 }
 
-machine add_const_i(ir: @mutable |fir|::FlatIR, ty: u16, imm: u64) -> u64 terminates? {
-    let v: u64 = push_simple_val(ir, |fir|::VAL_CONST_INT, ty);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_CONST_INT, type_id: ty, dst: v, arg0: 0, arg1: 0, imm: imm, src_tok: 0
-    }, 0);
+machine add_const_i(
+    ir: @mutable |psi|::TerminalMachine,
+    ty: u16,
+    imm: u64
+) -> u64
+    terminates?
+{
+    let v: u64 = push_simple_val(ir, |psi|::VAL_CONST_INT, ty);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: ty, dst: v, arg0: 0, arg1: 0, imm: imm, src_tok: 0 }, 0);
     v
 }
 
-machine finish_single_block(ir: @mutable |fir|::FlatIR, term_op: u8, arg0: u64) -> bool terminates? {
+machine finish_single_block(
+    ir: @mutable |psi|::TerminalMachine,
+    term_op: u8,
+    arg0: u64
+) -> bool
+    terminates?
+{
     let rt: u16 = ir.ret_type;
-    let ti: u64 = |fir|::push_inst(ir, |fir|::Inst {
-        op: term_op, type_id: rt, dst: 0, arg0: arg0, arg1: 0, imm: 0, src_tok: 0
-    }, 0);
-    let bid: u64 = |fir|::push_block(ir, |fir|::Block {
-        first_inst: 1,
-        inst_count: ti,
-        term_inst: ti
-    }, 0);
+    let ti: u64 = |psi|::push_inst(ir, |psi|::Inst { op: term_op, type_id: rt, dst: 0, arg0: arg0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let bid: u64 = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: ti, term_inst: ti }, 0);
     ti > 0 && bid == 1
 }
 
 // Build: `machine helper(x: u32) -> u32 { x + 40 }` with decl_id = 10
-machine build_helper_add40_ir(ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, addr_bytes: u8) -> bool terminates? {
-    reset_clean_ir(ir, cs, 10, |fir|::TY_U32, addr_bytes);
-    let pid: u64 = |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0,
-        type_id: |fir|::TY_U32, elem_type: |fir|::TY_NONE, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 1, field_count: 1
-    }, 0);
-    let vx: u64 = push_simple_val(ir, |fir|::VAL_READ_PLACE, |fir|::TY_U32);
-    let i_rd: u64 = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_READ, type_id: |fir|::TY_U32, dst: vx, arg0: pid, arg1: 0, imm: 0, src_tok: 0
-    }, 0);
-    let vc: u64 = add_const_i(ir, |fir|::TY_U32, 40);
-    let vs: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    let i_add: u64 = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U32, dst: vs, arg0: vx, arg1: vc, imm: 0, src_tok: 0
-    }, 0);
-    let ok_ret: bool = finish_single_block(ir, |fir|::OP_RETURN, vs);
+machine build_helper_add40_ir(
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    addr_bytes: u8
+) -> bool
+    terminates?
+{
+    reset_clean_ir(ir, cs, 10, |psi|::TY_U32, addr_bytes);
+    let pid: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 0,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_U32,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 1
+        },
+        0
+    );
+    let vx: u64 = push_simple_val(ir, |psi|::VAL_READ_PLACE, |psi|::TY_U32);
+    let i_rd: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U32, dst: vx, arg0: pid, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let vc: u64 = add_const_i(ir, |psi|::TY_U32, 40);
+    let vs: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    let i_add: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U32, dst: vs, arg0: vx, arg1: vc, imm: 0, src_tok: 0 }, 0);
+    let ok_ret: bool = finish_single_block(ir, |psi|::OP_RETURN, vs);
     pid == 1 && i_rd > 0 && i_add > 0 && ok_ret
 }
 
 // Build: `machine main() -> u32 { helper(2) }` with decl_id = 11 (calls decl_id 10)
-machine build_main_call_helper_ir(ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, addr_bytes: u8) -> bool terminates? {
-    reset_clean_ir(ir, cs, 11, |fir|::TY_U32, addr_bytes);
-    let v2: u64 = add_const_i(ir, |fir|::TY_U32, 2);
-    let ca: u64 = |fir|::push_call_arg(ir, v2, 0);
-    let vres: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    let i_call: u64 = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_CALL, type_id: |fir|::TY_U32, dst: vres, arg0: 10, arg1: ca, imm: 1, src_tok: 0
-    }, 0);
-    let ok_ret: bool = finish_single_block(ir, |fir|::OP_RETURN, vres);
+machine build_main_call_helper_ir(
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    addr_bytes: u8
+) -> bool
+    terminates?
+{
+    reset_clean_ir(ir, cs, 11, |psi|::TY_U32, addr_bytes);
+    let v2: u64 = add_const_i(ir, |psi|::TY_U32, 2);
+    let ca: u64 = |psi|::push_call_arg(ir, v2, 0);
+    let vres: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    let i_call: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CALL, type_id: |psi|::TY_U32, dst: vres, arg0: 10, arg1: ca, imm: 1, src_tok: 0 }, 0);
+    let ok_ret: bool = finish_single_block(ir, |psi|::OP_RETURN, vres);
     ca == 1 && i_call > 0 && ok_ret
 }
 
 // --- Group 1: Foundation (`TY_ADDRESS` 4B vs 8B & Growable OutputView > 64 KiB) ---
-machine test_g1_foundation(ir: @mutable |fir|::FlatIR) -> bool terminates? {
-    let sz4: u64 = |fir|::scalar_byte_size_for(|fir|::TY_ADDRESS, 4);
-    let sz8: u64 = |fir|::scalar_byte_size_for(|fir|::TY_ADDRESS, 8);
-    let sz_def: u64 = |fir|::scalar_byte_size(|fir|::TY_ADDRESS);
+machine test_g1_foundation(
+    ir: @mutable |psi|::TerminalMachine
+) -> bool
+    terminates?
+{
+    let sz4: u64 = |psi|::scalar_byte_size_for(|psi|::TY_ADDRESS, 4);
+    let sz8: u64 = |psi|::scalar_byte_size_for(|psi|::TY_ADDRESS, 8);
+    let sz_def: u64 = |psi|::scalar_byte_size(|psi|::TY_ADDRESS);
 
-    |fir|::reset_flat_ir(ir);
-    |fir|::set_flat_ir_addr_bytes(ir, 4);
-    let p_addr4: u64 = |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_LOCAL, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0,
-        type_id: |fir|::TY_ADDRESS, elem_type: |fir|::TY_NONE, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 1, field_count: 1
-    }, 0);
-    let p_slice4: u64 = |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_LOCAL, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0,
-        type_id: |fir|::TY_SLICE, elem_type: |fir|::TY_U8, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 2, field_count: 2
-    }, 0);
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 4);
+    let p_addr4: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 0,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_ADDRESS,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 1
+        },
+        0
+    );
+    let p_slice4: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 0,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_SLICE,
+            elem_type: |psi|::TY_U8,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 2,
+            field_count: 2
+        },
+        0
+    );
     let fbytes4: u64 = ir.frame_bytes;
 
-    |fir|::reset_flat_ir(ir);
-    |fir|::set_flat_ir_addr_bytes(ir, 8);
-    let p_addr8: u64 = |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_LOCAL, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0,
-        type_id: |fir|::TY_ADDRESS, elem_type: |fir|::TY_NONE, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 1, field_count: 1
-    }, 0);
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 8);
+    let p_addr8: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 0,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_ADDRESS,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 1
+        },
+        0
+    );
     let fbytes8: u64 = ir.frame_bytes;
 
     // Verify growable OutputView (`out_view_grow_ledger`) crosses 64 KiB cleanly without capping!
@@ -134,18 +208,24 @@ machine test_g1_foundation(ir: @mutable |fir|::FlatIR) -> bool terminates? {
     let ok_grow: bool = ok_fill1 && |slab|::out_view_grow_ledger(@mutable ov, @mutable ledger, @small_buf[..], @mutable big_buf[..]);
     let ok_fill2: bool = ok_grow && fill_u8s(@mutable ov, @mutable big_buf[..], 65600, 85);
 
-    sz4 == 4 && sz8 == 8 && sz_def == 8
-        && p_addr4 == 1 && p_slice4 == 2 && fbytes4 == 12
-        && p_addr8 == 1 && fbytes8 == 8
-        && ok_fill2 && ov.ok && ov.len == 69600 && ov.cap == 73728 && ledger.active_extents == 1
-        && big_buf[0] == 170 && big_buf[3999] == 170 && big_buf[4000] == 85 && big_buf[69599] == 85
+    sz4 == 4 && sz8 == 8 && sz_def == 8 && p_addr4 == 1 && p_slice4 == 2 && fbytes4 == 12 && p_addr8 == 1 && fbytes8 == 8 && ok_fill2 && ov.ok
+        && ov.len == 69600 && ov.cap == 73728 && ledger.active_extents == 1 && big_buf[0] == 170 && big_buf[3999] == 170 && big_buf[4000] == 85
+        && big_buf[69599] == 85
 
-    machine fill_u8s(ov: @mutable |slab|::OutputView, b: @mutable [u8], rem: u64, byte_v: u8) -> bool terminates? {
+    machine fill_u8s(
+        ov: @mutable |slab|::OutputView,
+        b: @mutable [u8],
+        rem: u64,
+        byte_v: u8
+    ) -> bool
+        terminates?
+    {
         transition rem > 0 {
-            true -> match |slab|::out_view_push_u8(ov, b, byte_v) {
-                true -> fill_u8s(ov, b, rem - 1, byte_v),
-                _ -> false
-            },
+            true ->
+                match |slab|::out_view_push_u8(ov, b, byte_v) {
+                    true -> fill_u8s(ov, b, rem - 1, byte_v),
+                    _ -> false
+                },
             _ -> true
         }
     }
@@ -153,17 +233,23 @@ machine test_g1_foundation(ir: @mutable |fir|::FlatIR) -> bool terminates? {
 
 // --- Group 2: Stage 00 Admission Positive & Negative Twins ---
 machine test_g2_admit_pos_neg(
-    prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-    wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace, body_b: @mutable [u8]
-) -> bool terminates? {
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    wprog: @mutable |tp|::WasmProgramTable,
+    ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+    body_b: @mutable [u8]
+) -> bool
+    terminates?
+{
     // 1. Positive twin: arithmetic + SIMD + atomics + FixedActivation admitted on all 5 Wasm targets
-    reset_clean_ir(ir, cs, 1, |fir|::TY_U32, 4);
-    let v0: u64 = add_const_i(ir, |fir|::TY_U32, 1);
-    let vs: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SIMD_SPLAT, type_id: |fir|::TY_U32, dst: vs, arg0: v0, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ATOMIC_FENCE, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_PARK, type_id: |fir|::TY_U32, dst: vs, arg0: 0, arg1: v0, imm: 0, src_tok: 0 }, 0);
-    _ = finish_single_block(ir, |fir|::OP_RETURN, v0);
+    reset_clean_ir(ir, cs, 1, |psi|::TY_U32, 4);
+    let v0: u64 = add_const_i(ir, |psi|::TY_U32, 1);
+    let vs: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_SIMD_SPLAT, type_id: |psi|::TY_U32, dst: vs, arg0: v0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ATOMIC_FENCE, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_PARK, type_id: |psi|::TY_U32, dst: vs, arg0: 0, arg1: v0, imm: 0, src_tok: 0 }, 0);
+    _ = finish_single_block(ir, |psi|::OP_RETURN, v0);
     let pos_7: bool = |adm|::admit_target_program(|tp|::TARGET_WASM32_WASI, prog, ir, cs).ok;
     let pos_8: bool = |adm|::admit_target_program(|tp|::TARGET_WASM32_FREESTANDING, prog, ir, cs).ok;
     let pos_9: bool = |adm|::admit_target_program(|tp|::TARGET_WASM32_WASI_P2, prog, ir, cs).ok;
@@ -171,134 +257,189 @@ machine test_g2_admit_pos_neg(
     let pos_11: bool = |adm|::admit_target_program(|tp|::TARGET_WASM64_FREESTANDING, prog, ir, cs).ok;
 
     // 2. Negative twin A: raw `OP_ASM_BEGIN` refused on Wasm targets
-    reset_clean_ir(ir, cs, 2, |fir|::TY_UNIT, 4);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    _ = finish_single_block(ir, |fir|::OP_RETURN, 0);
+    reset_clean_ir(ir, cs, 2, |psi|::TY_UNIT, 4);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_BEGIN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = finish_single_block(ir, |psi|::OP_RETURN, 0);
     let neg_asm: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_WASM32_WASI, prog, ir, cs);
 
     // 3. Negative twin B: `OP_HW_WRITE` refused on Wasm targets
-    reset_clean_ir(ir, cs, 3, |fir|::TY_UNIT, 4);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_HW_WRITE, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    _ = finish_single_block(ir, |fir|::OP_RETURN, 0);
+    reset_clean_ir(ir, cs, 3, |psi|::TY_UNIT, 4);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_HW_WRITE, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = finish_single_block(ir, |psi|::OP_RETURN, 0);
     let neg_hw: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_WASM64_WASI, prog, ir, cs);
 
     // 4. Negative / Positive twin C: `OP_IO_CALL` refused on freestanding (8, 11), admitted on WASI (7, 9, 10)
-    reset_clean_ir(ir, cs, 4, |fir|::TY_UNIT, 4);
-    let pslice: u64 = |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_LOCAL, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0,
-        type_id: |fir|::TY_SLICE, elem_type: |fir|::TY_U8, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 1, field_count: 2
-    }, 0);
-    let ca_io: u64 = |fir|::push_call_arg(ir, pslice, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_IO_CALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: ca_io, arg1: 1, imm: |fir|::IO_CONSOLE_WRITE, src_tok: 0
-    }, 0);
-    _ = finish_single_block(ir, |fir|::OP_RETURN, 0);
+    reset_clean_ir(ir, cs, 4, |psi|::TY_UNIT, 4);
+    let pslice: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 0,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_SLICE,
+            elem_type: |psi|::TY_U8,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 2
+        },
+        0
+    );
+    let ca_io: u64 = |psi|::push_call_arg(ir, pslice, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_IO_CALL,
+            type_id: |psi|::TY_UNIT,
+            dst: 0,
+            arg0: ca_io,
+            arg1: 1,
+            imm: |psi|::IO_CONSOLE_WRITE,
+            src_tok: 0
+        },
+        0
+    );
+    _ = finish_single_block(ir, |psi|::OP_RETURN, 0);
     let io_wasi32: bool = |adm|::admit_target_program(|tp|::TARGET_WASM32_WASI, prog, ir, cs).ok;
     let io_free32: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_WASM32_FREESTANDING, prog, ir, cs);
     let io_free64: |tp|::TargetProgramHeader = |adm|::admit_target_program(|tp|::TARGET_WASM64_FREESTANDING, prog, ir, cs);
 
-    // 5. Negative twin D: unchecked FlatIR (`cs.ok == false`) MUST be refused by driver!
+    // 5. Negative twin D: unchecked TerminalMachine (`cs.ok == false`) MUST be refused by driver!
     |drv|::wasm_begin_program(wprog, |tp|::TARGET_WASM32_WASI, |tp|::WASM_KIND_APP);
-    reset_clean_ir(ir, cs, 5, |fir|::TY_U32, 4);
-    let v_ok: u64 = add_const_i(ir, |fir|::TY_U32, 7);
-    _ = finish_single_block(ir, |fir|::OP_RETURN, v_ok);
+    reset_clean_ir(ir, cs, 5, |psi|::TY_U32, 4);
+    let v_ok: u64 = add_const_i(ir, |psi|::TY_U32, 7);
+    _ = finish_single_block(ir, |psi|::OP_RETURN, v_ok);
     cs.ok = false;
-    let neg_unchk: bool = !|drv|::wasm_admit_and_lower_body(
-        |tp|::TARGET_WASM32_WASI, prog, ir, cs, true, wprog, ws, body_b
-    );
+    let neg_unchk: bool = !|drv|::wasm_admit_and_lower_body(|tp|::TARGET_WASM32_WASI, prog, ir, cs, true, wprog, ws, body_b);
 
-    pos_7 && pos_8 && pos_9 && pos_10 && pos_11
-        && !neg_asm.ok && neg_asm.err_code == |tp|::NATIVE_ERR_WASM_UNSUPPORTED
-        && !neg_hw.ok && neg_hw.err_code == |tp|::NATIVE_ERR_WASM_UNSUPPORTED
-        && io_wasi32
-        && !io_free32.ok && io_free32.err_code == |tp|::NATIVE_ERR_WASM_UNSUPPORTED
-        && !io_free64.ok && io_free64.err_code == |tp|::NATIVE_ERR_WASM_UNSUPPORTED
+    pos_7 && pos_8 && pos_9 && pos_10 && pos_11 && !neg_asm.ok && neg_asm.err_code == |tp|::NATIVE_ERR_WASM_UNSUPPORTED && !neg_hw.ok && neg_hw.err_code == |tp|::NATIVE_ERR_WASM_UNSUPPORTED
+        && io_wasi32 && !io_free32.ok && io_free32.err_code == |tp|::NATIVE_ERR_WASM_UNSUPPORTED && !io_free64.ok && io_free64.err_code == |tp|::NATIVE_ERR_WASM_UNSUPPORTED
         && neg_unchk
 }
 
 // --- Group 3: CFG Relooper (Structured Diamond vs Irreducible Loop `$dispatch`) ---
-machine test_g3_cfg_relooper(ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, cfg: @mutable |reloop|::WasmCfgPlan) -> bool terminates? {
+machine test_g3_cfg_relooper(
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    cfg: @mutable |reloop|::WasmCfgPlan
+) -> bool
+    terminates?
+{
     // 1. Structured diamond: B1 -> (B2, B3) -> B4(return)
-    reset_clean_ir(ir, cs, 20, |fir|::TY_U32, 4);
-    let c1: u64 = add_const_i(ir, |fir|::TY_BOOL, 1);
-    let t1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_NONE, dst: 0, arg0: c1, arg1: 2, imm: 3, src_tok: 0 }, 0);
-    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: t1, term_inst: t1 }, 0);
-    let t2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_NONE, dst: 0, arg0: 4, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_block(ir, |fir|::Block { first_inst: t2, inst_count: 1, term_inst: t2 }, 0);
-    let t3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_NONE, dst: 0, arg0: 4, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_block(ir, |fir|::Block { first_inst: t3, inst_count: 1, term_inst: t3 }, 0);
-    let v_r: u64 = add_const_i(ir, |fir|::TY_U32, 9);
-    let t4: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U32, dst: 0, arg0: v_r, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_block(ir, |fir|::Block { first_inst: v_r, inst_count: 2, term_inst: t4 }, 0);
+    reset_clean_ir(ir, cs, 20, |psi|::TY_U32, 4);
+    let c1: u64 = add_const_i(ir, |psi|::TY_BOOL, 1);
+    let t1: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_NONE, dst: 0, arg0: c1, arg1: 2, imm: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: t1, term_inst: t1 }, 0);
+    let t2: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_NONE, dst: 0, arg0: 4, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: t2, inst_count: 1, term_inst: t2 }, 0);
+    let t3: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_NONE, dst: 0, arg0: 4, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: t3, inst_count: 1, term_inst: t3 }, 0);
+    let v_r: u64 = add_const_i(ir, |psi|::TY_U32, 9);
+    let t4: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U32, dst: 0, arg0: v_r, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: v_r, inst_count: 2, term_inst: t4 }, 0);
 
-    let ok_dia: bool = |reloop|::reloop_flat_ir(ir, cfg);
+    let ok_dia: bool = |reloop|::reloop_terminal_machine(ir, cfg);
     let dia_clean: bool = ok_dia && !cfg.is_irreducible && !cfg.uses_dispatch && cfg.rpo_count == 4;
 
     // 2. Irreducible two-entry cycle: B1 -> (B2, B3); B2 -> B3; B3 -> (B2, B4); B4 -> return
-    reset_clean_ir(ir, cs, 21, |fir|::TY_U32, 4);
-    let cb: u64 = add_const_i(ir, |fir|::TY_BOOL, 1);
-    let b1t: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_NONE, dst: 0, arg0: cb, arg1: 2, imm: 3, src_tok: 0 }, 0);
-    _ = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: b1t, term_inst: b1t }, 0);
-    let b2t: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_NONE, dst: 0, arg0: 3, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_block(ir, |fir|::Block { first_inst: b2t, inst_count: 1, term_inst: b2t }, 0);
-    let b3t: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_NONE, dst: 0, arg0: cb, arg1: 2, imm: 4, src_tok: 0 }, 0);
-    _ = |fir|::push_block(ir, |fir|::Block { first_inst: b3t, inst_count: 1, term_inst: b3t }, 0);
-    let v_done: u64 = add_const_i(ir, |fir|::TY_U32, 42);
-    let b4t: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U32, dst: 0, arg0: v_done, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_block(ir, |fir|::Block { first_inst: v_done, inst_count: 2, term_inst: b4t }, 0);
+    reset_clean_ir(ir, cs, 21, |psi|::TY_U32, 4);
+    let cb: u64 = add_const_i(ir, |psi|::TY_BOOL, 1);
+    let b1t: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_NONE, dst: 0, arg0: cb, arg1: 2, imm: 3, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: b1t, term_inst: b1t }, 0);
+    let b2t: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_NONE, dst: 0, arg0: 3, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: b2t, inst_count: 1, term_inst: b2t }, 0);
+    let b3t: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_NONE, dst: 0, arg0: cb, arg1: 2, imm: 4, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: b3t, inst_count: 1, term_inst: b3t }, 0);
+    let v_done: u64 = add_const_i(ir, |psi|::TY_U32, 42);
+    let b4t: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U32, dst: 0, arg0: v_done, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_block(ir, |psi|::Block { first_inst: v_done, inst_count: 2, term_inst: b4t }, 0);
 
-    let ok_irr: bool = |reloop|::reloop_flat_ir(ir, cfg);
+    let ok_irr: bool = |reloop|::reloop_terminal_machine(ir, cfg);
     dia_clean && ok_irr && cfg.is_irreducible && cfg.uses_dispatch && cfg.op_count > 0
 }
 
 // Helper for emitting a complete 2-machine sample (`helper(x)` + `main()`) for any Wasm target/artifact kind.
 public machine emit_multi_machine_sample_for_target(
-    prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-    wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
-    body_b: @mutable [u8], data_b: @mutable [u8],
-    out_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    wprog: @mutable |tp|::WasmProgramTable,
+    ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+    body_b: @mutable [u8],
+    data_b: @mutable [u8],
+    out_b: @mutable [u8],
+    scr_b: @mutable [u8],
+    core_b: @mutable [u8],
+    wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats,
-    target: u8, art_kind: u8,
-    out_len: @mutable u64, wit_len: @mutable u64
-) -> |wasm_val|::WasmValidateResult terminates? {
+    target: u8,
+    art_kind: u8,
+    out_len: @mutable u64,
+    wit_len: @mutable u64
+) -> |wasm_val|::WasmValidateResult
+    terminates?
+{
     let ab: u8 = |tp|::target_addr_bytes(target);
     |drv|::wasm_begin_program(wprog, target, art_kind);
-    let ok_h: bool = build_helper_add40_ir(ir, cs, ab)
-        && |drv|::wasm_admit_and_lower_body(target, prog, ir, cs, false, wprog, ws, body_b);
-    let ok_m: bool = ok_h
-        && build_main_call_helper_ir(ir, cs, ab)
-        && |drv|::wasm_admit_and_lower_body(target, prog, ir, cs, true, wprog, ws, body_b);
+    let ok_h: bool = build_helper_add40_ir(ir, cs, ab) && |drv|::wasm_admit_and_lower_body(target, prog, ir, cs, false, wprog, ws, body_b);
+    let ok_m: bool = ok_h && build_main_call_helper_ir(ir, cs, ab) && |drv|::wasm_admit_and_lower_body(target, prog, ir, cs, true, wprog, ws, body_b);
     mutable out_v: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, out_b.length, 0, 0);
     mutable wit_v: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, wit_b.length, 0, 0);
     let vres: |wasm_val|::WasmValidateResult = match ok_m {
-        true -> |drv|::wasm_finish_to_views(
-            wprog, body_b, data_b, @mutable out_v, out_b, scr_b, core_b, @mutable wit_v, wit_b, stats
-        ),
-        _ -> |wasm_val|::WasmValidateResult {
-            ok: false, err_code: |wasm_val|::VERR_BAD_CODE, err_pos: 0,
-            type_count: 0, import_count: 0, defined_func_count: 0,
-            export_count: 0, mem_count: 0, core_module_count: 0
-        }
+        true -> |drv|::wasm_finish_to_views(wprog, body_b, data_b, @mutable out_v, out_b, scr_b, core_b, @mutable wit_v, wit_b, stats),
+        _ ->
+            |wasm_val|::WasmValidateResult {
+                ok: false,
+                err_code: |wasm_val|::VERR_BAD_CODE,
+                err_pos: 0,
+                type_count: 0,
+                import_count: 0,
+                defined_func_count: 0,
+                export_count: 0,
+                mem_count: 0,
+                core_module_count: 0
+            }
     };
     $out_len = out_v.len;
     $wit_len = wit_v.len;
     vres
 }
 
-machine bytes_have_substr(b: @[u8], blen: u64, sub: @[u8]) -> bool terminates? {
+machine bytes_have_substr(
+    b: @[u8],
+    blen: u64,
+    sub: @[u8]
+) -> bool
+    terminates?
+{
     transition blen <= b.length && blen <= 65536 && sub.length <= blen {
         true -> scan(b, blen - sub.length, sub, 0),
         _ -> false
     }
-    machine scan(b: @[u8], lim: u64, sub: @[u8], i: u64) -> bool
-    requires lim <= 65536, lim <= b.length, sub.length <= b.length terminates? {
+    machine scan(
+        b: @[u8],
+        lim: u64,
+        sub: @[u8],
+        i: u64
+    ) -> bool
+        requires lim <= 65536, lim <= b.length, sub.length <= b.length
+        terminates?
+    {
         transition i <= lim && i < 65536 {
             true -> step_scan(b, lim, sub, i),
             _ -> false
         }
-        machine step_scan(b: @[u8], lim: u64, sub: @[u8], i: u64) -> bool
-        requires lim <= 65536, lim <= b.length, sub.length <= b.length, i < 65536, i <= lim terminates? {
+        machine step_scan(
+            b: @[u8],
+            lim: u64,
+            sub: @[u8],
+            i: u64
+        ) -> bool
+            requires lim <= 65536, lim <= b.length, sub.length <= b.length, i < 65536, i <= lim
+            terminates?
+        {
             let hit: bool = i <= b.length && sub.length <= b.length - i && eq_at(b, sub, i, 0);
             transition hit {
                 true -> true,
@@ -306,15 +447,29 @@ machine bytes_have_substr(b: @[u8], blen: u64, sub: @[u8]) -> bool terminates? {
             }
         }
     }
-    machine eq_at(b: @[u8], sub: @[u8], pos: u64, k: u64) -> bool
-    requires pos <= b.length, sub.length <= b.length - pos terminates? {
+    machine eq_at(
+        b: @[u8],
+        sub: @[u8],
+        pos: u64,
+        k: u64
+    ) -> bool
+        requires pos <= b.length, sub.length <= b.length - pos
+        terminates?
+    {
         transition k < sub.length {
             true -> step_e(b, sub, pos, k),
             _ -> true
         }
     }
-    machine step_e(b: @[u8], sub: @[u8], pos: u64, k: u64) -> bool
-    requires pos <= b.length, sub.length <= b.length - pos, k < sub.length terminates? {
+    machine step_e(
+        b: @[u8],
+        sub: @[u8],
+        pos: u64,
+        k: u64
+    ) -> bool
+        requires pos <= b.length, sub.length <= b.length - pos, k < sub.length
+        terminates?
+    {
         transition b[pos + k] == sub[k] {
             true -> eq_at(b, sub, pos, k + 1),
             _ -> false
@@ -324,56 +479,150 @@ machine bytes_have_substr(b: @[u8], blen: u64, sub: @[u8]) -> bool terminates? {
 
 // --- Group 4: Multi-Machine Emission & Validation Across All 5 Wasm Profiles ---
 machine test_g4_all_5_profiles(
-    prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-    wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
-    body_b: @mutable [u8], data_b: @mutable [u8],
-    out_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    wprog: @mutable |tp|::WasmProgramTable,
+    ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+    body_b: @mutable [u8],
+    data_b: @mutable [u8],
+    out_b: @mutable [u8],
+    scr_b: @mutable [u8],
+    core_b: @mutable [u8],
+    wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable olen: u64 = 0;
     mutable wlen: u64 = 0;
 
     let r7: |wasm_val|::WasmValidateResult = emit_multi_machine_sample_for_target(
-        prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats,
-        |tp|::TARGET_WASM32_WASI, |tp|::WASM_KIND_APP, @mutable olen, @mutable wlen
+        prog,
+        ir,
+        cs,
+        wprog,
+        ws,
+        body_b,
+        data_b,
+        out_b,
+        scr_b,
+        core_b,
+        wit_b,
+        stats,
+        |tp|::TARGET_WASM32_WASI,
+        |tp|::WASM_KIND_APP,
+        @mutable olen,
+        @mutable wlen
     );
-    let ok7: bool = r7.ok && olen > 8 && out_b.length >= 8 && out_b[4] == 1 && r7.defined_func_count >= 3 && r7.mem_count == 1 && r7.export_count >= 2 && wlen == 0;
+    let ok7: bool = r7.ok && olen > 8 && out_b.length >= 8 && out_b[4] == 1 && r7.defined_func_count >= 3 && r7.mem_count == 1 && r7.export_count >= 2
+        && wlen == 0;
 
     let r8: |wasm_val|::WasmValidateResult = emit_multi_machine_sample_for_target(
-        prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats,
-        |tp|::TARGET_WASM32_FREESTANDING, |tp|::WASM_KIND_APP, @mutable olen, @mutable wlen
+        prog,
+        ir,
+        cs,
+        wprog,
+        ws,
+        body_b,
+        data_b,
+        out_b,
+        scr_b,
+        core_b,
+        wit_b,
+        stats,
+        |tp|::TARGET_WASM32_FREESTANDING,
+        |tp|::WASM_KIND_APP,
+        @mutable olen,
+        @mutable wlen
     );
     let ok8: bool = r8.ok && olen > 8 && r8.import_count == 0 && r8.defined_func_count >= 3;
 
     let r9: |wasm_val|::WasmValidateResult = emit_multi_machine_sample_for_target(
-        prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats,
-        |tp|::TARGET_WASM32_WASI_P2, |tp|::WASM_KIND_APP, @mutable olen, @mutable wlen
+        prog,
+        ir,
+        cs,
+        wprog,
+        ws,
+        body_b,
+        data_b,
+        out_b,
+        scr_b,
+        core_b,
+        wit_b,
+        stats,
+        |tp|::TARGET_WASM32_WASI_P2,
+        |tp|::WASM_KIND_APP,
+        @mutable olen,
+        @mutable wlen
     );
     let pkg_lit: [u8; 14] = "package omega:";
     let wrd_lit: [u8; 15] = "world component";
     let run_lit: [u8; 18] = "wasi:cli/run@0.2.0";
-    let ok9: bool = r9.ok && olen > 16 && out_b.length >= 8 && out_b[4] == 13 && out_b[6] == 1 && r9.core_module_count == 1
-        && wlen > 20
-        && bytes_have_substr(@wit_b[..], wlen, @pkg_lit[..])
-        && bytes_have_substr(@wit_b[..], wlen, @wrd_lit[..])
-        && bytes_have_substr(@wit_b[..], wlen, @run_lit[..]);
+    let ok9: bool = r9.ok && olen > 16 && out_b.length >= 8 && out_b[4] == 13 && out_b[6] == 1 && r9.core_module_count == 1 && wlen > 20 && bytes_have_substr(
+        @wit_b[..],
+        wlen,
+        @pkg_lit[..]
+    ) && bytes_have_substr(@wit_b[..], wlen, @wrd_lit[..]) && bytes_have_substr(@wit_b[..], wlen, @run_lit[..]);
 
     let r9l: |wasm_val|::WasmValidateResult = emit_multi_machine_sample_for_target(
-        prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats,
-        |tp|::TARGET_WASM32_WASI_P2, |tp|::WASM_KIND_LIBRARY, @mutable olen, @mutable wlen
+        prog,
+        ir,
+        cs,
+        wprog,
+        ws,
+        body_b,
+        data_b,
+        out_b,
+        scr_b,
+        core_b,
+        wit_b,
+        stats,
+        |tp|::TARGET_WASM32_WASI_P2,
+        |tp|::WASM_KIND_LIBRARY,
+        @mutable olen,
+        @mutable wlen
     );
     let exp_lit: [u8; 18] = "export main: func(";
     let ok9l: bool = r9l.ok && wlen > 20 && bytes_have_substr(@wit_b[..], wlen, @exp_lit[..]);
 
     let r10: |wasm_val|::WasmValidateResult = emit_multi_machine_sample_for_target(
-        prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats,
-        |tp|::TARGET_WASM64_WASI, |tp|::WASM_KIND_APP, @mutable olen, @mutable wlen
+        prog,
+        ir,
+        cs,
+        wprog,
+        ws,
+        body_b,
+        data_b,
+        out_b,
+        scr_b,
+        core_b,
+        wit_b,
+        stats,
+        |tp|::TARGET_WASM64_WASI,
+        |tp|::WASM_KIND_APP,
+        @mutable olen,
+        @mutable wlen
     );
     let ok10: bool = r10.ok && olen > 8 && out_b.length >= 8 && out_b[4] == 1 && r10.mem_count == 1;
 
     let r11: |wasm_val|::WasmValidateResult = emit_multi_machine_sample_for_target(
-        prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats,
-        |tp|::TARGET_WASM64_FREESTANDING, |tp|::WASM_KIND_APP, @mutable olen, @mutable wlen
+        prog,
+        ir,
+        cs,
+        wprog,
+        ws,
+        body_b,
+        data_b,
+        out_b,
+        scr_b,
+        core_b,
+        wit_b,
+        stats,
+        |tp|::TARGET_WASM64_FREESTANDING,
+        |tp|::WASM_KIND_APP,
+        @mutable olen,
+        @mutable wlen
     );
     let ok11: bool = r11.ok && olen > 8 && r11.import_count == 0 && r11.mem_count == 1;
 
@@ -382,102 +631,179 @@ machine test_g4_all_5_profiles(
 
 // --- Group 5: SIMD (`0xFD`), Atomics + `shared` passive init (`0xFE`), Indirect Calls, MemoryGrow, WASI i32 narrowing ---
 machine test_g5_simd_atomics_wasi_features(
-    prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-    wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
-    body_b: @mutable [u8], data_b: @mutable [u8],
-    out_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    wprog: @mutable |tp|::WasmProgramTable,
+    ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+    body_b: @mutable [u8],
+    data_b: @mutable [u8],
+    out_b: @mutable [u8],
+    scr_b: @mutable [u8],
+    core_b: @mutable [u8],
+    wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     |drv|::wasm_begin_program(wprog, |tp|::TARGET_WASM64_WASI, |tp|::WASM_KIND_APP);
-    let ok_h: bool = build_helper_add40_ir(ir, cs, 8)
-        && |drv|::wasm_admit_and_lower_body(|tp|::TARGET_WASM64_WASI, prog, ir, cs, false, wprog, ws, body_b);
-    reset_clean_ir(ir, cs, 30, |fir|::TY_U32, 8);
-    let p_arr: u64 = |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_LOCAL, mutable_flag: 1, copy_kind: 1, lifetime_origin: 0,
-        type_id: |fir|::TY_ARRAY, elem_type: |fir|::TY_U8, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 1, field_count: 8
-    }, 0);
-    let p_sl: u64 = |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_LOCAL, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0,
-        type_id: |fir|::TY_SLICE, elem_type: |fir|::TY_U8, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 2, field_count: 2
-    }, 0);
-    let v_sl: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_SLICE);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_MAKE_SLICE, type_id: |fir|::TY_SLICE, dst: v_sl, arg0: p_arr, arg1: p_sl, imm: 5, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_IO_CALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: v_sl, arg1: 0, imm: |fir|::IO_CONSOLE_WRITE_LINE, src_tok: 0 }, 0);
-
-    let v_zero: u64 = add_const_i(ir, |fir|::TY_ADDRESS, 0);
-    let v_one: u64 = add_const_i(ir, |fir|::TY_U32, 1);
-    let v_vec: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SIMD_SPLAT, type_id: |fir|::TY_U32, dst: v_vec, arg0: v_one, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let v_vec2: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SIMD_BINOP, type_id: |fir|::TY_U32, dst: v_vec2, arg0: v_vec, arg1: v_vec, imm: 0, src_tok: 0 }, 0);
-    let v_at: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ATOMIC_RMW, type_id: |fir|::TY_U32, dst: v_at, arg0: v_zero, arg1: v_one, imm: 0, src_tok: 0 }, 0);
-    let v_pg: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_ADDRESS);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CARRIER_GROW, type_id: |fir|::TY_ADDRESS, dst: v_pg, arg0: 0, arg1: v_one, imm: 0, src_tok: 0 }, 0);
-    let v_fn: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SELECT_MACHINE, type_id: |fir|::TY_U32, dst: v_fn, arg0: 10, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let v_pk: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_PARK, type_id: |fir|::TY_U32, dst: v_pk, arg0: 0, arg1: v_one, imm: 0, src_tok: 0 }, 0);
-    _ = finish_single_block(ir, |fir|::OP_RETURN, v_at);
-
-    let ok_low: bool = ok_h && |drv|::wasm_admit_and_lower_body(
-        |tp|::TARGET_WASM64_WASI, prog, ir, cs, true, wprog, ws, body_b
+    let ok_h: bool = build_helper_add40_ir(ir, cs, 8) && |drv|::wasm_admit_and_lower_body(|tp|::TARGET_WASM64_WASI, prog, ir, cs, false, wprog, ws, body_b);
+    reset_clean_ir(ir, cs, 30, |psi|::TY_U32, 8);
+    let p_arr: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_ARRAY,
+            elem_type: |psi|::TY_U8,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 8
+        },
+        0
     );
+    let p_sl: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 0,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_SLICE,
+            elem_type: |psi|::TY_U8,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 2,
+            field_count: 2
+        },
+        0
+    );
+    let v_sl: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_SLICE);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_MAKE_SLICE, type_id: |psi|::TY_SLICE, dst: v_sl, arg0: p_arr, arg1: p_sl, imm: 5, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_IO_CALL,
+            type_id: |psi|::TY_UNIT,
+            dst: 0,
+            arg0: v_sl,
+            arg1: 0,
+            imm: |psi|::IO_CONSOLE_WRITE_LINE,
+            src_tok: 0
+        },
+        0
+    );
+
+    let v_zero: u64 = add_const_i(ir, |psi|::TY_ADDRESS, 0);
+    let v_one: u64 = add_const_i(ir, |psi|::TY_U32, 1);
+    let v_vec: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_SIMD_SPLAT, type_id: |psi|::TY_U32, dst: v_vec, arg0: v_one, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v_vec2: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_SIMD_BINOP, type_id: |psi|::TY_U32, dst: v_vec2, arg0: v_vec, arg1: v_vec, imm: 0, src_tok: 0 }, 0);
+    let v_at: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ATOMIC_RMW, type_id: |psi|::TY_U32, dst: v_at, arg0: v_zero, arg1: v_one, imm: 0, src_tok: 0 }, 0);
+    let v_pg: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_ADDRESS);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CARRIER_GROW, type_id: |psi|::TY_ADDRESS, dst: v_pg, arg0: 0, arg1: v_one, imm: 0, src_tok: 0 }, 0);
+    let v_fn: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_SELECT_MACHINE, type_id: |psi|::TY_U32, dst: v_fn, arg0: 10, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v_pk: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_PARK, type_id: |psi|::TY_U32, dst: v_pk, arg0: 0, arg1: v_one, imm: 0, src_tok: 0 }, 0);
+    _ = finish_single_block(ir, |psi|::OP_RETURN, v_at);
+
+    let ok_low: bool = ok_h && |drv|::wasm_admit_and_lower_body(|tp|::TARGET_WASM64_WASI, prog, ir, cs, true, wprog, ws, body_b);
     mutable ov: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, out_b.length, 0, 0);
     mutable wv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, wit_b.length, 0, 0);
-    let vr: |wasm_val|::WasmValidateResult = |drv|::wasm_finish_to_views(
-        wprog, body_b, data_b, @mutable ov, out_b, scr_b, core_b, @mutable wv, wit_b, stats
-    );
-    ok_low && vr.ok && vr.import_count >= 1
-        && wprog.imports[0].narrow_i32
-        && wprog.has_atomics
-        && wprog.table_count >= 1
+    let vr: |wasm_val|::WasmValidateResult = |drv|::wasm_finish_to_views(wprog, body_b, data_b, @mutable ov, out_b, scr_b, core_b, @mutable wv, wit_b, stats);
+    ok_low && vr.ok && vr.import_count >= 1 && wprog.imports[0].narrow_i32 && wprog.has_atomics && wprog.table_count >= 1
 }
 
 // --- Group 6: Validator Negative Twins ---
 machine test_g6_validator_neg(
-    prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-    wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
-    body_b: @mutable [u8], data_b: @mutable [u8],
-    out_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    wprog: @mutable |tp|::WasmProgramTable,
+    ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+    body_b: @mutable [u8],
+    data_b: @mutable [u8],
+    out_b: @mutable [u8],
+    scr_b: @mutable [u8],
+    core_b: @mutable [u8],
+    wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable bad1: [u8; 8] = [0, 97, 115, 0, 1, 0, 0, 0];
     let r1: |wasm_val|::WasmValidateResult = |wasm_val|::validate_core_wasm_binary(@bad1[..], 0, 8, false, false);
 
     |drv|::wasm_begin_program(wprog, |tp|::TARGET_WASM32_WASI, |tp|::WASM_KIND_APP);
-    reset_clean_ir(ir, cs, 40, |fir|::TY_UNIT, 4);
-    let p_arr: u64 = |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_LOCAL, mutable_flag: 1, copy_kind: 1, lifetime_origin: 0,
-        type_id: |fir|::TY_ARRAY, elem_type: |fir|::TY_U8, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 1, field_count: 8
-    }, 0);
-    let p_sl: u64 = |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_LOCAL, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0,
-        type_id: |fir|::TY_SLICE, elem_type: |fir|::TY_U8, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 2, field_count: 2
-    }, 0);
-    let v_sl: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_SLICE);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_MAKE_SLICE, type_id: |fir|::TY_SLICE, dst: v_sl, arg0: p_arr, arg1: p_sl, imm: 5, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_IO_CALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: v_sl, arg1: 0, imm: |fir|::IO_CONSOLE_WRITE, src_tok: 0 }, 0);
-    _ = finish_single_block(ir, |fir|::OP_RETURN, 0);
+    reset_clean_ir(ir, cs, 40, |psi|::TY_UNIT, 4);
+    let p_arr: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_ARRAY,
+            elem_type: |psi|::TY_U8,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 8
+        },
+        0
+    );
+    let p_sl: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 0,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_SLICE,
+            elem_type: |psi|::TY_U8,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 2,
+            field_count: 2
+        },
+        0
+    );
+    let v_sl: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_SLICE);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_MAKE_SLICE, type_id: |psi|::TY_SLICE, dst: v_sl, arg0: p_arr, arg1: p_sl, imm: 5, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_IO_CALL,
+            type_id: |psi|::TY_UNIT,
+            dst: 0,
+            arg0: v_sl,
+            arg1: 0,
+            imm: |psi|::IO_CONSOLE_WRITE,
+            src_tok: 0
+        },
+        0
+    );
+    _ = finish_single_block(ir, |psi|::OP_RETURN, 0);
     _ = |drv|::wasm_admit_and_lower_body(|tp|::TARGET_WASM32_WASI, prog, ir, cs, true, wprog, ws, body_b);
     mutable ov: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, out_b.length, 0, 0);
     mutable wv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, wit_b.length, 0, 0);
-    let ok_e: |wasm_val|::WasmValidateResult = |drv|::wasm_finish_to_views(
-        wprog, body_b, data_b, @mutable ov, out_b, scr_b, core_b, @mutable wv, wit_b, stats
-    );
+    let ok_e: |wasm_val|::WasmValidateResult = |drv|::wasm_finish_to_views(wprog, body_b, data_b, @mutable ov, out_b, scr_b, core_b, @mutable wv, wit_b, stats);
     let r2: |wasm_val|::WasmValidateResult = |wasm_val|::validate_core_wasm_binary(out_b, 0, ov.len, false, true);
     let r3: |wasm_val|::WasmValidateResult = |wasm_val|::validate_core_wasm_binary(out_b, 0, ov.len, true, false);
     let bad_c: [u8; 8] = [0, 97, 115, 109, 13, 0, 1, 0];
     let r4: |wasm_val|::WasmValidateResult = |wasm_val|::validate_component_wasm_binary(@bad_c[..], 8);
 
-    !r1.ok && r1.err_code == |wasm_val|::VERR_MAGIC
-        && ok_e.ok
-        && !r2.ok && r2.err_code == |wasm_val|::VERR_FREESTANDING_IMP
-        && !r3.ok && r3.err_code == |wasm_val|::VERR_BAD_MEMORY
+    !r1.ok && r1.err_code == |wasm_val|::VERR_MAGIC && ok_e.ok && !r2.ok && r2.err_code == |wasm_val|::VERR_FREESTANDING_IMP && !r3.ok && r3.err_code == |wasm_val|::VERR_BAD_MEMORY
         && !r4.ok && r4.err_code == |wasm_val|::VERR_BAD_COMPONENT
 }
 
@@ -488,114 +814,246 @@ machine test_g6_validator_neg(
 //   sum = f64_v + 3.0 (ARITH_SAT) = 23.0;
 //   res = trunc_sat_u8(23.0) + (23.0 > 20.0) + is_finite(23.0) + classify(23.0) = 23 + 1 + 1 + 2 = 27.
 public machine emit_float_sample_to_buf(
-    target_id: u8, prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-    wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
-    body_b: @mutable [u8], data_b: @mutable [u8],
-    out_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
-    stats: @mutable |pir|::PipelineStats, out_len: @mutable u64
-) -> |wasm_val|::WasmValidateResult terminates? {
+    target_id: u8,
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    wprog: @mutable |tp|::WasmProgramTable,
+    ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+    body_b: @mutable [u8],
+    data_b: @mutable [u8],
+    out_b: @mutable [u8],
+    scr_b: @mutable [u8],
+    core_b: @mutable [u8],
+    wit_b: @mutable [u8],
+    stats: @mutable |pir|::PipelineStats,
+    out_len: @mutable u64
+) -> |wasm_val|::WasmValidateResult
+    terminates?
+{
     let ab: u8 = |tp|::target_addr_bytes(target_id);
     |drv|::wasm_begin_program(wprog, target_id, |tp|::WASM_KIND_APP);
-    reset_clean_ir(ir, cs, 60, |fir|::TY_U32, ab);
+    reset_clean_ir(ir, cs, 60, |psi|::TY_U32, ab);
 
-    let v_ten_i: u64 = add_const_i(ir, |fir|::TY_I32, 10);
-    let v_ten_f: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_F32);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_FCVT, type_id: |fir|::TY_F32, dst: v_ten_f, arg0: v_ten_i, arg1: 0,
-        imm: (|fir|::FCVT_I2F << 4) | |fir|::ARITH_EXACT, src_tok: 0
-    }, 0);
-    let v_half: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_F32);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_CONST_FLOAT, type_id: |fir|::TY_F32, dst: v_half, arg0: 0, arg1: 0,
-        imm: 1056964608u64, src_tok: 0
-    }, 0);
-    let v_two: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_F32);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_CONST_FLOAT, type_id: |fir|::TY_F32, dst: v_two, arg0: 0, arg1: 0,
-        imm: 1073741824u64, src_tok: 0
-    }, 0);
-    let v_mul: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_F32);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_FMUL, type_id: |fir|::TY_F32, dst: v_mul, arg0: v_ten_f, arg1: v_half,
-        imm: |fir|::ARITH_TRAP, src_tok: 0
-    }, 0);
-    let v_fma: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_F32);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_FFMA, type_id: |fir|::TY_F32, dst: v_fma, arg0: v_mul, arg1: v_two,
-        imm: v_ten_f, src_tok: 0
-    }, 0);
-    let v_f64: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_F64);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_FCVT, type_id: |fir|::TY_F64, dst: v_f64, arg0: v_fma, arg1: 0,
-        imm: (|fir|::FCVT_F2F << 4), src_tok: 0
-    }, 0);
-    let v_three64: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_F64);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_CONST_FLOAT, type_id: |fir|::TY_F64, dst: v_three64, arg0: 0, arg1: 0,
-        imm: 4613937818241073152u64, src_tok: 0
-    }, 0);
-    let v_sum64: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_F64);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_FADD, type_id: |fir|::TY_F64, dst: v_sum64, arg0: v_f64, arg1: v_three64,
-        imm: |fir|::ARITH_SAT, src_tok: 0
-    }, 0);
-    let v_cmp: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_BOOL);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_FCMP, type_id: |fir|::TY_BOOL, dst: v_cmp, arg0: v_sum64, arg1: v_f64,
-        imm: |fir|::FCMP_GT, src_tok: 0
-    }, 0);
-    let v_fin: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_BOOL);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_FCLASS, type_id: |fir|::TY_BOOL, dst: v_fin, arg0: v_sum64, arg1: 0,
-        imm: |fir|::FCLASS_IS_FINITE, src_tok: 0
-    }, 0);
-    let v_cls: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U8);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_FCLASS, type_id: |fir|::TY_U8, dst: v_cls, arg0: v_sum64, arg1: 0,
-        imm: |fir|::FCLASS_CLASSIFY, src_tok: 0
-    }, 0);
-    let v_u8: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U8);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_FCVT, type_id: |fir|::TY_U8, dst: v_u8, arg0: v_sum64, arg1: 0,
-        imm: (|fir|::FCVT_F2I << 4) | |fir|::ARITH_SAT, src_tok: 0
-    }, 0);
-    let v_s1: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U32, dst: v_s1, arg0: v_u8, arg1: v_cmp, imm: 0, src_tok: 0 }, 0);
-    let v_s2: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U32, dst: v_s2, arg0: v_s1, arg1: v_fin, imm: 0, src_tok: 0 }, 0);
-    let v_s3: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U32, dst: v_s3, arg0: v_s2, arg1: v_cls, imm: 0, src_tok: 0 }, 0);
-    let ok_b: bool = finish_single_block(ir, |fir|::OP_RETURN, v_s3);
+    let v_ten_i: u64 = add_const_i(ir, |psi|::TY_I32, 10);
+    let v_ten_f: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_F32);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_FCVT,
+            type_id: |psi|::TY_F32,
+            dst: v_ten_f,
+            arg0: v_ten_i,
+            arg1: 0,
+            imm: (|psi|::FCVT_I2F << 4) | |psi|::ARITH_EXACT,
+            src_tok: 0
+        },
+        0
+    );
+    let v_half: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_F32);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_CONST_FLOAT,
+            type_id: |psi|::TY_F32,
+            dst: v_half,
+            arg0: 0,
+            arg1: 0,
+            imm: 1056964608u64,
+            src_tok: 0
+        },
+        0
+    );
+    let v_two: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_F32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_FLOAT, type_id: |psi|::TY_F32, dst: v_two, arg0: 0, arg1: 0, imm: 1073741824u64, src_tok: 0 }, 0);
+    let v_mul: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_F32);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_FMUL,
+            type_id: |psi|::TY_F32,
+            dst: v_mul,
+            arg0: v_ten_f,
+            arg1: v_half,
+            imm: |psi|::ARITH_TRAP,
+            src_tok: 0
+        },
+        0
+    );
+    let v_fma: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_F32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FFMA, type_id: |psi|::TY_F32, dst: v_fma, arg0: v_mul, arg1: v_two, imm: v_ten_f, src_tok: 0 }, 0);
+    let v_f64: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_F64);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_FCVT,
+            type_id: |psi|::TY_F64,
+            dst: v_f64,
+            arg0: v_fma,
+            arg1: 0,
+            imm: (|psi|::FCVT_F2F << 4),
+            src_tok: 0
+        },
+        0
+    );
+    let v_three64: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_F64);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_CONST_FLOAT,
+            type_id: |psi|::TY_F64,
+            dst: v_three64,
+            arg0: 0,
+            arg1: 0,
+            imm: 4613937818241073152u64,
+            src_tok: 0
+        },
+        0
+    );
+    let v_sum64: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_F64);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_FADD,
+            type_id: |psi|::TY_F64,
+            dst: v_sum64,
+            arg0: v_f64,
+            arg1: v_three64,
+            imm: |psi|::ARITH_SAT,
+            src_tok: 0
+        },
+        0
+    );
+    let v_cmp: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_BOOL);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_FCMP,
+            type_id: |psi|::TY_BOOL,
+            dst: v_cmp,
+            arg0: v_sum64,
+            arg1: v_f64,
+            imm: |psi|::FCMP_GT,
+            src_tok: 0
+        },
+        0
+    );
+    let v_fin: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_BOOL);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_FCLASS,
+            type_id: |psi|::TY_BOOL,
+            dst: v_fin,
+            arg0: v_sum64,
+            arg1: 0,
+            imm: |psi|::FCLASS_IS_FINITE,
+            src_tok: 0
+        },
+        0
+    );
+    let v_cls: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U8);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_FCLASS,
+            type_id: |psi|::TY_U8,
+            dst: v_cls,
+            arg0: v_sum64,
+            arg1: 0,
+            imm: |psi|::FCLASS_CLASSIFY,
+            src_tok: 0
+        },
+        0
+    );
+    let v_u8: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U8);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_FCVT,
+            type_id: |psi|::TY_U8,
+            dst: v_u8,
+            arg0: v_sum64,
+            arg1: 0,
+            imm: (|psi|::FCVT_F2I << 4) | |psi|::ARITH_SAT,
+            src_tok: 0
+        },
+        0
+    );
+    let v_s1: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U32, dst: v_s1, arg0: v_u8, arg1: v_cmp, imm: 0, src_tok: 0 }, 0);
+    let v_s2: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U32, dst: v_s2, arg0: v_s1, arg1: v_fin, imm: 0, src_tok: 0 }, 0);
+    let v_s3: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U32, dst: v_s3, arg0: v_s2, arg1: v_cls, imm: 0, src_tok: 0 }, 0);
+    let ok_b: bool = finish_single_block(ir, |psi|::OP_RETURN, v_s3);
     let ok_m: bool = ok_b && |drv|::wasm_admit_and_lower_body(target_id, prog, ir, cs, true, wprog, ws, body_b);
 
     mutable ov: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, out_b.length, 0, 0);
     mutable wv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, wit_b.length, 0, 0);
-    let vr: |wasm_val|::WasmValidateResult = |drv|::wasm_finish_to_views(
-        wprog, body_b, data_b, @mutable ov, out_b, scr_b, core_b, @mutable wv, wit_b, stats
-    );
+    let vr: |wasm_val|::WasmValidateResult = |drv|::wasm_finish_to_views(wprog, body_b, data_b, @mutable ov, out_b, scr_b, core_b, @mutable wv, wit_b, stats);
     $out_len = ov.len;
     mutable res: |wasm_val|::WasmValidateResult = vr;
     match !ok_m {
-        true -> { res.ok = false; res.err_code = 1; },
-        _ -> {}
+        true -> {
+            res.ok = false;
+            res.err_code = 1;
+        },
+        _ -> {
+        }
     };
     res
 }
 
 machine test_g7_ieee_float_ops(
-    prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-    wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
-    body_b: @mutable [u8], data_b: @mutable [u8],
-    out_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    wprog: @mutable |tp|::WasmProgramTable,
+    ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+    body_b: @mutable [u8],
+    data_b: @mutable [u8],
+    out_b: @mutable [u8],
+    scr_b: @mutable [u8],
+    core_b: @mutable [u8],
+    wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable l32: u64 = 0;
     let r32: |wasm_val|::WasmValidateResult = emit_float_sample_to_buf(
-        |tp|::TARGET_WASM32_FREESTANDING, prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats, @mutable l32
+        |tp|::TARGET_WASM32_FREESTANDING,
+        prog,
+        ir,
+        cs,
+        wprog,
+        ws,
+        body_b,
+        data_b,
+        out_b,
+        scr_b,
+        core_b,
+        wit_b,
+        stats,
+        @mutable l32
     );
     mutable l64: u64 = 0;
     let r64: |wasm_val|::WasmValidateResult = emit_float_sample_to_buf(
-        |tp|::TARGET_WASM64_FREESTANDING, prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats, @mutable l64
+        |tp|::TARGET_WASM64_FREESTANDING,
+        prog,
+        ir,
+        cs,
+        wprog,
+        ws,
+        body_b,
+        data_b,
+        out_b,
+        scr_b,
+        core_b,
+        wit_b,
+        stats,
+        @mutable l64
     );
     r32.ok && l32 > 8 && r64.ok && l64 > 8
 }
@@ -607,112 +1065,202 @@ machine test_g7_ieee_float_ops(
 //   anc = lease_get(plan=1) -> 77; s2 = resume(worker 50, reply=99) -> 0 (RETURNED);
 //   res = lease_get(plan=0) -> 109; return anc + res + s1 - s2 = 77 + 109 + 1 = 187.
 public machine emit_act_coro_sample_to_buf(
-    target_id: u8, prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-    wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
-    body_b: @mutable [u8], data_b: @mutable [u8],
-    out_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
-    stats: @mutable |pir|::PipelineStats, out_len: @mutable u64
-) -> |wasm_val|::WasmValidateResult terminates? {
+    target_id: u8,
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    wprog: @mutable |tp|::WasmProgramTable,
+    ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+    body_b: @mutable [u8],
+    data_b: @mutable [u8],
+    out_b: @mutable [u8],
+    scr_b: @mutable [u8],
+    core_b: @mutable [u8],
+    wit_b: @mutable [u8],
+    stats: @mutable |pir|::PipelineStats,
+    out_len: @mutable u64
+) -> |wasm_val|::WasmValidateResult
+    terminates?
+{
     let ab: u8 = |tp|::target_addr_bytes(target_id);
     |drv|::wasm_begin_program(wprog, target_id, |tp|::WASM_KIND_APP);
 
     // 1. Worker machine (decl_id = 50, resumable coroutine with OP_PARK).
-    reset_clean_ir(ir, cs, 50, |fir|::TY_U32, ab);
-    let w_base: u64 = add_const_i(ir, |fir|::TY_U32, 10);
-    let w_anc: u64 = add_const_i(ir, |fir|::TY_U32, 77);
-    let w_rep: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_PARK, type_id: |fir|::TY_U32, dst: w_rep, arg0: 1, arg1: w_anc, imm: 0, src_tok: 0
-    }, 0);
-    let w_sum: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U32, dst: w_sum, arg0: w_base, arg1: w_rep, imm: 0, src_tok: 0
-    }, 0);
-    let ok_w: bool = finish_single_block(ir, |fir|::OP_RETURN, w_sum)
-        && |drv|::wasm_admit_and_lower_body(target_id, prog, ir, cs, false, wprog, ws, body_b);
+    reset_clean_ir(ir, cs, 50, |psi|::TY_U32, ab);
+    let w_base: u64 = add_const_i(ir, |psi|::TY_U32, 10);
+    let w_anc: u64 = add_const_i(ir, |psi|::TY_U32, 77);
+    let w_rep: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_PARK, type_id: |psi|::TY_U32, dst: w_rep, arg0: 1, arg1: w_anc, imm: 0, src_tok: 0 }, 0);
+    let w_sum: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U32, dst: w_sum, arg0: w_base, arg1: w_rep, imm: 0, src_tok: 0 }, 0);
+    let ok_w: bool = finish_single_block(ir, |psi|::OP_RETURN, w_sum) && |drv|::wasm_admit_and_lower_body(target_id, prog, ir, cs, false, wprog, ws, body_b);
 
     // 2. Main driver machine (decl_id = 51): exercises OP_ACT_CLAIM, Prepare, StepFixed, LeaseGet, Resume, LeaseGet.
-    reset_clean_ir(ir, cs, 51, |fir|::TY_U32, ab);
-    let p_claim: u64 = |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_LOCAL, mutable_flag: 1, copy_kind: 1, lifetime_origin: 0,
-        type_id: |fir|::TY_ADDRESS, elem_type: |fir|::TY_NONE, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 1, field_count: 1
-    }, 0);
-    let v_req: u64 = add_const_i(ir, |fir|::TY_ADDRESS, 64);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_ACT_CLAIM, type_id: |fir|::TY_UNIT, dst: p_claim, arg0: v_req, arg1: 0, imm: 128, src_tok: 0
-    }, 0);
-    let v_ctrl: u64 = push_simple_val(ir, |fir|::VAL_READ_PLACE, |fir|::TY_ADDRESS);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_READ, type_id: |fir|::TY_ADDRESS, dst: v_ctrl, arg0: p_claim, arg1: 0, imm: 0, src_tok: 0
-    }, 0);
-    let v_prep: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_ACT_OP, type_id: |fir|::TY_U32, dst: v_prep, arg0: v_ctrl, arg1: 0,
-        imm: (|fir|::ACT_OP_PREPARE << 8), src_tok: 0
-    }, 0);
-    let v_s1: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_ACT_OP, type_id: |fir|::TY_U32, dst: v_s1, arg0: v_ctrl, arg1: 0,
-        imm: (50u64 << 16) | (|fir|::ACT_OP_STEP_FIXED << 8), src_tok: 0
-    }, 0);
-    let v_anc: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_ACT_OP, type_id: |fir|::TY_U32, dst: v_anc, arg0: v_ctrl, arg1: 0,
-        imm: (7u64 << 8) | 1u64, src_tok: 0
-    }, 0);
-    let v_r99: u64 = add_const_i(ir, |fir|::TY_U32, 99);
-    let v_s2: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_ACT_OP, type_id: |fir|::TY_U32, dst: v_s2, arg0: v_ctrl, arg1: v_r99,
-        imm: (50u64 << 16) | (|fir|::ACT_OP_RESUME << 8), src_tok: 0
-    }, 0);
-    let v_res: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_ACT_OP, type_id: |fir|::TY_U32, dst: v_res, arg0: v_ctrl, arg1: 0,
-        imm: (7u64 << 8), src_tok: 0
-    }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_ACT_RELEASE, type_id: |fir|::TY_UNIT, dst: 0, arg0: p_claim, arg1: 0, imm: 128, src_tok: 0
-    }, 0);
-    let v_t1: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U32, dst: v_t1, arg0: v_anc, arg1: v_res, imm: 0, src_tok: 0 }, 0);
-    let v_t2: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U32, dst: v_t2, arg0: v_t1, arg1: v_s1, imm: 0, src_tok: 0 }, 0);
-    let v_t3: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_SUB_WRAP, type_id: |fir|::TY_U32, dst: v_t3, arg0: v_t2, arg1: v_s2, imm: 0, src_tok: 0 }, 0);
-    let ok_m: bool = ok_w && finish_single_block(ir, |fir|::OP_RETURN, v_t3)
-        && |drv|::wasm_admit_and_lower_body(target_id, prog, ir, cs, true, wprog, ws, body_b);
+    reset_clean_ir(ir, cs, 51, |psi|::TY_U32, ab);
+    let p_claim: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_ADDRESS,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 1
+        },
+        0
+    );
+    let v_req: u64 = add_const_i(ir, |psi|::TY_ADDRESS, 64);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ACT_CLAIM, type_id: |psi|::TY_UNIT, dst: p_claim, arg0: v_req, arg1: 0, imm: 128, src_tok: 0 }, 0);
+    let v_ctrl: u64 = push_simple_val(ir, |psi|::VAL_READ_PLACE, |psi|::TY_ADDRESS);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_ADDRESS, dst: v_ctrl, arg0: p_claim, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v_prep: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_ACT_OP,
+            type_id: |psi|::TY_U32,
+            dst: v_prep,
+            arg0: v_ctrl,
+            arg1: 0,
+            imm: (|psi|::ACT_OP_PREPARE << 8),
+            src_tok: 0
+        },
+        0
+    );
+    let v_s1: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_ACT_OP,
+            type_id: |psi|::TY_U32,
+            dst: v_s1,
+            arg0: v_ctrl,
+            arg1: 0,
+            imm: (50u64 << 16) | (|psi|::ACT_OP_STEP_FIXED << 8),
+            src_tok: 0
+        },
+        0
+    );
+    let v_anc: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_ACT_OP,
+            type_id: |psi|::TY_U32,
+            dst: v_anc,
+            arg0: v_ctrl,
+            arg1: 0,
+            imm: (7u64 << 8) | 1u64,
+            src_tok: 0
+        },
+        0
+    );
+    let v_r99: u64 = add_const_i(ir, |psi|::TY_U32, 99);
+    let v_s2: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_ACT_OP,
+            type_id: |psi|::TY_U32,
+            dst: v_s2,
+            arg0: v_ctrl,
+            arg1: v_r99,
+            imm: (50u64 << 16) | (|psi|::ACT_OP_RESUME << 8),
+            src_tok: 0
+        },
+        0
+    );
+    let v_res: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ACT_OP, type_id: |psi|::TY_U32, dst: v_res, arg0: v_ctrl, arg1: 0, imm: (7u64 << 8), src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ACT_RELEASE, type_id: |psi|::TY_UNIT, dst: 0, arg0: p_claim, arg1: 0, imm: 128, src_tok: 0 }, 0);
+    let v_t1: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U32, dst: v_t1, arg0: v_anc, arg1: v_res, imm: 0, src_tok: 0 }, 0);
+    let v_t2: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U32, dst: v_t2, arg0: v_t1, arg1: v_s1, imm: 0, src_tok: 0 }, 0);
+    let v_t3: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_SUB_WRAP, type_id: |psi|::TY_U32, dst: v_t3, arg0: v_t2, arg1: v_s2, imm: 0, src_tok: 0 }, 0);
+    let ok_m: bool = ok_w && finish_single_block(ir, |psi|::OP_RETURN, v_t3) && |drv|::wasm_admit_and_lower_body(
+        target_id,
+        prog,
+        ir,
+        cs,
+        true,
+        wprog,
+        ws,
+        body_b
+    );
 
     mutable ov: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, out_b.length, 0, 0);
     mutable wv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, wit_b.length, 0, 0);
-    let vr: |wasm_val|::WasmValidateResult = |drv|::wasm_finish_to_views(
-        wprog, body_b, data_b, @mutable ov, out_b, scr_b, core_b, @mutable wv, wit_b, stats
-    );
+    let vr: |wasm_val|::WasmValidateResult = |drv|::wasm_finish_to_views(wprog, body_b, data_b, @mutable ov, out_b, scr_b, core_b, @mutable wv, wit_b, stats);
     $out_len = ov.len;
     mutable res: |wasm_val|::WasmValidateResult = vr;
     match !ok_m {
-        true -> { res.ok = false; res.err_code = 1; },
-        _ -> {}
+        true -> {
+            res.ok = false;
+            res.err_code = 1;
+        },
+        _ -> {
+        }
     };
     res
 }
 
 machine test_g8_fixed_activation_coro(
-    prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-    wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
-    body_b: @mutable [u8], data_b: @mutable [u8],
-    out_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    wprog: @mutable |tp|::WasmProgramTable,
+    ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+    body_b: @mutable [u8],
+    data_b: @mutable [u8],
+    out_b: @mutable [u8],
+    scr_b: @mutable [u8],
+    core_b: @mutable [u8],
+    wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable l32: u64 = 0;
     let r32: |wasm_val|::WasmValidateResult = emit_act_coro_sample_to_buf(
-        |tp|::TARGET_WASM32_FREESTANDING, prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats, @mutable l32
+        |tp|::TARGET_WASM32_FREESTANDING,
+        prog,
+        ir,
+        cs,
+        wprog,
+        ws,
+        body_b,
+        data_b,
+        out_b,
+        scr_b,
+        core_b,
+        wit_b,
+        stats,
+        @mutable l32
     );
     let has_coro_ok: bool = wprog.has_coro && wprog.func_count >= 2 && wprog.funcs[0].is_coro;
     mutable l64: u64 = 0;
     let r64: |wasm_val|::WasmValidateResult = emit_act_coro_sample_to_buf(
-        |tp|::TARGET_WASM64_FREESTANDING, prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats, @mutable l64
+        |tp|::TARGET_WASM64_FREESTANDING,
+        prog,
+        ir,
+        cs,
+        wprog,
+        ws,
+        body_b,
+        data_b,
+        out_b,
+        scr_b,
+        core_b,
+        wit_b,
+        stats,
+        @mutable l64
     );
     r32.ok && l32 > 8 && has_coro_ok && r64.ok && l64 > 8
 }
@@ -726,270 +1274,546 @@ machine test_g8_fixed_activation_coro(
 //     3) bits_val = 0x10; bits_insert(bits_val, 0x0A, lsb=4, w=4) -> 0xB0 -> bits_extract(lsb=4, w=8) -> 11
 //     4) returns sub_elem + wire_val + bits_out = 30 + 13398 + 11 = 13439
 public machine emit_slice_wire_bits_sample_to_buf(
-    target_id: u8, oob_trap: bool,
-    prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-    wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
-    body_b: @mutable [u8], data_b: @mutable [u8],
-    out_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
-    stats: @mutable |pir|::PipelineStats, out_len: @mutable u64
-) -> |wasm_val|::WasmValidateResult terminates? {
+    target_id: u8,
+    oob_trap: bool,
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    wprog: @mutable |tp|::WasmProgramTable,
+    ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+    body_b: @mutable [u8],
+    data_b: @mutable [u8],
+    out_b: @mutable [u8],
+    scr_b: @mutable [u8],
+    core_b: @mutable [u8],
+    wit_b: @mutable [u8],
+    stats: @mutable |pir|::PipelineStats,
+    out_len: @mutable u64
+) -> |wasm_val|::WasmValidateResult
+    terminates?
+{
     let ab: u8 = |tp|::target_addr_bytes(target_id);
     |drv|::wasm_begin_program(wprog, target_id, |tp|::WASM_KIND_APP);
 
     // Function 70: `read_u32_subslice(s: [u32], lo: u64, hi: u64, idx: u64) -> u32`
-    reset_clean_ir(ir, cs, 70, |fir|::TY_U32, ab);
-    let p_s: u64 = |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0,
-        type_id: |fir|::TY_SLICE, elem_type: |fir|::TY_U32, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 1, field_count: 2
-    }, 0);
-    let p_lo: u64 = |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0,
-        type_id: |fir|::TY_U64, elem_type: |fir|::TY_NONE, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 2, field_count: 1
-    }, 0);
-    let p_hi: u64 = |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0,
-        type_id: |fir|::TY_U64, elem_type: |fir|::TY_NONE, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 3, field_count: 1
-    }, 0);
-    let p_idx: u64 = |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0,
-        type_id: |fir|::TY_U64, elem_type: |fir|::TY_NONE, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 4, field_count: 1
-    }, 0);
-    let p_sub_hdr: u64 = |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_LOCAL, mutable_flag: 1, copy_kind: 1, lifetime_origin: 0,
-        type_id: |fir|::TY_SLICE, elem_type: |fir|::TY_U32, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 5, field_count: 2
-    }, 0);
-    let v_lo: u64 = push_simple_val(ir, |fir|::VAL_READ_PLACE, |fir|::TY_U64);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: v_lo, arg0: p_lo, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let v_hi: u64 = push_simple_val(ir, |fir|::VAL_READ_PLACE, |fir|::TY_U64);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: v_hi, arg0: p_hi, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let v_idx: u64 = push_simple_val(ir, |fir|::VAL_READ_PLACE, |fir|::TY_U64);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: v_idx, arg0: p_idx, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let v_sub: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_SLICE);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_MAKE_SUBSLICE, type_id: |fir|::TY_SLICE, dst: v_sub, arg0: p_s, arg1: p_sub_hdr, imm: ((v_lo & 255) << 8) | (v_hi & 255), src_tok: 0
-    }, 0);
-    let v_el: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst {
-        op: |fir|::OP_SLICE_READ, type_id: |fir|::TY_U32, dst: v_el, arg0: p_sub_hdr, arg1: v_idx, imm: 0, src_tok: 0
-    }, 0);
-    _ = finish_single_block(ir, |fir|::OP_RETURN, v_el);
+    reset_clean_ir(ir, cs, 70, |psi|::TY_U32, ab);
+    let p_s: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 0,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_SLICE,
+            elem_type: |psi|::TY_U32,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 2
+        },
+        0
+    );
+    let p_lo: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 0,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_U64,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 2,
+            field_count: 1
+        },
+        0
+    );
+    let p_hi: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 0,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_U64,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 3,
+            field_count: 1
+        },
+        0
+    );
+    let p_idx: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
+            mutable_flag: 0,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_U64,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 4,
+            field_count: 1
+        },
+        0
+    );
+    let p_sub_hdr: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_SLICE,
+            elem_type: |psi|::TY_U32,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 5,
+            field_count: 2
+        },
+        0
+    );
+    let v_lo: u64 = push_simple_val(ir, |psi|::VAL_READ_PLACE, |psi|::TY_U64);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: v_lo, arg0: p_lo, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v_hi: u64 = push_simple_val(ir, |psi|::VAL_READ_PLACE, |psi|::TY_U64);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: v_hi, arg0: p_hi, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v_idx: u64 = push_simple_val(ir, |psi|::VAL_READ_PLACE, |psi|::TY_U64);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: v_idx, arg0: p_idx, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v_sub: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_SLICE);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_MAKE_SUBSLICE,
+            type_id: |psi|::TY_SLICE,
+            dst: v_sub,
+            arg0: p_s,
+            arg1: p_sub_hdr,
+            imm: ((v_lo & 255) << 8) | (v_hi & 255),
+            src_tok: 0
+        },
+        0
+    );
+    let v_el: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_SLICE_READ, type_id: |psi|::TY_U32, dst: v_el, arg0: p_sub_hdr, arg1: v_idx, imm: 0, src_tok: 0 }, 0);
+    _ = finish_single_block(ir, |psi|::OP_RETURN, v_el);
     let ok70: bool = |drv|::wasm_admit_and_lower_body(target_id, prog, ir, cs, false, wprog, ws, body_b);
 
     // Function 71: `main() -> u32`
-    reset_clean_ir(ir, cs, 71, |fir|::TY_U32, ab);
-    let p_arr: u64 = |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_LOCAL, mutable_flag: 1, copy_kind: 1, lifetime_origin: 0,
-        type_id: |fir|::TY_ARRAY, elem_type: |fir|::TY_U32, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 1, field_count: 4
-    }, 0);
-    let p_sl: u64 = |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_LOCAL, mutable_flag: 1, copy_kind: 1, lifetime_origin: 0,
-        type_id: |fir|::TY_SLICE, elem_type: |fir|::TY_U32, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 2, field_count: 2
-    }, 0);
-    let p_bytes: u64 = |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_LOCAL, mutable_flag: 1, copy_kind: 1, lifetime_origin: 0,
-        type_id: |fir|::TY_ARRAY, elem_type: |fir|::TY_U8, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 3, field_count: 8
-    }, 0);
-    let p_bv: u64 = |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_LOCAL, mutable_flag: 1, copy_kind: 1, lifetime_origin: 0,
-        type_id: |fir|::TY_SLICE, elem_type: |fir|::TY_U8, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 4, field_count: 2
-    }, 0);
-    let p_bits: u64 = |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_LOCAL, mutable_flag: 1, copy_kind: 1, lifetime_origin: 0,
-        type_id: |fir|::TY_U32, elem_type: |fir|::TY_NONE, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 5, field_count: 1
-    }, 0);
-    let c0: u64 = add_const_i(ir, |fir|::TY_U64, 0);
-    let c1: u64 = add_const_i(ir, |fir|::TY_U64, 1);
-    let c2: u64 = add_const_i(ir, |fir|::TY_U64, 2);
-    let c3: u64 = add_const_i(ir, |fir|::TY_U64, 3);
-    let v10: u64 = add_const_i(ir, |fir|::TY_U32, 10);
-    let v20: u64 = add_const_i(ir, |fir|::TY_U32, 20);
-    let v30: u64 = add_const_i(ir, |fir|::TY_U32, 30);
-    let v40: u64 = add_const_i(ir, |fir|::TY_U32, 40);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_INDEX_WRITE, type_id: |fir|::TY_UNIT, dst: p_arr, arg0: c0, arg1: v10, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_INDEX_WRITE, type_id: |fir|::TY_UNIT, dst: p_arr, arg0: c1, arg1: v20, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_INDEX_WRITE, type_id: |fir|::TY_UNIT, dst: p_arr, arg0: c2, arg1: v30, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_INDEX_WRITE, type_id: |fir|::TY_UNIT, dst: p_arr, arg0: c3, arg1: v40, imm: 0, src_tok: 0 }, 0);
-    let v_sl: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_SLICE);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_MAKE_SLICE, type_id: |fir|::TY_SLICE, dst: v_sl, arg0: p_arr, arg1: p_sl, imm: 4, src_tok: 0 }, 0);
-    let v_call_idx: u64 = match oob_trap { true -> c2, _ -> c1 };
-    let ca: u64 = |fir|::push_call_arg(ir, v_sl, 0);
-    _ = |fir|::push_call_arg(ir, c1, 0);
-    _ = |fir|::push_call_arg(ir, c3, 0);
-    _ = |fir|::push_call_arg(ir, v_call_idx, 0);
-    let v_sub_res: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CALL, type_id: |fir|::TY_U32, dst: v_sub_res, arg0: 70, arg1: ca, imm: 4, src_tok: 0 }, 0);
+    reset_clean_ir(ir, cs, 71, |psi|::TY_U32, ab);
+    let p_arr: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_ARRAY,
+            elem_type: |psi|::TY_U32,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 4
+        },
+        0
+    );
+    let p_sl: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_SLICE,
+            elem_type: |psi|::TY_U32,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 2,
+            field_count: 2
+        },
+        0
+    );
+    let p_bytes: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_ARRAY,
+            elem_type: |psi|::TY_U8,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 3,
+            field_count: 8
+        },
+        0
+    );
+    let p_bv: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_SLICE,
+            elem_type: |psi|::TY_U8,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 4,
+            field_count: 2
+        },
+        0
+    );
+    let p_bits: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_U32,
+            elem_type: |psi|::TY_NONE,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 5,
+            field_count: 1
+        },
+        0
+    );
+    let c0: u64 = add_const_i(ir, |psi|::TY_U64, 0);
+    let c1: u64 = add_const_i(ir, |psi|::TY_U64, 1);
+    let c2: u64 = add_const_i(ir, |psi|::TY_U64, 2);
+    let c3: u64 = add_const_i(ir, |psi|::TY_U64, 3);
+    let v10: u64 = add_const_i(ir, |psi|::TY_U32, 10);
+    let v20: u64 = add_const_i(ir, |psi|::TY_U32, 20);
+    let v30: u64 = add_const_i(ir, |psi|::TY_U32, 30);
+    let v40: u64 = add_const_i(ir, |psi|::TY_U32, 40);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_INDEX_WRITE, type_id: |psi|::TY_UNIT, dst: p_arr, arg0: c0, arg1: v10, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_INDEX_WRITE, type_id: |psi|::TY_UNIT, dst: p_arr, arg0: c1, arg1: v20, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_INDEX_WRITE, type_id: |psi|::TY_UNIT, dst: p_arr, arg0: c2, arg1: v30, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_INDEX_WRITE, type_id: |psi|::TY_UNIT, dst: p_arr, arg0: c3, arg1: v40, imm: 0, src_tok: 0 }, 0);
+    let v_sl: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_SLICE);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_MAKE_SLICE, type_id: |psi|::TY_SLICE, dst: v_sl, arg0: p_arr, arg1: p_sl, imm: 4, src_tok: 0 }, 0);
+    let v_call_idx: u64 = match oob_trap {
+        true -> c2,
+        _ -> c1
+    };
+    let ca: u64 = |psi|::push_call_arg(ir, v_sl, 0);
+    _ = |psi|::push_call_arg(ir, c1, 0);
+    _ = |psi|::push_call_arg(ir, c3, 0);
+    _ = |psi|::push_call_arg(ir, v_call_idx, 0);
+    let v_sub_res: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CALL, type_id: |psi|::TY_U32, dst: v_sub_res, arg0: 70, arg1: ca, imm: 4, src_tok: 0 }, 0);
 
     // ByteView + BE WireStore(0x12345678 @ 0, w=4) + BE WireLoad(u16 @ 1, w=2) -> 0x3456 (13398)
-    let v_bv: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_SLICE);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: 82, type_id: |fir|::TY_SLICE, dst: v_bv, arg0: p_bytes, arg1: p_bv, imm: 0, src_tok: 0 }, 0);
-    let v_wval: u64 = add_const_i(ir, |fir|::TY_U32, 305419896u64);
+    let v_bv: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_SLICE);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: 82, type_id: |psi|::TY_SLICE, dst: v_bv, arg0: p_bytes, arg1: p_bv, imm: 0, src_tok: 0 }, 0);
+    let v_wval: u64 = add_const_i(ir, |psi|::TY_U32, 305419896u64);
     let be4: u64 = ((|arena|::BYTE_ORDER_BE as u64) << 8) | 4u64;
     let be2: u64 = ((|arena|::BYTE_ORDER_BE as u64) << 8) | 2u64;
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: 84, type_id: |fir|::TY_UNIT, dst: p_bv, arg0: c0, arg1: v_wval, imm: be4, src_tok: 0 }, 0);
-    let v_wload: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: 83, type_id: |fir|::TY_U32, dst: v_wload, arg0: p_bv, arg1: c1, imm: be2, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: 84, type_id: |psi|::TY_UNIT, dst: p_bv, arg0: c0, arg1: v_wval, imm: be4, src_tok: 0 }, 0);
+    let v_wload: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: 83, type_id: |psi|::TY_U32, dst: v_wload, arg0: p_bv, arg1: c1, imm: be2, src_tok: 0 }, 0);
 
     // BitsInsert (lsb=4, w=4) + BitsExtract (lsb=4, w=8) + Recast + ExtentSplit/Merge + AlignOfLoc + MachineAddr
-    let v_binit: u64 = add_const_i(ir, |fir|::TY_U32, 16);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: 2, type_id: |fir|::TY_UNIT, dst: p_bits, arg0: v_binit, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let v_bpatch: u64 = add_const_i(ir, |fir|::TY_U32, 10);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: 86, type_id: |fir|::TY_UNIT, dst: p_bits, arg0: v_bpatch, arg1: 0, imm: (4u64 << 16) | 4u64, src_tok: 0 }, 0);
-    let v_bread: u64 = push_simple_val(ir, |fir|::VAL_READ_PLACE, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U32, dst: v_bread, arg0: p_bits, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let v_bext: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: 85, type_id: |fir|::TY_U32, dst: v_bext, arg0: v_bread, arg1: 0, imm: (4u64 << 16) | 8u64, src_tok: 0 }, 0);
-    let v_rec: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_ADDRESS);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: 81, type_id: |fir|::TY_ADDRESS, dst: v_rec, arg0: v_bv, arg1: 0, imm: |fir|::RECAST_FLAG_SLICE_TO_ARR << 8, src_tok: 0 }, 0);
-    let v_ex1: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_ADDRESS);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: 79, type_id: |fir|::TY_ADDRESS, dst: v_ex1, arg0: p_bytes, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let v_ex2: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_ADDRESS);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: 80, type_id: |fir|::TY_ADDRESS, dst: v_ex2, arg0: p_bytes, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let v_al: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_ADDRESS);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: 87, type_id: |fir|::TY_ADDRESS, dst: v_al, arg0: p_arr, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let v_maddr: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_ADDRESS);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: 116, type_id: |fir|::TY_ADDRESS, dst: v_maddr, arg0: 70, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v_binit: u64 = add_const_i(ir, |psi|::TY_U32, 16);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: 2, type_id: |psi|::TY_UNIT, dst: p_bits, arg0: v_binit, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v_bpatch: u64 = add_const_i(ir, |psi|::TY_U32, 10);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: 86, type_id: |psi|::TY_UNIT, dst: p_bits, arg0: v_bpatch, arg1: 0, imm: (4u64 << 16) | 4u64, src_tok: 0 }, 0);
+    let v_bread: u64 = push_simple_val(ir, |psi|::VAL_READ_PLACE, |psi|::TY_U32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U32, dst: v_bread, arg0: p_bits, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v_bext: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: 85, type_id: |psi|::TY_U32, dst: v_bext, arg0: v_bread, arg1: 0, imm: (4u64 << 16) | 8u64, src_tok: 0 }, 0);
+    let v_rec: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_ADDRESS);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: 81,
+            type_id: |psi|::TY_ADDRESS,
+            dst: v_rec,
+            arg0: v_bv,
+            arg1: 0,
+            imm: |psi|::RECAST_FLAG_SLICE_TO_ARR << 8,
+            src_tok: 0
+        },
+        0
+    );
+    let v_ex1: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_ADDRESS);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: 79, type_id: |psi|::TY_ADDRESS, dst: v_ex1, arg0: p_bytes, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v_ex2: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_ADDRESS);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: 80, type_id: |psi|::TY_ADDRESS, dst: v_ex2, arg0: p_bytes, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v_al: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_ADDRESS);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: 87, type_id: |psi|::TY_ADDRESS, dst: v_al, arg0: p_arr, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v_maddr: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_ADDRESS);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: 116, type_id: |psi|::TY_ADDRESS, dst: v_maddr, arg0: 70, arg1: 0, imm: 0, src_tok: 0 }, 0);
 
     // Sum: v_sub_res (30) + v_wload (13398) + v_bext (10) = 13438
-    let v_sum1: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U32, dst: v_sum1, arg0: v_sub_res, arg1: v_wload, imm: 0, src_tok: 0 }, 0);
-    let v_sum2: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U32, dst: v_sum2, arg0: v_sum1, arg1: v_bext, imm: 0, src_tok: 0 }, 0);
-    _ = finish_single_block(ir, |fir|::OP_RETURN, v_sum2);
+    let v_sum1: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U32, dst: v_sum1, arg0: v_sub_res, arg1: v_wload, imm: 0, src_tok: 0 }, 0);
+    let v_sum2: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U32, dst: v_sum2, arg0: v_sum1, arg1: v_bext, imm: 0, src_tok: 0 }, 0);
+    _ = finish_single_block(ir, |psi|::OP_RETURN, v_sum2);
     let ok71: bool = ok70 && |drv|::wasm_admit_and_lower_body(target_id, prog, ir, cs, true, wprog, ws, body_b);
 
     mutable ov: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, out_b.length, 0, 0);
     mutable wv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, wit_b.length, 0, 0);
-    let vr: |wasm_val|::WasmValidateResult = |drv|::wasm_finish_to_views(
-        wprog, body_b, data_b, @mutable ov, out_b, scr_b, core_b, @mutable wv, wit_b, stats
-    );
+    let vr: |wasm_val|::WasmValidateResult = |drv|::wasm_finish_to_views(wprog, body_b, data_b, @mutable ov, out_b, scr_b, core_b, @mutable wv, wit_b, stats);
     $out_len = ov.len;
     mutable res: |wasm_val|::WasmValidateResult = vr;
     match !ok71 {
-        true -> { res.ok = false; res.err_code = 1; },
-        _ -> {}
+        true -> {
+            res.ok = false;
+            res.err_code = 1;
+        },
+        _ -> {
+        }
     };
     res
 }
 
 machine test_g9_ops_slice_bits_wire_refusal(
-    prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-    wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
-    body_b: @mutable [u8], data_b: @mutable [u8],
-    out_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    wprog: @mutable |tp|::WasmProgramTable,
+    ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+    body_b: @mutable [u8],
+    data_b: @mutable [u8],
+    out_b: @mutable [u8],
+    scr_b: @mutable [u8],
+    core_b: @mutable [u8],
+    wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable l32: u64 = 0;
     let r32: |wasm_val|::WasmValidateResult = emit_slice_wire_bits_sample_to_buf(
-        |tp|::TARGET_WASM32_FREESTANDING, false, prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats, @mutable l32
+        |tp|::TARGET_WASM32_FREESTANDING,
+        false,
+        prog,
+        ir,
+        cs,
+        wprog,
+        ws,
+        body_b,
+        data_b,
+        out_b,
+        scr_b,
+        core_b,
+        wit_b,
+        stats,
+        @mutable l32
     );
     let sl_param_ok: bool = wprog.types[0].param_count == 5;
     mutable l64: u64 = 0;
     let r64: |wasm_val|::WasmValidateResult = emit_slice_wire_bits_sample_to_buf(
-        |tp|::TARGET_WASM64_FREESTANDING, false, prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats, @mutable l64
+        |tp|::TARGET_WASM64_FREESTANDING,
+        false,
+        prog,
+        ir,
+        cs,
+        wprog,
+        ws,
+        body_b,
+        data_b,
+        out_b,
+        scr_b,
+        core_b,
+        wit_b,
+        stats,
+        @mutable l64
     );
 
     // Negative twin: unsupported host-only op (`130` = OP_TASK_START) MUST fail lowering explicitly!
     |drv|::wasm_begin_program(wprog, |tp|::TARGET_WASM32_FREESTANDING, |tp|::WASM_KIND_APP);
-    reset_clean_ir(ir, cs, 79, |fir|::TY_UNIT, 4);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: 130, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    _ = finish_single_block(ir, |fir|::OP_RETURN, 0);
-    let host_op_refused: bool = !|drv|::wasm_admit_and_lower_body(
-        |tp|::TARGET_WASM32_FREESTANDING, prog, ir, cs, true, wprog, ws, body_b
-    );
+    reset_clean_ir(ir, cs, 79, |psi|::TY_UNIT, 4);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: 130, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = finish_single_block(ir, |psi|::OP_RETURN, 0);
+    let host_op_refused: bool = !|drv|::wasm_admit_and_lower_body(|tp|::TARGET_WASM32_FREESTANDING, prog, ir, cs, true, wprog, ws, body_b);
 
     r32.ok && sl_param_ok && r64.ok && host_op_refused
 }
 
 // --- Group 10: WASI write_line `\n`, cabi_realloc grow, shadow-stack check, WASI P2 imports & >8 WIT params ---
 public machine emit_wasi_writeline_sample_to_buf(
-    target_id: u8, prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-    wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
-    body_b: @mutable [u8], data_b: @mutable [u8],
-    out_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
-    stats: @mutable |pir|::PipelineStats, out_len: @mutable u64
-) -> |wasm_val|::WasmValidateResult terminates? {
+    target_id: u8,
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    wprog: @mutable |tp|::WasmProgramTable,
+    ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+    body_b: @mutable [u8],
+    data_b: @mutable [u8],
+    out_b: @mutable [u8],
+    scr_b: @mutable [u8],
+    core_b: @mutable [u8],
+    wit_b: @mutable [u8],
+    stats: @mutable |pir|::PipelineStats,
+    out_len: @mutable u64
+) -> |wasm_val|::WasmValidateResult
+    terminates?
+{
     let ab: u8 = |tp|::target_addr_bytes(target_id);
     |drv|::wasm_begin_program(wprog, target_id, |tp|::WASM_KIND_APP);
-    reset_clean_ir(ir, cs, 80, |fir|::TY_UNIT, ab);
-    let p_arr: u64 = |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_LOCAL, mutable_flag: 1, copy_kind: 1, lifetime_origin: 0,
-        type_id: |fir|::TY_ARRAY, elem_type: |fir|::TY_U8, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 1, field_count: 2
-    }, 0);
-    let p_sl: u64 = |fir|::push_place(ir, |fir|::Place {
-        kind: |fir|::PLACE_LOCAL, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0,
-        type_id: |fir|::TY_SLICE, elem_type: |fir|::TY_U8, name_start: 0, name_len: 1,
-        byte_offset: 0, check_slot: 2, field_count: 2
-    }, 0);
-    let c0: u64 = add_const_i(ir, |fir|::TY_U64, 0);
-    let c1: u64 = add_const_i(ir, |fir|::TY_U64, 1);
-    let v_h: u64 = add_const_i(ir, |fir|::TY_U8, 104); // 'h'
-    let v_i: u64 = add_const_i(ir, |fir|::TY_U8, 105); // 'i'
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_INDEX_WRITE, type_id: |fir|::TY_UNIT, dst: p_arr, arg0: c0, arg1: v_h, imm: 0, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_INDEX_WRITE, type_id: |fir|::TY_UNIT, dst: p_arr, arg0: c1, arg1: v_i, imm: 0, src_tok: 0 }, 0);
-    let v_sl: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_SLICE);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_MAKE_SLICE, type_id: |fir|::TY_SLICE, dst: v_sl, arg0: p_arr, arg1: p_sl, imm: 2, src_tok: 0 }, 0);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_IO_CALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: v_sl, arg1: 0, imm: |fir|::IO_CONSOLE_WRITE_LINE, src_tok: 0 }, 0);
-    _ = finish_single_block(ir, |fir|::OP_RETURN, 0);
+    reset_clean_ir(ir, cs, 80, |psi|::TY_UNIT, ab);
+    let p_arr: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 1,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_ARRAY,
+            elem_type: |psi|::TY_U8,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 1,
+            field_count: 2
+        },
+        0
+    );
+    let p_sl: u64 = |psi|::push_place(
+        ir,
+        |psi|::Place {
+            kind: |psi|::PLACE_LOCAL,
+            mutable_flag: 0,
+            copy_kind: 1,
+            lifetime_origin: 0,
+            type_id: |psi|::TY_SLICE,
+            elem_type: |psi|::TY_U8,
+            name_start: 0,
+            name_len: 1,
+            byte_offset: 0,
+            check_slot: 2,
+            field_count: 2
+        },
+        0
+    );
+    let c0: u64 = add_const_i(ir, |psi|::TY_U64, 0);
+    let c1: u64 = add_const_i(ir, |psi|::TY_U64, 1);
+    let v_h: u64 = add_const_i(ir, |psi|::TY_U8, 104); // 'h'
+    let v_i: u64 = add_const_i(ir, |psi|::TY_U8, 105); // 'i'
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_INDEX_WRITE, type_id: |psi|::TY_UNIT, dst: p_arr, arg0: c0, arg1: v_h, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_INDEX_WRITE, type_id: |psi|::TY_UNIT, dst: p_arr, arg0: c1, arg1: v_i, imm: 0, src_tok: 0 }, 0);
+    let v_sl: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_SLICE);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_MAKE_SLICE, type_id: |psi|::TY_SLICE, dst: v_sl, arg0: p_arr, arg1: p_sl, imm: 2, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_IO_CALL,
+            type_id: |psi|::TY_UNIT,
+            dst: 0,
+            arg0: v_sl,
+            arg1: 0,
+            imm: |psi|::IO_CONSOLE_WRITE_LINE,
+            src_tok: 0
+        },
+        0
+    );
+    _ = finish_single_block(ir, |psi|::OP_RETURN, 0);
     let ok_m: bool = |drv|::wasm_admit_and_lower_body(target_id, prog, ir, cs, true, wprog, ws, body_b);
     mutable ov: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, out_b.length, 0, 0);
     mutable wv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, wit_b.length, 0, 0);
-    let vr: |wasm_val|::WasmValidateResult = |drv|::wasm_finish_to_views(
-        wprog, body_b, data_b, @mutable ov, out_b, scr_b, core_b, @mutable wv, wit_b, stats
-    );
+    let vr: |wasm_val|::WasmValidateResult = |drv|::wasm_finish_to_views(wprog, body_b, data_b, @mutable ov, out_b, scr_b, core_b, @mutable wv, wit_b, stats);
     $out_len = ov.len;
     mutable res: |wasm_val|::WasmValidateResult = vr;
-    match !ok_m { true -> { res.ok = false; res.err_code = 1; }, _ -> {} };
+    match !ok_m {
+        true -> {
+            res.ok = false;
+            res.err_code = 1;
+        },
+        _ -> {
+        }
+    };
     res
 }
 
 public machine emit_p2_lib_12params_to_buf(
-    prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-    wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
-    body_b: @mutable [u8], data_b: @mutable [u8],
-    out_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
-    stats: @mutable |pir|::PipelineStats, out_len: @mutable u64, wit_len: @mutable u64
-) -> |wasm_val|::WasmValidateResult terminates? {
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    wprog: @mutable |tp|::WasmProgramTable,
+    ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+    body_b: @mutable [u8],
+    data_b: @mutable [u8],
+    out_b: @mutable [u8],
+    scr_b: @mutable [u8],
+    core_b: @mutable [u8],
+    wit_b: @mutable [u8],
+    stats: @mutable |pir|::PipelineStats,
+    out_len: @mutable u64,
+    wit_len: @mutable u64
+) -> |wasm_val|::WasmValidateResult
+    terminates?
+{
     |drv|::wasm_begin_program(wprog, |tp|::TARGET_WASM32_WASI_P2, |tp|::WASM_KIND_LIBRARY);
-    reset_clean_ir(ir, cs, 81, |fir|::TY_U32, 4);
+    reset_clean_ir(ir, cs, 81, |psi|::TY_U32, 4);
     _ = push_12_u32_params(ir, 0);
-    let v_p0: u64 = push_simple_val(ir, |fir|::VAL_READ_PLACE, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U32, dst: v_p0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let v_p11: u64 = push_simple_val(ir, |fir|::VAL_READ_PLACE, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U32, dst: v_p11, arg0: 12, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let v_sum: u64 = push_simple_val(ir, |fir|::VAL_OP_RESULT, |fir|::TY_U32);
-    _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U32, dst: v_sum, arg0: v_p0, arg1: v_p11, imm: 0, src_tok: 0 }, 0);
-    _ = finish_single_block(ir, |fir|::OP_RETURN, v_sum);
+    let v_p0: u64 = push_simple_val(ir, |psi|::VAL_READ_PLACE, |psi|::TY_U32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U32, dst: v_p0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v_p11: u64 = push_simple_val(ir, |psi|::VAL_READ_PLACE, |psi|::TY_U32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U32, dst: v_p11, arg0: 12, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v_sum: u64 = push_simple_val(ir, |psi|::VAL_OP_RESULT, |psi|::TY_U32);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U32, dst: v_sum, arg0: v_p0, arg1: v_p11, imm: 0, src_tok: 0 }, 0);
+    _ = finish_single_block(ir, |psi|::OP_RETURN, v_sum);
     let ok_m: bool = |drv|::wasm_admit_and_lower_body(|tp|::TARGET_WASM32_WASI_P2, prog, ir, cs, true, wprog, ws, body_b);
     mutable ov: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, out_b.length, 0, 0);
     mutable wv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, wit_b.length, 0, 0);
-    let vr: |wasm_val|::WasmValidateResult = |drv|::wasm_finish_to_views(
-        wprog, body_b, data_b, @mutable ov, out_b, scr_b, core_b, @mutable wv, wit_b, stats
-    );
+    let vr: |wasm_val|::WasmValidateResult = |drv|::wasm_finish_to_views(wprog, body_b, data_b, @mutable ov, out_b, scr_b, core_b, @mutable wv, wit_b, stats);
     $out_len = ov.len;
     $wit_len = wv.len;
     mutable res: |wasm_val|::WasmValidateResult = vr;
-    match !ok_m { true -> { res.ok = false; res.err_code = 1; }, _ -> {} };
+    match !ok_m {
+        true -> {
+            res.ok = false;
+            res.err_code = 1;
+        },
+        _ -> {
+        }
+    };
     res
 
-    machine push_12_u32_params(ir: @mutable |fir|::FlatIR, k: u64) -> bool terminates? {
+    machine push_12_u32_params(
+        ir: @mutable |psi|::TerminalMachine,
+        k: u64
+    ) -> bool
+        terminates?
+    {
         transition k < 12 {
             true -> {
-                _ = |fir|::push_place(ir, |fir|::Place {
-                    kind: |fir|::PLACE_PARAM, mutable_flag: 0, copy_kind: 1, lifetime_origin: 0,
-                    type_id: |fir|::TY_U32, elem_type: |fir|::TY_NONE, name_start: 0, name_len: 1,
-                    byte_offset: 0, check_slot: k + 1, field_count: 1
-                }, 0);
+                _ = |psi|::push_place(
+                    ir,
+                    |psi|::Place {
+                        kind: |psi|::PLACE_PARAM,
+                        mutable_flag: 0,
+                        copy_kind: 1,
+                        lifetime_origin: 0,
+                        type_id: |psi|::TY_U32,
+                        elem_type: |psi|::TY_NONE,
+                        name_start: 0,
+                        name_len: 1,
+                        byte_offset: 0,
+                        check_slot: k + 1,
+                        field_count: 1
+                    },
+                    0
+                );
                 push_12_u32_params(ir, k + 1)
             },
             _ -> true
@@ -998,80 +1822,184 @@ public machine emit_p2_lib_12params_to_buf(
 }
 
 machine test_g10_io_cabi_shadow_comp_wit(
-    prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-    wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
-    body_b: @mutable [u8], data_b: @mutable [u8],
-    out_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    wprog: @mutable |tp|::WasmProgramTable,
+    ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+    body_b: @mutable [u8],
+    data_b: @mutable [u8],
+    out_b: @mutable [u8],
+    scr_b: @mutable [u8],
+    core_b: @mutable [u8],
+    wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     // 1. WASI P1 write_line on wasm32_wasi and wasm64_wasi
     mutable l32: u64 = 0;
     let rw32: |wasm_val|::WasmValidateResult = emit_wasi_writeline_sample_to_buf(
-        |tp|::TARGET_WASM32_WASI, prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats, @mutable l32
+        |tp|::TARGET_WASM32_WASI,
+        prog,
+        ir,
+        cs,
+        wprog,
+        ws,
+        body_b,
+        data_b,
+        out_b,
+        scr_b,
+        core_b,
+        wit_b,
+        stats,
+        @mutable l32
     );
     mutable l64: u64 = 0;
     let rw64: |wasm_val|::WasmValidateResult = emit_wasi_writeline_sample_to_buf(
-        |tp|::TARGET_WASM64_WASI, prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats, @mutable l64
+        |tp|::TARGET_WASM64_WASI,
+        prog,
+        ir,
+        cs,
+        wprog,
+        ws,
+        body_b,
+        data_b,
+        out_b,
+        scr_b,
+        core_b,
+        wit_b,
+        stats,
+        @mutable l64
     );
 
     // 2. WASI P2 CLI app WITH WASI imports (`emit_wasi_writeline_sample_to_buf` on TARGET_WASM32_WASI_P2)
     mutable lp2app: u64 = 0;
     let rp2app: |wasm_val|::WasmValidateResult = emit_wasi_writeline_sample_to_buf(
-        |tp|::TARGET_WASM32_WASI_P2, prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats, @mutable lp2app
+        |tp|::TARGET_WASM32_WASI_P2,
+        prog,
+        ir,
+        cs,
+        wprog,
+        ws,
+        body_b,
+        data_b,
+        out_b,
+        scr_b,
+        core_b,
+        wit_b,
+        stats,
+        @mutable lp2app
     );
 
     // 3. WASI P2 Library with 12 params -> `.wit` contains `p10` & `p11`, component validates + Canonical ABI cabi_realloc
     mutable llib: u64 = 0;
     mutable wlen: u64 = 0;
     let rlib: |wasm_val|::WasmValidateResult = emit_p2_lib_12params_to_buf(
-        prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats, @mutable llib, @mutable wlen
+        prog,
+        ir,
+        cs,
+        wprog,
+        ws,
+        body_b,
+        data_b,
+        out_b,
+        scr_b,
+        core_b,
+        wit_b,
+        stats,
+        @mutable llib,
+        @mutable wlen
     );
-    let sub_p8: [u8; 2] = [112, 56];       // "p8"
-    let sub_p11: [u8; 3] = [112, 49, 49];  // "p11"
+    let sub_p8: [u8; 2] = [112, 56]; // "p8"
+    let sub_p11: [u8; 3] = [112, 49, 49]; // "p11"
     let wit_has_p8: bool = bytes_have_substr(wit_b, wlen, @sub_p8[..]);
     let wit_has_p11: bool = bytes_have_substr(wit_b, wlen, @sub_p11[..]);
 
-    rw32.ok && rw32.import_count >= 1
-        && rw64.ok && rw64.import_count >= 1
-        && rp2app.ok && lp2app > 16
-        && rlib.ok && rlib.core_module_count == 1
+    rw32.ok && rw32.import_count >= 1 && rw64.ok && rw64.import_count >= 1 && rp2app.ok && lp2app > 16 && rlib.ok && rlib.core_module_count == 1
         && wit_has_p8 && wit_has_p11
 }
 
 // --- Group 11: Strict Validator Negative Twins (UTF-8, Elem/Data truncation, Code stack/block, Component secs) ---
-machine test_g11_validator_neg_twins() -> bool terminates? {
+machine test_g11_validator_neg_twins(
+) -> bool
+    terminates?
+{
     // 1. Invalid UTF-8 in export name (`0xFF`) -> VERR_BAD_EXPORT
     // Module header (8B) + Type sec 1 (4B: cnt=1, func 0->0) + Func sec 3 (2B: cnt=1, t=0)
     // + Export sec 7 (cnt=1, len=1, 0xFF, kind=0, idx=0) + Code sec 10 (cnt=1, sz=2, lcnt=0, 0x0B)
     let bad_utf8: [u8; 33] = [
-        0, 97, 115, 109, 1, 0, 0, 0,
-        1, 4, 1, 96, 0, 0,
-        3, 2, 1, 0,
-        7, 5, 1, 1, 255, 0, 0,
-        10, 4, 1, 2, 0, 11, 0, 0
+        0,
+        97,
+        115,
+        109,
+        1,
+        0,
+        0,
+        0,
+        1,
+        4,
+        1,
+        96,
+        0,
+        0,
+        3,
+        2,
+        1,
+        0,
+        7,
+        5,
+        1,
+        1,
+        255,
+        0,
+        0,
+        10,
+        4,
+        1,
+        2,
+        0,
+        11,
+        0,
+        0
     ];
     let r_utf8: |wasm_val|::WasmValidateResult = |wasm_val|::validate_core_wasm_binary(@bad_utf8[..], 0, 31, false, true);
 
     // 2. Truncated Elem section (9) -> !ok
-    let bad_elem: [u8; 16] = [
-        0, 97, 115, 109, 1, 0, 0, 0,
-        9, 3, 1, 0, 65, 0, 0, 0
-    ];
+    let bad_elem: [u8; 16] = [0, 97, 115, 109, 1, 0, 0, 0, 9, 3, 1, 0, 65, 0, 0, 0];
     let r_elem: |wasm_val|::WasmValidateResult = |wasm_val|::validate_core_wasm_binary(@bad_elem[..], 0, 13, false, true);
 
     // 3. Truncated Data section (11) -> !ok
-    let bad_data: [u8; 16] = [
-        0, 97, 115, 109, 1, 0, 0, 0,
-        11, 3, 1, 0, 65, 0, 0, 0
-    ];
+    let bad_data: [u8; 16] = [0, 97, 115, 109, 1, 0, 0, 0, 11, 3, 1, 0, 65, 0, 0, 0];
     let r_data: |wasm_val|::WasmValidateResult = |wasm_val|::validate_core_wasm_binary(@bad_data[..], 0, 13, false, true);
 
     // 4. Code section stack underflow (`i32.add` 0x6A with empty stack) -> VERR_BAD_CODE
     let bad_code_stk: [u8; 25] = [
-        0, 97, 115, 109, 1, 0, 0, 0,
-        1, 4, 1, 96, 0, 0,
-        3, 2, 1, 0,
-        10, 5, 1, 3, 0, 106, 11
+        0,
+        97,
+        115,
+        109,
+        1,
+        0,
+        0,
+        0,
+        1,
+        4,
+        1,
+        96,
+        0,
+        0,
+        3,
+        2,
+        1,
+        0,
+        10,
+        5,
+        1,
+        3,
+        0,
+        106,
+        11
     ];
     let r_stk: |wasm_val|::WasmValidateResult = |wasm_val|::validate_core_wasm_binary(@bad_code_stk[..], 0, 25, false, true);
 
@@ -1083,27 +2011,34 @@ machine test_g11_validator_neg_twins() -> bool terminates? {
     let bad_comp_ci: [u8; 14] = [0, 97, 115, 109, 13, 0, 1, 0, 2, 3, 1, 99, 0, 0];
     let r_cci: |wasm_val|::WasmValidateResult = |wasm_val|::validate_component_wasm_binary(@bad_comp_ci[..], 13);
 
-    !r_utf8.ok && r_utf8.err_code == |wasm_val|::VERR_BAD_EXPORT
-        && !r_elem.ok
-        && !r_data.ok
-        && !r_stk.ok && r_stk.err_code == |wasm_val|::VERR_BAD_CODE
-        && !r_csec.ok && r_csec.err_code == |wasm_val|::VERR_BAD_COMPONENT
-        && !r_cci.ok && r_cci.err_code == |wasm_val|::VERR_BAD_COMPONENT
+    !r_utf8.ok && r_utf8.err_code == |wasm_val|::VERR_BAD_EXPORT && !r_elem.ok && !r_data.ok && !r_stk.ok && r_stk.err_code == |wasm_val|::VERR_BAD_CODE
+        && !r_csec.ok && r_csec.err_code == |wasm_val|::VERR_BAD_COMPONENT && !r_cci.ok && r_cci.err_code == |wasm_val|::VERR_BAD_COMPONENT
 }
 
 // --- Group 12: Growable OutputView > 64 KiB via `wasm_finish_to_view_ledger` ---
 public machine emit_over_64k_to_buf(
-    prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-    wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
-    body_b: @mutable [u8], big_data_b: @mutable [u8],
-    init_b: @mutable [u8], grow_b: @mutable [u8], ledger: @mutable |slab|::ExtentLedger,
-    scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
-    stats: @mutable |pir|::PipelineStats, out_v: @mutable |slab|::OutputView
-) -> |wasm_val|::WasmValidateResult terminates? {
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    wprog: @mutable |tp|::WasmProgramTable,
+    ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+    body_b: @mutable [u8],
+    big_data_b: @mutable [u8],
+    init_b: @mutable [u8],
+    grow_b: @mutable [u8],
+    ledger: @mutable |slab|::ExtentLedger,
+    scr_b: @mutable [u8],
+    core_b: @mutable [u8],
+    wit_b: @mutable [u8],
+    stats: @mutable |pir|::PipelineStats,
+    out_v: @mutable |slab|::OutputView
+) -> |wasm_val|::WasmValidateResult
+    terminates?
+{
     |drv|::wasm_begin_program(wprog, |tp|::TARGET_WASM32_FREESTANDING, |tp|::WASM_KIND_APP);
-    reset_clean_ir(ir, cs, 90, |fir|::TY_U32, 4);
-    let v_ret: u64 = add_const_i(ir, |fir|::TY_U32, 77);
-    _ = finish_single_block(ir, |fir|::OP_RETURN, v_ret);
+    reset_clean_ir(ir, cs, 90, |psi|::TY_U32, 4);
+    let v_ret: u64 = add_const_i(ir, |psi|::TY_U32, 77);
+    _ = finish_single_block(ir, |psi|::OP_RETURN, v_ret);
     let ok_m: bool = |drv|::wasm_admit_and_lower_body(|tp|::TARGET_WASM32_FREESTANDING, prog, ir, cs, true, wprog, ws, body_b);
     wprog.data_segs[0] = |tp|::WasmDataSeg { offset: 1024, pool_off: 0, len: 66000, passive: false };
     wprog.data_count = 1;
@@ -1111,171 +2046,317 @@ public machine emit_over_64k_to_buf(
     wprog.max_pages = 4;
     mutable wv: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, wit_b.length, 0, 0);
     let vr: |wasm_val|::WasmValidateResult = |drv|::wasm_finish_to_view_ledger(
-        wprog, body_b, big_data_b,
-        out_v, init_b, ledger, grow_b, scr_b, core_b,
-        @mutable wv, wit_b, stats
+        wprog,
+        body_b,
+        big_data_b,
+        out_v,
+        init_b,
+        ledger,
+        grow_b,
+        scr_b,
+        core_b,
+        @mutable wv,
+        wit_b,
+        stats
     );
     mutable res: |wasm_val|::WasmValidateResult = vr;
-    match !ok_m { true -> { res.ok = false; res.err_code = 1; }, _ -> {} };
+    match !ok_m {
+        true -> {
+            res.ok = false;
+            res.err_code = 1;
+        },
+        _ -> {
+        }
+    };
     res
 }
 
 machine test_g12_output_view_over_64k(
-    prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-    wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
-    body_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    wprog: @mutable |tp|::WasmProgramTable,
+    ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+    body_b: @mutable [u8],
+    scr_b: @mutable [u8],
+    core_b: @mutable [u8],
+    wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     mutable big_data_b: [u8; 66000];
     mutable init_b: [u8; 16384];
     mutable grow_b: [u8; 73728];
     mutable ledger: |slab|::ExtentLedger = |slab|::extent_ledger_init();
     mutable ov: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, 16384, 0, 0);
     let vr: |wasm_val|::WasmValidateResult = emit_over_64k_to_buf(
-        prog, ir, cs, wprog, ws, body_b, @mutable big_data_b[..],
-        @mutable init_b[..], @mutable grow_b[..], @mutable ledger,
-        scr_b, core_b, wit_b, stats, @mutable ov
+        prog,
+        ir,
+        cs,
+        wprog,
+        ws,
+        body_b,
+        @mutable big_data_b[..],
+        @mutable init_b[..],
+        @mutable grow_b[..],
+        @mutable ledger,
+        scr_b,
+        core_b,
+        wit_b,
+        stats,
+        @mutable ov
     );
     vr.ok && ov.len > 65536 && ov.growth_count >= 1 && ledger.active_extents == 1
 }
 
 public machine run_all_diag(
-    prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-    wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+    prog: @|pops|::ProgramArena,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    wprog: @mutable |tp|::WasmProgramTable,
+    ws: @mutable |wasm_lower|::WasmLowerWorkspace,
     cfg: @mutable |reloop|::WasmCfgPlan,
-    body_b: @mutable [u8], data_b: @mutable [u8],
-    out_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
+    body_b: @mutable [u8],
+    data_b: @mutable [u8],
+    out_b: @mutable [u8],
+    scr_b: @mutable [u8],
+    core_b: @mutable [u8],
+    wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats
-) -> u32 terminates? {
-    transition test_g1_foundation(ir) { false -> 1, _ -> g2(prog, ir, cs, wprog, ws, cfg, body_b, data_b, out_b, scr_b, core_b, wit_b, stats) }
+) -> u32
+    terminates?
+{
+    transition test_g1_foundation(ir) {
+        false -> 1,
+        _ -> g2(prog, ir, cs, wprog, ws, cfg, body_b, data_b, out_b, scr_b, core_b, wit_b, stats)
+    }
     machine g2(
-        prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-        wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        wprog: @mutable |tp|::WasmProgramTable,
+        ws: @mutable |wasm_lower|::WasmLowerWorkspace,
         cfg: @mutable |reloop|::WasmCfgPlan,
-        body_b: @mutable [u8], data_b: @mutable [u8],
-        out_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
+        body_b: @mutable [u8],
+        data_b: @mutable [u8],
+        out_b: @mutable [u8],
+        scr_b: @mutable [u8],
+        core_b: @mutable [u8],
+        wit_b: @mutable [u8],
         stats: @mutable |pir|::PipelineStats
-    ) -> u32 terminates? {
+    ) -> u32
+        terminates?
+    {
         transition test_g2_admit_pos_neg(prog, ir, cs, wprog, ws, body_b) {
             false -> 2,
             _ -> g3(prog, ir, cs, wprog, ws, cfg, body_b, data_b, out_b, scr_b, core_b, wit_b, stats)
         }
     }
     machine g3(
-        prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-        wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        wprog: @mutable |tp|::WasmProgramTable,
+        ws: @mutable |wasm_lower|::WasmLowerWorkspace,
         cfg: @mutable |reloop|::WasmCfgPlan,
-        body_b: @mutable [u8], data_b: @mutable [u8],
-        out_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
+        body_b: @mutable [u8],
+        data_b: @mutable [u8],
+        out_b: @mutable [u8],
+        scr_b: @mutable [u8],
+        core_b: @mutable [u8],
+        wit_b: @mutable [u8],
         stats: @mutable |pir|::PipelineStats
-    ) -> u32 terminates? {
+    ) -> u32
+        terminates?
+    {
         transition test_g3_cfg_relooper(ir, cs, cfg) {
             false -> 3,
             _ -> g4(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats)
         }
     }
     machine g4(
-        prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-        wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
-        body_b: @mutable [u8], data_b: @mutable [u8],
-        out_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        wprog: @mutable |tp|::WasmProgramTable,
+        ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+        body_b: @mutable [u8],
+        data_b: @mutable [u8],
+        out_b: @mutable [u8],
+        scr_b: @mutable [u8],
+        core_b: @mutable [u8],
+        wit_b: @mutable [u8],
         stats: @mutable |pir|::PipelineStats
-    ) -> u32 terminates? {
+    ) -> u32
+        terminates?
+    {
         transition test_g4_all_5_profiles(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats) {
             false -> 4,
             _ -> g5(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats)
         }
     }
     machine g5(
-        prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-        wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
-        body_b: @mutable [u8], data_b: @mutable [u8],
-        out_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        wprog: @mutable |tp|::WasmProgramTable,
+        ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+        body_b: @mutable [u8],
+        data_b: @mutable [u8],
+        out_b: @mutable [u8],
+        scr_b: @mutable [u8],
+        core_b: @mutable [u8],
+        wit_b: @mutable [u8],
         stats: @mutable |pir|::PipelineStats
-    ) -> u32 terminates? {
+    ) -> u32
+        terminates?
+    {
         transition test_g5_simd_atomics_wasi_features(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats) {
             false -> 5,
             _ -> g6(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats)
         }
     }
     machine g6(
-        prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-        wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
-        body_b: @mutable [u8], data_b: @mutable [u8],
-        out_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        wprog: @mutable |tp|::WasmProgramTable,
+        ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+        body_b: @mutable [u8],
+        data_b: @mutable [u8],
+        out_b: @mutable [u8],
+        scr_b: @mutable [u8],
+        core_b: @mutable [u8],
+        wit_b: @mutable [u8],
         stats: @mutable |pir|::PipelineStats
-    ) -> u32 terminates? {
+    ) -> u32
+        terminates?
+    {
         transition test_g6_validator_neg(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats) {
             false -> 6,
             _ -> g7(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats)
         }
     }
     machine g7(
-        prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-        wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
-        body_b: @mutable [u8], data_b: @mutable [u8],
-        out_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        wprog: @mutable |tp|::WasmProgramTable,
+        ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+        body_b: @mutable [u8],
+        data_b: @mutable [u8],
+        out_b: @mutable [u8],
+        scr_b: @mutable [u8],
+        core_b: @mutable [u8],
+        wit_b: @mutable [u8],
         stats: @mutable |pir|::PipelineStats
-    ) -> u32 terminates? {
+    ) -> u32
+        terminates?
+    {
         transition test_g7_ieee_float_ops(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats) {
             false -> 7,
             _ -> g8(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats)
         }
     }
     machine g8(
-        prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-        wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
-        body_b: @mutable [u8], data_b: @mutable [u8],
-        out_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        wprog: @mutable |tp|::WasmProgramTable,
+        ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+        body_b: @mutable [u8],
+        data_b: @mutable [u8],
+        out_b: @mutable [u8],
+        scr_b: @mutable [u8],
+        core_b: @mutable [u8],
+        wit_b: @mutable [u8],
         stats: @mutable |pir|::PipelineStats
-    ) -> u32 terminates? {
+    ) -> u32
+        terminates?
+    {
         transition test_g8_fixed_activation_coro(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats) {
             false -> 8,
             _ -> g9(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats)
         }
     }
     machine g9(
-        prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-        wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
-        body_b: @mutable [u8], data_b: @mutable [u8],
-        out_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        wprog: @mutable |tp|::WasmProgramTable,
+        ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+        body_b: @mutable [u8],
+        data_b: @mutable [u8],
+        out_b: @mutable [u8],
+        scr_b: @mutable [u8],
+        core_b: @mutable [u8],
+        wit_b: @mutable [u8],
         stats: @mutable |pir|::PipelineStats
-    ) -> u32 terminates? {
+    ) -> u32
+        terminates?
+    {
         transition test_g9_ops_slice_bits_wire_refusal(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats) {
             false -> 9,
             _ -> g10(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats)
         }
     }
     machine g10(
-        prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-        wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
-        body_b: @mutable [u8], data_b: @mutable [u8],
-        out_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        wprog: @mutable |tp|::WasmProgramTable,
+        ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+        body_b: @mutable [u8],
+        data_b: @mutable [u8],
+        out_b: @mutable [u8],
+        scr_b: @mutable [u8],
+        core_b: @mutable [u8],
+        wit_b: @mutable [u8],
         stats: @mutable |pir|::PipelineStats
-    ) -> u32 terminates? {
+    ) -> u32
+        terminates?
+    {
         transition test_g10_io_cabi_shadow_comp_wit(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats) {
             false -> 10,
             _ -> g11(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats)
         }
     }
     machine g11(
-        prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-        wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
-        body_b: @mutable [u8], data_b: @mutable [u8],
-        out_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        wprog: @mutable |tp|::WasmProgramTable,
+        ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+        body_b: @mutable [u8],
+        data_b: @mutable [u8],
+        out_b: @mutable [u8],
+        scr_b: @mutable [u8],
+        core_b: @mutable [u8],
+        wit_b: @mutable [u8],
         stats: @mutable |pir|::PipelineStats
-    ) -> u32 terminates? {
+    ) -> u32
+        terminates?
+    {
         transition test_g11_validator_neg_twins() {
             false -> 11,
             _ -> g12(prog, ir, cs, wprog, ws, body_b, scr_b, core_b, wit_b, stats)
         }
     }
     machine g12(
-        prog: @|pops|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState,
-        wprog: @mutable |tp|::WasmProgramTable, ws: @mutable |wasm_lower|::WasmLowerWorkspace,
-        body_b: @mutable [u8], scr_b: @mutable [u8], core_b: @mutable [u8], wit_b: @mutable [u8],
+        prog: @|pops|::ProgramArena,
+        ir: @mutable |psi|::TerminalMachine,
+        cs: @mutable |cst|::CheckState,
+        wprog: @mutable |tp|::WasmProgramTable,
+        ws: @mutable |wasm_lower|::WasmLowerWorkspace,
+        body_b: @mutable [u8],
+        scr_b: @mutable [u8],
+        core_b: @mutable [u8],
+        wit_b: @mutable [u8],
         stats: @mutable |pir|::PipelineStats
-    ) -> u32 terminates? {
+    ) -> u32
+        terminates?
+    {
         transition test_g12_output_view_over_64k(prog, ir, cs, wprog, ws, body_b, scr_b, core_b, wit_b, stats) {
             false -> 12,
             _ -> 0
@@ -1283,9 +2364,12 @@ public machine run_all_diag(
     }
 }
 
-public machine run_all() -> bool terminates? {
+public machine run_all(
+) -> bool
+    terminates?
+{
     mutable prog: |pops|::ProgramArena;
-    mutable ir: |fir|::FlatIR;
+    mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
     mutable wprog: |tp|::WasmProgramTable;
     mutable ws: |wasm_lower|::WasmLowerWorkspace;
@@ -1298,8 +2382,18 @@ public machine run_all() -> bool terminates? {
     mutable wit_b: [u8; 4096];
     mutable stats: |pir|::PipelineStats;
     run_all_diag(
-        @prog, @mutable ir, @mutable cs, @mutable wprog, @mutable ws, @mutable cfg,
-        @mutable body_b[..], @mutable data_b[..], @mutable out_b[..], @mutable scr_b[..], @mutable core_b[..], @mutable wit_b[..],
+        @prog,
+        @mutable ir,
+        @mutable cs,
+        @mutable wprog,
+        @mutable ws,
+        @mutable cfg,
+        @mutable body_b[..],
+        @mutable data_b[..],
+        @mutable out_b[..],
+        @mutable scr_b[..],
+        @mutable core_b[..],
+        @mutable wit_b[..],
         @mutable stats
     ) == 0
 }

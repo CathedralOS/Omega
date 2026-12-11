@@ -1,11 +1,11 @@
 /*
 Stage 01_select/01_target-program-to-target-operations:
-Classifies admitted `FlatIR` operations for target instruction selection and
+Classifies admitted `TerminalMachine` operations for target instruction selection and
 enforces the `TargetOperationCorrespondence` seam (every non-erased instruction
 must carry a valid opcode and admitted target header).
 */
 
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use representations/target_program.omg as tp;
 use representations/ir_introspect.omg as intr;
 use representations/operation-evidence/value_ranges.omg as vr;
@@ -37,7 +37,7 @@ machine fail_ops(
 
 public machine select_target_operations(
     hdr: |tp|::TargetProgramHeader,
-    ir: @|fir|::FlatIR
+    ir: @|psi|::TerminalMachine
 ) -> |tp|::TargetOpSummary
     terminates?
 {
@@ -48,7 +48,7 @@ public machine select_target_operations(
 
     machine walk(
         hdr: |tp|::TargetProgramHeader,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         i: u64,
         total: u32,
         calls: u32,
@@ -58,7 +58,7 @@ public machine select_target_operations(
     ) -> |tp|::TargetOpSummary
         terminates?
     {
-        transition i <= ir.inst_count && i < |fir|::MAX_INSTS {
+        transition i <= ir.inst_count && i < |psi|::MAX_INSTS {
             true -> step(hdr, ir, i, total, calls, branches, simds, erased),
             _ ->
                 |tp|::TargetOpSummary {
@@ -80,7 +80,7 @@ public machine select_target_operations(
 
     machine step(
         hdr: |tp|::TargetProgramHeader,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         i: u64,
         total: u32,
         calls: u32,
@@ -88,15 +88,15 @@ public machine select_target_operations(
         simds: u32,
         erased: u32
     ) -> |tp|::TargetOpSummary
-        requires i < |fir|::MAX_INSTS
+        requires i < |psi|::MAX_INSTS
         terminates?
     {
-        let ins: |fir|::Inst = ir.insts[i];
-        let is_erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
+        let ins: |psi|::Inst = ir.insts[i];
+        let is_erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
         let op_ok: bool = is_erased || |intr|::op_is_known(ins.op);
-        let is_call: bool = ins.op == |fir|::OP_CALL || ins.op == |fir|::OP_CALL_INDIRECT;
-        let is_br: bool = ins.op == |fir|::OP_BRANCH || ins.op == |fir|::OP_JUMP;
-        let is_simd: bool = ins.type_id >= |fir|::TY_SIMD_BASE && ins.type_id < |fir|::TY_CALLABLE_BASE;
+        let is_call: bool = ins.op == |psi|::OP_CALL || ins.op == |psi|::OP_CALL_INDIRECT;
+        let is_br: bool = ins.op == |psi|::OP_BRANCH || ins.op == |psi|::OP_JUMP;
+        let is_simd: bool = ins.type_id >= |psi|::TY_SIMD_BASE && ins.type_id < |psi|::TY_CALLABLE_BASE;
         let n_tot: u32 = match total < 4294967295u32 {
             true -> total + 1,
             _ -> total
@@ -158,7 +158,7 @@ public machine select_target_caps(
 // Re-export Wave 3 + v2-B dominance-scoped `ProvedValueRanges` strength reduction & static compare folding.
 public machine strength_reduce_from_proved_ranges(
     hdr: |tp|::TargetProgramHeader,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     ranges: @|vr|::MachineValueRanges,
     disable_opt: bool
 ) -> |rsr|::StrengthReduceCounts
@@ -169,7 +169,7 @@ public machine strength_reduce_from_proved_ranges(
 
 // Re-export v2-B dominance-scoped `ValueRange` propagation analysis.
 public machine analyze_scoped_ranges(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     ranges: @|vr|::MachineValueRanges,
     out: @mutable |sr|::ScopedValueRanges
 )
@@ -181,7 +181,7 @@ public machine analyze_scoped_ranges(
 // Re-export proof-driven 16-byte SIMD auto-vectorization v1 (`#11015`).
 public machine auto_vectorize_counted_loops(
     hdr: |tp|::TargetProgramHeader,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     disable_opt: bool
 ) -> |av|::AutoVecCounts
     terminates?

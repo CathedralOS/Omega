@@ -1,8 +1,8 @@
 /*
 Mechanism (Notes Last Updated: 2026-12-08)
 
-Exhaustive `FlatIR` opcode shape and operand introspection for `psi-to-native`.
-Every defined `FlatIR` opcode (`0..=179`) is classified explicitly in
+Exhaustive `TerminalMachine` opcode shape and operand introspection for `psi-to-native`.
+Every defined `TerminalMachine` opcode (`0..=179`) is classified explicitly in
 `op_shape(op: u8)` with zero silent wildcard fallbacks: unassigned opcode
 numbers return `known = false` and are refused fail-closed by `01_select/01`
 and `verify_plan.omg`.
@@ -13,56 +13,55 @@ always agree on every instruction's defined `ValId`, used `ValId`s, touched
 `PlaceId`s (including address-taken and written flags), `call_args` slice,
 and branch target `BlockId`s.
 */
-
 /*
 Scope Boundary
 
-Owns ONLY pure, read-only `FlatIR` opcode classification (`OpShape`) and
+Owns ONLY pure, read-only `TerminalMachine` opcode classification (`OpShape`) and
 operand extraction (`InstOperands`). Performs no register allocation, mutation,
 or machine byte emission.
 */
 
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 
 // Destination kind (`OpShape.dst_kind`):
-public const DST_NONE: u8       = 0; // Does not define a Val or write a Place in `ins.dst`
-public const DST_VAL: u8        = 1; // Defines a non-zero ValId in `ins.dst`
-public const DST_VAL_OPT: u8    = 2; // Defines a ValId in `ins.dst` when `ins.dst > 0`
-public const DST_PLACE_REG: u8  = 3; // Writes `ins.dst` PlaceId (register-promotable, e.g. OP_STORE)
+public const DST_NONE: u8 = 0; // Does not define a Val or write a Place in `ins.dst`
+public const DST_VAL: u8 = 1; // Defines a non-zero ValId in `ins.dst`
+public const DST_VAL_OPT: u8 = 2; // Defines a ValId in `ins.dst` when `ins.dst > 0`
+public const DST_PLACE_REG: u8 = 3; // Writes `ins.dst` PlaceId (register-promotable, e.g. OP_STORE)
 public const DST_PLACE_ADDR: u8 = 4; // Writes `ins.dst` PlaceId (address-taken / stack-resident)
-public const DST_META: u8       = 5; // Non-Val metadata/runtime handle in `ins.dst`
+public const DST_META: u8 = 5; // Non-Val metadata/runtime handle in `ins.dst`
 
 // Operand slot kind (`arg0_kind`, `arg1_kind`):
-public const OPD_NONE: u8           = 0;
-public const OPD_VAL: u8            = 1; // Required ValId
-public const OPD_VAL_OPT: u8        = 2; // Optional ValId (0 = absent)
-public const OPD_PLACE_REG: u8      = 3; // Read of PlaceId (register-promotable, e.g. OP_READ)
-public const OPD_PLACE_ADDR: u8     = 4; // Address-taken PlaceId
-public const OPD_BLOCK: u8          = 5; // Target BlockId
+public const OPD_NONE: u8 = 0;
+public const OPD_VAL: u8 = 1; // Required ValId
+public const OPD_VAL_OPT: u8 = 2; // Optional ValId (0 = absent)
+public const OPD_PLACE_REG: u8 = 3; // Read of PlaceId (register-promotable, e.g. OP_READ)
+public const OPD_PLACE_ADDR: u8 = 4; // Address-taken PlaceId
+public const OPD_BLOCK: u8 = 5; // Target BlockId
 public const OPD_CALL_ARGS_CALL: u8 = 6; // `OP_CALL`: `call_args[arg1 .. arg1 + imm]`
 public const OPD_CALL_ARGS_CASE: u8 = 7; // `OP_MAKE_CASE`: `call_args[arg0 .. arg0 + arg1]`
-public const OPD_CALL_ARGS_CAS: u8  = 8; // `OP_ATOMIC_CAS`: `call_args[arg1 .. arg1 + 2]`
-public const OPD_CALL_ARGS_IND: u8  = 9; // `OP_CALL_INDIRECT`: `call_args[arg1 .. arg1 + (imm & 255)]`
-public const OPD_META: u8           = 10; // Immediate/decl/field/tag/flags (not a Val/Place/Block)
+public const OPD_CALL_ARGS_CAS: u8 = 8; // `OP_ATOMIC_CAS`: `call_args[arg1 .. arg1 + 2]`
+public const OPD_CALL_ARGS_IND: u8 = 9; // `OP_CALL_INDIRECT`: `call_args[arg1 .. arg1 + (imm & 255)]`
+public const OPD_META: u8 = 10; // Immediate/decl/field/tag/flags (not a Val/Place/Block)
 
 // Immediate operand kind (`imm_kind`):
-public const IMM_NONE: u8          = 0;
-public const IMM_VAL: u8           = 1; // `ins.imm` is a ValId (`OP_SELECT`, `OP_FFMA`)
-public const IMM_VAL_HI8_OPT: u8   = 2; // `ins.imm >> 8` is an optional ValId (`OP_IO_CALL`)
-public const IMM_SIMD_PK_VAL2: u8  = 3; // `OP_SIMD_PACKED`: `ins.imm >> 8` when `simd_pk_shape(imm & 255) == 4`
+public const IMM_NONE: u8 = 0;
+public const IMM_VAL: u8 = 1; // `ins.imm` is a ValId (`OP_SELECT`, `OP_FFMA`)
+public const IMM_VAL_HI8_OPT: u8 = 2; // `ins.imm >> 8` is an optional ValId (`OP_IO_CALL`)
+public const IMM_SIMD_PK_VAL2: u8 = 3; // `OP_SIMD_PACKED`: `ins.imm >> 8` when `simd_pk_shape(imm & 255) == 4`
 public const IMM_SUBSLICE_VALS: u8 = 4; // `OP_MAKE_SUBSLICE`: `(imm >> 16) & 65535` and `imm & 65535`
-public const IMM_BLOCK: u8         = 5; // `OP_BRANCH`: false-branch BlockId
-public const IMM_META: u8          = 6;
+public const IMM_BLOCK: u8 = 5; // `OP_BRANCH`: false-branch BlockId
+public const IMM_META: u8 = 6;
 
 // Exhaustive instruction effect classification (`OpShape.effect` / `op_effect`):
 // Matches `source-rust/` `InstructionEffect`. Unknown opcodes ALWAYS fail closed
 // to `EFF_BARRIER` so DCE, LICM, and load/store forwarding can never treat an
 // unrecognized instruction as pure or memory-free.
-public const EFF_PURE: u8       = 0; // Pure SSA value computation (no mem, no trap, no side effects)
-public const EFF_READS_MEM: u8  = 1; // Reads stack/heap/place memory; no writes, no traps
+public const EFF_PURE: u8 = 0; // Pure SSA value computation (no mem, no trap, no side effects)
+public const EFF_READS_MEM: u8 = 1; // Reads stack/heap/place memory; no writes, no traps
 public const EFF_WRITES_MEM: u8 = 2; // Writes stack/heap/place memory; no control-flow/barrier
-public const EFF_MAY_TRAP: u8   = 3; // May trap, abort, branch, or terminate control flow
-public const EFF_BARRIER: u8    = 4; // Calls, atomics, fences, I/O, locks, inline asm, FFI, or unknown
+public const EFF_MAY_TRAP: u8 = 3; // May trap, abort, branch, or terminate control flow
+public const EFF_BARRIER: u8 = 4; // Calls, atomics, fences, I/O, locks, inline asm, FFI, or unknown
 
 public data OpShape [copy] {
     known: bool;
@@ -92,7 +91,17 @@ public data InstOperands [copy] {
     blocks: [u16; 2];
 }
 
-machine mk_shape(erased: bool, pin: bool, eff: u8, dst: u8, a0: u8, a1: u8, im: u8) -> OpShape terminates? {
+machine mk_shape(
+    erased: bool,
+    pin: bool,
+    eff: u8,
+    dst: u8,
+    a0: u8,
+    a1: u8,
+    im: u8
+) -> OpShape
+    terminates?
+{
     OpShape {
         known: true,
         is_erased_only: erased,
@@ -105,7 +114,10 @@ machine mk_shape(erased: bool, pin: bool, eff: u8, dst: u8, a0: u8, a1: u8, im: 
     }
 }
 
-machine unknown_shape() -> OpShape terminates? {
+machine unknown_shape(
+) -> OpShape
+    terminates?
+{
     OpShape {
         known: false,
         is_erased_only: false,
@@ -118,186 +130,190 @@ machine unknown_shape() -> OpShape terminates? {
     }
 }
 
-// Exhaustive classification of every `FlatIR` opcode (`0..=179`).
+// Exhaustive classification of every `TerminalMachine` opcode (`0..=179`).
 // Unassigned opcode numbers return `known = false` and `effect = EFF_BARRIER` (fail-closed).
-public machine op_shape(op: u8) -> OpShape terminates? {
+public machine op_shape(
+    op: u8
+) -> OpShape
+    terminates?
+{
     transition op {
-        0   -> mk_shape(false, false, EFF_PURE,       DST_NONE,       OPD_NONE,           OPD_NONE,          IMM_NONE),          // OP_NOP
-        1   -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_META,           OPD_NONE,          IMM_META),          // OP_CONST_INT
-        2   -> mk_shape(false, false, EFF_READS_MEM,  DST_VAL,        OPD_PLACE_REG,      OPD_NONE,          IMM_NONE),          // OP_READ
-        3   -> mk_shape(false, false, EFF_WRITES_MEM, DST_PLACE_REG,  OPD_VAL,            OPD_NONE,          IMM_NONE),          // OP_STORE
-        4   -> mk_shape(false, false, EFF_MAY_TRAP,   DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_META),          // OP_ADD_TRAP
-        5   -> mk_shape(false, false, EFF_MAY_TRAP,   DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_META),          // OP_SUB_TRAP
-        6   -> mk_shape(false, false, EFF_MAY_TRAP,   DST_NONE,       OPD_VAL_OPT,        OPD_NONE,          IMM_NONE),          // OP_RETURN
-        7   -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_NONE),          // OP_CMP_LT
-        8   -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_NONE),          // OP_CMP_LE
-        9   -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_NONE),          // OP_CMP_EQ
-        10  -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_NONE),          // OP_CMP_NEQ
-        11  -> mk_shape(false, false, EFF_MAY_TRAP,   DST_NONE,       OPD_VAL,            OPD_BLOCK,         IMM_BLOCK),         // OP_BRANCH
-        12  -> mk_shape(false, false, EFF_MAY_TRAP,   DST_NONE,       OPD_BLOCK,          OPD_NONE,          IMM_NONE),          // OP_JUMP
-        13  -> mk_shape(false, false, EFF_BARRIER,    DST_VAL_OPT,    OPD_META,           OPD_CALL_ARGS_CALL,IMM_META),          // OP_CALL
-        14  -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_PLACE_ADDR,     OPD_NONE,          IMM_META),          // OP_FIELD_READ
-        15  -> mk_shape(false, true,  EFF_WRITES_MEM, DST_PLACE_ADDR, OPD_VAL,            OPD_NONE,          IMM_META),          // OP_FIELD_WRITE
-        16  -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_PLACE_ADDR,     OPD_VAL,           IMM_NONE),          // OP_INDEX_READ
-        17  -> mk_shape(false, true,  EFF_WRITES_MEM, DST_PLACE_ADDR, OPD_VAL,            OPD_VAL,           IMM_NONE),          // OP_INDEX_WRITE
-        18  -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_PLACE_ADDR,     OPD_NONE,          IMM_META),          // OP_BORROW
-        19  -> mk_shape(false, false, EFF_MAY_TRAP,   DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_META),          // OP_MUL_TRAP
-        20  -> mk_shape(false, false, EFF_MAY_TRAP,   DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_META),          // OP_DIV_TRAP
-        21  -> mk_shape(false, false, EFF_MAY_TRAP,   DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_META),          // OP_MOD_TRAP
-        22  -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_NONE),          // OP_BIT_AND
-        23  -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_NONE),          // OP_BIT_OR
-        24  -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_NONE,          IMM_NONE),          // OP_CAST
-        25  -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_VAL),           // OP_SELECT
-        26  -> mk_shape(false, false, EFF_MAY_TRAP,   DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_META),          // OP_SHL
-        27  -> mk_shape(false, false, EFF_MAY_TRAP,   DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_META),          // OP_SHR
-        28  -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_NONE),          // OP_LOG_AND
-        29  -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_NONE),          // OP_LOG_OR
-        30  -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_NONE,          IMM_NONE),          // OP_LOG_NOT
-        31  -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_PLACE_ADDR,     OPD_NONE,          IMM_META),          // OP_DEREF_FIELD_READ
-        32  -> mk_shape(false, true,  EFF_WRITES_MEM, DST_PLACE_ADDR, OPD_VAL,            OPD_NONE,          IMM_META),          // OP_DEREF_FIELD_WRITE
-        33  -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_NONE),          // OP_ADD_WRAP
-        34  -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_NONE),          // OP_SUB_WRAP
-        35  -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_PLACE_ADDR,     OPD_NONE,          IMM_NONE),          // OP_SLICE_LEN
-        36  -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_PLACE_ADDR,     OPD_VAL,           IMM_NONE),          // OP_SLICE_READ
-        37  -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_PLACE_ADDR,     OPD_PLACE_ADDR,    IMM_META),          // OP_MAKE_SLICE
-        38  -> mk_shape(false, true,  EFF_BARRIER,    DST_VAL_OPT,    OPD_VAL_OPT,        OPD_VAL_OPT,       IMM_VAL_HI8_OPT),   // OP_IO_CALL
-        39  -> mk_shape(false, false, EFF_MAY_TRAP,   DST_VAL,        OPD_VAL,            OPD_NONE,          IMM_META),          // OP_NEG_TRAP
-        40  -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_NONE,          IMM_NONE),          // OP_BIT_NOT
-        41  -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_NONE),          // OP_BIT_XOR
-        42  -> mk_shape(false, true,  EFF_WRITES_MEM, DST_PLACE_ADDR, OPD_VAL,            OPD_VAL,           IMM_NONE),          // OP_SLICE_WRITE
-        43  -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_PLACE_ADDR,     OPD_PLACE_ADDR,    IMM_SUBSLICE_VALS), // OP_MAKE_SUBSLICE
-        44  -> mk_shape(false, true,  EFF_WRITES_MEM, DST_PLACE_ADDR, OPD_CALL_ARGS_CASE, OPD_META,          IMM_META),          // OP_MAKE_CASE
-        45  -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_PLACE_ADDR,     OPD_NONE,          IMM_META),          // OP_GET_TAG
-        46  -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_PLACE_ADDR,     OPD_META,          IMM_META),          // OP_CASE_PAYLOAD
-        47  -> mk_shape(false, false, EFF_MAY_TRAP,   DST_NONE,       OPD_NONE,           OPD_NONE,          IMM_NONE),          // OP_UNREACHABLE
-        48  -> mk_shape(true,  false, EFF_PURE,       DST_NONE,       OPD_META,           OPD_META,          IMM_META),          // OP_ASSUME
-        49  -> mk_shape(true,  false, EFF_PURE,       DST_NONE,       OPD_META,           OPD_META,          IMM_META),          // OP_ASSERT_REQ
-        50  -> mk_shape(true,  false, EFF_PURE,       DST_NONE,       OPD_META,           OPD_META,          IMM_META),          // OP_ASSERT_ENS
-        51  -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_PLACE_ADDR,     OPD_NONE,          IMM_META),          // OP_MOVE
-        52  -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_PLACE_ADDR,     OPD_META,          IMM_META),          // OP_BORROW_FIELD
-        53  -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_PLACE_ADDR,     OPD_META,          IMM_META),          // OP_REBORROW
-        54  -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_PLACE_ADDR,     OPD_NONE,          IMM_NONE),          // OP_DEREF_READ
-        55  -> mk_shape(false, true,  EFF_WRITES_MEM, DST_PLACE_ADDR, OPD_VAL,            OPD_NONE,          IMM_NONE),          // OP_DEREF_WRITE
-        56  -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_PLACE_ADDR,     OPD_NONE,          IMM_META),          // OP_DEREF_MOVE_FIELD
-        57  -> mk_shape(false, false, EFF_MAY_TRAP,   DST_NONE,       OPD_META,           OPD_VAL_OPT,       IMM_NONE),          // OP_CRASH
-        58  -> mk_shape(false, false, EFF_BARRIER,    DST_NONE,       OPD_VAL,            OPD_NONE,          IMM_NONE),          // OP_PROCESS_EXIT
-        59  -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_NONE,          IMM_META),          // OP_ADMIT_DOMAIN
-        60  -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_NONE,          IMM_META),          // OP_STRIP_DOMAIN
-        61  -> mk_shape(true,  false, EFF_PURE,       DST_NONE,       OPD_META,           OPD_NONE,          IMM_META),          // OP_DOMAIN_ASSERT
-        62  -> mk_shape(true,  false, EFF_PURE,       DST_NONE,       OPD_META,           OPD_META,          IMM_META),          // OP_RANK_CAPTURE
-        63  -> mk_shape(true,  false, EFF_PURE,       DST_NONE,       OPD_META,           OPD_META,          IMM_META),          // OP_RANK_CHECK
-        64  -> mk_shape(true,  false, EFF_PURE,       DST_META,       OPD_META,           OPD_NONE,          IMM_NONE),          // OP_EMBED
-        65  -> mk_shape(true,  false, EFF_PURE,       DST_META,       OPD_META,           OPD_META,          IMM_META),          // OP_MATH_BINOP
-        66  -> mk_shape(true,  false, EFF_PURE,       DST_NONE,       OPD_META,           OPD_META,          IMM_META),          // OP_LEMMA_CALL
-        67  -> mk_shape(true,  false, EFF_PURE,       DST_NONE,       OPD_META,           OPD_NONE,          IMM_META),          // OP_PROOF_ASSERT
-        68  -> mk_shape(true,  false, EFF_PURE,       DST_NONE,       OPD_META,           OPD_NONE,          IMM_NONE),          // OP_PROOF_ASSUME
-        69  -> mk_shape(true,  false, EFF_PURE,       DST_META,       OPD_META,           OPD_NONE,          IMM_NONE),          // OP_SQUASH_INTRO
-        70  -> mk_shape(true,  false, EFF_PURE,       DST_META,       OPD_META,           OPD_NONE,          IMM_NONE),          // OP_SQUASH_ELIM
-        71  -> mk_shape(false, true,  EFF_BARRIER,    DST_VAL,        OPD_PLACE_ADDR,     OPD_NONE,          IMM_META),          // OP_ATOMIC_LOAD
-        72  -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_PLACE_ADDR,     OPD_VAL,           IMM_META),          // OP_ATOMIC_STORE
-        73  -> mk_shape(false, true,  EFF_BARRIER,    DST_VAL,        OPD_PLACE_ADDR,     OPD_VAL,           IMM_META),          // OP_ATOMIC_SWAP
-        74  -> mk_shape(false, true,  EFF_BARRIER,    DST_VAL,        OPD_PLACE_ADDR,     OPD_CALL_ARGS_CAS, IMM_META),          // OP_ATOMIC_CAS
-        75  -> mk_shape(false, true,  EFF_BARRIER,    DST_VAL,        OPD_PLACE_ADDR,     OPD_VAL,           IMM_META),          // OP_ATOMIC_RMW
-        76  -> mk_shape(false, false, EFF_BARRIER,    DST_NONE,       OPD_NONE,           OPD_NONE,          IMM_META),          // OP_ATOMIC_FENCE
-        77  -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_VAL,            OPD_NONE,          IMM_META),          // OP_NATIVE_BORROW_AT
-        78  -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_PLACE_ADDR,     OPD_NONE,          IMM_NONE),          // OP_NATIVE_UPGRADE_MUT
-        79  -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_PLACE_ADDR,     OPD_VAL,           IMM_NONE),          // OP_EXTENT_SPLIT
-        80  -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_PLACE_ADDR,     OPD_PLACE_ADDR,    IMM_NONE),          // OP_EXTENT_MERGE
-        81  -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_VAL_OPT,        OPD_NONE,          IMM_META),          // OP_RECAST
-        82  -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_PLACE_ADDR,     OPD_PLACE_ADDR,    IMM_META),          // OP_BYTE_VIEW_EST
-        83  -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_PLACE_ADDR,     OPD_VAL,           IMM_META),          // OP_WIRE_LOAD
-        84  -> mk_shape(false, true,  EFF_WRITES_MEM, DST_PLACE_ADDR, OPD_VAL,            OPD_VAL,           IMM_META),          // OP_WIRE_STORE
-        85  -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_VAL,            OPD_META,          IMM_META),          // OP_BITS_EXTRACT
-        86  -> mk_shape(false, true,  EFF_WRITES_MEM, DST_PLACE_ADDR, OPD_VAL,            OPD_META,          IMM_META),          // OP_BITS_INSERT
-        87  -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_PLACE_ADDR,     OPD_NONE,          IMM_NONE),          // OP_ALIGN_OF_LOC
-        88  -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_NONE,           OPD_NONE,          IMM_META),          // OP_CONST_FLOAT
-        89  -> mk_shape(false, false, EFF_MAY_TRAP,   DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_META),          // OP_FADD
-        90  -> mk_shape(false, false, EFF_MAY_TRAP,   DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_META),          // OP_FSUB
-        91  -> mk_shape(false, false, EFF_MAY_TRAP,   DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_META),          // OP_FMUL
-        92  -> mk_shape(false, false, EFF_MAY_TRAP,   DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_META),          // OP_FDIV
-        93  -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_NONE,          IMM_NONE),          // OP_FNEG
-        94  -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_VAL),           // OP_FFMA
-        95  -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_META),          // OP_FCMP
-        96  -> mk_shape(false, false, EFF_MAY_TRAP,   DST_VAL,        OPD_VAL,            OPD_NONE,          IMM_META),          // OP_FCVT
-        97  -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_NONE,          IMM_META),          // OP_FCLASS
-        98  -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_NONE,          IMM_NONE),          // OP_SIMD_SPLAT
-        99  -> mk_shape(false, false, EFF_READS_MEM,  DST_VAL,        OPD_PLACE_ADDR,     OPD_VAL,           IMM_META),          // OP_SIMD_LOAD
-        100 -> mk_shape(false, false, EFF_WRITES_MEM, DST_PLACE_ADDR, OPD_VAL,            OPD_VAL,           IMM_META),          // OP_SIMD_STORE
-        101 -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_META),          // OP_SIMD_BINOP
-        102 -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_NONE,          IMM_META),          // OP_SIMD_UNOP
-        103 -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_VAL,           IMM_META),          // OP_SIMD_SHUFFLE
-        104 -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_VAL_OPT,       IMM_META),          // OP_SIMD_LANE
-        105 -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_VAL_OPT,       IMM_SIMD_PK_VAL2),  // OP_SIMD_PACKED
-        106 -> mk_shape(false, true,  EFF_WRITES_MEM, DST_PLACE_ADDR, OPD_VAL_OPT,        OPD_VAL_OPT,       IMM_META),          // OP_SIMD_PACKED_MEM
-        110 -> mk_shape(false, true,  EFF_PURE,       DST_VAL,        OPD_META,           OPD_NONE,          IMM_META),          // OP_SELECT_MACHINE
-        111 -> mk_shape(false, true,  EFF_BARRIER,    DST_VAL_OPT,    OPD_VAL,            OPD_CALL_ARGS_IND, IMM_META),          // OP_CALL_INDIRECT
-        112 -> mk_shape(false, true,  EFF_WRITES_MEM, DST_META,       OPD_META,           OPD_META,          IMM_META),          // OP_PACK_SOME
-        113 -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_META,           OPD_META,          IMM_META),          // OP_OPEN_SOME
-        114 -> mk_shape(false, true,  EFF_PURE,       DST_VAL,        OPD_META,           OPD_META,          IMM_META),          // OP_REFLECT_QUERY
-        115 -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_PLACE_ADDR,     OPD_NONE,          IMM_META),          // OP_STORAGE_ADDR
-        116 -> mk_shape(false, true,  EFF_PURE,       DST_VAL,        OPD_META,           OPD_NONE,          IMM_NONE),          // OP_MACHINE_ADDR
-        117 -> mk_shape(false, true,  EFF_PURE,       DST_VAL,        OPD_META,           OPD_NONE,          IMM_NONE),          // OP_CODE_LAYOUT
-        118 -> mk_shape(true,  false, EFF_PURE,       DST_NONE,       OPD_META,           OPD_META,          IMM_META),          // OP_ADDR_BOUND_CHK
-        119 -> mk_shape(true,  false, EFF_PURE,       DST_NONE,       OPD_META,           OPD_META,          IMM_NONE),          // OP_WITNESS_LOAN
-        120 -> mk_shape(false, true,  EFF_PURE,       DST_VAL,        OPD_PLACE_ADDR,     OPD_NONE,          IMM_META),          // OP_FIXED_ARR_LEN
-        121 -> mk_shape(false, true,  EFF_BARRIER,    DST_VAL_OPT,    OPD_META,           OPD_META,          IMM_META),          // OP_PARK
-        122 -> mk_shape(false, true,  EFF_BARRIER,    DST_META,       OPD_META,           OPD_META,          IMM_META),          // OP_TASK_START
-        123 -> mk_shape(false, true,  EFF_BARRIER,    DST_VAL_OPT,    OPD_META,           OPD_NONE,          IMM_META),          // OP_TASK_CONTROL
-        124 -> mk_shape(false, true,  EFF_BARRIER,    DST_VAL_OPT,    OPD_META,           OPD_META,          IMM_META),          // OP_ACT_OP
-        125 -> mk_shape(false, true,  EFF_BARRIER,    DST_META,       OPD_META,           OPD_META,          IMM_META),          // OP_ACT_CLAIM
-        126 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_NONE,          IMM_META),          // OP_ACT_RELEASE
-        127 -> mk_shape(false, true,  EFF_WRITES_MEM, DST_META,       OPD_META,           OPD_META,          IMM_META),          // OP_RUN_INIT
-        128 -> mk_shape(false, true,  EFF_BARRIER,    DST_VAL_OPT,    OPD_META,           OPD_NONE,          IMM_META),          // OP_RUN_EXTRACT
-        129 -> mk_shape(false, true,  EFF_WRITES_MEM, DST_META,       OPD_META,           OPD_META,          IMM_META),          // OP_RUN_SPLIT
-        130 -> mk_shape(false, true,  EFF_WRITES_MEM, DST_META,       OPD_META,           OPD_META,          IMM_META),          // OP_RUN_MERGE
-        131 -> mk_shape(false, true,  EFF_WRITES_MEM, DST_META,       OPD_META,           OPD_META,          IMM_META),          // OP_RUN_RELOCATE
-        132 -> mk_shape(false, true,  EFF_BARRIER,    DST_VAL_OPT,    OPD_META,           OPD_META,          IMM_META),          // OP_DMA_LOAN
-        133 -> mk_shape(false, true,  EFF_BARRIER,    DST_META,       OPD_META,           OPD_META,          IMM_META),          // OP_DMA_BARRIER
-        134 -> mk_shape(true,  false, EFF_PURE,       DST_NONE,       OPD_META,           OPD_META,          IMM_META),          // OP_CONTENT_CHECK
-        135 -> mk_shape(false, true,  EFF_WRITES_MEM, DST_META,       OPD_META,           OPD_META,          IMM_META),          // OP_CARRIER_GROW
-        136 -> mk_shape(false, true,  EFF_BARRIER,    DST_VAL_OPT,    OPD_META,           OPD_META,          IMM_META),          // OP_READ_LINE
-        137 -> mk_shape(true,  false, EFF_PURE,       DST_NONE,       OPD_META,           OPD_META,          IMM_NONE),          // OP_ENTRY_STACK
-        138 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_NONE,          IMM_META),          // OP_CRITICAL_SECTION
-        140 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_META),          // OP_ASM_BEGIN
-        141 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_META),          // OP_ASM_INST
-        142 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_META),          // OP_ASM_TRANSITION
-        143 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_NONE,          IMM_META),          // OP_ASM_END
-        144 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_NONE),          // OP_HW_WRITE
-        145 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_META),          // OP_HW_VALIDATE
-        146 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_NONE),          // OP_HW_INSTALL
-        147 -> mk_shape(false, true,  EFF_BARRIER,    DST_META,       OPD_META,           OPD_META,          IMM_NONE),          // OP_IRQ_MASK
-        148 -> mk_shape(false, true,  EFF_BARRIER,    DST_META,       OPD_META,           OPD_META,          IMM_META),          // OP_IRQ_ACK
-        149 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_META),          // OP_UEFI_IMAGE
-        150 -> mk_shape(false, true,  EFF_BARRIER,    DST_META,       OPD_META,           OPD_META,          IMM_NONE),          // OP_FOREIGN_CALL
-        151 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_NONE),          // OP_OPAQUE_USE
-        152 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_NONE),          // OP_CALLBACK_THUNK
-        153 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_NONE),          // OP_EXT_ROOT_INSTALL
-        154 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_META),          // OP_AP_TRANSITION
-        155 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_META),          // OP_STATE_PLAN_CHK
-        156 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_NONE,           OPD_NONE,          IMM_META),          // OP_ASM_HALT
-        157 -> mk_shape(false, true,  EFF_BARRIER,    DST_META,       OPD_META,           OPD_META,          IMM_NONE),          // OP_PTR_MARSHAL
-        160 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_NONE),          // OP_QUOTIENT_PROJECT
-        161 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_META),          // OP_QUOTIENT_LIFT
-        162 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_META),          // OP_PROOF_RULE_CHECK
-        163 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_META),          // OP_CONTRA_ELIM
-        164 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_META),          // OP_KERNEL_SIG_CHECK
-        165 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_META),          // OP_KERNEL_CONVERT
-        166 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_META),          // OP_STRUCT_PRED_EQ
-        167 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_META),          // OP_BEHAVIOR_EXCL_CHK
-        168 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_META),          // OP_BOUNDARY_SHAPE_CHK
-        169 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_META),          // OP_PHYS_AUTH_CHK
-        170 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_META),          // OP_LOCK_ACQUIRE
-        171 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_NONE,          IMM_NONE),          // OP_LOCK_RELEASE
-        172 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_NONE),          // OP_SIGNAL_COMPLETE
-        173 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_NONE),          // OP_SIGNAL_WAIT
-        174 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_NONE),          // OP_SYNC_CALLBACK
-        175 -> mk_shape(false, true,  EFF_BARRIER,    DST_NONE,       OPD_META,           OPD_META,          IMM_NONE),          // OP_IRQ_LOCK_USE
-        176 -> mk_shape(false, true,  EFF_BARRIER,    DST_META,       OPD_META,           OPD_META,          IMM_META),          // OP_LOCK_TRY
-        177 -> mk_shape(false, true,  EFF_READS_MEM,  DST_VAL,        OPD_VAL,            OPD_NONE,          IMM_META),          // OP_BYTE_OBS
-        178 -> mk_shape(true,  false, EFF_PURE,       DST_META,       OPD_META,           OPD_META,          IMM_META),          // OP_MATH_APP
-        179 -> mk_shape(false, false, EFF_PURE,       DST_VAL,        OPD_VAL,            OPD_NONE,          IMM_META),          // OP_INT_BIT_OP
+        0 -> mk_shape(false, false, EFF_PURE, DST_NONE, OPD_NONE, OPD_NONE, IMM_NONE), // OP_NOP
+        1 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_META, OPD_NONE, IMM_META), // OP_CONST_INT
+        2 -> mk_shape(false, false, EFF_READS_MEM, DST_VAL, OPD_PLACE_REG, OPD_NONE, IMM_NONE), // OP_READ
+        3 -> mk_shape(false, false, EFF_WRITES_MEM, DST_PLACE_REG, OPD_VAL, OPD_NONE, IMM_NONE), // OP_STORE
+        4 -> mk_shape(false, false, EFF_MAY_TRAP, DST_VAL, OPD_VAL, OPD_VAL, IMM_META), // OP_ADD_TRAP
+        5 -> mk_shape(false, false, EFF_MAY_TRAP, DST_VAL, OPD_VAL, OPD_VAL, IMM_META), // OP_SUB_TRAP
+        6 -> mk_shape(false, false, EFF_MAY_TRAP, DST_NONE, OPD_VAL_OPT, OPD_NONE, IMM_NONE), // OP_RETURN
+        7 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_VAL, IMM_NONE), // OP_CMP_LT
+        8 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_VAL, IMM_NONE), // OP_CMP_LE
+        9 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_VAL, IMM_NONE), // OP_CMP_EQ
+        10 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_VAL, IMM_NONE), // OP_CMP_NEQ
+        11 -> mk_shape(false, false, EFF_MAY_TRAP, DST_NONE, OPD_VAL, OPD_BLOCK, IMM_BLOCK), // OP_BRANCH
+        12 -> mk_shape(false, false, EFF_MAY_TRAP, DST_NONE, OPD_BLOCK, OPD_NONE, IMM_NONE), // OP_JUMP
+        13 -> mk_shape(false, false, EFF_BARRIER, DST_VAL_OPT, OPD_META, OPD_CALL_ARGS_CALL, IMM_META), // OP_CALL
+        14 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_PLACE_ADDR, OPD_NONE, IMM_META), // OP_FIELD_READ
+        15 -> mk_shape(false, true, EFF_WRITES_MEM, DST_PLACE_ADDR, OPD_VAL, OPD_NONE, IMM_META), // OP_FIELD_WRITE
+        16 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_PLACE_ADDR, OPD_VAL, IMM_NONE), // OP_INDEX_READ
+        17 -> mk_shape(false, true, EFF_WRITES_MEM, DST_PLACE_ADDR, OPD_VAL, OPD_VAL, IMM_NONE), // OP_INDEX_WRITE
+        18 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_PLACE_ADDR, OPD_NONE, IMM_META), // OP_BORROW
+        19 -> mk_shape(false, false, EFF_MAY_TRAP, DST_VAL, OPD_VAL, OPD_VAL, IMM_META), // OP_MUL_TRAP
+        20 -> mk_shape(false, false, EFF_MAY_TRAP, DST_VAL, OPD_VAL, OPD_VAL, IMM_META), // OP_DIV_TRAP
+        21 -> mk_shape(false, false, EFF_MAY_TRAP, DST_VAL, OPD_VAL, OPD_VAL, IMM_META), // OP_MOD_TRAP
+        22 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_VAL, IMM_NONE), // OP_BIT_AND
+        23 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_VAL, IMM_NONE), // OP_BIT_OR
+        24 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_NONE, IMM_NONE), // OP_CAST
+        25 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_VAL, IMM_VAL), // OP_SELECT
+        26 -> mk_shape(false, false, EFF_MAY_TRAP, DST_VAL, OPD_VAL, OPD_VAL, IMM_META), // OP_SHL
+        27 -> mk_shape(false, false, EFF_MAY_TRAP, DST_VAL, OPD_VAL, OPD_VAL, IMM_META), // OP_SHR
+        28 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_VAL, IMM_NONE), // OP_LOG_AND
+        29 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_VAL, IMM_NONE), // OP_LOG_OR
+        30 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_NONE, IMM_NONE), // OP_LOG_NOT
+        31 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_PLACE_ADDR, OPD_NONE, IMM_META), // OP_DEREF_FIELD_READ
+        32 -> mk_shape(false, true, EFF_WRITES_MEM, DST_PLACE_ADDR, OPD_VAL, OPD_NONE, IMM_META), // OP_DEREF_FIELD_WRITE
+        33 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_VAL, IMM_NONE), // OP_ADD_WRAP
+        34 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_VAL, IMM_NONE), // OP_SUB_WRAP
+        35 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_PLACE_ADDR, OPD_NONE, IMM_NONE), // OP_SLICE_LEN
+        36 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_PLACE_ADDR, OPD_VAL, IMM_NONE), // OP_SLICE_READ
+        37 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_PLACE_ADDR, OPD_PLACE_ADDR, IMM_META), // OP_MAKE_SLICE
+        38 -> mk_shape(false, true, EFF_BARRIER, DST_VAL_OPT, OPD_VAL_OPT, OPD_VAL_OPT, IMM_VAL_HI8_OPT), // OP_IO_CALL
+        39 -> mk_shape(false, false, EFF_MAY_TRAP, DST_VAL, OPD_VAL, OPD_NONE, IMM_META), // OP_NEG_TRAP
+        40 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_NONE, IMM_NONE), // OP_BIT_NOT
+        41 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_VAL, IMM_NONE), // OP_BIT_XOR
+        42 -> mk_shape(false, true, EFF_WRITES_MEM, DST_PLACE_ADDR, OPD_VAL, OPD_VAL, IMM_NONE), // OP_SLICE_WRITE
+        43 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_PLACE_ADDR, OPD_PLACE_ADDR, IMM_SUBSLICE_VALS), // OP_MAKE_SUBSLICE
+        44 -> mk_shape(false, true, EFF_WRITES_MEM, DST_PLACE_ADDR, OPD_CALL_ARGS_CASE, OPD_META, IMM_META), // OP_MAKE_CASE
+        45 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_PLACE_ADDR, OPD_NONE, IMM_META), // OP_GET_TAG
+        46 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_PLACE_ADDR, OPD_META, IMM_META), // OP_CASE_PAYLOAD
+        47 -> mk_shape(false, false, EFF_MAY_TRAP, DST_NONE, OPD_NONE, OPD_NONE, IMM_NONE), // OP_UNREACHABLE
+        48 -> mk_shape(true, false, EFF_PURE, DST_NONE, OPD_META, OPD_META, IMM_META), // OP_ASSUME
+        49 -> mk_shape(true, false, EFF_PURE, DST_NONE, OPD_META, OPD_META, IMM_META), // OP_ASSERT_REQ
+        50 -> mk_shape(true, false, EFF_PURE, DST_NONE, OPD_META, OPD_META, IMM_META), // OP_ASSERT_ENS
+        51 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_PLACE_ADDR, OPD_NONE, IMM_META), // OP_MOVE
+        52 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_PLACE_ADDR, OPD_META, IMM_META), // OP_BORROW_FIELD
+        53 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_PLACE_ADDR, OPD_META, IMM_META), // OP_REBORROW
+        54 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_PLACE_ADDR, OPD_NONE, IMM_NONE), // OP_DEREF_READ
+        55 -> mk_shape(false, true, EFF_WRITES_MEM, DST_PLACE_ADDR, OPD_VAL, OPD_NONE, IMM_NONE), // OP_DEREF_WRITE
+        56 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_PLACE_ADDR, OPD_NONE, IMM_META), // OP_DEREF_MOVE_FIELD
+        57 -> mk_shape(false, false, EFF_MAY_TRAP, DST_NONE, OPD_META, OPD_VAL_OPT, IMM_NONE), // OP_CRASH
+        58 -> mk_shape(false, false, EFF_BARRIER, DST_NONE, OPD_VAL, OPD_NONE, IMM_NONE), // OP_PROCESS_EXIT
+        59 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_NONE, IMM_META), // OP_ADMIT_DOMAIN
+        60 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_NONE, IMM_META), // OP_STRIP_DOMAIN
+        61 -> mk_shape(true, false, EFF_PURE, DST_NONE, OPD_META, OPD_NONE, IMM_META), // OP_DOMAIN_ASSERT
+        62 -> mk_shape(true, false, EFF_PURE, DST_NONE, OPD_META, OPD_META, IMM_META), // OP_RANK_CAPTURE
+        63 -> mk_shape(true, false, EFF_PURE, DST_NONE, OPD_META, OPD_META, IMM_META), // OP_RANK_CHECK
+        64 -> mk_shape(true, false, EFF_PURE, DST_META, OPD_META, OPD_NONE, IMM_NONE), // OP_EMBED
+        65 -> mk_shape(true, false, EFF_PURE, DST_META, OPD_META, OPD_META, IMM_META), // OP_MATH_BINOP
+        66 -> mk_shape(true, false, EFF_PURE, DST_NONE, OPD_META, OPD_META, IMM_META), // OP_LEMMA_CALL
+        67 -> mk_shape(true, false, EFF_PURE, DST_NONE, OPD_META, OPD_NONE, IMM_META), // OP_PROOF_ASSERT
+        68 -> mk_shape(true, false, EFF_PURE, DST_NONE, OPD_META, OPD_NONE, IMM_NONE), // OP_PROOF_ASSUME
+        69 -> mk_shape(true, false, EFF_PURE, DST_META, OPD_META, OPD_NONE, IMM_NONE), // OP_SQUASH_INTRO
+        70 -> mk_shape(true, false, EFF_PURE, DST_META, OPD_META, OPD_NONE, IMM_NONE), // OP_SQUASH_ELIM
+        71 -> mk_shape(false, true, EFF_BARRIER, DST_VAL, OPD_PLACE_ADDR, OPD_NONE, IMM_META), // OP_ATOMIC_LOAD
+        72 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_PLACE_ADDR, OPD_VAL, IMM_META), // OP_ATOMIC_STORE
+        73 -> mk_shape(false, true, EFF_BARRIER, DST_VAL, OPD_PLACE_ADDR, OPD_VAL, IMM_META), // OP_ATOMIC_SWAP
+        74 -> mk_shape(false, true, EFF_BARRIER, DST_VAL, OPD_PLACE_ADDR, OPD_CALL_ARGS_CAS, IMM_META), // OP_ATOMIC_CAS
+        75 -> mk_shape(false, true, EFF_BARRIER, DST_VAL, OPD_PLACE_ADDR, OPD_VAL, IMM_META), // OP_ATOMIC_RMW
+        76 -> mk_shape(false, false, EFF_BARRIER, DST_NONE, OPD_NONE, OPD_NONE, IMM_META), // OP_ATOMIC_FENCE
+        77 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_VAL, OPD_NONE, IMM_META), // OP_NATIVE_BORROW_AT
+        78 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_PLACE_ADDR, OPD_NONE, IMM_NONE), // OP_NATIVE_UPGRADE_MUT
+        79 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_PLACE_ADDR, OPD_VAL, IMM_NONE), // OP_EXTENT_SPLIT
+        80 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_PLACE_ADDR, OPD_PLACE_ADDR, IMM_NONE), // OP_EXTENT_MERGE
+        81 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_VAL_OPT, OPD_NONE, IMM_META), // OP_RECAST
+        82 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_PLACE_ADDR, OPD_PLACE_ADDR, IMM_META), // OP_BYTE_VIEW_EST
+        83 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_PLACE_ADDR, OPD_VAL, IMM_META), // OP_WIRE_LOAD
+        84 -> mk_shape(false, true, EFF_WRITES_MEM, DST_PLACE_ADDR, OPD_VAL, OPD_VAL, IMM_META), // OP_WIRE_STORE
+        85 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_VAL, OPD_META, IMM_META), // OP_BITS_EXTRACT
+        86 -> mk_shape(false, true, EFF_WRITES_MEM, DST_PLACE_ADDR, OPD_VAL, OPD_META, IMM_META), // OP_BITS_INSERT
+        87 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_PLACE_ADDR, OPD_NONE, IMM_NONE), // OP_ALIGN_OF_LOC
+        88 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_NONE, OPD_NONE, IMM_META), // OP_CONST_FLOAT
+        89 -> mk_shape(false, false, EFF_MAY_TRAP, DST_VAL, OPD_VAL, OPD_VAL, IMM_META), // OP_FADD
+        90 -> mk_shape(false, false, EFF_MAY_TRAP, DST_VAL, OPD_VAL, OPD_VAL, IMM_META), // OP_FSUB
+        91 -> mk_shape(false, false, EFF_MAY_TRAP, DST_VAL, OPD_VAL, OPD_VAL, IMM_META), // OP_FMUL
+        92 -> mk_shape(false, false, EFF_MAY_TRAP, DST_VAL, OPD_VAL, OPD_VAL, IMM_META), // OP_FDIV
+        93 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_NONE, IMM_NONE), // OP_FNEG
+        94 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_VAL, IMM_VAL), // OP_FFMA
+        95 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_VAL, IMM_META), // OP_FCMP
+        96 -> mk_shape(false, false, EFF_MAY_TRAP, DST_VAL, OPD_VAL, OPD_NONE, IMM_META), // OP_FCVT
+        97 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_NONE, IMM_META), // OP_FCLASS
+        98 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_NONE, IMM_NONE), // OP_SIMD_SPLAT
+        99 -> mk_shape(false, false, EFF_READS_MEM, DST_VAL, OPD_PLACE_ADDR, OPD_VAL, IMM_META), // OP_SIMD_LOAD
+        100 -> mk_shape(false, false, EFF_WRITES_MEM, DST_PLACE_ADDR, OPD_VAL, OPD_VAL, IMM_META), // OP_SIMD_STORE
+        101 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_VAL, IMM_META), // OP_SIMD_BINOP
+        102 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_NONE, IMM_META), // OP_SIMD_UNOP
+        103 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_VAL, IMM_META), // OP_SIMD_SHUFFLE
+        104 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_VAL_OPT, IMM_META), // OP_SIMD_LANE
+        105 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_VAL_OPT, IMM_SIMD_PK_VAL2), // OP_SIMD_PACKED
+        106 -> mk_shape(false, true, EFF_WRITES_MEM, DST_PLACE_ADDR, OPD_VAL_OPT, OPD_VAL_OPT, IMM_META), // OP_SIMD_PACKED_MEM
+        110 -> mk_shape(false, true, EFF_PURE, DST_VAL, OPD_META, OPD_NONE, IMM_META), // OP_SELECT_MACHINE
+        111 -> mk_shape(false, true, EFF_BARRIER, DST_VAL_OPT, OPD_VAL, OPD_CALL_ARGS_IND, IMM_META), // OP_CALL_INDIRECT
+        112 -> mk_shape(false, true, EFF_WRITES_MEM, DST_META, OPD_META, OPD_META, IMM_META), // OP_PACK_SOME
+        113 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_META, OPD_META, IMM_META), // OP_OPEN_SOME
+        114 -> mk_shape(false, true, EFF_PURE, DST_VAL, OPD_META, OPD_META, IMM_META), // OP_REFLECT_QUERY
+        115 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_PLACE_ADDR, OPD_NONE, IMM_META), // OP_STORAGE_ADDR
+        116 -> mk_shape(false, true, EFF_PURE, DST_VAL, OPD_META, OPD_NONE, IMM_NONE), // OP_MACHINE_ADDR
+        117 -> mk_shape(false, true, EFF_PURE, DST_VAL, OPD_META, OPD_NONE, IMM_NONE), // OP_CODE_LAYOUT
+        118 -> mk_shape(true, false, EFF_PURE, DST_NONE, OPD_META, OPD_META, IMM_META), // OP_ADDR_BOUND_CHK
+        119 -> mk_shape(true, false, EFF_PURE, DST_NONE, OPD_META, OPD_META, IMM_NONE), // OP_WITNESS_LOAN
+        120 -> mk_shape(false, true, EFF_PURE, DST_VAL, OPD_PLACE_ADDR, OPD_NONE, IMM_META), // OP_FIXED_ARR_LEN
+        121 -> mk_shape(false, true, EFF_BARRIER, DST_VAL_OPT, OPD_META, OPD_META, IMM_META), // OP_PARK
+        122 -> mk_shape(false, true, EFF_BARRIER, DST_META, OPD_META, OPD_META, IMM_META), // OP_TASK_START
+        123 -> mk_shape(false, true, EFF_BARRIER, DST_VAL_OPT, OPD_META, OPD_NONE, IMM_META), // OP_TASK_CONTROL
+        124 -> mk_shape(false, true, EFF_BARRIER, DST_VAL_OPT, OPD_META, OPD_META, IMM_META), // OP_ACT_OP
+        125 -> mk_shape(false, true, EFF_BARRIER, DST_META, OPD_META, OPD_META, IMM_META), // OP_ACT_CLAIM
+        126 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_NONE, IMM_META), // OP_ACT_RELEASE
+        127 -> mk_shape(false, true, EFF_WRITES_MEM, DST_META, OPD_META, OPD_META, IMM_META), // OP_RUN_INIT
+        128 -> mk_shape(false, true, EFF_BARRIER, DST_VAL_OPT, OPD_META, OPD_NONE, IMM_META), // OP_RUN_EXTRACT
+        129 -> mk_shape(false, true, EFF_WRITES_MEM, DST_META, OPD_META, OPD_META, IMM_META), // OP_RUN_SPLIT
+        130 -> mk_shape(false, true, EFF_WRITES_MEM, DST_META, OPD_META, OPD_META, IMM_META), // OP_RUN_MERGE
+        131 -> mk_shape(false, true, EFF_WRITES_MEM, DST_META, OPD_META, OPD_META, IMM_META), // OP_RUN_RELOCATE
+        132 -> mk_shape(false, true, EFF_BARRIER, DST_VAL_OPT, OPD_META, OPD_META, IMM_META), // OP_DMA_LOAN
+        133 -> mk_shape(false, true, EFF_BARRIER, DST_META, OPD_META, OPD_META, IMM_META), // OP_DMA_BARRIER
+        134 -> mk_shape(true, false, EFF_PURE, DST_NONE, OPD_META, OPD_META, IMM_META), // OP_CONTENT_CHECK
+        135 -> mk_shape(false, true, EFF_WRITES_MEM, DST_META, OPD_META, OPD_META, IMM_META), // OP_CARRIER_GROW
+        136 -> mk_shape(false, true, EFF_BARRIER, DST_VAL_OPT, OPD_META, OPD_META, IMM_META), // OP_READ_LINE
+        137 -> mk_shape(true, false, EFF_PURE, DST_NONE, OPD_META, OPD_META, IMM_NONE), // OP_ENTRY_STACK
+        138 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_NONE, IMM_META), // OP_CRITICAL_SECTION
+        140 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_META), // OP_ASM_BEGIN
+        141 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_META), // OP_ASM_INST
+        142 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_META), // OP_ASM_TRANSITION
+        143 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_NONE, IMM_META), // OP_ASM_END
+        144 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_NONE), // OP_HW_WRITE
+        145 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_META), // OP_HW_VALIDATE
+        146 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_NONE), // OP_HW_INSTALL
+        147 -> mk_shape(false, true, EFF_BARRIER, DST_META, OPD_META, OPD_META, IMM_NONE), // OP_IRQ_MASK
+        148 -> mk_shape(false, true, EFF_BARRIER, DST_META, OPD_META, OPD_META, IMM_META), // OP_IRQ_ACK
+        149 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_META), // OP_UEFI_IMAGE
+        150 -> mk_shape(false, true, EFF_BARRIER, DST_META, OPD_META, OPD_META, IMM_NONE), // OP_FOREIGN_CALL
+        151 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_NONE), // OP_OPAQUE_USE
+        152 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_NONE), // OP_CALLBACK_THUNK
+        153 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_NONE), // OP_EXT_ROOT_INSTALL
+        154 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_META), // OP_AP_TRANSITION
+        155 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_META), // OP_STATE_PLAN_CHK
+        156 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_NONE, OPD_NONE, IMM_META), // OP_ASM_HALT
+        157 -> mk_shape(false, true, EFF_BARRIER, DST_META, OPD_META, OPD_META, IMM_NONE), // OP_PTR_MARSHAL
+        160 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_NONE), // OP_QUOTIENT_PROJECT
+        161 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_META), // OP_QUOTIENT_LIFT
+        162 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_META), // OP_PROOF_RULE_CHECK
+        163 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_META), // OP_CONTRA_ELIM
+        164 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_META), // OP_KERNEL_SIG_CHECK
+        165 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_META), // OP_KERNEL_CONVERT
+        166 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_META), // OP_STRUCT_PRED_EQ
+        167 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_META), // OP_BEHAVIOR_EXCL_CHK
+        168 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_META), // OP_BOUNDARY_SHAPE_CHK
+        169 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_META), // OP_PHYS_AUTH_CHK
+        170 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_META), // OP_LOCK_ACQUIRE
+        171 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_NONE, IMM_NONE), // OP_LOCK_RELEASE
+        172 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_NONE), // OP_SIGNAL_COMPLETE
+        173 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_NONE), // OP_SIGNAL_WAIT
+        174 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_NONE), // OP_SYNC_CALLBACK
+        175 -> mk_shape(false, true, EFF_BARRIER, DST_NONE, OPD_META, OPD_META, IMM_NONE), // OP_IRQ_LOCK_USE
+        176 -> mk_shape(false, true, EFF_BARRIER, DST_META, OPD_META, OPD_META, IMM_META), // OP_LOCK_TRY
+        177 -> mk_shape(false, true, EFF_READS_MEM, DST_VAL, OPD_VAL, OPD_NONE, IMM_META), // OP_BYTE_OBS
+        178 -> mk_shape(true, false, EFF_PURE, DST_META, OPD_META, OPD_META, IMM_META), // OP_MATH_APP
+        179 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_VAL, OPD_NONE, IMM_META), // OP_INT_BIT_OP
         // Unassigned opcode numbers (`107..109`, `139`, `158..159`, `180..255`): fail-closed to EFF_BARRIER!
-        _   -> unknown_shape()
+        _ -> unknown_shape()
     }
 }
 
@@ -307,66 +323,105 @@ public machine op_shape(op: u8) -> OpShape terminates? {
 // always remain `EFF_MAY_TRAP` (hardware divide-by-zero / signed overflow cannot
 // be speculated past guards), trapping policies remain `EFF_MAY_TRAP`, and
 // unknown opcodes fail closed to `EFF_BARRIER`.
-public machine op_effect(ins: |fir|::Inst) -> u8 terminates? {
+public machine op_effect(
+    ins: |psi|::Inst
+) -> u8
+    terminates?
+{
     let sh: OpShape = op_shape(ins.op);
     transition !sh.known {
         true -> EFF_BARRIER,
         _ -> refine(ins, sh.effect)
     }
-    machine refine(ins: |fir|::Inst, base_eff: u8) -> u8 terminates? {
+    machine refine(
+        ins: |psi|::Inst,
+        base_eff: u8
+    ) -> u8
+        terminates?
+    {
         let op: u8 = ins.op;
         // Integer divide (`20`) and remainder (`21`) are intentionally excluded:
         // even under `ARITH_EXACT`/`ARITH_WRAP`, dividing by zero traps in hardware
         // and must not be speculated by if-conversion or eliminated as pure.
-        let is_int_pol: bool = op == 4 || op == 5 || op == 19
-            || op == 26 || op == 27 || op == 39;
+        let is_int_pol: bool = op == 4 || op == 5 || op == 19 || op == 26 || op == 27 || op == 39;
         let is_fp_pol: bool = (op >= 89 && op <= 92) || op == 96;
         transition {
-            is_int_pol && ins.imm != |fir|::ARITH_TRAP -> EFF_PURE,
-            is_fp_pol && (ins.imm & 15) != |fir|::ARITH_TRAP -> EFF_PURE,
+            is_int_pol && ins.imm != |psi|::ARITH_TRAP -> EFF_PURE,
+            is_fp_pol && (ins.imm & 15) != |psi|::ARITH_TRAP -> EFF_PURE,
             _ -> base_eff
         }
     }
 }
 
-public machine op_is_pure(ins: |fir|::Inst) -> bool terminates? {
+public machine op_is_pure(
+    ins: |psi|::Inst
+) -> bool
+    terminates?
+{
     op_effect(ins) == EFF_PURE
 }
 
-public machine op_reads_memory(ins: |fir|::Inst) -> bool terminates? {
+public machine op_reads_memory(
+    ins: |psi|::Inst
+) -> bool
+    terminates?
+{
     let eff: u8 = op_effect(ins);
     eff == EFF_READS_MEM || eff == EFF_BARRIER
 }
 
-public machine op_writes_memory(ins: |fir|::Inst) -> bool terminates? {
+public machine op_writes_memory(
+    ins: |psi|::Inst
+) -> bool
+    terminates?
+{
     let eff: u8 = op_effect(ins);
     eff == EFF_WRITES_MEM || eff == EFF_BARRIER
 }
 
-public machine op_may_trap_or_barrier(ins: |fir|::Inst) -> bool terminates? {
+public machine op_may_trap_or_barrier(
+    ins: |psi|::Inst
+) -> bool
+    terminates?
+{
     let eff: u8 = op_effect(ins);
     eff == EFF_MAY_TRAP || eff == EFF_BARRIER
 }
 
-public machine op_is_dce_eliminable(ins: |fir|::Inst) -> bool terminates? {
+public machine op_is_dce_eliminable(
+    ins: |psi|::Inst
+) -> bool
+    terminates?
+{
     let sh: OpShape = op_shape(ins.op);
     let eff: u8 = op_effect(ins);
-    sh.known && (sh.dst_kind == DST_VAL || sh.dst_kind == DST_VAL_OPT)
-        && (eff == EFF_PURE || eff == EFF_READS_MEM)
+    sh.known && (sh.dst_kind == DST_VAL || sh.dst_kind == DST_VAL_OPT) && (eff == EFF_PURE || eff == EFF_READS_MEM)
 }
 
-public machine op_defines_val(op: u8) -> bool terminates? {
+public machine op_defines_val(
+    op: u8
+) -> bool
+    terminates?
+{
     let sh: OpShape = op_shape(op);
     sh.known && (sh.dst_kind == DST_VAL || sh.dst_kind == DST_VAL_OPT)
 }
 
-public machine op_is_known(op: u8) -> bool terminates? {
+public machine op_is_known(
+    op: u8
+) -> bool
+    terminates?
+{
     op_shape(op).known
 }
 
 // Extract all ValId, PlaceId, call_args, and BlockId operands of `ins` from
 // the exhaustive `op_shape` table (zero ad-hoc wildcard switches).
-public machine extract_operands(ins: |fir|::Inst) -> InstOperands terminates? {
+public machine extract_operands(
+    ins: |psi|::Inst
+) -> InstOperands
+    terminates?
+{
     let sh: OpShape = op_shape(ins.op);
     mutable res: InstOperands;
     res.known = sh.known;
@@ -388,11 +443,17 @@ public machine extract_operands(ins: |fir|::Inst) -> InstOperands terminates? {
         _ -> res
     }
 
-    machine fill_all(sh: OpShape, ins: |fir|::Inst, res: @mutable InstOperands) -> InstOperands terminates? {
+    machine fill_all(
+        sh: OpShape,
+        ins: |psi|::Inst,
+        res: @mutable InstOperands
+    ) -> InstOperands
+        terminates?
+    {
         // 1. Destination Place (if any)
         let _d: bool = match sh.dst_kind {
-            3 -> add_place(ins.dst, false, true, res),  // DST_PLACE_REG
-            4 -> add_place(ins.dst, true, true, res),   // DST_PLACE_ADDR
+            3 -> add_place(ins.dst, false, true, res), // DST_PLACE_REG
+            4 -> add_place(ins.dst, true, true, res), // DST_PLACE_ADDR
             _ -> true
         };
         // 2. arg0
@@ -404,85 +465,167 @@ public machine extract_operands(ins: |fir|::Inst) -> InstOperands terminates? {
         $res
     }
 
-    machine add_val(v: u64, res: @mutable InstOperands) -> bool terminates? {
+    machine add_val(
+        v: u64,
+        res: @mutable InstOperands
+    ) -> bool
+        terminates?
+    {
         let c: u64 = res.val_count as u64;
         transition v > 0 && c < 4 {
             true -> wr_v(c, v, res),
             _ -> true
         }
     }
-    machine wr_v(c: u64, v: u64, res: @mutable InstOperands) -> bool
-    requires c < 4 terminates? {
-        let v16: u16 = match v <= 65535 { true -> (v as u16), _ -> 65535u16 };
+    machine wr_v(
+        c: u64,
+        v: u64,
+        res: @mutable InstOperands
+    ) -> bool
+        requires c < 4
+        terminates?
+    {
+        let v16: u16 = match v <= 65535 {
+            true -> (v as u16),
+            _ -> 65535u16
+        };
         res.vals[c] = v16;
         res.val_count = (c + 1) as u8;
         true
     }
 
-    machine add_place(p: u64, is_addr: bool, is_write: bool, res: @mutable InstOperands) -> bool terminates? {
+    machine add_place(
+        p: u64,
+        is_addr: bool,
+        is_write: bool,
+        res: @mutable InstOperands
+    ) -> bool
+        terminates?
+    {
         let c: u64 = res.place_count as u64;
         transition p > 0 && c < 2 {
             true -> wr_p(c, p, is_addr, is_write, res),
             _ -> true
         }
     }
-    machine wr_p(c: u64, p: u64, is_addr: bool, is_write: bool, res: @mutable InstOperands) -> bool
-    requires c < 2 terminates? {
-        let p8: u8 = match p <= 255 { true -> (p as u8), _ -> 255u8 };
-        let bit: u8 = match c == 0 { true -> 1u8, _ -> 2u8 };
+    machine wr_p(
+        c: u64,
+        p: u64,
+        is_addr: bool,
+        is_write: bool,
+        res: @mutable InstOperands
+    ) -> bool
+        requires c < 2
+        terminates?
+    {
+        let p8: u8 = match p <= 255 {
+            true -> (p as u8),
+            _ -> 255u8
+        };
+        let bit: u8 = match c == 0 {
+            true -> 1u8,
+            _ -> 2u8
+        };
         res.places[c] = p8;
-        res.place_addr_mask = match is_addr { true -> (res.place_addr_mask | bit), _ -> res.place_addr_mask };
-        res.place_write_mask = match is_write { true -> (res.place_write_mask | bit), _ -> res.place_write_mask };
+        res.place_addr_mask = match is_addr {
+            true -> (res.place_addr_mask | bit),
+            _ -> res.place_addr_mask
+        };
+        res.place_write_mask = match is_write {
+            true -> (res.place_write_mask | bit),
+            _ -> res.place_write_mask
+        };
         res.place_count = (c + 1) as u8;
         true
     }
 
-    machine add_block(b: u64, res: @mutable InstOperands) -> bool terminates? {
+    machine add_block(
+        b: u64,
+        res: @mutable InstOperands
+    ) -> bool
+        terminates?
+    {
         let c: u64 = res.block_count as u64;
         transition b > 0 && c < 2 {
             true -> wr_b(c, b, res),
             _ -> true
         }
     }
-    machine wr_b(c: u64, b: u64, res: @mutable InstOperands) -> bool
-    requires c < 2 terminates? {
-        let b16: u16 = match b <= 65535 { true -> (b as u16), _ -> 65535u16 };
+    machine wr_b(
+        c: u64,
+        b: u64,
+        res: @mutable InstOperands
+    ) -> bool
+        requires c < 2
+        terminates?
+    {
+        let b16: u16 = match b <= 65535 {
+            true -> (b as u16),
+            _ -> 65535u16
+        };
         res.blocks[c] = b16;
         res.block_count = (c + 1) as u8;
         true
     }
 
-    machine set_call_args(first: u64, cnt: u64, res: @mutable InstOperands) -> bool terminates? {
-        res.call_args_first = match first <= 65535 { true -> (first as u16), _ -> 65535u16 };
-        res.call_args_count = match cnt <= 65535 { true -> (cnt as u16), _ -> 65535u16 };
+    machine set_call_args(
+        first: u64,
+        cnt: u64,
+        res: @mutable InstOperands
+    ) -> bool
+        terminates?
+    {
+        res.call_args_first = match first <= 65535 {
+            true -> (first as u16),
+            _ -> 65535u16
+        };
+        res.call_args_count = match cnt <= 65535 {
+            true -> (cnt as u16),
+            _ -> 65535u16
+        };
         true
     }
 
-    machine add_opd(kind: u8, val: u64, other: u64, imm: u64, res: @mutable InstOperands) -> bool terminates? {
+    machine add_opd(
+        kind: u8,
+        val: u64,
+        other: u64,
+        imm: u64,
+        res: @mutable InstOperands
+    ) -> bool
+        terminates?
+    {
         transition kind {
-            1 -> add_val(val, res),                             // OPD_VAL
-            2 -> add_val(val, res),                             // OPD_VAL_OPT
-            3 -> add_place(val, false, false, res),             // OPD_PLACE_REG
-            4 -> add_place(val, true, false, res),              // OPD_PLACE_ADDR
-            5 -> add_block(val, res),                           // OPD_BLOCK
-            6 -> set_call_args(val, imm, res),                  // OPD_CALL_ARGS_CALL (arg1=first, imm=cnt)
-            7 -> set_call_args(val, other, res),                // OPD_CALL_ARGS_CASE (arg0=first, arg1=cnt)
-            8 -> set_call_args(val, 2, res),                    // OPD_CALL_ARGS_CAS (arg1=first, cnt=2)
-            9 -> set_call_args(val, imm & 255, res),            // OPD_CALL_ARGS_IND (arg1=first, imm&255=cnt)
+            1 -> add_val(val, res), // OPD_VAL
+            2 -> add_val(val, res), // OPD_VAL_OPT
+            3 -> add_place(val, false, false, res), // OPD_PLACE_REG
+            4 -> add_place(val, true, false, res), // OPD_PLACE_ADDR
+            5 -> add_block(val, res), // OPD_BLOCK
+            6 -> set_call_args(val, imm, res), // OPD_CALL_ARGS_CALL (arg1=first, imm=cnt)
+            7 -> set_call_args(val, other, res), // OPD_CALL_ARGS_CASE (arg0=first, arg1=cnt)
+            8 -> set_call_args(val, 2, res), // OPD_CALL_ARGS_CAS (arg1=first, cnt=2)
+            9 -> set_call_args(val, imm & 255, res), // OPD_CALL_ARGS_IND (arg1=first, imm&255=cnt)
             _ -> true
         }
     }
 
-    machine add_imm(kind: u8, imm: u64, res: @mutable InstOperands) -> bool terminates? {
+    machine add_imm(
+        kind: u8,
+        imm: u64,
+        res: @mutable InstOperands
+    ) -> bool
+        terminates?
+    {
         transition kind {
-            1 -> add_val(imm, res),                             // IMM_VAL
-            2 -> add_val(imm >> 8, res),                        // IMM_VAL_HI8_OPT
-            3 -> match |fir|::simd_pk_shape(imm & 255) == 4 {   // IMM_SIMD_PK_VAL2
-                true -> add_val(imm >> 8, res),
-                _ -> true
-            },
+            1 -> add_val(imm, res), // IMM_VAL
+            2 -> add_val(imm >> 8, res), // IMM_VAL_HI8_OPT
+            3 ->
+                match |psi|::simd_pk_shape(imm & 255) == 4 { // IMM_SIMD_PK_VAL2
+                    true -> add_val(imm >> 8, res),
+                    _ -> true
+                },
             4 -> (add_val((imm >> 16) & 65535, res) && add_val(imm & 65535, res)), // IMM_SUBSLICE_VALS
-            5 -> add_block(imm, res),                           // IMM_BLOCK
+            5 -> add_block(imm, res), // IMM_BLOCK
             _ -> true
         }
     }

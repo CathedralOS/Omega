@@ -6,16 +6,16 @@ Owns AArch64 NEON/SIMD and checked byte-observation instruction emitters
 lifted out of `emit_arm64.omg` (`emit_simd_*`, `emit_pk_*`, `emit_byte_obs_a64`).
 */
 
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use representations/output_buffer.omg as obuf;
 use representations/regalloc_plan.omg as ra;
 use pipeline/03_emit/05_machine-program-to-verified-image/a64_enc.omg as enc;
 
 public machine emit_simd_splat(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     plan: @|ra|::RegAllocPlan,
     pc: u64,
-    inst: |fir|::Inst,
+    inst: |psi|::Inst,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool
     terminates?
@@ -27,8 +27,8 @@ public machine emit_simd_splat(
     };
     let r0: u8 = |ra|::get_val_reg(plan, inst.arg0);
     let is_fp0: bool = inst.arg0 > 0 && inst.arg0 < 1024 && (plan.val_flags[inst.arg0] & |ra|::VF_FLOAT) != 0;
-    let ety: u16 = |fir|::simd_elem_ty_of(inst.type_id);
-    let ebytes: u64 = |fir|::scalar_byte_size(ety);
+    let ety: u16 = |psi|::simd_elem_ty_of(inst.type_id);
+    let ebytes: u64 = |psi|::scalar_byte_size(ety);
     let ok_dup: bool = match {
         r0 != |ra|::REG_NONE && is_fp0 ->
             |enc|::emit_word(
@@ -67,10 +67,10 @@ public machine emit_simd_splat(
     }
 }
 public machine emit_simd_ld(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     plan: @|ra|::RegAllocPlan,
     pc: u64,
-    inst: |fir|::Inst,
+    inst: |psi|::Inst,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool
     terminates?
@@ -83,10 +83,10 @@ public machine emit_simd_ld(
     }
 }
 public machine emit_simd_st(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     plan: @|ra|::RegAllocPlan,
     pc: u64,
-    inst: |fir|::Inst,
+    inst: |psi|::Inst,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool
     terminates?
@@ -101,7 +101,7 @@ public machine emit_simd_st(
 public machine emit_simd_bin(
     plan: @|ra|::RegAllocPlan,
     pc: u64,
-    inst: |fir|::Inst,
+    inst: |psi|::Inst,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool
     terminates?
@@ -121,8 +121,8 @@ public machine emit_simd_bin(
         true -> (r1 as u32),
         _ -> |enc|::REG_V31
     };
-    let ety: u16 = |fir|::simd_elem_ty_of(inst.type_id);
-    let is_f64: bool = ety == |fir|::TY_F64;
+    let ety: u16 = |psi|::simd_elem_ty_of(inst.type_id);
+    let is_f64: bool = ety == |psi|::TY_F64;
     let op_w: u32 = match inst.imm {
         0 -> |enc|::enc_add_v8h(vd, vn, vm),
         1 -> |enc|::enc_sub_v8h(vd, vn, vm),
@@ -167,7 +167,7 @@ public machine emit_simd_bin(
 public machine emit_simd_un(
     plan: @|ra|::RegAllocPlan,
     pc: u64,
-    inst: |fir|::Inst,
+    inst: |psi|::Inst,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool
     terminates?
@@ -209,10 +209,10 @@ public machine emit_simd_un(
     }
 }
 public machine emit_simd_lane(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     plan: @|ra|::RegAllocPlan,
     pc: u64,
-    inst: |fir|::Inst,
+    inst: |psi|::Inst,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool
     terminates?
@@ -237,11 +237,11 @@ public machine emit_simd_lane(
             };
             let r1: u8 = |ra|::get_val_reg(plan, inst.arg1);
             let is_fp1: bool = inst.arg1 > 0 && inst.arg1 < 1024 && (plan.val_flags[inst.arg1] & |ra|::VF_FLOAT) != 0;
-            let ety: u16 = |fir|::simd_elem_ty_of(inst.type_id);
-            let ebytes: u64 = |fir|::scalar_byte_size(ety);
+            let ety: u16 = |psi|::simd_elem_ty_of(inst.type_id);
+            let ebytes: u64 = |psi|::scalar_byte_size(ety);
             let ok_op: bool = ok0 && |enc|::a64_mov_v16b(vd, vn, out) && match is_fp1 {
                 true -> {
-                    let is_f64: bool = ety == |fir|::TY_F64;
+                    let is_f64: bool = ety == |psi|::TY_F64;
                     let vs: u32 = match r1 != |ra|::REG_NONE {
                         true -> (r1 as u32),
                         _ -> |enc|::REG_V31
@@ -283,7 +283,7 @@ public machine emit_simd_lane(
             let is_fp: bool = |ra|::is_scalar_float_type(inst.type_id);
             transition is_fp {
                 true -> {
-                    let is_f64: bool = inst.type_id == |fir|::TY_F64;
+                    let is_f64: bool = inst.type_id == |psi|::TY_F64;
                     let vd: u32 = match dr != |ra|::REG_NONE {
                         true -> (dr as u32),
                         _ -> |enc|::REG_V7
@@ -302,7 +302,7 @@ public machine emit_simd_lane(
                         true -> (dr as u32),
                         _ -> |enc|::REG_X16
                     };
-                    let ebytes: u64 = |fir|::scalar_byte_size(inst.type_id);
+                    let ebytes: u64 = |psi|::scalar_byte_size(inst.type_id);
                     let w: u32 = match ebytes {
                         1 -> (234961920u32 | ((lidx & 15) << 17) | ((vn & 31) << 5) | (rd & 31)), // umov wd, vn.b[lidx]
                         4 -> (235158528u32 | ((lidx & 3) << 19) | ((vn & 31) << 5) | (rd & 31)), // umov wd, vn.s[lidx]
@@ -324,7 +324,7 @@ public machine emit_simd_lane(
 public machine emit_simd_packed(
     plan: @|ra|::RegAllocPlan,
     pc: u64,
-    inst: |fir|::Inst,
+    inst: |psi|::Inst,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool
     terminates?
@@ -338,7 +338,7 @@ public machine emit_simd_packed(
 machine emit_packed_operation(
     plan: @|ra|::RegAllocPlan,
     pc: u64,
-    inst: |fir|::Inst,
+    inst: |psi|::Inst,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool
     terminates?
@@ -393,7 +393,7 @@ machine pk_shape(
 ) -> u64
     terminates?
 {
-    let s: u64 = |fir|::simd_pk_shape(pk);
+    let s: u64 = |psi|::simd_pk_shape(pk);
     transition s > 0 {
         true -> s,
         _ ->
@@ -1218,10 +1218,10 @@ machine emit_pk_tbl2(
 }
 // Generic AoS <-> SoA structure load/store primitives (OP_SIMD_PACKED_MEM = 106).
 public machine emit_simd_packed_mem(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     plan: @|ra|::RegAllocPlan,
     pc: u64,
-    inst: |fir|::Inst,
+    inst: |psi|::Inst,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool
     terminates?
@@ -1246,10 +1246,10 @@ public machine emit_simd_packed_mem(
 // OP_BYTE_OBS (177): evaluate no_nul(1), valid_utf8(2), ascii_only(4), non_empty(8) on slice ValId arg0.
 // Scratch registers only: x9 (base), x10 (len), x11 (cur), x12 (byte/tmp), x16 (result).
 public machine emit_byte_obs_a64(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     plan: @|ra|::RegAllocPlan,
     pc: u64,
-    inst: |fir|::Inst,
+    inst: |psi|::Inst,
     out: @mutable |obuf|::OutputBuffer
 ) -> bool
     terminates?

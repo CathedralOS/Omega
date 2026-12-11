@@ -2,84 +2,188 @@
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use representations/mono_core.omg as mcor;
 
 // Intern a ProgramArena TypeEntry when a monomorphized struct field is an array or slice so downstream
 // field-array indexing (`Box<u64>.arr[1] = 222`) and `find_data_field` read its element type & length.
 
-public machine intern_mono_member_tid(prog: @mutable |pops|::ProgramArena, rt: |mcor|::ResolvedType, byte_sz: u64, fal: u64) -> u16 terminates? {
+public machine intern_mono_member_tid(
+    prog: @mutable |pops|::ProgramArena,
+    rt: |mcor|::ResolvedType,
+    byte_sz: u64,
+    fal: u64
+) -> u16
+    terminates?
+{
     transition {
-        rt.type_id == |fir|::TY_ARRAY && rt.array_len > 0 -> do_arr(prog, rt, byte_sz, fal),
-        rt.type_id == |fir|::TY_SLICE -> do_sl(prog, rt),
+        rt.type_id == |psi|::TY_ARRAY && rt.array_len > 0 -> do_arr(prog, rt, byte_sz, fal),
+        rt.type_id == |psi|::TY_SLICE -> do_sl(prog, rt),
         _ -> rt.type_id
     }
-    machine elem_arena_tid(prog: @mutable |pops|::ProgramArena, et: u16) -> u16 terminates? {
-        let dd: u64 = |fir|::data_decl_id(et);
+    machine elem_arena_tid(
+        prog: @mutable |pops|::ProgramArena,
+        et: u16
+    ) -> u16
+        terminates?
+    {
+        let dd: u64 = |psi|::data_decl_id(et);
         transition {
             et > 0 && et < 31 -> et,
-            |fir|::is_data_type(et) && dd > 0 && dd < |arena|::MAX_DECLS -> intern_data_et(prog, dd),
+            |psi|::is_data_type(et) && dd > 0 && dd < |arena|::MAX_DECLS -> intern_data_et(prog, dd),
             _ -> 0
         }
     }
-    machine intern_data_et(prog: @mutable |pops|::ProgramArena, dd: u64) -> u16
-    requires dd < |arena|::MAX_DECLS terminates? {
+    machine intern_data_et(
+        prog: @mutable |pops|::ProgramArena,
+        dd: u64
+    ) -> u16
+        requires dd < |arena|::MAX_DECLS
+        terminates?
+    {
         let d: |ptab|::Decl = prog.decls[dd];
-        let k: u8 = match (d.flags & |arena|::FLAG_IS_SUM) != 0 { true -> |arena|::TYK_SUM, _ -> |arena|::TYK_RECORD };
+        let k: u8 = match (d.flags & |arena|::FLAG_IS_SUM) != 0 {
+            true -> |arena|::TYK_SUM,
+            _ -> |arena|::TYK_RECORD
+        };
         let lfl: u8 = match (d.flags & |arena|::FLAG_IS_SUM) == 0 && d.contract_count == 0 && d.req_count == 0 {
             true -> |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID,
             _ -> 0
         };
-        |arena|::intern_type(prog, |ptab|::TypeEntry {
-            kind: k, flags: 0, layout_flags: lfl, copy_kind: d.copy_kind, lifetime_id: 0,
-            elem_ty: 0, decl_id: dd, array_len: 0, bit_width: 0, byte_size: d.byte_size, align: d.align
-        })
+        |arena|::intern_type(
+            prog,
+            |ptab|::TypeEntry {
+                kind: k,
+                flags: 0,
+                layout_flags: lfl,
+                copy_kind: d.copy_kind,
+                lifetime_id: 0,
+                elem_ty: 0,
+                decl_id: dd,
+                array_len: 0,
+                bit_width: 0,
+                byte_size: d.byte_size,
+                align: d.align
+            }
+        )
     }
-    machine do_arr(prog: @mutable |pops|::ProgramArena, rt: |mcor|::ResolvedType, byte_sz: u64, fal: u64) -> u16 terminates? {
+    machine do_arr(
+        prog: @mutable |pops|::ProgramArena,
+        rt: |mcor|::ResolvedType,
+        byte_sz: u64,
+        fal: u64
+    ) -> u16
+        terminates?
+    {
         let et_idx: u16 = elem_arena_tid(prog, rt.elem_type);
-        let al: u64 = match fal > 0 { true -> fal, _ -> 1 };
+        let al: u64 = match fal > 0 {
+            true -> fal,
+            _ -> 1
+        };
         transition et_idx > 0 && (et_idx as u64) < |arena|::MAX_TYPES {
             true -> mk_arr(prog, rt, et_idx, byte_sz, al),
             _ -> rt.type_id
         }
     }
-    machine mk_arr(prog: @mutable |pops|::ProgramArena, rt: |mcor|::ResolvedType, et_idx: u16, byte_sz: u64, al: u64) -> u16
-    requires (et_idx as u64) < |arena|::MAX_TYPES terminates? {
+    machine mk_arr(
+        prog: @mutable |pops|::ProgramArena,
+        rt: |mcor|::ResolvedType,
+        et_idx: u16,
+        byte_sz: u64,
+        al: u64
+    ) -> u16
+        requires (et_idx as u64) < |arena|::MAX_TYPES
+        terminates?
+    {
         let lfl: u8 = prog.types[et_idx as u64].layout_flags;
-        let tid: u16 = |arena|::intern_type(prog, |ptab|::TypeEntry {
-            kind: |arena|::TYK_ARRAY, flags: 0, layout_flags: lfl, copy_kind: rt.copy_kind, lifetime_id: 0,
-            elem_ty: et_idx, decl_id: 0, array_len: rt.array_len, bit_width: 0, byte_size: byte_sz, align: al
-        });
-        match tid > 0 { true -> tid, _ -> rt.type_id }
+        let tid: u16 = |arena|::intern_type(
+            prog,
+            |ptab|::TypeEntry {
+                kind: |arena|::TYK_ARRAY,
+                flags: 0,
+                layout_flags: lfl,
+                copy_kind: rt.copy_kind,
+                lifetime_id: 0,
+                elem_ty: et_idx,
+                decl_id: 0,
+                array_len: rt.array_len,
+                bit_width: 0,
+                byte_size: byte_sz,
+                align: al
+            }
+        );
+        match tid > 0 {
+            true -> tid,
+            _ -> rt.type_id
+        }
     }
-    machine do_sl(prog: @mutable |pops|::ProgramArena, rt: |mcor|::ResolvedType) -> u16 terminates? {
+    machine do_sl(
+        prog: @mutable |pops|::ProgramArena,
+        rt: |mcor|::ResolvedType
+    ) -> u16
+        terminates?
+    {
         let et_idx: u16 = elem_arena_tid(prog, rt.elem_type);
         transition et_idx > 0 && (et_idx as u64) < |arena|::MAX_TYPES {
             true -> mk_sl(prog, rt, et_idx),
             _ -> rt.type_id
         }
     }
-    machine mk_sl(prog: @mutable |pops|::ProgramArena, rt: |mcor|::ResolvedType, et_idx: u16) -> u16
-    requires (et_idx as u64) < |arena|::MAX_TYPES terminates? {
-        let tid: u16 = |arena|::intern_type(prog, |ptab|::TypeEntry {
-            kind: |arena|::TYK_SLICE, flags: 0, layout_flags: |arena|::TYF_NO_PADDING, copy_kind: rt.copy_kind, lifetime_id: 0,
-            elem_ty: et_idx, decl_id: 0, array_len: 0, bit_width: 0, byte_size: 16, align: 8
-        });
-        match tid > 0 { true -> tid, _ -> rt.type_id }
+    machine mk_sl(
+        prog: @mutable |pops|::ProgramArena,
+        rt: |mcor|::ResolvedType,
+        et_idx: u16
+    ) -> u16
+        requires (et_idx as u64) < |arena|::MAX_TYPES
+        terminates?
+    {
+        let tid: u16 = |arena|::intern_type(
+            prog,
+            |ptab|::TypeEntry {
+                kind: |arena|::TYK_SLICE,
+                flags: 0,
+                layout_flags: |arena|::TYF_NO_PADDING,
+                copy_kind: rt.copy_kind,
+                lifetime_id: 0,
+                elem_ty: et_idx,
+                decl_id: 0,
+                array_len: 0,
+                bit_width: 0,
+                byte_size: 16,
+                align: 8
+            }
+        );
+        match tid > 0 {
+            true -> tid,
+            _ -> rt.type_id
+        }
     }
 }
 
 // Advance one arg in a TFRM_APP_ARGS frame (acyclic helper).
 
-public machine tws_step_data_fields(prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, stk: @mutable |mcor|::TypeWorkStack) terminates? {
+public machine tws_step_data_fields(
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    stk: @mutable |mcor|::TypeWorkStack
+)
+    terminates?
+{
     let sp: u64 = stk.sp;
     transition sp > 0 && sp <= 24 {
         true -> do_df(prog, mono, stk, sp - 1),
         _ -> |mcor|::tws_fail(mono, stk, 0, 0)
     }
 
-    machine do_df(prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, stk: @mutable |mcor|::TypeWorkStack, top: u64)
-    requires top < 24 terminates? {
+    machine do_df(
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        stk: @mutable |mcor|::TypeWorkStack,
+        top: u64
+    )
+        requires top < 24
+        terminates?
+    {
         let f: |mcor|::TypeFrame = stk.frames[top];
         let tdid: u64 = f.u0;
         let new_did: u64 = f.u1;
@@ -91,28 +195,57 @@ public machine tws_step_data_fields(prog: @mutable |pops|::ProgramArena, mono: @
         }
     }
 
-    machine check_k(prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, stk: @mutable |mcor|::TypeWorkStack, top: u64, tdid: u64, new_did: u64, new_mid: u64, k: u64)
-    requires top < 24, tdid < |arena|::MAX_DECLS, new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS terminates? {
+    machine check_k(
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        stk: @mutable |mcor|::TypeWorkStack,
+        top: u64,
+        tdid: u64,
+        new_did: u64,
+        new_mid: u64,
+        k: u64
+    )
+        requires top < 24, tdid < |arena|::MAX_DECLS, new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS
+        terminates?
+    {
         let td: |ptab|::Decl = prog.decls[tdid];
         let have_val: bool = stk.val.ok;
         let nfm: u64 = stk.frames[top].u4;
         transition {
-            have_val && k < td.member_count && td.first_member < |arena|::MAX_MEMBERS && k < |arena|::MAX_MEMBERS && td.first_member + k < |arena|::MAX_MEMBERS && nfm < |arena|::MAX_MEMBERS && nfm + k < |arena|::MAX_MEMBERS
-                -> record_field(prog, mono, stk, top, td.first_member + k, nfm + k, td.member_count),
-            k < td.member_count && td.first_member < |arena|::MAX_MEMBERS && k < |arena|::MAX_MEMBERS && td.first_member + k < |arena|::MAX_MEMBERS -> request_field(prog, stk, top, td.first_member + k),
+            have_val && k < td.member_count && td.first_member < |arena|::MAX_MEMBERS && k < |arena|::MAX_MEMBERS && td.first_member + k < |arena|::MAX_MEMBERS && nfm < |arena|::MAX_MEMBERS && nfm + k < |arena|::MAX_MEMBERS ->
+                record_field(prog, mono, stk, top, td.first_member + k, nfm + k, td.member_count),
+            k < td.member_count && td.first_member < |arena|::MAX_MEMBERS && k < |arena|::MAX_MEMBERS && td.first_member + k < |arena|::MAX_MEMBERS ->
+                request_field(prog, stk, top, td.first_member + k),
             _ -> finalize_data(prog, mono, stk, top, tdid, new_did, new_mid, td.member_count)
         }
     }
 
-    machine request_field(prog: @|pops|::ProgramArena, stk: @mutable |mcor|::TypeWorkStack, top: u64, t_slot: u64)
-    requires top < 24, t_slot < |arena|::MAX_MEMBERS terminates? {
+    machine request_field(
+        prog: @|pops|::ProgramArena,
+        stk: @mutable |mcor|::TypeWorkStack,
+        top: u64,
+        t_slot: u64
+    )
+        requires top < 24, t_slot < |arena|::MAX_MEMBERS
+        terminates?
+    {
         let tm: |ptab|::Member = prog.members[t_slot];
         let sub: |mcor|::TypeSubst = stk.frames[top].sub;
         |mcor|::tws_set_res(stk, tm.type_start, tm.type_len, sub);
     }
 
-    machine record_field(prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, stk: @mutable |mcor|::TypeWorkStack, top: u64, t_slot: u64, dst_slot: u64, mc: u64)
-    requires top < 24, t_slot < |arena|::MAX_MEMBERS, dst_slot < |arena|::MAX_MEMBERS terminates? {
+    machine record_field(
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        stk: @mutable |mcor|::TypeWorkStack,
+        top: u64,
+        t_slot: u64,
+        dst_slot: u64,
+        mc: u64
+    )
+        requires top < 24, t_slot < |arena|::MAX_MEMBERS, dst_slot < |arena|::MAX_MEMBERS
+        terminates?
+    {
         let tm: |ptab|::Member = prog.members[t_slot];
         let rt: |mcor|::ResolvedType = stk.val;
         let cur_off: u64 = stk.frames[top].u5;
@@ -121,14 +254,31 @@ public machine tws_step_data_fields(prog: @mutable |pops|::ProgramArena, mono: @
         let fsz: u64 = |mcor|::type_byte_size_mono(prog, rt.type_id, rt.elem_type, rt.array_len);
         let fal: u64 = |mcor|::type_align_mono(prog, rt.type_id, rt.elem_type);
         let aligned: u64 = |arena|::align_up(cur_off, fal);
-        let next_al: u64 = match fal > max_al { true -> fal, _ -> max_al };
-        let b_nev: u64 = match rt.type_id == |fir|::TY_NEVER { true -> 1, _ -> 0 };
-        let b_nc: u64 = match rt.copy_kind != |arena|::COPY_COPY { true -> 2, _ -> 0 };
-        let b_ln: u64 = match rt.copy_kind == |arena|::COPY_LINEAR { true -> 4, _ -> 0 };
+        let next_al: u64 = match fal > max_al {
+            true -> fal,
+            _ -> max_al
+        };
+        let b_nev: u64 = match rt.type_id == |psi|::TY_NEVER {
+            true -> 1,
+            _ -> 0
+        };
+        let b_nc: u64 = match rt.copy_kind != |arena|::COPY_COPY {
+            true -> 2,
+            _ -> 0
+        };
+        let b_ln: u64 = match rt.copy_kind == |arena|::COPY_LINEAR {
+            true -> 4,
+            _ -> 0
+        };
         let m_tid: u16 = intern_mono_member_tid(prog, rt, fsz, fal);
         let nm: |ptab|::Member = |ptab|::Member {
-            kind: tm.kind, type_id: m_tid, name_start: tm.name_start, name_len: tm.name_len,
-            type_start: tm.type_start, type_len: tm.type_len, byte_offset: aligned
+            kind: tm.kind,
+            type_id: m_tid,
+            name_start: tm.name_start,
+            name_len: tm.name_len,
+            type_start: tm.type_start,
+            type_len: tm.type_len,
+            byte_offset: aligned
         };
         transition aligned <= 1000000 && fsz <= 1000000 && dst_slot > 0 && dst_slot <= prog.member_count {
             true -> {
@@ -140,19 +290,47 @@ public machine tws_step_data_fields(prog: @mutable |pops|::ProgramArena, mono: @
         }
     }
 
-    machine advance_f(stk: @mutable |mcor|::TypeWorkStack, top: u64, next_off: u64, next_al: u64, next_fl: u64)
-    requires top < 24 terminates? {
+    machine advance_f(
+        stk: @mutable |mcor|::TypeWorkStack,
+        top: u64,
+        next_off: u64,
+        next_al: u64,
+        next_fl: u64
+    )
+        requires top < 24
+        terminates?
+    {
         let cur_k: u64 = stk.frames[top].u3;
-        stk.frames[top].u3 = match cur_k < |arena|::MAX_MEMBERS { true -> cur_k + 1, _ -> |arena|::MAX_MEMBERS };
+        stk.frames[top].u3 = match cur_k < |arena|::MAX_MEMBERS {
+            true -> cur_k + 1,
+            _ -> |arena|::MAX_MEMBERS
+        };
         stk.frames[top].u5 = next_off;
         stk.frames[top].u6 = next_al;
         stk.frames[top].u7 = next_fl;
-        stk.val = |mcor|::ResolvedType { type_id: 0, elem_type: 0, array_len: 0, copy_kind: 0, ok: false };
+        stk.val = |mcor|::ResolvedType {
+            type_id: 0,
+            elem_type: 0,
+            array_len: 0,
+            copy_kind: 0,
+            ok: false
+        };
         stk.mode = 1;
     }
 
-    machine finalize_data(prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, stk: @mutable |mcor|::TypeWorkStack, top: u64, tdid: u64, new_did: u64, new_mid: u64, mc: u64)
-    requires top < 24, tdid < |arena|::MAX_DECLS, new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS terminates? {
+    machine finalize_data(
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        stk: @mutable |mcor|::TypeWorkStack,
+        top: u64,
+        tdid: u64,
+        new_did: u64,
+        new_mid: u64,
+        mc: u64
+    )
+        requires top < 24, tdid < |arena|::MAX_DECLS, new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS
+        terminates?
+    {
         let f: |mcor|::TypeFrame = stk.frames[top];
         let d_fl: u8 = prog.decls[new_did].flags;
         let d_pos: u64 = prog.decls[new_did].name_start;
@@ -167,40 +345,100 @@ public machine tws_step_data_fields(prog: @mutable |pops|::ProgramArena, mono: @
         }
     }
 
-    machine commit_d(prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, stk: @mutable |mcor|::TypeWorkStack, top: u64, new_did: u64, new_mid: u64, nfm: u64, mc: u64, cur_off: u64, max_al: u64, has_nev: bool, is_copy_decl: bool, is_lin_decl: bool, aln: bool)
-    requires top < 24, new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS terminates? {
+    machine commit_d(
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        stk: @mutable |mcor|::TypeWorkStack,
+        top: u64,
+        new_did: u64,
+        new_mid: u64,
+        nfm: u64,
+        mc: u64,
+        cur_off: u64,
+        max_al: u64,
+        has_nev: bool,
+        is_copy_decl: bool,
+        is_lin_decl: bool,
+        aln: bool
+    )
+        requires top < 24, new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS
+        terminates?
+    {
         let total: u64 = |arena|::align_up(cur_off, max_al);
         let eff_ck: u8 = match is_lin_decl || aln {
             true -> |arena|::COPY_LINEAR,
-            _ -> match is_copy_decl { true -> |arena|::COPY_COPY, _ -> |arena|::COPY_AFFINE }
+            _ ->
+                match is_copy_decl {
+                    true -> |arena|::COPY_COPY,
+                    _ -> |arena|::COPY_AFFINE
+                }
         };
         prog.decls[new_did].first_member = nfm;
         prog.decls[new_did].member_count = mc;
         prog.decls[new_did].byte_size = total;
         prog.decls[new_did].align = max_al;
         prog.decls[new_did].copy_kind = eff_ck;
-        let tfl: u8 = match has_nev { true -> |arena|::TYF_NEVER, _ -> 0 };
-        let tid: u16 = |arena|::intern_type(prog, |ptab|::TypeEntry {
-            kind: |arena|::TYK_RECORD, flags: tfl, layout_flags: 0, copy_kind: eff_ck, lifetime_id: 0, elem_ty: 0, decl_id: new_did,
-            array_len: 0, bit_width: 0, byte_size: total, align: max_al
-        });
+        let tfl: u8 = match has_nev {
+            true -> |arena|::TYF_NEVER,
+            _ -> 0
+        };
+        let tid: u16 = |arena|::intern_type(
+            prog,
+            |ptab|::TypeEntry {
+                kind: |arena|::TYK_RECORD,
+                flags: tfl,
+                layout_flags: 0,
+                copy_kind: eff_ck,
+                lifetime_id: 0,
+                elem_ty: 0,
+                decl_id: new_did,
+                array_len: 0,
+                bit_width: 0,
+                byte_size: total,
+                align: max_al
+            }
+        );
         mono.concrete_ty[new_mid] = tid;
-        mono.state[new_mid] = |mcor|::MONO_DONE;
+        mono.state [new_mid] = |mcor|::MONO_DONE;
         prog.mods.active_fid = stk.frames[top].saved_fid;
         stk.sp = top; // pop TFRM_DATA_FIELDS
-        |mcor|::tws_set_val(stk, |mcor|::ResolvedType { type_id: |fir|::TY_DATA_BASE + (new_did as u16), elem_type: 0, array_len: 0, copy_kind: eff_ck, ok: tid > 0 });
+        |mcor|::tws_set_val(
+            stk,
+            |mcor|::ResolvedType {
+                type_id: |psi|::TY_DATA_BASE + (new_did as u16),
+                elem_type: 0,
+                array_len: 0,
+                copy_kind: eff_ck,
+                ok: tid > 0
+            }
+        );
     }
 }
 
 // Advance one variant/field in a TFRM_SUM_FIELDS frame (acyclic helper for generic sum types).
-public machine tws_step_sum_fields(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, stk: @mutable |mcor|::TypeWorkStack) terminates? {
+public machine tws_step_sum_fields(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    stk: @mutable |mcor|::TypeWorkStack
+)
+    terminates?
+{
     let sp: u64 = stk.sp;
     transition sp > 0 && sp <= 24 {
         true -> do_sf(src, prog, mono, stk, sp - 1),
         _ -> |mcor|::tws_fail(mono, stk, 0, 0)
     }
-    machine do_sf(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, stk: @mutable |mcor|::TypeWorkStack, top: u64)
-    requires top < 24 terminates? {
+    machine do_sf(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        stk: @mutable |mcor|::TypeWorkStack,
+        top: u64
+    )
+        requires top < 24
+        terminates?
+    {
         let f: |mcor|::TypeFrame = stk.frames[top];
         let tdid: u64 = f.u0;
         let new_did: u64 = f.u1;
@@ -210,54 +448,121 @@ public machine tws_step_sum_fields(src: @[u8], prog: @mutable |pops|::ProgramAre
             _ -> |mcor|::tws_fail(mono, stk, 0, 0)
         }
     }
-    machine check_v(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, stk: @mutable |mcor|::TypeWorkStack, top: u64, tdid: u64, new_did: u64, new_mid: u64, vk: u64, fk: u64)
-    requires top < 24, tdid < |arena|::MAX_DECLS, new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS terminates? {
+    machine check_v(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        stk: @mutable |mcor|::TypeWorkStack,
+        top: u64,
+        tdid: u64,
+        new_did: u64,
+        new_mid: u64,
+        vk: u64,
+        fk: u64
+    )
+        requires top < 24, tdid < |arena|::MAX_DECLS, new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS
+        terminates?
+    {
         let td: |ptab|::Decl = prog.decls[tdid];
-        transition vk < td.member_count && td.first_member <= |arena|::MAX_VARIANTS && td.member_count <= 64 && td.first_member + td.member_count <= |arena|::MAX_VARIANTS && td.first_member + vk < |arena|::MAX_VARIANTS {
+        transition vk < td.member_count && td.first_member <= |arena|::MAX_VARIANTS && td.member_count <= 64 && td.first_member + td.member_count <= |arena|::MAX_VARIANTS
+                && td.first_member + vk < |arena|::MAX_VARIANTS {
             true -> step_v(src, prog, mono, stk, top, td.first_member + vk, fk),
             _ -> finalize_sum(prog, mono, stk, top, new_did, new_mid, td.member_count)
         }
     }
-    machine step_v(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, stk: @mutable |mcor|::TypeWorkStack, top: u64, tv_slot: u64, fk: u64)
-    requires top < 24, tv_slot < |arena|::MAX_VARIANTS terminates? {
+    machine step_v(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        stk: @mutable |mcor|::TypeWorkStack,
+        top: u64,
+        tv_slot: u64,
+        fk: u64
+    )
+        requires top < 24, tv_slot < |arena|::MAX_VARIANTS
+        terminates?
+    {
         let tv: |ptab|::Variant = prog.variants[tv_slot];
         let started: bool = (stk.frames[top].v_flags & 1) != 0;
         transition {
             !started && tv.field_count == 0 -> push_empty_v(src, prog, mono, stk, top, tv),
             !started -> init_v(prog, mono, stk, top, tv),
-            stk.val.ok && fk < tv.field_count && tv.first_field < |arena|::MAX_MEMBERS && fk < |arena|::MAX_MEMBERS && tv.first_field + fk < |arena|::MAX_MEMBERS
-                -> record_vf(prog, mono, stk, top, tv.first_field + fk),
-            fk < tv.field_count && tv.first_field < |arena|::MAX_MEMBERS && fk < |arena|::MAX_MEMBERS && tv.first_field + fk < |arena|::MAX_MEMBERS
-                -> req_vf(prog, stk, top, tv.first_field + fk),
+            stk.val.ok && fk < tv.field_count && tv.first_field < |arena|::MAX_MEMBERS && fk < |arena|::MAX_MEMBERS && tv.first_field + fk < |arena|::MAX_MEMBERS ->
+                record_vf(prog, mono, stk, top, tv.first_field + fk),
+            fk < tv.field_count && tv.first_field < |arena|::MAX_MEMBERS && fk < |arena|::MAX_MEMBERS && tv.first_field + fk < |arena|::MAX_MEMBERS ->
+                req_vf(prog, stk, top, tv.first_field + fk),
             _ -> commit_v(src, prog, mono, stk, top, tv)
         }
     }
-    machine push_empty_v(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, stk: @mutable |mcor|::TypeWorkStack, top: u64, tv: |ptab|::Variant)
-    requires top < 24 terminates? {
+    machine push_empty_v(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        stk: @mutable |mcor|::TypeWorkStack,
+        top: u64,
+        tv: |ptab|::Variant
+    )
+        requires top < 24
+        terminates?
+    {
         let f: |mcor|::TypeFrame = stk.frames[top];
-        let ev_uninh: u8 = match eval_data_case_type_guard(src, prog, f.u0, @f.sub, tv.name_start, tv.name_len) == 2 { true -> 1, _ -> 0 };
-        let nv: |ptab|::Variant = |ptab|::Variant {
-            tag: tv.tag, uninhabited: ev_uninh, name_start: tv.name_start, name_len: tv.name_len,
-            first_field: 0, field_count: 0, payload_size: 0, payload_align: 1
+        let ev_uninh: u8 = match eval_data_case_type_guard(src, prog, f.u0, @f.sub, tv.name_start, tv.name_len) == 2 {
+            true -> 1,
+            _ -> 0
         };
-        let dst_v: u64 = match f.u4 < |arena|::MAX_VARIANTS && f.u3 < |arena|::MAX_VARIANTS { true -> f.u4 + f.u3, _ -> 0 };
+        let nv: |ptab|::Variant = |ptab|::Variant {
+            tag: tv.tag,
+            uninhabited: ev_uninh,
+            name_start: tv.name_start,
+            name_len: tv.name_len,
+            first_field: 0,
+            field_count: 0,
+            payload_size: 0,
+            payload_align: 1
+        };
+        let dst_v: u64 = match f.u4 < |arena|::MAX_VARIANTS && f.u3 < |arena|::MAX_VARIANTS {
+            true -> f.u4 + f.u3,
+            _ -> 0
+        };
         transition dst_v > 0 && dst_v <= prog.variant_count && dst_v < |arena|::MAX_VARIANTS {
             true -> do_push_ev(prog, stk, top, dst_v, nv),
             _ -> |mcor|::tws_fail(mono, stk, 0, tv.name_start)
         }
-        machine do_push_ev(prog: @mutable |pops|::ProgramArena, stk: @mutable |mcor|::TypeWorkStack, top: u64, dst_v: u64, nv: |ptab|::Variant)
-        requires top < 24, dst_v < |arena|::MAX_VARIANTS terminates? {
+        machine do_push_ev(
+            prog: @mutable |pops|::ProgramArena,
+            stk: @mutable |mcor|::TypeWorkStack,
+            top: u64,
+            dst_v: u64,
+            nv: |ptab|::Variant
+        )
+            requires top < 24, dst_v < |arena|::MAX_VARIANTS
+            terminates?
+        {
             prog.variants[dst_v] = nv;
             let f: |mcor|::TypeFrame = stk.frames[top];
-            stk.frames[top].u3 = match f.u3 < 1000000 { true -> f.u3 + 1, _ -> f.u3 };
+            stk.frames[top].u3 = match f.u3 < 1000000 {
+                true -> f.u3 + 1,
+                _ -> f.u3
+            };
             stk.frames[top].u5 = 0;
-            let inh_bit: u64 = match nv.uninhabited == 0 { true -> 2, _ -> 0 };
+            let inh_bit: u64 = match nv.uninhabited == 0 {
+                true -> 2,
+                _ -> 0
+            };
             stk.frames[top].u7 = f.u7 | inh_bit;
             stk.mode = 1;
         }
     }
-    machine init_v(prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, stk: @mutable |mcor|::TypeWorkStack, top: u64, tv: |ptab|::Variant)
-    requires top < 24 terminates? {
+    machine init_v(
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        stk: @mutable |mcor|::TypeWorkStack,
+        top: u64,
+        tv: |ptab|::Variant
+    )
+        requires top < 24
+        terminates?
+    {
         let fc: u64 = tv.field_count;
         transition fc > 0 && fc < |arena|::MAX_MEMBERS && prog.member_count < |arena|::MAX_MEMBERS && prog.member_count + fc < |arena|::MAX_MEMBERS {
             true -> {
@@ -271,22 +576,45 @@ public machine tws_step_sum_fields(src: @[u8], prog: @mutable |pops|::ProgramAre
             },
             _ -> |mcor|::tws_fail(mono, stk, 0, tv.name_start)
         }
-        machine req_vf_idx(prog: @|pops|::ProgramArena, stk: @mutable |mcor|::TypeWorkStack, top: u64, slot: u64)
-        requires top < 24 terminates? {
+        machine req_vf_idx(
+            prog: @|pops|::ProgramArena,
+            stk: @mutable |mcor|::TypeWorkStack,
+            top: u64,
+            slot: u64
+        )
+            requires top < 24
+            terminates?
+        {
             transition slot < |arena|::MAX_MEMBERS {
                 true -> req_vf(prog, stk, top, slot),
-                _ -> {}
+                _ -> {
+                }
             }
         }
     }
-    machine req_vf(prog: @|pops|::ProgramArena, stk: @mutable |mcor|::TypeWorkStack, top: u64, t_slot: u64)
-    requires top < 24, t_slot < |arena|::MAX_MEMBERS terminates? {
+    machine req_vf(
+        prog: @|pops|::ProgramArena,
+        stk: @mutable |mcor|::TypeWorkStack,
+        top: u64,
+        t_slot: u64
+    )
+        requires top < 24, t_slot < |arena|::MAX_MEMBERS
+        terminates?
+    {
         let tm: |ptab|::Member = prog.members[t_slot];
         let sub: |mcor|::TypeSubst = stk.frames[top].sub;
         |mcor|::tws_set_res(stk, tm.type_start, tm.type_len, sub);
     }
-    machine record_vf(prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, stk: @mutable |mcor|::TypeWorkStack, top: u64, t_slot: u64)
-    requires top < 24, t_slot < |arena|::MAX_MEMBERS terminates? {
+    machine record_vf(
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        stk: @mutable |mcor|::TypeWorkStack,
+        top: u64,
+        t_slot: u64
+    )
+        requires top < 24, t_slot < |arena|::MAX_MEMBERS
+        terminates?
+    {
         let tm: |ptab|::Member = prog.members[t_slot];
         let rt: |mcor|::ResolvedType = stk.val;
         let cur_off: u64 = stk.frames[top].v_off;
@@ -294,14 +622,31 @@ public machine tws_step_sum_fields(src: @[u8], prog: @mutable |pops|::ProgramAre
         let fsz: u64 = |mcor|::type_byte_size_mono(prog, rt.type_id, rt.elem_type, rt.array_len);
         let fal: u64 = |mcor|::type_align_mono(prog, rt.type_id, rt.elem_type);
         let aligned: u64 = |arena|::align_up(cur_off, fal);
-        let next_al: u64 = match fal > max_al { true -> fal, _ -> max_al };
-        let b_uninh: u64 = match rt.type_id == |fir|::TY_NEVER { true -> 2, _ -> 0 };
-        let b_nc: u64 = match rt.copy_kind != |arena|::COPY_COPY { true -> 4, _ -> 0 };
-        let b_ln: u64 = match rt.copy_kind == |arena|::COPY_LINEAR { true -> 8, _ -> 0 };
+        let next_al: u64 = match fal > max_al {
+            true -> fal,
+            _ -> max_al
+        };
+        let b_uninh: u64 = match rt.type_id == |psi|::TY_NEVER {
+            true -> 2,
+            _ -> 0
+        };
+        let b_nc: u64 = match rt.copy_kind != |arena|::COPY_COPY {
+            true -> 4,
+            _ -> 0
+        };
+        let b_ln: u64 = match rt.copy_kind == |arena|::COPY_LINEAR {
+            true -> 8,
+            _ -> 0
+        };
         let m_tid: u16 = intern_mono_member_tid(prog, rt, fsz, fal);
         let nm: |ptab|::Member = |ptab|::Member {
-            kind: tm.kind, type_id: m_tid, name_start: tm.name_start, name_len: tm.name_len,
-            type_start: tm.type_start, type_len: tm.type_len, byte_offset: aligned
+            kind: tm.kind,
+            type_id: m_tid,
+            name_start: tm.name_start,
+            name_len: tm.name_len,
+            type_start: tm.type_start,
+            type_len: tm.type_len,
+            byte_offset: aligned
         };
         let dst_slot: u64 = match stk.frames[top].u6 < |arena|::MAX_MEMBERS && stk.frames[top].u5 < |arena|::MAX_MEMBERS {
             true -> stk.frames[top].u6 + stk.frames[top].u5,
@@ -311,51 +656,128 @@ public machine tws_step_sum_fields(src: @[u8], prog: @mutable |pops|::ProgramAre
             true -> write_vf(prog, stk, top, dst_slot, nm, aligned + fsz, next_al, b_uninh, b_nc, b_ln),
             _ -> |mcor|::tws_fail(mono, stk, 0, tm.name_start)
         }
-        machine write_vf(prog: @mutable |pops|::ProgramArena, stk: @mutable |mcor|::TypeWorkStack, top: u64, dst_slot: u64, nm: |ptab|::Member, next_off: u64, next_al: u64, b_uninh: u64, b_nc: u64, b_ln: u64)
-        requires top < 24, dst_slot < |arena|::MAX_MEMBERS terminates? {
+        machine write_vf(
+            prog: @mutable |pops|::ProgramArena,
+            stk: @mutable |mcor|::TypeWorkStack,
+            top: u64,
+            dst_slot: u64,
+            nm: |ptab|::Member,
+            next_off: u64,
+            next_al: u64,
+            b_uninh: u64,
+            b_nc: u64,
+            b_ln: u64
+        )
+            requires top < 24, dst_slot < |arena|::MAX_MEMBERS
+            terminates?
+        {
             prog.members[dst_slot] = nm;
             prog.member_flags[dst_slot] = 0;
             let u5_cur: u64 = stk.frames[top].u5;
-            stk.frames[top].u5 = match u5_cur < 1000000 { true -> u5_cur + 1, _ -> u5_cur };
+            stk.frames[top].u5 = match u5_cur < 1000000 {
+                true -> u5_cur + 1,
+                _ -> u5_cur
+            };
             stk.frames[top].v_off = next_off;
             stk.frames[top].v_al = next_al;
             stk.frames[top].v_flags = stk.frames[top].v_flags | b_uninh;
             stk.frames[top].u7 = stk.frames[top].u7 | b_nc | b_ln;
-            stk.val = |mcor|::ResolvedType { type_id: 0, elem_type: 0, array_len: 0, copy_kind: 0, ok: false };
+            stk.val = |mcor|::ResolvedType {
+                type_id: 0,
+                elem_type: 0,
+                array_len: 0,
+                copy_kind: 0,
+                ok: false
+            };
             stk.mode = 1;
         }
     }
-    machine commit_v(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, stk: @mutable |mcor|::TypeWorkStack, top: u64, tv: |ptab|::Variant)
-    requires top < 24 terminates? {
+    machine commit_v(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        stk: @mutable |mcor|::TypeWorkStack,
+        top: u64,
+        tv: |ptab|::Variant
+    )
+        requires top < 24
+        terminates?
+    {
         let f: |mcor|::TypeFrame = stk.frames[top];
         let g_res: u8 = eval_data_case_type_guard(src, prog, f.u0, @f.sub, tv.name_start, tv.name_len);
-        let v_uninh: u8 = match (f.v_flags & 2) != 0 || g_res == 2 { true -> 1, _ -> 0 };
+        let v_uninh: u8 = match (f.v_flags & 2) != 0 || g_res == 2 {
+            true -> 1,
+            _ -> 0
+        };
         let psz: u64 = |arena|::align_up(f.v_off, f.v_al);
         let pal: u64 = f.v_al;
         let nv: |ptab|::Variant = |ptab|::Variant {
-            tag: tv.tag, uninhabited: v_uninh, name_start: tv.name_start, name_len: tv.name_len,
-            first_field: f.u6, field_count: tv.field_count, payload_size: psz, payload_align: pal
+            tag: tv.tag,
+            uninhabited: v_uninh,
+            name_start: tv.name_start,
+            name_len: tv.name_len,
+            first_field: f.u6,
+            field_count: tv.field_count,
+            payload_size: psz,
+            payload_align: pal
         };
-        let dst_v: u64 = match f.u4 < |arena|::MAX_VARIANTS && f.u3 < |arena|::MAX_VARIANTS { true -> f.u4 + f.u3, _ -> 0 };
+        let dst_v: u64 = match f.u4 < |arena|::MAX_VARIANTS && f.u3 < |arena|::MAX_VARIANTS {
+            true -> f.u4 + f.u3,
+            _ -> 0
+        };
         transition dst_v > 0 && dst_v <= prog.variant_count && dst_v < |arena|::MAX_VARIANTS {
             true -> write_v(prog, stk, top, f, dst_v, nv, psz, pal, v_uninh),
             _ -> |mcor|::tws_fail(mono, stk, 0, tv.name_start)
         }
-        machine write_v(prog: @mutable |pops|::ProgramArena, stk: @mutable |mcor|::TypeWorkStack, top: u64, f: |mcor|::TypeFrame, dst_v: u64, nv: |ptab|::Variant, psz: u64, pal: u64, v_uninh: u8)
-        requires top < 24, dst_v < |arena|::MAX_VARIANTS terminates? {
+        machine write_v(
+            prog: @mutable |pops|::ProgramArena,
+            stk: @mutable |mcor|::TypeWorkStack,
+            top: u64,
+            f: |mcor|::TypeFrame,
+            dst_v: u64,
+            nv: |ptab|::Variant,
+            psz: u64,
+            pal: u64,
+            v_uninh: u8
+        )
+            requires top < 24, dst_v < |arena|::MAX_VARIANTS
+            terminates?
+        {
             prog.variants[dst_v] = nv;
-            stk.frames[top].u3 = match f.u3 < 1000000 { true -> f.u3 + 1, _ -> f.u3 };
+            stk.frames[top].u3 = match f.u3 < 1000000 {
+                true -> f.u3 + 1,
+                _ -> f.u3
+            };
             stk.frames[top].u5 = 0;
             stk.frames[top].v_flags = 0;
-            stk.frames[top].v_msz = match psz > f.v_msz { true -> psz, _ -> f.v_msz };
-            stk.frames[top].v_mal = match pal > f.v_mal { true -> pal, _ -> f.v_mal };
-            let inh_bit: u64 = match v_uninh == 0 { true -> 2, _ -> 0 };
+            stk.frames[top].v_msz = match psz > f.v_msz {
+                true -> psz,
+                _ -> f.v_msz
+            };
+            stk.frames[top].v_mal = match pal > f.v_mal {
+                true -> pal,
+                _ -> f.v_mal
+            };
+            let inh_bit: u64 = match v_uninh == 0 {
+                true -> 2,
+                _ -> 0
+            };
             stk.frames[top].u7 = f.u7 | inh_bit;
             stk.mode = 1;
         }
     }
-    machine finalize_sum(prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, stk: @mutable |mcor|::TypeWorkStack, top: u64, new_did: u64, new_mid: u64, vc: u64)
-    requires top < 24, new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS terminates? {
+    machine finalize_sum(
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        stk: @mutable |mcor|::TypeWorkStack,
+        top: u64,
+        new_did: u64,
+        new_mid: u64,
+        vc: u64
+    )
+        requires top < 24, new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS
+        terminates?
+    {
         let f: |mcor|::TypeFrame = stk.frames[top];
         let d_fl: u8 = prog.decls[new_did].flags;
         let d_pos: u64 = prog.decls[new_did].name_start;
@@ -369,73 +791,174 @@ public machine tws_step_sum_fields(src: @[u8], prog: @mutable |pops|::ProgramAre
             _ -> commit_sum_d(prog, mono, stk, top, new_did, new_mid, f.u4, vc, f.v_msz, f.v_mal, any_inh, is_copy_decl, is_lin_decl, aln)
         }
     }
-    machine commit_sum_d(prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, stk: @mutable |mcor|::TypeWorkStack, top: u64, new_did: u64, new_mid: u64, nvf: u64, vc: u64, max_sz: u64, max_al: u64, any_inh: bool, is_copy_decl: bool, is_lin_decl: bool, aln: bool)
-    requires top < 24, new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS terminates? {
-        let eff_al: u64 = match max_al == 0 { true -> 1, _ -> max_al };
+    machine commit_sum_d(
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        stk: @mutable |mcor|::TypeWorkStack,
+        top: u64,
+        new_did: u64,
+        new_mid: u64,
+        nvf: u64,
+        vc: u64,
+        max_sz: u64,
+        max_al: u64,
+        any_inh: bool,
+        is_copy_decl: bool,
+        is_lin_decl: bool,
+        aln: bool
+    )
+        requires top < 24, new_did < |arena|::MAX_DECLS, new_mid < |mcor|::MAX_MONOS
+        terminates?
+    {
+        let eff_al: u64 = match max_al == 0 {
+            true -> 1,
+            _ -> max_al
+        };
         let p_base: u64 = |arena|::align_up(1, eff_al);
         let total: u64 = match max_sz == 0 {
             true -> 1,
-            _ -> match p_base <= 64 && max_sz <= 1000000 { true -> |arena|::align_up(p_base + max_sz, eff_al), _ -> 1 }
+            _ ->
+                match p_base <= 64 && max_sz <= 1000000 {
+                    true -> |arena|::align_up(p_base + max_sz, eff_al),
+                    _ -> 1
+                }
         };
         let eff_ck: u8 = match is_lin_decl || aln {
             true -> |arena|::COPY_LINEAR,
-            _ -> match is_copy_decl { true -> |arena|::COPY_COPY, _ -> |arena|::COPY_AFFINE }
+            _ ->
+                match is_copy_decl {
+                    true -> |arena|::COPY_COPY,
+                    _ -> |arena|::COPY_AFFINE
+                }
         };
         match max_sz > 0 && p_base <= 64 && nvf <= |arena|::MAX_VARIANTS && vc <= 64 && nvf + vc <= |arena|::MAX_VARIANTS {
             true -> rebase_all_v(prog, nvf, vc, 0, p_base),
-            _ -> {}
+            _ -> {
+            }
         };
         prog.decls[new_did].first_member = nvf;
         prog.decls[new_did].member_count = vc;
         prog.decls[new_did].byte_size = total;
         prog.decls[new_did].align = eff_al;
         prog.decls[new_did].copy_kind = eff_ck;
-        let tfl: u8 = match !any_inh && vc > 0 { true -> |arena|::TYF_NEVER, _ -> 0 };
-        let tid: u16 = |arena|::intern_type(prog, |ptab|::TypeEntry {
-            kind: |arena|::TYK_SUM, flags: tfl, layout_flags: 0, copy_kind: eff_ck, lifetime_id: 0, elem_ty: 0, decl_id: new_did,
-            array_len: 0, bit_width: 0, byte_size: total, align: eff_al
-        });
+        let tfl: u8 = match !any_inh && vc > 0 {
+            true -> |arena|::TYF_NEVER,
+            _ -> 0
+        };
+        let tid: u16 = |arena|::intern_type(
+            prog,
+            |ptab|::TypeEntry {
+                kind: |arena|::TYK_SUM,
+                flags: tfl,
+                layout_flags: 0,
+                copy_kind: eff_ck,
+                lifetime_id: 0,
+                elem_ty: 0,
+                decl_id: new_did,
+                array_len: 0,
+                bit_width: 0,
+                byte_size: total,
+                align: eff_al
+            }
+        );
         mono.concrete_ty[new_mid] = tid;
-        mono.state[new_mid] = |mcor|::MONO_DONE;
+        mono.state [new_mid] = |mcor|::MONO_DONE;
         prog.mods.active_fid = stk.frames[top].saved_fid;
         stk.sp = top; // pop TFRM_SUM_FIELDS
-        |mcor|::tws_set_val(stk, |mcor|::ResolvedType { type_id: |fir|::TY_DATA_BASE + (new_did as u16), elem_type: 0, array_len: 0, copy_kind: eff_ck, ok: tid > 0 });
+        |mcor|::tws_set_val(
+            stk,
+            |mcor|::ResolvedType {
+                type_id: |psi|::TY_DATA_BASE + (new_did as u16),
+                elem_type: 0,
+                array_len: 0,
+                copy_kind: eff_ck,
+                ok: tid > 0
+            }
+        );
     }
-    machine rebase_all_v(prog: @mutable |pops|::ProgramArena, fv: u64, vc: u64, vk: u64, base_off: u64)
-    requires fv <= |arena|::MAX_VARIANTS, vc <= 64, fv + vc <= |arena|::MAX_VARIANTS, base_off <= 64 terminates? {
+    machine rebase_all_v(
+        prog: @mutable |pops|::ProgramArena,
+        fv: u64,
+        vc: u64,
+        vk: u64,
+        base_off: u64
+    )
+        requires fv <= |arena|::MAX_VARIANTS, vc <= 64, fv + vc <= |arena|::MAX_VARIANTS, base_off <= 64
+        terminates?
+    {
         transition vk < vc && fv + vk < |arena|::MAX_VARIANTS {
             true -> step_rb(prog, fv, vc, vk, fv + vk, base_off),
-            _ -> {}
+            _ -> {
+            }
         }
-        machine step_rb(prog: @mutable |pops|::ProgramArena, fv: u64, vc: u64, vk: u64, v_slot: u64, base_off: u64)
-        requires fv <= |arena|::MAX_VARIANTS, vc <= 64, fv + vc <= |arena|::MAX_VARIANTS, vk < vc, v_slot < |arena|::MAX_VARIANTS, base_off <= 64 terminates? {
+        machine step_rb(
+            prog: @mutable |pops|::ProgramArena,
+            fv: u64,
+            vc: u64,
+            vk: u64,
+            v_slot: u64,
+            base_off: u64
+        )
+            requires fv <= |arena|::MAX_VARIANTS, vc <= 64, fv + vc <= |arena|::MAX_VARIANTS, vk < vc, v_slot < |arena|::MAX_VARIANTS, base_off <= 64
+            terminates?
+        {
             let v: |ptab|::Variant = prog.variants[v_slot];
             match v.first_field <= |arena|::MAX_MEMBERS && v.field_count <= |arena|::MAX_MEMBERS && v.first_field + v.field_count <= |arena|::MAX_MEMBERS {
                 true -> rb_fields(prog, v.first_field, v.field_count, 0, base_off),
-                _ -> {}
+                _ -> {
+                }
             };
             rebase_all_v(prog, fv, vc, vk + 1, base_off)
         }
-        machine rb_fields(prog: @mutable |pops|::ProgramArena, ff: u64, fc: u64, fk: u64, base_off: u64)
-        requires ff <= |arena|::MAX_MEMBERS, fc <= |arena|::MAX_MEMBERS, ff + fc <= |arena|::MAX_MEMBERS, base_off <= 64 terminates? {
+        machine rb_fields(
+            prog: @mutable |pops|::ProgramArena,
+            ff: u64,
+            fc: u64,
+            fk: u64,
+            base_off: u64
+        )
+            requires ff <= |arena|::MAX_MEMBERS, fc <= |arena|::MAX_MEMBERS, ff + fc <= |arena|::MAX_MEMBERS, base_off <= 64
+            terminates?
+        {
             transition fk < fc && ff + fk < |arena|::MAX_MEMBERS {
                 true -> do_rbf(prog, ff, fc, fk, ff + fk, base_off),
-                _ -> {}
+                _ -> {
+                }
             }
         }
-        machine do_rbf(prog: @mutable |pops|::ProgramArena, ff: u64, fc: u64, fk: u64, ms: u64, base_off: u64)
-        requires ff <= |arena|::MAX_MEMBERS, fc <= |arena|::MAX_MEMBERS, ff + fc <= |arena|::MAX_MEMBERS, fk < fc, ms < |arena|::MAX_MEMBERS, base_off <= 64 terminates? {
+        machine do_rbf(
+            prog: @mutable |pops|::ProgramArena,
+            ff: u64,
+            fc: u64,
+            fk: u64,
+            ms: u64,
+            base_off: u64
+        )
+            requires ff <= |arena|::MAX_MEMBERS, fc <= |arena|::MAX_MEMBERS, ff + fc <= |arena|::MAX_MEMBERS, fk < fc, ms < |arena|::MAX_MEMBERS, base_off <= 64
+            terminates?
+        {
             let cur: u64 = prog.members[ms].byte_offset;
-            prog.members[ms].byte_offset = match cur <= 1000000 { true -> cur + base_off, _ -> cur };
+            prog.members[ms].byte_offset = match cur <= 1000000 {
+                true -> cur + base_off,
+                _ -> cur
+            };
             rb_fields(prog, ff, fc, fk + 1, base_off)
         }
     }
 }
 
 // Return true when `tid` is an open generic type-parameter placeholder (synthetic DECL_DATA with name_len == 0).
-public machine is_placeholder_ty(prog: @|pops|::ProgramArena, tid: u16) -> bool terminates? {
-    let b: u16 = |fir|::strip_domains(prog, tid);
-    let did: u64 = match |fir|::is_data_type(b) { true -> |fir|::data_decl_id(b), _ -> 0 };
+public machine is_placeholder_ty(
+    prog: @|pops|::ProgramArena,
+    tid: u16
+) -> bool
+    terminates?
+{
+    let b: u16 = |psi|::strip_domains(prog, tid);
+    let did: u64 = match |psi|::is_data_type(b) {
+        true -> |psi|::data_decl_id(b),
+        _ -> 0
+    };
     did > 0 && did < |arena|::MAX_DECLS && prog.decls[did].name_len == 0 && prog.decls[did].mono_origin_decl == 0
 }
 
@@ -456,20 +979,54 @@ data SpanSE [copy] {
     e: u64;
 }
 
-machine parse_case_guard_disj(src: @[u8], s0: u64, e0: u64) -> CaseGuardDisj terminates? {
-    let empty: CaseGuardDisj = CaseGuardDisj { is_case_guard: false, case_s: 0, case_l: 0, has_ty_eq: false, gp_s: 0, gp_l: 0, rhs_s: 0, rhs_l: 0 };
+machine parse_case_guard_disj(
+    src: @[u8],
+    s0: u64,
+    e0: u64
+) -> CaseGuardDisj
+    terminates?
+{
+    let empty: CaseGuardDisj = CaseGuardDisj {
+        is_case_guard: false,
+        case_s: 0,
+        case_l: 0,
+        has_ty_eq: false,
+        gp_s: 0,
+        gp_l: 0,
+        rhs_s: 0,
+        rhs_l: 0
+    };
     transition s0 < e0 && e0 <= src.length {
         true -> run(src, s0, e0, empty),
         _ -> empty
     }
-    machine strip_outer(src: @[u8], s: u64, e: u64, depth: u64) -> SpanSE
-    requires s <= e, e <= src.length terminates? {
+    machine strip_outer(
+        src: @[u8],
+        s: u64,
+        e: u64,
+        depth: u64
+    ) -> SpanSE
+        requires s <= e, e <= src.length
+        terminates?
+    {
         let a0: u64 = |mcor|::trim_start(src, s, e);
-        let a: u64 = match a0 >= s && a0 <= e { true -> a0, _ -> e };
+        let a: u64 = match a0 >= s && a0 <= e {
+            true -> a0,
+            _ -> e
+        };
         let b0: u64 = |mcor|::trim_end(src, a, e);
-        let b: u64 = match b0 >= a && b0 <= e { true -> b0, _ -> a };
-        let b1: u64 = match b > 0 { true -> b - 1, _ -> 0 };
-        let a1: u64 = match a < b { true -> a + 1, _ -> b };
+        let b: u64 = match b0 >= a && b0 <= e {
+            true -> b0,
+            _ -> a
+        };
+        let b1: u64 = match b > 0 {
+            true -> b - 1,
+            _ -> 0
+        };
+        let a1: u64 = match a < b {
+            true -> a + 1,
+            _ -> b
+        };
         let has_pair: bool = depth < 8 && a < b1 && b <= src.length && a < src.length && b1 < src.length && src[a] == 40 && src[b1] == 41;
         let wrapped: bool = has_pair && a1 <= b1 && b1 <= src.length && matching_close(src, a1, b1, 1);
         transition wrapped && a1 <= b1 && b1 <= src.length {
@@ -477,8 +1034,15 @@ machine parse_case_guard_disj(src: @[u8], s0: u64, e0: u64) -> CaseGuardDisj ter
             _ -> SpanSE { s: a, e: b }
         }
     }
-    machine matching_close(src: @[u8], i: u64, end: u64, d: u64) -> bool
-    requires i <= end, end <= src.length terminates? {
+    machine matching_close(
+        src: @[u8],
+        i: u64,
+        end: u64,
+        d: u64
+    ) -> bool
+        requires i <= end, end <= src.length
+        terminates?
+    {
         transition {
             i >= end -> (d == 1),
             src[i] == 40 && d < 32 -> matching_close(src, i + 1, end, d + 1),
@@ -487,14 +1051,33 @@ machine parse_case_guard_disj(src: @[u8], s0: u64, e0: u64) -> CaseGuardDisj ter
             _ -> matching_close(src, i + 1, end, d)
         }
     }
-    machine find_top_op2(src: @[u8], i: u64, end: u64, b0: u8, b1: u8, d: u64) -> u64
-    requires i <= end, end <= src.length terminates? {
+    machine find_top_op2(
+        src: @[u8],
+        i: u64,
+        end: u64,
+        b0: u8,
+        b1: u8,
+        d: u64
+    ) -> u64
+        requires i <= end, end <= src.length
+        terminates?
+    {
         transition i < end && i < src.length {
             true -> step_op2(src, i, i + 1, end, b0, b1, d),
             _ -> end
         }
-        machine step_op2(src: @[u8], i: u64, i1: u64, end: u64, b0: u8, b1: u8, d: u64) -> u64
-        requires i < src.length, i1 <= end, end <= src.length terminates? {
+        machine step_op2(
+            src: @[u8],
+            i: u64,
+            i1: u64,
+            end: u64,
+            b0: u8,
+            b1: u8,
+            d: u64
+        ) -> u64
+            requires i < src.length, i1 <= end, end <= src.length
+            terminates?
+        {
             let ch: u8 = src[i];
             transition {
                 i1 >= end -> end,
@@ -505,84 +1088,208 @@ machine parse_case_guard_disj(src: @[u8], s0: u64, e0: u64) -> CaseGuardDisj ter
             }
         }
     }
-    machine parse_self_in(src: @[u8], s: u64, e: u64) -> SpanSE
-    requires s <= e, e <= src.length terminates? {
+    machine parse_self_in(
+        src: @[u8],
+        s: u64,
+        e: u64
+    ) -> SpanSE
+        requires s <= e, e <= src.length
+        terminates?
+    {
         let p: SpanSE = strip_outer(src, s, e, 0);
         let a: u64 = p.s;
         let b: u64 = p.e;
         let ab_ok: bool = a < b && b <= src.length && (b - a) > 8;
         let k_self: [u8; 4] = "self";
         let has_self: bool = ab_ok && |mcor|::span_eq_lit(src, a, 4, @k_self[..]);
-        let a4: u64 = match a < b && (b - a) > 8 && a < 1000000000 { true -> a + 4, _ -> b };
-        let after_self0: u64 = match has_self && a4 <= b && b <= src.length { true -> |mcor|::trim_start(src, a4, b), _ -> b };
-        let after_self: u64 = match after_self0 <= b { true -> after_self0, _ -> b };
-        let as1: u64 = match after_self < b && b <= src.length { true -> after_self + 1, _ -> b };
-        let as2: u64 = match as1 < b && b <= src.length { true -> as1 + 1, _ -> b };
-        let as3: u64 = match as2 < b && b <= src.length { true -> as2 + 1, _ -> b };
-        let has_in: bool = has_self && after_self < src.length && as1 < src.length && as2 < src.length && as2 < b
-            && src[after_self] == 105 && src[as1] == 110
+        let a4: u64 = match a < b && (b - a) > 8 && a < 1000000000 {
+            true -> a + 4,
+            _ -> b
+        };
+        let after_self0: u64 = match has_self && a4 <= b && b <= src.length {
+            true -> |mcor|::trim_start(src, a4, b),
+            _ -> b
+        };
+        let after_self: u64 = match after_self0 <= b {
+            true -> after_self0,
+            _ -> b
+        };
+        let as1: u64 = match after_self < b && b <= src.length {
+            true -> after_self + 1,
+            _ -> b
+        };
+        let as2: u64 = match as1 < b && b <= src.length {
+            true -> as1 + 1,
+            _ -> b
+        };
+        let as3: u64 = match as2 < b && b <= src.length {
+            true -> as2 + 1,
+            _ -> b
+        };
+        let has_in: bool = has_self && after_self < src.length && as1 < src.length && as2 < src.length && as2 < b && src[after_self] == 105 && src[as1] == 110
             && (src[as2] == 32 || src[as2] == 9 || src[as2] == 10 || src[as2] == 13);
-        let p_start0: u64 = match has_in && as3 <= b && b <= src.length { true -> |mcor|::trim_start(src, as3, b), _ -> b };
-        let p_start: u64 = match p_start0 <= b { true -> p_start0, _ -> b };
-        let cc0: u64 = match has_in && p_start < b && b <= src.length { true -> find_top_op2(src, p_start, b, 58, 58, 0), _ -> b };
-        let cc: u64 = match cc0 <= b { true -> cc0, _ -> b };
-        let cc2: u64 = match cc < b && (b - cc) > 2 && cc < 1000000000 { true -> cc + 2, _ -> b };
-        let cs0: u64 = match has_in && cc2 < b && b <= src.length { true -> |mcor|::trim_start(src, cc2, b), _ -> b };
-        let cs: u64 = match cs0 <= b { true -> cs0, _ -> b };
-        let ce0: u64 = match cs < b && b <= src.length { true -> |mcor|::trim_end(src, cs, b), _ -> cs };
-        let ce: u64 = match ce0 >= cs && ce0 <= b { true -> ce0, _ -> cs };
-        match has_in && cs < ce { true -> SpanSE { s: cs, e: ce }, _ -> SpanSE { s: 0, e: 0 } }
+        let p_start0: u64 = match has_in && as3 <= b && b <= src.length {
+            true -> |mcor|::trim_start(src, as3, b),
+            _ -> b
+        };
+        let p_start: u64 = match p_start0 <= b {
+            true -> p_start0,
+            _ -> b
+        };
+        let cc0: u64 = match has_in && p_start < b && b <= src.length {
+            true -> find_top_op2(src, p_start, b, 58, 58, 0),
+            _ -> b
+        };
+        let cc: u64 = match cc0 <= b {
+            true -> cc0,
+            _ -> b
+        };
+        let cc2: u64 = match cc < b && (b - cc) > 2 && cc < 1000000000 {
+            true -> cc + 2,
+            _ -> b
+        };
+        let cs0: u64 = match has_in && cc2 < b && b <= src.length {
+            true -> |mcor|::trim_start(src, cc2, b),
+            _ -> b
+        };
+        let cs: u64 = match cs0 <= b {
+            true -> cs0,
+            _ -> b
+        };
+        let ce0: u64 = match cs < b && b <= src.length {
+            true -> |mcor|::trim_end(src, cs, b),
+            _ -> cs
+        };
+        let ce: u64 = match ce0 >= cs && ce0 <= b {
+            true -> ce0,
+            _ -> cs
+        };
+        match has_in && cs < ce {
+            true -> SpanSE { s: cs, e: ce },
+            _ -> SpanSE { s: 0, e: 0 }
+        }
     }
-    machine run(src: @[u8], s0: u64, e0: u64, empty: CaseGuardDisj) -> CaseGuardDisj
-    requires s0 < e0, e0 <= src.length terminates? {
+    machine run(
+        src: @[u8],
+        s0: u64,
+        e0: u64,
+        empty: CaseGuardDisj
+    ) -> CaseGuardDisj
+        requires s0 < e0, e0 <= src.length
+        terminates?
+    {
         let p: SpanSE = strip_outer(src, s0, e0, 0);
         transition p.s < p.e && p.e <= src.length {
             true -> split_and(src, p.s, p.e, empty),
             _ -> empty
         }
     }
-    machine split_and(src: @[u8], a: u64, b: u64, empty: CaseGuardDisj) -> CaseGuardDisj
-    requires a < b, b <= src.length terminates? {
+    machine split_and(
+        src: @[u8],
+        a: u64,
+        b: u64,
+        empty: CaseGuardDisj
+    ) -> CaseGuardDisj
+        requires a < b, b <= src.length
+        terminates?
+    {
         let amp0: u64 = find_top_op2(src, a, b, 38, 38, 0);
-        let amp: u64 = match amp0 >= a && amp0 <= b { true -> amp0, _ -> b };
+        let amp: u64 = match amp0 >= a && amp0 <= b {
+            true -> amp0,
+            _ -> b
+        };
         let has_and: bool = b - amp > 2;
-        let lhs_e: u64 = match has_and { true -> amp, _ -> b };
+        let lhs_e: u64 = match has_and {
+            true -> amp,
+            _ -> b
+        };
         let cspan: SpanSE = parse_self_in(src, a, lhs_e);
-        let cl: u64 = match cspan.e > cspan.s { true -> cspan.e - cspan.s, _ -> 0 };
-        let rhs_p: SpanSE = match has_and && cl > 0 { true -> strip_outer(src, amp + 2, b, 0), _ -> SpanSE { s: 0, e: 0 } };
+        let cl: u64 = match cspan.e > cspan.s {
+            true -> cspan.e - cspan.s,
+            _ -> 0
+        };
+        let rhs_p: SpanSE = match has_and && cl > 0 {
+            true -> strip_outer(src, amp + 2, b, 0),
+            _ -> SpanSE { s: 0, e: 0 }
+        };
         let ra: u64 = rhs_p.s;
         let rb: u64 = rhs_p.e;
         let rb_ok: bool = has_and && ra < rb && rb <= src.length;
-        let eqp0: u64 = match rb_ok { true -> find_top_op2(src, ra, rb, 61, 61, 0), _ -> rb };
-        let eqp: u64 = match eqp0 >= ra && eqp0 <= rb { true -> eqp0, _ -> rb };
+        let eqp0: u64 = match rb_ok {
+            true -> find_top_op2(src, ra, rb, 61, 61, 0),
+            _ -> rb
+        };
+        let eqp: u64 = match eqp0 >= ra && eqp0 <= rb {
+            true -> eqp0,
+            _ -> rb
+        };
         let has_eq: bool = rb_ok && ra < eqp && (rb - eqp) > 2;
-        let gpe0: u64 = match has_eq { true -> |mcor|::trim_end(src, ra, eqp), _ -> ra };
-        let gpe: u64 = match gpe0 >= ra && gpe0 <= eqp { true -> gpe0, _ -> ra };
-        let rhs_s0: u64 = match has_eq { true -> |mcor|::trim_start(src, eqp + 2, rb), _ -> rb };
-        let rhs_s: u64 = match rhs_s0 <= rb { true -> rhs_s0, _ -> rb };
-        let rhs_e0: u64 = match has_eq && rhs_s < rb { true -> |mcor|::trim_end(src, rhs_s, rb), _ -> rhs_s };
-        let rhs_e: u64 = match rhs_e0 >= rhs_s && rhs_e0 <= rb { true -> rhs_e0, _ -> rhs_s };
+        let gpe0: u64 = match has_eq {
+            true -> |mcor|::trim_end(src, ra, eqp),
+            _ -> ra
+        };
+        let gpe: u64 = match gpe0 >= ra && gpe0 <= eqp {
+            true -> gpe0,
+            _ -> ra
+        };
+        let rhs_s0: u64 = match has_eq {
+            true -> |mcor|::trim_start(src, eqp + 2, rb),
+            _ -> rb
+        };
+        let rhs_s: u64 = match rhs_s0 <= rb {
+            true -> rhs_s0,
+            _ -> rb
+        };
+        let rhs_e0: u64 = match has_eq && rhs_s < rb {
+            true -> |mcor|::trim_end(src, rhs_s, rb),
+            _ -> rhs_s
+        };
+        let rhs_e: u64 = match rhs_e0 >= rhs_s && rhs_e0 <= rb {
+            true -> rhs_e0,
+            _ -> rhs_s
+        };
         transition cl > 0 {
-            true -> CaseGuardDisj {
-                is_case_guard: true,
-                case_s: cspan.s, case_l: cl,
-                has_ty_eq: has_eq && gpe > ra && rhs_e > rhs_s,
-                gp_s: ra, gp_l: match gpe >= ra { true -> gpe - ra, _ -> 0 },
-                rhs_s: rhs_s, rhs_l: match rhs_e >= rhs_s { true -> rhs_e - rhs_s, _ -> 0 }
-            },
+            true ->
+                CaseGuardDisj {
+                    is_case_guard: true,
+                    case_s: cspan.s,
+                    case_l: cl,
+                    has_ty_eq: has_eq && gpe > ra && rhs_e > rhs_s,
+                    gp_s: ra,
+                    gp_l: match gpe >= ra {
+                        true -> gpe - ra,
+                        _ -> 0
+                    },
+                    rhs_s: rhs_s,
+                    rhs_l: match rhs_e >= rhs_s {
+                        true -> rhs_e - rhs_s,
+                        _ -> 0
+                    }
+                },
             _ -> empty
         }
     }
 }
 
 // Resolve a concrete guard RHS type span (e.g. `i32`, `bool`, or data name in `fid`).
-machine resolve_guard_rhs_ty(src: @[u8], prog: @|pops|::ProgramArena, fid: u64, s: u64, l: u64) -> u16 terminates? {
+machine resolve_guard_rhs_ty(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    fid: u64,
+    s: u64,
+    l: u64
+) -> u16
+    terminates?
+{
     let fb: u16 = |mcor|::resolve_fast_builtin(src, s, l);
-    let did: u64 = match fb == 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, fid, |arena|::DECL_DATA, false, s, l), _ -> 0 };
+    let did: u64 = match fb == 0 {
+        true -> |arena|::lookup_decl_scoped(src, prog, 0, fid, |arena|::DECL_DATA, false, s, l),
+        _ -> 0
+    };
     match {
         fb != 0 -> fb,
-        did > 0 && did < |arena|::MAX_DECLS -> |fir|::TY_DATA_BASE + (did as u16),
-        _ -> |fir|::TY_NONE
+        did > 0 && did < |arena|::MAX_DECLS -> |psi|::TY_DATA_BASE + (did as u16),
+        _ -> |psi|::TY_NONE
     }
 }
 
@@ -595,20 +1302,47 @@ public machine eval_data_case_type_guard(
     sub: @|mcor|::TypeSubst,
     v_s: u64,
     v_l: u64
-) -> u8 terminates? {
+) -> u8
+    terminates?
+{
     transition tpl_did > 0 && tpl_did < |arena|::MAX_DECLS && prog.decls[tpl_did].contract_count > 0 && v_l > 0 {
         true -> walk_c(src, prog, tpl_did, sub, v_s, v_l, prog.decls[tpl_did].first_contract, prog.decls[tpl_did].contract_count, 0),
         _ -> 0
     }
-    machine walk_c(src: @[u8], prog: @|pops|::ProgramArena, tpl_did: u64, sub: @|mcor|::TypeSubst, v_s: u64, v_l: u64, fc: u64, cc: u64, k: u64) -> u8
-    requires tpl_did < |arena|::MAX_DECLS terminates? {
+    machine walk_c(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        tpl_did: u64,
+        sub: @|mcor|::TypeSubst,
+        v_s: u64,
+        v_l: u64,
+        fc: u64,
+        cc: u64,
+        k: u64
+    ) -> u8
+        requires tpl_did < |arena|::MAX_DECLS
+        terminates?
+    {
         transition k < cc && fc <= |arena|::MAX_CONTRACTS && k < |arena|::MAX_CONTRACTS && fc + k < |arena|::MAX_CONTRACTS {
             true -> step_c(src, prog, tpl_did, sub, v_s, v_l, fc, cc, k, fc + k),
             _ -> 0
         }
     }
-    machine step_c(src: @[u8], prog: @|pops|::ProgramArena, tpl_did: u64, sub: @|mcor|::TypeSubst, v_s: u64, v_l: u64, fc: u64, cc: u64, k: u64, slot: u64) -> u8
-    requires tpl_did < |arena|::MAX_DECLS, k < |arena|::MAX_CONTRACTS, slot < |arena|::MAX_CONTRACTS terminates? {
+    machine step_c(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        tpl_did: u64,
+        sub: @|mcor|::TypeSubst,
+        v_s: u64,
+        v_l: u64,
+        fc: u64,
+        cc: u64,
+        k: u64,
+        slot: u64
+    ) -> u8
+        requires tpl_did < |arena|::MAX_DECLS, k < |arena|::MAX_CONTRACTS, slot < |arena|::MAX_CONTRACTS
+        terminates?
+    {
         let cs: |ptab|::ContractSpan = prog.contracts[slot];
         let res: u8 = match cs.kind == |arena|::CONTRACT_REQUIRES && cs.len > 0 && cs.start <= src.length && cs.len <= src.length - cs.start {
             true -> eval_span(src, prog, tpl_did, sub, v_s, v_l, cs.start, cs.start + cs.len),
@@ -619,14 +1353,29 @@ public machine eval_data_case_type_guard(
             _ -> walk_c(src, prog, tpl_did, sub, v_s, v_l, fc, cc, k + 1)
         }
     }
-    machine find_or(src: @[u8], i: u64, end: u64, d: u64) -> u64
-    requires i <= end, end <= src.length terminates? {
+    machine find_or(
+        src: @[u8],
+        i: u64,
+        end: u64,
+        d: u64
+    ) -> u64
+        requires i <= end, end <= src.length
+        terminates?
+    {
         transition i < end && i < src.length {
             true -> step_or(src, i, i + 1, end, d),
             _ -> end
         }
-        machine step_or(src: @[u8], i: u64, i1: u64, end: u64, d: u64) -> u64
-        requires i < src.length, i1 <= end, end <= src.length terminates? {
+        machine step_or(
+            src: @[u8],
+            i: u64,
+            i1: u64,
+            end: u64,
+            d: u64
+        ) -> u64
+            requires i < src.length, i1 <= end, end <= src.length
+            terminates?
+        {
             let ch: u8 = src[i];
             transition {
                 i1 >= end -> end,
@@ -637,40 +1386,105 @@ public machine eval_data_case_type_guard(
             }
         }
     }
-    machine eval_span(src: @[u8], prog: @|pops|::ProgramArena, tpl_did: u64, sub: @|mcor|::TypeSubst, v_s: u64, v_l: u64, s: u64, e: u64) -> u8
-    requires tpl_did < |arena|::MAX_DECLS, s <= e, e <= src.length terminates? {
+    machine eval_span(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        tpl_did: u64,
+        sub: @|mcor|::TypeSubst,
+        v_s: u64,
+        v_l: u64,
+        s: u64,
+        e: u64
+    ) -> u8
+        requires tpl_did < |arena|::MAX_DECLS, s <= e, e <= src.length
+        terminates?
+    {
         scan_disj(src, prog, tpl_did, sub, v_s, v_l, s, e, 0, 0)
     }
-    machine scan_disj(src: @[u8], prog: @|pops|::ProgramArena, tpl_did: u64, sub: @|mcor|::TypeSubst, v_s: u64, v_l: u64, cur: u64, end: u64, seen_any: u8, matched_ok: u8) -> u8
-    requires tpl_did < |arena|::MAX_DECLS, cur <= end, end <= src.length terminates? {
+    machine scan_disj(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        tpl_did: u64,
+        sub: @|mcor|::TypeSubst,
+        v_s: u64,
+        v_l: u64,
+        cur: u64,
+        end: u64,
+        seen_any: u8,
+        matched_ok: u8
+    ) -> u8
+        requires tpl_did < |arena|::MAX_DECLS, cur <= end, end <= src.length
+        terminates?
+    {
         transition cur < end {
             true -> step_d(src, prog, tpl_did, sub, v_s, v_l, cur, end, seen_any, matched_ok),
-            _ -> match seen_any == 0 { true -> 0, _ -> match matched_ok != 0 { true -> 1, _ -> 2 } }
+            _ ->
+                match seen_any == 0 {
+                    true -> 0,
+                    _ ->
+                        match matched_ok != 0 {
+                            true -> 1,
+                            _ -> 2
+                        }
+                }
         }
     }
-    machine step_d(src: @[u8], prog: @|pops|::ProgramArena, tpl_did: u64, sub: @|mcor|::TypeSubst, v_s: u64, v_l: u64, cur: u64, end: u64, seen_any: u8, matched_ok: u8) -> u8
-    requires tpl_did < |arena|::MAX_DECLS, cur < end, end <= src.length terminates? {
+    machine step_d(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        tpl_did: u64,
+        sub: @|mcor|::TypeSubst,
+        v_s: u64,
+        v_l: u64,
+        cur: u64,
+        end: u64,
+        seen_any: u8,
+        matched_ok: u8
+    ) -> u8
+        requires tpl_did < |arena|::MAX_DECLS, cur < end, end <= src.length
+        terminates?
+    {
         let orp0: u64 = find_or(src, cur, end, 0);
-        let orp: u64 = match orp0 >= cur && orp0 <= end { true -> orp0, _ -> end };
+        let orp: u64 = match orp0 >= cur && orp0 <= end {
+            true -> orp0,
+            _ -> end
+        };
         let d: CaseGuardDisj = parse_case_guard_disj(src, cur, orp);
-        let nxt: u64 = match end - orp > 2 { true -> orp + 2, _ -> end };
+        let nxt: u64 = match end - orp > 2 {
+            true -> orp + 2,
+            _ -> end
+        };
         let same_case: bool = d.is_case_guard && |mcor|::spans_eq(src, d.case_s, d.case_l, v_s, v_l);
         let ok_this: bool = same_case && (!d.has_ty_eq || check_gp_eq(src, prog, tpl_did, sub, d.gp_s, d.gp_l, d.rhs_s, d.rhs_l));
-        let nm: u8 = match matched_ok != 0 || ok_this { true -> 1, _ -> 0 };
+        let nm: u8 = match matched_ok != 0 || ok_this {
+            true -> 1,
+            _ -> 0
+        };
         transition !d.is_case_guard {
             true -> 0,
             _ -> scan_disj(src, prog, tpl_did, sub, v_s, v_l, nxt, end, 1, nm)
         }
     }
-    machine check_gp_eq(src: @[u8], prog: @|pops|::ProgramArena, tpl_did: u64, sub: @|mcor|::TypeSubst, gp_s: u64, gp_l: u64, rhs_s: u64, rhs_l: u64) -> bool
-    requires tpl_did < |arena|::MAX_DECLS terminates? {
+    machine check_gp_eq(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        tpl_did: u64,
+        sub: @|mcor|::TypeSubst,
+        gp_s: u64,
+        gp_l: u64,
+        rhs_s: u64,
+        rhs_l: u64
+    ) -> bool
+        requires tpl_did < |arena|::MAX_DECLS
+        terminates?
+    {
         let gp_idx: u64 = |mcor|::find_non_lt_gparam(src, prog, tpl_did, |arena|::GPARAM_TYPE, gp_s, gp_l);
         let actual_ty: u16 = match gp_idx > 0 && gp_idx <= (sub.arg_count as u64) && gp_idx <= 16 {
             true -> sub.arg_types[gp_idx - 1],
-            _ -> |fir|::TY_NONE
+            _ -> |psi|::TY_NONE
         };
         let rhs_ty: u16 = resolve_guard_rhs_ty(src, prog, prog.decls[tpl_did].file_id, rhs_s, rhs_l);
-        actual_ty == |fir|::TY_NONE || rhs_ty == |fir|::TY_NONE || is_placeholder_ty(prog, actual_ty) || actual_ty == rhs_ty
+        actual_ty == |psi|::TY_NONE || rhs_ty == |psi|::TY_NONE || is_placeholder_ty(prog, actual_ty) || actual_ty == rhs_ty
     }
 }
 
@@ -684,40 +1498,87 @@ public machine recovered_case_type_eq(
     v_s: u64,
     v_l: u64,
     want_ty: u16
-) -> u16 terminates? {
+) -> u16
+    terminates?
+{
     let ok_in: bool = sum_did > 0 && sum_did < |arena|::MAX_DECLS && is_placeholder_ty(prog, want_ty) && v_l > 0;
-    let tpl_did: u64 = match ok_in { true -> prog.decls[sum_did].mono_origin_decl, _ -> 0 };
+    let tpl_did: u64 = match ok_in {
+        true -> prog.decls[sum_did].mono_origin_decl,
+        _ -> 0
+    };
     transition tpl_did > 0 && tpl_did < |arena|::MAX_DECLS && prog.decls[tpl_did].contract_count > 0 {
         true -> walk_c(src, prog, tpl_did, sum_sub, v_s, v_l, want_ty, prog.decls[tpl_did].first_contract, prog.decls[tpl_did].contract_count, 0),
         _ -> want_ty
     }
-    machine walk_c(src: @[u8], prog: @|pops|::ProgramArena, tpl_did: u64, sub: @|mcor|::TypeSubst, v_s: u64, v_l: u64, want_ty: u16, fc: u64, cc: u64, k: u64) -> u16
-    requires tpl_did < |arena|::MAX_DECLS terminates? {
+    machine walk_c(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        tpl_did: u64,
+        sub: @|mcor|::TypeSubst,
+        v_s: u64,
+        v_l: u64,
+        want_ty: u16,
+        fc: u64,
+        cc: u64,
+        k: u64
+    ) -> u16
+        requires tpl_did < |arena|::MAX_DECLS
+        terminates?
+    {
         transition k < cc && fc <= |arena|::MAX_CONTRACTS && k < |arena|::MAX_CONTRACTS && fc + k < |arena|::MAX_CONTRACTS {
             true -> step_c(src, prog, tpl_did, sub, v_s, v_l, want_ty, fc, cc, k, fc + k),
             _ -> want_ty
         }
     }
-    machine step_c(src: @[u8], prog: @|pops|::ProgramArena, tpl_did: u64, sub: @|mcor|::TypeSubst, v_s: u64, v_l: u64, want_ty: u16, fc: u64, cc: u64, k: u64, slot: u64) -> u16
-    requires tpl_did < |arena|::MAX_DECLS, k < |arena|::MAX_CONTRACTS, slot < |arena|::MAX_CONTRACTS terminates? {
+    machine step_c(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        tpl_did: u64,
+        sub: @|mcor|::TypeSubst,
+        v_s: u64,
+        v_l: u64,
+        want_ty: u16,
+        fc: u64,
+        cc: u64,
+        k: u64,
+        slot: u64
+    ) -> u16
+        requires tpl_did < |arena|::MAX_DECLS, k < |arena|::MAX_CONTRACTS, slot < |arena|::MAX_CONTRACTS
+        terminates?
+    {
         let cs: |ptab|::ContractSpan = prog.contracts[slot];
         let rec: u16 = match cs.kind == |arena|::CONTRACT_REQUIRES && cs.len > 0 && cs.start <= src.length && cs.len <= src.length - cs.start {
-            true -> scan_disj(src, prog, tpl_did, sub, v_s, v_l, want_ty, cs.start, cs.start + cs.len, 0, |fir|::TY_NONE),
+            true -> scan_disj(src, prog, tpl_did, sub, v_s, v_l, want_ty, cs.start, cs.start + cs.len, 0, |psi|::TY_NONE),
             _ -> want_ty
         };
-        transition rec != want_ty && rec != |fir|::TY_NONE {
+        transition rec != want_ty && rec != |psi|::TY_NONE {
             true -> rec,
             _ -> walk_c(src, prog, tpl_did, sub, v_s, v_l, want_ty, fc, cc, k + 1)
         }
     }
-    machine find_or(src: @[u8], i: u64, end: u64, d: u64) -> u64
-    requires i <= end, end <= src.length terminates? {
+    machine find_or(
+        src: @[u8],
+        i: u64,
+        end: u64,
+        d: u64
+    ) -> u64
+        requires i <= end, end <= src.length
+        terminates?
+    {
         transition i < end && i < src.length {
             true -> step_or(src, i, i + 1, end, d),
             _ -> end
         }
-        machine step_or(src: @[u8], i: u64, i1: u64, end: u64, d: u64) -> u64
-        requires i < src.length, i1 <= end, end <= src.length terminates? {
+        machine step_or(
+            src: @[u8],
+            i: u64,
+            i1: u64,
+            end: u64,
+            d: u64
+        ) -> u64
+            requires i < src.length, i1 <= end, end <= src.length
+            terminates?
+        {
             let ch: u8 = src[i];
             transition {
                 i1 >= end -> end,
@@ -728,29 +1589,76 @@ public machine recovered_case_type_eq(
             }
         }
     }
-    machine scan_disj(src: @[u8], prog: @|pops|::ProgramArena, tpl_did: u64, sub: @|mcor|::TypeSubst, v_s: u64, v_l: u64, want_ty: u16, cur: u64, end: u64, hits: u64, found_ty: u16) -> u16
-    requires tpl_did < |arena|::MAX_DECLS, cur <= end, end <= src.length terminates? {
+    machine scan_disj(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        tpl_did: u64,
+        sub: @|mcor|::TypeSubst,
+        v_s: u64,
+        v_l: u64,
+        want_ty: u16,
+        cur: u64,
+        end: u64,
+        hits: u64,
+        found_ty: u16
+    ) -> u16
+        requires tpl_did < |arena|::MAX_DECLS, cur <= end, end <= src.length
+        terminates?
+    {
         transition cur < end {
             true -> step_d(src, prog, tpl_did, sub, v_s, v_l, want_ty, cur, end, hits, found_ty),
-            _ -> match hits > 0 && found_ty != |fir|::TY_NONE { true -> found_ty, _ -> want_ty }
+            _ ->
+                match hits > 0 && found_ty != |psi|::TY_NONE {
+                    true -> found_ty,
+                    _ -> want_ty
+                }
         }
     }
-    machine step_d(src: @[u8], prog: @|pops|::ProgramArena, tpl_did: u64, sub: @|mcor|::TypeSubst, v_s: u64, v_l: u64, want_ty: u16, cur: u64, end: u64, hits: u64, found_ty: u16) -> u16
-    requires tpl_did < |arena|::MAX_DECLS, cur < end, end <= src.length terminates? {
+    machine step_d(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        tpl_did: u64,
+        sub: @|mcor|::TypeSubst,
+        v_s: u64,
+        v_l: u64,
+        want_ty: u16,
+        cur: u64,
+        end: u64,
+        hits: u64,
+        found_ty: u16
+    ) -> u16
+        requires tpl_did < |arena|::MAX_DECLS, cur < end, end <= src.length
+        terminates?
+    {
         let orp0: u64 = find_or(src, cur, end, 0);
-        let orp: u64 = match orp0 >= cur && orp0 <= end { true -> orp0, _ -> end };
+        let orp: u64 = match orp0 >= cur && orp0 <= end {
+            true -> orp0,
+            _ -> end
+        };
         let d: CaseGuardDisj = parse_case_guard_disj(src, cur, orp);
-        let nxt: u64 = match end - orp > 2 { true -> orp + 2, _ -> end };
+        let nxt: u64 = match end - orp > 2 {
+            true -> orp + 2,
+            _ -> end
+        };
         let same_case: bool = d.is_case_guard && |mcor|::spans_eq(src, d.case_s, d.case_l, v_s, v_l);
         let gp_idx: u64 = match same_case && d.has_ty_eq {
             true -> |mcor|::find_non_lt_gparam(src, prog, tpl_did, |arena|::GPARAM_TYPE, d.gp_s, d.gp_l),
             _ -> 0
         };
         let matches_want: bool = gp_idx > 0 && gp_idx <= (sub.arg_count as u64) && gp_idx <= 16 && sub.arg_types[gp_idx - 1] == want_ty;
-        let rty: u16 = match matches_want { true -> resolve_guard_rhs_ty(src, prog, prog.decls[tpl_did].file_id, d.rhs_s, d.rhs_l), _ -> |fir|::TY_NONE };
-        let conflict: bool = !d.is_case_guard || (same_case && (!matches_want || rty == |fir|::TY_NONE || (found_ty != |fir|::TY_NONE && found_ty != rty)));
-        let next_hits: u64 = match same_case && hits < 1000 { true -> hits + 1, _ -> hits };
-        let next_ty: u16 = match same_case { true -> rty, _ -> found_ty };
+        let rty: u16 = match matches_want {
+            true -> resolve_guard_rhs_ty(src, prog, prog.decls[tpl_did].file_id, d.rhs_s, d.rhs_l),
+            _ -> |psi|::TY_NONE
+        };
+        let conflict: bool = !d.is_case_guard || (same_case && (!matches_want || rty == |psi|::TY_NONE || (found_ty != |psi|::TY_NONE && found_ty != rty)));
+        let next_hits: u64 = match same_case && hits < 1000 {
+            true -> hits + 1,
+            _ -> hits
+        };
+        let next_ty: u16 = match same_case {
+            true -> rty,
+            _ -> found_ty
+        };
         transition conflict {
             true -> want_ty,
             _ -> scan_disj(src, prog, tpl_did, sub, v_s, v_l, want_ty, nxt, end, next_hits, next_ty)
@@ -767,23 +1675,57 @@ public machine apply_sum_case_guards(
     nvf: u64,
     vc: u64,
     sub: @|mcor|::TypeSubst
-) -> u8 terminates? {
-    let tdid: u64 = match new_did > 0 && new_did < |arena|::MAX_DECLS { true -> prog.decls[new_did].mono_origin_decl, _ -> 0 };
+) -> u8
+    terminates?
+{
+    let tdid: u64 = match new_did > 0 && new_did < |arena|::MAX_DECLS {
+        true -> prog.decls[new_did].mono_origin_decl,
+        _ -> 0
+    };
     walk_v(src, prog, tdid, nvf, vc, sub, 0, 0)
-    machine walk_v(src: @[u8], prog: @mutable |pops|::ProgramArena, tdid: u64, nvf: u64, vc: u64, sub: @|mcor|::TypeSubst, k: u64, any_inh: u8) -> u8 terminates? {
+    machine walk_v(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        tdid: u64,
+        nvf: u64,
+        vc: u64,
+        sub: @|mcor|::TypeSubst,
+        k: u64,
+        any_inh: u8
+    ) -> u8
+        terminates?
+    {
         transition k < vc && vc <= 64 && nvf <= |arena|::MAX_VARIANTS && k < |arena|::MAX_VARIANTS - nvf {
             true -> step_v(src, prog, tdid, nvf, vc, sub, k, nvf + k, any_inh),
             _ -> any_inh
         }
     }
-    machine step_v(src: @[u8], prog: @mutable |pops|::ProgramArena, tdid: u64, nvf: u64, vc: u64, sub: @|mcor|::TypeSubst, k: u64, vslot: u64, any_inh: u8) -> u8
-    requires k < 64, vslot < |arena|::MAX_VARIANTS terminates? {
+    machine step_v(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        tdid: u64,
+        nvf: u64,
+        vc: u64,
+        sub: @|mcor|::TypeSubst,
+        k: u64,
+        vslot: u64,
+        any_inh: u8
+    ) -> u8
+        requires k < 64, vslot < |arena|::MAX_VARIANTS
+        terminates?
+    {
         let cur_u: u8 = prog.variants[vslot].uninhabited;
         let ns: u64 = prog.variants[vslot].name_start;
         let nl: u64 = prog.variants[vslot].name_len;
-        let eff_u: u8 = match cur_u != 0 || eval_data_case_type_guard(src, prog, tdid, sub, ns, nl) == 2 { true -> 1, _ -> 0 };
+        let eff_u: u8 = match cur_u != 0 || eval_data_case_type_guard(src, prog, tdid, sub, ns, nl) == 2 {
+            true -> 1,
+            _ -> 0
+        };
         prog.variants[vslot].uninhabited = eff_u;
-        let n_inh: u8 = match any_inh != 0 || eff_u == 0 { true -> 1, _ -> 0 };
+        let n_inh: u8 = match any_inh != 0 || eff_u == 0 {
+            true -> 1,
+            _ -> 0
+        };
         walk_v(src, prog, tdid, nvf, vc, sub, k + 1, n_inh)
     }
 }

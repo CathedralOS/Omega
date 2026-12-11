@@ -1,7 +1,7 @@
 /*
 Stage 01_select/02_target-operations-to-target-operations:
 Optional X -> X target-level optimization stage. Bypassing with `disable_opt`
-returns the input `TargetOpSummary` / `FlatIR` literally unchanged.
+returns the input `TargetOpSummary` / `TerminalMachine` literally unchanged.
 
 Includes CFG diamond `csel` if-conversion (`if_convert_diamonds`), strictly
 gated by `ir_introspect::op_effect` so only `EFF_PURE` (and local `OP_READ`)
@@ -9,7 +9,7 @@ branch arms are speculated into `OP_SELECT`; trapping, memory-writing, barrier,
 and unknown opcodes are never if-converted.
 */
 
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use representations/target_program.omg as tp;
 use representations/ir_introspect.omg as intr;
 use representations/regalloc_plan.omg as ra;
@@ -45,7 +45,7 @@ public machine optimize_target_operations(
     }
 }
 
-// Unified `01_select` X -> X optimization pipeline over `FlatIR`:
+// Unified `01_select` X -> X optimization pipeline over `TerminalMachine`:
 //   1. Wave 3 (`#10760`): `ProvedValueRanges` signed pow2 div/rem + static compare / dead-clamp folding
 //   2. Wave 1 (`#10731`): `ProvedValueRanges` + known-zero-bit redundant extension & mask elision
 //   3. Wave 2 (`aegraph` + Sethi-Ullman DP): algebraic rewrites + register-pressure-aware ordering
@@ -53,7 +53,7 @@ public machine optimize_target_operations(
 // Bypassing with `disable_opt == true` leaves `ir` untouched and returns all-zero `SelectOptStats`.
 public machine optimize_target_ir(
     hdr: |tp|::TargetProgramHeader,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     ranges: @|vr|::MachineValueRanges,
     ae: @mutable |aedp|::AeGraph,
     disable_opt: bool
@@ -94,18 +94,18 @@ public machine optimize_target_ir(
 // into straight-line `OP_SELECT` (lowering to AArch64 `csel`/`fcsel` and x86-64 `cmov`).
 // Returns the number of diamonds if-converted (always 0 when `disable_opt == true`).
 public machine if_convert_diamonds(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     disable_opt: bool
 ) -> u32
     terminates?
 {
-    transition disable_opt || !ir.ok || ir.block_count < 3 || ir.block_count >= |fir|::MAX_BLOCKS || ir.val_count >= 1020 || ir.inst_count >= 1020 {
+    transition disable_opt || !ir.ok || ir.block_count < 3 || ir.block_count >= |psi|::MAX_BLOCKS || ir.val_count >= 1020 || ir.inst_count >= 1020 {
         true -> 0,
         _ -> run_ic(ir)
     }
 
     machine run_ic(
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> u32
         terminates?
     {
@@ -164,7 +164,7 @@ public machine if_convert_diamonds(
         };
     }
     machine count_all_preds(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         bi: u64,
         preds: @mutable [u16; 512]
     )
@@ -177,14 +177,14 @@ public machine if_convert_diamonds(
         }
     }
     machine step_pred(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         bi: u64,
         preds: @mutable [u16; 512]
     )
         requires bi < 512
         terminates?
     {
-        let b: |fir|::Block = ir.blocks[bi];
+        let b: |psi|::Block = ir.blocks[bi];
         let ti: u64 = b.term_inst;
         let _u: bool = match b.inst_count > 0 && ti > 0 && ti < 1024 {
             true -> rec_term_preds(ir.insts[ti], preds),
@@ -195,7 +195,7 @@ public machine if_convert_diamonds(
         }
     }
     machine rec_term_preds(
-        ins: |fir|::Inst,
+        ins: |psi|::Inst,
         preds: @mutable [u16; 512]
     ) -> bool
         terminates?
@@ -223,11 +223,11 @@ public machine if_convert_diamonds(
     // Every trapping op (`EFF_MAY_TRAP`), memory write (`EFF_WRITES_MEM`), barrier (`EFF_BARRIER`),
     // or unknown opcode fails closed (`false`).
     machine arm_inst_speculable(
-        ins: |fir|::Inst
+        ins: |psi|::Inst
     ) -> bool
         terminates?
     {
-        |intr|::op_is_pure(ins) || ins.op == |fir|::OP_READ
+        |intr|::op_is_pure(ins) || ins.op == |psi|::OP_READ
     }
 
     machine is_select_type(
@@ -240,7 +240,7 @@ public machine if_convert_diamonds(
 
     // Verify all instructions in `[s .. end_excl)` are speculable and <= 4 non-erased ops.
     machine arm_body_ok(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         s: u64,
         end_excl: u64,
         count: u64
@@ -255,7 +255,7 @@ public machine if_convert_diamonds(
         }
     }
     machine step_ab(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         s: u64,
         end_excl: u64,
         count: u64
@@ -263,17 +263,17 @@ public machine if_convert_diamonds(
         requires s < 1024, count <= 4
         terminates?
     {
-        let erased: bool = (ir.inst_flags[s] & |fir|::INST_ERASED) != 0;
-        let ins: |fir|::Inst = ir.insts[s];
+        let erased: bool = (ir.inst_flags[s] & |psi|::INST_ERASED) != 0;
+        let ins: |psi|::Inst = ir.insts[s];
         transition {
-            erased || ins.op == |fir|::OP_NOP -> arm_body_ok(ir, s + 1, end_excl, count),
+            erased || ins.op == |psi|::OP_NOP -> arm_body_ok(ir, s + 1, end_excl, count),
             arm_inst_speculable(ins) -> arm_body_ok(ir, s + 1, end_excl, count + 1),
             _ -> false
         }
     }
 
     machine walk_blks(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         bi: u64,
         preds: @[u16; 512],
         converted: u32
@@ -286,7 +286,7 @@ public machine if_convert_diamonds(
         }
     }
     machine step_blk(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         bi: u64,
         preds: @[u16; 512],
         converted: u32
@@ -305,7 +305,7 @@ public machine if_convert_diamonds(
     }
 
     machine try_diamond(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         bi: u64,
         preds: @[u16; 512]
     ) -> bool
@@ -314,7 +314,7 @@ public machine if_convert_diamonds(
     {
         let tb: u64 = bi + 1;
         let eb: u64 = bi + 2;
-        let b: |fir|::Block = ir.blocks[bi];
+        let b: |psi|::Block = ir.blocks[bi];
         let ti: u64 = b.term_inst;
         let ok_hdr: bool = b.inst_count > 0 && eb <= ir.block_count && ir.val_count < 1020 && ir.inst_count < 1020 && ti > 0 && ti < 1024 && preds[tb] == 1
             && preds[eb] == 1;
@@ -324,7 +324,7 @@ public machine if_convert_diamonds(
         }
     }
     machine chk_branch(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         bi: u64,
         tb: u64,
         eb: u64,
@@ -334,22 +334,22 @@ public machine if_convert_diamonds(
         requires bi < 509, tb < 510, eb < 511, ti < 1024
         terminates?
     {
-        let br: |fir|::Inst = ir.insts[ti];
-        let b0: |fir|::Block = ir.blocks[bi];
-        let bt: |fir|::Block = ir.blocks[tb];
-        let be: |fir|::Block = ir.blocks[eb];
+        let br: |psi|::Inst = ir.insts[ti];
+        let b0: |psi|::Block = ir.blocks[bi];
+        let bt: |psi|::Block = ir.blocks[tb];
+        let be: |psi|::Block = ir.blocks[eb];
         let contig: bool = bt.inst_count > 0 && be.inst_count > 0 && b0.first_inst <= 1024 && b0.inst_count <= 1024 && b0.first_inst + b0.inst_count == bt.first_inst
             && bt.first_inst <= 1024 && bt.inst_count <= 1024 && bt.first_inst + bt.inst_count == be.first_inst && be.first_inst <= 1024 && be.inst_count <= 1024
             && bt.term_inst >= bt.first_inst && bt.term_inst < bt.first_inst + bt.inst_count && bt.term_inst < 1024 && be.term_inst >= be.first_inst
             && be.term_inst < be.first_inst + be.inst_count && be.term_inst < 1024;
-        let is_br: bool = br.op == |fir|::OP_BRANCH && br.arg0 > 0 && br.arg0 < 1024 && ((br.arg1 == tb && br.imm == eb) || (br.arg1 == eb && br.imm == tb));
+        let is_br: bool = br.op == |psi|::OP_BRANCH && br.arg0 > 0 && br.arg0 < 1024 && ((br.arg1 == tb && br.imm == eb) || (br.arg1 == eb && br.imm == tb));
         transition is_br && contig {
             true -> try_shapes(ir, bi, tb, eb, ti, br.arg0, br.arg1 == tb, preds),
             _ -> false
         }
     }
     machine try_shapes(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         bi: u64,
         tb: u64,
         eb: u64,
@@ -361,8 +361,8 @@ public machine if_convert_diamonds(
         requires bi < 509, tb < 510, eb < 511, br_i < 1024, cond_v < 1024
         terminates?
     {
-        let bt: |fir|::Block = ir.blocks[tb];
-        let be: |fir|::Block = ir.blocks[eb];
+        let bt: |psi|::Block = ir.blocks[tb];
+        let be: |psi|::Block = ir.blocks[eb];
         let tt_i: u64 = bt.term_inst;
         let et_i: u64 = be.term_inst;
         transition tt_i < 1024 && et_i < 1024 {
@@ -371,7 +371,7 @@ public machine if_convert_diamonds(
         }
     }
     machine dispatch_shape(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         bi: u64,
         tb: u64,
         eb: u64,
@@ -385,12 +385,12 @@ public machine if_convert_diamonds(
         requires bi < 509, tb < 510, eb < 511, br_i < 1024, cond_v < 1024, tt_i < 1024, et_i < 1024
         terminates?
     {
-        let tt: |fir|::Inst = ir.insts[tt_i];
-        let et: |fir|::Inst = ir.insts[et_i];
+        let tt: |psi|::Inst = ir.insts[tt_i];
+        let et: |psi|::Inst = ir.insts[et_i];
         transition {
-            tt.op == |fir|::OP_RETURN && et.op == |fir|::OP_RETURN && eb == ir.block_count ->
+            tt.op == |psi|::OP_RETURN && et.op == |psi|::OP_RETURN && eb == ir.block_count ->
                 try_ret_diamond(ir, bi, tb, eb, br_i, cond_v, tb_is_true, tt_i, et_i),
-            tt.op == |fir|::OP_JUMP && et.op == |fir|::OP_JUMP && tt.arg0 == eb + 1 && et.arg0 == eb + 1 ->
+            tt.op == |psi|::OP_JUMP && et.op == |psi|::OP_JUMP && tt.arg0 == eb + 1 && et.arg0 == eb + 1 ->
                 try_store_diamond(ir, bi, tb, eb, eb + 1, br_i, cond_v, tb_is_true, tt_i, et_i, preds),
             _ -> false
         }
@@ -398,7 +398,7 @@ public machine if_convert_diamonds(
 
     // Shape 1: `b: br(c, T, E); T: pure*; ret vt; E: pure*; ret vf` (with E == block_count)
     machine try_ret_diamond(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         bi: u64,
         tb: u64,
         eb: u64,
@@ -411,8 +411,8 @@ public machine if_convert_diamonds(
         requires bi < 509, tb < 510, eb < 511, br_i < 1024, cond_v < 1024, tt_i < 1024, et_i < 1024
         terminates?
     {
-        let bt: |fir|::Block = ir.blocks[tb];
-        let be: |fir|::Block = ir.blocks[eb];
+        let bt: |psi|::Block = ir.blocks[tb];
+        let be: |psi|::Block = ir.blocks[eb];
         let vt_raw: u64 = ir.insts[tt_i].arg0;
         let ve_raw: u64 = ir.insts[et_i].arg0;
         let ty: u16 = ir.insts[tt_i].type_id;
@@ -443,7 +443,7 @@ public machine if_convert_diamonds(
         }
     }
     machine apply_ret_diamond(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         bi: u64,
         tb: u64,
         eb: u64,
@@ -458,30 +458,30 @@ public machine if_convert_diamonds(
         requires bi < 509, tb < 510, eb < 511, br_i < 1024, tt_i < 1024, et_i < 1024
         terminates?
     {
-        let sel_v: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: ty, def_inst: et_i, src_tok: 0 }, 0);
-        let ret_i: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: ty, dst: 0, arg0: sel_v, arg1: 0, imm: 0, src_tok: 0 }, 0);
+        let sel_v: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: ty, def_inst: et_i, src_tok: 0 }, 0);
+        let ret_i: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: ty, dst: 0, arg0: sel_v, arg1: 0, imm: 0, src_tok: 0 }, 0);
         transition sel_v > 0 && ret_i > 0 && ret_i < 1024 {
             true -> {
-                ir.insts[br_i] = |fir|::Inst {
-                    op: |fir|::OP_NOP,
-                    type_id: |fir|::TY_NONE,
+                ir.insts[br_i] = |psi|::Inst {
+                    op: |psi|::OP_NOP,
+                    type_id: |psi|::TY_NONE,
                     dst: 0,
                     arg0: 0,
                     arg1: 0,
                     imm: 0,
                     src_tok: 0
                 };
-                ir.insts[tt_i] = |fir|::Inst {
-                    op: |fir|::OP_NOP,
-                    type_id: |fir|::TY_NONE,
+                ir.insts[tt_i] = |psi|::Inst {
+                    op: |psi|::OP_NOP,
+                    type_id: |psi|::TY_NONE,
                     dst: 0,
                     arg0: 0,
                     arg1: 0,
                     imm: 0,
                     src_tok: 0
                 };
-                ir.insts[et_i] = |fir|::Inst {
-                    op: |fir|::OP_SELECT,
+                ir.insts[et_i] = |psi|::Inst {
+                    op: |psi|::OP_SELECT,
                     type_id: ty,
                     dst: sel_v,
                     arg0: cond_v,
@@ -489,18 +489,18 @@ public machine if_convert_diamonds(
                     imm: v_false,
                     src_tok: 0
                 };
-                let b0: |fir|::Block = ir.blocks[bi];
+                let b0: |psi|::Block = ir.blocks[bi];
                 let new_cnt: u64 = match ret_i >= b0.first_inst {
                     true -> (ret_i - b0.first_inst + 1),
                     _ -> b0.inst_count
                 };
-                ir.blocks[bi] = |fir|::Block {
+                ir.blocks[bi] = |psi|::Block {
                     first_inst: b0.first_inst,
                     inst_count: new_cnt,
                     term_inst: ret_i
                 };
-                ir.blocks[tb] = |fir|::Block { first_inst: 0, inst_count: 0, term_inst: 0 };
-                ir.blocks[eb] = |fir|::Block { first_inst: 0, inst_count: 0, term_inst: 0 };
+                ir.blocks[tb] = |psi|::Block { first_inst: 0, inst_count: 0, term_inst: 0 };
+                ir.blocks[eb] = |psi|::Block { first_inst: 0, inst_count: 0, term_inst: 0 };
                 true
             },
             _ -> false
@@ -509,7 +509,7 @@ public machine if_convert_diamonds(
 
     // Shape 2: `b: br(c, T, E); T: pure*; store(p, vt); jmp J; E: pure*; store(p, vf); jmp J; J: ...`
     machine try_store_diamond(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         bi: u64,
         tb: u64,
         eb: u64,
@@ -524,9 +524,9 @@ public machine if_convert_diamonds(
         requires bi < 509, tb < 510, eb < 511, jb < 512, br_i < 1024, cond_v < 1024, tt_i < 1024, et_i < 1024
         terminates?
     {
-        let bt: |fir|::Block = ir.blocks[tb];
-        let be: |fir|::Block = ir.blocks[eb];
-        let bj: |fir|::Block = ir.blocks[jb];
+        let bt: |psi|::Block = ir.blocks[tb];
+        let be: |psi|::Block = ir.blocks[eb];
+        let bj: |psi|::Block = ir.blocks[jb];
         let ok_j: bool = jb <= ir.block_count && preds[jb] == 2 && bj.inst_count > 0 && be.first_inst <= 1024 && be.inst_count <= 1024 && be.first_inst + be.inst_count == bj.first_inst
             && bt.inst_count >= 2 && be.inst_count >= 2 && tt_i > bt.first_inst && et_i > be.first_inst;
         transition ok_j {
@@ -535,7 +535,7 @@ public machine if_convert_diamonds(
         }
     }
     machine chk_stores(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         bi: u64,
         tb: u64,
         eb: u64,
@@ -551,11 +551,11 @@ public machine if_convert_diamonds(
         requires bi < 509, tb < 510, eb < 511, jb < 512, br_i < 1024, cond_v < 1024, ts_i < 1024, tt_i < 1024, es_i < 1024, et_i < 1024
         terminates?
     {
-        let st_t: |fir|::Inst = ir.insts[ts_i];
-        let st_e: |fir|::Inst = ir.insts[es_i];
-        let bt: |fir|::Block = ir.blocks[tb];
-        let be: |fir|::Block = ir.blocks[eb];
-        let ok_st: bool = st_t.op == |fir|::OP_STORE && st_e.op == |fir|::OP_STORE && st_t.dst > 0 && st_t.dst == st_e.dst && st_t.arg0 > 0 && st_t.arg0 < 1024
+        let st_t: |psi|::Inst = ir.insts[ts_i];
+        let st_e: |psi|::Inst = ir.insts[es_i];
+        let bt: |psi|::Block = ir.blocks[tb];
+        let be: |psi|::Block = ir.blocks[eb];
+        let ok_st: bool = st_t.op == |psi|::OP_STORE && st_e.op == |psi|::OP_STORE && st_t.dst > 0 && st_t.dst == st_e.dst && st_t.arg0 > 0 && st_t.arg0 < 1024
             && st_e.arg0 > 0 && st_e.arg0 < 1024 && st_t.type_id == st_e.type_id && is_select_type(st_t.type_id) && ir.val_count < 1020 && arm_body_ok(
             ir,
             bt.first_inst,
@@ -591,7 +591,7 @@ public machine if_convert_diamonds(
         }
     }
     machine apply_store_diamond(
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         bi: u64,
         tb: u64,
         eb: u64,
@@ -610,38 +610,38 @@ public machine if_convert_diamonds(
         requires bi < 509, tb < 510, eb < 511, jb < 512, br_i < 1024, ts_i < 1024, tt_i < 1024, es_i < 1024, et_i < 1024
         terminates?
     {
-        let sel_v: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: ty, def_inst: es_i, src_tok: 0 }, 0);
+        let sel_v: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: ty, def_inst: es_i, src_tok: 0 }, 0);
         transition sel_v > 0 {
             true -> {
-                ir.insts[br_i] = |fir|::Inst {
-                    op: |fir|::OP_NOP,
-                    type_id: |fir|::TY_NONE,
+                ir.insts[br_i] = |psi|::Inst {
+                    op: |psi|::OP_NOP,
+                    type_id: |psi|::TY_NONE,
                     dst: 0,
                     arg0: 0,
                     arg1: 0,
                     imm: 0,
                     src_tok: 0
                 };
-                ir.insts[ts_i] = |fir|::Inst {
-                    op: |fir|::OP_NOP,
-                    type_id: |fir|::TY_NONE,
+                ir.insts[ts_i] = |psi|::Inst {
+                    op: |psi|::OP_NOP,
+                    type_id: |psi|::TY_NONE,
                     dst: 0,
                     arg0: 0,
                     arg1: 0,
                     imm: 0,
                     src_tok: 0
                 };
-                ir.insts[tt_i] = |fir|::Inst {
-                    op: |fir|::OP_NOP,
-                    type_id: |fir|::TY_NONE,
+                ir.insts[tt_i] = |psi|::Inst {
+                    op: |psi|::OP_NOP,
+                    type_id: |psi|::TY_NONE,
                     dst: 0,
                     arg0: 0,
                     arg1: 0,
                     imm: 0,
                     src_tok: 0
                 };
-                ir.insts[es_i] = |fir|::Inst {
-                    op: |fir|::OP_SELECT,
+                ir.insts[es_i] = |psi|::Inst {
+                    op: |psi|::OP_SELECT,
                     type_id: ty,
                     dst: sel_v,
                     arg0: cond_v,
@@ -649,8 +649,8 @@ public machine if_convert_diamonds(
                     imm: v_false,
                     src_tok: 0
                 };
-                ir.insts[et_i] = |fir|::Inst {
-                    op: |fir|::OP_STORE,
+                ir.insts[et_i] = |psi|::Inst {
+                    op: |psi|::OP_STORE,
                     type_id: ty,
                     dst: dst_p,
                     arg0: sel_v,
@@ -658,8 +658,8 @@ public machine if_convert_diamonds(
                     imm: 0,
                     src_tok: 0
                 };
-                let b0: |fir|::Block = ir.blocks[bi];
-                let bj: |fir|::Block = ir.blocks[jb];
+                let b0: |psi|::Block = ir.blocks[bi];
+                let bj: |psi|::Block = ir.blocks[jb];
                 let end_j: u64 = match bj.first_inst <= 1024 && bj.inst_count <= 1024 {
                     true -> (bj.first_inst + bj.inst_count),
                     _ -> 0
@@ -668,14 +668,14 @@ public machine if_convert_diamonds(
                     true -> (end_j - b0.first_inst),
                     _ -> b0.inst_count
                 };
-                ir.blocks[bi] = |fir|::Block {
+                ir.blocks[bi] = |psi|::Block {
                     first_inst: b0.first_inst,
                     inst_count: new_cnt,
                     term_inst: bj.term_inst
                 };
-                ir.blocks[tb] = |fir|::Block { first_inst: 0, inst_count: 0, term_inst: 0 };
-                ir.blocks[eb] = |fir|::Block { first_inst: 0, inst_count: 0, term_inst: 0 };
-                ir.blocks[jb] = |fir|::Block { first_inst: 0, inst_count: 0, term_inst: 0 };
+                ir.blocks[tb] = |psi|::Block { first_inst: 0, inst_count: 0, term_inst: 0 };
+                ir.blocks[eb] = |psi|::Block { first_inst: 0, inst_count: 0, term_inst: 0 };
+                ir.blocks[jb] = |psi|::Block { first_inst: 0, inst_count: 0, term_inst: 0 };
                 true
             },
             _ -> false

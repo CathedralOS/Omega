@@ -1,9 +1,9 @@
 /*
 Stage 01_select/02_target-operations-to-target-operations — Greenfield v2-A + Wave 6
-Pure `FlatIR` scan and rewrite helpers shared by `aegraph_dp.omg` (0 `Unsafe`).
+Pure `TerminalMachine` scan and rewrite helpers shared by `aegraph_dp.omg` (0 `Unsafe`).
 */
 
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 
 public machine inc_u32(
     v: u32
@@ -38,21 +38,21 @@ public machine pow2_log2_ae(
 
 // Count non-erased uses of `tv` across `ir.insts`.
 public machine ae_count_uses(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     tv: u64
 ) -> u32 {
     walk(ir, tv, 1, 0u32)
 
     machine walk(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         tv: u64,
         i: u64,
         acc: u32
     ) -> u32
-        requires i <= |fir|::MAX_INSTS
-        terminates by (|fir|::MAX_INSTS - i)
+        requires i <= |psi|::MAX_INSTS
+        terminates by (|psi|::MAX_INSTS - i)
     {
-        transition i <= ir.inst_count && i < |fir|::MAX_INSTS && acc < 1000u32 {
+        transition i <= ir.inst_count && i < |psi|::MAX_INSTS && acc < 1000u32 {
             true -> {
                 let nacc: u32 = step(ir, tv, i, acc);
                 walk(ir, tv, i + 1, nacc)
@@ -62,15 +62,15 @@ public machine ae_count_uses(
     }
 
     machine step(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         tv: u64,
         i: u64,
         acc: u32
     ) -> u32
-        requires i < |fir|::MAX_INSTS, acc < 1000u32
+        requires i < |psi|::MAX_INSTS, acc < 1000u32
     {
-        let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
-        let ins: |fir|::Inst = ir.insts[i];
+        let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+        let ins: |psi|::Inst = ir.insts[i];
         let add: u32 = match erased {
             true -> 0u32,
             _ -> {
@@ -82,7 +82,7 @@ public machine ae_count_uses(
                     true -> 1u32,
                     _ -> 0u32
                 };
-                let c2: u32 = match ins.op == |fir|::OP_SELECT && ins.imm == tv {
+                let c2: u32 = match ins.op == |psi|::OP_SELECT && ins.imm == tv {
                     true -> 1u32,
                     _ -> 0u32
                 };
@@ -97,26 +97,26 @@ public machine ae_count_uses(
 }
 
 public machine ae_find_const_before(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     limit: u64,
     want: u64
 ) -> u64 {
     scan(ir, limit, want, 1)
 
     machine scan(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         limit: u64,
         want: u64,
         i: u64
     ) -> u64
-        requires i <= |fir|::MAX_INSTS
-        terminates by (|fir|::MAX_INSTS - i)
+        requires i <= |psi|::MAX_INSTS
+        terminates by (|psi|::MAX_INSTS - i)
     {
-        transition i < limit && i <= ir.inst_count && i < |fir|::MAX_INSTS {
+        transition i < limit && i <= ir.inst_count && i < |psi|::MAX_INSTS {
             true -> {
-                let erased: bool = (ir.inst_flags[i] & |fir|::INST_ERASED) != 0;
-                let ins: |fir|::Inst = ir.insts[i];
-                match !erased && ins.op == |fir|::OP_CONST_INT && ins.imm == want && ins.dst > 0 {
+                let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+                let ins: |psi|::Inst = ir.insts[i];
+                match !erased && ins.op == |psi|::OP_CONST_INT && ins.imm == want && ins.dst > 0 {
                     true -> ins.dst,
                     _ -> scan(ir, limit, want, i + 1)
                 }
@@ -128,13 +128,13 @@ public machine ae_find_const_before(
 
 // Rewrite `x * 2^k -> x << k` in-place on `ir.insts[i]`, returning `true` if rewritten.
 public machine ae_rewrite_mul_to_shl(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     i: u64,
-    ins: |fir|::Inst,
+    ins: |psi|::Inst,
     x_val: u64,
     k: u64
 ) -> bool
-    requires i < |fir|::MAX_INSTS
+    requires i < |psi|::MAX_INSTS
 {
     let c_val: u64 = match ins.arg0 == x_val {
         true -> ins.arg1,
@@ -145,15 +145,15 @@ public machine ae_rewrite_mul_to_shl(
         true -> 0u32,
         _ -> ae_count_uses(ir, c_val)
     };
-    let c_di: u64 = match c_val > 0 && c_val < |fir|::MAX_VALS {
+    let c_di: u64 = match c_val > 0 && c_val < |psi|::MAX_VALS {
         true -> ir.vals[c_val].def_inst,
         _ -> 0
     };
-    let can_reuse_slot: bool = existing == 0 && uses == 1u32 && c_di > 0 && c_di < i && c_di < |fir|::MAX_INSTS && ir.insts[c_di].op == |fir|::OP_CONST_INT;
+    let can_reuse_slot: bool = existing == 0 && uses == 1u32 && c_di > 0 && c_di < i && c_di < |psi|::MAX_INSTS && ir.insts[c_di].op == |psi|::OP_CONST_INT;
     transition {
         existing > 0 -> {
-            ir.insts[i] = |fir|::Inst {
-                op: |fir|::OP_SHL,
+            ir.insts[i] = |psi|::Inst {
+                op: |psi|::OP_SHL,
                 type_id: ins.type_id,
                 dst: ins.dst,
                 arg0: x_val,
@@ -163,18 +163,18 @@ public machine ae_rewrite_mul_to_shl(
             };
             true
         },
-        can_reuse_slot && c_di < |fir|::MAX_INSTS -> {
-            ir.insts[c_di] = |fir|::Inst {
-                op: |fir|::OP_CONST_INT,
-                type_id: |fir|::TY_U64,
+        can_reuse_slot && c_di < |psi|::MAX_INSTS -> {
+            ir.insts[c_di] = |psi|::Inst {
+                op: |psi|::OP_CONST_INT,
+                type_id: |psi|::TY_U64,
                 dst: c_val,
                 arg0: 0,
                 arg1: 0,
                 imm: k,
                 src_tok: ir.insts[c_di].src_tok
             };
-            ir.insts[i] = |fir|::Inst {
-                op: |fir|::OP_SHL,
+            ir.insts[i] = |psi|::Inst {
+                op: |psi|::OP_SHL,
                 type_id: ins.type_id,
                 dst: ins.dst,
                 arg0: x_val,

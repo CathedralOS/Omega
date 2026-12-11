@@ -1,12 +1,12 @@
-// Checked inline `asm` block & nested `asm machine` CFG lowering to FlatIR.
-// Implements `wiki/spec/language/assembly.md` using ordinary FlatIR places,
+// Checked inline `asm` block & nested `asm machine` CFG lowering to TerminalMachine.
+// Implements `wiki/spec/language/assembly.md` using ordinary TerminalMachine places,
 // DAG CFG blocks with Hoare-modular cycle verification, and M18 OP_ASM_* clobber/catalog checks.
 // Structured as flat top-level helpers and strict 2-state loops for fast O(1)-path checking.
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use representations/mono_core.omg as mcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_pratt.omg as lprt;
@@ -233,7 +233,7 @@ machine reg_none(
 ) -> RegInfo
     terminates?
 {
-    RegInfo { id: 0, is_arm: 0, clob_bit: 0, ty: |fir|::TY_NONE }
+    RegInfo { id: 0, is_arm: 0, clob_bit: 0, ty: |psi|::TY_NONE }
 }
 
 machine lookup_x86_3(
@@ -275,11 +275,11 @@ machine lookup_x86_2(
     terminates?
 {
     let ty: u16 = match b1 {
-        120 -> |fir|::TY_U16,
-        108 -> |fir|::TY_U8,
-        _ -> |fir|::TY_NONE
+        120 -> |psi|::TY_U16,
+        108 -> |psi|::TY_U8,
+        _ -> |psi|::TY_NONE
     };
-    transition ty != |fir|::TY_NONE {
+    transition ty != |psi|::TY_NONE {
         true ->
             match b0 {
                 97 -> RegInfo { id: 1, is_arm: 0, clob_bit: 1u64, ty: ty },
@@ -304,7 +304,7 @@ machine lookup_x86_rnum(
     let last_i: u64 = s + (l - 1);
     let is_d: bool = l >= 3 && last_i < src.length && src[last_i] == 100;
     let dl: u64 = u64_if(is_d, l - 1, l);
-    let ty: u16 = u16_if(is_d, |fir|::TY_U32, |fir|::TY_U64);
+    let ty: u16 = u16_if(is_d, |psi|::TY_U32, |psi|::TY_U64);
     let num: u64 = match dl == 2 && d1 >= 56 && d1 <= 57 {
         true -> (d1 - 48) as u64,
         _ ->
@@ -342,7 +342,7 @@ machine lookup_arm_reg(
                 _ -> 99
             }
     };
-    let ty: u16 = u16_if(is_x, |fir|::TY_U64, |fir|::TY_U32);
+    let ty: u16 = u16_if(is_x, |psi|::TY_U64, |psi|::TY_U32);
     transition num <= 15 {
         true -> RegInfo {
                 id: (18 + num) as u8,
@@ -378,30 +378,30 @@ machine lookup_reg_info(
         match b0 {
             114 ->
                 match l == 3 && src.length >= 3 && s <= src.length - 3 && b1 >= 97 {
-                    true -> lookup_x86_3(b1, src[s + 2], |fir|::TY_U64),
+                    true -> lookup_x86_3(b1, src[s + 2], |psi|::TY_U64),
                     _ ->
                         match |lcor|::span_eq(src, s, l, "rflags") {
-                            true -> RegInfo { id: 17, is_arm: 0, clob_bit: BIT_RFLAGS, ty: |fir|::TY_U64 },
+                            true -> RegInfo { id: 17, is_arm: 0, clob_bit: BIT_RFLAGS, ty: |psi|::TY_U64 },
                             _ -> lookup_x86_rnum(src, s, l)
                         }
                 },
             101 ->
                 match l == 3 && src.length >= 3 && s <= src.length - 3 {
-                    true -> lookup_x86_3(b1, src[s + 2], |fir|::TY_U32),
+                    true -> lookup_x86_3(b1, src[s + 2], |psi|::TY_U32),
                     _ ->
                         match |lcor|::span_eq(src, s, l, "eflags") {
-                            true -> RegInfo { id: 17, is_arm: 0, clob_bit: BIT_RFLAGS, ty: |fir|::TY_U64 },
+                            true -> RegInfo { id: 17, is_arm: 0, clob_bit: BIT_RFLAGS, ty: |psi|::TY_U64 },
                             _ -> reg_none()
                         }
                 },
             102 ->
                 match |lcor|::span_eq(src, s, l, "flags") {
-                    true -> RegInfo { id: 17, is_arm: 0, clob_bit: BIT_RFLAGS, ty: |fir|::TY_U64 },
+                    true -> RegInfo { id: 17, is_arm: 0, clob_bit: BIT_RFLAGS, ty: |psi|::TY_U64 },
                     _ -> reg_none()
                 },
             110 ->
                 match |lcor|::span_eq(src, s, l, "nzcv") {
-                    true -> RegInfo { id: 34, is_arm: 1, clob_bit: BIT_NZCV, ty: |fir|::TY_U64 },
+                    true -> RegInfo { id: 34, is_arm: 1, clob_bit: BIT_NZCV, ty: |psi|::TY_U64 },
                     _ -> reg_none()
                 },
             120 -> lookup_arm_reg(src, s, l, true),
@@ -1351,7 +1351,7 @@ machine ensure_reg_place(
     base: u64,
     tok: u16,
     reg: @mutable AsmRegion,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -1368,8 +1368,8 @@ machine ensure_reg_place(
                     |lcor|::push_named_place(
                         src,
                         ir,
-                        |fir|::Place {
-                            kind: |fir|::PLACE_LOCAL,
+                        |psi|::Place {
+                            kind: |psi|::PLACE_LOCAL,
                             mutable_flag: 1,
                             copy_kind: |arena|::COPY_COPY,
                             lifetime_origin: 0,
@@ -1384,7 +1384,7 @@ machine ensure_reg_place(
                         s
                     )
             };
-            transition pid > 0 && pid < |fir|::MAX_PLACES {
+            transition pid > 0 && pid < |psi|::MAX_PLACES {
                 true -> {
                     reg.reg_pid[rid] = pid as u16;
                     reg.reg_ty[rid] = ir.places[pid].type_id;
@@ -1432,16 +1432,16 @@ machine inst_catalog_op(
     terminates?
 {
     match ins.op {
-        1 -> |fir|::ASM_OP_NOP, // AI_NOP
-        2 -> |fir|::ASM_OP_LFENCE, // AI_LFENCE
-        3 -> |fir|::ASM_OP_SFENCE, // AI_SFENCE
-        4 -> |fir|::ASM_OP_MFENCE, // AI_MFENCE
-        5 -> |fir|::ASM_OP_DMB_SY, // AI_DMB
-        7 -> |fir|::ASM_OP_LOAD_MEM, // AI_LDR
-        6 -> |fir|::ASM_OP_MOV_REG, // AI_MOV
-        14 -> |fir|::ASM_OP_MOV_REG, // AI_PUSHFQ
-        15 -> |fir|::ASM_OP_MOV_REG, // AI_POPFQ
-        _ -> |fir|::ASM_OP_ADD_REG
+        1 -> |psi|::ASM_OP_NOP, // AI_NOP
+        2 -> |psi|::ASM_OP_LFENCE, // AI_LFENCE
+        3 -> |psi|::ASM_OP_SFENCE, // AI_SFENCE
+        4 -> |psi|::ASM_OP_MFENCE, // AI_MFENCE
+        5 -> |psi|::ASM_OP_DMB_SY, // AI_DMB
+        7 -> |psi|::ASM_OP_LOAD_MEM, // AI_LDR
+        6 -> |psi|::ASM_OP_MOV_REG, // AI_MOV
+        14 -> |psi|::ASM_OP_MOV_REG, // AI_PUSHFQ
+        15 -> |psi|::ASM_OP_MOV_REG, // AI_POPFQ
+        _ -> |psi|::ASM_OP_ADD_REG
     }
 }
 
@@ -1451,7 +1451,7 @@ machine bind_regs_and_audit_clobbers(
     base: u64,
     pos: u64,
     reg: @mutable AsmRegion,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -1461,12 +1461,12 @@ machine bind_regs_and_audit_clobbers(
         _ -> regs_ok
     };
     let decl_c: u64 = u64_if(reg.has_hdr_clob != 0, reg.hdr_clobbers, reg.actual_clobbers);
-    rf_ok && |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: decl_c, arg1: 0, imm: 2, src_tok: pos }, pos) > 0
-        && emit_audit(src, ts, base, reg, ir, 0) && |fir|::push_inst(
+    rf_ok && |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ASM_BEGIN, type_id: |psi|::TY_UNIT, dst: 0, arg0: decl_c, arg1: 0, imm: 2, src_tok: pos }, pos) > 0
+        && emit_audit(src, ts, base, reg, ir, 0) && |psi|::push_inst(
         ir,
-        |fir|::Inst {
-            op: |fir|::OP_ASM_END,
-            type_id: |fir|::TY_UNIT,
+        |psi|::Inst {
+            op: |psi|::OP_ASM_END,
+            type_id: |psi|::TY_UNIT,
             dst: 0,
             arg0: 0,
             arg1: 0,
@@ -1481,7 +1481,7 @@ machine bind_regs_and_audit_clobbers(
         ts: @|lex|::TokenStream,
         base: u64,
         reg: @mutable AsmRegion,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         idx: u64
     ) -> bool
         terminates?
@@ -1514,18 +1514,18 @@ machine bind_regs_and_audit_clobbers(
     machine alloc_rflags(
         pos: u64,
         reg: @mutable AsmRegion,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> bool
         terminates?
     {
-        let pid: u64 = |fir|::push_place(
+        let pid: u64 = |psi|::push_place(
             ir,
-            |fir|::Place {
-                kind: |fir|::PLACE_LOCAL,
+            |psi|::Place {
+                kind: |psi|::PLACE_LOCAL,
                 mutable_flag: 1,
                 copy_kind: |arena|::COPY_COPY,
                 lifetime_origin: 0,
-                type_id: |fir|::TY_U64,
+                type_id: |psi|::TY_U64,
                 elem_type: 0,
                 name_start: 0,
                 name_len: 0,
@@ -1536,14 +1536,14 @@ machine bind_regs_and_audit_clobbers(
             pos
         );
         let c0: u64 = match pid > 0 {
-            true -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, 2, pos, ir),
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 2, pos, ir),
             _ -> 0
         };
-        transition pid > 0 && pid < |fir|::MAX_PLACES && c0 > 0 && |fir|::push_inst(
+        transition pid > 0 && pid < |psi|::MAX_PLACES && c0 > 0 && |psi|::push_inst(
                 ir,
-                |fir|::Inst {
-                    op: |fir|::OP_STORE,
-                    type_id: |fir|::TY_U64,
+                |psi|::Inst {
+                    op: |psi|::OP_STORE,
+                    type_id: |psi|::TY_U64,
                     dst: pid,
                     arg0: c0,
                     arg1: 0,
@@ -1564,7 +1564,7 @@ machine bind_regs_and_audit_clobbers(
         ts: @|lex|::TokenStream,
         base: u64,
         reg: @AsmRegion,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         idx: u64
     ) -> bool
         terminates?
@@ -1574,13 +1574,13 @@ machine bind_regs_and_audit_clobbers(
                 let ins: AsmInst = reg.insts[idx];
                 let cop: u64 = inst_catalog_op(ins);
                 let clob: u64 = inst_clobber_mask(src, ts, base, ins);
-                let ifl: u64 = bit_if(cop == |fir|::ASM_OP_LOAD_MEM || cop == |fir|::ASM_OP_STORE_MEM, 16u64);
+                let ifl: u64 = bit_if(cop == |psi|::ASM_OP_LOAD_MEM || cop == |psi|::ASM_OP_STORE_MEM, 16u64);
                 let ipos: u64 = |lcor|::tok_abs_start(ts, ins.tok as u64, base);
-                transition |fir|::push_inst(
+                transition |psi|::push_inst(
                         ir,
-                        |fir|::Inst {
-                            op: |fir|::OP_ASM_INST,
-                            type_id: |fir|::TY_UNIT,
+                        |psi|::Inst {
+                            op: |psi|::OP_ASM_INST,
+                            type_id: |psi|::TY_UNIT,
                             dst: 0,
                             arg0: cop,
                             arg1: clob,
@@ -1696,22 +1696,22 @@ machine compute_x86_flags(
     f0 | f1 | f2
 }
 
-// --- FlatIR Emission Helpers (all flat top-level machines) ---
+// --- TerminalMachine Emission Helpers (all flat top-level machines) ---
 
 machine emit_havoc_val(
     ty: u16,
     pos: u64,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> u64
     terminates?
 {
-    let z: u64 = |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, ty, 0, 0, 0, pos, ir);
+    let z: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, ty, 0, 0, 0, pos, ir);
     let o: u64 = match z > 0 {
-        true -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, ty, 0, 0, 1, pos, ir),
+        true -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, ty, 0, 0, 1, pos, ir),
         _ -> 0
     };
     match o > 0 {
-        true -> |lcor|::emit_val_inst_local(|fir|::OP_SUB_TRAP, ty, z, o, |fir|::ARITH_WRAP, pos, ir),
+        true -> |lcor|::emit_val_inst_local(|psi|::OP_SUB_TRAP, ty, z, o, |psi|::ARITH_WRAP, pos, ir),
         _ -> 0
     }
 }
@@ -1719,7 +1719,7 @@ machine emit_havoc_val(
 machine havoc_all_regs(
     pos: u64,
     reg: @AsmRegion,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -1727,7 +1727,7 @@ machine havoc_all_regs(
     machine walk(
         pos: u64,
         reg: @AsmRegion,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         rid: u64
     ) -> bool
         terminates?
@@ -1739,10 +1739,10 @@ machine havoc_all_regs(
                 transition pid > 0 {
                     true -> {
                         let hv: u64 = emit_havoc_val(ty, pos, ir);
-                        let ok: bool = hv > 0 && |fir|::push_inst(
+                        let ok: bool = hv > 0 && |psi|::push_inst(
                             ir,
-                            |fir|::Inst {
-                                op: |fir|::OP_STORE,
+                            |psi|::Inst {
+                                op: |psi|::OP_STORE,
                                 type_id: ty,
                                 dst: pid,
                                 arg0: hv,
@@ -1774,7 +1774,7 @@ machine emit_pred_op(
     pred_tok: u16,
     base: u64,
     op: u8,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -1783,13 +1783,13 @@ machine emit_pred_op(
         _ -> {
             let ppos: u64 = |lcor|::tok_abs_start(ts, pred_tok as u64, base);
             let old_em: u8 = ir.erased_mode;
-            ir.erased_mode = |fir|::INST_ERASED;
-            let res: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, pred_tok as u64, base, |fir|::TY_BOOL, ir);
-            let ok: bool = res.val_id > 0 && |fir|::push_inst(
+            ir.erased_mode = |psi|::INST_ERASED;
+            let res: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, pred_tok as u64, base, |psi|::TY_BOOL, ir);
+            let ok: bool = res.val_id > 0 && |psi|::push_inst(
                 ir,
-                |fir|::Inst {
+                |psi|::Inst {
                     op: op,
-                    type_id: |fir|::TY_BOOL,
+                    type_id: |psi|::TY_BOOL,
                     dst: 0,
                     arg0: res.val_id,
                     arg1: 0,
@@ -1812,7 +1812,7 @@ machine read_asm_src_opnd(
     expect_ty: u16,
     reg: @AsmRegion,
     fs: @AsmFlagState,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> ReadOpndRes
     terminates?
 {
@@ -1821,7 +1821,7 @@ machine read_asm_src_opnd(
     let l: u64 = |lcor|::tok_len(ts, tok as u64);
     let empty: ReadOpndRes = ReadOpndRes {
         val_id: 0,
-        ty: |fir|::TY_NONE,
+        ty: |psi|::TY_NONE,
         reg_id: 0,
         has_const: 0,
         cval: 0
@@ -1829,9 +1829,9 @@ machine read_asm_src_opnd(
     transition {
         k == |lex|::TOK_INT -> {
             let pi: |lex|::ParsedInt = |lex|::parse_int_span(src, s, l);
-            let ty: u16 = u16_if(expect_ty != |fir|::TY_NONE, expect_ty, |fir|::TY_U32);
+            let ty: u16 = u16_if(expect_ty != |psi|::TY_NONE, expect_ty, |psi|::TY_U32);
             let vid: u64 = match pi.ok {
-                true -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, ty, 0, 0, pi.val, s, ir),
+                true -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, ty, 0, 0, pi.val, s, ir),
                 _ -> 0
             };
             ReadOpndRes {
@@ -1854,8 +1854,8 @@ machine read_asm_src_opnd(
                     let ty: u16 = reg.reg_ty[rid];
                     let cached: u64 = fs.reg_vid[rid] as u64;
                     let vid: u64 = match {
-                        cached > 0 && cached < |fir|::MAX_VALS -> cached,
-                        pid > 0 -> |lcor|::emit_val_inst_local(|fir|::OP_READ, ty, pid, 0, 0, s, ir),
+                        cached > 0 && cached < |psi|::MAX_VALS -> cached,
+                        pid > 0 -> |lcor|::emit_val_inst_local(|psi|::OP_READ, ty, pid, 0, 0, s, ir),
                         _ -> 0
                     };
                     ReadOpndRes {
@@ -1868,10 +1868,10 @@ machine read_asm_src_opnd(
                 },
                 _ -> {
                     let pid: u64 = |lcor|::lookup_place(src, ir, s, l);
-                    transition pid > 0 && pid < |fir|::MAX_PLACES {
+                    transition pid > 0 && pid < |psi|::MAX_PLACES {
                         true -> {
                             let ty: u16 = ir.places[pid].type_id;
-                            let vid: u64 = |lcor|::emit_val_inst_local(|fir|::OP_READ, ty, pid, 0, 0, s, ir);
+                            let vid: u64 = |lcor|::emit_val_inst_local(|psi|::OP_READ, ty, pid, 0, 0, s, ir);
                             ReadOpndRes { val_id: vid, ty: ty, reg_id: 0, has_const: 0, cval: 0 }
                         },
                         _ -> empty
@@ -1894,7 +1894,7 @@ machine read_asm_mov_source(
     expected: u16,
     reg: @AsmRegion,
     fs: @AsmFlagState,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> ReadOpndRes
     terminates?
 {
@@ -1932,24 +1932,24 @@ machine emit_asm_mov_idx(
     ins: AsmInst,
     reg: @AsmRegion,
     fs: @AsmFlagState,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
     let pid: u64 = |lcor|::lookup_assignment_place(src, ir, ds, dl);
-    transition pid > 0 && pid < |fir|::MAX_PLACES {
+    transition pid > 0 && pid < |psi|::MAX_PLACES {
         true -> {
-            let pty: u16 = |fir|::strip_domains(prog, ir.places[pid].type_id);
+            let pty: u16 = |psi|::strip_domains(prog, ir.places[pid].type_id);
             let ety: u16 = ir.places[pid].elem_type;
-            let idx_r: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, ins.dst_idx_tok as u64, base, |fir|::TY_U64, ir);
+            let idx_r: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, ins.dst_idx_tok as u64, base, |psi|::TY_U64, ir);
             let src_r: ReadOpndRes = read_asm_mov_source(src, prog, mono, prov, ts, base, ins, ety, reg, fs, ir);
-            let wop: u8 = match pty == |fir|::TY_SLICE {
-                true -> |fir|::OP_SLICE_WRITE,
-                _ -> |fir|::OP_INDEX_WRITE
+            let wop: u8 = match pty == |psi|::TY_SLICE {
+                true -> |psi|::OP_SLICE_WRITE,
+                _ -> |psi|::OP_INDEX_WRITE
             };
-            idx_r.val_id > 0 && src_r.val_id > 0 && |fir|::push_inst(
+            idx_r.val_id > 0 && src_r.val_id > 0 && |psi|::push_inst(
                 ir,
-                |fir|::Inst {
+                |psi|::Inst {
                     op: wop,
                     type_id: ety,
                     dst: pid,
@@ -1978,7 +1978,7 @@ machine emit_asm_mov_direct(
     ins: AsmInst,
     reg: @AsmRegion,
     fs: @mutable AsmFlagState,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -1989,10 +1989,10 @@ machine emit_asm_mov_direct(
             let pid: u64 = reg.reg_pid[drid] as u64;
             let dty: u16 = reg.reg_ty[drid];
             let sr: ReadOpndRes = read_asm_mov_source(src, prog, mono, prov, ts, base, ins, dty, reg, fs, ir);
-            let ok: bool = pid > 0 && sr.val_id > 0 && |fir|::push_inst(
+            let ok: bool = pid > 0 && sr.val_id > 0 && |psi|::push_inst(
                 ir,
-                |fir|::Inst {
-                    op: |fir|::OP_STORE,
+                |psi|::Inst {
+                    op: |psi|::OP_STORE,
                     type_id: dty,
                     dst: pid,
                     arg0: sr.val_id,
@@ -2006,7 +2006,7 @@ machine emit_asm_mov_direct(
                 true -> {
                     fs.reg_has_c[drid] = sr.has_const;
                     fs.reg_cval[drid] = sr.cval;
-                    fs.reg_vid[drid] = match sr.val_id < |fir|::MAX_VALS {
+                    fs.reg_vid[drid] = match sr.val_id < |psi|::MAX_VALS {
                         true -> sr.val_id as u16,
                         _ -> 0
                     };
@@ -2024,14 +2024,14 @@ machine emit_asm_mov_direct(
         },
         _ -> {
             let pid: u64 = |lcor|::lookup_assignment_place(src, ir, ds, dl);
-            transition pid > 0 && pid < |fir|::MAX_PLACES {
+            transition pid > 0 && pid < |psi|::MAX_PLACES {
                 true -> {
                     let dty: u16 = ir.places[pid].type_id;
                     let sr: ReadOpndRes = read_asm_mov_source(src, prog, mono, prov, ts, base, ins, dty, reg, fs, ir);
-                    sr.val_id > 0 && |fir|::push_inst(
+                    sr.val_id > 0 && |psi|::push_inst(
                         ir,
-                        |fir|::Inst {
-                            op: |fir|::OP_STORE,
+                        |psi|::Inst {
+                            op: |psi|::OP_STORE,
                             type_id: dty,
                             dst: pid,
                             arg0: sr.val_id,
@@ -2058,7 +2058,7 @@ machine emit_asm_bin_arith(
     is_3op: bool,
     reg: @AsmRegion,
     fs: @mutable AsmFlagState,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -2074,10 +2074,10 @@ machine emit_asm_bin_arith(
             let lr: ReadOpndRes = read_asm_src_opnd(src, ts, lhs_tok, base, dty, reg, fs, ir);
             let rr: ReadOpndRes = read_asm_src_opnd(src, ts, rhs_tok, base, dty, reg, fs, ir);
             let op: u8 = match is_add {
-                true -> |fir|::OP_ADD_TRAP,
-                _ -> |fir|::OP_SUB_TRAP
+                true -> |psi|::OP_ADD_TRAP,
+                _ -> |psi|::OP_SUB_TRAP
             };
-            let is_64: bool = dty == |fir|::TY_U64;
+            let is_64: bool = dty == |psi|::TY_U64;
             let both_c: bool = lr.has_const != 0 && rr.has_const != 0;
             let c_res: u64 = match both_c {
                 true -> wrap_arith_val(lr.cval, rr.cval, is_add, is_64),
@@ -2085,13 +2085,13 @@ machine emit_asm_bin_arith(
             };
             let res_v: u64 = match {
                 lr.val_id == 0 || rr.val_id == 0 -> 0,
-                both_c -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, dty, 0, 0, c_res, ipos, ir),
-                _ -> |lcor|::emit_val_inst_local(op, dty, lr.val_id, rr.val_id, |fir|::ARITH_WRAP, ipos, ir)
+                both_c -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, dty, 0, 0, c_res, ipos, ir),
+                _ -> |lcor|::emit_val_inst_local(op, dty, lr.val_id, rr.val_id, |psi|::ARITH_WRAP, ipos, ir)
             };
-            let st_ok: bool = pid > 0 && res_v > 0 && |fir|::push_inst(
+            let st_ok: bool = pid > 0 && res_v > 0 && |psi|::push_inst(
                 ir,
-                |fir|::Inst {
-                    op: |fir|::OP_STORE,
+                |psi|::Inst {
+                    op: |psi|::OP_STORE,
                     type_id: dty,
                     dst: pid,
                     arg0: res_v,
@@ -2112,7 +2112,7 @@ machine emit_asm_bin_arith(
                         _ -> 0
                     };
                     fs.reg_cval[drid] = c_res;
-                    fs.reg_vid[drid] = match res_v < |fir|::MAX_VALS {
+                    fs.reg_vid[drid] = match res_v < |psi|::MAX_VALS {
                         true -> res_v as u16,
                         _ -> 0
                     };
@@ -2136,15 +2136,15 @@ machine store_asm_rflags(
     is_64: bool,
     both_c: bool,
     rf_pid: u64,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
     let fv: u64 = match both_c {
-        true -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, |fir|::TY_U64, 0, 0, compute_x86_flags(a, b, is_add, is_64), ipos, ir),
-        _ -> emit_havoc_val(|fir|::TY_U64, ipos, ir)
+        true -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, compute_x86_flags(a, b, is_add, is_64), ipos, ir),
+        _ -> emit_havoc_val(|psi|::TY_U64, ipos, ir)
     };
-    fv > 0 && |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: rf_pid, arg0: fv, arg1: 0, imm: 0, src_tok: ipos }, ipos) > 0
+    fv > 0 && |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U64, dst: rf_pid, arg0: fv, arg1: 0, imm: 0, src_tok: ipos }, ipos) > 0
 }
 
 machine emit_asm_cmp_test(
@@ -2156,11 +2156,11 @@ machine emit_asm_cmp_test(
     is_test: bool,
     reg: @AsmRegion,
     fs: @mutable AsmFlagState,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
-    let lr: ReadOpndRes = read_asm_src_opnd(src, ts, ins.dst_tok, base, |fir|::TY_NONE, reg, fs, ir);
+    let lr: ReadOpndRes = read_asm_src_opnd(src, ts, ins.dst_tok, base, |psi|::TY_NONE, reg, fs, ir);
     let rr: ReadOpndRes = read_asm_src_opnd(src, ts, ins.src1_tok, base, lr.ty, reg, fs, ir);
     let same_reg: bool = lr.reg_id > 0 && lr.reg_id == rr.reg_id;
     let rhs_v: u64 = u64_if(same_reg, lr.val_id, rr.val_id);
@@ -2168,7 +2168,7 @@ machine emit_asm_cmp_test(
         true ->
             match is_test {
                 true -> {
-                    let bv: u64 = |lcor|::emit_val_inst_local(|fir|::OP_BIT_AND, lr.ty, lr.val_id, rhs_v, 0, ipos, ir);
+                    let bv: u64 = |lcor|::emit_val_inst_local(|psi|::OP_BIT_AND, lr.ty, lr.val_id, rhs_v, 0, ipos, ir);
                     transition bv > 0 {
                         true -> {
                             fs.mode = FM_ZERO;
@@ -2202,7 +2202,7 @@ machine emit_asm_flag_xfer(
     ins: AsmInst,
     is_pop: bool,
     reg: @AsmRegion,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -2213,16 +2213,16 @@ machine emit_asm_flag_xfer(
         _ -> |lcor|::lookup_assignment_place(src, ir, ds, dl)
     };
     let rf_pid: u64 = reg.rflags_pid as u64;
-    transition pid > 0 && pid < |fir|::MAX_PLACES && ir.places[pid].type_id == |fir|::TY_U64 && rf_pid > 0 {
+    transition pid > 0 && pid < |psi|::MAX_PLACES && ir.places[pid].type_id == |psi|::TY_U64 && rf_pid > 0 {
         true -> {
             let src_p: u64 = u64_if(is_pop, pid, rf_pid);
             let dst_p: u64 = u64_if(is_pop, rf_pid, pid);
-            let v: u64 = |lcor|::emit_val_inst_local(|fir|::OP_READ, |fir|::TY_U64, src_p, 0, 0, ipos, ir);
-            v > 0 && |fir|::push_inst(
+            let v: u64 = |lcor|::emit_val_inst_local(|psi|::OP_READ, |psi|::TY_U64, src_p, 0, 0, ipos, ir);
+            v > 0 && |psi|::push_inst(
                 ir,
-                |fir|::Inst {
-                    op: |fir|::OP_STORE,
-                    type_id: |fir|::TY_U64,
+                |psi|::Inst {
+                    op: |psi|::OP_STORE,
+                    type_id: |psi|::TY_U64,
                     dst: dst_p,
                     arg0: v,
                     arg1: 0,
@@ -2246,7 +2246,7 @@ machine emit_one_asm_inst(
     ins: AsmInst,
     reg: @AsmRegion,
     fs: @mutable AsmFlagState,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -2330,7 +2330,7 @@ machine emit_blk_insts(
     blk_idx: u64,
     reg: @AsmRegion,
     fs: @mutable AsmFlagState,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     requires blk_idx < MAX_ASM_BLKS
     terminates?
@@ -2350,7 +2350,7 @@ machine emit_blk_insts(
         off: u64,
         reg: @AsmRegion,
         fs: @mutable AsmFlagState,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> bool
         terminates?
     {
@@ -2376,7 +2376,7 @@ machine push_fixup(
     terminates?
 {
     let fc: u64 = reg.fixup_count;
-    transition fc < MAX_FIXUPS && inst_idx > 0 && inst_idx < |fir|::MAX_INSTS {
+    transition fc < MAX_FIXUPS && inst_idx > 0 && inst_idx < |psi|::MAX_INSTS {
         true -> {
             reg.fixups[fc] = AsmFixup {
                 inst_idx: inst_idx as u16,
@@ -2393,7 +2393,7 @@ machine push_fixup(
 machine patch_asm_fixups(
     reg: @AsmRegion,
     exit_blk: u64,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -2401,7 +2401,7 @@ machine patch_asm_fixups(
     machine walk(
         reg: @AsmRegion,
         exit_blk: u64,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         i: u64
     ) -> bool
         terminates?
@@ -2415,7 +2415,7 @@ machine patch_asm_fixups(
                     (fx.target_blk as u64) <= MAX_ASM_BLKS -> reg.ir_blk[(fx.target_blk - 1) as u64] as u64,
                     _ -> 0
                 };
-                transition ii > 0 && ii < |fir|::MAX_INSTS && tb > 0 {
+                transition ii > 0 && ii < |psi|::MAX_INSTS && tb > 0 {
                     true -> {
                         match fx.field {
                             0 -> {
@@ -2443,38 +2443,38 @@ machine emit_branch_cond(
     pos: u64,
     reg: @AsmRegion,
     fs: @AsmFlagState,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> u64
     terminates?
 {
     let cmp_op: u8 = match is_nz {
-        true -> |fir|::OP_CMP_NEQ,
-        _ -> |fir|::OP_CMP_EQ
+        true -> |psi|::OP_CMP_NEQ,
+        _ -> |psi|::OP_CMP_EQ
     };
     transition {
-        fs.mode == FM_EQ_PAIR && fs.cmp_lhs > 0 && fs.cmp_rhs > 0 -> |lcor|::emit_val_inst_local(cmp_op, |fir|::TY_BOOL, fs.cmp_lhs, fs.cmp_rhs, 0, pos, ir),
+        fs.mode == FM_EQ_PAIR && fs.cmp_lhs > 0 && fs.cmp_rhs > 0 -> |lcor|::emit_val_inst_local(cmp_op, |psi|::TY_BOOL, fs.cmp_lhs, fs.cmp_rhs, 0, pos, ir),
         fs.mode == FM_ZERO && fs.zf_reg > 0 && (fs.zf_reg as u64) < MAX_ASM_REGS -> {
             let rid: u64 = fs.zf_reg as u64;
             let pid: u64 = reg.reg_pid[rid] as u64;
             let ty: u16 = reg.reg_ty[rid];
             let rv: u64 = match pid > 0 {
-                true -> |lcor|::emit_val_inst_local(|fir|::OP_READ, ty, pid, 0, 0, pos, ir),
+                true -> |lcor|::emit_val_inst_local(|psi|::OP_READ, ty, pid, 0, 0, pos, ir),
                 _ -> 0
             };
             let zv: u64 = match rv > 0 {
-                true -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, ty, 0, 0, 0, pos, ir),
+                true -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, ty, 0, 0, 0, pos, ir),
                 _ -> 0
             };
             match zv > 0 {
-                true -> |lcor|::emit_val_inst_local(cmp_op, |fir|::TY_BOOL, rv, zv, 0, pos, ir),
+                true -> |lcor|::emit_val_inst_local(cmp_op, |psi|::TY_BOOL, rv, zv, 0, pos, ir),
                 _ -> 0
             }
         },
-        fs.mode == FM_ZERO && fs.zf_val > 0 && fs.zf_val < |fir|::MAX_VALS -> {
+        fs.mode == FM_ZERO && fs.zf_val > 0 && fs.zf_val < |psi|::MAX_VALS -> {
             let ty: u16 = ir.vals[fs.zf_val].type_id;
-            let zv: u64 = |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, ty, 0, 0, 0, pos, ir);
+            let zv: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, ty, 0, 0, 0, pos, ir);
             match zv > 0 {
-                true -> |lcor|::emit_val_inst_local(cmp_op, |fir|::TY_BOOL, fs.zf_val, zv, 0, pos, ir),
+                true -> |lcor|::emit_val_inst_local(cmp_op, |psi|::TY_BOOL, fs.zf_val, zv, 0, pos, ir),
                 _ -> 0
             }
         },
@@ -2505,14 +2505,14 @@ machine emit_edge_obligations(
     tgt1: u8,
     back: bool,
     reg: @AsmRegion,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
     transition tgt1 > 0 && (tgt1 as u64) <= MAX_ASM_BLKS {
         true -> {
             let ti: u64 = (tgt1 - 1) as u64;
-            let req_ok: bool = emit_pred_op(src, prog, mono, prov, ts, reg.blks[ti].req_tok, base, |fir|::OP_ASSERT_REQ, ir);
+            let req_ok: bool = emit_pred_op(src, prog, mono, prov, ts, reg.blks[ti].req_tok, base, |psi|::OP_ASSERT_REQ, ir);
             transition {
                 !req_ok -> false,
                 !back -> true,
@@ -2533,7 +2533,7 @@ machine check_backedge_rank(
     pos: u64,
     ti: u64,
     reg: @AsmRegion,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     requires ti < MAX_ASM_BLKS
     terminates?
@@ -2547,17 +2547,17 @@ machine check_backedge_rank(
         rtok == 0 || entry_v == 0 -> false,
         _ -> {
             let old_em: u8 = ir.erased_mode;
-            ir.erased_mode = |fir|::INST_ERASED;
-            let cur_r: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, rtok as u64, base, |fir|::TY_NONE, ir);
+            ir.erased_mode = |psi|::INST_ERASED;
+            let cur_r: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, rtok as u64, base, |psi|::TY_NONE, ir);
             let lt_v: u64 = match cur_r.val_id > 0 {
-                true -> |lcor|::emit_val_inst_local(|fir|::OP_CMP_LT, |fir|::TY_BOOL, cur_r.val_id, entry_v, 0, pos, ir),
+                true -> |lcor|::emit_val_inst_local(|psi|::OP_CMP_LT, |psi|::TY_BOOL, cur_r.val_id, entry_v, 0, pos, ir),
                 _ -> 0
             };
-            let ok: bool = lt_v > 0 && |fir|::push_inst(
+            let ok: bool = lt_v > 0 && |psi|::push_inst(
                 ir,
-                |fir|::Inst {
-                    op: |fir|::OP_ASSERT_REQ,
-                    type_id: |fir|::TY_BOOL,
+                |psi|::Inst {
+                    op: |psi|::OP_ASSERT_REQ,
+                    type_id: |psi|::TY_BOOL,
                     dst: 0,
                     arg0: lt_v,
                     arg1: 0,
@@ -2583,23 +2583,23 @@ machine setup_cycle_header(
     bidx: u64,
     reg: @mutable AsmRegion,
     fs: @mutable AsmFlagState,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     requires bidx < MAX_ASM_BLKS
     terminates?
 {
-    match ir.cur_blk > 0 && ir.cur_blk < |fir|::MAX_BLOCKS {
+    match ir.cur_blk > 0 && ir.cur_blk < |psi|::MAX_BLOCKS {
         true -> {
-            ir.block_flags[ir.cur_blk] = ir.block_flags[ir.cur_blk] | |fir|::BLK_ASM_CYCLE_HEADER;
+            ir.block_flags[ir.cur_blk] = ir.block_flags[ir.cur_blk] | |psi|::BLK_ASM_CYCLE_HEADER;
         },
         _ -> {
         }
     };
     let old_hav_em: u8 = ir.erased_mode;
-    ir.erased_mode = |fir|::INST_ERASED;
+    ir.erased_mode = |psi|::INST_ERASED;
     let hav_ok: bool = havoc_all_regs(pos, reg, ir);
     ir.erased_mode = old_hav_em;
-    let h_ok: bool = hav_ok && emit_pred_op(src, prog, mono, prov, ts, reg.blks[bidx].req_tok, base, |fir|::OP_ASSUME, ir);
+    let h_ok: bool = hav_ok && emit_pred_op(src, prog, mono, prov, ts, reg.blks[bidx].req_tok, base, |psi|::OP_ASSUME, ir);
     let rtok: u16 = reg.blks[bidx].rank_tok;
     transition {
         !h_ok -> false,
@@ -2618,7 +2618,7 @@ machine setup_cycle_header(
         rtok: u16,
         reg: @mutable AsmRegion,
         fs: @mutable AsmFlagState,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> bool
         requires bidx < MAX_ASM_BLKS
         terminates?
@@ -2634,13 +2634,13 @@ machine setup_cycle_header(
             true -> {
                 let pid: u64 = reg.reg_pid[rid] as u64;
                 let ty: u16 = reg.reg_ty[rid];
-                let rv: u64 = |lcor|::emit_val_inst_local(|fir|::OP_READ, ty, pid, 0, 0, pos, ir);
+                let rv: u64 = |lcor|::emit_val_inst_local(|psi|::OP_READ, ty, pid, 0, 0, pos, ir);
                 let spid: u64 = match rv > 0 {
                     true ->
-                        |fir|::push_place(
+                        |psi|::push_place(
                             ir,
-                            |fir|::Place {
-                                kind: |fir|::PLACE_LOCAL,
+                            |psi|::Place {
+                                kind: |psi|::PLACE_LOCAL,
                                 mutable_flag: 0,
                                 copy_kind: |arena|::COPY_COPY,
                                 lifetime_origin: 0,
@@ -2656,10 +2656,10 @@ machine setup_cycle_header(
                         ),
                     _ -> 0
                 };
-                let st_ok: bool = spid > 0 && spid < |fir|::MAX_PLACES && |fir|::push_inst(
+                let st_ok: bool = spid > 0 && spid < |psi|::MAX_PLACES && |psi|::push_inst(
                     ir,
-                    |fir|::Inst {
-                        op: |fir|::OP_STORE,
+                    |psi|::Inst {
+                        op: |psi|::OP_STORE,
                         type_id: ty,
                         dst: spid,
                         arg0: rv,
@@ -2670,10 +2670,10 @@ machine setup_cycle_header(
                     pos
                 ) > 0;
                 let sv: u64 = match st_ok {
-                    true -> |lcor|::emit_val_inst_local(|fir|::OP_READ, ty, spid, 0, 0, pos, ir),
+                    true -> |lcor|::emit_val_inst_local(|psi|::OP_READ, ty, spid, 0, 0, pos, ir),
                     _ -> 0
                 };
-                transition sv > 0 && sv < |fir|::MAX_VALS {
+                transition sv > 0 && sv < |psi|::MAX_VALS {
                     true -> {
                         reg.rank_entry_vid[bidx] = sv as u16;
                         fs.reg_vid[rid] = sv as u16;
@@ -2684,10 +2684,10 @@ machine setup_cycle_header(
             },
             _ -> {
                 let old_em: u8 = ir.erased_mode;
-                ir.erased_mode = |fir|::INST_ERASED;
-                let rr: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, rtok as u64, base, |fir|::TY_NONE, ir);
+                ir.erased_mode = |psi|::INST_ERASED;
+                let rr: |lcor|::ExprResult = |lprt|::lower_pratt_expr(src, prog, mono, prov, ts, rtok as u64, base, |psi|::TY_NONE, ir);
                 ir.erased_mode = old_em;
-                transition rr.val_id > 0 && rr.val_id < |fir|::MAX_VALS {
+                transition rr.val_id > 0 && rr.val_id < |psi|::MAX_VALS {
                     true -> {
                         reg.rank_entry_vid[bidx] = rr.val_id as u16;
                         true
@@ -2709,7 +2709,7 @@ machine emit_uncond_edge(
     tpos: u64,
     t1: u8,
     reg: @mutable AsmRegion,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -2719,11 +2719,11 @@ machine emit_uncond_edge(
         !ob_ok -> false,
         back -> emit_back_jump(t1, tpos, reg, ir),
         _ -> {
-            let ji: u64 = |fir|::push_inst(
+            let ji: u64 = |psi|::push_inst(
                 ir,
-                |fir|::Inst {
-                    op: |fir|::OP_JUMP,
-                    type_id: |fir|::TY_UNIT,
+                |psi|::Inst {
+                    op: |psi|::OP_JUMP,
+                    type_id: |psi|::TY_UNIT,
                     dst: 0,
                     arg0: 0,
                     arg1: 0,
@@ -2732,14 +2732,14 @@ machine emit_uncond_edge(
                 },
                 tpos
             );
-            push_fixup(reg, ji, 0, t1) && |fir|::close_block(ir, ji, tpos)
+            push_fixup(reg, ji, 0, t1) && |psi|::close_block(ir, ji, tpos)
         }
     }
     machine emit_back_jump(
         t1: u8,
         tpos: u64,
         reg: @AsmRegion,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> bool
         terminates?
     {
@@ -2748,22 +2748,22 @@ machine emit_uncond_edge(
                 let tb: u64 = reg.ir_blk[(t1 - 1) as u64] as u64;
                 let ji: u64 = match tb > 0 {
                     true ->
-                        |fir|::push_inst(
+                        |psi|::push_inst(
                             ir,
-                            |fir|::Inst {
-                                op: |fir|::OP_JUMP,
-                                type_id: |fir|::TY_UNIT,
+                            |psi|::Inst {
+                                op: |psi|::OP_JUMP,
+                                type_id: |psi|::TY_UNIT,
                                 dst: 0,
                                 arg0: tb,
                                 arg1: 0,
-                                imm: |fir|::JUMP_ASM_BACKEDGE,
+                                imm: |psi|::JUMP_ASM_BACKEDGE,
                                 src_tok: tpos
                             },
                             tpos
                         ),
                     _ -> 0
                 };
-                ji > 0 && |fir|::close_block(ir, ji, tpos)
+                ji > 0 && |psi|::close_block(ir, ji, tpos)
             },
             _ -> false
         }
@@ -2783,27 +2783,27 @@ machine emit_cond_edges(
     t2: u8,
     reg: @mutable AsmRegion,
     fs: @AsmFlagState,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
     let cond_v: u64 = emit_branch_cond(is_nz, tpos, reg, fs, ir);
     let bi: u64 = match cond_v > 0 {
-        true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_UNIT, dst: 0, arg0: cond_v, arg1: 0, imm: 0, src_tok: tpos }, tpos),
+        true -> |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_UNIT, dst: 0, arg0: cond_v, arg1: 0, imm: 0, src_tok: tpos }, tpos),
         _ -> 0
     };
-    let closed: bool = bi > 0 && |fir|::close_block(ir, bi, tpos);
+    let closed: bool = bi > 0 && |psi|::close_block(ir, bi, tpos);
     let b_true: u64 = match closed {
-        true -> |fir|::open_block(ir, tpos),
+        true -> |psi|::open_block(ir, tpos),
         _ -> 0
     };
     let t_ok: bool = b_true > 0 && emit_uncond_edge(src, prog, mono, prov, ts, base, tpos, t1, reg, ir);
     let b_false: u64 = match t_ok {
-        true -> |fir|::open_block(ir, tpos),
+        true -> |psi|::open_block(ir, tpos),
         _ -> 0
     };
     let f_ok: bool = b_false > 0 && emit_uncond_edge(src, prog, mono, prov, ts, base, tpos, t2, reg, ir);
-    transition f_ok && bi < |fir|::MAX_INSTS {
+    transition f_ok && bi < |psi|::MAX_INSTS {
         true -> {
             ir.insts[bi].arg1 = b_true;
             ir.insts[bi].imm = b_false;
@@ -2823,7 +2823,7 @@ machine emit_blk_term(
     bidx: u64,
     reg: @mutable AsmRegion,
     fs: @AsmFlagState,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     requires bidx < MAX_ASM_BLKS
     terminates?
@@ -2834,11 +2834,11 @@ machine emit_blk_term(
     let tpos: u64 = |lcor|::tok_abs_start(ts, reg.blks[bidx].term_tok as u64, base);
     match tk {
         0 -> { // AT_EXIT
-            let ji: u64 = |fir|::push_inst(
+            let ji: u64 = |psi|::push_inst(
                 ir,
-                |fir|::Inst {
-                    op: |fir|::OP_JUMP,
-                    type_id: |fir|::TY_UNIT,
+                |psi|::Inst {
+                    op: |psi|::OP_JUMP,
+                    type_id: |psi|::TY_UNIT,
                     dst: 0,
                     arg0: 0,
                     arg1: 0,
@@ -2847,7 +2847,7 @@ machine emit_blk_term(
                 },
                 tpos
             );
-            push_fixup(reg, ji, 0, 0) && |fir|::close_block(ir, ji, tpos)
+            push_fixup(reg, ji, 0, 0) && |psi|::close_block(ir, ji, tpos)
         },
         1 -> emit_uncond_edge(src, prog, mono, prov, ts, base, tpos, t1, reg, ir), // AT_JMP
         2 -> emit_uncond_edge(src, prog, mono, prov, ts, base, tpos, t1, reg, ir), // AT_TRANSITION
@@ -2866,7 +2866,7 @@ machine emit_one_topo_blk(
     base: u64,
     pos: u64,
     reg: @mutable AsmRegion,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     ti: u64,
     bidx: u64
 ) -> bool
@@ -2875,9 +2875,9 @@ machine emit_one_topo_blk(
 {
     let cur_b: u64 = match ti == 0 {
         true -> ir.cur_blk,
-        _ -> |fir|::open_block(ir, pos)
+        _ -> |psi|::open_block(ir, pos)
     };
-    transition cur_b > 0 && cur_b < |fir|::MAX_BLOCKS {
+    transition cur_b > 0 && cur_b < |psi|::MAX_BLOCKS {
         true -> {
             reg.ir_blk[bidx] = cur_b as u16;
             mutable fs: AsmFlagState;
@@ -2886,7 +2886,7 @@ machine emit_one_topo_blk(
                 _ -> true
             };
             let body_ok: bool = hdr_ok && emit_blk_insts(src, prog, mono, prov, ts, base, bidx, reg, @mutable fs, ir);
-            let ens_ok: bool = body_ok && emit_pred_op(src, prog, mono, prov, ts, reg.blks[bidx].ens_tok, base, |fir|::OP_ASSERT_ENS, ir);
+            let ens_ok: bool = body_ok && emit_pred_op(src, prog, mono, prov, ts, reg.blks[bidx].ens_tok, base, |psi|::OP_ASSERT_ENS, ir);
             ens_ok && emit_blk_term(src, prog, mono, prov, ts, base, bidx, reg, @fs, ir)
         },
         _ -> false
@@ -2902,12 +2902,12 @@ machine emit_asm_region(
     base: u64,
     pos: u64,
     reg: @mutable AsmRegion,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
     let req0: bool = match reg.has_hdr_req != 0 {
-        true -> emit_pred_op(src, prog, mono, prov, ts, reg.hdr_req_tok, base, |fir|::OP_ASSERT_REQ, ir),
+        true -> emit_pred_op(src, prog, mono, prov, ts, reg.hdr_req_tok, base, |psi|::OP_ASSERT_REQ, ir),
         _ -> true
     };
     let aud_ok: bool = req0 && bind_regs_and_audit_clobbers(src, ts, base, pos, reg, ir);
@@ -2916,19 +2916,19 @@ machine emit_asm_region(
         reg.blk_count == 1 && reg.blks[0].term_kind == AT_EXIT -> {
             mutable fs: AsmFlagState;
             emit_blk_insts(src, prog, mono, prov, ts, base, 0, reg, @mutable fs, ir) && match reg.has_hdr_ens != 0 {
-                true -> emit_pred_op(src, prog, mono, prov, ts, reg.hdr_ens_tok, base, |fir|::OP_ASSERT_ENS, ir),
+                true -> emit_pred_op(src, prog, mono, prov, ts, reg.hdr_ens_tok, base, |psi|::OP_ASSERT_ENS, ir),
                 _ -> true
             }
         },
         _ -> {
             let ok: bool = walk_topo(src, prog, mono, prov, ts, base, pos, reg, ir, 0);
             let exit_b: u64 = match ok {
-                true -> |fir|::open_block(ir, pos),
+                true -> |psi|::open_block(ir, pos),
                 _ -> 0
             };
             let patched: bool = exit_b > 0 && patch_asm_fixups(reg, exit_b, ir);
             patched && match reg.has_hdr_ens != 0 {
-                true -> emit_pred_op(src, prog, mono, prov, ts, reg.hdr_ens_tok, base, |fir|::OP_ASSERT_ENS, ir),
+                true -> emit_pred_op(src, prog, mono, prov, ts, reg.hdr_ens_tok, base, |psi|::OP_ASSERT_ENS, ir),
                 _ -> true
             }
         }
@@ -2942,7 +2942,7 @@ machine emit_asm_region(
         base: u64,
         pos: u64,
         reg: @mutable AsmRegion,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         ti: u64
     ) -> bool
         terminates?
@@ -2969,7 +2969,7 @@ public machine lower_checked_asm_stmt(
     i: u64,
     pos: u64,
     base: u64,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> u64
     requires i < 4090
     terminates?

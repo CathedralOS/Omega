@@ -2,26 +2,26 @@
 // Auto-Vectorization v1 (`#11015`, `7f0158f2d0e`) in
 // `01_target-program-to-target-operations/auto_vectorize.omg`.
 
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_psi_to_native}/representations/target_program.omg as tp;
 use {compiler_psi_to_native}/pipeline/01_select/01_target-program-to-target-operations/auto_vectorize.omg as av;
 use {compiler_psi_to_native}/pipeline/01_select/01_target-program-to-target-operations/select.omg as sel01;
 
 public trait AutoVecTests {
     machine run(
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     )
         crashes? Trap
         terminates?;
 }
 
-public data AutoVecTestFn = machine(ir: @mutable |fir|::FlatIR) crashes? Trap terminates?;
+public data AutoVecTestFn = machine(ir: @mutable |psi|::TerminalMachine) crashes? Trap terminates?;
 
 public machine with_autovec_arena<const Test: AutoVecTestFn>()
     crashes? Trap
     terminates?
 {
-    mutable ir: |fir|::FlatIR;
+    mutable ir: |psi|::TerminalMachine;
     Test(@mutable ir);
 }
 
@@ -43,7 +43,8 @@ machine av_require_true(
     }
 }
 
-machine arm64_header() -> |tp|::TargetProgramHeader
+machine arm64_header(
+) -> |tp|::TargetProgramHeader
     terminates?
 {
     |tp|::TargetProgramHeader {
@@ -62,7 +63,8 @@ machine arm64_header() -> |tp|::TargetProgramHeader
     }
 }
 
-machine x64_header() -> |tp|::TargetProgramHeader
+machine x64_header(
+) -> |tp|::TargetProgramHeader
     terminates?
 {
     |tp|::TargetProgramHeader {
@@ -81,7 +83,8 @@ machine x64_header() -> |tp|::TargetProgramHeader
     }
 }
 
-machine no_simd_header() -> |tp|::TargetProgramHeader
+machine no_simd_header(
+) -> |tp|::TargetProgramHeader
     terminates?
 {
     |tp|::TargetProgramHeader {
@@ -101,21 +104,21 @@ machine no_simd_header() -> |tp|::TargetProgramHeader
 }
 
 machine add_slice_place(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     kind: u8,
     elem_ty: u16,
     mut_flag: u8
 ) -> u64
     terminates?
 {
-    |fir|::push_place(
+    |psi|::push_place(
         ir,
-        |fir|::Place {
+        |psi|::Place {
             kind: kind,
             mutable_flag: mut_flag,
             copy_kind: 1u8,
             lifetime_origin: 0u8,
-            type_id: |fir|::TY_SLICE,
+            type_id: |psi|::TY_SLICE,
             elem_type: elem_ty,
             name_start: 0u64,
             name_len: 0u64,
@@ -128,22 +131,22 @@ machine add_slice_place(
 }
 
 machine add_scalar_place(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     kind: u8,
     ty: u16,
     mut_flag: u8
 ) -> u64
     terminates?
 {
-    |fir|::push_place(
+    |psi|::push_place(
         ir,
-        |fir|::Place {
+        |psi|::Place {
             kind: kind,
             mutable_flag: mut_flag,
             copy_kind: 1u8,
             lifetime_origin: 0u8,
             type_id: ty,
-            elem_type: |fir|::TY_NONE,
+            elem_type: |psi|::TY_NONE,
             name_start: 0u64,
             name_len: 0u64,
             byte_offset: 0u64,
@@ -155,23 +158,24 @@ machine add_scalar_place(
 }
 
 machine av_emit_raw(
-    ir: @mutable |fir|::FlatIR,
-    ins: |fir|::Inst
+    ir: @mutable |psi|::TerminalMachine,
+    ins: |psi|::Inst
 ) -> u64
     terminates?
 {
-    let id: u64 = |fir|::push_inst(ir, ins, 0u64);
-    match id > 0u64 && id < |fir|::MAX_INSTS {
+    let id: u64 = |psi|::push_inst(ir, ins, 0u64);
+    match id > 0u64 && id < |psi|::MAX_INSTS {
         true -> {
             ir.inst_flags[id] = 0u8;
         },
-        _ -> {}
+        _ -> {
+        }
     };
     id
 }
 
 machine av_emit_val(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     op: u8,
     ty: u16,
     arg0: u64,
@@ -180,46 +184,37 @@ machine av_emit_val(
 ) -> u64
     terminates?
 {
-    let next_i: u64 = match ir.inst_count < |fir|::MAX_INSTS {
+    let next_i: u64 = match ir.inst_count < |psi|::MAX_INSTS {
         true -> ir.inst_count + 1u64,
         _ -> 0u64
     };
-    let v: u64 = |fir|::push_val(
-        ir,
-        |fir|::Val {
-            kind: |fir|::VAL_OP_RESULT,
-            type_id: ty,
-            def_inst: next_i,
-            src_tok: 0u64
-        },
-        0u64
-    );
-    _ = av_emit_raw(ir, |fir|::Inst { op: op, type_id: ty, dst: v, arg0: arg0, arg1: arg1, imm: imm, src_tok: 0u64 });
+    let v: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: ty, def_inst: next_i, src_tok: 0u64 }, 0u64);
+    _ = av_emit_raw(ir, |psi|::Inst { op: op, type_id: ty, dst: v, arg0: arg0, arg1: arg1, imm: imm, src_tok: 0u64 });
     v
 }
 
 machine av_next_inst_id(
-    ir: @|fir|::FlatIR
+    ir: @|psi|::TerminalMachine
 ) -> u64
     terminates?
 {
-    match ir.inst_count < |fir|::MAX_INSTS {
+    match ir.inst_count < |psi|::MAX_INSTS {
         true -> ir.inst_count + 1u64,
         _ -> 0u64
     }
 }
 
 machine av_set_block(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     b: u64,
     first: u64,
     last: u64
 )
     terminates?
 {
-    match b > 0u64 && b < |fir|::MAX_BLOCKS && last >= first && last < |fir|::MAX_INSTS {
+    match b > 0u64 && b < |psi|::MAX_BLOCKS && last >= first && last < |psi|::MAX_INSTS {
         true -> {
-            ir.blocks[b] = |fir|::Block {
+            ir.blocks[b] = |psi|::Block {
                 first_inst: first,
                 inst_count: (last - first) + 1u64,
                 term_inst: last
@@ -228,16 +223,18 @@ machine av_set_block(
                 true -> {
                     ir.block_count = b;
                 },
-                _ -> {}
+                _ -> {
+                }
             };
         },
-        _ -> {}
+        _ -> {
+        }
     };
 }
 
 // Helper: check if any instruction in `ir` matches `(op, imm)`.
 machine has_inst_op_imm(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     op: u8,
     imm: u64
 ) -> bool
@@ -246,18 +243,19 @@ machine has_inst_op_imm(
     scan_op_imm(ir, op, imm, 1u64)
 
     machine scan_op_imm(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         op: u8,
         imm: u64,
         i: u64
     ) -> bool
         terminates?
     {
-        transition i <= ir.inst_count && i < |fir|::MAX_INSTS {
-            true -> match ir.insts[i].op == op && ir.insts[i].imm == imm {
-                true -> true,
-                _ -> scan_op_imm(ir, op, imm, i + 1u64)
-            },
+        transition i <= ir.inst_count && i < |psi|::MAX_INSTS {
+            true ->
+                match ir.insts[i].op == op && ir.insts[i].imm == imm {
+                    true -> true,
+                    _ -> scan_op_imm(ir, op, imm, i + 1u64)
+                },
             _ -> false
         }
     }
@@ -265,7 +263,7 @@ machine has_inst_op_imm(
 
 // Helper: count instructions in `ir` with a given opcode.
 machine count_op(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     op: u8
 ) -> u32
     terminates?
@@ -273,14 +271,14 @@ machine count_op(
     scan_op_cnt(ir, op, 1u64, 0u32)
 
     machine scan_op_cnt(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         op: u8,
         i: u64,
         acc: u32
     ) -> u32
         terminates?
     {
-        transition i <= ir.inst_count && i < |fir|::MAX_INSTS && acc < 10000u32 {
+        transition i <= ir.inst_count && i < |psi|::MAX_INSTS && acc < 10000u32 {
             true -> {
                 let nacc: u32 = match ir.insts[i].op == op {
                     true -> acc + 1u32,
@@ -299,7 +297,7 @@ machine count_op(
 //   b3 (body):  va = a[iv]; vb = b[iv]; vr = op1(va, vb); dst[iv] = vr; iv = iv + 1; jump b2
 //   b4 (exit):  return
 machine build_canonical_binary_loop(
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     elem_ty: u16,
     bin_op: u8,
     bin_imm: u64,
@@ -308,54 +306,76 @@ machine build_canonical_binary_loop(
 )
     terminates?
 {
-    |fir|::reset_flat_ir(ir);
+    |psi|::reset_terminal_machine(ir);
     ir.ok = true;
-    let p_dst: u64 = add_slice_place(ir, |fir|::PLACE_PARAM, elem_ty, dst_mut);
+    let p_dst: u64 = add_slice_place(ir, |psi|::PLACE_PARAM, elem_ty, dst_mut);
     let p_a: u64 = match alias_dst_a {
         true -> p_dst,
-        _ -> add_slice_place(ir, |fir|::PLACE_PARAM, elem_ty, 0u8)
+        _ -> add_slice_place(ir, |psi|::PLACE_PARAM, elem_ty, 0u8)
     };
-    let p_b: u64 = add_slice_place(ir, |fir|::PLACE_PARAM, elem_ty, 0u8);
-    let p_n: u64 = add_scalar_place(ir, |fir|::PLACE_PARAM, |fir|::TY_U64, 0u8);
-    let p_iv: u64 = add_scalar_place(ir, |fir|::PLACE_LOCAL, |fir|::TY_U64, 1u8);
+    let p_b: u64 = add_slice_place(ir, |psi|::PLACE_PARAM, elem_ty, 0u8);
+    let p_n: u64 = add_scalar_place(ir, |psi|::PLACE_PARAM, |psi|::TY_U64, 0u8);
+    let p_iv: u64 = add_scalar_place(ir, |psi|::PLACE_LOCAL, |psi|::TY_U64, 1u8);
 
     // b1: entry
     let b1_first: u64 = av_next_inst_id(ir);
-    let z: u64 = av_emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0u64, 0u64, 0u64);
-    _ = av_emit_raw(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: p_iv, arg0: z, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
-    let b1_last: u64 = av_emit_raw(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0u64, arg0: 2u64, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    let z: u64 = av_emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0u64, 0u64, 0u64);
+    _ = av_emit_raw(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U64, dst: p_iv, arg0: z, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    let b1_last: u64 = av_emit_raw(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0u64, arg0: 2u64, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
     av_set_block(ir, 1u64, b1_first, b1_last);
 
     // b2: header
     let b2_first: u64 = av_next_inst_id(ir);
-    let iv_h: u64 = av_emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, p_iv, 0u64, 0u64);
-    let lim_h: u64 = av_emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, p_n, 0u64, 0u64);
-    let cmp_h: u64 = av_emit_val(ir, |fir|::OP_CMP_LT, |fir|::TY_BOOL, iv_h, lim_h, 0u64);
-    let b2_last: u64 = av_emit_raw(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_UNIT, dst: 0u64, arg0: cmp_h, arg1: 3u64, imm: 4u64, src_tok: 0u64 });
+    let iv_h: u64 = av_emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, p_iv, 0u64, 0u64);
+    let lim_h: u64 = av_emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, p_n, 0u64, 0u64);
+    let cmp_h: u64 = av_emit_val(ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, iv_h, lim_h, 0u64);
+    let b2_last: u64 = av_emit_raw(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_BRANCH,
+            type_id: |psi|::TY_UNIT,
+            dst: 0u64,
+            arg0: cmp_h,
+            arg1: 3u64,
+            imm: 4u64,
+            src_tok: 0u64
+        }
+    );
     av_set_block(ir, 2u64, b2_first, b2_last);
 
     // b3: body
     let b3_first: u64 = av_next_inst_id(ir);
-    let iv_b: u64 = av_emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, p_iv, 0u64, 0u64);
-    let va: u64 = av_emit_val(ir, |fir|::OP_SLICE_READ, elem_ty, p_a, iv_b, 0u64);
-    let vb: u64 = av_emit_val(ir, |fir|::OP_SLICE_READ, elem_ty, p_b, iv_b, 0u64);
+    let iv_b: u64 = av_emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, p_iv, 0u64, 0u64);
+    let va: u64 = av_emit_val(ir, |psi|::OP_SLICE_READ, elem_ty, p_a, iv_b, 0u64);
+    let vb: u64 = av_emit_val(ir, |psi|::OP_SLICE_READ, elem_ty, p_b, iv_b, 0u64);
     let vr: u64 = av_emit_val(ir, bin_op, elem_ty, va, vb, bin_imm);
-    _ = av_emit_raw(ir, |fir|::Inst { op: |fir|::OP_SLICE_WRITE, type_id: elem_ty, dst: p_dst, arg0: iv_b, arg1: vr, imm: 0u64, src_tok: 0u64 });
-    let one: u64 = av_emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0u64, 0u64, 1u64);
-    let iv_n: u64 = av_emit_val(ir, |fir|::OP_ADD_WRAP, |fir|::TY_U64, iv_b, one, 0u64);
-    _ = av_emit_raw(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: p_iv, arg0: iv_n, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
-    let b3_last: u64 = av_emit_raw(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0u64, arg0: 2u64, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    _ = av_emit_raw(ir, |psi|::Inst { op: |psi|::OP_SLICE_WRITE, type_id: elem_ty, dst: p_dst, arg0: iv_b, arg1: vr, imm: 0u64, src_tok: 0u64 });
+    let one: u64 = av_emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0u64, 0u64, 1u64);
+    let iv_n: u64 = av_emit_val(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, iv_b, one, 0u64);
+    _ = av_emit_raw(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U64, dst: p_iv, arg0: iv_n, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    let b3_last: u64 = av_emit_raw(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0u64, arg0: 2u64, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
     av_set_block(ir, 3u64, b3_first, b3_last);
 
     // b4: exit
     let b4_first: u64 = av_next_inst_id(ir);
-    let b4_last: u64 = av_emit_raw(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0u64, arg0: 0u64, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    let b4_last: u64 = av_emit_raw(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_RETURN,
+            type_id: |psi|::TY_UNIT,
+            dst: 0u64,
+            arg0: 0u64,
+            arg1: 0u64,
+            imm: 0u64,
+            src_tok: 0u64
+        }
+    );
     av_set_block(ir, 4u64, b4_first, b4_last);
 }
 
 // Positive twin 1: u8x16 add, sub, and, or, xor loops (`VL = 16`, `shift = 0`).
 machine t1_positive_u8_vectorization(
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies AutoVecTests::run
     crashes? Trap
@@ -364,35 +384,35 @@ machine t1_positive_u8_vectorization(
     let hdr: |tp|::TargetProgramHeader = arm64_header();
 
     // u8 add (`SIMD_PK_VPADDB`)
-    build_canonical_binary_loop(ir, |fir|::TY_U8, |fir|::OP_ADD_WRAP, 0u64, 1u8, false);
+    build_canonical_binary_loop(ir, |psi|::TY_U8, |psi|::OP_ADD_WRAP, 0u64, 1u8, false);
     let c_add: |av|::AutoVecCounts = |sel01|::auto_vectorize_counted_loops(hdr, ir, false);
-av_require_true(c_add.loops_vectorized == 1u32);
-av_require_true(c_add.simd_ops_emitted == 4u32); // 2 loads + 1 packed add + 1 store
-av_require_true(ir.block_count == 7u64); // 4 original + scalar_hdr + vec_guard + vec_body
-av_require_true(ir.has_simd_packed == 1u8);
-av_require_true(has_inst_op_imm(ir, |fir|::OP_SIMD_PACKED, |fir|::SIMD_PK_VPADDB));
-av_require_true(has_inst_op_imm(ir, |fir|::OP_CONST_INT, 16u64)); // VL = 16
-av_require_true(count_op(ir, |fir|::OP_SIMD_LOAD) == 2u32);
-av_require_true(count_op(ir, |fir|::OP_SIMD_STORE) == 1u32);
+    av_require_true(c_add.loops_vectorized == 1u32);
+    av_require_true(c_add.simd_ops_emitted == 4u32); // 2 loads + 1 packed add + 1 store
+    av_require_true(ir.block_count == 7u64); // 4 original + scalar_hdr + vec_guard + vec_body
+    av_require_true(ir.has_simd_packed == 1u8);
+    av_require_true(has_inst_op_imm(ir, |psi|::OP_SIMD_PACKED, |psi|::SIMD_PK_VPADDB));
+    av_require_true(has_inst_op_imm(ir, |psi|::OP_CONST_INT, 16u64)); // VL = 16
+    av_require_true(count_op(ir, |psi|::OP_SIMD_LOAD) == 2u32);
+    av_require_true(count_op(ir, |psi|::OP_SIMD_STORE) == 1u32);
     let sum_add: |tp|::TargetOpSummary = |sel01|::select_target_operations(hdr, ir);
-av_require_true(sum_add.ok && sum_add.corresp_ok && sum_add.simd_ops == 4u32);
+    av_require_true(sum_add.ok && sum_add.corresp_ok && sum_add.simd_ops == 4u32);
 
     // u8 sub (`SIMD_PK_VPSUBB`)
-    build_canonical_binary_loop(ir, |fir|::TY_U8, |fir|::OP_SUB_WRAP, 0u64, 1u8, false);
+    build_canonical_binary_loop(ir, |psi|::TY_U8, |psi|::OP_SUB_WRAP, 0u64, 1u8, false);
     let c_sub: |av|::AutoVecCounts = |sel01|::auto_vectorize_counted_loops(hdr, ir, false);
-av_require_true(c_sub.loops_vectorized == 1u32);
-av_require_true(has_inst_op_imm(ir, |fir|::OP_SIMD_PACKED, |fir|::SIMD_PK_VPSUBB));
+    av_require_true(c_sub.loops_vectorized == 1u32);
+    av_require_true(has_inst_op_imm(ir, |psi|::OP_SIMD_PACKED, |psi|::SIMD_PK_VPSUBB));
 
     // u8 xor (`SIMD_PK_VPXOR`)
-    build_canonical_binary_loop(ir, |fir|::TY_U8, |fir|::OP_BIT_XOR, 0u64, 1u8, false);
+    build_canonical_binary_loop(ir, |psi|::TY_U8, |psi|::OP_BIT_XOR, 0u64, 1u8, false);
     let c_xor: |av|::AutoVecCounts = |sel01|::auto_vectorize_counted_loops(hdr, ir, false);
-av_require_true(c_xor.loops_vectorized == 1u32);
-av_require_true(has_inst_op_imm(ir, |fir|::OP_SIMD_PACKED, |fir|::SIMD_PK_VPXOR));
+    av_require_true(c_xor.loops_vectorized == 1u32);
+    av_require_true(has_inst_op_imm(ir, |psi|::OP_SIMD_PACKED, |psi|::SIMD_PK_VPXOR));
 }
 
 // Positive twin 2: i16x8 add, sub, mul loops (`VL = 8`, `shift = 1`).
 machine t2_positive_i16_vectorization(
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies AutoVecTests::run
     crashes? Trap
@@ -401,25 +421,25 @@ machine t2_positive_i16_vectorization(
     let hdr: |tp|::TargetProgramHeader = arm64_header();
 
     // i16 add (`SIMD_PK_VPADDW`)
-    build_canonical_binary_loop(ir, |fir|::TY_I16, |fir|::OP_ADD_WRAP, 0u64, 1u8, false);
+    build_canonical_binary_loop(ir, |psi|::TY_I16, |psi|::OP_ADD_WRAP, 0u64, 1u8, false);
     let c_add: |av|::AutoVecCounts = |sel01|::auto_vectorize_counted_loops(hdr, ir, false);
-av_require_true(c_add.loops_vectorized == 1u32);
-av_require_true(has_inst_op_imm(ir, |fir|::OP_SIMD_PACKED, |fir|::SIMD_PK_VPADDW));
-av_require_true(has_inst_op_imm(ir, |fir|::OP_CONST_INT, 8u64)); // VL = 8
-av_require_true(count_op(ir, |fir|::OP_SHL) == 1u32); // byte_off = iv << 1
+    av_require_true(c_add.loops_vectorized == 1u32);
+    av_require_true(has_inst_op_imm(ir, |psi|::OP_SIMD_PACKED, |psi|::SIMD_PK_VPADDW));
+    av_require_true(has_inst_op_imm(ir, |psi|::OP_CONST_INT, 8u64)); // VL = 8
+    av_require_true(count_op(ir, |psi|::OP_SHL) == 1u32); // byte_off = iv << 1
     let sum_add: |tp|::TargetOpSummary = |sel01|::select_target_operations(hdr, ir);
-av_require_true(sum_add.ok && sum_add.corresp_ok && sum_add.simd_ops == 4u32);
+    av_require_true(sum_add.ok && sum_add.corresp_ok && sum_add.simd_ops == 4u32);
 
     // i16 mul (`SIMD_PK_VPMULLW`)
-    build_canonical_binary_loop(ir, |fir|::TY_I16, |fir|::OP_MUL_TRAP, 0u64, 1u8, false);
+    build_canonical_binary_loop(ir, |psi|::TY_I16, |psi|::OP_MUL_TRAP, 0u64, 1u8, false);
     let c_mul: |av|::AutoVecCounts = |sel01|::auto_vectorize_counted_loops(hdr, ir, false);
-av_require_true(c_mul.loops_vectorized == 1u32);
-av_require_true(has_inst_op_imm(ir, |fir|::OP_SIMD_PACKED, |fir|::SIMD_PK_VPMULLW));
+    av_require_true(c_mul.loops_vectorized == 1u32);
+    av_require_true(has_inst_op_imm(ir, |psi|::OP_SIMD_PACKED, |psi|::SIMD_PK_VPMULLW));
 }
 
 // Positive twin 3: i32x4 and f32x4 loops (`VL = 4`, `shift = 2`) on AArch64 and x86-64.
 machine t3_positive_i32_and_f32_vectorization(
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies AutoVecTests::run
     crashes? Trap
@@ -429,33 +449,33 @@ machine t3_positive_i32_and_f32_vectorization(
     let hdr_x64: |tp|::TargetProgramHeader = x64_header();
 
     // i32 mul (`SIMD_PK_VPMULLD`) on AArch64
-    build_canonical_binary_loop(ir, |fir|::TY_I32, |fir|::OP_MUL_TRAP, 0u64, 1u8, false);
+    build_canonical_binary_loop(ir, |psi|::TY_I32, |psi|::OP_MUL_TRAP, 0u64, 1u8, false);
     let c_i32: |av|::AutoVecCounts = |sel01|::auto_vectorize_counted_loops(hdr_arm, ir, false);
-av_require_true(c_i32.loops_vectorized == 1u32);
-av_require_true(has_inst_op_imm(ir, |fir|::OP_SIMD_PACKED, |fir|::SIMD_PK_VPMULLD));
-av_require_true(has_inst_op_imm(ir, |fir|::OP_CONST_INT, 4u64)); // VL = 4
-av_require_true(count_op(ir, |fir|::OP_SHL) == 1u32); // byte_off = iv << 2
+    av_require_true(c_i32.loops_vectorized == 1u32);
+    av_require_true(has_inst_op_imm(ir, |psi|::OP_SIMD_PACKED, |psi|::SIMD_PK_VPMULLD));
+    av_require_true(has_inst_op_imm(ir, |psi|::OP_CONST_INT, 4u64)); // VL = 4
+    av_require_true(count_op(ir, |psi|::OP_SHL) == 1u32); // byte_off = iv << 2
     let sum_i32: |tp|::TargetOpSummary = |sel01|::select_target_operations(hdr_arm, ir);
-av_require_true(sum_i32.ok && sum_i32.corresp_ok && sum_i32.simd_ops == 4u32);
+    av_require_true(sum_i32.ok && sum_i32.corresp_ok && sum_i32.simd_ops == 4u32);
 
     // f32 add (`SIMD_PK_VADDPS`) on x86-64
-    build_canonical_binary_loop(ir, |fir|::TY_F32, |fir|::OP_FADD, 0u64, 1u8, false);
+    build_canonical_binary_loop(ir, |psi|::TY_F32, |psi|::OP_FADD, 0u64, 1u8, false);
     let c_fadd: |av|::AutoVecCounts = |sel01|::auto_vectorize_counted_loops(hdr_x64, ir, false);
-av_require_true(c_fadd.loops_vectorized == 1u32);
-av_require_true(has_inst_op_imm(ir, |fir|::OP_SIMD_PACKED, |fir|::SIMD_PK_VADDPS));
+    av_require_true(c_fadd.loops_vectorized == 1u32);
+    av_require_true(has_inst_op_imm(ir, |psi|::OP_SIMD_PACKED, |psi|::SIMD_PK_VADDPS));
     let sum_fadd: |tp|::TargetOpSummary = |sel01|::select_target_operations(hdr_x64, ir);
-av_require_true(sum_fadd.ok && sum_fadd.corresp_ok && sum_fadd.simd_ops == 4u32);
+    av_require_true(sum_fadd.ok && sum_fadd.corresp_ok && sum_fadd.simd_ops == 4u32);
 
     // f32 mul (`SIMD_PK_VMULPS`) on AArch64
-    build_canonical_binary_loop(ir, |fir|::TY_F32, |fir|::OP_FMUL, 0u64, 1u8, false);
+    build_canonical_binary_loop(ir, |psi|::TY_F32, |psi|::OP_FMUL, 0u64, 1u8, false);
     let c_fmul: |av|::AutoVecCounts = |sel01|::auto_vectorize_counted_loops(hdr_arm, ir, false);
-av_require_true(c_fmul.loops_vectorized == 1u32);
-av_require_true(has_inst_op_imm(ir, |fir|::OP_SIMD_PACKED, |fir|::SIMD_PK_VMULPS));
+    av_require_true(c_fmul.loops_vectorized == 1u32);
+    av_require_true(has_inst_op_imm(ir, |psi|::OP_SIMD_PACKED, |psi|::SIMD_PK_VMULPS));
 }
 
 // Negative twin 1: aliasing (`dst == a`) and non-exclusive `dst` must fail closed.
 machine t4_negative_aliasing_and_unproved_dst(
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies AutoVecTests::run
     crashes? Trap
@@ -464,27 +484,27 @@ machine t4_negative_aliasing_and_unproved_dst(
     let hdr: |tp|::TargetProgramHeader = arm64_header();
 
     // Aliasing: `dst[i] = dst[i] +% b[i]`
-    build_canonical_binary_loop(ir, |fir|::TY_U8, |fir|::OP_ADD_WRAP, 0u64, 1u8, true);
+    build_canonical_binary_loop(ir, |psi|::TY_U8, |psi|::OP_ADD_WRAP, 0u64, 1u8, true);
     let orig_blks: u64 = ir.block_count;
     let orig_insts: u64 = ir.inst_count;
     let c_alias: |av|::AutoVecCounts = |sel01|::auto_vectorize_counted_loops(hdr, ir, false);
-av_require_true(c_alias.loops_vectorized == 0u32);
-av_require_true(c_alias.loops_rejected == 1u32);
-av_require_true(c_alias.last_reject_reason == |av|::AV_REJ_ALIAS_OR_UNPROVED);
-av_require_true(ir.block_count == orig_blks);
-av_require_true(ir.inst_count == orig_insts);
+    av_require_true(c_alias.loops_vectorized == 0u32);
+    av_require_true(c_alias.loops_rejected == 1u32);
+    av_require_true(c_alias.last_reject_reason == |av|::AV_REJ_ALIAS_OR_UNPROVED);
+    av_require_true(ir.block_count == orig_blks);
+    av_require_true(ir.inst_count == orig_insts);
 
     // Non-exclusive dst (`mutable_flag == 0`)
-    build_canonical_binary_loop(ir, |fir|::TY_I32, |fir|::OP_ADD_WRAP, 0u64, 0u8, false);
+    build_canonical_binary_loop(ir, |psi|::TY_I32, |psi|::OP_ADD_WRAP, 0u64, 0u8, false);
     let c_nonmut: |av|::AutoVecCounts = |sel01|::auto_vectorize_counted_loops(hdr, ir, false);
-av_require_true(c_nonmut.loops_vectorized == 0u32);
-av_require_true(c_nonmut.last_reject_reason == |av|::AV_REJ_ALIAS_OR_UNPROVED);
+    av_require_true(c_nonmut.loops_vectorized == 0u32);
+    av_require_true(c_nonmut.last_reject_reason == |av|::AV_REJ_ALIAS_OR_UNPROVED);
 }
 
 // Negative twin 2: loop-carried recurrence (`i - 1`), non-unit stride (`i << 1`),
 // call inside loop, and disabled policy/target must all fail closed.
 machine t5_negative_recurrence_stride_call_and_policy(
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies AutoVecTests::run
     crashes? Trap
@@ -493,59 +513,59 @@ machine t5_negative_recurrence_stride_call_and_policy(
     let hdr: |tp|::TargetProgramHeader = arm64_header();
 
     // 1. Recurrence: `dst[i] = a[i - 1] +% b[i]`
-    |fir|::reset_flat_ir(ir);
+    |psi|::reset_terminal_machine(ir);
     ir.ok = true;
-    let p_dst: u64 = add_slice_place(ir, |fir|::PLACE_PARAM, |fir|::TY_U8, 1u8);
-    let p_a: u64 = add_slice_place(ir, |fir|::PLACE_PARAM, |fir|::TY_U8, 0u8);
-    let p_b: u64 = add_slice_place(ir, |fir|::PLACE_PARAM, |fir|::TY_U8, 0u8);
-    let p_n: u64 = add_scalar_place(ir, |fir|::PLACE_PARAM, |fir|::TY_U64, 0u8);
-    let p_iv: u64 = add_scalar_place(ir, |fir|::PLACE_LOCAL, |fir|::TY_U64, 1u8);
+    let p_dst: u64 = add_slice_place(ir, |psi|::PLACE_PARAM, |psi|::TY_U8, 1u8);
+    let p_a: u64 = add_slice_place(ir, |psi|::PLACE_PARAM, |psi|::TY_U8, 0u8);
+    let p_b: u64 = add_slice_place(ir, |psi|::PLACE_PARAM, |psi|::TY_U8, 0u8);
+    let p_n: u64 = add_scalar_place(ir, |psi|::PLACE_PARAM, |psi|::TY_U64, 0u8);
+    let p_iv: u64 = add_scalar_place(ir, |psi|::PLACE_LOCAL, |psi|::TY_U64, 1u8);
 
     let b1_f: u64 = av_next_inst_id(ir);
-    let c1: u64 = av_emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0u64, 0u64, 1u64);
-    _ = av_emit_raw(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: p_iv, arg0: c1, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
-    let b1_l: u64 = av_emit_raw(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0u64, arg0: 2u64, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    let c1: u64 = av_emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0u64, 0u64, 1u64);
+    _ = av_emit_raw(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U64, dst: p_iv, arg0: c1, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    let b1_l: u64 = av_emit_raw(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0u64, arg0: 2u64, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
     av_set_block(ir, 1u64, b1_f, b1_l);
 
     let b2_f: u64 = av_next_inst_id(ir);
-    let iv_h: u64 = av_emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, p_iv, 0u64, 0u64);
-    let lim_h: u64 = av_emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, p_n, 0u64, 0u64);
-    let cmp_h: u64 = av_emit_val(ir, |fir|::OP_CMP_LT, |fir|::TY_BOOL, iv_h, lim_h, 0u64);
-    let b2_l: u64 = av_emit_raw(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_UNIT, dst: 0u64, arg0: cmp_h, arg1: 3u64, imm: 4u64, src_tok: 0u64 });
+    let iv_h: u64 = av_emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, p_iv, 0u64, 0u64);
+    let lim_h: u64 = av_emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, p_n, 0u64, 0u64);
+    let cmp_h: u64 = av_emit_val(ir, |psi|::OP_CMP_LT, |psi|::TY_BOOL, iv_h, lim_h, 0u64);
+    let b2_l: u64 = av_emit_raw(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_UNIT, dst: 0u64, arg0: cmp_h, arg1: 3u64, imm: 4u64, src_tok: 0u64 });
     av_set_block(ir, 2u64, b2_f, b2_l);
 
     let b3_f: u64 = av_next_inst_id(ir);
-    let iv_b: u64 = av_emit_val(ir, |fir|::OP_READ, |fir|::TY_U64, p_iv, 0u64, 0u64);
-    let one_b: u64 = av_emit_val(ir, |fir|::OP_CONST_INT, |fir|::TY_U64, 0u64, 0u64, 1u64);
-    let iv_m1: u64 = av_emit_val(ir, |fir|::OP_SUB_WRAP, |fir|::TY_U64, iv_b, one_b, 0u64);
-    let va: u64 = av_emit_val(ir, |fir|::OP_SLICE_READ, |fir|::TY_U8, p_a, iv_m1, 0u64);
-    let vb: u64 = av_emit_val(ir, |fir|::OP_SLICE_READ, |fir|::TY_U8, p_b, iv_b, 0u64);
-    let vr: u64 = av_emit_val(ir, |fir|::OP_ADD_WRAP, |fir|::TY_U8, va, vb, 0u64);
-    _ = av_emit_raw(ir, |fir|::Inst { op: |fir|::OP_SLICE_WRITE, type_id: |fir|::TY_U8, dst: p_dst, arg0: iv_b, arg1: vr, imm: 0u64, src_tok: 0u64 });
-    let iv_n: u64 = av_emit_val(ir, |fir|::OP_ADD_WRAP, |fir|::TY_U64, iv_b, one_b, 0u64);
-    _ = av_emit_raw(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: |fir|::TY_U64, dst: p_iv, arg0: iv_n, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
-    let b3_l: u64 = av_emit_raw(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0u64, arg0: 2u64, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    let iv_b: u64 = av_emit_val(ir, |psi|::OP_READ, |psi|::TY_U64, p_iv, 0u64, 0u64);
+    let one_b: u64 = av_emit_val(ir, |psi|::OP_CONST_INT, |psi|::TY_U64, 0u64, 0u64, 1u64);
+    let iv_m1: u64 = av_emit_val(ir, |psi|::OP_SUB_WRAP, |psi|::TY_U64, iv_b, one_b, 0u64);
+    let va: u64 = av_emit_val(ir, |psi|::OP_SLICE_READ, |psi|::TY_U8, p_a, iv_m1, 0u64);
+    let vb: u64 = av_emit_val(ir, |psi|::OP_SLICE_READ, |psi|::TY_U8, p_b, iv_b, 0u64);
+    let vr: u64 = av_emit_val(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U8, va, vb, 0u64);
+    _ = av_emit_raw(ir, |psi|::Inst { op: |psi|::OP_SLICE_WRITE, type_id: |psi|::TY_U8, dst: p_dst, arg0: iv_b, arg1: vr, imm: 0u64, src_tok: 0u64 });
+    let iv_n: u64 = av_emit_val(ir, |psi|::OP_ADD_WRAP, |psi|::TY_U64, iv_b, one_b, 0u64);
+    _ = av_emit_raw(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U64, dst: p_iv, arg0: iv_n, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    let b3_l: u64 = av_emit_raw(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0u64, arg0: 2u64, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
     av_set_block(ir, 3u64, b3_f, b3_l);
 
     let b4_f: u64 = av_next_inst_id(ir);
-    let b4_l: u64 = av_emit_raw(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0u64, arg0: 0u64, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
+    let b4_l: u64 = av_emit_raw(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0u64, arg0: 0u64, arg1: 0u64, imm: 0u64, src_tok: 0u64 });
     av_set_block(ir, 4u64, b4_f, b4_l);
 
     let c_rec: |av|::AutoVecCounts = |sel01|::auto_vectorize_counted_loops(hdr, ir, false);
-av_require_true(c_rec.loops_vectorized == 0u32);
-av_require_true(c_rec.last_reject_reason == |av|::AV_REJ_NON_UNIT_STRIDE);
+    av_require_true(c_rec.loops_vectorized == 0u32);
+    av_require_true(c_rec.last_reject_reason == |av|::AV_REJ_NON_UNIT_STRIDE);
 
     // 2. Call inside loop body must fail closed with AV_REJ_CALL_OR_EFFECT.
-    build_canonical_binary_loop(ir, |fir|::TY_U8, |fir|::OP_ADD_WRAP, 0u64, 1u8, false);
+    build_canonical_binary_loop(ir, |psi|::TY_U8, |psi|::OP_ADD_WRAP, 0u64, 1u8, false);
     // Replace the `OP_ADD_WRAP` inside b3 with an `OP_CALL`.
     let b3_start: u64 = ir.blocks[3u64].first_inst;
-    match b3_start < |fir|::MAX_INSTS - 3u64 {
+    match b3_start < |psi|::MAX_INSTS - 3u64 {
         true -> {
             let call_idx: u64 = b3_start + 3u64;
-            let old_i: |fir|::Inst = ir.insts[call_idx];
-            ir.insts[call_idx] = |fir|::Inst {
-                op: |fir|::OP_CALL,
-                type_id: |fir|::TY_U8,
+            let old_i: |psi|::Inst = ir.insts[call_idx];
+            ir.insts[call_idx] = |psi|::Inst {
+                op: |psi|::OP_CALL,
+                type_id: |psi|::TY_U8,
                 dst: old_i.dst,
                 arg0: 99u64,
                 arg1: 0u64,
@@ -553,19 +573,20 @@ av_require_true(c_rec.last_reject_reason == |av|::AV_REJ_NON_UNIT_STRIDE);
                 src_tok: 0u64
             };
         },
-        _ -> {}
+        _ -> {
+        }
     };
     let c_call: |av|::AutoVecCounts = |sel01|::auto_vectorize_counted_loops(hdr, ir, false);
-av_require_true(c_call.loops_vectorized == 0u32);
-av_require_true(c_call.last_reject_reason == |av|::AV_REJ_CALL_OR_EFFECT);
+    av_require_true(c_call.loops_vectorized == 0u32);
+    av_require_true(c_call.last_reject_reason == |av|::AV_REJ_CALL_OR_EFFECT);
 
     // 3. Disabled opt and non-SIMD target fail closed.
-    build_canonical_binary_loop(ir, |fir|::TY_U8, |fir|::OP_ADD_WRAP, 0u64, 1u8, false);
+    build_canonical_binary_loop(ir, |psi|::TY_U8, |psi|::OP_ADD_WRAP, 0u64, 1u8, false);
     let c_dis: |av|::AutoVecCounts = |sel01|::auto_vectorize_counted_loops(hdr, ir, true);
-av_require_true(c_dis.loops_vectorized == 0u32);
-av_require_true(c_dis.last_reject_reason == |av|::AV_REJ_DISABLED);
+    av_require_true(c_dis.loops_vectorized == 0u32);
+    av_require_true(c_dis.last_reject_reason == |av|::AV_REJ_DISABLED);
 
     let c_nosimd: |av|::AutoVecCounts = |sel01|::auto_vectorize_counted_loops(no_simd_header(), ir, false);
-av_require_true(c_nosimd.loops_vectorized == 0u32);
-av_require_true(c_nosimd.last_reject_reason == |av|::AV_REJ_TARGET_NO_SIMD);
+    av_require_true(c_nosimd.loops_vectorized == 0u32);
+    av_require_true(c_nosimd.last_reject_reason == |av|::AV_REJ_TARGET_NO_SIMD);
 }

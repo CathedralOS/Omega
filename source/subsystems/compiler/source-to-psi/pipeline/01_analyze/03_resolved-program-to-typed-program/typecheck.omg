@@ -8,25 +8,46 @@ and `BodySymbols` without duplicating AST nodes.
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use representations/ingest.omg as ing;
 use representations/analyze.omg as an;
 
-machine span_eq_lit(src: @[u8], start: u64, len: u64, lit: @[u8]) -> bool terminates? {
+machine span_eq_lit(
+    src: @[u8],
+    start: u64,
+    len: u64,
+    lit: @[u8]
+) -> bool
+    terminates?
+{
     transition len == lit.length && start <= src.length && len <= src.length - start {
         true -> cmp(src, start, lit, 0),
         _ -> false
     }
-    machine cmp(src: @[u8], pos: u64, lit: @[u8], i: u64) -> bool terminates? {
+    machine cmp(
+        src: @[u8],
+        pos: u64,
+        lit: @[u8],
+        i: u64
+    ) -> bool
+        terminates?
+    {
         transition {
             i >= lit.length -> true,
             pos < src.length -> step(src, pos, lit, i),
             _ -> false
         }
     }
-    machine step(src: @[u8], pos: u64, lit: @[u8], i: u64) -> bool
-    requires pos < src.length, i < lit.length terminates? {
+    machine step(
+        src: @[u8],
+        pos: u64,
+        lit: @[u8],
+        i: u64
+    ) -> bool
+        requires pos < src.length, i < lit.length
+        terminates?
+    {
         transition src[pos] == lit[i] {
             true -> cmp(src, pos + 1, lit, i + 1),
             _ -> false
@@ -34,7 +55,13 @@ machine span_eq_lit(src: @[u8], start: u64, len: u64, lit: @[u8]) -> bool termin
     }
 }
 
-machine resolve_prim_type_span(src: @[u8], start: u64, len: u64) -> u32 terminates? {
+machine resolve_prim_type_span(
+    src: @[u8],
+    start: u64,
+    len: u64
+) -> u32
+    terminates?
+{
     let k_unit: [u8; 2] = "()";
     let k_bool: [u8; 4] = "bool";
     let k_u8: [u8; 2] = "u8";
@@ -49,95 +76,152 @@ machine resolve_prim_type_span(src: @[u8], start: u64, len: u64) -> u32 terminat
     let k_f64: [u8; 3] = "f64";
     transition {
         len == 0 -> 0,
-        span_eq_lit(src, start, len, @k_unit[..]) -> |fir|::TY_UNIT as u32,
-        span_eq_lit(src, start, len, @k_bool[..]) -> |fir|::TY_BOOL as u32,
-        span_eq_lit(src, start, len, @k_u8[..])   -> |fir|::TY_U8 as u32,
-        span_eq_lit(src, start, len, @k_u16[..])  -> |fir|::TY_U16 as u32,
-        span_eq_lit(src, start, len, @k_u32[..])  -> |fir|::TY_U32 as u32,
-        span_eq_lit(src, start, len, @k_u64[..])  -> |fir|::TY_U64 as u32,
-        span_eq_lit(src, start, len, @k_i8[..])   -> |fir|::TY_I8 as u32,
-        span_eq_lit(src, start, len, @k_i16[..])  -> |fir|::TY_I16 as u32,
-        span_eq_lit(src, start, len, @k_i32[..])  -> |fir|::TY_I32 as u32,
-        span_eq_lit(src, start, len, @k_i64[..])  -> |fir|::TY_I64 as u32,
-        span_eq_lit(src, start, len, @k_f32[..])  -> |fir|::TY_F32 as u32,
-        span_eq_lit(src, start, len, @k_f64[..])  -> |fir|::TY_F64 as u32,
+        span_eq_lit(src, start, len, @k_unit[..]) -> |psi|::TY_UNIT as u32,
+        span_eq_lit(src, start, len, @k_bool[..]) -> |psi|::TY_BOOL as u32,
+        span_eq_lit(src, start, len, @k_u8[..]) -> |psi|::TY_U8 as u32,
+        span_eq_lit(src, start, len, @k_u16[..]) -> |psi|::TY_U16 as u32,
+        span_eq_lit(src, start, len, @k_u32[..]) -> |psi|::TY_U32 as u32,
+        span_eq_lit(src, start, len, @k_u64[..]) -> |psi|::TY_U64 as u32,
+        span_eq_lit(src, start, len, @k_i8[..]) -> |psi|::TY_I8 as u32,
+        span_eq_lit(src, start, len, @k_i16[..]) -> |psi|::TY_I16 as u32,
+        span_eq_lit(src, start, len, @k_i32[..]) -> |psi|::TY_I32 as u32,
+        span_eq_lit(src, start, len, @k_i64[..]) -> |psi|::TY_I64 as u32,
+        span_eq_lit(src, start, len, @k_f32[..]) -> |psi|::TY_F32 as u32,
+        span_eq_lit(src, start, len, @k_f64[..]) -> |psi|::TY_F64 as u32,
         _ -> 0
     }
 }
 
-machine resolve_type_span(src: @[u8], start: u64, len: u64) -> u32 terminates? {
+machine resolve_type_span(
+    src: @[u8],
+    start: u64,
+    len: u64
+) -> u32
+    terminates?
+{
     let k_mut_prefix: [u8; 9] = "@mutable ";
     transition len > 0 && start < src.length && len <= src.length - start {
         true -> chk_at(src, start, len, @k_mut_prefix[..]),
         _ -> 0
     }
-    machine chk_at(src: @[u8], start: u64, len: u64, mut_pfx: @[u8]) -> u32
-    requires len > 0, start < src.length terminates? {
+    machine chk_at(
+        src: @[u8],
+        start: u64,
+        len: u64,
+        mut_pfx: @[u8]
+    ) -> u32
+        requires len > 0, start < src.length
+        terminates?
+    {
         transition src[start] == 64 {
-            true -> match len >= 9 && span_eq_lit(src, start, 9, mut_pfx) {
-                true -> |fir|::TY_BORROW_MUT as u32,
-                _ -> |fir|::TY_BORROW as u32
-            },
+            true ->
+                match len >= 9 && span_eq_lit(src, start, 9, mut_pfx) {
+                    true -> |psi|::TY_BORROW_MUT as u32,
+                    _ -> |psi|::TY_BORROW as u32
+                },
             _ -> resolve_prim_type_span(src, start, len)
         }
     }
 }
 
-machine resolve_ret_type_span(src: @[u8], start: u64, len: u64) -> u32 terminates? {
+machine resolve_ret_type_span(
+    src: @[u8],
+    start: u64,
+    len: u64
+) -> u32
+    terminates?
+{
     transition len == 0 {
-        true -> |fir|::TY_UNIT as u32,
+        true -> |psi|::TY_UNIT as u32,
         _ -> resolve_type_span(src, start, len)
     }
 }
 
-machine resolve_decl_expr_type(src: @[u8], prog: @|pops|::ProgramArena, sym: |pir|::SymbolId) -> u32 terminates? {
+machine resolve_decl_expr_type(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    sym: |pir|::SymbolId
+) -> u32
+    terminates?
+{
     let did: u64 = sym.raw as u64;
     transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
         true -> read_decl(src, prog, did),
         _ -> 0
     }
-    machine read_decl(src: @[u8], prog: @|pops|::ProgramArena, did: u64) -> u32
-    requires did < |arena|::MAX_DECLS terminates? {
+    machine read_decl(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        did: u64
+    ) -> u32
+        requires did < |arena|::MAX_DECLS
+        terminates?
+    {
         let d: |ptab|::Decl = prog.decls[did];
         transition {
             d.kind == |arena|::DECL_MACHINE -> resolve_ret_type_span(src, d.ret_type_start, d.ret_type_len),
-            d.kind == |arena|::DECL_CONST   -> |fir|::TY_U64 as u32,
-            d.kind == |arena|::DECL_DATA    -> ((|fir|::TY_DATA_BASE as u32) + (did as u32)),
+            d.kind == |arena|::DECL_CONST -> |psi|::TY_U64 as u32,
+            d.kind == |arena|::DECL_DATA -> ((|psi|::TY_DATA_BASE as u32) + (did as u32)),
             _ -> 0
         }
     }
 }
 
-machine detect_int_suffix_ty(src: @[u8], start: u64, len: u64) -> u32 terminates? {
+machine detect_int_suffix_ty(
+    src: @[u8],
+    start: u64,
+    len: u64
+) -> u32
+    terminates?
+{
     transition len > 0 && start < src.length && len <= src.length - start {
         true -> scan(src, start, len, 0),
         _ -> 0
     }
-    machine scan(src: @[u8], start: u64, len: u64, off: u64) -> u32
-    requires start <= src.length, len <= src.length - start terminates? {
+    machine scan(
+        src: @[u8],
+        start: u64,
+        len: u64,
+        off: u64
+    ) -> u32
+        requires start <= src.length, len <= src.length - start
+        terminates?
+    {
         transition off < len && start + off < src.length {
             true -> step_scan(src, start, len, off),
             _ -> 0
         }
     }
-    machine step_scan(src: @[u8], start: u64, len: u64, off: u64) -> u32
-    requires start <= src.length, len <= src.length - start, off < len, start + off < src.length terminates? {
+    machine step_scan(
+        src: @[u8],
+        start: u64,
+        len: u64,
+        off: u64
+    ) -> u32
+        requires start <= src.length, len <= src.length - start, off < len, start + off < src.length
+        terminates?
+    {
         let b: u8 = src[start + off];
         transition b == 117 || b == 105 {
             true -> {
                 let ty: u32 = resolve_prim_type_span(src, start + off, len - off);
-                match ty > 0 { true -> ty, _ -> 4294967295u32 }
+                match ty > 0 {
+                    true -> ty,
+                    _ -> 4294967295u32
+                }
             },
             _ -> scan(src, start, len, off + 1)
         }
     }
 }
 
-machine is_int_type_u32(ty: u32) -> bool terminates? {
-    ty == (|fir|::TY_U8 as u32) || ty == (|fir|::TY_U16 as u32)
-        || ty == (|fir|::TY_U32 as u32) || ty == (|fir|::TY_U64 as u32)
-        || ty == (|fir|::TY_I8 as u32) || ty == (|fir|::TY_I16 as u32)
-        || ty == (|fir|::TY_I32 as u32) || ty == (|fir|::TY_I64 as u32)
+machine is_int_type_u32(
+    ty: u32
+) -> bool
+    terminates?
+{
+    ty == (|psi|::TY_U8 as u32) || ty == (|psi|::TY_U16 as u32) || ty == (|psi|::TY_U32 as u32) || ty == (|psi|::TY_U64 as u32) || ty == (|psi|::TY_I8 as u32)
+        || ty == (|psi|::TY_I16 as u32) || ty == (|psi|::TY_I32 as u32) || ty == (|psi|::TY_I64 as u32)
 }
 
 data TypeCheckState [copy] {
@@ -156,51 +240,107 @@ data TypeWorkBuf {
     has_decl: bool;
 }
 
-machine fail_tc_state(st: TypeCheckState, code: u8) -> TypeCheckState terminates? {
-    let eff: u8 = match st.ok { true -> code, _ -> st.err_code };
-    TypeCheckState { ok: false, err_code: eff, typed: st.typed, untyped: st.untyped, next_e: st.next_e }
+machine fail_tc_state(
+    st: TypeCheckState,
+    code: u8
+) -> TypeCheckState
+    terminates?
+{
+    let eff: u8 = match st.ok {
+        true -> code,
+        _ -> st.err_code
+    };
+    TypeCheckState {
+        ok: false,
+        err_code: eff,
+        typed: st.typed,
+        untyped: st.untyped,
+        next_e: st.next_e
+    }
 }
 
-machine read_child_ty(tys: @|pir|::BodyTypes, child: u32) -> u32 terminates? {
+machine read_child_ty(
+    tys: @|pir|::BodyTypes,
+    child: u32
+) -> u32
+    terminates?
+{
     transition child > 0 && child < 1024 {
         true -> do_rct(tys, child as u64),
         _ -> 0
     }
-    machine do_rct(tys: @|pir|::BodyTypes, idx: u64) -> u32
-    requires idx < 1024 terminates? {
+    machine do_rct(
+        tys: @|pir|::BodyTypes,
+        idx: u64
+    ) -> u32
+        requires idx < 1024
+        terminates?
+    {
         tys.expr_types[idx].raw
     }
 }
 
-machine read_unsuf(buf: @TypeWorkBuf, eid: u32) -> u8 terminates? {
+machine read_unsuf(
+    buf: @TypeWorkBuf,
+    eid: u32
+) -> u8
+    terminates?
+{
     transition eid > 0 && eid < 1024 {
         true -> do_ru(buf, eid as u64),
         _ -> 0
     }
-    machine do_ru(buf: @TypeWorkBuf, idx: u64) -> u8
-    requires idx < 1024 terminates? {
+    machine do_ru(
+        buf: @TypeWorkBuf,
+        idx: u64
+    ) -> u8
+        requires idx < 1024
+        terminates?
+    {
         buf.unsuf[idx]
     }
 }
 
-machine read_local_ty(buf: @TypeWorkBuf, slot: u32) -> u32 terminates? {
+machine read_local_ty(
+    buf: @TypeWorkBuf,
+    slot: u32
+) -> u32
+    terminates?
+{
     transition slot > 0 && slot < 128 {
         true -> do_rlt(buf, slot as u64),
         _ -> 0
     }
-    machine do_rlt(buf: @TypeWorkBuf, idx: u64) -> u32
-    requires idx < 128 terminates? {
+    machine do_rlt(
+        buf: @TypeWorkBuf,
+        idx: u64
+    ) -> u32
+        requires idx < 128
+        terminates?
+    {
         buf.local_tys[idx]
     }
 }
 
-machine set_local_ty(buf: @mutable TypeWorkBuf, slot: u32, ty: u32) -> bool terminates? {
+machine set_local_ty(
+    buf: @mutable TypeWorkBuf,
+    slot: u32,
+    ty: u32
+) -> bool
+    terminates?
+{
     transition slot > 0 && slot < 128 {
         true -> do_slt(buf, slot as u64, ty),
         _ -> false
     }
-    machine do_slt(buf: @mutable TypeWorkBuf, idx: u64, ty: u32) -> bool
-    requires idx < 128 terminates? {
+    machine do_slt(
+        buf: @mutable TypeWorkBuf,
+        idx: u64,
+        ty: u32
+    ) -> bool
+        requires idx < 128
+        terminates?
+    {
         buf.local_tys[idx] = ty;
         true
     }
@@ -212,7 +352,9 @@ machine propagate_int_ty(
     buf: @mutable TypeWorkBuf,
     root_e: u32,
     target_ty: u32
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     transition root_e > 0 && root_e < 1024 && is_int_type_u32(target_ty) {
         true -> seed_and_walk(ast, tys, buf, root_e, target_ty),
         _ -> false
@@ -224,7 +366,9 @@ machine propagate_int_ty(
         root_e: u32,
         target_ty: u32
     ) -> bool
-    requires root_e > 0, root_e < 1024 terminates? {
+        requires root_e > 0, root_e < 1024
+        terminates?
+    {
         buf.want[root_e as u64] = target_ty;
         walk_back(ast, tys, buf, root_e)
     }
@@ -233,7 +377,9 @@ machine propagate_int_ty(
         tys: @mutable |pir|::BodyTypes,
         buf: @mutable TypeWorkBuf,
         j: u32
-    ) -> bool terminates? {
+    ) -> bool
+        terminates?
+    {
         transition j > 0 && j < 1024 {
             true -> step_back(ast, tys, buf, j),
             _ -> true
@@ -245,7 +391,9 @@ machine propagate_int_ty(
         buf: @mutable TypeWorkBuf,
         j: u32
     ) -> bool
-    requires j > 0, j < 1024 terminates? {
+        requires j > 0, j < 1024
+        terminates?
+    {
         let idx: u64 = j as u64;
         let wt: u32 = buf.want[idx];
         buf.want[idx] = 0;
@@ -258,43 +406,67 @@ machine propagate_int_ty(
                 match node.kind == |ing|::AST_EXPR_UNOP {
                     true -> {
                         match node.a > 0 && node.a < j {
-                            true -> { buf.want[node.a as u64] = wt; },
-                            _ -> {}
+                            true -> {
+                                buf.want[node.a as u64] = wt;
+                            },
+                            _ -> {
+                            }
                         };
                     },
-                    _ -> match node.kind == |ing|::AST_EXPR_BINOP {
-                        true -> {
-                            match node.a > 0 && node.a < j && buf.unsuf[node.a as u64] != 0 {
-                                true -> { buf.want[node.a as u64] = wt; },
-                                _ -> {}
-                            };
-                            match node.b > 0 && node.b < j && buf.unsuf[node.b as u64] != 0 {
-                                true -> { buf.want[node.b as u64] = wt; },
-                                _ -> {}
-                            };
-                        },
-                        _ -> {}
-                    }
+                    _ ->
+                        match node.kind == |ing|::AST_EXPR_BINOP {
+                            true -> {
+                                match node.a > 0 && node.a < j && buf.unsuf[node.a as u64] != 0 {
+                                    true -> {
+                                        buf.want[node.a as u64] = wt;
+                                    },
+                                    _ -> {
+                                    }
+                                };
+                                match node.b > 0 && node.b < j && buf.unsuf[node.b as u64] != 0 {
+                                    true -> {
+                                        buf.want[node.b as u64] = wt;
+                                    },
+                                    _ -> {
+                                    }
+                                };
+                            },
+                            _ -> {
+                            }
+                        }
                 };
             },
-            _ -> {}
+            _ -> {
+            }
         };
         walk_back(ast, tys, buf, j - 1)
     }
 }
 
-machine resolve_ty_syntax_node(src: @[u8], ast: @|pir|::BodyAst, tid: u32) -> u32 terminates? {
+machine resolve_ty_syntax_node(
+    src: @[u8],
+    ast: @|pir|::BodyAst,
+    tid: u32
+) -> u32
+    terminates?
+{
     transition tid > 0 && tid <= ast.ty_count && tid < 256 {
         true -> read_tn(src, ast, tid as u64),
         _ -> 0
     }
-    machine read_tn(src: @[u8], ast: @|pir|::BodyAst, idx: u64) -> u32
-    requires idx < 256 terminates? {
+    machine read_tn(
+        src: @[u8],
+        ast: @|pir|::BodyAst,
+        idx: u64
+    ) -> u32
+        requires idx < 256
+        terminates?
+    {
         let tn: |pir|::AstTypeSyntaxNode = ast.ty_nodes[idx];
         let sp: |pir|::ByteSpan = ast.ty_spans[idx];
         transition {
-            tn.kind == |ing|::AST_TY_BORROW && tn.flags != 0 -> |fir|::TY_BORROW_MUT as u32,
-            tn.kind == |ing|::AST_TY_BORROW -> |fir|::TY_BORROW as u32,
+            tn.kind == |ing|::AST_TY_BORROW && tn.flags != 0 -> |psi|::TY_BORROW_MUT as u32,
+            tn.kind == |ing|::AST_TY_BORROW -> |psi|::TY_BORROW as u32,
             tn.kind == |ing|::AST_TY_NAMED -> resolve_prim_type_span(src, sp.start_byte as u64, sp.len as u64),
             _ -> 0
         }
@@ -306,19 +478,29 @@ machine seed_type_work(
     prog: @|pops|::ProgramArena,
     ast: @|pir|::BodyAst,
     buf: @mutable TypeWorkBuf
-) -> u8 terminates? {
-    buf.decl_ret_ty = |fir|::TY_UNIT as u32;
+) -> u8
+    terminates?
+{
+    buf.decl_ret_ty = |psi|::TY_UNIT as u32;
     buf.has_decl = false;
     let did: u64 = ast.decl_id.raw as u64;
     transition did == 0 {
         true -> |an|::ANALYZE_OK,
-        _ -> match did <= prog.decl_count && did < |arena|::MAX_DECLS {
-            true -> load_decl(src, prog, did, buf),
-            _ -> |an|::ANALYZE_ERR_INPUT
-        }
+        _ ->
+            match did <= prog.decl_count && did < |arena|::MAX_DECLS {
+                true -> load_decl(src, prog, did, buf),
+                _ -> |an|::ANALYZE_ERR_INPUT
+            }
     }
-    machine load_decl(src: @[u8], prog: @|pops|::ProgramArena, did: u64, buf: @mutable TypeWorkBuf) -> u8
-    requires did < |arena|::MAX_DECLS terminates? {
+    machine load_decl(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        did: u64,
+        buf: @mutable TypeWorkBuf
+    ) -> u8
+        requires did < |arena|::MAX_DECLS
+        terminates?
+    {
         let d: |ptab|::Decl = prog.decls[did];
         let rty: u32 = resolve_ret_type_span(src, d.ret_type_start, d.ret_type_len);
         buf.has_decl = true;
@@ -328,14 +510,36 @@ machine seed_type_work(
             _ -> walk_p(src, prog, d.first_param, d.param_count, 0, buf)
         }
     }
-    machine walk_p(src: @[u8], prog: @|pops|::ProgramArena, fp: u64, pc: u64, k: u64, buf: @mutable TypeWorkBuf) -> u8 terminates? {
+    machine walk_p(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        fp: u64,
+        pc: u64,
+        k: u64,
+        buf: @mutable TypeWorkBuf
+    ) -> u8
+        terminates?
+    {
         transition k < pc && fp <= |arena|::MAX_PARAMS && k < 127 && fp + k < |arena|::MAX_PARAMS {
             true -> step_p(src, prog, fp, pc, k, buf),
-            _ -> match k >= pc { true -> |an|::ANALYZE_OK, _ -> |an|::ANALYZE_ERR_INPUT }
+            _ ->
+                match k >= pc {
+                    true -> |an|::ANALYZE_OK,
+                    _ -> |an|::ANALYZE_ERR_INPUT
+                }
         }
     }
-    machine step_p(src: @[u8], prog: @|pops|::ProgramArena, fp: u64, pc: u64, k: u64, buf: @mutable TypeWorkBuf) -> u8
-    requires k < 127, fp <= |arena|::MAX_PARAMS, fp + k < |arena|::MAX_PARAMS terminates? {
+    machine step_p(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        fp: u64,
+        pc: u64,
+        k: u64,
+        buf: @mutable TypeWorkBuf
+    ) -> u8
+        requires k < 127, fp <= |arena|::MAX_PARAMS, fp + k < |arena|::MAX_PARAMS
+        terminates?
+    {
         let p: |ptab|::Param = prog.params[fp + k];
         let pty: u32 = resolve_type_span(src, p.type_start, p.type_len);
         transition pty == 0 {
@@ -355,11 +559,13 @@ machine check_unop_ty(
     node: |pir|::AstExprNode,
     cur: u32
 ) -> u32
-requires cur > 0, cur < 1024 terminates? {
+    requires cur > 0, cur < 1024
+    terminates?
+{
     let aty: u32 = read_child_ty(tys, node.a);
     let op: u16 = node.flags;
     transition {
-        op == |ing|::AST_UNOP_LOG_NOT && aty == (|fir|::TY_BOOL as u32) -> |fir|::TY_BOOL as u32,
+        op == |ing|::AST_UNOP_LOG_NOT && aty == (|psi|::TY_BOOL as u32) -> |psi|::TY_BOOL as u32,
         (op == |ing|::AST_UNOP_NEG || op == |ing|::AST_UNOP_BIT_NOT) && is_int_type_u32(aty) -> {
             buf.unsuf[cur as u64] = read_unsuf(buf, node.a);
             aty
@@ -375,7 +581,9 @@ machine check_binop_ty(
     node: |pir|::AstExprNode,
     cur: u32
 ) -> u32
-requires cur > 0, cur < 1024 terminates? {
+    requires cur > 0, cur < 1024
+    terminates?
+{
     let lty: u32 = read_child_ty(tys, node.a);
     let rty: u32 = read_child_ty(tys, node.b);
     let lu: u8 = read_unsuf(buf, node.a);
@@ -385,20 +593,23 @@ requires cur > 0, cur < 1024 terminates? {
     let is_cmp: bool = op >= |ing|::AST_BINOP_LT && op <= |ing|::AST_BINOP_NEQ;
     let is_arith: bool = op >= |ing|::AST_BINOP_ADD && op <= |ing|::AST_BINOP_SHR;
     transition {
-        is_log && lty == (|fir|::TY_BOOL as u32) && rty == (|fir|::TY_BOOL as u32) -> |fir|::TY_BOOL as u32,
-        is_cmp && lty > 0 && lty == rty -> |fir|::TY_BOOL as u32,
+        is_log && lty == (|psi|::TY_BOOL as u32) && rty == (|psi|::TY_BOOL as u32) -> |psi|::TY_BOOL as u32,
+        is_cmp && lty > 0 && lty == rty -> |psi|::TY_BOOL as u32,
         is_cmp && lu != 0 && ru == 0 && is_int_type_u32(rty) -> {
             _ = propagate_int_ty(ast, tys, buf, node.a, rty);
-            |fir|::TY_BOOL as u32
+            |psi|::TY_BOOL as u32
         },
         is_cmp && ru != 0 && lu == 0 && is_int_type_u32(lty) -> {
             _ = propagate_int_ty(ast, tys, buf, node.b, lty);
-            |fir|::TY_BOOL as u32
+            |psi|::TY_BOOL as u32
         },
         is_arith && is_int_type_u32(lty) && lty == rty -> {
             match lu != 0 && ru != 0 {
-                true -> { buf.unsuf[cur as u64] = 1; },
-                _ -> {}
+                true -> {
+                    buf.unsuf[cur as u64] = 1;
+                },
+                _ -> {
+                }
             };
             lty
         },
@@ -424,10 +635,18 @@ machine typecheck_expr_range(
     i: u32,
     end_e: u32,
     st: TypeCheckState
-) -> TypeCheckState terminates? {
+) -> TypeCheckState
+    terminates?
+{
     transition i > 0 && i <= end_e && i <= ast.expr_count && i < 1024 {
         true -> step(src, prog, ast, syms, tys, buf, i, end_e, st),
-        _ -> TypeCheckState { ok: st.ok, err_code: st.err_code, typed: st.typed, untyped: st.untyped, next_e: i }
+        _ -> TypeCheckState {
+                ok: st.ok,
+                err_code: st.err_code,
+                typed: st.typed,
+                untyped: st.untyped,
+                next_e: i
+            }
     }
     machine step(
         src: @[u8],
@@ -440,7 +659,9 @@ machine typecheck_expr_range(
         end_e: u32,
         st: TypeCheckState
     ) -> TypeCheckState
-    requires i > 0, i < 1024 terminates? {
+        requires i > 0, i < 1024
+        terminates?
+    {
         let idx: u64 = i as u64;
         buf.unsuf[idx] = 0;
         buf.want[idx] = 0;
@@ -456,36 +677,53 @@ machine typecheck_expr_range(
                     suf > 0 -> suf,
                     _ -> {
                         buf.unsuf[idx] = 1;
-                        |fir|::TY_U64 as u32
+                        |psi|::TY_U64 as u32
                     }
                 }
             },
-            k == |ing|::AST_EXPR_FLOAT  -> |fir|::TY_F64 as u32,
-            k == |ing|::AST_EXPR_BOOL   -> |fir|::TY_BOOL as u32,
-            k == |ing|::AST_EXPR_STRING -> |fir|::TY_SLICE as u32,
-            k == |ing|::AST_EXPR_IDENT || k == |ing|::AST_EXPR_CALL -> match |ing|::sym_is_local(sym.raw) {
-                true -> read_local_ty(buf, |ing|::sym_local_slot(sym.raw)),
-                _ -> match sym.raw > 0 {
-                    true -> resolve_decl_expr_type(src, prog, sym),
-                    _ -> 0
-                }
-            },
-            k == |ing|::AST_EXPR_UNOP   -> check_unop_ty(ast, tys, buf, node, i),
-            k == |ing|::AST_EXPR_BINOP  -> check_binop_ty(ast, tys, buf, node, i),
+            k == |ing|::AST_EXPR_FLOAT -> |psi|::TY_F64 as u32,
+            k == |ing|::AST_EXPR_BOOL -> |psi|::TY_BOOL as u32,
+            k == |ing|::AST_EXPR_STRING -> |psi|::TY_SLICE as u32,
+            k == |ing|::AST_EXPR_IDENT || k == |ing|::AST_EXPR_CALL ->
+                match |ing|::sym_is_local(sym.raw) {
+                    true -> read_local_ty(buf, |ing|::sym_local_slot(sym.raw)),
+                    _ ->
+                        match sym.raw > 0 {
+                            true -> resolve_decl_expr_type(src, prog, sym),
+                            _ -> 0
+                        }
+                },
+            k == |ing|::AST_EXPR_UNOP -> check_unop_ty(ast, tys, buf, node, i),
+            k == |ing|::AST_EXPR_BINOP -> check_binop_ty(ast, tys, buf, node, i),
             _ -> 0
         };
-        let n_typed: u32 = match ty_raw > 0 && st.typed < 4294967295u32 { true -> st.typed + 1, _ -> st.typed };
-        let n_untyped: u32 = match ty_raw == 0 && st.untyped < 4294967295u32 { true -> st.untyped + 1, _ -> st.untyped };
+        let n_typed: u32 = match ty_raw > 0 && st.typed < 4294967295u32 {
+            true -> st.typed + 1,
+            _ -> st.typed
+        };
+        let n_untyped: u32 = match ty_raw == 0 && st.untyped < 4294967295u32 {
+            true -> st.untyped + 1,
+            _ -> st.untyped
+        };
         let st1: TypeCheckState = match ty_raw > 0 {
             true -> {
                 let ok_set: bool = |pir|::body_types_set_expr(tys, |pir|::ExprId { raw: i }, |pir|::TypeId { raw: ty_raw });
                 match ok_set {
-                    true -> TypeCheckState { ok: st.ok, err_code: st.err_code, typed: n_typed, untyped: n_untyped, next_e: i + 1 },
+                    true -> TypeCheckState {
+                            ok: st.ok,
+                            err_code: st.err_code,
+                            typed: n_typed,
+                            untyped: n_untyped,
+                            next_e: i + 1
+                        },
                     _ -> {
                         tys.ok = false;
                         TypeCheckState {
                             ok: false,
-                            err_code: match st.ok { true -> |an|::ANALYZE_ERR_INPUT, _ -> st.err_code },
+                            err_code: match st.ok {
+                                true -> |an|::ANALYZE_ERR_INPUT,
+                                _ -> st.err_code
+                            },
                             typed: n_typed,
                             untyped: n_untyped,
                             next_e: i + 1
@@ -501,7 +739,10 @@ machine typecheck_expr_range(
                 };
                 TypeCheckState {
                     ok: false,
-                    err_code: match st.ok { true -> ec, _ -> st.err_code },
+                    err_code: match st.ok {
+                        true -> ec,
+                        _ -> st.err_code
+                    },
                     typed: n_typed,
                     untyped: n_untyped,
                     next_e: i + 1
@@ -518,7 +759,9 @@ machine unify_expr_expected(
     buf: @mutable TypeWorkBuf,
     eid: u32,
     expected_ty: u32
-) -> bool terminates? {
+) -> bool
+    terminates?
+{
     let actual: u32 = read_child_ty(tys, eid);
     transition {
         expected_ty == 0 || actual == 0 -> false,
@@ -528,8 +771,13 @@ machine unify_expr_expected(
     }
 }
 
-machine is_blk_stmt_tc(ast: @|pir|::BodyAst, rs: u64) -> bool
-requires rs < 512 terminates? {
+machine is_blk_stmt_tc(
+    ast: @|pir|::BodyAst,
+    rs: u64
+) -> bool
+    requires rs < 512
+    terminates?
+{
     ast.stmts[rs].kind == |ing|::AST_STMT_BLOCK
 }
 
@@ -544,14 +792,20 @@ machine typecheck_block_stmts(
     extra_l: u32,
     k: u32,
     st: TypeCheckState
-) -> TypeCheckState terminates? {
+) -> TypeCheckState
+    terminates?
+{
     let xidx: u64 = (extra_s as u64) + (k as u64);
     transition k < extra_l && k < 2048 && xidx < 2048 {
         true -> step_st(src, prog, ast, syms, tys, buf, extra_s, extra_l, k, xidx, st),
-        _ -> match k >= extra_l {
-            true -> st,
-            _ -> { tys.ok = false; fail_tc_state(st, |an|::ANALYZE_ERR_INPUT) }
-        }
+        _ ->
+            match k >= extra_l {
+                true -> st,
+                _ -> {
+                    tys.ok = false;
+                    fail_tc_state(st, |an|::ANALYZE_ERR_INPUT)
+                }
+            }
     }
     machine step_st(
         src: @[u8],
@@ -566,11 +820,16 @@ machine typecheck_block_stmts(
         xidx: u64,
         st: TypeCheckState
     ) -> TypeCheckState
-    requires k < 2048, xidx < 2048 terminates? {
+        requires k < 2048, xidx < 2048
+        terminates?
+    {
         let sid: u32 = ast.extra[xidx];
         transition sid > 0 && sid <= ast.stmt_count && sid < 512 {
             true -> dispatch_st(src, prog, ast, syms, tys, buf, extra_s, extra_l, k, sid, st),
-            _ -> { tys.ok = false; fail_tc_state(st, |an|::ANALYZE_ERR_INPUT) }
+            _ -> {
+                tys.ok = false;
+                fail_tc_state(st, |an|::ANALYZE_ERR_INPUT)
+            }
         }
     }
     machine dispatch_st(
@@ -586,7 +845,9 @@ machine typecheck_block_stmts(
         sid: u32,
         st: TypeCheckState
     ) -> TypeCheckState
-    requires k < 2048, sid < 512 terminates? {
+        requires k < 2048, sid < 512
+        terminates?
+    {
         let snode: |pir|::AstStmtNode = ast.stmts[sid as u64];
         let sk: u16 = snode.kind;
         let nst: TypeCheckState = match {
@@ -594,17 +855,30 @@ machine typecheck_block_stmts(
             sk == |ing|::AST_STMT_ASSIGN -> tc_assign(src, prog, ast, syms, tys, buf, snode, st),
             sk == |ing|::AST_STMT_EXPR -> tc_expr(src, prog, ast, syms, tys, buf, snode, st),
             sk == |ing|::AST_STMT_RETURN -> tc_return(src, prog, ast, syms, tys, buf, snode, st),
-            _ -> { tys.ok = false; fail_tc_state(st, |an|::ANALYZE_ERR_INPUT) }
+            _ -> {
+                tys.ok = false;
+                fail_tc_state(st, |an|::ANALYZE_ERR_INPUT)
+            }
         };
         typecheck_block_stmts(src, prog, ast, syms, tys, buf, extra_s, extra_l, k + 1, nst)
     }
-    machine read_ty_sym(syms: @|pir|::BodySymbols, tid: u32) -> |pir|::SymbolId terminates? {
+    machine read_ty_sym(
+        syms: @|pir|::BodySymbols,
+        tid: u32
+    ) -> |pir|::SymbolId
+        terminates?
+    {
         transition tid > 0 && tid < 256 {
             true -> do_rts(syms, tid as u64),
             _ -> |pir|::symbol_id_none()
         }
-        machine do_rts(syms: @|pir|::BodySymbols, idx: u64) -> |pir|::SymbolId
-        requires idx < 256 terminates? {
+        machine do_rts(
+            syms: @|pir|::BodySymbols,
+            idx: u64
+        ) -> |pir|::SymbolId
+            requires idx < 256
+            terminates?
+        {
             syms.ty_syms[idx]
         }
     }
@@ -617,31 +891,49 @@ machine typecheck_block_stmts(
         buf: @mutable TypeWorkBuf,
         snode: |pir|::AstStmtNode,
         st: TypeCheckState
-    ) -> TypeCheckState terminates? {
+    ) -> TypeCheckState
+        terminates?
+    {
         let tid: u32 = snode.a;
         let init_e: u32 = snode.b;
         let st1: TypeCheckState = match init_e >= st.next_e && init_e <= ast.expr_count {
             true -> typecheck_expr_range(src, prog, ast, syms, tys, buf, st.next_e, init_e, st),
-            _ -> { tys.ok = false; fail_tc_state(st, |an|::ANALYZE_ERR_INPUT) }
+            _ -> {
+                tys.ok = false;
+                fail_tc_state(st, |an|::ANALYZE_ERR_INPUT)
+            }
         };
         let ann_ty: u32 = resolve_ty_syntax_node(src, ast, tid);
         let lsym: |pir|::SymbolId = read_ty_sym(syms, tid);
         let st2: TypeCheckState = match ann_ty == 0 {
-            true -> { tys.ok = false; fail_tc_state(st1, |an|::ANALYZE_ERR_UNRESOLVED_TYPE) },
-            _ -> match unify_expr_expected(ast, tys, buf, init_e, ann_ty) {
-                true -> st1,
-                _ -> { tys.ok = false; fail_tc_state(st1, |an|::ANALYZE_ERR_TYPE_MISMATCH) }
-            }
+            true -> {
+                tys.ok = false;
+                fail_tc_state(st1, |an|::ANALYZE_ERR_UNRESOLVED_TYPE)
+            },
+            _ ->
+                match unify_expr_expected(ast, tys, buf, init_e, ann_ty) {
+                    true -> st1,
+                    _ -> {
+                        tys.ok = false;
+                        fail_tc_state(st1, |an|::ANALYZE_ERR_TYPE_MISMATCH)
+                    }
+                }
         };
         match |ing|::sym_is_local(lsym.raw) && ann_ty > 0 {
             true -> {
                 let ok_sl: bool = set_local_ty(buf, |ing|::sym_local_slot(lsym.raw), ann_ty);
                 match ok_sl {
                     true -> st2,
-                    _ -> { tys.ok = false; fail_tc_state(st2, |an|::ANALYZE_ERR_INPUT) }
+                    _ -> {
+                        tys.ok = false;
+                        fail_tc_state(st2, |an|::ANALYZE_ERR_INPUT)
+                    }
                 }
             },
-            _ -> { tys.ok = false; fail_tc_state(st2, |an|::ANALYZE_ERR_UNRESOLVED_TYPE) }
+            _ -> {
+                tys.ok = false;
+                fail_tc_state(st2, |an|::ANALYZE_ERR_UNRESOLVED_TYPE)
+            }
         }
     }
     machine tc_assign(
@@ -653,7 +945,9 @@ machine typecheck_block_stmts(
         buf: @mutable TypeWorkBuf,
         snode: |pir|::AstStmtNode,
         st: TypeCheckState
-    ) -> TypeCheckState terminates? {
+    ) -> TypeCheckState
+        terminates?
+    {
         let lhs_e: u32 = snode.a;
         let rhs_e: u32 = snode.b;
         transition lhs_e > 0 && lhs_e == st.next_e && rhs_e > lhs_e && rhs_e <= ast.expr_count {
@@ -662,10 +956,16 @@ machine typecheck_block_stmts(
                 let lhs_ty: u32 = read_child_ty(tys, lhs_e);
                 match lhs_ty > 0 && unify_expr_expected(ast, tys, buf, rhs_e, lhs_ty) {
                     true -> st1,
-                    _ -> { tys.ok = false; fail_tc_state(st1, |an|::ANALYZE_ERR_TYPE_MISMATCH) }
+                    _ -> {
+                        tys.ok = false;
+                        fail_tc_state(st1, |an|::ANALYZE_ERR_TYPE_MISMATCH)
+                    }
                 }
             },
-            _ -> { tys.ok = false; fail_tc_state(st, |an|::ANALYZE_ERR_INPUT) }
+            _ -> {
+                tys.ok = false;
+                fail_tc_state(st, |an|::ANALYZE_ERR_INPUT)
+            }
         }
     }
     machine tc_expr(
@@ -677,14 +977,20 @@ machine typecheck_block_stmts(
         buf: @mutable TypeWorkBuf,
         snode: |pir|::AstStmtNode,
         st: TypeCheckState
-    ) -> TypeCheckState terminates? {
+    ) -> TypeCheckState
+        terminates?
+    {
         let eid: u32 = snode.a;
         transition eid == 0 {
             true -> st,
-            _ -> match eid >= st.next_e && eid <= ast.expr_count {
-                true -> typecheck_expr_range(src, prog, ast, syms, tys, buf, st.next_e, eid, st),
-                _ -> { tys.ok = false; fail_tc_state(st, |an|::ANALYZE_ERR_INPUT) }
-            }
+            _ ->
+                match eid >= st.next_e && eid <= ast.expr_count {
+                    true -> typecheck_expr_range(src, prog, ast, syms, tys, buf, st.next_e, eid, st),
+                    _ -> {
+                        tys.ok = false;
+                        fail_tc_state(st, |an|::ANALYZE_ERR_INPUT)
+                    }
+                }
         }
     }
     machine tc_return(
@@ -696,25 +1002,38 @@ machine typecheck_block_stmts(
         buf: @mutable TypeWorkBuf,
         snode: |pir|::AstStmtNode,
         st: TypeCheckState
-    ) -> TypeCheckState terminates? {
+    ) -> TypeCheckState
+        terminates?
+    {
         let eid: u32 = snode.a;
         transition eid == 0 {
-            true -> match !buf.has_decl || buf.decl_ret_ty == (|fir|::TY_UNIT as u32) {
-                true -> st,
-                _ -> { tys.ok = false; fail_tc_state(st, |an|::ANALYZE_ERR_TYPE_MISMATCH) }
-            },
-            _ -> match eid >= st.next_e && eid <= ast.expr_count {
-                true -> {
-                    let st1: TypeCheckState = typecheck_expr_range(src, prog, ast, syms, tys, buf, st.next_e, eid, st);
-                    let want_ret: u32 = buf.decl_ret_ty;
-                    let has_d: bool = buf.has_decl;
-                    match !has_d || unify_expr_expected(ast, tys, buf, eid, want_ret) {
-                        true -> st1,
-                        _ -> { tys.ok = false; fail_tc_state(st1, |an|::ANALYZE_ERR_TYPE_MISMATCH) }
+            true ->
+                match !buf.has_decl || buf.decl_ret_ty == (|psi|::TY_UNIT as u32) {
+                    true -> st,
+                    _ -> {
+                        tys.ok = false;
+                        fail_tc_state(st, |an|::ANALYZE_ERR_TYPE_MISMATCH)
                     }
                 },
-                _ -> { tys.ok = false; fail_tc_state(st, |an|::ANALYZE_ERR_INPUT) }
-            }
+            _ ->
+                match eid >= st.next_e && eid <= ast.expr_count {
+                    true -> {
+                        let st1: TypeCheckState = typecheck_expr_range(src, prog, ast, syms, tys, buf, st.next_e, eid, st);
+                        let want_ret: u32 = buf.decl_ret_ty;
+                        let has_d: bool = buf.has_decl;
+                        match !has_d || unify_expr_expected(ast, tys, buf, eid, want_ret) {
+                            true -> st1,
+                            _ -> {
+                                tys.ok = false;
+                                fail_tc_state(st1, |an|::ANALYZE_ERR_TYPE_MISMATCH)
+                            }
+                        }
+                    },
+                    _ -> {
+                        tys.ok = false;
+                        fail_tc_state(st, |an|::ANALYZE_ERR_INPUT)
+                    }
+                }
         }
     }
 }
@@ -727,7 +1046,9 @@ public machine typecheck_body(
     ast: @|pir|::BodyAst,
     syms: @|pir|::BodySymbols,
     tys: @mutable |pir|::BodyTypes
-) -> |an|::TypedBodySummary terminates? {
+) -> |an|::TypedBodySummary
+    terminates?
+{
     |pir|::body_types_reset(tys, ast.expr_count);
     transition !prog.ok || !ast.ok || !syms.ok {
         true -> {
@@ -749,7 +1070,9 @@ public machine typecheck_body(
         ast: @|pir|::BodyAst,
         syms: @|pir|::BodySymbols,
         tys: @mutable |pir|::BodyTypes
-    ) -> |an|::TypedBodySummary terminates? {
+    ) -> |an|::TypedBodySummary
+        terminates?
+    {
         mutable buf: TypeWorkBuf;
         let seed_err: u8 = seed_type_work(src, prog, ast, @mutable buf);
         transition seed_err != |an|::ANALYZE_OK {
@@ -774,10 +1097,18 @@ public machine typecheck_body(
         syms: @|pir|::BodySymbols,
         tys: @mutable |pir|::BodyTypes,
         buf: @mutable TypeWorkBuf
-    ) -> |an|::TypedBodySummary terminates? {
+    ) -> |an|::TypedBodySummary
+        terminates?
+    {
         let rs: u32 = ast.root_stmt.raw;
         let is_blk: bool = rs > 0 && rs <= ast.stmt_count && rs < 512 && is_blk_stmt_tc(ast, rs as u64);
-        let init_st: TypeCheckState = TypeCheckState { ok: true, err_code: |an|::ANALYZE_OK, typed: 0, untyped: 0, next_e: 1 };
+        let init_st: TypeCheckState = TypeCheckState {
+            ok: true,
+            err_code: |an|::ANALYZE_OK,
+            typed: 0,
+            untyped: 0,
+            next_e: 1
+        };
         let fin: TypeCheckState = match is_blk {
             true -> read_and_tc_blk(src, prog, ast, syms, tys, buf, rs as u64, init_st),
             _ -> typecheck_expr_range(src, prog, ast, syms, tys, buf, 1, ast.expr_count, init_st)
@@ -786,7 +1117,14 @@ public machine typecheck_body(
         tys.ok = fin_ok;
         |an|::TypedBodySummary {
             ok: fin_ok,
-            err_code: match fin_ok { true -> |an|::ANALYZE_OK, _ -> match fin.err_code != |an|::ANALYZE_OK { true -> fin.err_code, _ -> |an|::ANALYZE_ERR_UNRESOLVED_TYPE } },
+            err_code: match fin_ok {
+                true -> |an|::ANALYZE_OK,
+                _ ->
+                    match fin.err_code != |an|::ANALYZE_OK {
+                        true -> fin.err_code,
+                        _ -> |an|::ANALYZE_ERR_UNRESOLVED_TYPE
+                    }
+            },
             typed_exprs: fin.typed,
             untyped_exprs: fin.untyped,
             coercion_count: tys.coercion_count
@@ -803,9 +1141,10 @@ public machine typecheck_body(
         rs: u64,
         init_st: TypeCheckState
     ) -> TypeCheckState
-    requires rs < 512 terminates? {
+        requires rs < 512
+        terminates?
+    {
         let blk: |pir|::AstStmtNode = ast.stmts[rs];
         typecheck_block_stmts(src, prog, ast, syms, tys, buf, blk.extra_start, blk.extra_len, 0, init_st)
     }
 }
-

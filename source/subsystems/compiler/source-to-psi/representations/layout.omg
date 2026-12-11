@@ -9,7 +9,7 @@ LayoutPlan validation (`validate_layout_plan`), `CLayout<T>` / `PackedLayout<T>`
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 
 public data NameArgsSpan [copy] {
     name_s: u64;
@@ -1236,7 +1236,7 @@ public machine build_and_intern_layout_storage(
         let ck: u8 = prog.decls[td].copy_kind;
         let bsz: u64 = prog.layout_plans.plan_size_fixed[pid];
         let pal: u64 = prog.layout_plans.plan_align[pid];
-        let inner_tid: u16 = |fir|::TY_DATA_BASE + (td as u16);
+        let inner_tid: u16 = |psi|::TY_DATA_BASE + (td as u16);
         |arena|::intern_type(
             prog,
             |ptab|::TypeEntry {
@@ -1421,7 +1421,7 @@ public machine resolve_accessor_type(
             sc > 0 -> sc,
             ls > 0 -> ls,
             did > 0 && did < |arena|::MAX_DECLS -> intern_data_tid(prog, did),
-            _ -> |fir|::TY_DATA_BASE
+            _ -> |psi|::TY_DATA_BASE
         };
         |arena|::intern_type(
             prog,
@@ -1833,7 +1833,7 @@ public machine resolve_layout_storage_type_phash(
                 layout_flags: lfl,
                 copy_kind: ck,
                 lifetime_id: 0,
-                elem_ty: ((|fir|::TY_DATA_BASE as u64) + td) as u16,
+                elem_ty: ((|psi|::TY_DATA_BASE as u64) + td) as u16,
                 decl_id: pid,
                 array_len: 0,
                 bit_width: 0,
@@ -1893,7 +1893,7 @@ public machine resolve_layout_storage_type_phash(
                 layout_flags: 0,
                 copy_kind: ck,
                 lifetime_id: 0,
-                elem_ty: ((|fir|::TY_DATA_BASE as u64) + td) as u16,
+                elem_ty: ((|psi|::TY_DATA_BASE as u64) + td) as u16,
                 decl_id: pid,
                 array_len: 0,
                 bit_width: 0,

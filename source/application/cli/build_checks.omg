@@ -6,7 +6,7 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg;
 use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
@@ -52,12 +52,12 @@ public machine is_supported_psi_opt_name(
     core || target_and_sel || prealloc
 }
 
-// Enforce the `--floor-only` proof floor on a checked machine's `FlatIR`.
+// Enforce the `--floor-only` proof floor on a checked machine's `TerminalMachine`.
 // Rejects `requires`/`ensures` equality assertions that depend on non-constant
 // linear cancellation such as `(a + b) - b == a` or `(a - b) + b == a`, which
 // exceed the automatic floor.
 public machine check_floor_only_machine(
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     terminates?
@@ -65,28 +65,28 @@ public machine check_floor_only_machine(
     scan_insts(ir, cs, 1)
 
     machine scan_insts(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         idx: u64
     ) -> bool
         terminates?
     {
-        transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
+        transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
             true -> step_i(ir, cs, idx),
             _ -> true
         }
     }
 
     machine step_i(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState,
         idx: u64
     ) -> bool
-        requires idx < |fir|::MAX_INSTS
+        requires idx < |psi|::MAX_INSTS
         terminates?
     {
-        let ins: |fir|::Inst = ir.insts[idx];
-        let is_assert: bool = ins.op == |fir|::OP_ASSERT_REQ || ins.op == |fir|::OP_ASSERT_ENS;
+        let ins: |psi|::Inst = ir.insts[idx];
+        let is_assert: bool = ins.op == |psi|::OP_ASSERT_REQ || ins.op == |psi|::OP_ASSERT_ENS;
         let bad: bool = is_assert && assert_uses_linear_cancel(ir, ins.arg0);
         transition bad {
             true -> {
@@ -100,26 +100,26 @@ public machine check_floor_only_machine(
     }
 
     machine find_def(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         vid: u64,
         idx: u64
     ) -> u64
         terminates?
     {
-        transition idx <= ir.inst_count && idx < |fir|::MAX_INSTS {
+        transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
             true -> chk_def(ir, vid, idx),
-            _ -> |fir|::MAX_INSTS
+            _ -> |psi|::MAX_INSTS
         }
         machine chk_def(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             vid: u64,
             idx: u64
         ) -> u64
-            requires idx < |fir|::MAX_INSTS
+            requires idx < |psi|::MAX_INSTS
             terminates?
         {
             let op: u8 = ir.insts[idx].op;
-            let is_place_dst: bool = op == |fir|::OP_STORE || op == |fir|::OP_FIELD_WRITE || op == |fir|::OP_INDEX_WRITE || op == |fir|::OP_SLICE_WRITE;
+            let is_place_dst: bool = op == |psi|::OP_STORE || op == |psi|::OP_FIELD_WRITE || op == |psi|::OP_INDEX_WRITE || op == |psi|::OP_SLICE_WRITE;
             transition !is_place_dst && ir.insts[idx].dst == vid && vid != 0 {
                 true -> idx,
                 _ -> find_def(ir, vid, idx + 1)
@@ -128,26 +128,26 @@ public machine check_floor_only_machine(
     }
 
     machine find_store_for_place(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         pl: u64,
         cur: u64
     ) -> u64
         terminates?
     {
-        transition cur > 1 && cur <= ir.inst_count && cur <= |fir|::MAX_INSTS {
+        transition cur > 1 && cur <= ir.inst_count && cur <= |psi|::MAX_INSTS {
             true -> chk_st(ir, pl, cur - 1),
             _ -> 0
         }
         machine chk_st(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             pl: u64,
             idx: u64
         ) -> u64
-            requires idx < |fir|::MAX_INSTS
+            requires idx < |psi|::MAX_INSTS
             terminates?
         {
-            let ins: |fir|::Inst = ir.insts[idx];
-            transition ins.op == |fir|::OP_STORE && ins.dst == pl && ins.arg0 != 0 {
+            let ins: |psi|::Inst = ir.insts[idx];
+            transition ins.op == |psi|::OP_STORE && ins.dst == pl && ins.arg0 != 0 {
                 true -> ins.arg0,
                 _ -> find_store_for_place(ir, pl, idx)
             }
@@ -156,7 +156,7 @@ public machine check_floor_only_machine(
 
     // Peel `OP_READ`/`OP_MOVE` through local `OP_STORE` definitions up to 6 hops.
     machine peel_val(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         vid: u64,
         depth: u64
     ) -> u64
@@ -167,7 +167,7 @@ public machine check_floor_only_machine(
             _ -> vid
         }
         machine step_p(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             vid: u64,
             depth: u64
         ) -> u64
@@ -175,22 +175,22 @@ public machine check_floor_only_machine(
             terminates?
         {
             let di: u64 = find_def(ir, vid, 1);
-            transition di < |fir|::MAX_INSTS {
+            transition di < |psi|::MAX_INSTS {
                 true -> inspect_def(ir, vid, di, depth),
                 _ -> vid
             }
         }
         machine inspect_def(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             vid: u64,
             di: u64,
             depth: u64
         ) -> u64
-            requires di < |fir|::MAX_INSTS, depth < 6
+            requires di < |psi|::MAX_INSTS, depth < 6
             terminates?
         {
-            let ins: |fir|::Inst = ir.insts[di];
-            let is_copy: bool = ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE;
+            let ins: |psi|::Inst = ir.insts[di];
+            let is_copy: bool = ins.op == |psi|::OP_READ || ins.op == |psi|::OP_MOVE;
             transition is_copy && ins.arg0 != 0 {
                 true -> {
                     let stored: u64 = find_store_for_place(ir, ins.arg0, di);
@@ -205,7 +205,7 @@ public machine check_floor_only_machine(
     }
 
     machine same_atom(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         u: u64,
         v: u64
     ) -> bool
@@ -218,7 +218,7 @@ public machine check_floor_only_machine(
             _ -> same_place(ir, pu, pv)
         }
         machine same_place(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             pu: u64,
             pv: u64
         ) -> bool
@@ -226,50 +226,50 @@ public machine check_floor_only_machine(
         {
             let du: u64 = find_def(ir, pu, 1);
             let dv: u64 = find_def(ir, pv, 1);
-            transition du < |fir|::MAX_INSTS && dv < |fir|::MAX_INSTS {
+            transition du < |psi|::MAX_INSTS && dv < |psi|::MAX_INSTS {
                 true -> cmp_pl(ir, du, dv),
                 _ -> false
             }
         }
         machine cmp_pl(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             du: u64,
             dv: u64
         ) -> bool
-            requires du < |fir|::MAX_INSTS, dv < |fir|::MAX_INSTS
+            requires du < |psi|::MAX_INSTS, dv < |psi|::MAX_INSTS
             terminates?
         {
-            let iu: |fir|::Inst = ir.insts[du];
-            let iv: |fir|::Inst = ir.insts[dv];
-            (iu.op == |fir|::OP_READ || iu.op == |fir|::OP_MOVE) && (iv.op == |fir|::OP_READ || iv.op == |fir|::OP_MOVE) && iu.arg0 != 0 && iu.arg0 == iv.arg0
+            let iu: |psi|::Inst = ir.insts[du];
+            let iv: |psi|::Inst = ir.insts[dv];
+            (iu.op == |psi|::OP_READ || iu.op == |psi|::OP_MOVE) && (iv.op == |psi|::OP_READ || iv.op == |psi|::OP_MOVE) && iu.arg0 != 0 && iu.arg0 == iv.arg0
         }
     }
 
     machine is_const_val(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         v: u64
     ) -> bool
         terminates?
     {
         let pv: u64 = peel_val(ir, v, 0);
         let dv: u64 = find_def(ir, pv, 1);
-        transition dv < |fir|::MAX_INSTS {
+        transition dv < |psi|::MAX_INSTS {
             true -> chk_c(ir, dv),
             _ -> false
         }
         machine chk_c(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             dv: u64
         ) -> bool
-            requires dv < |fir|::MAX_INSTS
+            requires dv < |psi|::MAX_INSTS
             terminates?
         {
-            ir.insts[dv].op == |fir|::OP_CONST_INT
+            ir.insts[dv].op == |psi|::OP_CONST_INT
         }
     }
 
     machine is_linear_cancel(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         expr_v: u64,
         target_v: u64
     ) -> bool
@@ -277,21 +277,21 @@ public machine check_floor_only_machine(
     {
         let pe: u64 = peel_val(ir, expr_v, 0);
         let de: u64 = find_def(ir, pe, 1);
-        transition de < |fir|::MAX_INSTS {
+        transition de < |psi|::MAX_INSTS {
             true -> chk_outer(ir, de, target_v),
             _ -> false
         }
         machine chk_outer(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             de: u64,
             target_v: u64
         ) -> bool
-            requires de < |fir|::MAX_INSTS
+            requires de < |psi|::MAX_INSTS
             terminates?
         {
-            let outer: |fir|::Inst = ir.insts[de];
-            let is_sub: bool = outer.op == |fir|::OP_SUB_TRAP || outer.op == |fir|::OP_SUB_WRAP;
-            let is_add: bool = outer.op == |fir|::OP_ADD_TRAP || outer.op == |fir|::OP_ADD_WRAP;
+            let outer: |psi|::Inst = ir.insts[de];
+            let is_sub: bool = outer.op == |psi|::OP_SUB_TRAP || outer.op == |psi|::OP_SUB_WRAP;
+            let is_add: bool = outer.op == |psi|::OP_ADD_TRAP || outer.op == |psi|::OP_ADD_WRAP;
             transition {
                 is_sub -> chk_inner_add(ir, outer.arg0, outer.arg1, target_v),
                 is_add -> (chk_inner_sub(ir, outer.arg0, outer.arg1, target_v) || chk_inner_sub(ir, outer.arg1, outer.arg0, target_v)),
@@ -299,7 +299,7 @@ public machine check_floor_only_machine(
             }
         }
         machine chk_inner_add(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             lhs: u64,
             sub_rhs: u64,
             target_v: u64
@@ -308,27 +308,27 @@ public machine check_floor_only_machine(
         {
             let pl: u64 = peel_val(ir, lhs, 0);
             let dl: u64 = find_def(ir, pl, 1);
-            transition dl < |fir|::MAX_INSTS && !is_const_val(ir, sub_rhs) {
+            transition dl < |psi|::MAX_INSTS && !is_const_val(ir, sub_rhs) {
                 true -> cmp_add(ir, dl, sub_rhs, target_v),
                 _ -> false
             }
             machine cmp_add(
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 dl: u64,
                 sub_rhs: u64,
                 target_v: u64
             ) -> bool
-                requires dl < |fir|::MAX_INSTS
+                requires dl < |psi|::MAX_INSTS
                 terminates?
             {
-                let inner: |fir|::Inst = ir.insts[dl];
-                let is_add: bool = inner.op == |fir|::OP_ADD_TRAP || inner.op == |fir|::OP_ADD_WRAP;
+                let inner: |psi|::Inst = ir.insts[dl];
+                let is_add: bool = inner.op == |psi|::OP_ADD_TRAP || inner.op == |psi|::OP_ADD_WRAP;
                 is_add && ((same_atom(ir, inner.arg1, sub_rhs) && same_atom(ir, inner.arg0, target_v)) || (same_atom(ir, inner.arg0, sub_rhs)
                     && same_atom(ir, inner.arg1, target_v)))
             }
         }
         machine chk_inner_sub(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             lhs: u64,
             add_rhs: u64,
             target_v: u64
@@ -337,47 +337,47 @@ public machine check_floor_only_machine(
         {
             let pl: u64 = peel_val(ir, lhs, 0);
             let dl: u64 = find_def(ir, pl, 1);
-            transition dl < |fir|::MAX_INSTS && !is_const_val(ir, add_rhs) {
+            transition dl < |psi|::MAX_INSTS && !is_const_val(ir, add_rhs) {
                 true -> cmp_sub(ir, dl, add_rhs, target_v),
                 _ -> false
             }
             machine cmp_sub(
-                ir: @|fir|::FlatIR,
+                ir: @|psi|::TerminalMachine,
                 dl: u64,
                 add_rhs: u64,
                 target_v: u64
             ) -> bool
-                requires dl < |fir|::MAX_INSTS
+                requires dl < |psi|::MAX_INSTS
                 terminates?
             {
-                let inner: |fir|::Inst = ir.insts[dl];
-                let is_sub: bool = inner.op == |fir|::OP_SUB_TRAP || inner.op == |fir|::OP_SUB_WRAP;
+                let inner: |psi|::Inst = ir.insts[dl];
+                let is_sub: bool = inner.op == |psi|::OP_SUB_TRAP || inner.op == |psi|::OP_SUB_WRAP;
                 is_sub && same_atom(ir, inner.arg1, add_rhs) && same_atom(ir, inner.arg0, target_v)
             }
         }
     }
 
     machine assert_uses_linear_cancel(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cond_v: u64
     ) -> bool
         terminates?
     {
         let pc: u64 = peel_val(ir, cond_v, 0);
         let dc: u64 = find_def(ir, pc, 1);
-        transition dc < |fir|::MAX_INSTS {
+        transition dc < |psi|::MAX_INSTS {
             true -> chk_cmp(ir, dc),
             _ -> false
         }
         machine chk_cmp(
-            ir: @|fir|::FlatIR,
+            ir: @|psi|::TerminalMachine,
             dc: u64
         ) -> bool
-            requires dc < |fir|::MAX_INSTS
+            requires dc < |psi|::MAX_INSTS
             terminates?
         {
-            let ci: |fir|::Inst = ir.insts[dc];
-            ci.op == |fir|::OP_CMP_EQ && (is_linear_cancel(ir, ci.arg0, ci.arg1) || is_linear_cancel(ir, ci.arg1, ci.arg0))
+            let ci: |psi|::Inst = ir.insts[dc];
+            ci.op == |psi|::OP_CMP_EQ && (is_linear_cancel(ir, ci.arg0, ci.arg1) || is_linear_cancel(ir, ci.arg1, ci.arg0))
         }
     }
 }
@@ -1580,12 +1580,12 @@ public machine pol_resolve_all_nat(
         let first: u64 = sig.first_param;
         transition sig.param_count == 2 && first > 0 && first < |arena|::MAX_PARAMS - 1 {
             true -> {
-                native_param_type(src, prog, sig.file_id, prog.params[first]) == |fir|::TY_I64 && native_param_type(
+                native_param_type(src, prog, sig.file_id, prog.params[first]) == |psi|::TY_I64 && native_param_type(
                     src,
                     prog,
                     sig.file_id,
                     prog.params[first + 1]
-                ) == |fir|::TY_I64
+                ) == |psi|::TY_I64
             },
             _ -> false
         }
@@ -1603,12 +1603,12 @@ public machine pol_resolve_all_nat(
         let first: u64 = sig.first_param;
         transition sig.param_count == 3 && sig.ret_lifetime_origin == 1 && first > 0 && first < |arena|::MAX_PARAMS - 2 {
             true -> {
-                native_param_type(src, prog, sig.file_id, prog.params[first]) == |fir|::TY_BORROW_MUT && native_param_type(
+                native_param_type(src, prog, sig.file_id, prog.params[first]) == |psi|::TY_BORROW_MUT && native_param_type(
                     src,
                     prog,
                     sig.file_id,
                     prog.params[first + 1]
-                ) == |fir|::TY_I32 && native_param_type(src, prog, sig.file_id, prog.params[first + 2]) == |fir|::TY_U64
+                ) == |psi|::TY_I32 && native_param_type(src, prog, sig.file_id, prog.params[first + 2]) == |psi|::TY_U64
             },
             _ -> false
         }

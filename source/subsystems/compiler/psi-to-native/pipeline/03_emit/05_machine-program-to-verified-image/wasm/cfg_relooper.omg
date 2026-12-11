@@ -1,6 +1,6 @@
 /*
 Deterministic WebAssembly structured CFG Stackifier + irreducible `$dispatch`
-fallback over `FlatIR` basic blocks.
+fallback over `TerminalMachine` basic blocks.
 
 For reducible CFGs:
 1. Computes RPO and iterative dominators from entry block 1.
@@ -16,25 +16,25 @@ For irreducible CFGs:
   cascade) so every arbitrary CFG validates cleanly in Wasm.
 */
 
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 
 public const CFG_MAX_BLOCKS: u64 = 256;
-public const CFG_MAX_STEPS: u64  = 2048;
+public const CFG_MAX_STEPS: u64 = 2048;
 
 // Structured CFG action opcodes emitted into `WasmReloopPlan.ops[]`:
-public const RL_NOP: u8          = 0;
-public const RL_BLOCK_OPEN: u8   = 1; // arg = target rpo index
-public const RL_LOOP_OPEN: u8    = 2; // arg = header rpo index
-public const RL_SCOPE_END: u8    = 3; // end (0x0B)
-public const RL_EMIT_BODY: u8    = 4; // arg = FlatIR BlockId (non-terminator instructions)
-public const RL_TERM_RET: u8     = 5; // arg = FlatIR BlockId (OP_RETURN / OP_UNREACHABLE / OP_CRASH / OP_PROCESS_EXIT)
-public const RL_BR: u8           = 6; // arg = Wasm label depth
-public const RL_BR_IF: u8        = 7; // arg = cond ValId, arg2 = Wasm label depth
-public const RL_BR_IF_NOT: u8    = 8; // arg = cond ValId, arg2 = Wasm label depth
-public const RL_DISP_INIT: u8    = 9; // Set $disp = 1 before loop
-public const RL_DISP_TABLE: u8   = 10; // Emit br_table over arg = reachable block count
-public const RL_DISP_JUMP: u8    = 11; // Set $disp = arg (block index) and br arg2 (loop depth)
-public const RL_DISP_BRANCH: u8  = 12; // arg = cond ValId, t_disp = arg2, f_disp = arg3, br_depth = arg4
+public const RL_NOP: u8 = 0;
+public const RL_BLOCK_OPEN: u8 = 1; // arg = target rpo index
+public const RL_LOOP_OPEN: u8 = 2; // arg = header rpo index
+public const RL_SCOPE_END: u8 = 3; // end (0x0B)
+public const RL_EMIT_BODY: u8 = 4; // arg = TerminalMachine BlockId (non-terminator instructions)
+public const RL_TERM_RET: u8 = 5; // arg = TerminalMachine BlockId (OP_RETURN / OP_UNREACHABLE / OP_CRASH / OP_PROCESS_EXIT)
+public const RL_BR: u8 = 6; // arg = Wasm label depth
+public const RL_BR_IF: u8 = 7; // arg = cond ValId, arg2 = Wasm label depth
+public const RL_BR_IF_NOT: u8 = 8; // arg = cond ValId, arg2 = Wasm label depth
+public const RL_DISP_INIT: u8 = 9; // Set $disp = 1 before loop
+public const RL_DISP_TABLE: u8 = 10; // Emit br_table over arg = reachable block count
+public const RL_DISP_JUMP: u8 = 11; // Set $disp = arg (block index) and br arg2 (loop depth)
+public const RL_DISP_BRANCH: u8 = 12; // arg = cond ValId, t_disp = arg2, f_disp = arg3, br_depth = arg4
 
 public data ReloopOp [copy] {
     kind: u8;
@@ -49,48 +49,90 @@ public data WasmCfgPlan {
     rpo_count: u32;
     is_irreducible: bool;
     uses_dispatch: bool;
-    succ0: [u16; 256];       // First successor FlatIR BlockId (0 = none)
-    succ1: [u16; 256];       // Second successor FlatIR BlockId (0 = none)
-    cond_val: [u32; 256];    // Condition ValId if OP_BRANCH
-    term_kind: [u8; 256];    // 0=exit/ret, 1=jump, 2=branch
-    rpo_order: [u16; 256];   // 0..rpo_count -> FlatIR BlockId
-    rpo_pos: [u16; 256];     // FlatIR BlockId -> rpo_idx + 1 (0 if unreachable)
-    idom: [u16; 256];        // Immediate dominator in rpo_idx + 1 (0 = unset)
-    loop_end: [u16; 256];    // For loop header rpo_idx: max latch rpo_idx + 1 (0 = not header)
+    succ0: [u16; 256]; // First successor TerminalMachine BlockId (0 = none)
+    succ1: [u16; 256]; // Second successor TerminalMachine BlockId (0 = none)
+    cond_val: [u32; 256]; // Condition ValId if OP_BRANCH
+    term_kind: [u8; 256]; // 0=exit/ret, 1=jump, 2=branch
+    rpo_order: [u16; 256]; // 0..rpo_count -> TerminalMachine BlockId
+    rpo_pos: [u16; 256]; // TerminalMachine BlockId -> rpo_idx + 1 (0 if unreachable)
+    idom: [u16; 256]; // Immediate dominator in rpo_idx + 1 (0 = unset)
+    loop_end: [u16; 256]; // For loop header rpo_idx: max latch rpo_idx + 1 (0 = not header)
     scope_blk_start: [u16; 256]; // Enclosing scope start rpo_idx for forward blocks
     op_count: u32;
     ops: [ReloopOp; 2048];
     ok: bool;
 }
 
-machine push_op(plan: @mutable WasmCfgPlan, kind: u8, a0: u32, a1: u32, a2: u32, a3: u32) -> bool terminates? {
+machine push_op(
+    plan: @mutable WasmCfgPlan,
+    kind: u8,
+    a0: u32,
+    a1: u32,
+    a2: u32,
+    a3: u32
+) -> bool
+    terminates?
+{
     let idx: u32 = plan.op_count;
     transition idx < 2048 {
         true -> do_p(plan, idx, kind, a0, a1, a2, a3),
         _ -> fail_p(plan)
     }
-    machine do_p(plan: @mutable WasmCfgPlan, idx: u32, kind: u8, a0: u32, a1: u32, a2: u32, a3: u32) -> bool
-    requires idx < 2048 terminates? {
+    machine do_p(
+        plan: @mutable WasmCfgPlan,
+        idx: u32,
+        kind: u8,
+        a0: u32,
+        a1: u32,
+        a2: u32,
+        a3: u32
+    ) -> bool
+        requires idx < 2048
+        terminates?
+    {
         plan.ops[idx] = ReloopOp { kind: kind, arg0: a0, arg1: a1, arg2: a2, arg3: a3 };
         plan.op_count = idx + 1;
         true
     }
-    machine fail_p(plan: @mutable WasmCfgPlan) -> bool terminates? {
+    machine fail_p(
+        plan: @mutable WasmCfgPlan
+    ) -> bool
+        terminates?
+    {
         plan.ok = false;
         false
     }
 }
 
-public machine reloop_flat_ir(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan) -> bool terminates? {
-    reloop_flat_ir_mode(ir, plan, false)
+public machine reloop_terminal_machine(
+    body: @|psi|::TerminalMachine,
+    plan: @mutable WasmCfgPlan
+) -> bool
+    terminates?
+{
+    reloop_terminal_machine_mode(body, plan, false)
 }
 
-public machine reloop_flat_ir_dispatch(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan) -> bool terminates? {
-    reloop_flat_ir_mode(ir, plan, true)
+public machine reloop_terminal_machine_dispatch(
+    body: @|psi|::TerminalMachine,
+    plan: @mutable WasmCfgPlan
+) -> bool
+    terminates?
+{
+    reloop_terminal_machine_mode(body, plan, true)
 }
 
-machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, force_dispatch: bool) -> bool terminates? {
-    plan.block_count = match ir.block_count <= 255 { true -> ir.block_count as u32, _ -> 255u32 };
+machine reloop_terminal_machine_mode(
+    ir: @|psi|::TerminalMachine,
+    plan: @mutable WasmCfgPlan,
+    force_dispatch: bool
+) -> bool
+    terminates?
+{
+    plan.block_count = match ir.block_count <= 255 {
+        true -> ir.block_count as u32,
+        _ -> 255u32
+    };
     plan.rpo_count = 0;
     plan.is_irreducible = false;
     plan.uses_dispatch = false;
@@ -101,7 +143,13 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
         _ -> run_reloop(ir, plan, force_dispatch)
     }
 
-    machine run_reloop(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, force_dispatch: bool) -> bool terminates? {
+    machine run_reloop(
+        ir: @|psi|::TerminalMachine,
+        plan: @mutable WasmCfgPlan,
+        force_dispatch: bool
+    ) -> bool
+        terminates?
+    {
         // Fast path for single-block functions unless dispatch loop is forced (e.g. coroutine worker).
         transition ir.block_count == 1 && !force_dispatch {
             true -> emit_single_block(plan),
@@ -109,15 +157,24 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
         }
     }
 
-    machine emit_single_block(plan: @mutable WasmCfgPlan) -> bool terminates? {
+    machine emit_single_block(
+        plan: @mutable WasmCfgPlan
+    ) -> bool
+        terminates?
+    {
         plan.rpo_count = 1;
         plan.rpo_order[0] = 1;
         plan.rpo_pos[1] = 1;
-        push_op(plan, RL_EMIT_BODY, 1, 0, 0, 0)
-            && push_op(plan, RL_TERM_RET, 1, 0, 0, 0)
+        push_op(plan, RL_EMIT_BODY, 1, 0, 0, 0) && push_op(plan, RL_TERM_RET, 1, 0, 0, 0)
     }
 
-    machine run_multi_block(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, force_dispatch: bool) -> bool terminates? {
+    machine run_multi_block(
+        ir: @|psi|::TerminalMachine,
+        plan: @mutable WasmCfgPlan,
+        force_dispatch: bool
+    ) -> bool
+        terminates?
+    {
         clear_tables(plan, 0);
         extract_cfg_edges(ir, plan, 1);
         mutable po_count: u32 = 0;
@@ -134,12 +191,24 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
         }
     }
 
-    machine clear_tables(plan: @mutable WasmCfgPlan, i: u64) terminates? {
+    machine clear_tables(
+        plan: @mutable WasmCfgPlan,
+        i: u64
+    )
+        terminates?
+    {
         transition i < 256 {
             true -> step_cl(plan, i),
-            _ -> {}
+            _ -> {
+            }
         }
-        machine step_cl(plan: @mutable WasmCfgPlan, i: u64) requires i < 256 terminates? {
+        machine step_cl(
+            plan: @mutable WasmCfgPlan,
+            i: u64
+        )
+            requires i < 256
+            terminates?
+        {
             plan.succ0[i] = 0;
             plan.succ1[i] = 0;
             plan.cond_val[i] = 0;
@@ -149,39 +218,78 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
             plan.idom[i] = 0;
             plan.loop_end[i] = 0;
             plan.scope_blk_start[i] = 0;
-            transition { _ -> clear_tables(plan, i + 1) }
+            transition {
+                _ -> clear_tables(plan, i + 1)
+            }
         }
     }
 
-    machine zero_u8(arr: @mutable [u8], i: u64) terminates? {
+    machine zero_u8(
+        arr: @mutable [u8],
+        i: u64
+    )
+        terminates?
+    {
         transition i < arr.length && i < 256 {
             true -> step_z(arr, i),
-            _ -> {}
+            _ -> {
+            }
         }
-        machine step_z(arr: @mutable [u8], i: u64) requires i < arr.length terminates? {
+        machine step_z(
+            arr: @mutable [u8],
+            i: u64
+        )
+            requires i < arr.length
+            terminates?
+        {
             arr[i] = 0;
-            transition { _ -> zero_u8(arr, i + 1) }
+            transition {
+                _ -> zero_u8(arr, i + 1)
+            }
         }
     }
 
-    machine extract_cfg_edges(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, b: u64) terminates? {
+    machine extract_cfg_edges(
+        ir: @|psi|::TerminalMachine,
+        plan: @mutable WasmCfgPlan,
+        b: u64
+    )
+        terminates?
+    {
         transition b <= ir.block_count && b < 256 {
             true -> step_ex(ir, plan, b),
-            _ -> {}
+            _ -> {
+            }
         }
-        machine step_ex(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, b: u64)
-        requires b < 256, b < |fir|::MAX_BLOCKS terminates? {
-            let blk: |fir|::Block = ir.blocks[b];
+        machine step_ex(
+            ir: @|psi|::TerminalMachine,
+            plan: @mutable WasmCfgPlan,
+            b: u64
+        )
+            requires b < 256, b < |psi|::MAX_BLOCKS
+            terminates?
+        {
+            let blk: |psi|::Block = ir.blocks[b];
             let tid: u64 = blk.term_inst;
-            match tid >= 1 && tid <= ir.inst_count && tid < |fir|::MAX_INSTS {
+            match tid >= 1 && tid <= ir.inst_count && tid < |psi|::MAX_INSTS {
                 true -> set_edge(ir, plan, b, tid),
-                _ -> {}
+                _ -> {
+                }
             };
-            transition { _ -> extract_cfg_edges(ir, plan, b + 1) }
+            transition {
+                _ -> extract_cfg_edges(ir, plan, b + 1)
+            }
         }
-        machine set_edge(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, b: u64, tid: u64)
-        requires b < 256, tid < |fir|::MAX_INSTS terminates? {
-            let inst: |fir|::Inst = ir.insts[tid];
+        machine set_edge(
+            ir: @|psi|::TerminalMachine,
+            plan: @mutable WasmCfgPlan,
+            b: u64,
+            tid: u64
+        )
+            requires b < 256, tid < |psi|::MAX_INSTS
+            terminates?
+        {
+            let inst: |psi|::Inst = ir.insts[tid];
             transition inst.op {
                 12 -> { // OP_JUMP
                     let dst: u64 = inst.arg0;
@@ -190,16 +298,26 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
                             plan.term_kind[b] = 1;
                             plan.succ0[b] = dst as u16;
                         },
-                        _ -> {}
+                        _ -> {
+                        }
                     };
                 },
                 11 -> { // OP_BRANCH
                     let tb: u64 = inst.arg1;
                     let fb: u64 = inst.imm;
                     plan.term_kind[b] = 2;
-                    plan.cond_val[b] = match inst.arg0 <= 4294967295 { true -> inst.arg0 as u32, _ -> 0u32 };
-                    plan.succ0[b] = match tb >= 1 && tb <= ir.block_count && tb < 256 { true -> tb as u16, _ -> 0u16 };
-                    plan.succ1[b] = match fb >= 1 && fb <= ir.block_count && fb < 256 { true -> fb as u16, _ -> 0u16 };
+                    plan.cond_val[b] = match inst.arg0 <= 4294967295 {
+                        true -> inst.arg0 as u32,
+                        _ -> 0u32
+                    };
+                    plan.succ0[b] = match tb >= 1 && tb <= ir.block_count && tb < 256 {
+                        true -> tb as u16,
+                        _ -> 0u16
+                    };
+                    plan.succ1[b] = match fb >= 1 && fb <= ir.block_count && fb < 256 {
+                        true -> fb as u16,
+                        _ -> 0u16
+                    };
                 },
                 _ -> {
                     plan.term_kind[b] = 0;
@@ -215,96 +333,189 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
         po: @mutable [u16],
         po_cnt: @mutable u32,
         depth: u64
-    ) terminates? {
+    )
+        terminates?
+    {
         mutable stk_blk: [u16; 256];
         mutable stk_ph: [u8; 256];
         mutable sp: u32 = 0;
         match b >= 1 && (b as u64) < 256 {
-            true -> { stk_blk[0] = b; stk_ph[0] = 0; sp = 1; },
-            _ -> {}
+            true -> {
+                stk_blk[0] = b;
+                stk_ph[0] = 0;
+                sp = 1;
+            },
+            _ -> {
+            }
         };
         dfs_iter(plan, visited, po, po_cnt, @mutable stk_blk[..], @mutable stk_ph[..], @mutable sp, 0);
 
         machine dfs_iter(
-            plan: @WasmCfgPlan, visited: @mutable [u8], po: @mutable [u16], po_cnt: @mutable u32,
-            sb: @mutable [u16], sph: @mutable [u8], sp: @mutable u32, steps: u64
-        ) terminates? {
+            plan: @WasmCfgPlan,
+            visited: @mutable [u8],
+            po: @mutable [u16],
+            po_cnt: @mutable u32,
+            sb: @mutable [u16],
+            sph: @mutable [u8],
+            sp: @mutable u32,
+            steps: u64
+        )
+            terminates?
+        {
             let cur_sp: u32 = $sp;
             transition cur_sp > 0 && steps < 2048 {
                 true -> dfs_step(plan, visited, po, po_cnt, sb, sph, sp, cur_sp - 1, steps),
-                _ -> {}
+                _ -> {
+                }
             }
         }
         machine dfs_step(
-            plan: @WasmCfgPlan, visited: @mutable [u8], po: @mutable [u16], po_cnt: @mutable u32,
-            sb: @mutable [u16], sph: @mutable [u8], sp: @mutable u32, top: u32, steps: u64
-        ) requires steps < 2048 terminates? {
+            plan: @WasmCfgPlan,
+            visited: @mutable [u8],
+            po: @mutable [u16],
+            po_cnt: @mutable u32,
+            sb: @mutable [u16],
+            sph: @mutable [u8],
+            sp: @mutable u32,
+            top: u32,
+            steps: u64
+        )
+            requires steps < 2048
+            terminates?
+        {
             transition (top as u64) < sb.length && (top as u64) < sph.length {
                 true -> do_dfs_step(plan, visited, po, po_cnt, sb, sph, sp, top, steps),
-                _ -> {}
+                _ -> {
+                }
             }
         }
         machine do_dfs_step(
-            plan: @WasmCfgPlan, visited: @mutable [u8], po: @mutable [u16], po_cnt: @mutable u32,
-            sb: @mutable [u16], sph: @mutable [u8], sp: @mutable u32, top: u32, steps: u64
-        ) requires (top as u64) < sb.length, (top as u64) < sph.length, steps < 2048 terminates? {
+            plan: @WasmCfgPlan,
+            visited: @mutable [u8],
+            po: @mutable [u16],
+            po_cnt: @mutable u32,
+            sb: @mutable [u16],
+            sph: @mutable [u8],
+            sp: @mutable u32,
+            top: u32,
+            steps: u64
+        )
+            requires (top as u64) < sb.length, (top as u64) < sph.length, steps < 2048
+            terminates?
+        {
             let cur: u16 = sb[top];
             let ph: u8 = sph[top];
             let bi: u64 = cur as u64;
             match ph == 0 {
-                true -> match bi >= 1 && bi < 256 && bi < visited.length && visited[bi] == 0 {
-                    true -> {
-                        visited[bi] = 1;
-                        sph[top] = 1;
-                        let s0: u16 = plan.succ0[bi];
-                        let s1: u16 = plan.succ1[bi];
-                        let p0: u32 = $sp;
-                        match s0 >= 1 && (s0 as u64) < visited.length && visited[s0] == 0 && p0 < 255 && (p0 as u64) < sb.length && (p0 as u64) < sph.length {
-                            true -> { sb[p0] = s0; sph[p0] = 0; $sp = p0 + 1; },
-                            _ -> {}
-                        };
-                        let p1: u32 = $sp;
-                        match s1 >= 1 && (s1 as u64) < visited.length && visited[s1] == 0 && p1 < 255 && (p1 as u64) < sb.length && (p1 as u64) < sph.length {
-                            true -> { sb[p1] = s1; sph[p1] = 0; $sp = p1 + 1; },
-                            _ -> {}
-                        };
+                true ->
+                    match bi >= 1 && bi < 256 && bi < visited.length && visited[bi] == 0 {
+                        true -> {
+                            visited[bi] = 1;
+                            sph[top] = 1;
+                            let s0: u16 = plan.succ0[bi];
+                            let s1: u16 = plan.succ1[bi];
+                            let p0: u32 = $sp;
+                            match s0 >= 1 && (s0 as u64) < visited.length && visited[s0] == 0 && p0 < 255 && (p0 as u64) < sb.length && (p0 as u64) < sph.length {
+                                true -> {
+                                    sb[p0] = s0;
+                                    sph[p0] = 0;
+                                    $sp = p0 + 1;
+                                },
+                                _ -> {
+                                }
+                            };
+                            let p1: u32 = $sp;
+                            match s1 >= 1 && (s1 as u64) < visited.length && visited[s1] == 0 && p1 < 255 && (p1 as u64) < sb.length && (p1 as u64) < sph.length {
+                                true -> {
+                                    sb[p1] = s1;
+                                    sph[p1] = 0;
+                                    $sp = p1 + 1;
+                                },
+                                _ -> {
+                                }
+                            };
+                        },
+                        _ -> {
+                            $sp = top;
+                        }
                     },
-                    _ -> { $sp = top; }
-                },
                 _ -> {
                     $sp = top;
                     let idx: u32 = $po_cnt;
                     match idx < 255 && (idx as u64) < po.length {
-                        true -> { po[idx] = cur; $po_cnt = idx + 1; },
-                        _ -> {}
+                        true -> {
+                            po[idx] = cur;
+                            $po_cnt = idx + 1;
+                        },
+                        _ -> {
+                        }
                     };
                 }
             };
-            transition { _ -> dfs_iter(plan, visited, po, po_cnt, sb, sph, sp, steps + 1) }
+            transition {
+                _ -> dfs_iter(plan, visited, po, po_cnt, sb, sph, sp, steps + 1)
+            }
         }
     }
 
-    machine reverse_to_rpo(plan: @mutable WasmCfgPlan, po: @[u16], po_cnt: u32, i: u32) terminates? {
+    machine reverse_to_rpo(
+        plan: @mutable WasmCfgPlan,
+        po: @[u16],
+        po_cnt: u32,
+        i: u32
+    )
+        terminates?
+    {
         transition i < po_cnt && i < 255 && (i as u64) < po.length {
             true -> step_rev(plan, po, po_cnt, i),
-            _ -> { plan.rpo_count = po_cnt; }
+            _ -> {
+                plan.rpo_count = po_cnt;
+            }
         }
-        machine step_rev(plan: @mutable WasmCfgPlan, po: @[u16], po_cnt: u32, i: u32)
-        requires i < po_cnt, i < 255, (i as u64) < po.length terminates? {
+        machine step_rev(
+            plan: @mutable WasmCfgPlan,
+            po: @[u16],
+            po_cnt: u32,
+            i: u32
+        )
+            requires i < po_cnt, i < 255, (i as u64) < po.length
+            terminates?
+        {
             let src_idx: u32 = (po_cnt - 1) - i;
-            let b: u16 = match (src_idx as u64) < po.length { true -> po[src_idx], _ -> 0u16 };
+            let b: u16 = match (src_idx as u64) < po.length {
+                true -> po[src_idx],
+                _ -> 0u16
+            };
             plan.rpo_order[i] = b;
             match b >= 1 && (b as u64) < 256 {
-                true -> { plan.rpo_pos[b] = (i + 1) as u16; },
-                _ -> {}
+                true -> {
+                    plan.rpo_pos[b] = (i + 1) as u16;
+                },
+                _ -> {
+                }
             };
-            transition { _ -> reverse_to_rpo(plan, po, po_cnt, i + 1) }
+            transition {
+                _ -> reverse_to_rpo(plan, po, po_cnt, i + 1)
+            }
         }
     }
 
-    machine dominates(plan: @WasmCfgPlan, dom_rpo1: u16, node_rpo1: u16) -> bool terminates? {
+    machine dominates(
+        plan: @WasmCfgPlan,
+        dom_rpo1: u16,
+        node_rpo1: u16
+    ) -> bool
+        terminates?
+    {
         walk_up(plan, dom_rpo1, node_rpo1, 0)
-        machine walk_up(plan: @WasmCfgPlan, d: u16, cur: u16, steps: u64) -> bool terminates? {
+        machine walk_up(
+            plan: @WasmCfgPlan,
+            d: u16,
+            cur: u16,
+            steps: u64
+        ) -> bool
+            terminates?
+        {
             transition {
                 steps >= 256 || cur == 0 -> false,
                 cur == d -> true,
@@ -312,10 +523,20 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
                 _ -> next_up(plan, d, cur, steps)
             }
         }
-        machine next_up(plan: @WasmCfgPlan, d: u16, cur: u16, steps: u64) -> bool
-        requires cur >= 1, steps < 256 terminates? {
+        machine next_up(
+            plan: @WasmCfgPlan,
+            d: u16,
+            cur: u16,
+            steps: u64
+        ) -> bool
+            requires cur >= 1, steps < 256
+            terminates?
+        {
             let idx: u64 = (cur - 1) as u64;
-            let next: u16 = match idx < 256 { true -> plan.idom[idx], _ -> 0u16 };
+            let next: u16 = match idx < 256 {
+                true -> plan.idom[idx],
+                _ -> 0u16
+            };
             transition next == cur || next == 0 {
                 true -> false,
                 _ -> walk_up(plan, d, next, steps + 1)
@@ -323,50 +544,98 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
         }
     }
 
-    machine intersect_rpo(plan: @WasmCfgPlan, b1: u16, b2: u16) -> u16 terminates? {
+    machine intersect_rpo(
+        plan: @WasmCfgPlan,
+        b1: u16,
+        b2: u16
+    ) -> u16
+        terminates?
+    {
         step_int(plan, b1, b2, 0)
-        machine step_int(plan: @WasmCfgPlan, f1: u16, f2: u16, steps: u64) -> u16 terminates? {
+        machine step_int(
+            plan: @WasmCfgPlan,
+            f1: u16,
+            f2: u16,
+            steps: u64
+        ) -> u16
+            terminates?
+        {
             transition {
                 steps >= 512 || f1 == 0 || f2 == 0 -> 1u16,
                 f1 == f2 -> f1,
                 f1 > f2 -> {
                     let i1: u64 = (f1 - 1) as u64;
-                    let nf1: u16 = match i1 < 256 { true -> plan.idom[i1], _ -> 0u16 };
+                    let nf1: u16 = match i1 < 256 {
+                        true -> plan.idom[i1],
+                        _ -> 0u16
+                    };
                     step_int(plan, nf1, f2, steps + 1)
                 },
                 _ -> {
                     let i2: u64 = (f2 - 1) as u64;
-                    let nf2: u16 = match i2 < 256 { true -> plan.idom[i2], _ -> 0u16 };
+                    let nf2: u16 = match i2 < 256 {
+                        true -> plan.idom[i2],
+                        _ -> 0u16
+                    };
                     step_int(plan, f1, nf2, steps + 1)
                 }
             }
         }
     }
 
-    machine compute_idom(plan: @mutable WasmCfgPlan) terminates? {
+    machine compute_idom(
+        plan: @mutable WasmCfgPlan
+    )
+        terminates?
+    {
         plan.idom[0] = 1; // RPO 0 (1-based = 1) dominates itself
         iter_dom(plan, 0);
 
-        machine iter_dom(plan: @mutable WasmCfgPlan, pass: u64) terminates? {
+        machine iter_dom(
+            plan: @mutable WasmCfgPlan,
+            pass: u64
+        )
+            terminates?
+        {
             transition pass < 64 {
                 true -> step_id(plan, pass),
-                _ -> {}
+                _ -> {
+                }
             }
-            machine step_id(plan: @mutable WasmCfgPlan, pass: u64) requires pass < 64 terminates? {
+            machine step_id(
+                plan: @mutable WasmCfgPlan,
+                pass: u64
+            )
+                requires pass < 64
+                terminates?
+            {
                 transition sweep_rpo(plan, 1, false) {
                     true -> iter_dom(plan, pass + 1),
-                    _ -> {}
+                    _ -> {
+                    }
                 }
             }
         }
-        machine sweep_rpo(plan: @mutable WasmCfgPlan, r: u32, changed: bool) -> bool terminates? {
+        machine sweep_rpo(
+            plan: @mutable WasmCfgPlan,
+            r: u32,
+            changed: bool
+        ) -> bool
+            terminates?
+        {
             transition r < plan.rpo_count && r < 256 {
                 true -> upd_node(plan, r, changed),
                 _ -> changed
             }
         }
-        machine upd_node(plan: @mutable WasmCfgPlan, r: u32, changed: bool) -> bool
-        requires r < 256 terminates? {
+        machine upd_node(
+            plan: @mutable WasmCfgPlan,
+            r: u32,
+            changed: bool
+        ) -> bool
+            requires r < 256
+            terminates?
+        {
             let blk: u16 = plan.rpo_order[r];
             let new_d: u16 = find_idom_pred(plan, blk, 0, 0);
             let old_d: u16 = plan.idom[r];
@@ -379,43 +648,79 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
             };
             sweep_rpo(plan, r + 1, next_ch)
         }
-        machine find_idom_pred(plan: @WasmCfgPlan, tgt_blk: u16, pr: u32, acc: u16) -> u16 terminates? {
+        machine find_idom_pred(
+            plan: @WasmCfgPlan,
+            tgt_blk: u16,
+            pr: u32,
+            acc: u16
+        ) -> u16
+            terminates?
+        {
             transition pr < plan.rpo_count && pr < 256 {
                 true -> step_pr(plan, tgt_blk, pr, acc),
                 _ -> acc
             }
         }
-        machine step_pr(plan: @WasmCfgPlan, tgt_blk: u16, pr: u32, acc: u16) -> u16
-        requires pr < 256 terminates? {
+        machine step_pr(
+            plan: @WasmCfgPlan,
+            tgt_blk: u16,
+            pr: u32,
+            acc: u16
+        ) -> u16
+            requires pr < 256
+            terminates?
+        {
             let pblk: u16 = plan.rpo_order[pr];
             let has_edge: bool = pblk >= 1 && (pblk as u64) < 256 && edge_exists(plan, pblk as u64, tgt_blk);
             let p_dom: u16 = plan.idom[pr];
             let next_acc: u16 = match has_edge && p_dom != 0 {
-                true -> match acc == 0 {
-                    true -> (pr + 1) as u16,
-                    _ -> intersect_rpo(plan, (pr + 1) as u16, acc)
-                },
+                true ->
+                    match acc == 0 {
+                        true -> (pr + 1) as u16,
+                        _ -> intersect_rpo(plan, (pr + 1) as u16, acc)
+                    },
                 _ -> acc
             };
             find_idom_pred(plan, tgt_blk, pr + 1, next_acc)
         }
     }
 
-    machine edge_exists(plan: @WasmCfgPlan, src_blk: u64, dst_blk: u16) -> bool
-    requires src_blk < 256 terminates? {
+    machine edge_exists(
+        plan: @WasmCfgPlan,
+        src_blk: u64,
+        dst_blk: u16
+    ) -> bool
+        requires src_blk < 256
+        terminates?
+    {
         plan.succ0[src_blk] == dst_blk || plan.succ1[src_blk] == dst_blk
     }
 
-    machine detect_loops(plan: @mutable WasmCfgPlan) terminates? {
+    machine detect_loops(
+        plan: @mutable WasmCfgPlan
+    )
+        terminates?
+    {
         scan_rpo(plan, 0);
-        machine scan_rpo(plan: @mutable WasmCfgPlan, sr: u32) terminates? {
+        machine scan_rpo(
+            plan: @mutable WasmCfgPlan,
+            sr: u32
+        )
+            terminates?
+        {
             transition sr < plan.rpo_count && sr < 256 {
                 true -> check_succs(plan, sr),
-                _ -> {}
+                _ -> {
+                }
             }
         }
-        machine check_succs(plan: @mutable WasmCfgPlan, sr: u32)
-        requires sr < 256 terminates? {
+        machine check_succs(
+            plan: @mutable WasmCfgPlan,
+            sr: u32
+        )
+            requires sr < 256
+            terminates?
+        {
             let sblk: u16 = plan.rpo_order[sr];
             match sblk >= 1 && (sblk as u64) < 256 {
                 true -> {
@@ -425,19 +730,35 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
                     check_one_edge(plan, sr, s0);
                     check_one_edge(plan, sr, s1);
                 },
-                _ -> {}
+                _ -> {
+                }
             };
-            transition { _ -> scan_rpo(plan, sr + 1) }
-        }
-        machine check_one_edge(plan: @mutable WasmCfgPlan, sr: u32, dblk: u16)
-        requires sr < 256 terminates? {
-            transition dblk >= 1 && (dblk as u64) < 256 {
-                true -> chk_back(plan, sr, dblk as u64),
-                _ -> {}
+            transition {
+                _ -> scan_rpo(plan, sr + 1)
             }
         }
-        machine chk_back(plan: @mutable WasmCfgPlan, sr: u32, dblk: u64)
-        requires sr < 256, dblk < 256 terminates? {
+        machine check_one_edge(
+            plan: @mutable WasmCfgPlan,
+            sr: u32,
+            dblk: u16
+        )
+            requires sr < 256
+            terminates?
+        {
+            transition dblk >= 1 && (dblk as u64) < 256 {
+                true -> chk_back(plan, sr, dblk as u64),
+                _ -> {
+                }
+            }
+        }
+        machine chk_back(
+            plan: @mutable WasmCfgPlan,
+            sr: u32,
+            dblk: u64
+        )
+            requires sr < 256, dblk < 256
+            terminates?
+        {
             let dr1: u16 = plan.rpo_pos[dblk];
             let sr1: u16 = (sr + 1) as u16;
             transition dr1 >= 1 && dr1 <= sr1 {
@@ -445,48 +766,86 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
                     // Backedge sr -> dr1-1
                     let dom_ok: bool = dominates(plan, dr1, sr1);
                     match !dom_ok {
-                        true -> { plan.is_irreducible = true; },
+                        true -> {
+                            plan.is_irreducible = true;
+                        },
                         _ -> {
                             let dr0: u64 = (dr1 - 1) as u64;
                             match dr0 < 256 && sr1 > plan.loop_end[dr0] {
-                                true -> { plan.loop_end[dr0] = sr1; },
-                                _ -> {}
+                                true -> {
+                                    plan.loop_end[dr0] = sr1;
+                                },
+                                _ -> {
+                                }
                             };
                         }
                     };
                 },
-                _ -> {}
+                _ -> {
+                }
             }
         }
     }
 
     // Check if any two natural loops cross (`a < c <= b < d`); if not, emit structured Stackifier!
-    machine loops_cross(plan: @WasmCfgPlan, a: u32) -> bool terminates? {
+    machine loops_cross(
+        plan: @WasmCfgPlan,
+        a: u32
+    ) -> bool
+        terminates?
+    {
         transition a < plan.rpo_count && a < 256 {
             true -> chk_a(plan, a),
             _ -> false
         }
-        machine chk_a(plan: @WasmCfgPlan, a: u32) -> bool requires a < 256 terminates? {
+        machine chk_a(
+            plan: @WasmCfgPlan,
+            a: u32
+        ) -> bool
+            requires a < 256
+            terminates?
+        {
             let b1: u16 = plan.loop_end[a];
             transition b1 > 0 {
                 true -> chk_a_c(plan, a, (b1 - 1) as u32),
                 _ -> loops_cross(plan, a + 1)
             }
         }
-        machine chk_a_c(plan: @WasmCfgPlan, a: u32, b: u32) -> bool
-        requires a < 256 terminates? {
+        machine chk_a_c(
+            plan: @WasmCfgPlan,
+            a: u32,
+            b: u32
+        ) -> bool
+            requires a < 256
+            terminates?
+        {
             transition chk_c(plan, a, b, a + 1) {
                 true -> true,
                 _ -> loops_cross(plan, a + 1)
             }
         }
-        machine chk_c(plan: @WasmCfgPlan, a: u32, b: u32, c: u32) -> bool terminates? {
+        machine chk_c(
+            plan: @WasmCfgPlan,
+            a: u32,
+            b: u32,
+            c: u32
+        ) -> bool
+            terminates?
+        {
             transition c <= b && c < plan.rpo_count && c < 256 {
                 true -> chk_pair(plan, a, b, c),
                 _ -> false
             }
         }
-        machine chk_pair(plan: @WasmCfgPlan, a: u32, b: u32, c: u32) -> bool requires c < 256 terminates? {
+        machine chk_pair(
+            plan: @WasmCfgPlan,
+            a: u32,
+            b: u32,
+            c: u32
+        ) -> bool
+            requires c < 256
+            terminates?
+        {
             let d1: u16 = plan.loop_end[c];
             transition d1 > 0 && ((d1 - 1) as u32) > b {
                 true -> true,
@@ -495,7 +854,11 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
         }
     }
 
-    machine emit_stackified_or_fallback(plan: @mutable WasmCfgPlan) -> bool terminates? {
+    machine emit_stackified_or_fallback(
+        plan: @mutable WasmCfgPlan
+    ) -> bool
+        terminates?
+    {
         transition loops_cross(plan, 0) {
             true -> emit_dispatch_fallback(plan),
             _ -> emit_stackified(plan)
@@ -504,7 +867,11 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
 
     // Russian-doll Stackifier:
     // Label stack tracks open Wasm labels (`kind: 1=block(end_rpo), 2=loop(hdr_rpo)`).
-    machine emit_stackified(plan: @mutable WasmCfgPlan) -> bool terminates? {
+    machine emit_stackified(
+        plan: @mutable WasmCfgPlan
+    ) -> bool
+        terminates?
+    {
         mutable lbl_kind: [u8; 256];
         mutable lbl_rpo: [u16; 256];
         mutable lbl_depth: u32 = 0;
@@ -520,10 +887,19 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
             _ -> false
         }
 
-        machine scope_end_for(plan: @WasmCfgPlan, scope_start: u32) -> u32 terminates? {
+        machine scope_end_for(
+            plan: @WasmCfgPlan,
+            scope_start: u32
+        ) -> u32
+            terminates?
+        {
             transition scope_start < 256 && plan.loop_end[scope_start] > 0 {
                 true -> (plan.loop_end[scope_start] - 1) as u32,
-                _ -> match plan.rpo_count > 0 { true -> plan.rpo_count - 1, _ -> 0u32 }
+                _ ->
+                    match plan.rpo_count > 0 {
+                        true -> plan.rpo_count - 1,
+                        _ -> 0u32
+                    }
             }
         }
 
@@ -536,19 +912,38 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
             lk: @mutable [u8],
             lr: @mutable [u16],
             ld: @mutable u32
-        ) -> bool terminates? {
+        ) -> bool
+            terminates?
+        {
             step_desc(plan, s_start, s_end, s_end, lk, lr, ld)
             machine step_desc(
-                plan: @mutable WasmCfgPlan, s_start: u32, s_end: u32, t: u32, lk: @mutable [u8], lr: @mutable [u16], ld: @mutable u32
-            ) -> bool terminates? {
+                plan: @mutable WasmCfgPlan,
+                s_start: u32,
+                s_end: u32,
+                t: u32,
+                lk: @mutable [u8],
+                lr: @mutable [u16],
+                ld: @mutable u32
+            ) -> bool
+                terminates?
+            {
                 transition t > s_start && t < 256 {
                     true -> do_sd(plan, s_start, s_end, t, lk, lr, ld),
                     _ -> true
                 }
             }
             machine do_sd(
-                plan: @mutable WasmCfgPlan, s_start: u32, s_end: u32, t: u32, lk: @mutable [u8], lr: @mutable [u16], ld: @mutable u32
-            ) -> bool requires t > s_start, t < 256 terminates? {
+                plan: @mutable WasmCfgPlan,
+                s_start: u32,
+                s_end: u32,
+                t: u32,
+                lk: @mutable [u8],
+                lr: @mutable [u16],
+                ld: @mutable u32
+            ) -> bool
+                requires t > s_start, t < 256
+                terminates?
+            {
                 let need: bool = target_needs_block(plan, s_start, t, lk, lr, $ld);
                 let ok: bool = match need {
                     true -> push_lbl_block(plan, t as u16, lk, lr, ld),
@@ -561,28 +956,55 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
             }
         }
 
-        machine label_has_block(t: u16, lk: @[u8], lr: @[u16], depth: u32, i: u32) -> bool terminates? {
+        machine label_has_block(
+            t: u16,
+            lk: @[u8],
+            lr: @[u16],
+            depth: u32,
+            i: u32
+        ) -> bool
+            terminates?
+        {
             transition i < depth && (i as u64) < lk.length && (i as u64) < lr.length {
-                true -> match lk[i] == 1 && lr[i] == t {
-                    true -> true,
-                    _ -> label_has_block(t, lk, lr, depth, i + 1)
-                },
+                true ->
+                    match lk[i] == 1 && lr[i] == t {
+                        true -> true,
+                        _ -> label_has_block(t, lk, lr, depth, i + 1)
+                    },
                 _ -> false
             }
         }
 
-        machine target_needs_block(plan: @WasmCfgPlan, s_start: u32, t_rpo: u32, lk: @[u8], lr: @[u16], depth: u32) -> bool terminates? {
+        machine target_needs_block(
+            plan: @WasmCfgPlan,
+            s_start: u32,
+            t_rpo: u32,
+            lk: @[u8],
+            lr: @[u16],
+            depth: u32
+        ) -> bool
+            terminates?
+        {
             transition t_rpo < 256 && !label_has_block(t_rpo as u16, lk, lr, depth, 0) {
                 true -> check_pred_in_range(plan, s_start, t_rpo, plan.rpo_order[t_rpo], s_start),
                 _ -> false
             }
-            machine check_pred_in_range(plan: @WasmCfgPlan, s_start: u32, t_rpo: u32, tblk: u16, p: u32) -> bool terminates? {
+            machine check_pred_in_range(
+                plan: @WasmCfgPlan,
+                s_start: u32,
+                t_rpo: u32,
+                tblk: u16,
+                p: u32
+            ) -> bool
+                terminates?
+            {
                 transition p < t_rpo && p < 256 {
                     true -> {
                         let pblk: u16 = plan.rpo_order[p];
                         let has: bool = pblk >= 1 && (pblk as u64) < 256 && edge_exists(plan, pblk as u64, tblk);
                         // Non-fallthrough forward edge needs a BLOCK label!
-                        let non_fall: bool = has && (p + 1 != t_rpo || ((pblk as u64) < 256 && plan.term_kind[pblk as u64] == 2 && plan.succ0[pblk as u64] == tblk && plan.succ1[pblk as u64] != tblk));
+                        let non_fall: bool = has && (p + 1 != t_rpo || ((pblk as u64) < 256 && plan.term_kind[pblk as u64] == 2 && plan.succ0[pblk as u64] == tblk
+                            && plan.succ1[pblk as u64] != tblk));
                         match non_fall {
                             true -> true,
                             _ -> check_pred_in_range(plan, s_start, t_rpo, tblk, p + 1)
@@ -593,7 +1015,15 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
             }
         }
 
-        machine push_lbl_block(plan: @mutable WasmCfgPlan, t: u16, lk: @mutable [u8], lr: @mutable [u16], ld: @mutable u32) -> bool terminates? {
+        machine push_lbl_block(
+            plan: @mutable WasmCfgPlan,
+            t: u16,
+            lk: @mutable [u8],
+            lr: @mutable [u16],
+            ld: @mutable u32
+        ) -> bool
+            terminates?
+        {
             let d: u32 = $ld;
             transition d < 255 && (d as u64) < lk.length && (d as u64) < lr.length {
                 true -> {
@@ -602,11 +1032,22 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
                     $ld = d + 1;
                     push_op(plan, RL_BLOCK_OPEN, t as u32, 0, 0, 0)
                 },
-                _ -> { plan.ok = false; false }
+                _ -> {
+                    plan.ok = false;
+                    false
+                }
             }
         }
 
-        machine push_lbl_loop(plan: @mutable WasmCfgPlan, hdr: u16, lk: @mutable [u8], lr: @mutable [u16], ld: @mutable u32) -> bool terminates? {
+        machine push_lbl_loop(
+            plan: @mutable WasmCfgPlan,
+            hdr: u16,
+            lk: @mutable [u8],
+            lr: @mutable [u16],
+            ld: @mutable u32
+        ) -> bool
+            terminates?
+        {
             let d: u32 = $ld;
             transition d < 255 && (d as u64) < lk.length && (d as u64) < lr.length {
                 true -> {
@@ -615,13 +1056,33 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
                     $ld = d + 1;
                     push_op(plan, RL_LOOP_OPEN, hdr as u32, 0, 0, 0)
                 },
-                _ -> { plan.ok = false; false }
+                _ -> {
+                    plan.ok = false;
+                    false
+                }
             }
         }
 
-        machine find_label_depth(kind: u8, rpo_idx: u16, lk: @[u8], lr: @[u16], depth: u32) -> u32 terminates? {
+        machine find_label_depth(
+            kind: u8,
+            rpo_idx: u16,
+            lk: @[u8],
+            lr: @[u16],
+            depth: u32
+        ) -> u32
+            terminates?
+        {
             walk_d(kind, rpo_idx, lk, lr, depth, 0)
-            machine walk_d(kind: u8, rpo_idx: u16, lk: @[u8], lr: @[u16], depth: u32, off: u32) -> u32 terminates? {
+            machine walk_d(
+                kind: u8,
+                rpo_idx: u16,
+                lk: @[u8],
+                lr: @[u16],
+                depth: u32,
+                off: u32
+            ) -> u32
+                terminates?
+            {
                 transition off < depth {
                     true -> {
                         let idx: u32 = (depth - 1) - off;
@@ -635,14 +1096,31 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
             }
         }
 
-        machine close_blocks_at(plan: @mutable WasmCfgPlan, rpo: u16, lk: @[u8], lr: @[u16], ld: @mutable u32) -> bool terminates? {
+        machine close_blocks_at(
+            plan: @mutable WasmCfgPlan,
+            rpo: u16,
+            lk: @[u8],
+            lr: @[u16],
+            ld: @mutable u32
+        ) -> bool
+            terminates?
+        {
             let d: u32 = $ld;
             transition d > 0 && ((d - 1) as u64) < lk.length && ((d - 1) as u64) < lr.length && lk[d - 1] == 1 && lr[d - 1] == rpo {
                 true -> do_cb(plan, rpo, lk, lr, ld, d),
                 _ -> true
             }
-            machine do_cb(plan: @mutable WasmCfgPlan, rpo: u16, lk: @[u8], lr: @[u16], ld: @mutable u32, d: u32) -> bool
-            requires d >= 1 terminates? {
+            machine do_cb(
+                plan: @mutable WasmCfgPlan,
+                rpo: u16,
+                lk: @[u8],
+                lr: @[u16],
+                ld: @mutable u32,
+                d: u32
+            ) -> bool
+                requires d >= 1
+                terminates?
+            {
                 $ld = d - 1;
                 transition push_op(plan, RL_SCOPE_END, 0, 0, 0, 0) {
                     true -> close_blocks_at(plan, rpo, lk, lr, ld),
@@ -651,23 +1129,49 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
             }
         }
 
-        machine close_loops_after(plan: @mutable WasmCfgPlan, rpo: u32, lk: @[u8], lr: @[u16], ld: @mutable u32) -> bool
-        requires rpo < 256 terminates? {
+        machine close_loops_after(
+            plan: @mutable WasmCfgPlan,
+            rpo: u32,
+            lk: @[u8],
+            lr: @[u16],
+            ld: @mutable u32
+        ) -> bool
+            requires rpo < 256
+            terminates?
+        {
             let d: u32 = $ld;
             transition d > 0 && ((d - 1) as u64) < lk.length && ((d - 1) as u64) < lr.length {
                 true -> chk_cl(plan, rpo, lk, lr, ld, d),
                 _ -> true
             }
-            machine chk_cl(plan: @mutable WasmCfgPlan, rpo: u32, lk: @[u8], lr: @[u16], ld: @mutable u32, d: u32) -> bool
-            requires rpo < 256, d >= 1, ((d - 1) as u64) < lk.length, ((d - 1) as u64) < lr.length terminates? {
+            machine chk_cl(
+                plan: @mutable WasmCfgPlan,
+                rpo: u32,
+                lk: @[u8],
+                lr: @[u16],
+                ld: @mutable u32,
+                d: u32
+            ) -> bool
+                requires rpo < 256, d >= 1, ((d - 1) as u64) < lk.length, ((d - 1) as u64) < lr.length
+                terminates?
+            {
                 let l_idx: u64 = (lr[d - 1] as u64);
                 transition lk[d - 1] == 2 && l_idx < 256 && plan.loop_end[l_idx] == ((rpo + 1) as u16) {
                     true -> do_cl(plan, rpo, lk, lr, ld, d),
                     _ -> true
                 }
             }
-            machine do_cl(plan: @mutable WasmCfgPlan, rpo: u32, lk: @[u8], lr: @[u16], ld: @mutable u32, d: u32) -> bool
-            requires rpo < 256, d >= 1 terminates? {
+            machine do_cl(
+                plan: @mutable WasmCfgPlan,
+                rpo: u32,
+                lk: @[u8],
+                lr: @[u16],
+                ld: @mutable u32,
+                d: u32
+            ) -> bool
+                requires rpo < 256, d >= 1
+                terminates?
+            {
                 $ld = d - 1;
                 transition push_op(plan, RL_SCOPE_END, 0, 0, 0, 0) {
                     true -> close_loops_after(plan, rpo, lk, lr, ld),
@@ -676,14 +1180,25 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
             }
         }
 
-        machine close_remaining(plan: @mutable WasmCfgPlan, ld: @mutable u32) -> bool terminates? {
+        machine close_remaining(
+            plan: @mutable WasmCfgPlan,
+            ld: @mutable u32
+        ) -> bool
+            terminates?
+        {
             let d: u32 = $ld;
             transition d > 0 {
                 true -> do_cr(plan, ld, d),
                 _ -> true
             }
-            machine do_cr(plan: @mutable WasmCfgPlan, ld: @mutable u32, d: u32) -> bool
-            requires d >= 1 terminates? {
+            machine do_cr(
+                plan: @mutable WasmCfgPlan,
+                ld: @mutable u32,
+                d: u32
+            ) -> bool
+                requires d >= 1
+                terminates?
+            {
                 $ld = d - 1;
                 transition push_op(plan, RL_SCOPE_END, 0, 0, 0, 0) {
                     true -> close_remaining(plan, ld),
@@ -692,23 +1207,38 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
             }
         }
 
-        machine walk_rpo(plan: @mutable WasmCfgPlan, r: u32, lk: @mutable [u8], lr: @mutable [u16], ld: @mutable u32) -> bool terminates? {
+        machine walk_rpo(
+            plan: @mutable WasmCfgPlan,
+            r: u32,
+            lk: @mutable [u8],
+            lr: @mutable [u16],
+            ld: @mutable u32
+        ) -> bool
+            terminates?
+        {
             transition r < plan.rpo_count && r < 256 {
                 true -> step_r(plan, r, lk, lr, ld),
                 _ -> true
             }
         }
 
-        machine step_r(plan: @mutable WasmCfgPlan, r: u32, lk: @mutable [u8], lr: @mutable [u16], ld: @mutable u32) -> bool
-        requires r < 256 terminates? {
+        machine step_r(
+            plan: @mutable WasmCfgPlan,
+            r: u32,
+            lk: @mutable [u8],
+            lr: @mutable [u16],
+            ld: @mutable u32
+        ) -> bool
+            requires r < 256
+            terminates?
+        {
             // 1. Close forward blocks targeting `r`.
             let ok0: bool = close_blocks_at(plan, r as u16, lk, lr, ld);
             // 2. If `r` is a loop header, open `LOOP`, then open any forward blocks inside it.
             let le: u16 = plan.loop_end[r];
             let is_lh: bool = le > 0;
             let ok1: bool = ok0 && match is_lh {
-                true -> push_lbl_loop(plan, r as u16, lk, lr, ld)
-                    && open_forward_blocks_for_scope(plan, r, (le - 1) as u32, lk, lr, ld),
+                true -> push_lbl_loop(plan, r as u16, lk, lr, ld) && open_forward_blocks_for_scope(plan, r, (le - 1) as u32, lk, lr, ld),
                 _ -> true
             };
             // 3. Emit block body + structured terminator branches.
@@ -723,20 +1253,44 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
             }
         }
 
-        machine target_depth(plan: @WasmCfgPlan, src_rpo: u32, dst_blk: u16, lk: @[u8], lr: @[u16], depth: u32) -> u32 terminates? {
-            let dr1: u16 = match dst_blk >= 1 && (dst_blk as u64) < 256 { true -> plan.rpo_pos[dst_blk], _ -> 0u16 };
+        machine target_depth(
+            plan: @WasmCfgPlan,
+            src_rpo: u32,
+            dst_blk: u16,
+            lk: @[u8],
+            lr: @[u16],
+            depth: u32
+        ) -> u32
+            terminates?
+        {
+            let dr1: u16 = match dst_blk >= 1 && (dst_blk as u64) < 256 {
+                true -> plan.rpo_pos[dst_blk],
+                _ -> 0u16
+            };
             transition dr1 == 0 {
                 true -> 4294967295u32,
                 _ -> {
                     let dr: u16 = dr1 - 1;
-                    let kind: u8 = match (dr as u32) <= src_rpo { true -> 2u8, _ -> 1u8 };
+                    let kind: u8 = match (dr as u32) <= src_rpo {
+                        true -> 2u8,
+                        _ -> 1u8
+                    };
                     find_label_depth(kind, dr, lk, lr, depth)
                 }
             }
         }
 
-        machine emit_term(plan: @mutable WasmCfgPlan, src_rpo: u32, blk: u16, lk: @[u8], lr: @[u16], ld: @mutable u32) -> bool
-        requires src_rpo < 256 terminates? {
+        machine emit_term(
+            plan: @mutable WasmCfgPlan,
+            src_rpo: u32,
+            blk: u16,
+            lk: @[u8],
+            lr: @[u16],
+            ld: @mutable u32
+        ) -> bool
+            requires src_rpo < 256
+            terminates?
+        {
             let bi: u64 = blk as u64;
             transition bi < 256 {
                 true -> {
@@ -755,42 +1309,80 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
             }
         }
 
-        machine is_fallthrough(plan: @WasmCfgPlan, src_rpo: u32, dst_blk: u16) -> bool
-        requires src_rpo < 256 terminates? {
-            let dr1: u16 = match dst_blk >= 1 && (dst_blk as u64) < 256 { true -> plan.rpo_pos[dst_blk], _ -> 0u16 };
+        machine is_fallthrough(
+            plan: @WasmCfgPlan,
+            src_rpo: u32,
+            dst_blk: u16
+        ) -> bool
+            requires src_rpo < 256
+            terminates?
+        {
+            let dr1: u16 = match dst_blk >= 1 && (dst_blk as u64) < 256 {
+                true -> plan.rpo_pos[dst_blk],
+                _ -> 0u16
+            };
             dr1 >= 1 && ((dr1 - 1) as u32) == src_rpo + 1
         }
 
-        machine emit_jump_target(plan: @mutable WasmCfgPlan, src_rpo: u32, dst_blk: u16, lk: @[u8], lr: @[u16], ld: @mutable u32) -> bool
-        requires src_rpo < 256 terminates? {
+        machine emit_jump_target(
+            plan: @mutable WasmCfgPlan,
+            src_rpo: u32,
+            dst_blk: u16,
+            lk: @[u8],
+            lr: @[u16],
+            ld: @mutable u32
+        ) -> bool
+            requires src_rpo < 256
+            terminates?
+        {
             transition is_fallthrough(plan, src_rpo, dst_blk) {
                 true -> true,
                 _ -> {
                     let d: u32 = target_depth(plan, src_rpo, dst_blk, lk, lr, $ld);
                     match d == 4294967295 {
-                        true -> { plan.ok = false; false },
+                        true -> {
+                            plan.ok = false;
+                            false
+                        },
                         _ -> push_op(plan, RL_BR, d, 0, 0, 0)
                     }
                 }
             }
         }
 
-        machine emit_branch_targets(plan: @mutable WasmCfgPlan, src_rpo: u32, cond: u32, t_blk: u16, f_blk: u16, lk: @[u8], lr: @[u16], ld: @mutable u32) -> bool
-        requires src_rpo < 256 terminates? {
+        machine emit_branch_targets(
+            plan: @mutable WasmCfgPlan,
+            src_rpo: u32,
+            cond: u32,
+            t_blk: u16,
+            f_blk: u16,
+            lk: @[u8],
+            lr: @[u16],
+            ld: @mutable u32
+        ) -> bool
+            requires src_rpo < 256
+            terminates?
+        {
             let ft_fall: bool = is_fallthrough(plan, src_rpo, f_blk);
             let tt_fall: bool = is_fallthrough(plan, src_rpo, t_blk);
             transition {
                 ft_fall -> {
                     let dt: u32 = target_depth(plan, src_rpo, t_blk, lk, lr, $ld);
                     match dt == 4294967295 {
-                        true -> { plan.ok = false; false },
+                        true -> {
+                            plan.ok = false;
+                            false
+                        },
                         _ -> push_op(plan, RL_BR_IF, cond, dt, 0, 0)
                     }
                 },
                 tt_fall -> {
                     let df: u32 = target_depth(plan, src_rpo, f_blk, lk, lr, $ld);
                     match df == 4294967295 {
-                        true -> { plan.ok = false; false },
+                        true -> {
+                            plan.ok = false;
+                            false
+                        },
                         _ -> push_op(plan, RL_BR_IF_NOT, cond, df, 0, 0)
                     }
                 },
@@ -798,9 +1390,11 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
                     let dt: u32 = target_depth(plan, src_rpo, t_blk, lk, lr, $ld);
                     let df: u32 = target_depth(plan, src_rpo, f_blk, lk, lr, $ld);
                     match dt == 4294967295 || df == 4294967295 {
-                        true -> { plan.ok = false; false },
-                        _ -> push_op(plan, RL_BR_IF, cond, dt, 0, 0)
-                            && push_op(plan, RL_BR, df, 0, 0, 0)
+                        true -> {
+                            plan.ok = false;
+                            false
+                        },
+                        _ -> push_op(plan, RL_BR_IF, cond, dt, 0, 0) && push_op(plan, RL_BR, df, 0, 0, 0)
                     }
                 }
             }
@@ -808,54 +1402,102 @@ machine reloop_flat_ir_mode(ir: @|fir|::FlatIR, plan: @mutable WasmCfgPlan, forc
     }
 
     // Irreducible CFG fallback: `$dispatch` loop + `br_table` cascade.
-    machine emit_dispatch_fallback(plan: @mutable WasmCfgPlan) -> bool terminates? {
+    machine emit_dispatch_fallback(
+        plan: @mutable WasmCfgPlan
+    ) -> bool
+        terminates?
+    {
         plan.uses_dispatch = true;
         plan.op_count = 0;
         plan.ok = true;
         let n: u32 = plan.rpo_count;
-        let ok0: bool = push_op(plan, RL_DISP_INIT, 0, 0, 0, 0)
-            && push_op(plan, RL_LOOP_OPEN, 0, 0, 0, 0)
-            && open_n_blocks(plan, n, 0)
-            && push_op(plan, RL_DISP_TABLE, n, 0, 0, 0)
-            && emit_cases(plan, n, 0)
-            && push_op(plan, RL_SCOPE_END, 0, 0, 0, 0); // close outer loop
+        let ok0: bool = push_op(plan, RL_DISP_INIT, 0, 0, 0, 0) && push_op(plan, RL_LOOP_OPEN, 0, 0, 0, 0) && open_n_blocks(plan, n, 0) && push_op(
+            plan,
+            RL_DISP_TABLE,
+            n,
+            0,
+            0,
+            0
+        ) && emit_cases(plan, n, 0) && push_op(plan, RL_SCOPE_END, 0, 0, 0, 0); // close outer loop
         ok0
 
-        machine open_n_blocks(plan: @mutable WasmCfgPlan, n: u32, i: u32) -> bool terminates? {
+        machine open_n_blocks(
+            plan: @mutable WasmCfgPlan,
+            n: u32,
+            i: u32
+        ) -> bool
+            terminates?
+        {
             transition i < n && i < 256 {
                 true -> do_onb(plan, n, i),
                 _ -> true
             }
-            machine do_onb(plan: @mutable WasmCfgPlan, n: u32, i: u32) -> bool
-            requires i < 256 terminates? {
+            machine do_onb(
+                plan: @mutable WasmCfgPlan,
+                n: u32,
+                i: u32
+            ) -> bool
+                requires i < 256
+                terminates?
+            {
                 transition push_op(plan, RL_BLOCK_OPEN, i, 0, 0, 0) {
                     true -> open_n_blocks(plan, n, i + 1),
                     _ -> false
                 }
             }
         }
-        machine emit_cases(plan: @mutable WasmCfgPlan, n: u32, i: u32) -> bool terminates? {
+        machine emit_cases(
+            plan: @mutable WasmCfgPlan,
+            n: u32,
+            i: u32
+        ) -> bool
+            terminates?
+        {
             transition i < n && i < 256 && n <= 256 {
                 true -> step_case(plan, n, i),
-                _ -> { i >= n }
+                _ -> {
+                    i >= n
+                }
             }
         }
-        machine step_case(plan: @mutable WasmCfgPlan, n: u32, i: u32) -> bool requires i < n, n <= 256, i < 256 terminates? {
+        machine step_case(
+            plan: @mutable WasmCfgPlan,
+            n: u32,
+            i: u32
+        ) -> bool
+            requires i < n, n <= 256, i < 256
+            terminates?
+        {
             let blk: u16 = plan.rpo_order[i];
             let loop_depth: u32 = (n - 1) - i;
-            let ok0: bool = push_op(plan, RL_SCOPE_END, 0, 0, 0, 0)
-                && push_op(plan, RL_EMIT_BODY, blk as u32, 0, 0, 0)
-                && emit_case_term(plan, blk, loop_depth);
+            let ok0: bool = push_op(plan, RL_SCOPE_END, 0, 0, 0, 0) && push_op(plan, RL_EMIT_BODY, blk as u32, 0, 0, 0) && emit_case_term(plan, blk, loop_depth);
             transition ok0 {
                 true -> emit_cases(plan, n, i + 1),
                 _ -> false
             }
         }
-        machine blk_case_idx(plan: @WasmCfgPlan, dst_blk: u16) -> u32 terminates? {
-            let p1: u16 = match dst_blk >= 1 && (dst_blk as u64) < 256 { true -> plan.rpo_pos[dst_blk], _ -> 0u16 };
-            match p1 >= 1 { true -> (p1 - 1) as u32, _ -> 0u32 }
+        machine blk_case_idx(
+            plan: @WasmCfgPlan,
+            dst_blk: u16
+        ) -> u32
+            terminates?
+        {
+            let p1: u16 = match dst_blk >= 1 && (dst_blk as u64) < 256 {
+                true -> plan.rpo_pos[dst_blk],
+                _ -> 0u16
+            };
+            match p1 >= 1 {
+                true -> (p1 - 1) as u32,
+                _ -> 0u32
+            }
         }
-        machine emit_case_term(plan: @mutable WasmCfgPlan, blk: u16, loop_depth: u32) -> bool terminates? {
+        machine emit_case_term(
+            plan: @mutable WasmCfgPlan,
+            blk: u16,
+            loop_depth: u32
+        ) -> bool
+            terminates?
+        {
             let bi: u64 = blk as u64;
             transition bi < 256 {
                 true -> {

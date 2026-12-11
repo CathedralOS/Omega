@@ -6,7 +6,7 @@ q8..q15 soundness, FFI/indirect/recursive fallback) and cold-call loop-depth dis
 
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use representations/target_program.omg as tp;
 use representations/regalloc_plan.omg as ra;
 use pipeline/02_allocate/03_target-operations-to-machine-program/ipra.omg;
@@ -161,27 +161,27 @@ machine g1_tarjan_scc_bottom_up_order()
 // Helper: build a tiny 2-arg leaf machine `leaf(a: u64, b: u64) -> u64 { a + b }` (decl_id = 10).
 machine build_leaf_ir(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     terminates?
 {
     |arena|::reset_program(prog);
-    |fir|::reset_flat_ir(ir);
-    |fir|::set_flat_ir_addr_bytes(ir, 8);
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 8);
     prog.decls[10].kind = |arena|::DECL_MACHINE;
     ir.decl_id = 10;
-    ir.ret_type = |fir|::TY_U64;
+    ir.ret_type = |psi|::TY_U64;
     ir.ok = true;
 
-    let p1: u64 = |fir|::push_place_sized(
+    let p1: u64 = |psi|::push_place_sized(
         ir,
-        |fir|::Place {
-            kind: |fir|::PLACE_PARAM,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
             mutable_flag: 0,
             copy_kind: 1,
             lifetime_origin: 0,
-            type_id: |fir|::TY_U64,
-            elem_type: |fir|::TY_NONE,
+            type_id: |psi|::TY_U64,
+            elem_type: |psi|::TY_NONE,
             name_start: 0,
             name_len: 1,
             byte_offset: 0,
@@ -192,15 +192,15 @@ machine build_leaf_ir(
         8,
         0
     );
-    let p2: u64 = |fir|::push_place_sized(
+    let p2: u64 = |psi|::push_place_sized(
         ir,
-        |fir|::Place {
-            kind: |fir|::PLACE_PARAM,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
             mutable_flag: 0,
             copy_kind: 1,
             lifetime_origin: 0,
-            type_id: |fir|::TY_U64,
-            elem_type: |fir|::TY_NONE,
+            type_id: |psi|::TY_U64,
+            elem_type: |psi|::TY_NONE,
             name_start: 0,
             name_len: 1,
             byte_offset: 0,
@@ -212,42 +212,42 @@ machine build_leaf_ir(
         0
     );
 
-    let v1: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
-    let _i1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: v1, arg0: p1, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let v2: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
-    let _i2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: v2, arg0: p2, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let v3: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 3, src_tok: 0 }, 0);
-    let _i3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U64, dst: v3, arg0: v1, arg1: v2, imm: 0, src_tok: 0 }, 0);
-    let i4: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: v3, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let _b: u64 = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: i4, term_inst: i4 }, 0);
+    let v1: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_READ_PLACE, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    let _i1: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: v1, arg0: p1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v2: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_READ_PLACE, type_id: |psi|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+    let _i2: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: v2, arg0: p2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v3: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 3, src_tok: 0 }, 0);
+    let _i3: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: v3, arg0: v1, arg1: v2, imm: 0, src_tok: 0 }, 0);
+    let i4: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: v3, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let _b: u64 = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: i4, term_inst: i4 }, 0);
 }
 
 // Helper: build a caller (`decl_id = 11`) that keeps 3 computed values live across a call of opcode `call_op` to `callee_decl`.
 machine build_caller_ir(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     call_op: u8,
     callee_decl: u64
 )
     terminates?
 {
     |arena|::reset_program(prog);
-    |fir|::reset_flat_ir(ir);
-    |fir|::set_flat_ir_addr_bytes(ir, 8);
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 8);
     prog.decls[11].kind = |arena|::DECL_MACHINE;
     ir.decl_id = 11;
-    ir.ret_type = |fir|::TY_U64;
+    ir.ret_type = |psi|::TY_U64;
     ir.ok = true;
 
-    let p1: u64 = |fir|::push_place_sized(
+    let p1: u64 = |psi|::push_place_sized(
         ir,
-        |fir|::Place {
-            kind: |fir|::PLACE_PARAM,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
             mutable_flag: 0,
             copy_kind: 1,
             lifetime_origin: 0,
-            type_id: |fir|::TY_U64,
-            elem_type: |fir|::TY_NONE,
+            type_id: |psi|::TY_U64,
+            elem_type: |psi|::TY_NONE,
             name_start: 0,
             name_len: 1,
             byte_offset: 0,
@@ -258,15 +258,15 @@ machine build_caller_ir(
         8,
         0
     );
-    let p2: u64 = |fir|::push_place_sized(
+    let p2: u64 = |psi|::push_place_sized(
         ir,
-        |fir|::Place {
-            kind: |fir|::PLACE_PARAM,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
             mutable_flag: 0,
             copy_kind: 1,
             lifetime_origin: 0,
-            type_id: |fir|::TY_U64,
-            elem_type: |fir|::TY_NONE,
+            type_id: |psi|::TY_U64,
+            elem_type: |psi|::TY_NONE,
             name_start: 0,
             name_len: 1,
             byte_offset: 0,
@@ -279,33 +279,33 @@ machine build_caller_ir(
     );
 
     // v1 = READ p1; v2 = READ p2; v3 = v1 + v2; v4 = v3 + v1; v5 = v4 + v2 (all live across call)
-    let v1: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
-    let _i1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: v1, arg0: p1, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let v2: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
-    let _i2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: v2, arg0: p2, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let v3: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 3, src_tok: 0 }, 0);
-    let _i3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U64, dst: v3, arg0: v1, arg1: v2, imm: 0, src_tok: 0 }, 0);
-    let v4: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 4, src_tok: 0 }, 0);
-    let _i4: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U64, dst: v4, arg0: v3, arg1: v1, imm: 0, src_tok: 0 }, 0);
-    let v5: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 5, src_tok: 0 }, 0);
-    let _i5: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U64, dst: v5, arg0: v4, arg1: v2, imm: 0, src_tok: 0 }, 0);
+    let v1: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_READ_PLACE, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    let _i1: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: v1, arg0: p1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v2: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_READ_PLACE, type_id: |psi|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+    let _i2: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: v2, arg0: p2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v3: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 3, src_tok: 0 }, 0);
+    let _i3: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: v3, arg0: v1, arg1: v2, imm: 0, src_tok: 0 }, 0);
+    let v4: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 4, src_tok: 0 }, 0);
+    let _i4: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: v4, arg0: v3, arg1: v1, imm: 0, src_tok: 0 }, 0);
+    let v5: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 5, src_tok: 0 }, 0);
+    let _i5: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: v5, arg0: v4, arg1: v2, imm: 0, src_tok: 0 }, 0);
 
     // Call site at inst 6 passing (v1, v2)
     ir.call_args[0] = v1;
     ir.call_args[1] = v2;
     ir.call_arg_count = 2;
-    let v6: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 6, src_tok: 0 }, 0);
-    let _i6: u64 = |fir|::push_inst(ir, |fir|::Inst { op: call_op, type_id: |fir|::TY_U64, dst: v6, arg0: callee_decl, arg1: 0, imm: 2, src_tok: 0 }, 0);
+    let v6: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 6, src_tok: 0 }, 0);
+    let _i6: u64 = |psi|::push_inst(ir, |psi|::Inst { op: call_op, type_id: |psi|::TY_U64, dst: v6, arg0: callee_decl, arg1: 0, imm: 2, src_tok: 0 }, 0);
 
     // Consume v3, v4, v5 after the call so all three cross the call site!
-    let v7: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 7, src_tok: 0 }, 0);
-    let _i7: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U64, dst: v7, arg0: v6, arg1: v3, imm: 0, src_tok: 0 }, 0);
-    let v8: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 8, src_tok: 0 }, 0);
-    let _i8: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U64, dst: v8, arg0: v7, arg1: v4, imm: 0, src_tok: 0 }, 0);
-    let v9: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 9, src_tok: 0 }, 0);
-    let _i9: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U64, dst: v9, arg0: v8, arg1: v5, imm: 0, src_tok: 0 }, 0);
-    let i10: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: v9, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let _b: u64 = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: i10, term_inst: i10 }, 0);
+    let v7: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 7, src_tok: 0 }, 0);
+    let _i7: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: v7, arg0: v6, arg1: v3, imm: 0, src_tok: 0 }, 0);
+    let v8: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 8, src_tok: 0 }, 0);
+    let _i8: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: v8, arg0: v7, arg1: v4, imm: 0, src_tok: 0 }, 0);
+    let v9: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 9, src_tok: 0 }, 0);
+    let _i9: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: v9, arg0: v8, arg1: v5, imm: 0, src_tok: 0 }, 0);
+    let i10: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: v9, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let _b: u64 = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: i10, term_inst: i10 }, 0);
 }
 
 // 2. Positive IPRA clobber narrowing on ARM64 & x86-64 SysV + AArch64 x16/x17 and d8..d15 vs q8..q15 soundness.
@@ -315,9 +315,9 @@ machine g2_ipra_clobber_narrowing_arm64_and_x64()
     terminates?
 {
     mutable prog_buf: |pops|::ProgramArena;
-    mutable ir_buf: |fir|::FlatIR;
+    mutable ir_buf: |psi|::TerminalMachine;
     let prog: @mutable |pops|::ProgramArena = @mutable prog_buf;
-    let ir: @mutable |fir|::FlatIR = @mutable ir_buf;
+    let ir: @mutable |psi|::TerminalMachine = @mutable ir_buf;
     // --- AArch64 ---
     mutable ipra_a64: |ra|::IpraClobberTable;
     |ra|::ipra_clear(@mutable ipra_a64, |ra|::ARCH_A64);
@@ -341,7 +341,7 @@ machine g2_ipra_clobber_narrowing_arm64_and_x64()
         && (leaf_ent.clobber_gpr & |ra|::bit_u32(10)) == 0 && (leaf_ent.clobber_gpr & |ra|::bit_u32(11)) == 0;
 
     // Now allocate caller WITHOUT IPRA vs WITH IPRA on AArch64.
-    build_caller_ir(prog, ir, |fir|::OP_CALL, 10);
+    build_caller_ir(prog, ir, |psi|::OP_CALL, 10);
     mutable caller_no_ipra: |ra|::RegAllocPlan;
     |ra|::plan_regalloc(prog, ir, |ra|::ARCH_A64, false, @mutable caller_no_ipra);
 
@@ -375,7 +375,7 @@ machine g2_ipra_clobber_narrowing_arm64_and_x64()
     };
     let s_lx: |tp|::MachineBodySummary = |frame|::allocate_machine_body_with_ipra(hdr_lx, prog, ir, @mutable ipra_x64, true, @mutable leaf_x64);
 
-    build_caller_ir(prog, ir, |fir|::OP_CALL, 10);
+    build_caller_ir(prog, ir, |psi|::OP_CALL, 10);
     mutable caller_x64_no: |ra|::RegAllocPlan;
     |ra|::plan_regalloc(prog, ir, |ra|::ARCH_X64_SYSV, false, @mutable caller_x64_no);
     mutable caller_x64_yes: |ra|::RegAllocPlan;
@@ -413,9 +413,9 @@ machine g3_ipra_negative_soundness_ffi_indirect_recursive()
     terminates?
 {
     mutable prog_buf: |pops|::ProgramArena;
-    mutable ir_buf: |fir|::FlatIR;
+    mutable ir_buf: |psi|::TerminalMachine;
     let prog: @mutable |pops|::ProgramArena = @mutable prog_buf;
-    let ir: @mutable |fir|::FlatIR = @mutable ir_buf;
+    let ir: @mutable |psi|::TerminalMachine = @mutable ir_buf;
     mutable ipra_a64: |ra|::IpraClobberTable;
     |ra|::ipra_clear(@mutable ipra_a64, |ra|::ARCH_A64);
     // Pre-populate leaf 10 in the table; decl 99 is recursive (not in table).
@@ -423,7 +423,7 @@ machine g3_ipra_negative_soundness_ffi_indirect_recursive()
     let full_a64: u32 = |ra|::abi_caller_saved_gpr_mask(|ra|::ARCH_A64);
 
     // Case A: FFI call (`OP_FOREIGN_CALL`)
-    build_caller_ir(prog, ir, |fir|::OP_FOREIGN_CALL, 10);
+    build_caller_ir(prog, ir, |psi|::OP_FOREIGN_CALL, 10);
     mutable p_ffi: |ra|::RegAllocPlan;
     |ra|::plan_regalloc_with_ipra(prog, ir, |ra|::ARCH_A64, false, @ipra_a64, @mutable p_ffi);
     let ok_ffi: bool = p_ffi.ipra_narrowed_calls == 0 && p_ffi.all_calls_clobber_gpr == full_a64 && p_ffi.callee_saved_count > 0 && |ipra|::verify_ipra_plan(
@@ -432,7 +432,7 @@ machine g3_ipra_negative_soundness_ffi_indirect_recursive()
     );
 
     // Case B: Indirect call (`OP_CALL_INDIRECT`)
-    build_caller_ir(prog, ir, |fir|::OP_CALL_INDIRECT, 10);
+    build_caller_ir(prog, ir, |psi|::OP_CALL_INDIRECT, 10);
     mutable p_ind: |ra|::RegAllocPlan;
     |ra|::plan_regalloc_with_ipra(prog, ir, |ra|::ARCH_A64, false, @ipra_a64, @mutable p_ind);
     let ok_ind: bool = p_ind.ipra_narrowed_calls == 0 && p_ind.all_calls_clobber_gpr == full_a64 && p_ind.callee_saved_count > 0 && |ipra|::verify_ipra_plan(
@@ -441,7 +441,7 @@ machine g3_ipra_negative_soundness_ffi_indirect_recursive()
     );
 
     // Case C: Direct call to unfinalized / recursive callee (decl 99 not in IPRA table)
-    build_caller_ir(prog, ir, |fir|::OP_CALL, 99);
+    build_caller_ir(prog, ir, |psi|::OP_CALL, 99);
     mutable p_rec: |ra|::RegAllocPlan;
     |ra|::plan_regalloc_with_ipra(prog, ir, |ra|::ARCH_A64, false, @ipra_a64, @mutable p_rec);
     let ok_rec: bool = p_rec.ipra_narrowed_calls == 0 && p_rec.all_calls_clobber_gpr == full_a64 && p_rec.callee_saved_count > 0 && |ipra|::verify_ipra_plan(
@@ -483,26 +483,26 @@ machine g4_cold_call_loop_depth_discounting()
     terminates?
 {
     mutable prog_buf: |pops|::ProgramArena;
-    mutable ir_buf: |fir|::FlatIR;
+    mutable ir_buf: |psi|::TerminalMachine;
     let prog: @mutable |pops|::ProgramArena = @mutable prog_buf;
-    let ir: @mutable |fir|::FlatIR = @mutable ir_buf;
+    let ir: @mutable |psi|::TerminalMachine = @mutable ir_buf;
     // --- Positive: B1(entry) -> B2(header: branch -> B3 cold call / B4 latch), B3 -> B4, B4 -> B2 / B5(exit) ---
     |arena|::reset_program(prog);
-    |fir|::reset_flat_ir(ir);
-    |fir|::set_flat_ir_addr_bytes(ir, 8);
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 8);
     ir.decl_id = 20;
-    ir.ret_type = |fir|::TY_U64;
+    ir.ret_type = |psi|::TY_U64;
     ir.ok = true;
 
-    let p1: u64 = |fir|::push_place_sized(
+    let p1: u64 = |psi|::push_place_sized(
         ir,
-        |fir|::Place {
-            kind: |fir|::PLACE_PARAM,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
             mutable_flag: 0,
             copy_kind: 1,
             lifetime_origin: 0,
-            type_id: |fir|::TY_U64,
-            elem_type: |fir|::TY_NONE,
+            type_id: |psi|::TY_U64,
+            elem_type: |psi|::TY_NONE,
             name_start: 0,
             name_len: 1,
             byte_offset: 0,
@@ -515,32 +515,32 @@ machine g4_cold_call_loop_depth_discounting()
     );
 
     // B1 (insts 1..=2): v1 = READ p1; JUMP B2
-    let v1: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
-    let _i1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: v1, arg0: p1, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let i2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 2, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let _b1: u64 = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 2, term_inst: i2 }, 0);
+    let v1: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_READ_PLACE, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    let _i1: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: v1, arg0: p1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i2: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0, arg0: 2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let _b1: u64 = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 2, term_inst: i2 }, 0);
 
     // B2 (insts 3..=4): v2 = CMP_EQ v1, v1; BRANCH v2 -> B3 (cold) / B4 (hot latch)
-    let v2: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_BOOL, def_inst: 3, src_tok: 0 }, 0);
-    let _i3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CMP_EQ, type_id: |fir|::TY_BOOL, dst: v2, arg0: v1, arg1: v1, imm: 0, src_tok: 0 }, 0);
-    let i4: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_UNIT, dst: 0, arg0: v2, arg1: 3, imm: 4, src_tok: 0 }, 0);
-    let _b2: u64 = |fir|::push_block(ir, |fir|::Block { first_inst: 3, inst_count: 2, term_inst: i4 }, 0);
+    let v2: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_BOOL, def_inst: 3, src_tok: 0 }, 0);
+    let _i3: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CMP_EQ, type_id: |psi|::TY_BOOL, dst: v2, arg0: v1, arg1: v1, imm: 0, src_tok: 0 }, 0);
+    let i4: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_UNIT, dst: 0, arg0: v2, arg1: 3, imm: 4, src_tok: 0 }, 0);
+    let _b2: u64 = |psi|::push_block(ir, |psi|::Block { first_inst: 3, inst_count: 2, term_inst: i4 }, 0);
 
     // B3 (insts 5..=6): conditional cold-call block! v_cold = CALL 10(); JUMP B4
-    let v_cold: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 5, src_tok: 0 }, 0);
-    let _i5: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CALL, type_id: |fir|::TY_U64, dst: v_cold, arg0: 10, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let i6: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 4, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let _b3: u64 = |fir|::push_block(ir, |fir|::Block { first_inst: 5, inst_count: 2, term_inst: i6 }, 0);
+    let v_cold: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 5, src_tok: 0 }, 0);
+    let _i5: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CALL, type_id: |psi|::TY_U64, dst: v_cold, arg0: 10, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i6: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0, arg0: 4, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let _b3: u64 = |psi|::push_block(ir, |psi|::Block { first_inst: 5, inst_count: 2, term_inst: i6 }, 0);
 
     // B4 (insts 7..=8): hot loop latch! v_hot = ADD_WRAP v1, v1; BRANCH v2 -> B2 / B5
-    let v_hot: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 7, src_tok: 0 }, 0);
-    let _i7: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U64, dst: v_hot, arg0: v1, arg1: v1, imm: 0, src_tok: 0 }, 0);
-    let i8: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_UNIT, dst: 0, arg0: v2, arg1: 2, imm: 5, src_tok: 0 }, 0);
-    let _b4: u64 = |fir|::push_block(ir, |fir|::Block { first_inst: 7, inst_count: 2, term_inst: i8 }, 0);
+    let v_hot: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 7, src_tok: 0 }, 0);
+    let _i7: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: v_hot, arg0: v1, arg1: v1, imm: 0, src_tok: 0 }, 0);
+    let i8: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_UNIT, dst: 0, arg0: v2, arg1: 2, imm: 5, src_tok: 0 }, 0);
+    let _b4: u64 = |psi|::push_block(ir, |psi|::Block { first_inst: 7, inst_count: 2, term_inst: i8 }, 0);
 
     // B5 (inst 9): RETURN v_hot
-    let i9: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: v_hot, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let _b5: u64 = |fir|::push_block(ir, |fir|::Block { first_inst: 9, inst_count: 1, term_inst: i9 }, 0);
+    let i9: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: v_hot, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let _b5: u64 = |psi|::push_block(ir, |psi|::Block { first_inst: 9, inst_count: 1, term_inst: i9 }, 0);
 
     mutable plan_pos: |ra|::RegAllocPlan;
     |ra|::plan_regalloc(prog, ir, |ra|::ARCH_A64, false, @mutable plan_pos);
@@ -552,9 +552,9 @@ machine g4_cold_call_loop_depth_discounting()
 
     // --- Negative twin: unconditional call block B3 dominates latch B4 (B2 -> B3 -> B4 -> B2 / B5) ---
     // Change B2's branch to jump unconditionally to B3 so B3 dominates latch B4!
-    ir.insts[4] = |fir|::Inst {
-        op: |fir|::OP_JUMP,
-        type_id: |fir|::TY_UNIT,
+    ir.insts[4] = |psi|::Inst {
+        op: |psi|::OP_JUMP,
+        type_id: |psi|::TY_UNIT,
         dst: 0,
         arg0: 3,
         arg1: 0,
@@ -572,27 +572,27 @@ machine g4_cold_call_loop_depth_discounting()
 // computing 2 GPR scratch temporaries + 1 F64 scratch temporary, returning `Unit`.
 machine build_private_callee_ir(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     terminates?
 {
     |arena|::reset_program(prog);
-    |fir|::reset_flat_ir(ir);
-    |fir|::set_flat_ir_addr_bytes(ir, 8);
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 8);
     prog.decls[30].kind = |arena|::DECL_MACHINE;
     ir.decl_id = 30;
-    ir.ret_type = |fir|::TY_UNIT;
+    ir.ret_type = |psi|::TY_UNIT;
     ir.ok = true;
 
-    let p1: u64 = |fir|::push_place_sized(
+    let p1: u64 = |psi|::push_place_sized(
         ir,
-        |fir|::Place {
-            kind: |fir|::PLACE_PARAM,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
             mutable_flag: 0,
             copy_kind: 1,
             lifetime_origin: 0,
-            type_id: |fir|::TY_U64,
-            elem_type: |fir|::TY_NONE,
+            type_id: |psi|::TY_U64,
+            elem_type: |psi|::TY_NONE,
             name_start: 0,
             name_len: 1,
             byte_offset: 0,
@@ -603,15 +603,15 @@ machine build_private_callee_ir(
         8,
         0
     );
-    let p2: u64 = |fir|::push_place_sized(
+    let p2: u64 = |psi|::push_place_sized(
         ir,
-        |fir|::Place {
-            kind: |fir|::PLACE_PARAM,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
             mutable_flag: 0,
             copy_kind: 1,
             lifetime_origin: 0,
-            type_id: |fir|::TY_U64,
-            elem_type: |fir|::TY_NONE,
+            type_id: |psi|::TY_U64,
+            elem_type: |psi|::TY_NONE,
             name_start: 0,
             name_len: 1,
             byte_offset: 0,
@@ -625,47 +625,47 @@ machine build_private_callee_ir(
 
     // v1 = READ p1; v2 = READ p2; v3 = v1 + v2 (scratch 1); v4 = v3 + v1 (scratch 2);
     // v5 = F64 const (FP scratch); RETURN Unit.
-    let v1: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
-    let _i1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: v1, arg0: p1, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let v2: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
-    let _i2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: v2, arg0: p2, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let v3: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 3, src_tok: 0 }, 0);
-    let _i3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U64, dst: v3, arg0: v1, arg1: v2, imm: 0, src_tok: 0 }, 0);
-    let v4: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 4, src_tok: 0 }, 0);
-    let _i4: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U64, dst: v4, arg0: v3, arg1: v1, imm: 0, src_tok: 0 }, 0);
-    let v5: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_F64, def_inst: 5, src_tok: 0 }, 0);
-    let _i5: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_FLOAT, type_id: |fir|::TY_F64, dst: v5, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let i6: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let _b: u64 = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: i6, term_inst: i6 }, 0);
+    let v1: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_READ_PLACE, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    let _i1: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: v1, arg0: p1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v2: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_READ_PLACE, type_id: |psi|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+    let _i2: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: v2, arg0: p2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v3: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 3, src_tok: 0 }, 0);
+    let _i3: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: v3, arg0: v1, arg1: v2, imm: 0, src_tok: 0 }, 0);
+    let v4: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 4, src_tok: 0 }, 0);
+    let _i4: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: v4, arg0: v3, arg1: v1, imm: 0, src_tok: 0 }, 0);
+    let v5: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_F64, def_inst: 5, src_tok: 0 }, 0);
+    let _i5: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_FLOAT, type_id: |psi|::TY_F64, dst: v5, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i6: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let _b: u64 = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: i6, term_inst: i6 }, 0);
 }
 
 // Helper: build a caller (`decl_id = 31`) taking (p1, p2) that calls `call_op(callee_decl)`
 // with 0 args and then reads p1 and p2 after the call so both incoming args cross the call.
 machine build_arg_passthrough_caller_ir(
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     call_op: u8,
     callee_decl: u64
 )
     terminates?
 {
     |arena|::reset_program(prog);
-    |fir|::reset_flat_ir(ir);
-    |fir|::set_flat_ir_addr_bytes(ir, 8);
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 8);
     prog.decls[31].kind = |arena|::DECL_MACHINE;
     ir.decl_id = 31;
-    ir.ret_type = |fir|::TY_U64;
+    ir.ret_type = |psi|::TY_U64;
     ir.ok = true;
 
-    let p1: u64 = |fir|::push_place_sized(
+    let p1: u64 = |psi|::push_place_sized(
         ir,
-        |fir|::Place {
-            kind: |fir|::PLACE_PARAM,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
             mutable_flag: 0,
             copy_kind: 1,
             lifetime_origin: 0,
-            type_id: |fir|::TY_U64,
-            elem_type: |fir|::TY_NONE,
+            type_id: |psi|::TY_U64,
+            elem_type: |psi|::TY_NONE,
             name_start: 0,
             name_len: 1,
             byte_offset: 0,
@@ -676,15 +676,15 @@ machine build_arg_passthrough_caller_ir(
         8,
         0
     );
-    let p2: u64 = |fir|::push_place_sized(
+    let p2: u64 = |psi|::push_place_sized(
         ir,
-        |fir|::Place {
-            kind: |fir|::PLACE_PARAM,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
             mutable_flag: 0,
             copy_kind: 1,
             lifetime_origin: 0,
-            type_id: |fir|::TY_U64,
-            elem_type: |fir|::TY_NONE,
+            type_id: |psi|::TY_U64,
+            elem_type: |psi|::TY_NONE,
             name_start: 0,
             name_len: 1,
             byte_offset: 0,
@@ -696,15 +696,15 @@ machine build_arg_passthrough_caller_ir(
         0
     );
 
-    let _i1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: call_op, type_id: |fir|::TY_UNIT, dst: 0, arg0: callee_decl, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let v1: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
-    let _i2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: v1, arg0: p1, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let v2: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_U64, def_inst: 3, src_tok: 0 }, 0);
-    let _i3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: v2, arg0: p2, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let v3: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 4, src_tok: 0 }, 0);
-    let _i4: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U64, dst: v3, arg0: v1, arg1: v2, imm: 0, src_tok: 0 }, 0);
-    let i5: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: v3, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let _b: u64 = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: i5, term_inst: i5 }, 0);
+    let _i1: u64 = |psi|::push_inst(ir, |psi|::Inst { op: call_op, type_id: |psi|::TY_UNIT, dst: 0, arg0: callee_decl, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v1: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_READ_PLACE, type_id: |psi|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+    let _i2: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: v1, arg0: p1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v2: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_READ_PLACE, type_id: |psi|::TY_U64, def_inst: 3, src_tok: 0 }, 0);
+    let _i3: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: v2, arg0: p2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v3: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 4, src_tok: 0 }, 0);
+    let _i4: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: v3, arg0: v1, arg1: v2, imm: 0, src_tok: 0 }, 0);
+    let i5: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: v3, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let _b: u64 = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: i5, term_inst: i5 }, 0);
 }
 
 // 5. Positive + negative twin for closed-world internal argument-register preservation
@@ -720,9 +720,9 @@ machine g5_internal_arg_reg_preservation_arm64_and_x64()
     terminates?
 {
     mutable prog_buf: |pops|::ProgramArena;
-    mutable ir_buf: |fir|::FlatIR;
+    mutable ir_buf: |psi|::TerminalMachine;
     let prog: @mutable |pops|::ProgramArena = @mutable prog_buf;
-    let ir: @mutable |fir|::FlatIR = @mutable ir_buf;
+    let ir: @mutable |psi|::TerminalMachine = @mutable ir_buf;
 
     // --- AArch64 Positive ---
     mutable ipra_a64: |ra|::IpraClobberTable;
@@ -749,7 +749,7 @@ machine g5_internal_arg_reg_preservation_arm64_and_x64()
         && (arg_gpr_a64 & |ra|::bit_u32(r_v4_a64)) == 0 && (arg_fp_a64 & |ra|::bit_u32(r_v5_a64)) == 0 && (ent_a64.clobber_gpr & arg_gpr_a64) == 0
         && (ent_a64.clobber_fp_lo & arg_fp_a64) == 0;
 
-    build_arg_passthrough_caller_ir(prog, ir, |fir|::OP_CALL, 30);
+    build_arg_passthrough_caller_ir(prog, ir, |psi|::OP_CALL, 30);
     mutable caller_a64: |ra|::RegAllocPlan;
     let hdr_ma64: |tp|::TargetProgramHeader = |tp|::TargetProgramHeader {
         ok: true,
@@ -775,7 +775,7 @@ machine g5_internal_arg_reg_preservation_arm64_and_x64()
     ) && caller_a64.callee_saved_count == 0 && |ipra|::verify_ipra_plan(ir, @caller_a64);
 
     // --- AArch64 Negative (indirect call must NOT keep args pinned in x0/x1) ---
-    build_arg_passthrough_caller_ir(prog, ir, |fir|::OP_CALL_INDIRECT, 30);
+    build_arg_passthrough_caller_ir(prog, ir, |psi|::OP_CALL_INDIRECT, 30);
     mutable ind_a64: |ra|::RegAllocPlan;
     |ra|::plan_regalloc_with_ipra(prog, ir, |ra|::ARCH_A64, false, @ipra_a64, @mutable ind_a64);
     let a64_neg_ok: bool = |ra|::get_place_reg(@ind_a64, 1) != |ra|::abi_arg_reg(|ra|::ARCH_A64, 0) && |ra|::get_place_reg(@ind_a64, 2) != |ra|::abi_arg_reg(
@@ -805,7 +805,7 @@ machine g5_internal_arg_reg_preservation_arm64_and_x64()
     let x64_callee_ok: bool = s_cx64.ok && r_v3_x64 != |ra|::REG_NONE && r_v4_x64 != |ra|::REG_NONE && (arg_gpr_x64 & |ra|::bit_u32(r_v3_x64)) == 0
         && (arg_gpr_x64 & |ra|::bit_u32(r_v4_x64)) == 0 && (ent_x64.clobber_gpr & arg_gpr_x64) == 0;
 
-    build_arg_passthrough_caller_ir(prog, ir, |fir|::OP_CALL, 30);
+    build_arg_passthrough_caller_ir(prog, ir, |psi|::OP_CALL, 30);
     mutable caller_x64: |ra|::RegAllocPlan;
     let hdr_mx64: |tp|::TargetProgramHeader = |tp|::TargetProgramHeader {
         ok: true,
@@ -831,7 +831,7 @@ machine g5_internal_arg_reg_preservation_arm64_and_x64()
     ) == |ra|::abi_arg_reg(|ra|::ARCH_X64_SYSV, 1) && caller_x64.callee_saved_count == 0 && |ipra|::verify_ipra_plan(ir, @caller_x64);
 
     // --- x86-64 SysV Negative (FFI call must NOT keep args pinned in rdi/rsi) ---
-    build_arg_passthrough_caller_ir(prog, ir, |fir|::OP_FOREIGN_CALL, 30);
+    build_arg_passthrough_caller_ir(prog, ir, |psi|::OP_FOREIGN_CALL, 30);
     mutable ffi_x64: |ra|::RegAllocPlan;
     |ra|::plan_regalloc_with_ipra(prog, ir, |ra|::ARCH_X64_SYSV, false, @ipra_x64, @mutable ffi_x64);
     let x64_neg_ok: bool = |ra|::get_place_reg(@ffi_x64, 1) != |ra|::abi_arg_reg(|ra|::ARCH_X64_SYSV, 0) && |ra|::get_place_reg(@ffi_x64, 2) != |ra|::abi_arg_reg(
@@ -855,25 +855,25 @@ machine g6_true_cold_call_live_range_splitting()
     terminates?
 {
     mutable prog_buf: |pops|::ProgramArena;
-    mutable ir_buf: |fir|::FlatIR;
+    mutable ir_buf: |psi|::TerminalMachine;
     let prog: @mutable |pops|::ProgramArena = @mutable prog_buf;
-    let ir: @mutable |fir|::FlatIR = @mutable ir_buf;
+    let ir: @mutable |psi|::TerminalMachine = @mutable ir_buf;
     |arena|::reset_program(prog);
-    |fir|::reset_flat_ir(ir);
-    |fir|::set_flat_ir_addr_bytes(ir, 8);
+    |psi|::reset_terminal_machine(ir);
+    |psi|::set_machine_address_bytes(ir, 8);
     ir.decl_id = 40;
-    ir.ret_type = |fir|::TY_U64;
+    ir.ret_type = |psi|::TY_U64;
     ir.ok = true;
 
-    let p1: u64 = |fir|::push_place_sized(
+    let p1: u64 = |psi|::push_place_sized(
         ir,
-        |fir|::Place {
-            kind: |fir|::PLACE_PARAM,
+        |psi|::Place {
+            kind: |psi|::PLACE_PARAM,
             mutable_flag: 0,
             copy_kind: 1,
             lifetime_origin: 0,
-            type_id: |fir|::TY_U64,
-            elem_type: |fir|::TY_NONE,
+            type_id: |psi|::TY_U64,
+            elem_type: |psi|::TY_NONE,
             name_start: 0,
             name_len: 1,
             byte_offset: 0,
@@ -886,53 +886,53 @@ machine g6_true_cold_call_live_range_splitting()
     );
 
     // B1 (insts 1..=8): define 7 loop-carried Vals (v1..v7) + JUMP B2
-    let v1: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_READ_PLACE, type_id: |fir|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
-    let _i1: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_READ, type_id: |fir|::TY_U64, dst: v1, arg0: p1, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let v2: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
-    let _i2: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U64, dst: v2, arg0: v1, arg1: v1, imm: 0, src_tok: 0 }, 0);
-    let v3: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 3, src_tok: 0 }, 0);
-    let _i3: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U64, dst: v3, arg0: v2, arg1: v1, imm: 0, src_tok: 0 }, 0);
-    let v4: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 4, src_tok: 0 }, 0);
-    let _i4: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U64, dst: v4, arg0: v3, arg1: v2, imm: 0, src_tok: 0 }, 0);
-    let v5: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 5, src_tok: 0 }, 0);
-    let _i5: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U64, dst: v5, arg0: v4, arg1: v3, imm: 0, src_tok: 0 }, 0);
-    let v6: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 6, src_tok: 0 }, 0);
-    let _i6: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U64, dst: v6, arg0: v5, arg1: v4, imm: 0, src_tok: 0 }, 0);
-    let v7: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 7, src_tok: 0 }, 0);
-    let _i7: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U64, dst: v7, arg0: v6, arg1: v5, imm: 0, src_tok: 0 }, 0);
-    let i8: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 2, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let _b1: u64 = |fir|::push_block(ir, |fir|::Block { first_inst: 1, inst_count: 8, term_inst: i8 }, 0);
+    let v1: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_READ_PLACE, type_id: |psi|::TY_U64, def_inst: 1, src_tok: 0 }, 0);
+    let _i1: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_READ, type_id: |psi|::TY_U64, dst: v1, arg0: p1, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let v2: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 2, src_tok: 0 }, 0);
+    let _i2: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: v2, arg0: v1, arg1: v1, imm: 0, src_tok: 0 }, 0);
+    let v3: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 3, src_tok: 0 }, 0);
+    let _i3: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: v3, arg0: v2, arg1: v1, imm: 0, src_tok: 0 }, 0);
+    let v4: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 4, src_tok: 0 }, 0);
+    let _i4: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: v4, arg0: v3, arg1: v2, imm: 0, src_tok: 0 }, 0);
+    let v5: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 5, src_tok: 0 }, 0);
+    let _i5: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: v5, arg0: v4, arg1: v3, imm: 0, src_tok: 0 }, 0);
+    let v6: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 6, src_tok: 0 }, 0);
+    let _i6: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: v6, arg0: v5, arg1: v4, imm: 0, src_tok: 0 }, 0);
+    let v7: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 7, src_tok: 0 }, 0);
+    let _i7: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: v7, arg0: v6, arg1: v5, imm: 0, src_tok: 0 }, 0);
+    let i8: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0, arg0: 2, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let _b1: u64 = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: 8, term_inst: i8 }, 0);
 
     // B2 (insts 9..=10): loop header, conditional branch to cold block B3 or hot latch B4
-    let v_cmp: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_BOOL, def_inst: 9, src_tok: 0 }, 0);
-    let _i9: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CMP_EQ, type_id: |fir|::TY_BOOL, dst: v_cmp, arg0: v1, arg1: v2, imm: 0, src_tok: 0 }, 0);
-    let i10: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_UNIT, dst: 0, arg0: v_cmp, arg1: 3, imm: 4, src_tok: 0 }, 0);
-    let _b2: u64 = |fir|::push_block(ir, |fir|::Block { first_inst: 9, inst_count: 2, term_inst: i10 }, 0);
+    let v_cmp: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_BOOL, def_inst: 9, src_tok: 0 }, 0);
+    let _i9: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CMP_EQ, type_id: |psi|::TY_BOOL, dst: v_cmp, arg0: v1, arg1: v2, imm: 0, src_tok: 0 }, 0);
+    let i10: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_UNIT, dst: 0, arg0: v_cmp, arg1: 3, imm: 4, src_tok: 0 }, 0);
+    let _b2: u64 = |psi|::push_block(ir, |psi|::Block { first_inst: 9, inst_count: 2, term_inst: i10 }, 0);
 
     // B3 (insts 11..=12): conditional cold-call block (unfinalized decl 99 -> full ABI clobber)
-    let _i11: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CALL, type_id: |fir|::TY_UNIT, dst: 0, arg0: 99, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let i12: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_JUMP, type_id: |fir|::TY_UNIT, dst: 0, arg0: 4, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let _b3: u64 = |fir|::push_block(ir, |fir|::Block { first_inst: 11, inst_count: 2, term_inst: i12 }, 0);
+    let _i11: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CALL, type_id: |psi|::TY_UNIT, dst: 0, arg0: 99, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let i12: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_JUMP, type_id: |psi|::TY_UNIT, dst: 0, arg0: 4, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let _b3: u64 = |psi|::push_block(ir, |psi|::Block { first_inst: 11, inst_count: 2, term_inst: i12 }, 0);
 
     // B4 (insts 13..=19): hot latch consuming all 7 loop-carried Vals (v1..v7) + backedge to B2
-    let s1: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 13, src_tok: 0 }, 0);
-    let _i13: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U64, dst: s1, arg0: v1, arg1: v2, imm: 0, src_tok: 0 }, 0);
-    let s2: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 14, src_tok: 0 }, 0);
-    let _i14: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U64, dst: s2, arg0: s1, arg1: v3, imm: 0, src_tok: 0 }, 0);
-    let s3: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 15, src_tok: 0 }, 0);
-    let _i15: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U64, dst: s3, arg0: s2, arg1: v4, imm: 0, src_tok: 0 }, 0);
-    let s4: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 16, src_tok: 0 }, 0);
-    let _i16: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U64, dst: s4, arg0: s3, arg1: v5, imm: 0, src_tok: 0 }, 0);
-    let s5: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 17, src_tok: 0 }, 0);
-    let _i17: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U64, dst: s5, arg0: s4, arg1: v6, imm: 0, src_tok: 0 }, 0);
-    let s6: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_OP_RESULT, type_id: |fir|::TY_U64, def_inst: 18, src_tok: 0 }, 0);
-    let _i18: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ADD_WRAP, type_id: |fir|::TY_U64, dst: s6, arg0: s5, arg1: v7, imm: 0, src_tok: 0 }, 0);
-    let i19: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_BRANCH, type_id: |fir|::TY_UNIT, dst: 0, arg0: v_cmp, arg1: 2, imm: 5, src_tok: 0 }, 0);
-    let _b4: u64 = |fir|::push_block(ir, |fir|::Block { first_inst: 13, inst_count: 7, term_inst: i19 }, 0);
+    let s1: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 13, src_tok: 0 }, 0);
+    let _i13: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: s1, arg0: v1, arg1: v2, imm: 0, src_tok: 0 }, 0);
+    let s2: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 14, src_tok: 0 }, 0);
+    let _i14: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: s2, arg0: s1, arg1: v3, imm: 0, src_tok: 0 }, 0);
+    let s3: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 15, src_tok: 0 }, 0);
+    let _i15: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: s3, arg0: s2, arg1: v4, imm: 0, src_tok: 0 }, 0);
+    let s4: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 16, src_tok: 0 }, 0);
+    let _i16: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: s4, arg0: s3, arg1: v5, imm: 0, src_tok: 0 }, 0);
+    let s5: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 17, src_tok: 0 }, 0);
+    let _i17: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: s5, arg0: s4, arg1: v6, imm: 0, src_tok: 0 }, 0);
+    let s6: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: |psi|::TY_U64, def_inst: 18, src_tok: 0 }, 0);
+    let _i18: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_ADD_WRAP, type_id: |psi|::TY_U64, dst: s6, arg0: s5, arg1: v7, imm: 0, src_tok: 0 }, 0);
+    let i19: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BRANCH, type_id: |psi|::TY_UNIT, dst: 0, arg0: v_cmp, arg1: 2, imm: 5, src_tok: 0 }, 0);
+    let _b4: u64 = |psi|::push_block(ir, |psi|::Block { first_inst: 13, inst_count: 7, term_inst: i19 }, 0);
 
     // B5 (inst 20): RETURN s6
-    let i20: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_U64, dst: 0, arg0: s6, arg1: 0, imm: 0, src_tok: 0 }, 0);
-    let _b5: u64 = |fir|::push_block(ir, |fir|::Block { first_inst: 20, inst_count: 1, term_inst: i20 }, 0);
+    let i20: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: s6, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let _b5: u64 = |psi|::push_block(ir, |psi|::Block { first_inst: 20, inst_count: 1, term_inst: i20 }, 0);
 
     mutable empty_ipra: |ra|::IpraClobberTable;
     |ra|::ipra_clear(@mutable empty_ipra, |ra|::ARCH_X64_SYSV);
@@ -950,9 +950,9 @@ machine g6_true_cold_call_live_range_splitting()
         && plan_pos.cold_split_call_mask[0] == 1u16 && |ipra|::verify_ipra_plan(ir, @plan_pos);
 
     // --- Negative twin: B2 jumps unconditionally to B3 so B3 dominates latch B4 ---
-    ir.insts[10] = |fir|::Inst {
-        op: |fir|::OP_JUMP,
-        type_id: |fir|::TY_UNIT,
+    ir.insts[10] = |psi|::Inst {
+        op: |psi|::OP_JUMP,
+        type_id: |psi|::TY_UNIT,
         dst: 0,
         arg0: 3,
         arg1: 0,

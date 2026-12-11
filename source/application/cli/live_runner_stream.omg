@@ -4,12 +4,12 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
 use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
-use {omega_interpreter}/psi_wire.omg as psi;
+use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
 use {omega_interpreter}/psi_memory.omg as pmem;
 use {omega_interpreter}/psi_host.omg as phost;
@@ -42,7 +42,7 @@ machine read_and_exec(
     src_buf: @mutable [u8; 65536],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     blocks?
@@ -61,7 +61,7 @@ machine read_and_exec(
         src_buf: @mutable [u8; 65536],
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
     )
         requires |bytes|::no_nul(path)
@@ -84,7 +84,7 @@ machine read_and_exec(
         count: u64,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
     )
         blocks?
@@ -103,7 +103,7 @@ machine read_and_exec(
         src: @[u8],
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
     )
         blocks?
@@ -126,7 +126,7 @@ public machine process_line(
     src_buf: @mutable [u8; 65536],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     requires raw_len <= line.length
@@ -156,7 +156,7 @@ public machine process_line(
         src_buf: @mutable [u8; 65536],
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
     )
         requires s0 < end_pos && end_pos <= line.length
@@ -178,7 +178,7 @@ public machine process_line(
         src_buf: @mutable [u8; 65536],
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
     )
         requires s0 < end_pos && end_pos <= line.length
@@ -295,7 +295,7 @@ public machine os_handle_run_loaded(
         reaches |process_authority|::StandardError
         terminates?
     {
-        mutable ir: |fir|::FlatIR;
+        mutable ir: |psi|::TerminalMachine;
         mutable cs: |cst|::CheckState;
         mutable ef: |sa_cor|::ExclFacts;
         mutable psi_buf: |pw_cod|::PsiBuffer;
@@ -335,7 +335,7 @@ public machine os_handle_run_loaded(
             _ -> {
             }
         };
-        let ok: bool = ok0 && excl_rc == 0 && |psi|::decode_psi_module(@mutable psi_buf, |psi|::PSI_MAX_BYTES, pm);
+        let ok: bool = ok0 && excl_rc == 0 && |psi_wire|::decode_psi_module(@mutable psi_buf, |psi_wire|::PSI_MAX_BYTES, pm);
         match ok && pol.nat_ffi_count > 0 {
             true -> |cln_ir|::rewrite_psi_mod_nat_ffi(src, pm, prog, @pol.nat_ffi_req_did, @pol.nat_ffi_sym, pol.nat_ffi_count),
             _ -> {
@@ -620,7 +620,7 @@ public machine os_handle_build_compare_tests(
     ) -> bool
         terminates?
     {
-        mutable ir: |fir|::FlatIR;
+        mutable ir: |psi|::TerminalMachine;
         mutable cs: |cst|::CheckState;
         mutable ef: |sa_cor|::ExclFacts;
         mutable psi_buf: |pw_cod|::PsiBuffer;
@@ -651,7 +651,7 @@ public machine os_handle_build_compare_tests(
             true -> |lr_hlp|::verify_direct_excl_and_unsafe(src, prog, pol, @ef, entry_fid, entry_name_s, entry_name_l),
             _ -> 0
         };
-        ok0 && excl_rc == 0 && |psi|::decode_psi_module(@mutable psi_buf, |psi|::PSI_MAX_BYTES, pm)
+        ok0 && excl_rc == 0 && |psi_wire|::decode_psi_module(@mutable psi_buf, |psi_wire|::PSI_MAX_BYTES, pm)
     }
 
     machine exec_host_psi_leaf(
@@ -804,7 +804,7 @@ public machine os_handle_run_psi_file(
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost
         terminates?
     {
-        let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable psi_buf.bytes[..], |psi|::PSI_MAX_BYTES);
+        let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable psi_buf.bytes[..], |psi_wire|::PSI_MAX_BYTES);
         transition io_res {
             |fs|::IoResult::Ok { count } -> blocks? verify_and_run(path, av, plan, budget, count, psi_buf, pm),
             _ -> {
@@ -826,7 +826,7 @@ public machine os_handle_run_psi_file(
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost
         terminates?
     {
-        transition count <= |psi|::PSI_MAX_BYTES {
+        transition count <= |psi_wire|::PSI_MAX_BYTES {
             true -> blocks? check_trust(path, av, plan, budget, count, psi_buf, pm),
             _ -> {
                 |lr_hlp|::report_err_simple("run", path, ".psi artifact exceeds buffer capacity");
@@ -843,7 +843,7 @@ public machine os_handle_run_psi_file(
         psi_buf: @mutable |pw_cod|::PsiBuffer,
         pm: @mutable |pw_cod|::PsiModule
     ) -> i32
-        requires count <= |psi|::PSI_MAX_BYTES
+        requires count <= |psi_wire|::PSI_MAX_BYTES
         blocks?
         reaches |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |time_host|::TimeHost
         terminates?
@@ -855,14 +855,14 @@ public machine os_handle_run_psi_file(
         psi_buf.ok = true;
         let max_in: u64 = match plan.has_max_psi_in {
             true -> plan.max_psi_input_bytes,
-            _ -> |psi|::PSI_MAX_BYTES
+            _ -> |psi_wire|::PSI_MAX_BYTES
         };
         transition {
             v_rc != |cli_spec|::EXIT_COMPLETE -> {
                 |lr_hlp|::report_err_simple("run", path, "saved .psi failed trust or size verification");
                 v_rc as i32
             },
-            |psi|::decode_psi_module(psi_buf, max_in, pm) -> blocks? |lr_pol|::os_exec_psi_module_with_host(path, av, plan, budget, pm),
+            |psi_wire|::decode_psi_module(psi_buf, max_in, pm) -> blocks? |lr_pol|::os_exec_psi_module_with_host(path, av, plan, budget, pm),
             _ -> {
                 |lr_hlp|::report_err_simple("run", path, "invalid .psi artifact wire format");
                 1
@@ -1178,7 +1178,7 @@ machine run_p4(
     did: u64,
     target: u8,
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     cs: @|cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pl_pool|::StreamPassStats,
@@ -1240,7 +1240,7 @@ machine run_p34(
     target: u8,
     disable_opt: bool,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pl_pool|::StreamPassStats,
@@ -1305,7 +1305,7 @@ machine run_p34(
         target: u8,
         do_emit: bool,
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
         out: @mutable |obuf|::OutputBuffer,
         stats: @mutable |pl_pool|::StreamPassStats,
@@ -1382,7 +1382,7 @@ machine run_one_m(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pl_pool|::StreamPassStats,
@@ -1497,7 +1497,7 @@ machine step_d_one(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pl_pool|::StreamPassStats,
@@ -1573,7 +1573,7 @@ machine walk_d(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pl_pool|::StreamPassStats,
@@ -1683,7 +1683,7 @@ machine run_retry(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pl_pool|::StreamPassStats,
@@ -1789,7 +1789,7 @@ machine do_batch_machines(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pl_pool|::StreamPassStats,
@@ -1869,7 +1869,7 @@ machine run_batch_p234(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pl_pool|::StreamPassStats,
@@ -1945,7 +1945,7 @@ machine refill_p2(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pl_pool|::StreamPassStats,
@@ -2032,7 +2032,7 @@ machine push_item_p2(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pl_pool|::StreamPassStats,
@@ -2146,7 +2146,7 @@ machine scan_item_p2(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pl_pool|::StreamPassStats,
@@ -2306,7 +2306,7 @@ machine item_loop_p2(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pl_pool|::StreamPassStats,
@@ -2538,7 +2538,7 @@ machine start_batch_p2(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pl_pool|::StreamPassStats,
@@ -2612,7 +2612,7 @@ machine stream_file_p2(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pl_pool|::StreamPassStats,
@@ -2685,7 +2685,7 @@ machine do_open_file(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pl_pool|::StreamPassStats,
@@ -2750,7 +2750,7 @@ machine open_file_p2(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pl_pool|::StreamPassStats,
@@ -2816,7 +2816,7 @@ machine run_one_file(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pl_pool|::StreamPassStats,
@@ -2926,7 +2926,7 @@ machine run_one_file_or_done(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pl_pool|::StreamPassStats,
@@ -2986,7 +2986,7 @@ machine file_topo_loop(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     ms: @mutable |sa_cor|::CliMonoState,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pl_pool|::StreamPassStats,
@@ -3073,7 +3073,7 @@ machine stream_project_passes_pol(
     disable_opt: bool,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     out: @mutable |obuf|::OutputBuffer,
     stats: @mutable |pl_pool|::StreamPassStats,
@@ -3153,7 +3153,7 @@ machine run_nonbuild_passes(
                 _ -> |loader|::STREAM_MODE_CHECK
             }
     };
-    mutable ir: |fir|::FlatIR;
+    mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
     mutable out: |obuf|::OutputBuffer;
     mutable link: |pl_pool|::StreamLinkView;
@@ -3439,7 +3439,7 @@ machine run_passes_build_leaf(
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     terminates?
 {
-    mutable ir: |fir|::FlatIR;
+    mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
     mutable out: |obuf|::OutputBuffer;
     let need_unsafe_stream: bool = |lr_hlp|::pool_has_core_unsafe(pool) && (|cli|::cli_missing_unsafe_std_mask(@pol.prov) != 0);
@@ -3668,7 +3668,7 @@ machine batch_check_one_project(
     pool: @mutable |pl_pool|::ProjectPool,
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 ) -> bool
     blocks?
@@ -3699,7 +3699,7 @@ machine batch_check_one_project(
         sidx: @mutable |pops|::StreamDeclIndex,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
     ) -> bool
         requires plen <= |loader|::POOL_CAP, pool.len <= |loader|::POOL_CAP
@@ -3772,7 +3772,7 @@ machine batch_check_one_project(
         pol: @|lr_hlp|::BuildPolicyState,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
     ) -> bool
         reaches |process_authority|::StandardOutput
@@ -3841,7 +3841,7 @@ machine batch_check_one_project(
         pol: @|lr_hlp|::BuildPolicyState,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
+        ir: @mutable |psi|::TerminalMachine,
         cs: @mutable |cst|::CheckState
     ) -> bool
         blocks?
@@ -3924,7 +3924,7 @@ machine batch_check_one_project_line(
     path: @[u8],
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState
 )
     blocks?
@@ -4078,7 +4078,7 @@ public machine os_handle_batch_check_manifest(
                 true -> {
                 },
                 _ -> {
-                    mutable ir: |fir|::FlatIR;
+                    mutable ir: |psi|::TerminalMachine;
                     mutable cs: |cst|::CheckState;
                     let ok: bool = blocks? batch_check_one_project(@sl[s..e], pool, ts, prog, @mutable ir, @mutable cs);
                     $total = match $total < 1000000000 {

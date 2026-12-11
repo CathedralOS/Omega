@@ -3,24 +3,43 @@
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
-use {compiler_foundation}/flat_ir.omg as fir;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg as index;
-use {compiler_source_to_psi}/representations/mono.omg as mono;
+use {compiler_psi}/psi.omg;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_token-stream-to-parsed-program/index.omg;
+use {compiler_source_to_psi}/representations/mono.omg;
 use {compiler_source_to_psi}/representations/mono_core.omg as mcor;
-use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg as lower;
+use {compiler_source_to_psi}/pipeline/02_lower/05_prepared-program-to-lowered-psi/lower.omg;
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {compiler_foundation}/check_state.omg as cst;
-use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg as emit;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit_arm64.omg as a64;
 use app_test_fixtures.omg as fix;
 
-machine lower_plain(src: @[u8], prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, did: u64, ts: @mutable |lex|::TokenStream, ir: @mutable |fir|::FlatIR) -> bool terminates? {
+machine lower_plain(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    did: u64,
+    ts: @mutable |lex|::TokenStream,
+    ir: @mutable |psi|::TerminalMachine
+) -> bool
+    terminates?
+{
     |mono|::reset_mono(mono);
     let es: |mcor|::TypeSubst = |mono|::empty_subst();
     |lower|::lower_machine_mono(src, prog, mono, did, @es, 0, ts, ir)
 }
-machine compile_full(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+machine compile_full(
+    src: @[u8],
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool
+    terminates?
+{
     |emit|::reset_output(out);
     let ok1: bool = |index|::scan_file(src, ts, prog);
     let ok2: bool = ok1 && lower_plain(src, prog, mono, 1, ts, ir);
@@ -28,39 +47,70 @@ machine compile_full(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable
     ok3 && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out)
 }
 
-machine test_emit_add_consts(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+machine test_emit_add_consts(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool
+    terminates?
+{
     // Full 4-pass compile: "machine main() -> u8 { 40 + 2 }" -> frameless reg-allocated x86-64 machine bytes.
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     let ok: bool = compile_full(@src[..], ts, prog, mono, ir, cs, out);
     // M21 frameless leaf + immediate folding: strictly smaller than pre-M21 78 B, no `push rbp`, ends with `ret` (0xC3).
-    ok
-        && out.ok
-        && out.len > 0
-        && out.len < 32
-        && out.bytes[0] != 85
-        && out.bytes[out.len - 1] == 195 // 0xC3: ret
+    ok && out.ok && out.len > 0 && out.len < 32 && out.bytes[0] != 85 && out.bytes[out.len - 1] == 195 // 0xC3: ret
 }
 
-machine test_emit_mutable_flow(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+machine test_emit_mutable_flow(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool
+    terminates?
+{
     let src: [u8; 59] = "machine f() -> u8 { mutable x: u8 = 50; x = x - 10; x + 2 }";
     let ok: bool = compile_full(@src[..], ts, prog, mono, ir, cs, out);
     // M21 scalar Place promotion + frameless leaf: strictly smaller than pre-M21 >100 B, ends with `ret`.
     ok && out.ok && out.len > 0 && out.len < 64 && out.bytes[out.len - 1] == 195
 }
 
-machine test_emit_void(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+machine test_emit_void(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool
+    terminates?
+{
     let src: [u8; 17] = "machine noop() {}";
     let ok: bool = compile_full(@src[..], ts, prog, mono, ir, cs, out);
     // M21 frameless leaf + zero-eax unit return: `xor eax, eax` (0x31 0xC0) + `ret` (0xC3) = 3 bytes!
     ok && out.ok && out.len == 3 && out.bytes[0] == 49 && out.bytes[1] == 192 && out.bytes[2] == 195
 }
 
-machine test_emit_neg_refuses_unchecked(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+machine test_emit_neg_refuses_unchecked(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool
+    terminates?
+{
     // 1. Overflow program (200 + 100) rejected by Pass 3 -> Pass 4 emits 0 bytes!
     let bad_src: [u8; 34] = "machine bad() -> u8 { 200 + 100 } ";
     let r1: bool = !compile_full(@bad_src[..], ts, prog, mono, ir, cs, out) && !out.ok && out.len == 0;
 
-    // 2. Direct gate test: valid lowered FlatIR, but cs.ok == false -> Pass 4 MUST refuse!
+    // 2. Direct gate test: valid lowered TerminalMachine, but cs.ok == false -> Pass 4 MUST refuse!
     let good_src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     let ok_l: bool = |index|::scan_file(@good_src[..], ts, prog) && lower_plain(@good_src[..], prog, mono, 1, ts, ir);
     |chk|::reset_check_state(cs); // cs.ok = false!
@@ -69,53 +119,81 @@ machine test_emit_neg_refuses_unchecked(ts: @mutable |lex|::TokenStream, prog: @
     r1 && r2
 }
 
-machine test_emit_transition_fixups(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+machine test_emit_transition_fixups(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool
+    terminates?
+{
     // End-to-end 3-block transition with M21 fused cmp+jcc + fallthrough jump elision!
     let src: [u8; 83] = "machine safe(a: u8) -> u8 { transition a <= 100 { true -> a + 100, _ -> a - 101 } }";
     let ok: bool = compile_full(@src[..], ts, prog, mono, ir, cs, out);
-    ok
-        && out.ok
-        && out.fixup_count == 1
-        && out.block_offsets[1] == 0
-        && out.block_offsets[2] > out.block_offsets[1]
-        && out.block_offsets[3] > out.block_offsets[2]
+    ok && out.ok && out.fixup_count == 1 && out.block_offsets[1] == 0 && out.block_offsets[2] > out.block_offsets[1] && out.block_offsets[3] > out.block_offsets[2]
 }
 
-machine test_emit_multi_machine_call(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+machine test_emit_multi_machine_call(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool
+    terminates?
+{
     // Two machines compiled into one OutputBuffer with a patched cross-machine FIXUP_CALL!
     let src: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(42) }";
     |emit|::reset_output(out);
     let ok0: bool = |index|::scan_file(@src[..], ts, prog);
-    let ok1: bool = ok0
-        && lower_plain(@src[..], prog, mono, 1, ts, ir)
-        && |chk|::check_machine(prog, ir, cs)
-        && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out);
-    let ok2: bool = ok1
-        && lower_plain(@src[..], prog, mono, 2, ts, ir)
-        && |chk|::check_machine(prog, ir, cs)
-        && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out);
+    let ok1: bool = ok0 && lower_plain(@src[..], prog, mono, 1, ts, ir) && |chk|::check_machine(prog, ir, cs) && |emit|::emit_x64_append(
+        prog,
+        ir,
+        cs,
+        |emit|::ABI_WIN64,
+        out
+    );
+    let ok2: bool = ok1 && lower_plain(@src[..], prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs) && |emit|::emit_x64_append(
+        prog,
+        ir,
+        cs,
+        |emit|::ABI_WIN64,
+        out
+    );
     let ok3: bool = ok2 && |emit|::patch_call_fixups(out);
-    ok3
-        && out.ok
-        && out.decl_emitted[1] == 1
-        && out.decl_emitted[2] == 1
-        && out.decl_offsets[1] == 0
-        && out.decl_offsets[2] > 0
-        && out.fixup_count == 1
-        && out.fixups[0].kind == |emit|::FIXUP_CALL
-        && out.fixups[0].target_id == 1
+    ok3 && out.ok && out.decl_emitted[1] == 1 && out.decl_emitted[2] == 1 && out.decl_offsets[1] == 0 && out.decl_offsets[2] > 0 && out.fixup_count == 1
+        && out.fixups[0].kind == |emit|::FIXUP_CALL && out.fixups[0].target_id == 1
 }
 
-machine test_emit_data_record(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+machine test_emit_data_record(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool
+    terminates?
+{
     let src: [u8; 116] = "data Point { x: u8; y: u8; } machine main() -> u8 { mutable p: Point = Point { x: 10, y: 20 }; p.x = 50; p.x + p.y }";
-    let ok: bool = |index|::scan_file(@src[..], ts, prog)
-        && lower_plain(@src[..], prog, mono, 2, ts, ir)
-        && |chk|::check_machine(prog, ir, cs)
+    let ok: bool = |index|::scan_file(@src[..], ts, prog) && lower_plain(@src[..], prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs)
         && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out);
     ok && out.ok && out.len > 32 && out.len < 512 && out.bytes[0] == 85
 }
 
-machine test_emit_array_and_borrow(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+machine test_emit_array_and_borrow(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool
+    terminates?
+{
     let a_src: [u8; 80] = "machine get(i: u64) -> u8 requires i < 4 { mutable a: [u8; 4]; a[i] = 42; a[i] }";
     let ok1: bool = compile_full(@a_src[..], ts, prog, mono, ir, cs, out) && out.ok && out.len > 32 && out.bytes[0] == 85;
     let b_src: [u8; 76] = "machine ok() -> u8 { let x: u8 = 42; let r1: @u8 = @x; let r2: @u8 = @x; x }";
@@ -123,17 +201,33 @@ machine test_emit_array_and_borrow(ts: @mutable |lex|::TokenStream, prog: @mutab
     ok1 && ok2
 }
 
-machine test_emit_const_ops_and_casts(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+machine test_emit_const_ops_and_casts(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool
+    terminates?
+{
     let src: [u8; 72] = "const K: u64 = 10; machine f() -> u8 { let x: u64 = K * 4 / 2; x as u8 }";
-    let ok: bool = |index|::scan_file(@src[..], ts, prog)
-        && lower_plain(@src[..], prog, mono, 2, ts, ir)
-        && |chk|::check_machine(prog, ir, cs)
+    let ok: bool = |index|::scan_file(@src[..], ts, prog) && lower_plain(@src[..], prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs)
         && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out);
     // Register-aware casts emit a compact frameless leaf (no `push rbp`, ends with `ret`).
     ok && out.ok && out.len > 0 && out.len < 64 && out.bytes[0] != 85 && out.bytes[out.len - 1] == 195
 }
 
-machine test_emit_shifts_and_logic(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+machine test_emit_shifts_and_logic(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool
+    terminates?
+{
     let s1: [u8; 40] = "machine sh(x: u16) -> u16 { x >> 8 }    ";
     let ok1: bool = compile_full(@s1[..], ts, prog, mono, ir, cs, out) && out.ok && out.len > 0 && out.len < 40 && out.bytes[out.len - 1] == 195;
     let s2: [u8; 44] = "machine lg(a: bool) -> bool { !a || true }  ";
@@ -141,51 +235,73 @@ machine test_emit_shifts_and_logic(ts: @mutable |lex|::TokenStream, prog: @mutab
     ok1 && ok2
 }
 
-machine test_emit_win64_and_sysv64_stack_args(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+machine test_emit_win64_and_sysv64_stack_args(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool
+    terminates?
+{
     // 1. Positive SysV64 8-arg call (>6 stack args: rdi..r9 + [rbp+16], [rbp+24]):
     let s8: [u8; 252] = "machine sum8(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64) -> u64 requires a <= 10, b <= 10, c <= 10, d <= 10, e <= 10, f <= 10, g <= 10, h <= 10 { a + b + c + d + e + f + g + h } machine main() -> u64 { sum8(1, 2, 3, 4, 5, 6, 7, 8) }";
     |emit|::reset_output(out);
-    let ok_s8: bool = |index|::scan_file(@s8[..], ts, prog)
-        && lower_plain(@s8[..], prog, mono, 1, ts, ir)
-        && |chk|::check_machine(prog, ir, cs)
-        && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_SYSV64, out)
-        && lower_plain(@s8[..], prog, mono, 2, ts, ir)
-        && |chk|::check_machine(prog, ir, cs)
-        && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_SYSV64, out)
-        && |emit|::patch_call_fixups(out)
-        && out.ok && out.fixup_count == 1;
+    let ok_s8: bool = |index|::scan_file(@s8[..], ts, prog) && lower_plain(@s8[..], prog, mono, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_SYSV64, out) && lower_plain(@s8[..], prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_SYSV64, out) && |emit|::patch_call_fixups(out) && out.ok && out.fixup_count == 1;
 
     // 2. Positive Win64 6-arg call (>4 stack args: rcx..r9 + [rsp+32], [rsp+40]):
     let s6: [u8; 204] = "machine sum6(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 requires a <= 10, b <= 10, c <= 10, d <= 10, e <= 10, f <= 10 { a + b + c + d + e + f } machine main() -> u64 { sum6(1, 2, 3, 4, 5, 6) }";
     |emit|::reset_output(out);
-    let ok_w6: bool = |index|::scan_file(@s6[..], ts, prog)
-        && lower_plain(@s6[..], prog, mono, 1, ts, ir)
-        && |chk|::check_machine(prog, ir, cs)
-        && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out)
-        && lower_plain(@s6[..], prog, mono, 2, ts, ir)
-        && |chk|::check_machine(prog, ir, cs)
-        && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out)
-        && |emit|::patch_call_fixups(out)
-        && out.ok && out.fixup_count == 1;
+    let ok_w6: bool = |index|::scan_file(@s6[..], ts, prog) && lower_plain(@s6[..], prog, mono, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out) && lower_plain(@s6[..], prog, mono, 2, ts, ir) && |chk|::check_machine(prog, ir, cs)
+        && |emit|::emit_x64_append(prog, ir, cs, |emit|::ABI_WIN64, out) && |emit|::patch_call_fixups(out) && out.ok && out.fixup_count == 1;
 
     // 3. Negative twin: wrong arg count (5 args to 6-arg sum6) -> MUST REJECT!
     let bad6: [u8; 201] = "machine sum6(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 requires a <= 10, b <= 10, c <= 10, d <= 10, e <= 10, f <= 10 { a + b + c + d + e + f } machine main() -> u64 { sum6(1, 2, 3, 4, 5) }";
-    let ok_neg: bool = |index|::scan_file(@bad6[..], ts, prog)
-        && !lower_plain(@bad6[..], prog, mono, 2, ts, ir);
+    let ok_neg: bool = |index|::scan_file(@bad6[..], ts, prog) && !lower_plain(@bad6[..], prog, mono, 2, ts, ir);
 
     ok_s8 && ok_w6 && ok_neg
 }
 
-machine has_x64_seq4(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8) -> bool terminates? {
+machine has_x64_seq4(
+    out: @|obuf|::OutputBuffer,
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8
+) -> bool
+    terminates?
+{
     walk(out, b0, b1, b2, b3, 0)
-    machine walk(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8, i: u64) -> bool terminates? {
+    machine walk(
+        out: @|obuf|::OutputBuffer,
+        b0: u8,
+        b1: u8,
+        b2: u8,
+        b3: u8,
+        i: u64
+    ) -> bool
+        terminates?
+    {
         transition i <= 65532 && i + 3 < out.len {
             true -> step(out, b0, b1, b2, b3, i),
             _ -> false
         }
     }
-    machine step(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8, i: u64) -> bool
-    requires i <= 65532 terminates? {
+    machine step(
+        out: @|obuf|::OutputBuffer,
+        b0: u8,
+        b1: u8,
+        b2: u8,
+        b3: u8,
+        i: u64
+    ) -> bool
+        requires i <= 65532
+        terminates?
+    {
         transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 && out.bytes[i + 2] == b2 && out.bytes[i + 3] == b3 {
             true -> true,
             _ -> walk(out, b0, b1, b2, b3, i + 1)
@@ -193,16 +309,45 @@ machine has_x64_seq4(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8)
     }
 }
 
-machine has_x64_seq5(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8, b4: u8) -> bool terminates? {
+machine has_x64_seq5(
+    out: @|obuf|::OutputBuffer,
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8,
+    b4: u8
+) -> bool
+    terminates?
+{
     walk(out, b0, b1, b2, b3, b4, 0)
-    machine walk(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8, b4: u8, i: u64) -> bool terminates? {
+    machine walk(
+        out: @|obuf|::OutputBuffer,
+        b0: u8,
+        b1: u8,
+        b2: u8,
+        b3: u8,
+        b4: u8,
+        i: u64
+    ) -> bool
+        terminates?
+    {
         transition i <= 65531 && i + 4 < out.len {
             true -> step(out, b0, b1, b2, b3, b4, i),
             _ -> false
         }
     }
-    machine step(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8, b4: u8, i: u64) -> bool
-    requires i <= 65531 terminates? {
+    machine step(
+        out: @|obuf|::OutputBuffer,
+        b0: u8,
+        b1: u8,
+        b2: u8,
+        b3: u8,
+        b4: u8,
+        i: u64
+    ) -> bool
+        requires i <= 65531
+        terminates?
+    {
         transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 && out.bytes[i + 2] == b2 && out.bytes[i + 3] == b3 && out.bytes[i + 4] == b4 {
             true -> true,
             _ -> walk(out, b0, b1, b2, b3, b4, i + 1)
@@ -210,24 +355,46 @@ machine has_x64_seq5(out: @|obuf|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8,
     }
 }
 
-machine read_u32_le_buf(out: @|obuf|::OutputBuffer, i: u64) -> u32
-requires i <= 65532 terminates? {
-    (out.bytes[i] as u32)
-        | ((out.bytes[i + 1] as u32) << 8)
-        | ((out.bytes[i + 2] as u32) << 16)
-        | ((out.bytes[i + 3] as u32) << 24)
+machine read_u32_le_buf(
+    out: @|obuf|::OutputBuffer,
+    i: u64
+) -> u32
+    requires i <= 65532
+    terminates?
+{
+    (out.bytes[i] as u32) | ((out.bytes[i + 1] as u32) << 8) | ((out.bytes[i + 2] as u32) << 16) | ((out.bytes[i + 3] as u32) << 24)
 }
 
-machine has_a64_masked(out: @|obuf|::OutputBuffer, mask: u32, want: u32) -> bool terminates? {
+machine has_a64_masked(
+    out: @|obuf|::OutputBuffer,
+    mask: u32,
+    want: u32
+) -> bool
+    terminates?
+{
     walk(out, mask, want, 0)
-    machine walk(out: @|obuf|::OutputBuffer, mask: u32, want: u32, i: u64) -> bool terminates? {
+    machine walk(
+        out: @|obuf|::OutputBuffer,
+        mask: u32,
+        want: u32,
+        i: u64
+    ) -> bool
+        terminates?
+    {
         transition i <= 65532 && i + 3 < out.len {
             true -> step(out, mask, want, i),
             _ -> false
         }
     }
-    machine step(out: @|obuf|::OutputBuffer, mask: u32, want: u32, i: u64) -> bool
-    requires i <= 65532 terminates? {
+    machine step(
+        out: @|obuf|::OutputBuffer,
+        mask: u32,
+        want: u32,
+        i: u64
+    ) -> bool
+        requires i <= 65532
+        terminates?
+    {
         let w: u32 = read_u32_le_buf(out, i);
         transition (w & mask) == want {
             true -> true,
@@ -236,16 +403,30 @@ machine has_a64_masked(out: @|obuf|::OutputBuffer, mask: u32, want: u32) -> bool
     }
 }
 
-machine has_a64_mov_v16b(out: @|obuf|::OutputBuffer) -> bool terminates? {
+machine has_a64_mov_v16b(
+    out: @|obuf|::OutputBuffer
+) -> bool
+    terminates?
+{
     walk(out, 0)
-    machine walk(out: @|obuf|::OutputBuffer, i: u64) -> bool terminates? {
+    machine walk(
+        out: @|obuf|::OutputBuffer,
+        i: u64
+    ) -> bool
+        terminates?
+    {
         transition i <= 65532 && i + 3 < out.len {
             true -> step(out, i),
             _ -> false
         }
     }
-    machine step(out: @|obuf|::OutputBuffer, i: u64) -> bool
-    requires i <= 65532 terminates? {
+    machine step(
+        out: @|obuf|::OutputBuffer,
+        i: u64
+    ) -> bool
+        requires i <= 65532
+        terminates?
+    {
         let w: u32 = read_u32_le_buf(out, i);
         let is_orr: bool = (w & 4292934656u32) == 1319115776u32;
         let same_src: bool = ((w >> 16) & 31u32) == ((w >> 5) & 31u32);
@@ -256,31 +437,62 @@ machine has_a64_mov_v16b(out: @|obuf|::OutputBuffer) -> bool terminates? {
     }
 }
 
-machine remap_u32x4_pks(ir: @mutable |fir|::FlatIR, shift_override: u64, use_override: bool) -> bool terminates? {
+machine remap_u32x4_pks(
+    ir: @mutable |psi|::TerminalMachine,
+    shift_override: u64,
+    use_override: bool
+) -> bool
+    terminates?
+{
     walk(ir, shift_override, use_override, 1)
-    machine walk(ir: @mutable |fir|::FlatIR, sh: u64, ov: bool, i: u64) -> bool terminates? {
+    machine walk(
+        ir: @mutable |psi|::TerminalMachine,
+        sh: u64,
+        ov: bool,
+        i: u64
+    ) -> bool
+        terminates?
+    {
         transition i <= ir.inst_count && i < 1024 {
             true -> step(ir, sh, ov, i),
             _ -> true
         }
     }
-    machine step(ir: @mutable |fir|::FlatIR, sh: u64, ov: bool, i: u64) -> bool
-    requires i < 1024 terminates? {
-        let ins: |fir|::Inst = ir.insts[i];
-        transition ins.op == |fir|::OP_SIMD_PACKED {
+    machine step(
+        ir: @mutable |psi|::TerminalMachine,
+        sh: u64,
+        ov: bool,
+        i: u64
+    ) -> bool
+        requires i < 1024
+        terminates?
+    {
+        let ins: |psi|::Inst = ir.insts[i];
+        transition ins.op == |psi|::OP_SIMD_PACKED {
             true -> rewrite(ir, ins, sh, ov, i),
             _ -> walk(ir, sh, ov, i + 1)
         }
     }
-    machine rewrite(ir: @mutable |fir|::FlatIR, ins: |fir|::Inst, sh: u64, ov: bool, i: u64) -> bool
-    requires i < 1024 terminates? {
+    machine rewrite(
+        ir: @mutable |psi|::TerminalMachine,
+        ins: |psi|::Inst,
+        sh: u64,
+        ov: bool,
+        i: u64
+    ) -> bool
+        requires i < 1024
+        terminates?
+    {
         let pk: u64 = ins.imm & 255;
-        let aux: u64 = match ov { true -> sh, _ -> (ins.imm >> 8) };
+        let aux: u64 = match ov {
+            true -> sh,
+            _ -> (ins.imm >> 8)
+        };
         let new_pk: u64 = match pk {
             15 -> 60, // vpslld
             43 -> 61, // vpsrld
-            6  -> 62, // vpand_u32x4
-            7  -> 63, // vpandn_u32x4
+            6 -> 62, // vpand_u32x4
+            7 -> 63, // vpandn_u32x4
             35 -> 64, // vpxor_u32x4
             12 -> 65, // vpor_u32x4
             32 -> 66, // vload_le_u32x4
@@ -288,9 +500,9 @@ machine remap_u32x4_pks(ir: @mutable |fir|::FlatIR, shift_override: u64, use_ove
             25 -> 68, // vpunpckhdq_u32x4
             26 -> 69, // vpunpcklqdq_u32x4
             27 -> 70, // vpunpckhqdq_u32x4
-            _  -> pk
+            _ -> pk
         };
-        ir.insts[i] = |fir|::Inst {
+        ir.insts[i] = |psi|::Inst {
             op: ins.op,
             type_id: ins.type_id,
             dst: ins.dst,
@@ -303,39 +515,45 @@ machine remap_u32x4_pks(ir: @mutable |fir|::FlatIR, shift_override: u64, use_ove
     }
 }
 
-machine test_emit_u32x4_simd_packed(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer) -> bool terminates? {
+machine test_emit_u32x4_simd_packed(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+) -> bool
+    terminates?
+{
     // 1. All 11 u32x4 packed SIMD sub-ops (60..=70) on x86-64 SSE2 and AArch64 NEON.
     let src1: [u8; 382] = "machine main() -> u64 { let a: u32x4 = Simd::splat(1u32); let b: u32x4 = Simd::splat(2u32); mutable c: u32x4 = a; asm { vpsrad c, a, 7 } asm { vsrshrd c, a, 11 } asm { vpand c, a, b } asm { vpandn c, a, b } asm { vpxor c, a, b } asm { vpor c, a, b } asm { vmovq c, a } asm { vpunpckldq c, a, b } asm { vpunpckhdq c, a, b } asm { vpunpcklqdq c, a, b } asm { vpunpckhqdq c, a, b } 0 }";
-    let ok_chk1: bool = |index|::scan_file(@src1[..], ts, prog)
-        && lower_plain(@src1[..], prog, mono, 1, ts, ir)
-        && |chk|::check_machine(prog, ir, cs)
+    let ok_chk1: bool = |index|::scan_file(@src1[..], ts, prog) && lower_plain(@src1[..], prog, mono, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
         && remap_u32x4_pks(ir, 0, false);
 
     // x86-64 SSE2 exact byte assertions for all 11 sub-ops (60..=70):
-    let ok_x64: bool = ok_chk1
-        && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out)
-        && has_x64_seq5(out, 102, 15, 114, 240, 7)  // 66 0F 72 F0 07 = pslld xmm0, 7
+    let ok_x64: bool = ok_chk1 && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out) && has_x64_seq5(out, 102, 15, 114, 240, 7) // 66 0F 72 F0 07 = pslld xmm0, 7
         && has_x64_seq5(out, 102, 15, 114, 208, 11) // 66 0F 72 D0 0B = psrld xmm0, 11
-        && has_x64_seq4(out, 102, 15, 219, 193)     // 66 0F DB C1 = pand xmm0, xmm1
-        && has_x64_seq4(out, 102, 15, 223, 193)     // 66 0F DF C1 = pandn xmm0, xmm1
-        && has_x64_seq4(out, 102, 15, 239, 193)     // 66 0F EF C1 = pxor xmm0, xmm1
-        && has_x64_seq4(out, 102, 15, 235, 193)     // 66 0F EB C1 = por xmm0, xmm1
-        && has_x64_seq4(out, 102, 15, 98, 193)      // 66 0F 62 C1 = punpckldq xmm0, xmm1
-        && has_x64_seq4(out, 102, 15, 106, 193)     // 66 0F 6A C1 = punpckhdq xmm0, xmm1
-        && has_x64_seq4(out, 102, 15, 108, 193)     // 66 0F 6C C1 = punpcklqdq xmm0, xmm1
-        && has_x64_seq4(out, 102, 15, 109, 193);    // 66 0F 6D C1 = punpckhqdq xmm0, xmm1
+        && has_x64_seq4(out, 102, 15, 219, 193) // 66 0F DB C1 = pand xmm0, xmm1
+        && has_x64_seq4(out, 102, 15, 223, 193) // 66 0F DF C1 = pandn xmm0, xmm1
+        && has_x64_seq4(out, 102, 15, 239, 193) // 66 0F EF C1 = pxor xmm0, xmm1
+        && has_x64_seq4(out, 102, 15, 235, 193) // 66 0F EB C1 = por xmm0, xmm1
+        && has_x64_seq4(out, 102, 15, 98, 193) // 66 0F 62 C1 = punpckldq xmm0, xmm1
+        && has_x64_seq4(out, 102, 15, 106, 193) // 66 0F 6A C1 = punpckhdq xmm0, xmm1
+        && has_x64_seq4(out, 102, 15, 108, 193) // 66 0F 6C C1 = punpcklqdq xmm0, xmm1
+        && has_x64_seq4(out, 102, 15, 109, 193); // 66 0F 6D C1 = punpckhqdq xmm0, xmm1
 
     // AArch64 NEON exact 32-bit instruction word assertions for all 11 sub-ops (60..=70):
-    let ok_a64: bool = ok_x64
-        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out)
-        && (out.len & 3) == 0
-        && has_a64_masked(out, 4294966272u32, 1327977472u32) // 0x4F275400 = shl.4s vd, vn, #7
+    let ok_a64: bool = ok_x64 && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out) && (out.len & 3) == 0 && has_a64_masked(
+        out,
+        4294966272u32,
+        1327977472u32
+    ) // 0x4F275400 = shl.4s vd, vn, #7
         && has_a64_masked(out, 4294966272u32, 1865745408u32) // 0x6F350400 = ushr.4s vd, vn, #11
         && has_a64_masked(out, 4292934656u32, 1310727168u32) // 0x4E201C00 = and.16b
         && has_a64_masked(out, 4292934656u32, 1314921472u32) // 0x4E601C00 = bic.16b
         && has_a64_masked(out, 4292934656u32, 1847598080u32) // 0x6E201C00 = eor.16b
         && has_a64_masked(out, 4292934656u32, 1319115776u32) // 0x4EA01C00 = orr.16b
-        && has_a64_mov_v16b(out)                             // mov.16b vd, vn (vload_le_u32x4)
+        && has_a64_mov_v16b(out) // mov.16b vd, vn (vload_le_u32x4)
         && has_a64_masked(out, 4292934656u32, 1317025792u32) // 0x4E803800 = zip1.4s
         && has_a64_masked(out, 4292934656u32, 1317042176u32) // 0x4E807800 = zip2.4s
         && has_a64_masked(out, 4292934656u32, 1321220096u32) // 0x4EC03800 = zip1.2d
@@ -343,26 +561,31 @@ machine test_emit_u32x4_simd_packed(ts: @mutable |lex|::TokenStream, prog: @muta
 
     // 2. Shift-by-0 edge case (x86-64 emits imm 0; AArch64 emits mov.16b) + negative twin (count 32 refused).
     let src2: [u8; 130] = "machine main() -> u64 { let a: u32x4 = Simd::splat(1u32); mutable c: u32x4 = a; asm { vpsrad c, a, 0 } asm { vsrshrd c, a, 0 } 0 }";
-    let ok_sh0_chk: bool = |index|::scan_file(@src2[..], ts, prog)
-        && lower_plain(@src2[..], prog, mono, 1, ts, ir)
-        && |chk|::check_machine(prog, ir, cs)
+    let ok_sh0_chk: bool = |index|::scan_file(@src2[..], ts, prog) && lower_plain(@src2[..], prog, mono, 1, ts, ir) && |chk|::check_machine(prog, ir, cs)
         && remap_u32x4_pks(ir, 0, true);
-    let ok_sh0: bool = ok_sh0_chk
-        && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out)
-        && has_x64_seq5(out, 102, 15, 114, 240, 0)
-        && has_x64_seq5(out, 102, 15, 114, 208, 0)
-        && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out)
-        && has_a64_mov_v16b(out);
+    let ok_sh0: bool = ok_sh0_chk && |emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out) && has_x64_seq5(out, 102, 15, 114, 240, 0) && has_x64_seq5(
+        out,
+        102,
+        15,
+        114,
+        208,
+        0
+    ) && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out) && has_a64_mov_v16b(out);
 
     let ok_oob_chk: bool = remap_u32x4_pks(ir, 32, true);
-    let neg_oob: bool = ok_oob_chk
-        && !|emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out)
-        && !|a64|::emit_arm64(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out);
+    let neg_oob: bool = ok_oob_chk && !|emit|::emit_x64(prog, ir, cs, |emit|::ABI_WIN64, out) && !|a64|::emit_arm64(prog, ir, cs, |a64|::ABI_MACOS_ARM64, out);
 
     ok_a64 && ok_sh0 && neg_oob
 }
 
-machine emit_lifecycle_example(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+machine emit_lifecycle_example(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
     satisfies |fix|::AppEmitTests::run
     crashes? Trap
     terminates?
@@ -370,7 +593,14 @@ machine emit_lifecycle_example(ts: @mutable |lex|::TokenStream, prog: @mutable |
     |fix|::require_true(|emit|::lifecycle_example(prog, ir, cs, out));
 }
 
-machine emit_add_consts(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+machine emit_add_consts(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
     satisfies |fix|::AppEmitTests::run
     crashes? Trap
     terminates?
@@ -378,7 +608,14 @@ machine emit_add_consts(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::
     |fix|::require_true(test_emit_add_consts(ts, prog, mono, ir, cs, out));
 }
 
-machine emit_mutable_flow(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+machine emit_mutable_flow(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
     satisfies |fix|::AppEmitTests::run
     crashes? Trap
     terminates?
@@ -386,7 +623,14 @@ machine emit_mutable_flow(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|
     |fix|::require_true(test_emit_mutable_flow(ts, prog, mono, ir, cs, out));
 }
 
-machine emit_void(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+machine emit_void(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
     satisfies |fix|::AppEmitTests::run
     crashes? Trap
     terminates?
@@ -394,7 +638,14 @@ machine emit_void(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::Progra
     |fix|::require_true(test_emit_void(ts, prog, mono, ir, cs, out));
 }
 
-machine emit_neg_refuses_unchecked(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+machine emit_neg_refuses_unchecked(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
     satisfies |fix|::AppEmitTests::run
     crashes? Trap
     terminates?
@@ -402,7 +653,14 @@ machine emit_neg_refuses_unchecked(ts: @mutable |lex|::TokenStream, prog: @mutab
     |fix|::require_true(test_emit_neg_refuses_unchecked(ts, prog, mono, ir, cs, out));
 }
 
-machine emit_transition_fixups(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+machine emit_transition_fixups(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
     satisfies |fix|::AppEmitTests::run
     crashes? Trap
     terminates?
@@ -410,7 +668,14 @@ machine emit_transition_fixups(ts: @mutable |lex|::TokenStream, prog: @mutable |
     |fix|::require_true(test_emit_transition_fixups(ts, prog, mono, ir, cs, out));
 }
 
-machine emit_multi_machine_call(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+machine emit_multi_machine_call(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
     satisfies |fix|::AppEmitTests::run
     crashes? Trap
     terminates?
@@ -418,7 +683,14 @@ machine emit_multi_machine_call(ts: @mutable |lex|::TokenStream, prog: @mutable 
     |fix|::require_true(test_emit_multi_machine_call(ts, prog, mono, ir, cs, out));
 }
 
-machine emit_data_record(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+machine emit_data_record(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
     satisfies |fix|::AppEmitTests::run
     crashes? Trap
     terminates?
@@ -426,7 +698,14 @@ machine emit_data_record(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|:
     |fix|::require_true(test_emit_data_record(ts, prog, mono, ir, cs, out));
 }
 
-machine emit_array_and_borrow(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+machine emit_array_and_borrow(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
     satisfies |fix|::AppEmitTests::run
     crashes? Trap
     terminates?
@@ -434,7 +713,14 @@ machine emit_array_and_borrow(ts: @mutable |lex|::TokenStream, prog: @mutable |p
     |fix|::require_true(test_emit_array_and_borrow(ts, prog, mono, ir, cs, out));
 }
 
-machine emit_const_ops_and_casts(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+machine emit_const_ops_and_casts(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
     satisfies |fix|::AppEmitTests::run
     crashes? Trap
     terminates?
@@ -442,7 +728,14 @@ machine emit_const_ops_and_casts(ts: @mutable |lex|::TokenStream, prog: @mutable
     |fix|::require_true(test_emit_const_ops_and_casts(ts, prog, mono, ir, cs, out));
 }
 
-machine emit_shifts_and_logic(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+machine emit_shifts_and_logic(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
     satisfies |fix|::AppEmitTests::run
     crashes? Trap
     terminates?
@@ -450,7 +743,14 @@ machine emit_shifts_and_logic(ts: @mutable |lex|::TokenStream, prog: @mutable |p
     |fix|::require_true(test_emit_shifts_and_logic(ts, prog, mono, ir, cs, out));
 }
 
-machine emit_win64_and_sysv64_stack_args(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+machine emit_win64_and_sysv64_stack_args(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
     satisfies |fix|::AppEmitTests::run
     crashes? Trap
     terminates?
@@ -458,7 +758,14 @@ machine emit_win64_and_sysv64_stack_args(ts: @mutable |lex|::TokenStream, prog: 
     |fix|::require_true(test_emit_win64_and_sysv64_stack_args(ts, prog, mono, ir, cs, out));
 }
 
-machine emit_u32x4_simd_packed(ts: @mutable |lex|::TokenStream, prog: @mutable |pops|::ProgramArena, mono: @mutable |mcor|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |cst|::CheckState, out: @mutable |obuf|::OutputBuffer)
+machine emit_u32x4_simd_packed(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState,
+    out: @mutable |obuf|::OutputBuffer
+)
     satisfies |fix|::AppEmitTests::run
     crashes? Trap
     terminates?

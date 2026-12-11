@@ -6,7 +6,7 @@ Unified register allocation and fixed-frame sizing for ALL six hosted targets
 */
 
 use {compiler_foundation}/program_ops.omg as pops;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use representations/target_program.omg as tp;
 use representations/regalloc_plan.omg as ra;
 use representations/verify_plan.omg as vplan;
@@ -36,7 +36,7 @@ machine fail_body(
 public machine allocate_machine_body(
     hdr: |tp|::TargetProgramHeader,
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     plan: @mutable |ra|::RegAllocPlan
 ) -> |tp|::MachineBodySummary
     terminates?
@@ -49,7 +49,7 @@ public machine allocate_machine_body(
     machine run_plan(
         hdr: |tp|::TargetProgramHeader,
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         plan: @mutable |ra|::RegAllocPlan
     ) -> |tp|::MachineBodySummary
         requires ir.place_count < 128, ir.val_count < 1024
@@ -66,7 +66,7 @@ public machine allocate_machine_body(
 
     machine finish_body(
         hdr: |tp|::TargetProgramHeader,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         plan: @|ra|::RegAllocPlan
     ) -> |tp|::MachineBodySummary
         requires ir.place_count < 128, ir.val_count < 1024
@@ -74,7 +74,7 @@ public machine allocate_machine_body(
     {
         let cs_base: u64 = (ir.place_count + (plan.spill_slot_count as u64)) * 8;
         let raw_frame: u64 = cs_base + (plan.callee_saved_count as u64) * 8 + 16;
-        let aligned: u64 = |fir|::align_up(raw_frame, 16);
+        let aligned: u64 = |psi|::align_up(raw_frame, 16);
         let frame32: u32 = match aligned <= 4294967295u64 {
             true -> aligned as u32,
             _ -> 4294967295u32
@@ -101,7 +101,7 @@ public machine allocate_machine_body(
 public machine allocate_machine_body_with_ipra(
     hdr: |tp|::TargetProgramHeader,
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     ipra_tbl: @mutable |ra|::IpraClobberTable,
     record_callee: bool,
     plan: @mutable |ra|::RegAllocPlan
@@ -114,7 +114,7 @@ public machine allocate_machine_body_with_ipra(
 public machine allocate_machine_body_with_ipra_opts(
     hdr: |tp|::TargetProgramHeader,
     prog: @|pops|::ProgramArena,
-    ir: @|fir|::FlatIR,
+    ir: @|psi|::TerminalMachine,
     ipra_tbl: @mutable |ra|::IpraClobberTable,
     record_callee: bool,
     preserve_arg_regs: bool,
@@ -130,7 +130,7 @@ public machine allocate_machine_body_with_ipra_opts(
     machine run_plan_ipra(
         hdr: |tp|::TargetProgramHeader,
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         ipra_tbl: @mutable |ra|::IpraClobberTable,
         record_callee: bool,
         preserve_arg_regs: bool,
@@ -151,7 +151,7 @@ public machine allocate_machine_body_with_ipra_opts(
     machine finish_ipra_body(
         hdr: |tp|::TargetProgramHeader,
         prog: @|pops|::ProgramArena,
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         ipra_tbl: @mutable |ra|::IpraClobberTable,
         record_callee: bool,
         plan: @|ra|::RegAllocPlan
@@ -162,7 +162,7 @@ public machine allocate_machine_body_with_ipra_opts(
         let _rec: bool = |ipra|::record_finalized_callee(prog, ir, plan, record_callee, ipra_tbl);
         let cs_base: u64 = (ir.place_count + (plan.spill_slot_count as u64)) * 8;
         let raw_frame: u64 = cs_base + (plan.callee_saved_count as u64) * 8 + 16;
-        let aligned: u64 = |fir|::align_up(raw_frame, 16);
+        let aligned: u64 = |psi|::align_up(raw_frame, 16);
         let frame32: u32 = match aligned <= 4294967295u64 {
             true -> aligned as u32,
             _ -> 4294967295u32

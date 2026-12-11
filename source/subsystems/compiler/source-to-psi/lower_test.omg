@@ -4,7 +4,7 @@ use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
-use {compiler_foundation}/flat_ir.omg as fir;
+use {compiler_psi}/psi.omg;
 use {compiler_foundation}/pipeline_ir.omg as pir;
 use {compiler_foundation}/check_state.omg as cst;
 use representations/ingest.omg as ing;
@@ -28,7 +28,7 @@ machine lower_plain(
     mono: @mutable |mcor|::MonoTable,
     did: u64,
     ts: @mutable |lex|::TokenStream,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -40,23 +40,23 @@ machine test_lower_add_consts(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     let ok1: bool = |index|::scan_file(@src[..], ts, prog);
     let ok2: bool = ok1 && lower_plain(@src[..], prog, mono, 1, ts, ir);
-    ok2 && ir.ok && ts.count == 0 && ir.block_count == 1 && ir.inst_count == 4 && ir.insts[1].op == |fir|::OP_CONST_INT && ir.insts[1].imm == 40
-        && ir.insts[2].op == |fir|::OP_CONST_INT && ir.insts[2].imm == 2 && ir.insts[3].op == |fir|::OP_ADD_TRAP && ir.insts[3].arg0 == 1 && ir.insts[3].arg1 == 2
-        && ir.insts[4].op == |fir|::OP_RETURN && ir.insts[4].arg0 == 3
+    ok2 && ir.ok && ts.count == 0 && ir.block_count == 1 && ir.inst_count == 4 && ir.insts[1].op == |psi|::OP_CONST_INT && ir.insts[1].imm == 40
+        && ir.insts[2].op == |psi|::OP_CONST_INT && ir.insts[2].imm == 2 && ir.insts[3].op == |psi|::OP_ADD_TRAP && ir.insts[3].arg0 == 1 && ir.insts[3].arg1 == 2
+        && ir.insts[4].op == |psi|::OP_RETURN && ir.insts[4].arg0 == 3
 }
 
 machine test_lower_params_locals_assign(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -66,30 +66,30 @@ machine test_lower_params_locals_assign(
     let ok2: bool = ok1 && lower_plain(@src[..], prog, mono, 1, ts, ir);
     // Places: [1]=a, [2]=b, [3]=x (mutable)
     // Insts: [1]Read(a) [2]Read(b) [3]Add [4]Store(x) [5]Read(x) [6]Const(1) [7]Sub [8]Store(x) [9]Read(x) [10]Return
-    ok2 && ir.ok && ir.place_count == 3 && ir.places[1].kind == |fir|::PLACE_PARAM && ir.places[3].kind == |fir|::PLACE_LOCAL && ir.places[3].mutable_flag == 1
-        && ir.inst_count == 10 && ir.insts[3].op == |fir|::OP_ADD_TRAP && ir.insts[4].op == |fir|::OP_STORE && ir.insts[4].dst == 3 && ir.insts[7].op == |fir|::OP_SUB_TRAP
-        && ir.insts[10].op == |fir|::OP_RETURN
+    ok2 && ir.ok && ir.place_count == 3 && ir.places[1].kind == |psi|::PLACE_PARAM && ir.places[3].kind == |psi|::PLACE_LOCAL && ir.places[3].mutable_flag == 1
+        && ir.inst_count == 10 && ir.insts[3].op == |psi|::OP_ADD_TRAP && ir.insts[4].op == |psi|::OP_STORE && ir.insts[4].dst == 3 && ir.insts[7].op == |psi|::OP_SUB_TRAP
+        && ir.insts[10].op == |psi|::OP_RETURN
 }
 
 machine test_lower_void_machine(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
     let src: [u8; 17] = "machine noop() {}";
     let ok1: bool = |index|::scan_file(@src[..], ts, prog);
     let ok2: bool = ok1 && lower_plain(@src[..], prog, mono, 1, ts, ir);
-    ok2 && ir.ok && ir.ret_type == |fir|::TY_UNIT && ir.inst_count == 1 && ir.insts[1].op == |fir|::OP_RETURN && ir.insts[1].arg0 == 0
+    ok2 && ir.ok && ir.ret_type == |psi|::TY_UNIT && ir.inst_count == 1 && ir.insts[1].op == |psi|::OP_RETURN && ir.insts[1].arg0 == 0
 }
 
 machine test_lower_neg_immutable_assign(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -103,7 +103,7 @@ machine test_lower_borrowed_assignment(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -115,7 +115,7 @@ machine test_lower_borrowed_assignment(
     let payload: [u8; 69] = "machine f(a: @mutable u32) { mutable r: @mutable u32 = a; r = 7u32; }";
     let explicit_ok: bool = |index|::scan_file(@explicit[..], ts, prog) && lower_plain(@explicit[..], prog, mono, 2, ts, ir) && ir.ok && last_write(
         ir,
-        |fir|::OP_DEREF_WRITE,
+        |psi|::OP_DEREF_WRITE,
         1
     );
     let bare_ok: bool = |index|::scan_file(@bare[..], ts, prog) && !lower_plain(@bare[..], prog, mono, 2, ts, ir) && !ir.ok && ir.err_kind == |arena|::CHK_IMMUTABLE_WRITE
@@ -124,23 +124,23 @@ machine test_lower_borrowed_assignment(
         && ir.err_pos == 71;
     let rebind_ok: bool = |index|::scan_file(@rebind[..], ts, prog) && lower_plain(@rebind[..], prog, mono, 1, ts, ir) && ir.ok && last_write(
         ir,
-        |fir|::OP_STORE,
+        |psi|::OP_STORE,
         3
     );
     let write_ok: bool = |index|::scan_file(@through_frozen[..], ts, prog) && lower_plain(@through_frozen[..], prog, mono, 1, ts, ir) && ir.ok
-        && last_write(ir, |fir|::OP_DEREF_WRITE, 2);
+        && last_write(ir, |psi|::OP_DEREF_WRITE, 2);
     let payload_refused: bool = |index|::scan_file(@payload[..], ts, prog) && !lower_plain(@payload[..], prog, mono, 1, ts, ir) && !ir.ok;
     explicit_ok && bare_ok && frozen_ok && rebind_ok && write_ok && payload_refused
 
     machine last_write(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         op: u8,
         dst: u64
     ) -> bool
         terminates?
     {
         let count: u64 = ir.inst_count;
-        count >= 2 && count < |fir|::MAX_INSTS && ir.insts[count].op == |fir|::OP_RETURN && ir.insts[count - 1].op == op && ir.insts[count - 1].dst == dst
+        count >= 2 && count < |psi|::MAX_INSTS && ir.insts[count].op == |psi|::OP_RETURN && ir.insts[count - 1].op == op && ir.insts[count - 1].dst == dst
     }
 }
 
@@ -148,7 +148,7 @@ machine test_lower_neg_unknown_and_mismatch(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -177,7 +177,7 @@ machine test_lower_track_a_layouts_recasts_and_qual_pred(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -217,7 +217,7 @@ machine test_fl_zii(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -232,7 +232,7 @@ machine lower_fixed_layout_contract_projection(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -250,7 +250,7 @@ machine test_fl_rep_bits(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -265,7 +265,7 @@ machine test_fl_bad(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -280,7 +280,7 @@ machine test_bf_borrow_neg(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -295,7 +295,7 @@ public machine test_lower_track_a_recasts_and_plans(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -306,7 +306,7 @@ public machine test_lower_track_a_r3_remediation(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -335,7 +335,7 @@ machine test_lower_blocks_param(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -349,7 +349,7 @@ machine test_lower_shadowed_imported_data_rec_lit(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -366,7 +366,7 @@ machine test_lower_m3_track_b_and_hooks(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -457,7 +457,7 @@ machine run_body_ast_staged(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR,
+    ir: @mutable |psi|::TerminalMachine,
     ast: @mutable |pir|::BodyAst,
     syms: @mutable |pir|::BodySymbols,
     tys: @mutable |pir|::BodyTypes,
@@ -508,7 +508,7 @@ machine test_body_ast_expr_compat(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -532,15 +532,15 @@ machine test_body_ast_expr_compat(
     let psum: |an|::PreparedBodySummary = |prep|::prepare_body_spec(@src[..], prog, @ast, @syms, @tys, |pir|::SpecId { raw: 1 }, mono, @mutable bp);
     let lsum: |an|::LoweredBodySummary = |lfp|::lower_prepared_body_and_drop(@ast, @mutable syms, @mutable tys, @mutable bp, ir);
     ok_parse && rsum.ok && tsum.ok && psum.ok && lsum.ok && ir.ok && syms.expr_count == 0 && tys.expr_count == 0 && bp.expr_count == 0 && bp.const_count == 0
-        && ir.inst_count == 4 && ir.insts[1].op == |fir|::OP_CONST_INT && ir.insts[1].imm == 40 && ir.insts[2].op == |fir|::OP_CONST_INT && ir.insts[2].imm == 2
-        && ir.insts[3].op == |fir|::OP_ADD_TRAP && ir.insts[4].op == |fir|::OP_RETURN
+        && ir.inst_count == 4 && ir.insts[1].op == |psi|::OP_CONST_INT && ir.insts[1].imm == 40 && ir.insts[2].op == |psi|::OP_CONST_INT && ir.insts[2].imm == 2
+        && ir.insts[3].op == |psi|::OP_ADD_TRAP && ir.insts[4].op == |psi|::OP_RETURN
 }
 
 machine test_body_ast_locals_params_assign(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -553,18 +553,18 @@ machine test_body_ast_locals_params_assign(
     let lsum: |an|::LoweredBodySummary = run_body_ast_staged(@src[..], ts, prog, mono, ir, @mutable ast, @mutable syms, @mutable tys, @mutable bp);
     let chk_ok: bool = lsum.ok && ir.ok && |chk|::check_machine(prog, ir, @mutable cs);
     // Places: [1]=a(param), [2]=b(param), [3]=c(local,mut=0), [4]=x(local,mut=1)
-    chk_ok && lsum.dropped_frontend_tables && syms.expr_count == 0 && tys.expr_count == 0 && bp.expr_count == 0 && bp.const_count == 0 && ir.ret_type == |fir|::TY_U32
-        && ir.place_count == 4 && ir.places[1].kind == |fir|::PLACE_PARAM && ir.places[1].type_id == |fir|::TY_U32 && ir.places[2].kind == |fir|::PLACE_PARAM
-        && ir.places[2].type_id == |fir|::TY_U32 && ir.places[3].kind == |fir|::PLACE_LOCAL && ir.places[3].mutable_flag == 0 && ir.places[3].type_id == |fir|::TY_U32
-        && ir.places[4].kind == |fir|::PLACE_LOCAL && ir.places[4].mutable_flag == 1 && ir.places[4].type_id == |fir|::TY_U32 && ir.inst_count >= 12
-        && ir.inst_count < 1024 && ir.insts[ir.inst_count].op == |fir|::OP_RETURN
+    chk_ok && lsum.dropped_frontend_tables && syms.expr_count == 0 && tys.expr_count == 0 && bp.expr_count == 0 && bp.const_count == 0 && ir.ret_type == |psi|::TY_U32
+        && ir.place_count == 4 && ir.places[1].kind == |psi|::PLACE_PARAM && ir.places[1].type_id == |psi|::TY_U32 && ir.places[2].kind == |psi|::PLACE_PARAM
+        && ir.places[2].type_id == |psi|::TY_U32 && ir.places[3].kind == |psi|::PLACE_LOCAL && ir.places[3].mutable_flag == 0 && ir.places[3].type_id == |psi|::TY_U32
+        && ir.places[4].kind == |psi|::PLACE_LOCAL && ir.places[4].mutable_flag == 1 && ir.places[4].type_id == |psi|::TY_U32 && ir.inst_count >= 12
+        && ir.inst_count < 1024 && ir.insts[ir.inst_count].op == |psi|::OP_RETURN
 }
 
 machine test_body_ast_void_machine(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -575,7 +575,7 @@ machine test_body_ast_void_machine(
     mutable bp: |pir|::BodyPrepared;
     mutable cs: |cst|::CheckState;
     let ls: |an|::LoweredBodySummary = run_body_ast_staged(@s_void[..], ts, prog, mono, ir, @mutable ast, @mutable syms, @mutable tys, @mutable bp);
-    ls.ok && ir.ok && ir.ret_type == |fir|::TY_UNIT && ir.inst_count > 0 && ir.inst_count < 1024 && ir.insts[ir.inst_count].op == |fir|::OP_RETURN
+    ls.ok && ir.ok && ir.ret_type == |psi|::TY_UNIT && ir.inst_count > 0 && ir.inst_count < 1024 && ir.insts[ir.inst_count].op == |psi|::OP_RETURN
         && ir.insts[ir.inst_count].arg0 == 0 && |chk|::check_machine(prog, ir, @mutable cs)
 }
 
@@ -583,7 +583,7 @@ machine test_body_ast_u8_ret(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -594,7 +594,7 @@ machine test_body_ast_u8_ret(
     mutable bp: |pir|::BodyPrepared;
     mutable cs: |cst|::CheckState;
     let ls: |an|::LoweredBodySummary = run_body_ast_staged(@s_u8[..], ts, prog, mono, ir, @mutable ast, @mutable syms, @mutable tys, @mutable bp);
-    ls.ok && ir.ok && ir.ret_type == |fir|::TY_U8 && ir.insts[1].type_id == |fir|::TY_U8 && ir.insts[3].type_id == |fir|::TY_U8 && |chk|::check_machine(
+    ls.ok && ir.ok && ir.ret_type == |psi|::TY_U8 && ir.insts[1].type_id == |psi|::TY_U8 && ir.insts[3].type_id == |psi|::TY_U8 && |chk|::check_machine(
         prog,
         ir,
         @mutable cs
@@ -605,7 +605,7 @@ machine test_body_ast_drop5_blk(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -632,7 +632,7 @@ machine test_body_ast_drop5_blk(
     let t3: |an|::TypedBodySummary = |tc|::typecheck_body(@s_blk[..], prog, @ast3, @syms3, @mutable tys3);
     let pr3: |an|::PreparedBodySummary = |prep|::prepare_body_spec(@s_blk[..], prog, @ast3, @syms3, @tys3, |pir|::SpecId { raw: 1 }, mono, @mutable bp3);
     let ls3: |an|::LoweredBodySummary = |lfp|::lower_prepared_body_and_drop(@ast3, @mutable syms3, @mutable tys3, @mutable bp3, ir);
-    p3 && r3.ok && t3.ok && pr3.ok && ls3.ok && ir.ok && ir.place_count == 2 && ir.ret_type == |fir|::TY_U32
+    p3 && r3.ok && t3.ok && pr3.ok && ls3.ok && ir.ok && ir.place_count == 2 && ir.ret_type == |psi|::TY_U32
 }
 
 machine expect_bast_res_err(
@@ -641,7 +641,7 @@ machine expect_bast_res_err(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -667,7 +667,7 @@ machine expect_bast_staged_err(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -683,7 +683,7 @@ machine test_body_ast_neg_res_twins(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -713,7 +713,7 @@ machine test_body_ast_neg_type_parse_twins(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -752,7 +752,7 @@ machine test_mono_runtime_val_aliases_and_impl_regions(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -805,7 +805,7 @@ machine test_mono_runtime_val_aliases_and_impl_regions(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> bool
         terminates?
     {
@@ -820,7 +820,7 @@ public trait LowerTests {
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     )
         crashes? Trap
         terminates?;
@@ -830,7 +830,7 @@ public data LowerTestFn = machine(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) crashes? Trap terminates?;
 
 public machine with_lower_arenas<const Test: LowerTestFn>()
@@ -840,7 +840,7 @@ public machine with_lower_arenas<const Test: LowerTestFn>()
     mutable ts: |lex|::TokenStream;
     mutable prog: |pops|::ProgramArena;
     mutable mono: |mcor|::MonoTable;
-    mutable ir: |fir|::FlatIR;
+    mutable ir: |psi|::TerminalMachine;
     Test(@mutable ts, @mutable prog, @mutable mono, @mutable ir);
 }
 
@@ -866,7 +866,7 @@ machine lower_lifecycle_example(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -879,7 +879,7 @@ machine lower_add_consts(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -892,7 +892,7 @@ machine lower_params_locals_assign(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -905,7 +905,7 @@ machine lower_void_machine(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -918,7 +918,7 @@ machine lower_neg_immutable_assign(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -931,7 +931,7 @@ machine lower_borrowed_assignment(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -944,7 +944,7 @@ machine lower_neg_unknown_and_mismatch(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -957,7 +957,7 @@ machine lower_track_a_layouts_recasts_and_qual_pred(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -970,7 +970,7 @@ machine lower_track_a_recasts_and_plans(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -983,7 +983,7 @@ machine lower_track_a_r3_remediation(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -996,7 +996,7 @@ machine lower_blocks_param(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1009,7 +1009,7 @@ machine lower_shadowed_imported_data_rec_lit(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1022,7 +1022,7 @@ machine lower_body_ast_expr_compat(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1035,7 +1035,7 @@ machine lower_body_ast_locals_params_assign(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1048,7 +1048,7 @@ machine lower_body_ast_void_machine(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1061,7 +1061,7 @@ machine lower_body_ast_u8_ret(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1074,7 +1074,7 @@ machine lower_body_ast_drop5_blk(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1087,7 +1087,7 @@ machine lower_body_ast_neg_res_twins(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1100,7 +1100,7 @@ machine lower_body_ast_neg_type_parse_twins(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1113,7 +1113,7 @@ machine lower_m3_track_b_and_hooks(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1126,7 +1126,7 @@ machine test_checked_asm_cfg_and_twins(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -1153,7 +1153,7 @@ machine lower_mono_runtime_val_aliases_and_impl_regions(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1166,7 +1166,7 @@ machine test_layouts_and_foreign_contracts(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -1212,7 +1212,7 @@ machine lower_checked_asm_cfg_and_twins(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1225,7 +1225,7 @@ machine lower_layouts_and_foreign_contracts(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1238,7 +1238,7 @@ machine test_data_reqs_invokes_and_aliases(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -1293,7 +1293,7 @@ machine lower_data_reqs_invokes_and_aliases(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1306,7 +1306,7 @@ machine test_resources_borrows_and_slices(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -1368,7 +1368,7 @@ machine lower_resources_borrows_and_slices(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1381,7 +1381,7 @@ machine test_wave8b_contracts_and_indexing(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 ) -> bool
     terminates?
 {
@@ -1442,7 +1442,7 @@ machine lower_wave8b_contracts_and_indexing(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1455,7 +1455,7 @@ machine lower_contract_arithmetic_precedence(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1480,7 +1480,7 @@ machine lower_index_arithmetic_precedence(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1505,7 +1505,7 @@ machine lower_signed_field_index(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1530,7 +1530,7 @@ machine lower_deep_record_invariants(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1555,7 +1555,7 @@ machine lower_record_length_contract(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1581,7 +1581,7 @@ machine lower_nested_record_actual(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1606,7 +1606,7 @@ machine lower_arithmetic_policy_contracts(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1624,7 +1624,7 @@ machine lower_arithmetic_policy_contracts(
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
-        ir: @mutable |fir|::FlatIR
+        ir: @mutable |psi|::TerminalMachine
     ) -> bool
         terminates?
     {
@@ -1646,7 +1646,7 @@ machine lower_signed_slice_length_contract(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1678,7 +1678,7 @@ machine lower_borrowed_field_contract_carrier(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1704,7 +1704,7 @@ machine lower_reborrowed_field_contract(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1729,7 +1729,7 @@ machine lower_case_contract_carrier_identity(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1745,7 +1745,7 @@ machine lower_mutable_sum_argument_case_contract(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1778,7 +1778,7 @@ machine lower_slice_length_after_argument_call(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1803,7 +1803,7 @@ machine lower_linear_argument_postcondition(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1824,7 +1824,7 @@ machine lower_deep_record_initializer(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1845,7 +1845,7 @@ machine lower_qualified_domain_membership(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1871,7 +1871,7 @@ machine lower_contract_wrapping_arithmetic(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1888,14 +1888,14 @@ machine lower_contract_wrapping_arithmetic(
     let invalid_did: u64 = find_last_machine_did(prog);
     require_true(lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs));
     machine has_wrapping_add(
-        ir: @|fir|::FlatIR,
+        ir: @|psi|::TerminalMachine,
         i: u64
     ) -> bool
         terminates?
     {
         transition {
-            i >= |fir|::MAX_INSTS || i > ir.inst_count -> false,
-            i < |fir|::MAX_INSTS && ir.insts[i].op == |fir|::OP_ADD_TRAP && ir.insts[i].imm == |fir|::ARITH_WRAP -> true,
+            i >= |psi|::MAX_INSTS || i > ir.inst_count -> false,
+            i < |psi|::MAX_INSTS && ir.insts[i].op == |psi|::OP_ADD_TRAP && ir.insts[i].imm == |psi|::ARITH_WRAP -> true,
             _ -> has_wrapping_add(ir, i + 1)
         }
     }
@@ -1905,7 +1905,7 @@ machine lower_contract_indexed_record_field(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1926,7 +1926,7 @@ machine lower_array_case_payload_index(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1947,7 +1947,7 @@ machine lower_cast_after_contract_projection(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1968,7 +1968,7 @@ machine lower_contract_helper_qualified_formal(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -1989,7 +1989,7 @@ machine lower_qualified_constructor_projection(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -2016,7 +2016,7 @@ machine lower_gated_const_parameter_scope(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -2037,7 +2037,7 @@ machine lower_projected_borrow_result_contract(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -2058,7 +2058,7 @@ machine lower_dereferenced_borrow_result_contract(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -2079,7 +2079,7 @@ machine lower_selected_const_index_leaf(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
     _mono: @mutable |mcor|::MonoTable,
-    ir: @mutable |fir|::FlatIR
+    ir: @mutable |psi|::TerminalMachine
 )
     satisfies LowerTests::run
     crashes? Trap
@@ -2097,19 +2097,19 @@ machine lower_selected_const_index_leaf(
     selected.arg_count = 1;
     selected.arg_kinds[0] = |arena|::GPARAM_CONST;
     selected.arg_consts[0] = 3;
-    |fir|::reset_flat_ir(ir);
+    |psi|::reset_terminal_machine(ir);
     let value: |lcor|::ExprResult = |llfp|::lower_contract_index_sub(@src[..], prog, @clause, 1, 6, owner, 0, 6, @selected, ir);
-    require_true(value.val_id > 0 && value.val_id < |fir|::MAX_VALS && value.type_id == |fir|::TY_U64 && ir.ok);
-    let def: u64 = match value.val_id > 0 && value.val_id < |fir|::MAX_VALS {
+    require_true(value.val_id > 0 && value.val_id < |psi|::MAX_VALS && value.type_id == |psi|::TY_U64 && ir.ok);
+    let def: u64 = match value.val_id > 0 && value.val_id < |psi|::MAX_VALS {
         true -> ir.vals[value.val_id].def_inst,
         _ -> 0
     };
-    let const_ok: bool = match def > 0 && def < |fir|::MAX_INSTS {
-        true -> ir.insts[def].op == |fir|::OP_CONST_INT && ir.insts[def].imm == 3,
+    let const_ok: bool = match def > 0 && def < |psi|::MAX_INSTS {
+        true -> ir.insts[def].op == |psi|::OP_CONST_INT && ir.insts[def].imm == 3,
         _ -> false
     };
     require_true(const_ok);
-    |fir|::reset_flat_ir(ir);
+    |psi|::reset_terminal_machine(ir);
     selected.arg_count = 0;
     let missing: |lcor|::ExprResult = |llfp|::lower_contract_index_sub(@src[..], prog, @clause, 1, 6, owner, 0, 6, @selected, ir);
     require_true(missing.val_id == 0 && !ir.ok);
