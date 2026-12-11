@@ -1,0 +1,179 @@
+// Runtime binding inventory validation, foreign locator classification, and
+// deterministic canonical sorting for registered test plans.
+// Mirrors `source-rust/subsystems/compiler/build/planning/registered_tests/plan/bindings.rs`.
+// Receipt presence status (`bindings.rs::describe_with!`).
+public const INVENTORY_OK: u8 = 0u8;
+public const INVENTORY_NO_RUNTIME_RECEIPT: u8 = 1u8;
+public const INVENTORY_LOST_PSI_INVENTORY: u8 = 2u8;
+public const INVENTORY_ERR_CAPACITY: u8 = 3u8;
+
+// Binding settlement mechanism tags (`bindings.rs`).
+public const BINDING_PROVIDER_MACHINE: u8 = 1u8;
+public const BINDING_BUILTIN: u8 = 2u8;
+public const BINDING_FIXED_ACTIVATION: u8 = 3u8;
+public const BINDING_SYSCALL: u8 = 4u8;
+public const BINDING_COMPONENT: u8 = 5u8;
+public const BINDING_IMPORT_PE_BY_NAME: u8 = 6u8;
+public const BINDING_IMPORT_PE_BY_ORDINAL: u8 = 7u8;
+public const BINDING_IMPORT_ELF_VERSIONED: u8 = 8u8;
+public const BINDING_IMPORT_MACHO_DYLIB: u8 = 9u8;
+public const BINDING_IMPORT_WASM: u8 = 10u8;
+public const BINDING_COMPILER_IMPORT: u8 = 11u8;
+public const BINDING_TABLE_BYTE_OFFSET: u8 = 12u8;
+
+// Mirrors `bindings.rs::describe_with!` precondition guard.
+public machine validate_binding_inventory_receipt(
+    has_runtime: bool,
+    has_artifact: bool
+) -> u8 {
+    match !has_runtime {
+        true -> INVENTORY_NO_RUNTIME_RECEIPT,
+        _ ->
+            match !has_artifact {
+                true -> INVENTORY_LOST_PSI_INVENTORY,
+                _ -> INVENTORY_OK
+            }
+    }
+}
+
+public data BindingInventoryRow [copy] {
+    program_fingerprint: u64;
+    boundary_id: u32;
+    mechanism: u8;
+    target_id: u64;
+    secondary_id: u64;
+}
+
+public data CollectBindingsOutcome [copy] {
+    status: u8;
+    count: u64;
+    is_none: bool;
+}
+
+machine binding_less(
+    a: BindingInventoryRow,
+    b: BindingInventoryRow
+) -> bool {
+    match a.program_fingerprint < b.program_fingerprint {
+        true -> true,
+        _ ->
+            match a.program_fingerprint > b.program_fingerprint {
+                true -> false,
+                _ ->
+                    match a.boundary_id < b.boundary_id {
+                        true -> true,
+                        _ ->
+                            match a.boundary_id > b.boundary_id {
+                                true -> false,
+                                _ ->
+                                    match a.mechanism < b.mechanism {
+                                        true -> true,
+                                        _ ->
+                                            match a.mechanism > b.mechanism {
+                                                true -> false,
+                                                _ ->
+                                                    match a.target_id < b.target_id {
+                                                        true -> true,
+                                                        _ ->
+                                                            match a.target_id > b.target_id {
+                                                                true -> false,
+                                                                _ -> a.secondary_id < b.secondary_id
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine sort_bindings(
+    rows: @mutable [BindingInventoryRow],
+    n: u64,
+    i: u64
+)
+    requires n <= rows.length && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            insert_row(rows, i);
+            sort_bindings(rows, n, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+
+    machine insert_row(
+        rs: @mutable [BindingInventoryRow],
+        j: u64
+    )
+        requires j < rs.length
+        terminates by j
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: u64 = j - 1u64;
+                match binding_less(rs[j], rs[prev]) {
+                    true -> {
+                        let tmp: BindingInventoryRow = rs[prev];
+                        rs[prev] = rs[j];
+                        rs[j] = tmp;
+                        insert_row(rs, prev)
+                    },
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Mirrors `bindings.rs::describe_with!`: checks runtime/artifact receipts,
+// copies root + component binding entries, sorts deterministically, and flags
+// `"bindings: none"` when empty.
+public machine collect_binding_inventory(
+    has_runtime: bool,
+    has_artifact: bool,
+    raw_bindings: @[BindingInventoryRow],
+    out: @mutable [BindingInventoryRow]
+) -> CollectBindingsOutcome {
+    let st: u8 = validate_binding_inventory_receipt(has_runtime, has_artifact);
+    match st != INVENTORY_OK {
+        true -> CollectBindingsOutcome { status: st, count: 0u64, is_none: true },
+        _ ->
+            match raw_bindings.length > out.length {
+                true -> CollectBindingsOutcome { status: INVENTORY_ERR_CAPACITY, count: 0u64, is_none: true },
+                _ -> {
+                    copy_rows(raw_bindings, out, 0u64);
+                    sort_bindings(out, raw_bindings.length, 0u64);
+                    CollectBindingsOutcome {
+                        status: INVENTORY_OK,
+                        count: raw_bindings.length,
+                        is_none: raw_bindings.length == 0u64
+                    }
+                }
+            }
+    }
+
+    machine copy_rows(
+        src: @[BindingInventoryRow],
+        dst: @mutable [BindingInventoryRow],
+        idx: u64
+    )
+        requires idx <= src.length && src.length <= dst.length
+        terminates by src.length - idx
+    {
+        transition idx < src.length {
+            true -> {
+                dst[idx] = src[idx];
+                copy_rows(src, dst, idx + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}

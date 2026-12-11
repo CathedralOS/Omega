@@ -1,5 +1,7 @@
+use bindings_inventory.omg as bi;
 use file_observations.omg as fo;
 use plan_and_wasm.omg as pw;
+use result_assessment.omg as ra;
 
 public trait FileObservationsTests {
     machine run()
@@ -335,4 +337,237 @@ public machine test_engine_planning_wasm_shared_memory_and_trap_stderr()
     let runner_err: [u8; 56] = "Error: failed to run a.wasm\nCaused by:\n  unknown import\n";
     let runner_result: |pw|::WasmtimeTrapClassification = |pw|::classify_wasmtime_trap_stderr(@runner_err[..], 56u64, false);
     require_true(runner_result.status == |pw|::WASMTIME_STDERR_RUNNER_FAILED);
+}
+
+public machine test_process_exit_stream_diffs_and_result_assessment()
+    satisfies FileObservationsTests::run
+    crashes? Trap
+{
+    // 1. Host wait-status & trap presentation (`observations.rs::tests`).
+    let linux_x64_trap: |ra|::ProcessExitObservation = |ra|::trap_presentation(|pw|::TARGET_PROFILE_LINUX_X64);
+    require_true(linux_x64_trap.kind == |ra|::EXIT_OBS_SIGNALED && linux_x64_trap.code_or_signal == 4i32);
+    let arm64_trap: |ra|::ProcessExitObservation = |ra|::trap_presentation(|pw|::TARGET_PROFILE_MACOS_ARM64);
+    require_true(arm64_trap.kind == |ra|::EXIT_OBS_SIGNALED && arm64_trap.code_or_signal == 5i32);
+    let wasm_trap: |ra|::ProcessExitObservation = |ra|::trap_presentation(|pw|::TARGET_PROFILE_WASM32_WASI);
+    require_true(wasm_trap.kind == |ra|::EXIT_OBS_WASM_TRAP);
+    require_true(|ra|::trap_presentation(|pw|::TARGET_PROFILE_UEFI_X64).kind == |ra|::EXIT_OBS_NONE);
+
+    // Numeric completion never accepts a signal or WasmTrap.
+    let sig5: |ra|::ProcessExitObservation = |ra|::ProcessExitObservation { kind: |ra|::EXIT_OBS_SIGNALED, code_or_signal: 5i32 };
+    let term_none: |ra|::ProcessExitObservation = |ra|::ProcessExitObservation { kind: |ra|::EXIT_OBS_TERMINATED, code_or_signal: 0i32 };
+    let exit70: |ra|::ProcessExitObservation = |ra|::ProcessExitObservation { kind: |ra|::EXIT_OBS_EXITED, code_or_signal: 70i32 };
+    let exit212: |ra|::ProcessExitObservation = |ra|::ProcessExitObservation { kind: |ra|::EXIT_OBS_EXITED, code_or_signal: 212i32 };
+    let exit0: |ra|::ProcessExitObservation = |ra|::ProcessExitObservation { kind: |ra|::EXIT_OBS_EXITED, code_or_signal: 0i32 };
+    let exit1: |ra|::ProcessExitObservation = |ra|::ProcessExitObservation { kind: |ra|::EXIT_OBS_EXITED, code_or_signal: 1i32 };
+    let exit_neg44: |ra|::ProcessExitObservation = |ra|::ProcessExitObservation { kind: |ra|::EXIT_OBS_EXITED, code_or_signal: -44i32 };
+
+    require_true(|ra|::matches_host_presentation(sig5, 5i32, true) == |ra|::MATCH_DIFFERS);
+    require_true(|ra|::matches_host_presentation(term_none, -1i32, true) == |ra|::MATCH_DIFFERS);
+    require_true(|ra|::matches_host_presentation(exit70, 70i32, true) == |ra|::MATCH_AGREES);
+    require_true(|ra|::matches_host_presentation(wasm_trap, 0i32, true) == |ra|::MATCH_DIFFERS);
+
+    // Unix low-byte truncation yields MATCH_UNVERIFIED rather than false agreement.
+    require_true(|ra|::matches_host_presentation(exit212, -44i32, true) == |ra|::MATCH_UNVERIFIED);
+    require_true(|ra|::matches_host_presentation(exit212, -44i32, false) == |ra|::MATCH_DIFFERS);
+    require_true(|ra|::matches_host_presentation(exit0, 256i32, true) == |ra|::MATCH_UNVERIFIED);
+    require_true(|ra|::matches_host_presentation(exit1, 256i32, true) == |ra|::MATCH_DIFFERS);
+    require_true(|ra|::matches_host_presentation(exit_neg44, -44i32, false) == |ra|::MATCH_AGREES);
+    require_true(|ra|::matches_host_presentation(exit_neg44, -44i32, true) == |ra|::MATCH_DIFFERS);
+
+    // Crash presentation checks: SIGSEGV (11) rejected, CrashCause::Abort unverified.
+    let sig11: |ra|::ProcessExitObservation = |ra|::ProcessExitObservation { kind: |ra|::EXIT_OBS_SIGNALED, code_or_signal: 11i32 };
+    require_true(|ra|::matches_crash_presentation_for_target(
+        linux_x64_trap,
+        |pw|::TARGET_PROFILE_LINUX_X64,
+        |pw|::TARGET_PROFILE_LINUX_X64,
+        |ra|::CRASH_CAUSE_TRAP
+    ) == |ra|::MATCH_AGREES);
+    require_true(|ra|::matches_crash_presentation_for_target(sig11, |pw|::TARGET_PROFILE_LINUX_X64, |pw|::TARGET_PROFILE_LINUX_X64, |ra|::CRASH_CAUSE_TRAP) == |ra|::MATCH_DIFFERS);
+    require_true(|ra|::matches_crash_presentation_for_target(
+        linux_x64_trap,
+        |pw|::TARGET_PROFILE_LINUX_X64,
+        |pw|::TARGET_PROFILE_LINUX_X64,
+        |ra|::CRASH_CAUSE_ABORT
+    ) == |ra|::MATCH_UNVERIFIED);
+    require_true(|ra|::matches_crash_presentation_for_target(
+        wasm_trap,
+        |pw|::TARGET_PROFILE_WASM32_WASI,
+        |pw|::TARGET_PROFILE_LINUX_X64,
+        |ra|::CRASH_CAUSE_TRAP
+    ) == |ra|::MATCH_AGREES);
+
+    // 2. Native/Psi termination matching (`observation.rs`).
+    let psi_ret: |ra|::PsiTermination = |ra|::PsiTermination {
+        kind: |ra|::PSI_TERM_RETURNED,
+        crash_cause: 0u8,
+        exit_code: 0i32
+    };
+    let psi_exit7: |ra|::PsiTermination = |ra|::PsiTermination {
+        kind: |ra|::PSI_TERM_EXITED,
+        crash_cause: 0u8,
+        exit_code: 7i32
+    };
+    let nat_ret_clean: |ra|::NativeTermination = |ra|::NativeTermination {
+        target_profile: |pw|::TARGET_PROFILE_LINUX_X64,
+        status: exit0,
+        can_exit: false
+    };
+    let nat_ret_can_exit: |ra|::NativeTermination = |ra|::NativeTermination {
+        target_profile: |pw|::TARGET_PROFILE_LINUX_X64,
+        status: exit0,
+        can_exit: true
+    };
+    require_true(|ra|::psi_expect_return(psi_ret) == |ra|::ENGINE_OK);
+    require_true(|ra|::psi_expect_return(psi_exit7) == |ra|::ENGINE_FAILED);
+    require_true(|ra|::native_expect_return(nat_ret_clean) == |ra|::ENGINE_OK);
+    require_true(|ra|::native_expect_return(nat_ret_can_exit) == |ra|::ENGINE_INCOMPLETE);
+    require_true(|ra|::native_matches_psi_termination(nat_ret_clean, psi_ret, |pw|::TARGET_PROFILE_LINUX_X64, true) == |ra|::MATCH_AGREES);
+    require_true(|ra|::native_matches_psi_termination(nat_ret_can_exit, psi_ret, |pw|::TARGET_PROFILE_LINUX_X64, true) == |ra|::MATCH_UNVERIFIED);
+    require_true(|ra|::native_matches_psi_termination(nat_ret_clean, psi_exit7, |pw|::TARGET_PROFILE_LINUX_X64, true) == |ra|::MATCH_DIFFERS);
+
+    // 3. Stream byte diffs (`result/streams.rs::tests`).
+    let out_full: [u8; 2] = [255u8, 66u8];
+    let out_short: [u8; 1] = [255u8];
+    let err_full: [u8; 2] = [33u8, 10u8];
+    let err_short: [u8; 1] = [33u8];
+    let sd_eq: |ra|::StreamDiff = |ra|::first_stream_difference(@out_full[..], @err_full[..], @out_full[..], @err_full[..]);
+    require_true(!sd_eq.differs);
+    let sd_out: |ra|::StreamDiff = |ra|::first_stream_difference(@out_full[..], @err_full[..], @out_short[..], @err_short[0u64..0u64]);
+    require_true(sd_out.differs && sd_out.stream == |ra|::STREAM_STDOUT && sd_out.offset == 1u64);
+    let sd_err: |ra|::StreamDiff = |ra|::first_stream_difference(@out_full[..], @err_full[..], @out_full[..], @err_short[..]);
+    require_true(sd_err.differs && sd_err.stream == |ra|::STREAM_STDERR && sd_err.offset == 1u64);
+
+    // 4. Full observation comparison & dual-engine assessment (`result.rs`).
+    let empty_pool: [u8; 1] = [0u8];
+    let empty_files: [|fo|::ObservedFileEntry; 1] = [|fo|::ObservedFileEntry { path: |fo|::ByteSpan { start: 0u64, len: 0u64 }, kind: |fo|::FILE_OBS_ABSENT, content: |fo|::ByteSpan { start: 0u64, len: 0u64 } }];
+    let cmp_ok: |ra|::CompareObservationsResult = |ra|::compare_observations(
+        psi_ret,
+        @out_full[..],
+        @err_full[..],
+        @empty_pool[..],
+        @empty_files[0u64..0u64],
+        nat_ret_clean,
+        @out_full[..],
+        @err_full[..],
+        @empty_pool[..],
+        @empty_files[0u64..0u64],
+        |pw|::TARGET_PROFILE_LINUX_X64,
+        true
+    );
+    require_true(cmp_ok.verdict == |ra|::OBS_CMP_AGREES);
+
+    // Unverified termination still reports stream diff first if streams differ (`result.rs`).
+    let cmp_unver_stream: |ra|::CompareObservationsResult = |ra|::compare_observations(
+        psi_ret,
+        @out_full[..],
+        @err_full[..],
+        @empty_pool[..],
+        @empty_files[0u64..0u64],
+        nat_ret_can_exit,
+        @out_short[..],
+        @err_full[..],
+        @empty_pool[..],
+        @empty_files[0u64..0u64],
+        |pw|::TARGET_PROFILE_LINUX_X64,
+        true
+    );
+    require_true(cmp_unver_stream.verdict == |ra|::OBS_CMP_STDOUT_DIFFERS && cmp_unver_stream.diff_offset == 1u64);
+
+    // Unverified termination with matching streams/files reports OBS_CMP_TERMINATION_UNVERIFIED.
+    let cmp_unver: |ra|::CompareObservationsResult = |ra|::compare_observations(
+        psi_ret,
+        @out_full[..],
+        @err_full[..],
+        @empty_pool[..],
+        @empty_files[0u64..0u64],
+        nat_ret_can_exit,
+        @out_full[..],
+        @err_full[..],
+        @empty_pool[..],
+        @empty_files[0u64..0u64],
+        |pw|::TARGET_PROFILE_LINUX_X64,
+        true
+    );
+    require_true(cmp_unver.verdict == |ra|::OBS_CMP_TERMINATION_UNVERIFIED);
+
+    // Assessment matrix (`result.rs::assess`).
+    let a_ok: |ra|::AssessmentOutcome = |ra|::assess_registered_test(
+        |ra|::ENGINE_OK,
+        true,
+        |ra|::ENGINE_OK,
+        |pw|::EXECUTION_MODE_COMPARE,
+        true,
+        |ra|::OBS_CMP_AGREES
+    );
+    require_true(!a_ok.failed && a_ok.psi_passed && a_ok.native_passed && !a_ok.has_unavailable);
+    let a_cmp_fail: |ra|::AssessmentOutcome = |ra|::assess_registered_test(
+        |ra|::ENGINE_OK,
+        true,
+        |ra|::ENGINE_OK,
+        |pw|::EXECUTION_MODE_COMPARE,
+        true,
+        |ra|::OBS_CMP_STDOUT_DIFFERS
+    );
+    require_true(a_cmp_fail.failed && a_cmp_fail.compare_verdict == |ra|::OBS_CMP_STDOUT_DIFFERS);
+    let a_avail_unavail: |ra|::AssessmentOutcome = |ra|::assess_registered_test(
+        |ra|::ENGINE_OK,
+        true,
+        |ra|::ENGINE_UNAVAILABLE,
+        |pw|::EXECUTION_MODE_AVAILABLE,
+        false,
+        |ra|::OBS_CMP_AGREES
+    );
+    require_true(!a_avail_unavail.failed && a_avail_unavail.psi_passed && a_avail_unavail.has_unavailable);
+    let a_all_unavail: |ra|::AssessmentOutcome = |ra|::assess_registered_test(
+        |ra|::ENGINE_UNAVAILABLE,
+        true,
+        |ra|::ENGINE_UNAVAILABLE,
+        |pw|::EXECUTION_MODE_AVAILABLE,
+        false,
+        |ra|::OBS_CMP_AGREES
+    );
+    require_true(a_all_unavail.failed && a_all_unavail.has_unavailable);
+}
+
+public machine test_binding_inventory_receipt_and_canonical_order()
+    satisfies FileObservationsTests::run
+    crashes? Trap
+{
+    require_true(|bi|::validate_binding_inventory_receipt(false, false) == |bi|::INVENTORY_NO_RUNTIME_RECEIPT);
+    require_true(|bi|::validate_binding_inventory_receipt(true, false) == |bi|::INVENTORY_LOST_PSI_INVENTORY);
+    require_true(|bi|::validate_binding_inventory_receipt(true, true) == |bi|::INVENTORY_OK);
+
+    let raw: [|bi|::BindingInventoryRow; 3] = [
+        |bi|::BindingInventoryRow {
+            program_fingerprint: 200u64,
+            boundary_id: 2u32,
+            mechanism: |bi|::BINDING_SYSCALL,
+            target_id: 60u64,
+            secondary_id: 0u64
+        },
+        |bi|::BindingInventoryRow {
+            program_fingerprint: 100u64,
+            boundary_id: 5u32,
+            mechanism: |bi|::BINDING_IMPORT_ELF_VERSIONED,
+            target_id: 1u64,
+            secondary_id: 2u64
+        },
+        |bi|::BindingInventoryRow {
+            program_fingerprint: 100u64,
+            boundary_id: 1u32,
+            mechanism: |bi|::BINDING_PROVIDER_MACHINE,
+            target_id: 7u64,
+            secondary_id: 0u64
+        }
+    ];
+    mutable out: [|bi|::BindingInventoryRow; 4];
+    let ok: |bi|::CollectBindingsOutcome = |bi|::collect_binding_inventory(true, true, @raw[..], @mutable out[..]);
+    require_true(ok.status == |bi|::INVENTORY_OK && ok.count == 3u64 && !ok.is_none);
+    require_true(out[0u64].program_fingerprint == 100u64 && out[0u64].boundary_id == 1u32);
+    require_true(out[1u64].program_fingerprint == 100u64 && out[1u64].boundary_id == 5u32);
+    require_true(out[2u64].program_fingerprint == 200u64 && out[2u64].boundary_id == 2u32);
+
+    // Empty bindings list reports `is_none = true` ("bindings: none").
+    let empty_ok: |bi|::CollectBindingsOutcome = |bi|::collect_binding_inventory(true, true, @raw[0u64..0u64], @mutable out[..]);
+    require_true(empty_ok.status == |bi|::INVENTORY_OK && empty_ok.count == 0u64 && empty_ok.is_none);
 }
