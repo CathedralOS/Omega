@@ -547,10 +547,10 @@ fn value_equality_transport_bridges_conjunction_and_negated_boolean_inequality()
     );
 
     // Boolean-value + integer-equality/disequality conjunction (logic_hazard_timing pattern):
-    // `((val == true /\ a == 2) \/ (val == false /\ (a < 2 \/ 2 < a)))` proves
-    // `flag == false` when `flag == !(val == (a == 2))`.
+    // `((boolean_input == true /\ a == 2) \/ (boolean_input == false /\ (a < 2 \/ 2 < a)))` proves
+    // `flag == false` when `flag == !(boolean_input == (a == 2))`.
     let v5 = ValueId::new(5).unwrap();
-    let val = ScalarTerm::value(v5, ScalarType::Boolean);
+    let boolean_input = ScalarTerm::value(v5, ScalarType::Boolean);
     let ctx2 = PropositionContext::from_value_types([
         (v1, ScalarType::Integer(i32_ty)),
         (v4, ScalarType::Boolean),
@@ -563,18 +563,18 @@ fn value_equality_transport_bridges_conjunction_and_negated_boolean_inequality()
         flag.clone(),
         ScalarTerm::BooleanNot {
             operand: Box::new(ScalarTerm::BooleanEqual {
-                left: Box::new(val.clone()),
+                left: Box::new(boolean_input.clone()),
                 right: Box::new(a_eq_2),
             }),
         },
     );
     let hazard_prem = Proposition::Disjunction(vec![
         Proposition::Conjunction(vec![
-            Proposition::Equal(val.clone(), ScalarTerm::boolean(true)),
+            Proposition::Equal(boolean_input.clone(), ScalarTerm::boolean(true)),
             Proposition::Equal(a.clone(), two_lit.clone()),
         ]),
         Proposition::Conjunction(vec![
-            Proposition::Equal(val, ScalarTerm::boolean(false)),
+            Proposition::Equal(boolean_input, ScalarTerm::boolean(false)),
             Proposition::Disjunction(vec![
                 Proposition::LessThan(a.clone(), two_lit.clone()),
                 Proposition::LessThan(two_lit, a),
@@ -602,7 +602,7 @@ fn value_equality_transport_bridges_conjunction_and_negated_boolean_inequality()
         std::slice::from_ref(&hazard_def),
         &hazard_proof,
     )
-    .expect("mixed boolean/equality/disequality disjunction proves (val != (a == 2)) == false");
+    .expect("mixed boolean/equality/disequality disjunction proves (boolean_input != (a == 2)) == false");
     assert_eq!(
         proof_evidence_assumption_closure(&hazard_checked.arena, &hazard_checked.proof_evidence)
             .len(),
@@ -917,13 +917,13 @@ fn shift_left_with_opaque_unit_value_preserves_compositional_transport() {
     let v_b = ValueId::new(2).unwrap();
     let v_bit = ValueId::new(3).unwrap();
     let v_cnt = ValueId::new(4).unwrap();
-    let val = |id| ScalarTerm::value(id, ScalarType::Integer(u32_ty));
+    let integer_term_for = |id| ScalarTerm::value(id, ScalarType::Integer(u32_ty));
     let lit = |n: u128| ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(n)).unwrap();
     let mlit = |n: u128| IntegerMathTerm::literal(IntegerValue::Unsigned(n));
-    let a = val(v_a);
-    let b = val(v_b);
-    let bit = val(v_bit);
-    let cnt = val(v_cnt);
+    let a = integer_term_for(v_a);
+    let b = integer_term_for(v_b);
+    let bit = integer_term_for(v_bit);
+    let cnt = integer_term_for(v_cnt);
     let ctx = PropositionContext::from_value_types([
         (v_a, ScalarType::Integer(u32_ty)),
         (v_b, ScalarType::Integer(u32_ty)),
