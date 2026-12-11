@@ -52,21 +52,25 @@ public machine branch_error_none(
 // checks sortedness in one pass first, only sorting in place when out of order.
 public machine sort_branch_spans_by_instruction(
     rows: @mutable [CheckedBranchSpan]
-)
-    terminates?
-{
-    transition is_sorted(rows, 1u64) {
+) {
+    transition rows.length <= 1u64 {
         true -> {
         },
-        _ -> insertion_sort(rows, 1u64)
+        _ -> {
+            transition is_sorted(rows, 1u64) {
+                true -> {
+                },
+                _ -> insertion_sort(rows, 1u64)
+            }
+        }
     }
 
     machine is_sorted(
         buf: @[CheckedBranchSpan],
         i: u64
     ) -> bool
-        requires i >= 1u64
-        terminates?
+        requires i >= 1u64 && i <= buf.length
+        terminates by buf.length - i
     {
         transition i < buf.length {
             true -> {
@@ -85,7 +89,7 @@ public machine sort_branch_spans_by_instruction(
         key: CheckedBranchSpan
     )
         requires j < buf.length
-        terminates?
+        terminates by j
     {
         transition j > 0u64 {
             true -> {
@@ -110,7 +114,8 @@ public machine sort_branch_spans_by_instruction(
         buf: @mutable [CheckedBranchSpan],
         i: u64
     )
-        terminates?
+        requires i <= buf.length
+        terminates by buf.length - i
     {
         transition i < buf.length {
             true -> {
@@ -128,30 +133,29 @@ public machine sort_branch_spans_by_instruction(
 public machine checked_branches_contains(
     rows: @[CheckedBranchSpan],
     instruction: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition instruction < rows.length {
         true -> {
             transition rows[instruction].instruction == instruction {
                 true -> true,
-                _ -> bsearch(rows, instruction, 0u64, rows.length)
+                _ -> bsearch(rows, instruction, 0u64, rows.length, rows.length)
             }
         },
-        _ -> bsearch(rows, instruction, 0u64, rows.length)
+        _ -> bsearch(rows, instruction, 0u64, rows.length, rows.length)
     }
 
     machine bsearch(
         buf: @[CheckedBranchSpan],
         target: u64,
         lo: u64,
-        hi: u64
+        hi: u64,
+        remaining: u64
     ) -> bool
         requires lo <= hi
         requires hi <= buf.length
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 let cur: u64 = buf[mid].instruction;
@@ -159,8 +163,8 @@ public machine checked_branches_contains(
                     true -> true,
                     _ -> {
                         transition cur < target {
-                            true -> bsearch(buf, target, mid + 1u64, hi),
-                            _ -> bsearch(buf, target, lo, mid)
+                            true -> bsearch(buf, target, mid + 1u64, hi, remaining - 1u64),
+                            _ -> bsearch(buf, target, lo, mid, remaining - 1u64)
                         }
                     }
                 }
@@ -176,9 +180,7 @@ public machine checked_branches_verify_bytes(
     rows: @[CheckedBranchSpan],
     expected_pool: @[u8],
     actual: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition actual.length != function_length {
         true -> VERIFY_BYTES_ERR_LENGTH,
         _ -> check_rows(rows, expected_pool, actual, 0u64)
@@ -197,7 +199,7 @@ public machine checked_branches_verify_bytes(
         requires act_start <= actual_buf.length
         requires len <= actual_buf.length - act_start
         requires k <= len
-        terminates?
+        terminates by len - k
     {
         transition k < len {
             true -> {
@@ -216,7 +218,8 @@ public machine checked_branches_verify_bytes(
         actual_buf: @[u8],
         i: u64
     ) -> u8
-        terminates?
+        requires i <= spans.length
+        terminates by spans.length - i
     {
         transition i < spans.length {
             true -> {

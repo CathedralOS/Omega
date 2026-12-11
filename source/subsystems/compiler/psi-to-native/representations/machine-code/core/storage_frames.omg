@@ -64,7 +64,8 @@ machine restores_descending_loop(
     len: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= restores.length
+    terminates by restores.length - idx
 {
     transition (len < 2u64 || idx >= len - 1u64 || restores.length < 2u64 || idx >= restores.length - 1u64) {
         true -> true,
@@ -83,9 +84,7 @@ public machine validate_frame_unwind(
     released_bytes: u64,
     restores: @[FrameUnwindRestore],
     restore_len: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (red_zone_resident_bytes > frame_size_bytes) {
         true -> false,
         false -> {

@@ -8,8 +8,7 @@ use encoded.omg as enc;
 
 public trait EncodedBodyTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -73,7 +72,6 @@ machine sample_fingerprint(
 public machine test_issuer_and_encoded_function_body()
     satisfies EncodedBodyTests::run
     crashes? Trap
-    terminates?
 {
     let issuer: |iss|::EncodingIssuer = |iss|::encoder();
     require_true(|iss|::issuer_is_valid(issuer));
@@ -117,7 +115,6 @@ public machine test_issuer_and_encoded_function_body()
 public machine test_encoded_entries()
     satisfies EncodedBodyTests::run
     crashes? Trap
-    terminates?
 {
     let issuer: |iss|::EncodingIssuer = |iss|::encoder();
     let plan: |pr_be|::CallPlanSummary = |pr_be|::CallPlanSummary {

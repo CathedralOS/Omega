@@ -118,9 +118,7 @@ public data FragmentInstructionOrigin [copy] {
 public machine fragment_plan_function(
     functions: @[FunctionFragment],
     machine: u64
-) -> |lay|::OptIndex
-    terminates?
-{
+) -> |lay|::OptIndex {
     match machine > 0u64 && (machine -1u64) < functions.length {
         true -> {
             let idx: u64 =
@@ -139,7 +137,7 @@ public machine fragment_plan_function(
         i: u64
     ) -> |lay|::OptIndex
         requires i <= functions.length
-        terminates?
+        terminates by functions.length - i
     {
         transition i < functions.length {
             true ->
@@ -159,9 +157,7 @@ public machine fragment_instruction_span(
     blocks: @[FunctionFragmentBlockSpan],
     spans: @[FunctionFragmentInstructionSpan],
     instruction_id: u32
-) -> |lay|::OptIndex
-    terminates?
-{
+) -> |lay|::OptIndex {
     let b_start: u64 = fragment.blocks.start;
     let b_end: u64 = fragment.blocks.end;
     match b_start <= b_end && b_end <= blocks.length {
@@ -196,7 +192,7 @@ public machine fragment_instruction_span(
         bi: u64
     ) -> |lay|::OptIndex
         requires bi <= fb.length
-        terminates?
+        terminates by fb.length - bi
     {
         transition bi < fb.length {
             true -> {
@@ -225,7 +221,7 @@ public machine fragment_instruction_span(
     ) -> |lay|::OptIndex
         requires cur <= end
         requires end <= spans.length
-        terminates?
+        terminates by end - cur
     {
         transition cur < end {
             true ->
@@ -242,9 +238,7 @@ public machine fragment_instruction_span(
 public machine fragment_origin_block(
     blocks: @[FragmentBlockOrigin],
     block_id: u32
-) -> |lay|::OptIndex
-    terminates?
-{
+) -> |lay|::OptIndex {
     let probe: u64 = block_id as u64;
     match probe < blocks.length && blocks[probe].id == block_id {
         true -> |lay|::OptIndex { found: true, index: probe },
@@ -258,7 +252,8 @@ public machine fragment_origin_block(
     ) -> |lay|::OptIndex
         requires i <=
         blocks.length
-        terminates?
+        terminates by
+        blocks.length - i
     {
         transition i < blocks.length {
             true ->
