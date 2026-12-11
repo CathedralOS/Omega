@@ -56,7 +56,10 @@ mod tests {
             .lines()
             .filter_map(|line| {
                 let (tag, case) = line.trim().split_once(" -> candidate(tag, \"")?;
-                Some((tag.parse::<u8>().unwrap(), case.strip_suffix("\")").unwrap()))
+                Some((
+                    tag.parse::<u8>().unwrap(),
+                    case.strip_suffix("\")").unwrap(),
+                ))
             })
             .collect();
         assert_eq!(catalog.len(), Optimization::ALL.len());
