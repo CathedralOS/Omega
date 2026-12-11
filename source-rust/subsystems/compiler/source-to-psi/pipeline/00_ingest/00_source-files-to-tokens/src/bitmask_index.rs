@@ -1226,10 +1226,10 @@ fn clear_range_in_chunk(
     starts: &mut u64,
     pending_end: &mut usize,
 ) {
-    let lo = clear_from.max(chunk_start) - chunk_start;
-    let hi = clear_to.min(chunk_end) - chunk_start;
-    if lo < hi {
-        *starts &= !bit_range(lo, hi);
+    let first_bit_offset = clear_from.max(chunk_start) - chunk_start;
+    let end_bit_offset = clear_to.min(chunk_end) - chunk_start;
+    if first_bit_offset < end_bit_offset {
+        *starts &= !bit_range(first_bit_offset, end_bit_offset);
     }
     if clear_to > chunk_end && clear_to > *pending_end {
         *pending_end = clear_to;
@@ -1250,43 +1250,49 @@ fn scan_tail_chunk(
 ) -> Result<(u64, u64, u64, u64), LexError> {
     let bytes = source.as_bytes();
 
-    // Step 1: Determine exact `pos` where the first new token in `[chunk_start..chunk_end)` begins,
+    // Step 1: Determine exact `byte_offset` where the first new token in `[chunk_start..chunk_end)` begins,
     // handling any token that started before `chunk_start` and extends into this chunk.
-    let mut pos = if *pending_end > chunk_start {
+    let mut byte_offset = if *pending_end > chunk_start {
         if *pending_end >= chunk_end {
             return Ok((0, 0, 0, 0));
         }
         *pending_end
     } else if prev_mm == 1 {
-        let prev_pos = chunk_start - 1;
-        let mut sc = ByteScanner::at(source, prev_pos + 1);
-        let _ = sc.scan_token(prev_pos, bytes[prev_pos])?;
-        if sc.offset >= chunk_end {
-            *pending_end = sc.offset;
+        let previous_byte_offset = chunk_start - 1;
+        let mut scanner = ByteScanner::at(source, previous_byte_offset + 1);
+        let _ = scanner.scan_token(previous_byte_offset, bytes[previous_byte_offset])?;
+        if scanner.offset >= chunk_end {
+            *pending_end = scanner.offset;
             return Ok((0, 0, 0, 0));
         }
-        sc.offset.max(chunk_start)
+        scanner.offset.max(chunk_start)
     } else if prev_ws == 1 && matches!(bytes[chunk_start], b' ' | b'\t' | b'\r' | b'\n') {
-        let mut p = chunk_start + 1;
-        while p < chunk_end && matches!(bytes[p], b' ' | b'\t' | b'\r' | b'\n') {
-            p += 1;
+        let mut continuation_byte_offset = chunk_start + 1;
+        while continuation_byte_offset < chunk_end
+            && matches!(
+                bytes[continuation_byte_offset],
+                b' ' | b'\t' | b'\r' | b'\n'
+            )
+        {
+            continuation_byte_offset += 1;
         }
-        if p >= chunk_end {
+        if continuation_byte_offset >= chunk_end {
             return Ok((0, 1, 0, 0));
         }
-        p
+        continuation_byte_offset
     } else if prev_ident == 1 {
         // Check cross-chunk raw-string refusal (`r` at chunk_start - 1 followed by `"` or `#..."`).
         if matches!(bytes[chunk_start], b'"' | b'#') {
-            let mut tok_start = chunk_start - 1;
-            while tok_start > 0 && is_identifier_continue(bytes[tok_start - 1]) {
-                tok_start -= 1;
+            let mut token_start_offset = chunk_start - 1;
+            while token_start_offset > 0 && is_identifier_continue(bytes[token_start_offset - 1]) {
+                token_start_offset -= 1;
             }
-            if tok_start == chunk_start - 1 && bytes[tok_start] == b'r' {
-                let sc = ByteScanner::at(source, chunk_start);
-                if let Some(raw_end) = sc.raw_quote_end() {
+            if token_start_offset == chunk_start - 1 && bytes[token_start_offset] == b'r' {
+                let scanner = ByteScanner::at(source, chunk_start);
+                if let Some(raw_string_end_offset) = scanner.raw_quote_end() {
                     return Err(LexError::outside_lexical_profile(Span::new(
-                        tok_start, raw_end,
+                        token_start_offset,
+                        raw_string_end_offset,
                     )));
                 }
             }
@@ -1294,27 +1300,29 @@ fn scan_tail_chunk(
         if is_identifier_continue(bytes[chunk_start])
             || matches!(bytes[chunk_start], b'.' | b'+' | b'-')
         {
-            let mut tok_start = chunk_start - 1;
-            while tok_start > 0 && is_identifier_continue(bytes[tok_start - 1]) {
-                tok_start -= 1;
+            let mut token_start_offset = chunk_start - 1;
+            while token_start_offset > 0 && is_identifier_continue(bytes[token_start_offset - 1]) {
+                token_start_offset -= 1;
             }
-            if bytes[tok_start].is_ascii_digit() {
-                let mut sc = ByteScanner::at(source, tok_start + 1);
-                sc.scan_number(bytes[tok_start]);
-                if sc.offset >= chunk_end {
-                    *pending_end = sc.offset;
+            if bytes[token_start_offset].is_ascii_digit() {
+                let mut scanner = ByteScanner::at(source, token_start_offset + 1);
+                scanner.scan_number(bytes[token_start_offset]);
+                if scanner.offset >= chunk_end {
+                    *pending_end = scanner.offset;
                     return Ok((0, 0, 0, 0));
                 }
-                sc.offset.max(chunk_start)
+                scanner.offset.max(chunk_start)
             } else if is_identifier_continue(bytes[chunk_start]) {
-                let mut p = chunk_start + 1;
-                while p < chunk_end && is_identifier_continue(bytes[p]) {
-                    p += 1;
+                let mut continuation_byte_offset = chunk_start + 1;
+                while continuation_byte_offset < chunk_end
+                    && is_identifier_continue(bytes[continuation_byte_offset])
+                {
+                    continuation_byte_offset += 1;
                 }
-                if p >= chunk_end {
+                if continuation_byte_offset >= chunk_end {
                     return Ok((0, 0, 1, 0));
                 }
-                p
+                continuation_byte_offset
             } else {
                 chunk_start
             }
@@ -1325,36 +1333,36 @@ fn scan_tail_chunk(
         chunk_start
     };
 
-    // Step 2: Scan tokens starting in `[pos..chunk_end)` with `ByteScanner`.
+    // Step 2: Scan tokens starting in `[byte_offset..chunk_end)` with `ByteScanner`.
     let mut starts = 0u64;
-    let mut last_tok_start = chunk_end;
+    let mut last_token_start_offset = chunk_end;
     let mut last_kind = TokenKind::Whitespace;
-    let mut sc = ByteScanner::at(source, pos);
+    let mut scanner = ByteScanner::at(source, byte_offset);
 
-    while pos < chunk_end {
-        starts |= 1u64 << (pos - chunk_start);
-        last_tok_start = pos;
-        let first = bytes[pos];
-        sc.offset = pos + 1;
+    while byte_offset < chunk_end {
+        starts |= 1u64 << (byte_offset - chunk_start);
+        last_token_start_offset = byte_offset;
+        let first = bytes[byte_offset];
+        scanner.offset = byte_offset + 1;
         last_kind = if first == b'"' {
-            sc.scan_quoted_validate(pos)?;
+            scanner.scan_quoted_validate(byte_offset)?;
             TokenKind::StringLiteral
         } else {
-            sc.scan_token(pos, first)?
+            scanner.scan_token(byte_offset, first)?
         };
-        pos = sc.offset;
+        byte_offset = scanner.offset;
     }
 
-    if pos > chunk_end {
-        *pending_end = pos;
+    if byte_offset > chunk_end {
+        *pending_end = byte_offset;
         return Ok((starts, 0, 0, 0));
     }
 
-    // `pos == chunk_end`: compute carry flags from the last token that ended exactly at `chunk_end`.
+    // `byte_offset == chunk_end`: compute carry flags from the last token that ended exactly at `chunk_end`.
     let mut new_ws = 0u64;
     let mut new_ident = 0u64;
     let mut new_mm = 0u64;
-    if last_tok_start < chunk_end {
+    if last_token_start_offset < chunk_end {
         let last_byte = bytes[chunk_end - 1];
         match last_kind {
             TokenKind::Whitespace => new_ws = 1,
@@ -1364,7 +1372,7 @@ fn scan_tail_chunk(
                 }
             }
             TokenKind::Punctuation(_) => {
-                if last_tok_start + 1 == chunk_end && is_maybe_multi_byte(last_byte) {
+                if last_token_start_offset + 1 == chunk_end && is_maybe_multi_byte(last_byte) {
                     new_mm = 1;
                 }
             }
