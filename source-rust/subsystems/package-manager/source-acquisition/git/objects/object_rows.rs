@@ -8,7 +8,7 @@
 // rejects `.gitmodules` manifests when projecting package source trees.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GitTreeEntry {
@@ -47,8 +47,9 @@ pub(crate) struct GitBlobBytes {
 
 impl GitBlobBytes {
     pub(crate) fn empty() -> Self {
+        static EMPTY: OnceLock<Arc<Vec<u8>>> = OnceLock::new();
         Self {
-            batch: Arc::new(Vec::new()),
+            batch: Arc::clone(EMPTY.get_or_init(|| Arc::new(Vec::new()))),
             start: 0,
             end: 0,
         }
@@ -60,31 +61,39 @@ impl GitBlobBytes {
 }
 
 impl GitTreeEntry {
-    pub(crate) fn validate_blob_entry(&self) -> Result<(), crate::source_acquisition::error::SourceResolveError> {
+    pub(crate) fn validate_blob_entry(
+        &self,
+    ) -> Result<(), crate::source_acquisition::error::SourceResolveError> {
         if let GitTreeEntryKind::Gitlink = self.kind {
-            return Err(crate::source_acquisition::error::SourceResolveError::GitSubmodulesUnsupported {
-                edges: vec![crate::source_acquisition::error::GitSubmoduleEdge {
-                    path: self.relative_path.clone(),
-                    commit: Some(self.oid.clone()),
-                }],
-            });
+            return Err(
+                crate::source_acquisition::error::SourceResolveError::GitSubmodulesUnsupported {
+                    edges: vec![crate::source_acquisition::error::GitSubmoduleEdge {
+                        path: self.relative_path.clone(),
+                        commit: Some(self.oid.clone()),
+                    }],
+                },
+            );
         }
         Ok(())
     }
 
-    pub(crate) fn validate_source_entry(&self) -> Result<(), crate::source_acquisition::error::SourceResolveError> {
+    pub(crate) fn validate_source_entry(
+        &self,
+    ) -> Result<(), crate::source_acquisition::error::SourceResolveError> {
         self.validate_blob_entry()?;
         if self
             .relative_bytes
             .split(|byte| *byte == b'/')
             .any(|component| component.eq_ignore_ascii_case(b".gitmodules"))
         {
-            return Err(crate::source_acquisition::error::SourceResolveError::GitSubmodulesUnsupported {
-                edges: vec![crate::source_acquisition::error::GitSubmoduleEdge {
-                    path: self.relative_path.clone(),
-                    commit: None,
-                }],
-            });
+            return Err(
+                crate::source_acquisition::error::SourceResolveError::GitSubmodulesUnsupported {
+                    edges: vec![crate::source_acquisition::error::GitSubmoduleEdge {
+                        path: self.relative_path.clone(),
+                        commit: None,
+                    }],
+                },
+            );
         }
         Ok(())
     }

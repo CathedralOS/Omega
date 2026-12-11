@@ -1,0 +1,729 @@
+// Portable Git tree path validation, symlink containment, and `git ls-tree` entry
+// classification, ported 1:1 from
+// source-rust/subsystems/package-manager/source-acquisition/git/objects/{tree.rs, object_rows.rs}.
+//
+// Validates paths in a single zero-allocation component pass (enforcing Windows forbidden
+// characters, trailing dots/spaces, and reserved device names) and tracks sorted order
+// during listing ingest so canonical listings skip re-sorting.
+
+public const GIT_OK: u64 = 0u64;
+public const ERR_EMPTY_OR_EDGE_SLASH: u64 = 1u64;
+public const ERR_BACKSLASH: u64 = 2u64;
+public const ERR_TRAVERSAL_COMPONENT: u64 = 3u64;
+public const ERR_GIT_METADATA: u64 = 4u64;
+public const ERR_FORBIDDEN_CHAR: u64 = 5u64;
+public const ERR_TRAILING_DOT_SPACE: u64 = 6u64;
+public const ERR_RESERVED_DEVICE: u64 = 7u64;
+public const ERR_TOO_DEEP: u64 = 8u64;
+public const ERR_SYMLINK_ESCAPE: u64 = 9u64;
+public const ERR_UNSUPPORTED_ENTRY: u64 = 10u64;
+public const ERR_DUPLICATE_PATH: u64 = 11u64;
+public const ERR_SUBMODULE_UNSUPPORTED: u64 = 12u64;
+public const ERR_TOO_MANY_FILES: u64 = 13u64;
+public const ERR_TOO_MANY_BYTES: u64 = 14u64;
+
+public const KIND_TREE: u64 = 1u64;
+public const KIND_FILE: u64 = 2u64;
+public const KIND_EXEC_FILE: u64 = 3u64;
+public const KIND_SYMLINK: u64 = 4u64;
+public const KIND_GITLINK: u64 = 5u64;
+
+public data GitPath32 [copy] {
+    bytes: [u8; 32];
+    len: u64;
+}
+
+public data GitEntryRow [copy] {
+    path: GitPath32;
+    kind: u64;
+    size: u64;
+    oid_tag: u64;
+}
+
+public data TreeIngestResult [copy] {
+    err: u64;
+    entry_count: u64;
+    total_blob_bytes: u64;
+    already_sorted: bool;
+    sort_calls: u64;
+    header_vec_allocs: u64;
+    empty_arc_allocs: u64;
+}
+
+public machine empty_git_path(
+) -> GitPath32 {
+    GitPath32 {
+        bytes: [
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 0u64
+    }
+}
+
+machine to_upper(
+    b: u8
+) -> u8 {
+    transition (b >= 97u8 && b <= 122u8) {
+        true -> {
+            b - 32u8
+        },
+        false -> b
+    }
+}
+
+machine is_forbidden_win_char(
+    b: u8
+) -> bool {
+    b < 32u8 || b == 60u8 || b == 62u8 || b == 58u8 || b == 34u8 || b == 124u8 || b == 63u8 || b == 42u8
+}
+
+machine is_dot_git(
+    src: @[u8; 32],
+    start: u64,
+    end: u64
+) -> bool {
+    transition (start <= end && end <= 32u64 && end - start == 4u64 && start <= 28u64) {
+        true -> {
+            src[start] == 46u8 && to_upper(src[start + 1u64]) == 71u8 && to_upper(src[start + 2u64]) == 73u8 && to_upper(src[start + 3u64]) == 84u8
+        },
+        false -> false
+    }
+}
+
+public machine is_dot_gitmodules(
+    src: @[u8; 32],
+    start: u64,
+    end: u64
+) -> bool {
+    transition (start <= end && end <= 32u64 && end - start == 11u64 && start <= 21u64) {
+        true -> {
+            src[start] == 46u8 && to_upper(src[start + 1u64]) == 71u8 && to_upper(src[start + 2u64]) == 73u8 && to_upper(src[start + 3u64]) == 84u8
+                && to_upper(src[start + 4u64]) == 77u8 && to_upper(src[start + 5u64]) == 79u8 && to_upper(src[start + 6u64]) == 68u8 && to_upper(src[start + 7u64]) == 85u8
+                && to_upper(src[start + 8u64]) == 76u8 && to_upper(src[start + 9u64]) == 69u8 && to_upper(src[start + 10u64]) == 83u8
+        },
+        false -> false
+    }
+}
+
+machine find_dot_loop(
+    src: @[u8; 32],
+    idx: u64,
+    end: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < end && end <= 32u64) {
+        true -> {
+            transition (src[idx] == 46u8) {
+                true -> idx,
+                false -> find_dot_loop(src, idx + 1u64, end, rem - 1u64)
+            }
+        },
+        false -> end
+    }
+}
+
+machine is_reserved_device_stem(
+    src: @[u8; 32],
+    start: u64,
+    stem_end: u64
+) -> bool {
+    transition (start <= stem_end && stem_end <= 32u64) {
+        true -> {
+            let slen: u64 = stem_end - start;
+            transition (slen == 3u64 && start <= 29u64) {
+                true -> {
+                    let c0: u8 = to_upper(src[start]);
+                    let c1: u8 = to_upper(src[start + 1u64]);
+                    let c2: u8 = to_upper(src[start + 2u64]);
+                    (c0 == 67u8 && c1 == 79u8 && c2 == 78u8) || (c0 == 80u8 && c1 == 82u8 && c2 == 78u8) || (c0 == 65u8 && c1 == 85u8 && c2 == 88u8)
+                        || (c0 == 78u8 && c1 == 85u8 && c2 == 76u8)
+                },
+                false -> {
+                    transition (slen == 4u64 && start <= 28u64) {
+                        true -> {
+                            let c0: u8 = to_upper(src[start]);
+                            let c1: u8 = to_upper(src[start + 1u64]);
+                            let c2: u8 = to_upper(src[start + 2u64]);
+                            let c3: u8 = src[start + 3u64];
+                            let is_com: bool = c0 == 67u8 && c1 == 79u8 && c2 == 77u8;
+                            let is_lpt: bool = c0 == 76u8 && c1 == 80u8 && c2 == 84u8;
+                            (is_com || is_lpt) && c3 >= 49u8 && c3 <= 57u8
+                        },
+                        false -> {
+                            transition (slen == 6u64 && start <= 26u64) {
+                                true -> {
+                                    to_upper(src[start]) == 67u8 && to_upper(src[start + 1u64]) == 79u8 && to_upper(src[start + 2u64]) == 78u8
+                                        && to_upper(src[start + 3u64]) == 73u8 && to_upper(src[start + 4u64]) == 78u8 && src[start + 5u64] == 36u8
+                                },
+                                false -> {
+                                    transition (slen == 7u64 && start <= 25u64) {
+                                        true -> {
+                                            to_upper(src[start]) == 67u8 && to_upper(src[start + 1u64]) == 79u8 && to_upper(src[start + 2u64]) == 78u8
+                                                && to_upper(src[start + 3u64]) == 79u8 && to_upper(src[start + 4u64]) == 85u8 && to_upper(src[start + 5u64]) == 84u8
+                                                && src[start + 6u64] == 36u8
+                                        },
+                                        false -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> false
+    }
+}
+
+machine check_forbidden_loop(
+    src: @[u8; 32],
+    idx: u64,
+    end: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < end && end <= 32u64) {
+        true -> {
+            transition (is_forbidden_win_char(src[idx])) {
+                true -> true,
+                false -> check_forbidden_loop(src, idx + 1u64, end, rem - 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+public machine validate_portable_component(
+    src: @[u8; 32],
+    start: u64,
+    end: u64
+) -> u64 {
+    transition (start < end && end <= 32u64) {
+        true -> {
+            let clen: u64 = end - start;
+            transition (check_forbidden_loop(src, start, end, clen)) {
+                true -> ERR_FORBIDDEN_CHAR,
+                false -> {
+                    let last: u8 = src[end - 1u64];
+                    transition (last == 46u8 || last == 32u8) {
+                        true -> ERR_TRAILING_DOT_SPACE,
+                        false -> {
+                            let stem_end: u64 = find_dot_loop(src, start, end, clen);
+                            transition (is_reserved_device_stem(src, start, stem_end)) {
+                                true -> ERR_RESERVED_DEVICE,
+                                false -> GIT_OK
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> ERR_TRAVERSAL_COMPONENT
+    }
+}
+
+machine has_byte_loop(
+    src: @[u8; 32],
+    needle: u8,
+    idx: u64,
+    end: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < end && end <= 32u64) {
+        true -> {
+            transition (src[idx] == needle) {
+                true -> true,
+                false -> has_byte_loop(src, needle, idx + 1u64, end, rem - 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+machine find_slash_loop(
+    src: @[u8; 32],
+    idx: u64,
+    end: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < end && end <= 32u64) {
+        true -> {
+            transition (src[idx] == 47u8) {
+                true -> idx,
+                false -> find_slash_loop(src, idx + 1u64, end, rem - 1u64)
+            }
+        },
+        false -> end
+    }
+}
+
+machine is_dot_or_dotdot(
+    src: @[u8; 32],
+    start: u64,
+    end: u64
+) -> bool {
+    transition (start < end && end <= 32u64) {
+        true -> {
+            let clen: u64 = end - start;
+            transition (clen == 1u64) {
+                true -> {
+                    src[start] == 46u8
+                },
+                false -> {
+                    transition (clen == 2u64 && start <= 30u64) {
+                        true -> {
+                            src[start] == 46u8 && src[start + 1u64] == 46u8
+                        },
+                        false -> false
+                    }
+                }
+            }
+        },
+        false -> false
+    }
+}
+
+machine sat_sub1(
+    v: u64
+) -> u64 {
+    transition (v > 0u64) {
+        true -> {
+            v - 1u64
+        },
+        false -> 0u64
+    }
+}
+
+machine sat_diff(
+    hi: u64,
+    lo: u64
+) -> u64 {
+    transition (hi >= lo) {
+        true -> {
+            hi - lo
+        },
+        false -> 0u64
+    }
+}
+
+machine advance_cursor(
+    seg_end: u64,
+    end: u64
+) -> u64 {
+    transition (seg_end < end && seg_end < 32u64) {
+        true -> {
+            seg_end + 1u64
+        },
+        false -> seg_end
+    }
+}
+
+machine clamp32(
+    v: u64
+) -> u64 {
+    transition (v <= 32u64) {
+        true -> v,
+        false -> 32u64
+    }
+}
+
+machine clamp16_u64(
+    v: u64
+) -> u64 {
+    transition (v <= 16u64) {
+        true -> v,
+        false -> 16u64
+    }
+}
+
+machine sort_calls_for(
+    sorted: bool,
+    count: u64
+) -> u64 {
+    transition (sorted || count <= 1u64) {
+        true -> 0u64,
+        false -> 1u64
+    }
+}
+
+machine blob_add_size(
+    whole_tree: bool,
+    kind: u64,
+    size: u64
+) -> u64 {
+    transition (whole_tree && kind != KIND_TREE) {
+        true -> size,
+        false -> 0u64
+    }
+}
+
+machine check_next_sorted(
+    rows: @[GitEntryRow; 16],
+    idx: u64,
+    sorted: bool,
+    cur: GitPath32
+) -> bool {
+    transition (idx == 0u64) {
+        true -> true,
+        false -> {
+            transition (idx < 16u64) {
+                true -> {
+                    sorted && cmp_git_path(rows[idx - 1u64].path, cur) == 0u64
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine validate_git_path_loop(
+    src: @[u8; 32],
+    cursor: u64,
+    end: u64,
+    components: u64,
+    max_depth: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || cursor >= end || end > 32u64) {
+        true -> {
+            let depth: u64 = sat_sub1(components);
+            transition (depth > max_depth) {
+                true -> ERR_TOO_DEEP,
+                false -> GIT_OK
+            }
+        },
+        false -> {
+            let seg_end: u64 = find_slash_loop(src, cursor, end, end - cursor);
+            transition (seg_end <= cursor || seg_end > end || is_dot_or_dotdot(src, cursor, seg_end)) {
+                true -> ERR_TRAVERSAL_COMPONENT,
+                false -> {
+                    transition (is_dot_git(src, cursor, seg_end)) {
+                        true -> ERR_GIT_METADATA,
+                        false -> {
+                            let cerr: u64 = validate_portable_component(src, cursor, seg_end);
+                            transition (cerr != GIT_OK) {
+                                true -> cerr,
+                                false -> {
+                                    transition (components < 64u64) {
+                                        true -> {
+                                            transition (seg_end < end) {
+                                                true -> validate_git_path_loop(src, seg_end + 1u64, end, components + 1u64, max_depth, rem - 1u64),
+                                                false -> validate_git_path_loop(src, seg_end, end, components + 1u64, max_depth, rem - 1u64)
+                                            }
+                                        },
+                                        false -> ERR_TOO_DEEP
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_git_path(
+    path: GitPath32,
+    max_depth: u64
+) -> u64 {
+    transition (path.len == 0u64 || path.len > 32u64 || path.bytes[0u64] == 47u8 || path.bytes[path.len - 1u64] == 47u8) {
+        true -> ERR_EMPTY_OR_EDGE_SLASH,
+        false -> {
+            transition (has_byte_loop(@path.bytes, 92u8, 0u64, path.len, path.len)) {
+                true -> ERR_BACKSLASH,
+                false -> validate_git_path_loop(@path.bytes, 0u64, path.len, 0u64, max_depth, path.len)
+            }
+        }
+    }
+}
+
+public machine count_slashes_loop(
+    src: @[u8; 32],
+    idx: u64,
+    end: u64,
+    acc: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < end && end <= 32u64 && acc < 32u64) {
+        true -> {
+            transition (src[idx] == 47u8) {
+                true -> count_slashes_loop(src, idx + 1u64, end, acc + 1u64, rem - 1u64),
+                false -> count_slashes_loop(src, idx + 1u64, end, acc, rem - 1u64)
+            }
+        },
+        false -> acc
+    }
+}
+
+machine validate_symlink_loop(
+    src: @[u8; 32],
+    cursor: u64,
+    end: u64,
+    depth: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || cursor >= end || end > 32u64) {
+        true -> GIT_OK,
+        false -> {
+            let seg_end: u64 = find_slash_loop(src, cursor, end, end - cursor);
+            transition (seg_end <= end) {
+                true -> {
+                    let clen: u64 = sat_diff(seg_end, cursor);
+                    let next_cur: u64 = advance_cursor(seg_end, end);
+                    transition (clen == 0u64 || (clen == 1u64 && src[cursor] == 46u8)) {
+                        true -> validate_symlink_loop(src, next_cur, end, depth, rem - 1u64),
+                        false -> {
+                            transition (clen == 2u64 && cursor <= 30u64 && src[cursor] == 46u8 && src[cursor + 1u64] == 46u8) {
+                                true -> {
+                                    transition (depth == 0u64) {
+                                        true -> ERR_SYMLINK_ESCAPE,
+                                        false -> validate_symlink_loop(src, next_cur, end, depth - 1u64, rem - 1u64)
+                                    }
+                                },
+                                false -> {
+                                    transition (is_dot_git(src, cursor, seg_end)) {
+                                        true -> ERR_GIT_METADATA,
+                                        false -> {
+                                            let cerr: u64 = validate_portable_component(src, cursor, seg_end);
+                                            transition (cerr != GIT_OK) {
+                                                true -> cerr,
+                                                false -> {
+                                                    transition (depth < 64u64) {
+                                                        true -> validate_symlink_loop(src, next_cur, end, depth + 1u64, rem - 1u64),
+                                                        false -> ERR_TOO_DEEP
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> GIT_OK
+            }
+        }
+    }
+}
+
+public machine validate_git_symlink_target(
+    link: GitPath32,
+    target: GitPath32
+) -> u64 {
+    transition (target.len == 0u64 || target.len > 32u64 || target.bytes[0u64] == 47u8 || has_byte_loop(@target.bytes, 0u8, 0u64, target.len, target.len)) {
+        true -> ERR_EMPTY_OR_EDGE_SLASH,
+        false -> {
+            transition (has_byte_loop(@target.bytes, 92u8, 0u64, target.len, target.len)) {
+                true -> ERR_BACKSLASH,
+                false -> {
+                    let link_len: u64 = clamp32(link.len);
+                    let start_depth: u64 = count_slashes_loop(@link.bytes, 0u64, link_len, 0u64, link_len);
+                    validate_symlink_loop(@target.bytes, 0u64, target.len, start_depth, target.len)
+                }
+            }
+        }
+    }
+}
+
+public machine cmp_git_path_loop(
+    a: @[u8; 32],
+    a_len: u64,
+    b: @[u8; 32],
+    b_len: u64,
+    idx: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= a_len || idx >= b_len || idx >= 32u64) {
+        true -> {
+            transition (a_len < b_len) {
+                true -> 0u64,
+                false -> {
+                    transition (a_len == b_len) {
+                        true -> 1u64,
+                        false -> 2u64
+                    }
+                }
+            }
+        },
+        false -> {
+            let ba: u8 = a[idx];
+            let bb: u8 = b[idx];
+            transition (ba < bb) {
+                true -> 0u64,
+                false -> {
+                    transition (ba > bb) {
+                        true -> 2u64,
+                        false -> cmp_git_path_loop(a, a_len, b, b_len, idx + 1u64, rem - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine cmp_git_path(
+    a: GitPath32,
+    b: GitPath32
+) -> u64 {
+    cmp_git_path_loop(@a.bytes, a.len, @b.bytes, b.len, 0u64, 32u64)
+}
+
+machine ingest_entries_loop(
+    rows: @[GitEntryRow; 16],
+    idx: u64,
+    rem: u64,
+    max_entries: u64,
+    max_bytes: u64,
+    max_depth: u64,
+    whole_tree: bool,
+    blob_bytes: u64,
+    sorted: bool
+) -> TreeIngestResult
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= 16u64) {
+        true ->
+            TreeIngestResult {
+                err: GIT_OK,
+                entry_count: idx,
+                total_blob_bytes: blob_bytes,
+                already_sorted: sorted,
+                sort_calls: sort_calls_for(sorted, idx),
+                header_vec_allocs: 0u64,
+                empty_arc_allocs: 0u64
+            },
+        false -> {
+            let row: GitEntryRow = rows[idx];
+            transition (whole_tree && row.kind == KIND_GITLINK) {
+                true ->
+                    TreeIngestResult {
+                        err: ERR_SUBMODULE_UNSUPPORTED,
+                        entry_count: idx,
+                        total_blob_bytes: blob_bytes,
+                        already_sorted: sorted,
+                        sort_calls: 0u64,
+                        header_vec_allocs: 0u64,
+                        empty_arc_allocs: 0u64
+                    },
+                false -> {
+                    let perr: u64 = validate_git_path(row.path, max_depth);
+                    transition (perr != GIT_OK) {
+                        true ->
+                            TreeIngestResult {
+                                err: perr,
+                                entry_count: idx,
+                                total_blob_bytes: blob_bytes,
+                                already_sorted: sorted,
+                                sort_calls: 0u64,
+                                header_vec_allocs: 0u64,
+                                empty_arc_allocs: 0u64
+                            },
+                        false -> {
+                            transition (idx + 1u64 > max_entries) {
+                                true ->
+                                    TreeIngestResult {
+                                        err: ERR_TOO_MANY_FILES,
+                                        entry_count: idx,
+                                        total_blob_bytes: blob_bytes,
+                                        already_sorted: sorted,
+                                        sort_calls: 0u64,
+                                        header_vec_allocs: 0u64,
+                                        empty_arc_allocs: 0u64
+                                    },
+                                false -> {
+                                    let add_size: u64 = blob_add_size(whole_tree, row.kind, row.size);
+                                    transition (add_size > max_bytes || blob_bytes > max_bytes - add_size) {
+                                        true ->
+                                            TreeIngestResult {
+                                                err: ERR_TOO_MANY_BYTES,
+                                                entry_count: idx,
+                                                total_blob_bytes: blob_bytes,
+                                                already_sorted: sorted,
+                                                sort_calls: 0u64,
+                                                header_vec_allocs: 0u64,
+                                                empty_arc_allocs: 0u64
+                                            },
+                                        false -> {
+                                            let next_sorted: bool = check_next_sorted(rows, idx, sorted, row.path);
+                                            ingest_entries_loop(
+                                                rows,
+                                                idx + 1u64,
+                                                rem - 1u64,
+                                                max_entries,
+                                                max_bytes,
+                                                max_depth,
+                                                whole_tree,
+                                                blob_bytes + add_size,
+                                                next_sorted
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine ingest_git_tree_entries(
+    rows: @[GitEntryRow; 16],
+    count: u64,
+    max_entries: u64,
+    max_bytes: u64,
+    max_depth: u64,
+    whole_tree: bool
+) -> TreeIngestResult {
+    let bounded: u64 = clamp16_u64(count);
+    ingest_entries_loop(rows, 0u64, bounded, max_entries, max_bytes, max_depth, whole_tree, 0u64, true)
+}

@@ -242,14 +242,18 @@ fn validate_request_paths(request: &GitTreeProjectionRequest) -> Result<(), Sour
     for path in &request.declaration_paths {
         validate_git_path(path, validation_limits)?;
         let slice = path.as_slice();
-        match unique.binary_search(&slice) {
-            Ok(_) => {
-                return Err(git_tree_invalid(
-                    path,
-                    "declaration path was requested more than once",
-                ));
+        if unique.last().is_none_or(|last| *last < slice) {
+            unique.push(slice);
+        } else {
+            match unique.binary_search(&slice) {
+                Ok(_) => {
+                    return Err(git_tree_invalid(
+                        path,
+                        "declaration path was requested more than once",
+                    ));
+                }
+                Err(position) => unique.insert(position, slice),
             }
-            Err(position) => unique.insert(position, slice),
         }
     }
     if !request.member_tree_path.is_empty() {
@@ -311,19 +315,24 @@ fn project_member(
     };
 
     let mut rows = Vec::new();
-    for entry in graph.entries() {
+    let entries = graph.entries();
+    let slice = if source_prefix.is_empty() {
+        entries
+    } else {
+        let start = entries
+            .partition_point(|entry| entry.relative_bytes.as_slice() < source_prefix.as_slice());
+        &entries[start..]
+    };
+    for entry in slice {
         let projected_path = if source_prefix.is_empty() {
             entry.relative_bytes.as_slice()
         } else if let Some(path) = entry.relative_bytes.strip_prefix(source_prefix.as_slice()) {
             path
         } else {
-            continue;
+            break;
         };
         entry.validate_source_entry()?;
-        let projected_depth = projected_path
-            .split(|byte| *byte == b'/')
-            .count()
-            .saturating_sub(1);
+        let projected_depth = projected_path.iter().filter(|&&byte| byte == b'/').count();
         if projected_depth > limits.max_depth {
             return Err(SourceResolveError::TooDeep {
                 path: git_path_from_bytes(projected_path)?,

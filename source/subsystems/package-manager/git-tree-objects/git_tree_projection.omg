@@ -1,0 +1,223 @@
+// Authenticated Git workspace-member subtree projection using `partition_point` +
+// prefix break on sorted repository tree entries, ported 1:1 from
+// source-rust/subsystems/package-manager/source-acquisition/git/objects/projection.rs.
+
+use git_tree_parser_and_paths.omg as gp;
+
+public data ProjectionResult [copy] {
+    err: u64;
+    projected_count: u64;
+    entries_scanned: u64;
+    first_projected_depth: u64;
+}
+
+machine has_prefix_loop(
+    path: @[u8; 32],
+    prefix: @[u8; 32],
+    idx: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem == 0u64) {
+        true -> true,
+        false -> {
+            transition (idx < 32u64) {
+                true -> {
+                    transition (path[idx] == prefix[idx]) {
+                        true -> has_prefix_loop(path, prefix, idx + 1u64, rem - 1u64),
+                        false -> false
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine path_starts_with(
+    path: |gp|::GitPath32,
+    prefix: |gp|::GitPath32
+) -> bool {
+    transition (prefix.len <= path.len && prefix.len <= 32u64) {
+        true -> has_prefix_loop(@path.bytes, @prefix.bytes, 0u64, prefix.len),
+        false -> false
+    }
+}
+
+// Binary search for the first index where `entries[i].path >= prefix`.
+machine partition_point_loop(
+    entries: @[|gp|::GitEntryRow; 16],
+    lo: u64,
+    hi: u64,
+    prefix: |gp|::GitPath32,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && lo < hi && hi <= 16u64) {
+        true -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition (|gp|::cmp_git_path(entries[mid].path, prefix) == 0u64) {
+                true -> partition_point_loop(entries, mid + 1u64, hi, prefix, rem - 1u64),
+                false -> partition_point_loop(entries, lo, mid, prefix, rem - 1u64)
+            }
+        },
+        false -> lo
+    }
+}
+
+machine count_slashes_from_loop(
+    src: @[u8; 32],
+    idx: u64,
+    end: u64,
+    acc: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < end && end <= 32u64 && acc < 32u64) {
+        true -> {
+            transition (src[idx] == 47u8) {
+                true -> count_slashes_from_loop(src, idx + 1u64, end, acc + 1u64, rem - 1u64),
+                false -> count_slashes_from_loop(src, idx + 1u64, end, acc, rem - 1u64)
+            }
+        },
+        false -> acc
+    }
+}
+
+machine project_slice_loop(
+    entries: @[|gp|::GitEntryRow; 16],
+    idx: u64,
+    total_len: u64,
+    prefix: |gp|::GitPath32,
+    max_entries: u64,
+    max_depth: u64,
+    projected: u64,
+    scanned: u64,
+    first_depth: u64,
+    rem: u64
+) -> ProjectionResult
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= total_len || idx >= 16u64 || scanned >= 1000u64 || projected >= 16u64) {
+        true -> ProjectionResult {
+                err: |gp|::GIT_OK,
+                projected_count: projected,
+                entries_scanned: scanned,
+                first_projected_depth: first_depth
+            },
+        false -> {
+            let entry: |gp|::GitEntryRow = entries[idx];
+            transition (prefix.len > 0u64 && !path_starts_with(entry.path, prefix)) {
+                true -> ProjectionResult {
+                        err: |gp|::GIT_OK,
+                        projected_count: projected,
+                        entries_scanned: scanned + 1u64,
+                        first_projected_depth: first_depth
+                    },
+                false -> {
+                    transition (entry.kind == |gp|::KIND_GITLINK) {
+                        true ->
+                            ProjectionResult {
+                                err: |gp|::ERR_SUBMODULE_UNSUPPORTED,
+                                projected_count: projected,
+                                entries_scanned: scanned + 1u64,
+                                first_projected_depth: first_depth
+                            },
+                        false -> {
+                            transition (prefix.len <= entry.path.len && entry.path.len <= 32u64) {
+                                true -> {
+                                    let depth: u64 = count_slashes_from_loop(@entry.path.bytes, prefix.len, entry.path.len, 0u64, entry.path.len - prefix.len);
+                                    transition (depth > max_depth) {
+                                        true ->
+                                            ProjectionResult {
+                                                err: |gp|::ERR_TOO_DEEP,
+                                                projected_count: projected,
+                                                entries_scanned: scanned + 1u64,
+                                                first_projected_depth: first_depth
+                                            },
+                                        false -> {
+                                            transition (projected + 1u64 > max_entries) {
+                                                true ->
+                                                    ProjectionResult {
+                                                        err: |gp|::ERR_TOO_MANY_FILES,
+                                                        projected_count: projected,
+                                                        entries_scanned: scanned + 1u64,
+                                                        first_projected_depth: first_depth
+                                                    },
+                                                false -> {
+                                                    let next_first_depth: u64 = pick_first_depth(projected, first_depth, depth);
+                                                    project_slice_loop(
+                                                        entries,
+                                                        idx + 1u64,
+                                                        total_len,
+                                                        prefix,
+                                                        max_entries,
+                                                        max_depth,
+                                                        projected + 1u64,
+                                                        scanned + 1u64,
+                                                        next_first_depth,
+                                                        rem - 1u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false ->
+                                    ProjectionResult {
+                                        err: |gp|::ERR_TRAVERSAL_COMPONENT,
+                                        projected_count: projected,
+                                        entries_scanned: scanned + 1u64,
+                                        first_projected_depth: first_depth
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pick_first_depth(
+    projected: u64,
+    existing: u64,
+    candidate: u64
+) -> u64 {
+    transition (projected == 0u64) {
+        true -> candidate,
+        false -> existing
+    }
+}
+
+machine clamp16(
+    v: u64
+) -> u64 {
+    transition (v <= 16u64) {
+        true -> v,
+        false -> 16u64
+    }
+}
+
+public machine project_member_subtree(
+    entries: @[|gp|::GitEntryRow; 16],
+    count: u64,
+    member_prefix: |gp|::GitPath32,
+    max_entries: u64,
+    max_depth: u64
+) -> ProjectionResult {
+    let bounded: u64 = clamp16(count);
+    let start: u64 = partition_point_loop(entries, 0u64, bounded, member_prefix, 6u64);
+    transition (start <= bounded) {
+        true -> project_slice_loop(entries, start, bounded, member_prefix, max_entries, max_depth, 0u64, 0u64, 0u64, bounded - start),
+        false -> ProjectionResult {
+                err: |gp|::GIT_OK,
+                projected_count: 0u64,
+                entries_scanned: 0u64,
+                first_projected_depth: 0u64
+            }
+    }
+}
