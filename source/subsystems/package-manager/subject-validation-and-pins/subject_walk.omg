@@ -1,0 +1,200 @@
+// Iterative O(V + E) closed, reachable, acyclic graph validation over
+// pre-resolved CSR package edge ranges and target indices.
+// Mirrors:
+//   - source-rust/subsystems/package-manager/dependencies/graph/subject/validation/walk.rs
+//   - source-rust/subsystems/package-manager/dependencies/graph/subject/validation/validation.rs
+
+public const MAX_WALK_PACKAGES: u64 = 16u64;
+
+public const WALK_OK: u8 = 0u8;
+public const WALK_ERR_INVALID_GRAPH: u8 = 1u8;
+public const WALK_ERR_CYCLE: u8 = 2u8;
+public const WALK_ERR_UNREACHABLE: u8 = 3u8;
+
+public data PackageEdgeRange [copy] {
+    start_edge: u64;
+    end_edge: u64;
+}
+
+data WalkFrame [copy] {
+    package_index: u64;
+    next_edge: u64;
+    end_edge: u64;
+}
+
+machine walk_dfs_loop(
+    package_count: u64,
+    edge_ranges: @[PackageEdgeRange],
+    edge_targets: @[u64],
+    states: @mutable [u8; 16],
+    stack: @mutable [WalkFrame; 16],
+    stack_depth: u64,
+    visited_count: u64,
+    remaining_steps: u64
+) -> u8
+    requires package_count <= MAX_WALK_PACKAGES && package_count <= edge_ranges.length
+    requires stack_depth <= MAX_WALK_PACKAGES
+    reaches none
+    terminates by remaining_steps
+{
+    match stack_depth == 0u64 {
+        true ->
+            match visited_count == package_count {
+                true -> WALK_OK,
+                false -> WALK_ERR_UNREACHABLE
+            },
+        false ->
+            match remaining_steps == 0u64 {
+                true -> WALK_ERR_INVALID_GRAPH,
+                false -> {
+                    let top_index: u64 = stack_depth - 1u64;
+                    let frame: WalkFrame = stack[top_index];
+                    match frame.next_edge < frame.end_edge {
+                        true ->
+                            match frame.next_edge >= edge_targets.length {
+                                true -> WALK_ERR_INVALID_GRAPH,
+                                false -> {
+                                    let target_index: u64 = edge_targets[frame.next_edge];
+                                    stack[top_index] = WalkFrame {
+                                        package_index: frame.package_index,
+                                        next_edge: frame.next_edge + 1u64,
+                                        end_edge: frame.end_edge
+                                    };
+                                    match target_index >= package_count || target_index >= MAX_WALK_PACKAGES || target_index >= edge_ranges.length {
+                                        true -> WALK_ERR_INVALID_GRAPH,
+                                        false -> {
+                                            let target_state: u8 = states[target_index];
+                                            match target_state == 1u8 {
+                                                true -> WALK_ERR_CYCLE,
+                                                false ->
+                                                    match target_state == 2u8 {
+                                                        true ->
+                                                            walk_dfs_loop(
+                                                                package_count,
+                                                                edge_ranges,
+                                                                edge_targets,
+                                                                states,
+                                                                stack,
+                                                                stack_depth,
+                                                                visited_count,
+                                                                remaining_steps - 1u64
+                                                            ),
+                                                        false -> {
+                                                            let target_range: PackageEdgeRange = edge_ranges[target_index];
+                                                            let next_visited: u64 = match visited_count < MAX_WALK_PACKAGES {
+                                                                true -> visited_count + 1u64,
+                                                                false -> visited_count
+                                                            };
+                                                            match target_range.start_edge > target_range.end_edge || target_range.end_edge > edge_targets.length {
+                                                                true -> WALK_ERR_INVALID_GRAPH,
+                                                                false ->
+                                                                    match target_range.start_edge == target_range.end_edge {
+                                                                        true -> {
+                                                                            states[target_index] = 2u8;
+                                                                            walk_dfs_loop(
+                                                                                package_count,
+                                                                                edge_ranges,
+                                                                                edge_targets,
+                                                                                states,
+                                                                                stack,
+                                                                                stack_depth,
+                                                                                next_visited,
+                                                                                remaining_steps - 1u64
+                                                                            )
+                                                                        },
+                                                                        false ->
+                                                                            match stack_depth >= MAX_WALK_PACKAGES {
+                                                                                true -> WALK_ERR_INVALID_GRAPH,
+                                                                                false -> {
+                                                                                    states[target_index] = 1u8;
+                                                                                    stack[stack_depth] = WalkFrame {
+                                                                                        package_index: target_index,
+                                                                                        next_edge: target_range.start_edge,
+                                                                                        end_edge: target_range.end_edge
+                                                                                    };
+                                                                                    walk_dfs_loop(
+                                                                                        package_count,
+                                                                                        edge_ranges,
+                                                                                        edge_targets,
+                                                                                        states,
+                                                                                        stack,
+                                                                                        stack_depth + 1u64,
+                                                                                        next_visited,
+                                                                                        remaining_steps - 1u64
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                        false ->
+                            match frame.package_index >= MAX_WALK_PACKAGES {
+                                true -> WALK_ERR_INVALID_GRAPH,
+                                false -> {
+                                    states[frame.package_index] = 2u8;
+                                    walk_dfs_loop(package_count, edge_ranges, edge_targets, states, stack, top_index, visited_count, remaining_steps - 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `walk::validate`: verifies that the pre-resolved CSR subject graph is
+// closed, acyclic, and every package is reachable from `root_index`.
+public machine validate_subject_csr_walk(
+    package_count: u64,
+    root_index: u64,
+    edge_ranges: @[PackageEdgeRange],
+    edge_targets: @[u64]
+) -> u8
+    reaches none
+{
+    match package_count == 0u64 || package_count > MAX_WALK_PACKAGES || package_count > edge_ranges.length || root_index >= package_count {
+        true -> WALK_ERR_INVALID_GRAPH,
+        false ->
+            match edge_targets.length == 0u64 {
+                true ->
+                    match package_count == 1u64 {
+                        true -> WALK_OK,
+                        false -> WALK_ERR_UNREACHABLE
+                    },
+                false -> {
+                    let root_range: PackageEdgeRange = edge_ranges[root_index];
+                    match root_range.start_edge > root_range.end_edge || root_range.end_edge > edge_targets.length {
+                        true -> WALK_ERR_INVALID_GRAPH,
+                        false ->
+                            match root_range.start_edge == root_range.end_edge {
+                                true ->
+                                    match package_count == 1u64 {
+                                        true -> WALK_OK,
+                                        false -> WALK_ERR_UNREACHABLE
+                                    },
+                                false -> {
+                                    mutable states: [u8; 16];
+                                    mutable stack: [WalkFrame; 16];
+                                    states[root_index] = 1u8;
+                                    stack[0u64] = WalkFrame {
+                                        package_index: root_index,
+                                        next_edge: root_range.start_edge,
+                                        end_edge: root_range.end_edge
+                                    };
+                                    let step_budget: u64 = match edge_targets.length <= 1000000u64 {
+                                        true -> package_count + edge_targets.length + 1u64,
+                                        false -> 1000000u64
+                                    };
+                                    walk_dfs_loop(package_count, edge_ranges, edge_targets, @mutable states, @mutable stack, 1u64, 1u64, step_budget)
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}

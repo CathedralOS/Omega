@@ -1,5 +1,6 @@
-use subject_validation.omg as sv;
 use git_pin_policy.omg as gpp;
+use subject_validation.omg as sv;
+use subject_walk.omg as sw;
 
 public trait SubjectValidationAndPinsTests {
     machine run()
@@ -600,4 +601,46 @@ public machine test_git_pin_updates_and_exact_revision_policy()
         0u64
     );
     assert_true(r_flt.status == |gpp|::PIN_RES_ERR_OFFLINE_NEEDS_HEX);
+}
+
+public machine test_subject_graph_walk_acyclic_cycle_and_unreachable()
+    satisfies SubjectValidationAndPinsTests::run
+    crashes? Trap
+{
+    // 1. Empty-edges fast path: 1 package ok, 2 packages unreachable.
+    let single_ranges: [|sw|::PackageEdgeRange; 2] = [
+        |sw|::PackageEdgeRange { start_edge: 0u64, end_edge: 0u64 },
+        |sw|::PackageEdgeRange { start_edge: 0u64, end_edge: 0u64 }
+    ];
+    let empty_targets: [u64; 1] = [0u64];
+    assert_true(|sw|::validate_subject_csr_walk(1u64, 0u64, @single_ranges[..], @empty_targets[0u64..0u64]) == |sw|::WALK_OK);
+    assert_true(|sw|::validate_subject_csr_walk(2u64, 0u64, @single_ranges[..], @empty_targets[0u64..0u64]) == |sw|::WALK_ERR_UNREACHABLE);
+
+    // 2. Diamond DAG: 0 -> {1, 2}, 1 -> {3}, 2 -> {3}, 3 -> {} (all 4 reachable, acyclic).
+    let diamond_ranges: [|sw|::PackageEdgeRange; 4] = [
+        |sw|::PackageEdgeRange { start_edge: 0u64, end_edge: 2u64 },
+        |sw|::PackageEdgeRange { start_edge: 2u64, end_edge: 3u64 },
+        |sw|::PackageEdgeRange { start_edge: 3u64, end_edge: 4u64 },
+        |sw|::PackageEdgeRange { start_edge: 4u64, end_edge: 4u64 }
+    ];
+    let diamond_targets: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
+    assert_true(|sw|::validate_subject_csr_walk(4u64, 0u64, @diamond_ranges[..], @diamond_targets[..]) == |sw|::WALK_OK);
+
+    // 3. Cycle: 0 -> 1 -> 2 -> 0.
+    let cycle_ranges: [|sw|::PackageEdgeRange; 3] = [
+        |sw|::PackageEdgeRange { start_edge: 0u64, end_edge: 1u64 },
+        |sw|::PackageEdgeRange { start_edge: 1u64, end_edge: 2u64 },
+        |sw|::PackageEdgeRange { start_edge: 2u64, end_edge: 3u64 }
+    ];
+    let cycle_targets: [u64; 3] = [1u64, 2u64, 0u64];
+    assert_true(|sw|::validate_subject_csr_walk(3u64, 0u64, @cycle_ranges[..], @cycle_targets[..]) == |sw|::WALK_ERR_CYCLE);
+
+    // 4. Unreachable component: 0 -> 1, 2 isolated.
+    let disconnected_ranges: [|sw|::PackageEdgeRange; 3] = [
+        |sw|::PackageEdgeRange { start_edge: 0u64, end_edge: 1u64 },
+        |sw|::PackageEdgeRange { start_edge: 1u64, end_edge: 1u64 },
+        |sw|::PackageEdgeRange { start_edge: 1u64, end_edge: 1u64 }
+    ];
+    let disconnected_targets: [u64; 1] = [1u64];
+    assert_true(|sw|::validate_subject_csr_walk(3u64, 0u64, @disconnected_ranges[..], @disconnected_targets[..]) == |sw|::WALK_ERR_UNREACHABLE);
 }
