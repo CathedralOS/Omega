@@ -1,0 +1,640 @@
+// Stage 05 (`05_prepared-program-to-lowered-psi`) application region
+// retention and synthetic elided-member region binding.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/read/storage/source_records/application_regions.rs`.
+//
+// Adopts a zero-allocation region-free root fast path, direct reverse pushing
+// from a flat CSR children pool (zero per-node Vec allocation), and early
+// non-generic/empty-substitution short-circuits in `bind_elided_member_regions`.
+
+public const REG_OK: u64 = 0u64;
+public const REG_ERR_CYCLE: u64 = 1u64;
+public const REG_ERR_UNADMITTED_POINTEE: u64 = 2u64;
+public const REG_ERR_LIFETIME_ARITY: u64 = 3u64;
+public const REG_ERR_UNSUPPORTED_NODE: u64 = 4u64;
+public const REG_ERR_OUT_OF_RANGE: u64 = 5u64;
+public const REG_ERR_CAPACITY: u64 = 6u64;
+
+public const TYPE_NODE_REGION_FREE: u64 = 0u64;
+public const TYPE_NODE_REFERENCE: u64 = 1u64;
+public const TYPE_NODE_GENERIC: u64 = 2u64;
+public const TYPE_NODE_CONSTRAINED: u64 = 3u64;
+public const TYPE_NODE_SLICE_OR_ARRAY: u64 = 4u64;
+public const TYPE_NODE_UNSUPPORTED: u64 = 5u64;
+
+public const REGION_KIND_NAMED: u64 = 1u64;
+public const REGION_KIND_ELIDED: u64 = 2u64;
+
+public data TypeRefNodeRow [copy] {
+    kind: u64;
+    scope_id: u64;
+    has_lifetime: bool;
+    lifetime_id: u64;
+    declared_lifetime_count: u64;
+    lifetime_start: u64;
+    lifetime_len: u64;
+    child_start: u64;
+    child_len: u64;
+    pointee_admitted: bool;
+}
+
+public data RetainedRegionOut [copy] {
+    kind: u64;
+    ref_idx: u64;
+    slot_or_param_id: u64;
+}
+
+public data PendingFrame [copy] {
+    ref_idx: u64;
+    depth: u64;
+}
+
+public data AncestorEntry [copy] {
+    scope_id: u64;
+    ref_idx: u64;
+}
+
+public data RetainedRegionsOutcome [copy] {
+    status: u64;
+    region_count: u64;
+}
+
+public data SyntheticRegionBinding [copy] {
+    binder_symbol: u64;
+    ref_idx: u64;
+    slot: u64;
+    synthetic_ordinal: u64;
+}
+
+public data SubstitutionRow [copy] {
+    binder_symbol: u64;
+    arg_ref_idx: u64;
+}
+
+public data BindElidedOutcome [copy] {
+    status: u64;
+    binding_count: u64;
+    next_ordinal: u64;
+}
+
+machine ancestor_contains_loop(
+    ancestors: @[AncestorEntry],
+    depth: u64,
+    scope_id: u64,
+    ref_idx: u64,
+    pos: u64
+) -> bool
+    requires depth <= ancestors.length
+    requires pos <= depth
+    terminates by depth - pos
+{
+    match pos == depth {
+        true -> false,
+        false -> {
+            let row: AncestorEntry = ancestors[pos];
+            match row.scope_id == scope_id && row.ref_idx == ref_idx {
+                true -> true,
+                false -> ancestor_contains_loop(ancestors, depth, scope_id, ref_idx, pos + 1u64)
+            }
+        }
+    }
+}
+
+data PushCountOutcome [copy] {
+    ok: bool;
+    new_len: u64;
+}
+
+machine append_named_lifetimes_loop(
+    lifetime_pool: @[u64],
+    start: u64,
+    len: u64,
+    offset: u64,
+    ref_idx: u64,
+    out_regions: @mutable [RetainedRegionOut],
+    out_len: u64
+) -> PushCountOutcome
+    requires start <= lifetime_pool.length
+    requires len <= lifetime_pool.length - start
+    requires offset <= len
+    requires out_len <= out_regions.length
+    ensures result.new_len <= out_regions.length
+    terminates by len - offset
+{
+    match offset == len {
+        true -> PushCountOutcome { ok: true, new_len: out_len },
+        false ->
+            match out_len < out_regions.length {
+                false -> PushCountOutcome { ok: false, new_len: out_len },
+                true -> {
+                    out_regions[out_len] = RetainedRegionOut {
+                        kind: REGION_KIND_NAMED,
+                        ref_idx: ref_idx,
+                        slot_or_param_id: lifetime_pool[start + offset]
+                    };
+                    append_named_lifetimes_loop(lifetime_pool, start, len, offset + 1u64, ref_idx, out_regions, out_len + 1u64)
+                }
+            }
+    }
+}
+
+machine append_elided_slots_loop(
+    ref_idx: u64,
+    elided_count: u64,
+    slot: u64,
+    out_regions: @mutable [RetainedRegionOut],
+    out_len: u64
+) -> PushCountOutcome
+    requires slot <= elided_count
+    requires out_len <= out_regions.length
+    ensures result.new_len <= out_regions.length
+    terminates by elided_count - slot
+{
+    match slot == elided_count {
+        true -> PushCountOutcome { ok: true, new_len: out_len },
+        false ->
+            match out_len < out_regions.length {
+                false -> PushCountOutcome { ok: false, new_len: out_len },
+                true -> {
+                    out_regions[out_len] = RetainedRegionOut {
+                        kind: REGION_KIND_ELIDED,
+                        ref_idx: ref_idx,
+                        slot_or_param_id: slot
+                    };
+                    append_elided_slots_loop(ref_idx, elided_count, slot + 1u64, out_regions, out_len + 1u64)
+                }
+            }
+    }
+}
+
+machine push_children_rev_loop(
+    children_pool: @[u64],
+    start: u64,
+    end: u64,
+    child_depth: u64,
+    pending: @mutable [PendingFrame],
+    sp: u64
+) -> PushCountOutcome
+    requires start <= end
+    requires end <= children_pool.length
+    requires sp <= pending.length
+    ensures result.new_len <= pending.length
+    terminates by end - start
+{
+    match start == end {
+        true -> PushCountOutcome { ok: true, new_len: sp },
+        false ->
+            match sp < pending.length {
+                false -> PushCountOutcome { ok: false, new_len: sp },
+                true -> {
+                    let last: u64 = end - 1u64;
+                    let child_ref: u64 = children_pool[last];
+                    pending[sp] = PendingFrame { ref_idx: child_ref, depth: child_depth };
+                    push_children_rev_loop(children_pool, start, last, child_depth, pending, sp + 1u64)
+                }
+            }
+    }
+}
+
+machine retained_regions_step(
+    nodes: @[TypeRefNodeRow],
+    lifetime_pool: @[u64],
+    children_pool: @[u64],
+    ref_idx: u64,
+    depth: u64,
+    ancestors: @mutable [AncestorEntry],
+    pending: @mutable [PendingFrame],
+    sp: u64,
+    out_regions: @mutable [RetainedRegionOut],
+    out_len: u64,
+    steps: u64
+) -> RetainedRegionsOutcome
+    requires ref_idx < nodes.length
+    requires sp <= pending.length
+    requires out_len <= out_regions.length
+    ensures result.region_count <= out_regions.length
+    terminates by steps
+{
+    match steps == 0u64 {
+        true -> RetainedRegionsOutcome { status: REG_ERR_CAPACITY, region_count: out_len },
+        false -> {
+            let node: TypeRefNodeRow = nodes[ref_idx];
+            match depth <= ancestors.length {
+                false -> RetainedRegionsOutcome { status: REG_ERR_CAPACITY, region_count: out_len },
+                true ->
+                    match ancestor_contains_loop(ancestors, depth, node.scope_id, ref_idx, 0u64) {
+                        true -> RetainedRegionsOutcome { status: REG_ERR_CYCLE, region_count: out_len },
+                        false ->
+                            match node.kind == TYPE_NODE_REGION_FREE {
+                                true -> retained_regions_loop(nodes, lifetime_pool, children_pool, ancestors, pending, sp, out_regions, out_len, steps - 1u64),
+                                false ->
+                                    match depth < ancestors.length {
+                                        false -> RetainedRegionsOutcome { status: REG_ERR_CAPACITY, region_count: out_len },
+                                        true -> {
+                                            ancestors[depth] = AncestorEntry { scope_id: node.scope_id, ref_idx: ref_idx };
+                                            match node.kind == TYPE_NODE_REFERENCE {
+                                                true ->
+                                                    match node.pointee_admitted {
+                                                        false -> RetainedRegionsOutcome { status: REG_ERR_UNADMITTED_POINTEE, region_count: out_len },
+                                                        true -> {
+                                                            let emitted: PushCountOutcome = match node.has_lifetime {
+                                                                true ->
+                                                                    match out_len < out_regions.length {
+                                                                        false -> PushCountOutcome { ok: false, new_len: out_len },
+                                                                        true -> {
+                                                                            out_regions[out_len] = RetainedRegionOut {
+                                                                                kind: REGION_KIND_NAMED,
+                                                                                ref_idx: ref_idx,
+                                                                                slot_or_param_id: node.lifetime_id
+                                                                            };
+                                                                            PushCountOutcome { ok: true, new_len: out_len + 1u64 }
+                                                                        }
+                                                                    },
+                                                                false -> append_elided_slots_loop(ref_idx, 1u64, 0u64, out_regions, out_len)
+                                                            };
+                                                            match emitted.ok && node.child_start <= children_pool.length && node.child_len <= children_pool.length - node.child_start {
+                                                                false -> RetainedRegionsOutcome { status: REG_ERR_CAPACITY, region_count: emitted.new_len },
+                                                                true -> {
+                                                                    let pushed: PushCountOutcome = push_children_rev_loop(
+                                                                        children_pool,
+                                                                        node.child_start,
+                                                                        node.child_start + node.child_len,
+                                                                        depth + 1u64,
+                                                                        pending,
+                                                                        sp
+                                                                    );
+                                                                    match pushed.ok {
+                                                                        false ->
+                                                                            RetainedRegionsOutcome { status: REG_ERR_CAPACITY, region_count: emitted.new_len },
+                                                                        true ->
+                                                                            retained_regions_loop(
+                                                                                nodes,
+                                                                                lifetime_pool,
+                                                                                children_pool,
+                                                                                ancestors,
+                                                                                pending,
+                                                                                pushed.new_len,
+                                                                                out_regions,
+                                                                                emitted.new_len,
+                                                                                steps - 1u64
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                false ->
+                                                    match node.kind == TYPE_NODE_GENERIC {
+                                                        true -> {
+                                                            let elided_case: bool = node.lifetime_len == 0u64 && node.declared_lifetime_count != 0u64;
+                                                            let exact_case: bool = node.lifetime_len == node.declared_lifetime_count;
+                                                            match elided_case || exact_case {
+                                                                false -> RetainedRegionsOutcome { status: REG_ERR_LIFETIME_ARITY, region_count: out_len },
+                                                                true -> {
+                                                                    let emitted: PushCountOutcome = match elided_case {
+                                                                        true ->
+                                                                            append_elided_slots_loop(
+                                                                                ref_idx,
+                                                                                node.declared_lifetime_count,
+                                                                                0u64,
+                                                                                out_regions,
+                                                                                out_len
+                                                                            ),
+                                                                        false ->
+                                                                            match node.lifetime_start <= lifetime_pool.length && node.lifetime_len <= lifetime_pool.length - node.lifetime_start {
+                                                                                false -> PushCountOutcome { ok: false, new_len: out_len },
+                                                                                true ->
+                                                                                    append_named_lifetimes_loop(
+                                                                                        lifetime_pool,
+                                                                                        node.lifetime_start,
+                                                                                        node.lifetime_len,
+                                                                                        0u64,
+                                                                                        ref_idx,
+                                                                                        out_regions,
+                                                                                        out_len
+                                                                                    )
+                                                                            }
+                                                                    };
+                                                                    match emitted.ok && node.child_start <= children_pool.length && node.child_len <= children_pool.length - node.child_start {
+                                                                        false ->
+                                                                            RetainedRegionsOutcome { status: REG_ERR_CAPACITY, region_count: emitted.new_len },
+                                                                        true -> {
+                                                                            let pushed: PushCountOutcome = push_children_rev_loop(
+                                                                                children_pool,
+                                                                                node.child_start,
+                                                                                node.child_start + node.child_len,
+                                                                                depth + 1u64,
+                                                                                pending,
+                                                                                sp
+                                                                            );
+                                                                            match pushed.ok {
+                                                                                false ->
+                                                                                    RetainedRegionsOutcome {
+                                                                                        status: REG_ERR_CAPACITY,
+                                                                                        region_count: emitted.new_len
+                                                                                    },
+                                                                                true ->
+                                                                                    retained_regions_loop(
+                                                                                        nodes,
+                                                                                        lifetime_pool,
+                                                                                        children_pool,
+                                                                                        ancestors,
+                                                                                        pending,
+                                                                                        pushed.new_len,
+                                                                                        out_regions,
+                                                                                        emitted.new_len,
+                                                                                        steps - 1u64
+                                                                                    )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        false ->
+                                                            match node.kind == TYPE_NODE_CONSTRAINED || node.kind == TYPE_NODE_SLICE_OR_ARRAY {
+                                                                false -> RetainedRegionsOutcome { status: REG_ERR_UNSUPPORTED_NODE, region_count: out_len },
+                                                                true ->
+                                                                    match node.child_start <= children_pool.length && node.child_len <= children_pool.length - node.child_start {
+                                                                        false -> RetainedRegionsOutcome { status: REG_ERR_CAPACITY, region_count: out_len },
+                                                                        true -> {
+                                                                            let pushed: PushCountOutcome = push_children_rev_loop(
+                                                                                children_pool,
+                                                                                node.child_start,
+                                                                                node.child_start + node.child_len,
+                                                                                depth + 1u64,
+                                                                                pending,
+                                                                                sp
+                                                                            );
+                                                                            match pushed.ok {
+                                                                                false ->
+                                                                                    RetainedRegionsOutcome { status: REG_ERR_CAPACITY, region_count: out_len },
+                                                                                true ->
+                                                                                    retained_regions_loop(
+                                                                                        nodes,
+                                                                                        lifetime_pool,
+                                                                                        children_pool,
+                                                                                        ancestors,
+                                                                                        pending,
+                                                                                        pushed.new_len,
+                                                                                        out_regions,
+                                                                                        out_len,
+                                                                                        steps - 1u64
+                                                                                    )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine retained_regions_loop(
+    nodes: @[TypeRefNodeRow],
+    lifetime_pool: @[u64],
+    children_pool: @[u64],
+    ancestors: @mutable [AncestorEntry],
+    pending: @mutable [PendingFrame],
+    sp: u64,
+    out_regions: @mutable [RetainedRegionOut],
+    out_len: u64,
+    steps: u64
+) -> RetainedRegionsOutcome
+    requires sp <= pending.length
+    requires out_len <= out_regions.length
+    ensures result.region_count <= out_regions.length
+    terminates by steps
+{
+    match sp == 0u64 {
+        true -> RetainedRegionsOutcome { status: REG_OK, region_count: out_len },
+        false ->
+            match steps == 0u64 {
+                true -> RetainedRegionsOutcome { status: REG_ERR_CAPACITY, region_count: out_len },
+                false -> {
+                    let frame: PendingFrame = pending[sp - 1u64];
+                    match frame.ref_idx < nodes.length {
+                        false -> RetainedRegionsOutcome { status: REG_ERR_OUT_OF_RANGE, region_count: out_len },
+                        true ->
+                            retained_regions_step(
+                                nodes,
+                                lifetime_pool,
+                                children_pool,
+                                frame.ref_idx,
+                                frame.depth,
+                                ancestors,
+                                pending,
+                                sp - 1u64,
+                                out_regions,
+                                out_len,
+                                steps - 1u64
+                            )
+                    }
+                }
+            }
+    }
+}
+
+// Collects all named and elided regions retained by `root_ref`, short-circuiting
+// region-free roots with zero scratch writes.
+public machine retained_regions(
+    nodes: @[TypeRefNodeRow],
+    lifetime_pool: @[u64],
+    children_pool: @[u64],
+    root_ref: u64,
+    ancestors: @mutable [AncestorEntry],
+    pending: @mutable [PendingFrame],
+    out_regions: @mutable [RetainedRegionOut],
+    step_budget: u64
+) -> RetainedRegionsOutcome
+    ensures result.region_count <= out_regions.length
+{
+    match root_ref < nodes.length {
+        false -> RetainedRegionsOutcome { status: REG_ERR_OUT_OF_RANGE, region_count: 0u64 },
+        true ->
+            match nodes[root_ref].kind == TYPE_NODE_REGION_FREE {
+                true -> RetainedRegionsOutcome { status: REG_OK, region_count: 0u64 },
+                false ->
+                    match pending.length > 0u64 {
+                        false -> RetainedRegionsOutcome { status: REG_ERR_CAPACITY, region_count: 0u64 },
+                        true -> {
+                            pending[0u64] = PendingFrame { ref_idx: root_ref, depth: 0u64 };
+                            retained_regions_loop(nodes, lifetime_pool, children_pool, ancestors, pending, 1u64, out_regions, 0u64, step_budget)
+                        }
+                    }
+            }
+    }
+}
+
+machine collect_elided_from_regions_loop(
+    binder_symbol: u64,
+    regions: @[RetainedRegionOut],
+    region_count: u64,
+    pos: u64,
+    out_bindings: @mutable [SyntheticRegionBinding],
+    bind_len: u64,
+    next_ordinal: u64
+) -> BindElidedOutcome
+    requires region_count <= regions.length
+    requires pos <= region_count
+    requires bind_len <= out_bindings.length
+    ensures result.binding_count <= out_bindings.length
+    terminates by region_count - pos
+{
+    match pos == region_count {
+        true -> BindElidedOutcome {
+                status: REG_OK,
+                binding_count: bind_len,
+                next_ordinal: next_ordinal
+            },
+        false -> {
+            let reg: RetainedRegionOut = regions[pos];
+            match reg.kind == REGION_KIND_ELIDED {
+                false -> collect_elided_from_regions_loop(binder_symbol, regions, region_count, pos + 1u64, out_bindings, bind_len, next_ordinal),
+                true ->
+                    match bind_len < out_bindings.length && next_ordinal < 18446744073709551615u64 {
+                        false -> BindElidedOutcome {
+                                status: REG_ERR_CAPACITY,
+                                binding_count: bind_len,
+                                next_ordinal: next_ordinal
+                            },
+                        true -> {
+                            out_bindings[bind_len] = SyntheticRegionBinding {
+                                binder_symbol: binder_symbol,
+                                ref_idx: reg.ref_idx,
+                                slot: reg.slot_or_param_id,
+                                synthetic_ordinal: next_ordinal
+                            };
+                            collect_elided_from_regions_loop(
+                                binder_symbol,
+                                regions,
+                                region_count,
+                                pos + 1u64,
+                                out_bindings,
+                                bind_len + 1u64,
+                                next_ordinal + 1u64
+                            )
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine bind_elided_substitutions_loop(
+    substitutions: @[SubstitutionRow],
+    pos: u64,
+    nodes: @[TypeRefNodeRow],
+    lifetime_pool: @[u64],
+    children_pool: @[u64],
+    ancestors: @mutable [AncestorEntry],
+    pending: @mutable [PendingFrame],
+    region_scratch: @mutable [RetainedRegionOut],
+    step_budget: u64,
+    out_bindings: @mutable [SyntheticRegionBinding],
+    bind_len: u64,
+    next_ordinal: u64
+) -> BindElidedOutcome
+    requires pos <= substitutions.length
+    requires bind_len <= out_bindings.length
+    ensures result.binding_count <= out_bindings.length
+    terminates by substitutions.length - pos
+{
+    match pos == substitutions.length {
+        true -> BindElidedOutcome {
+                status: REG_OK,
+                binding_count: bind_len,
+                next_ordinal: next_ordinal
+            },
+        false -> {
+            let sub: SubstitutionRow = substitutions[pos];
+            let res: RetainedRegionsOutcome = retained_regions(
+                nodes,
+                lifetime_pool,
+                children_pool,
+                sub.arg_ref_idx,
+                ancestors,
+                pending,
+                region_scratch,
+                step_budget
+            );
+            match res.status == REG_OK {
+                false -> BindElidedOutcome {
+                        status: REG_OK,
+                        binding_count: 0u64,
+                        next_ordinal: next_ordinal
+                    },
+                true -> {
+                    let step: BindElidedOutcome = collect_elided_from_regions_loop(
+                        sub.binder_symbol,
+                        region_scratch,
+                        res.region_count,
+                        0u64,
+                        out_bindings,
+                        bind_len,
+                        next_ordinal
+                    );
+                    match step.status == REG_OK {
+                        false -> step,
+                        true ->
+                            bind_elided_substitutions_loop(
+                                substitutions,
+                                pos + 1u64,
+                                nodes,
+                                lifetime_pool,
+                                children_pool,
+                                ancestors,
+                                pending,
+                                region_scratch,
+                                step_budget,
+                                out_bindings,
+                                step.binding_count,
+                                step.next_ordinal
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Binds synthetic region ordinals for elided lifetimes in generic record
+// substitutions, short-circuiting immediately when `substitutions` is empty
+// or the record is not a generic instance.
+public machine bind_elided_member_regions(
+    is_generic_instance: bool,
+    own_count: u64,
+    substitutions: @[SubstitutionRow],
+    nodes: @[TypeRefNodeRow],
+    lifetime_pool: @[u64],
+    children_pool: @[u64],
+    ancestors: @mutable [AncestorEntry],
+    pending: @mutable [PendingFrame],
+    region_scratch: @mutable [RetainedRegionOut],
+    step_budget: u64,
+    out_bindings: @mutable [SyntheticRegionBinding]
+) -> BindElidedOutcome {
+    match !is_generic_instance || substitutions.length == 0u64 {
+        true -> BindElidedOutcome { status: REG_OK, binding_count: 0u64, next_ordinal: own_count },
+        false ->
+            bind_elided_substitutions_loop(
+                substitutions,
+                0u64,
+                nodes,
+                lifetime_pool,
+                children_pool,
+                ancestors,
+                pending,
+                region_scratch,
+                step_budget,
+                out_bindings,
+                0u64,
+                own_count
+            )
+    }
+}

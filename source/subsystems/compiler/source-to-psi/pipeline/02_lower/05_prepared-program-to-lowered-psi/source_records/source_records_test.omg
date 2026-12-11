@@ -1,0 +1,478 @@
+use application_regions.omg as ar;
+use opaque.omg as op;
+
+public data Trap {}
+
+public trait Stage05SourceRecordsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_retained_regions_root_fast_path_and_nested_traversal()
+    satisfies Stage05SourceRecordsTests::run
+    crashes? Trap
+{
+    // Node 0: region-free leaf
+    // Node 1: Generic<'a>(node 2, node 0) -> 1 named lifetime (id 77), 2 children [2, 0]
+    // Node 2: Reference(elided, node 0) -> 1 elided lifetime, 1 child [0]
+    // Node 3: Reference(elided, unadmitted) -> error
+    // Node 4: Generic(wrong arity) -> error
+    // Node 5: Cyclic Reference -> child [5]
+    let nodes: [|ar|::TypeRefNodeRow; 6] = [
+        |ar|::TypeRefNodeRow {
+            kind: |ar|::TYPE_NODE_REGION_FREE,
+            scope_id: 1u64,
+            has_lifetime: false,
+            lifetime_id: 0u64,
+            declared_lifetime_count: 0u64,
+            lifetime_start: 0u64,
+            lifetime_len: 0u64,
+            child_start: 0u64,
+            child_len: 0u64,
+            pointee_admitted: true
+        },
+        |ar|::TypeRefNodeRow {
+            kind: |ar|::TYPE_NODE_GENERIC,
+            scope_id: 1u64,
+            has_lifetime: false,
+            lifetime_id: 0u64,
+            declared_lifetime_count: 1u64,
+            lifetime_start: 0u64,
+            lifetime_len: 1u64,
+            child_start: 0u64,
+            child_len: 2u64,
+            pointee_admitted: true
+        },
+        |ar|::TypeRefNodeRow {
+            kind: |ar|::TYPE_NODE_REFERENCE,
+            scope_id: 1u64,
+            has_lifetime: false,
+            lifetime_id: 0u64,
+            declared_lifetime_count: 0u64,
+            lifetime_start: 0u64,
+            lifetime_len: 0u64,
+            child_start: 2u64,
+            child_len: 1u64,
+            pointee_admitted: true
+        },
+        |ar|::TypeRefNodeRow {
+            kind: |ar|::TYPE_NODE_REFERENCE,
+            scope_id: 1u64,
+            has_lifetime: false,
+            lifetime_id: 0u64,
+            declared_lifetime_count: 0u64,
+            lifetime_start: 0u64,
+            lifetime_len: 0u64,
+            child_start: 2u64,
+            child_len: 1u64,
+            pointee_admitted: false
+        },
+        |ar|::TypeRefNodeRow {
+            kind: |ar|::TYPE_NODE_GENERIC,
+            scope_id: 1u64,
+            has_lifetime: false,
+            lifetime_id: 0u64,
+            declared_lifetime_count: 2u64,
+            lifetime_start: 0u64,
+            lifetime_len: 1u64,
+            child_start: 0u64,
+            child_len: 0u64,
+            pointee_admitted: true
+        },
+        |ar|::TypeRefNodeRow {
+            kind: |ar|::TYPE_NODE_REFERENCE,
+            scope_id: 1u64,
+            has_lifetime: true,
+            lifetime_id: 10u64,
+            declared_lifetime_count: 0u64,
+            lifetime_start: 0u64,
+            lifetime_len: 0u64,
+            child_start: 3u64,
+            child_len: 1u64,
+            pointee_admitted: true
+        }
+    ];
+    let lifetime_pool: [u64; 1] = [77u64];
+    let children_pool: [u64; 4] = [2u64, 0u64, 0u64, 5u64];
+    mutable ancestors: [|ar|::AncestorEntry; 8] = [
+        |ar|::AncestorEntry { scope_id: 0u64, ref_idx: 0u64 },
+        |ar|::AncestorEntry { scope_id: 0u64, ref_idx: 0u64 },
+        |ar|::AncestorEntry { scope_id: 0u64, ref_idx: 0u64 },
+        |ar|::AncestorEntry { scope_id: 0u64, ref_idx: 0u64 },
+        |ar|::AncestorEntry { scope_id: 0u64, ref_idx: 0u64 },
+        |ar|::AncestorEntry { scope_id: 0u64, ref_idx: 0u64 },
+        |ar|::AncestorEntry { scope_id: 0u64, ref_idx: 0u64 },
+        |ar|::AncestorEntry { scope_id: 0u64, ref_idx: 0u64 }
+    ];
+    mutable pending: [|ar|::PendingFrame; 8] = [
+        |ar|::PendingFrame { ref_idx: 0u64, depth: 0u64 },
+        |ar|::PendingFrame { ref_idx: 0u64, depth: 0u64 },
+        |ar|::PendingFrame { ref_idx: 0u64, depth: 0u64 },
+        |ar|::PendingFrame { ref_idx: 0u64, depth: 0u64 },
+        |ar|::PendingFrame { ref_idx: 0u64, depth: 0u64 },
+        |ar|::PendingFrame { ref_idx: 0u64, depth: 0u64 },
+        |ar|::PendingFrame { ref_idx: 0u64, depth: 0u64 },
+        |ar|::PendingFrame { ref_idx: 0u64, depth: 0u64 }
+    ];
+    mutable out: [|ar|::RetainedRegionOut; 8] = [
+        |ar|::RetainedRegionOut { kind: 0u64, ref_idx: 0u64, slot_or_param_id: 0u64 },
+        |ar|::RetainedRegionOut { kind: 0u64, ref_idx: 0u64, slot_or_param_id: 0u64 },
+        |ar|::RetainedRegionOut { kind: 0u64, ref_idx: 0u64, slot_or_param_id: 0u64 },
+        |ar|::RetainedRegionOut { kind: 0u64, ref_idx: 0u64, slot_or_param_id: 0u64 },
+        |ar|::RetainedRegionOut { kind: 0u64, ref_idx: 0u64, slot_or_param_id: 0u64 },
+        |ar|::RetainedRegionOut { kind: 0u64, ref_idx: 0u64, slot_or_param_id: 0u64 },
+        |ar|::RetainedRegionOut { kind: 0u64, ref_idx: 0u64, slot_or_param_id: 0u64 },
+        |ar|::RetainedRegionOut { kind: 0u64, ref_idx: 0u64, slot_or_param_id: 0u64 }
+    ];
+
+    // Fast path: region-free root returns 0 immediately.
+    let fast: |ar|::RetainedRegionsOutcome = |ar|::retained_regions(
+        @nodes[..],
+        @lifetime_pool[..],
+        @children_pool[..],
+        0u64,
+        @mutable ancestors[..],
+        @mutable pending[..],
+        @mutable out[..],
+        32u64
+    );
+    assert_eq_u64(fast.status, |ar|::REG_OK);
+    assert_eq_u64(fast.region_count, 0u64);
+
+    // Nested Generic<'a>(&T, u64) collects Named(77) then Elided(ref=2, slot=0).
+    let nested: |ar|::RetainedRegionsOutcome = |ar|::retained_regions(
+        @nodes[..],
+        @lifetime_pool[..],
+        @children_pool[..],
+        1u64,
+        @mutable ancestors[..],
+        @mutable pending[..],
+        @mutable out[..],
+        32u64
+    );
+    assert_eq_u64(nested.status, |ar|::REG_OK);
+    assert_eq_u64(nested.region_count, 2u64);
+    assert_eq_u64(out[0u64].kind, |ar|::REGION_KIND_NAMED);
+    assert_eq_u64(out[0u64].slot_or_param_id, 77u64);
+    assert_eq_u64(out[1u64].kind, |ar|::REGION_KIND_ELIDED);
+    assert_eq_u64(out[1u64].ref_idx, 2u64);
+
+    // Negative cases: unadmitted pointee, lifetime arity mismatch, and cycle.
+    assert_eq_u64(
+        |ar|::retained_regions(@nodes[..], @lifetime_pool[..], @children_pool[..], 3u64, @mutable ancestors[..], @mutable pending[..], @mutable out[..], 32u64).status,
+        |ar|::REG_ERR_UNADMITTED_POINTEE
+    );
+    assert_eq_u64(
+        |ar|::retained_regions(@nodes[..], @lifetime_pool[..], @children_pool[..], 4u64, @mutable ancestors[..], @mutable pending[..], @mutable out[..], 32u64).status,
+        |ar|::REG_ERR_LIFETIME_ARITY
+    );
+    assert_eq_u64(
+        |ar|::retained_regions(@nodes[..], @lifetime_pool[..], @children_pool[..], 5u64, @mutable ancestors[..], @mutable pending[..], @mutable out[..], 32u64).status,
+        |ar|::REG_ERR_CYCLE
+    );
+}
+
+public machine test_bind_elided_member_regions_fast_paths_and_ordinals()
+    satisfies Stage05SourceRecordsTests::run
+    crashes? Trap
+{
+    let nodes: [|ar|::TypeRefNodeRow; 2] = [
+        |ar|::TypeRefNodeRow {
+            kind: |ar|::TYPE_NODE_REGION_FREE,
+            scope_id: 1u64,
+            has_lifetime: false,
+            lifetime_id: 0u64,
+            declared_lifetime_count: 0u64,
+            lifetime_start: 0u64,
+            lifetime_len: 0u64,
+            child_start: 0u64,
+            child_len: 0u64,
+            pointee_admitted: true
+        },
+        |ar|::TypeRefNodeRow {
+            kind: |ar|::TYPE_NODE_GENERIC,
+            scope_id: 1u64,
+            has_lifetime: false,
+            lifetime_id: 0u64,
+            declared_lifetime_count: 2u64,
+            lifetime_start: 0u64,
+            lifetime_len: 0u64,
+            child_start: 0u64,
+            child_len: 0u64,
+            pointee_admitted: true
+        }
+    ];
+    let lifetime_pool: [u64; 1] = [0u64];
+    let children_pool: [u64; 1] = [0u64];
+    let subs: [|ar|::SubstitutionRow; 2] = [
+        |ar|::SubstitutionRow { binder_symbol: 10u64, arg_ref_idx: 0u64 },
+        |ar|::SubstitutionRow { binder_symbol: 20u64, arg_ref_idx: 1u64 }
+    ];
+    mutable ancestors: [|ar|::AncestorEntry; 4] = [
+        |ar|::AncestorEntry { scope_id: 0u64, ref_idx: 0u64 },
+        |ar|::AncestorEntry { scope_id: 0u64, ref_idx: 0u64 },
+        |ar|::AncestorEntry { scope_id: 0u64, ref_idx: 0u64 },
+        |ar|::AncestorEntry { scope_id: 0u64, ref_idx: 0u64 }
+    ];
+    mutable pending: [|ar|::PendingFrame; 4] = [
+        |ar|::PendingFrame { ref_idx: 0u64, depth: 0u64 },
+        |ar|::PendingFrame { ref_idx: 0u64, depth: 0u64 },
+        |ar|::PendingFrame { ref_idx: 0u64, depth: 0u64 },
+        |ar|::PendingFrame { ref_idx: 0u64, depth: 0u64 }
+    ];
+    mutable reg_scratch: [|ar|::RetainedRegionOut; 4] = [
+        |ar|::RetainedRegionOut { kind: 0u64, ref_idx: 0u64, slot_or_param_id: 0u64 },
+        |ar|::RetainedRegionOut { kind: 0u64, ref_idx: 0u64, slot_or_param_id: 0u64 },
+        |ar|::RetainedRegionOut { kind: 0u64, ref_idx: 0u64, slot_or_param_id: 0u64 },
+        |ar|::RetainedRegionOut { kind: 0u64, ref_idx: 0u64, slot_or_param_id: 0u64 }
+    ];
+    mutable bindings: [|ar|::SyntheticRegionBinding; 4] = [
+        |ar|::SyntheticRegionBinding {
+            binder_symbol: 0u64,
+            ref_idx: 0u64,
+            slot: 0u64,
+            synthetic_ordinal: 0u64
+        },
+        |ar|::SyntheticRegionBinding {
+            binder_symbol: 0u64,
+            ref_idx: 0u64,
+            slot: 0u64,
+            synthetic_ordinal: 0u64
+        },
+        |ar|::SyntheticRegionBinding {
+            binder_symbol: 0u64,
+            ref_idx: 0u64,
+            slot: 0u64,
+            synthetic_ordinal: 0u64
+        },
+        |ar|::SyntheticRegionBinding {
+            binder_symbol: 0u64,
+            ref_idx: 0u64,
+            slot: 0u64,
+            synthetic_ordinal: 0u64
+        }
+    ];
+
+    // Non-generic instance short-circuits with 0 bindings.
+    let non_gen: |ar|::BindElidedOutcome = |ar|::bind_elided_member_regions(
+        false,
+        3u64,
+        @subs[..],
+        @nodes[..],
+        @lifetime_pool[..],
+        @children_pool[..],
+        @mutable ancestors[..],
+        @mutable pending[..],
+        @mutable reg_scratch[..],
+        16u64,
+        @mutable bindings[..]
+    );
+    assert_eq_u64(non_gen.binding_count, 0u64);
+    assert_eq_u64(non_gen.next_ordinal, 3u64);
+
+    // Generic instance mints synthetic ordinals 3 and 4 for the 2 elided slots.
+    let bound: |ar|::BindElidedOutcome = |ar|::bind_elided_member_regions(
+        true,
+        3u64,
+        @subs[..],
+        @nodes[..],
+        @lifetime_pool[..],
+        @children_pool[..],
+        @mutable ancestors[..],
+        @mutable pending[..],
+        @mutable reg_scratch[..],
+        16u64,
+        @mutable bindings[..]
+    );
+    assert_eq_u64(bound.status, |ar|::REG_OK);
+    assert_eq_u64(bound.binding_count, 2u64);
+    assert_eq_u64(bound.next_ordinal, 5u64);
+    assert_eq_u64(bindings[0u64].binder_symbol, 20u64);
+    assert_eq_u64(bindings[0u64].synthetic_ordinal, 3u64);
+    assert_eq_u64(bindings[1u64].synthetic_ordinal, 4u64);
+}
+
+public machine test_prepare_opaque_carriers_and_owner_validation()
+    satisfies Stage05SourceRecordsTests::run
+    crashes? Trap
+{
+    let selections: [|op|::OpaqueSelectionRow; 1] = [|op|::OpaqueSelectionRow { opaque_decl_symbol: 10u64, carrier_decl_symbol: 20u64, carrier_type_id: 2u64 }];
+    let sources: [|op|::RecordSourceRow; 2] = [
+        |op|::RecordSourceRow { structural_type_id: 1u64, decl_symbol: 10u64 },
+        |op|::RecordSourceRow { structural_type_id: 2u64, decl_symbol: 20u64 }
+    ];
+    mutable out: [|op|::OpaqueCarrierEntry; 2] = [
+        |op|::OpaqueCarrierEntry { opaque_type_id: 0u64, carrier_type_id: 0u64 },
+        |op|::OpaqueCarrierEntry { opaque_type_id: 0u64, carrier_type_id: 0u64 }
+    ];
+    let ok: |op|::PrepareOpaqueOutcome = |op|::prepare_opaque_carriers(@selections[..], @sources[..], @mutable out[..]);
+    assert_eq_u64(ok.status, |op|::OPAQUE_OK);
+    assert_eq_u64(ok.carrier_count, 1u64);
+    assert_eq_u64(out[0u64].opaque_type_id, 1u64);
+    assert_eq_u64(out[0u64].carrier_type_id, 2u64);
+
+    // Self-carrier refuses as OPAQUE_ERR_DIFFERENT_OWNER.
+    let self_sel: [|op|::OpaqueSelectionRow; 1] = [|op|::OpaqueSelectionRow { opaque_decl_symbol: 10u64, carrier_decl_symbol: 10u64, carrier_type_id: 1u64 }];
+    let bad: |op|::PrepareOpaqueOutcome = |op|::prepare_opaque_carriers(@self_sel[..], @sources[..], @mutable out[..]);
+    assert_eq_u64(bad.status, |op|::OPAQUE_ERR_DIFFERENT_OWNER);
+}
+
+public machine test_publish_opaque_carriers_demand_and_layout_rebase()
+    satisfies Stage05SourceRecordsTests::run
+    crashes? Trap
+{
+    // Carriers: (1 -> 2, plain), (3 -> 4, TargetLayout), (5 -> 2, undemanded).
+    let carriers: [|op|::OpaqueCarrierEntry; 3] = [
+        |op|::OpaqueCarrierEntry { opaque_type_id: 1u64, carrier_type_id: 2u64 },
+        |op|::OpaqueCarrierEntry { opaque_type_id: 3u64, carrier_type_id: 4u64 },
+        |op|::OpaqueCarrierEntry { opaque_type_id: 5u64, carrier_type_id: 2u64 }
+    ];
+    let demand: [u64; 2] = [1u64, 3u64];
+    mutable types: [|op|::OpaqueTypeDeclRow; 5] = [
+        |op|::OpaqueTypeDeclRow {
+            type_id: 1u64,
+            is_opaque_shape: true,
+            field_start: 0u64,
+            field_count: 0u64,
+            case_count: 0u64,
+            is_target_layout: false,
+            identity_id: 101u64
+        },
+        |op|::OpaqueTypeDeclRow {
+            type_id: 2u64,
+            is_opaque_shape: false,
+            field_start: 0u64,
+            field_count: 2u64,
+            case_count: 1u64,
+            is_target_layout: false,
+            identity_id: 102u64
+        },
+        |op|::OpaqueTypeDeclRow {
+            type_id: 3u64,
+            is_opaque_shape: true,
+            field_start: 0u64,
+            field_count: 0u64,
+            case_count: 0u64,
+            is_target_layout: false,
+            identity_id: 103u64
+        },
+        |op|::OpaqueTypeDeclRow {
+            type_id: 4u64,
+            is_opaque_shape: false,
+            field_start: 2u64,
+            field_count: 2u64,
+            case_count: 0u64,
+            is_target_layout: true,
+            identity_id: 104u64
+        },
+        |op|::OpaqueTypeDeclRow {
+            type_id: 5u64,
+            is_opaque_shape: true,
+            field_start: 0u64,
+            field_count: 0u64,
+            case_count: 0u64,
+            is_target_layout: false,
+            identity_id: 105u64
+        }
+    ];
+    let field_ids: [u64; 4] = [10u64, 11u64, 20u64, 21u64];
+    mutable rebase: [|op|::FieldRebasePair; 4] = [
+        |op|::FieldRebasePair { old_field_id: 0u64, new_field_id: 0u64 },
+        |op|::FieldRebasePair { old_field_id: 0u64, new_field_id: 0u64 },
+        |op|::FieldRebasePair { old_field_id: 0u64, new_field_id: 0u64 },
+        |op|::FieldRebasePair { old_field_id: 0u64, new_field_id: 0u64 }
+    ];
+    mutable published: [|op|::PublishedOpaqueRow; 4] = [
+        |op|::PublishedOpaqueRow {
+            opaque_type_id: 0u64,
+            carrier_type_id: 0u64,
+            opaque_identity_id: 0u64,
+            carrier_identity_id: 0u64
+        },
+        |op|::PublishedOpaqueRow {
+            opaque_type_id: 0u64,
+            carrier_type_id: 0u64,
+            opaque_identity_id: 0u64,
+            carrier_identity_id: 0u64
+        },
+        |op|::PublishedOpaqueRow {
+            opaque_type_id: 0u64,
+            carrier_type_id: 0u64,
+            opaque_identity_id: 0u64,
+            carrier_identity_id: 0u64
+        },
+        |op|::PublishedOpaqueRow {
+            opaque_type_id: 0u64,
+            carrier_type_id: 0u64,
+            opaque_identity_id: 0u64,
+            carrier_identity_id: 0u64
+        }
+    ];
+
+    let res: |op|::PublishOpaqueOutcome = |op|::publish_opaque_carriers(
+        @carriers[..],
+        @demand[..],
+        @mutable types[..],
+        @field_ids[..],
+        100u64,
+        50u64,
+        @mutable rebase[..],
+        @mutable published[..]
+    );
+    assert_eq_u64(res.status, |op|::OPAQUE_OK);
+    // Only demanded 1 and 3 published; 5 skipped.
+    assert_eq_u64(res.published_count, 2u64);
+    assert_eq_u64(res.next_field_id, 104u64);
+    assert_eq_u64(res.next_case_id, 51u64);
+    // Only TargetLayout carrier 4 populated rebase pairs (2 fields: 20->103, 21->104).
+    assert_eq_u64(res.rebase_pair_count, 2u64);
+    assert_eq_u64(rebase[0u64].old_field_id, 20u64);
+    assert_eq_u64(rebase[0u64].new_field_id, 103u64);
+    assert_eq_u64(rebase[1u64].old_field_id, 21u64);
+    assert_eq_u64(rebase[1u64].new_field_id, 104u64);
+    assert_true(!types[0u64].is_opaque_shape);
+    assert_true(types[4u64].is_opaque_shape);
+
+    // Re-publishing type 1 (now visible contents) must refuse.
+    let again: |op|::PublishOpaqueOutcome = |op|::publish_opaque_carriers(
+        @carriers[..],
+        @demand[..],
+        @mutable types[..],
+        @field_ids[..],
+        104u64,
+        51u64,
+        @mutable rebase[..],
+        @mutable published[..]
+    );
+    assert_eq_u64(again.status, |op|::OPAQUE_ERR_VISIBLE_CONTENTS);
+}
