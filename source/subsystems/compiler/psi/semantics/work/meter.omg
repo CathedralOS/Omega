@@ -135,9 +135,7 @@ machine outcome_err(
 public machine usage_init(
     u: @mutable WorkUsage,
     schedule: |sch|::WorkScheduleIdentity
-)
-    terminates?
-{
+) {
     u.schedule = schedule;
     u.total_units = 0u64;
     |attr|::attr_map_init(@mutable u.attribution);
@@ -146,18 +144,14 @@ public machine usage_init(
 public machine usage_at(
     u: @WorkUsage,
     site: |sch|::WorkChargeSite
-) -> |attr|::WorkAttributionLookup
-    terminates?
-{
+) -> |attr|::WorkAttributionLookup {
     |attr|::attr_map_get(@u.attribution, site)
 }
 
 public machine usage_eq(
     a: @WorkUsage,
     b: @WorkUsage
-) -> bool
-    terminates?
-{
+) -> bool {
     a.schedule.valid == b.schedule.valid && a.schedule.marker == b.schedule.marker && a.total_units == b.total_units && |attr|::attr_map_eq(
         @a.attribution,
         @b.attribution
@@ -168,9 +162,7 @@ public machine work_usage_write(
     u: @WorkUsage,
     w: @mutable |rw|::RecordWriter,
     out: @mutable [u8]
-) -> |lim|::RecordStatus
-    terminates?
-{
+) -> |lim|::RecordStatus {
     let s1: |lim|::RecordStatus = |rw|::rw_write_nonzero_u64(w, out, u.schedule.marker);
     transition s1.code != |lim|::REC_OK {
         true -> s1,
@@ -188,9 +180,7 @@ public machine work_usage_read(
     u: @mutable WorkUsage,
     r: @mutable |rr|::RecordReader,
     bytes: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     let sched_r: |rr|::ReadU64Res = |rr|::rr_read_nonzero_u64(r, bytes);
     transition sched_r.status.code != |lim|::REC_OK {
         true -> WORK_ERR_RECORD,
@@ -214,18 +204,14 @@ public machine work_usage_read(
 
 public machine meter_init_unbounded(
     m: @mutable WorkMeter
-)
-    terminates?
-{
+) {
     meter_init_with_payment(m, payment_unbounded(), false, 0u64);
 }
 
 public machine meter_init_with_budget(
     m: @mutable WorkMeter,
     units: u64
-)
-    terminates?
-{
+) {
     meter_init_with_payment(m, payment_unbounded(), true, units);
 }
 
@@ -234,9 +220,7 @@ public machine meter_init_with_payment(
     payment: PaymentSource,
     has_budget: bool,
     work_remaining: u64
-)
-    terminates?
-{
+) {
     let sched: |sch|::WorkSchedule = |sch|::work_schedule_current();
     m.schedule = sched;
     m.has_budget = has_budget;
@@ -267,9 +251,7 @@ public machine meter_charge_operation(
     m: @mutable WorkMeter,
     op_id: u64,
     op_kind: u8
-) -> ChargeOutcome
-    terminates?
-{
+) -> ChargeOutcome {
     let units: u64 = |sch|::schedule_operation_units(m.schedule, op_kind);
     meter_charge_site(m, |sch|::site_operation(op_id), units)
 }
@@ -281,9 +263,7 @@ public machine meter_charge_terminator(
     m: @mutable WorkMeter,
     term_kind: u8,
     single_edge_id: u64
-) -> ChargeOutcome
-    terminates?
-{
+) -> ChargeOutcome {
     transition !|sch|::terminator_is_single_edge(term_kind) {
         true -> outcome_err(WORK_ERR_CONDITIONAL_EDGE_NOT_SELECTED, |sch|::site_edge(single_edge_id)),
         _ -> {
@@ -299,9 +279,7 @@ public machine meter_charge_edge(
     edge_id: u64,
     term_kind: u8,
     owned_edges: @[u64]
-) -> ChargeOutcome
-    terminates?
-{
+) -> ChargeOutcome {
     transition !contains_edge(owned_edges, edge_id, 0u64) {
         true -> outcome_err(WORK_ERR_EDGE_NOT_OWNED, |sch|::site_edge(edge_id)),
         _ -> {
@@ -313,16 +291,16 @@ public machine meter_charge_edge(
     machine contains_edge(
         edges: @[u64],
         target: u64,
-        i: u64
+        edge_index: u64
     ) -> bool
-        requires i <= edges.length
-        terminates?
+        requires edge_index <= edges.length
+        terminates by edges.length - edge_index
     {
-        transition i < edges.length {
+        transition edge_index < edges.length {
             true -> {
-                transition edges[i] == target {
+                transition edges[edge_index] == target {
                     true -> true,
-                    _ -> contains_edge(edges, target, i + 1u64)
+                    _ -> contains_edge(edges, target, edge_index + 1u64)
                 }
             },
             _ -> false
@@ -336,9 +314,7 @@ public machine meter_charge_site(
     m: @mutable WorkMeter,
     site: |sch|::WorkChargeSite,
     units: u64
-) -> ChargeOutcome
-    terminates?
-{
+) -> ChargeOutcome {
     transition !|sch|::site_is_valid(site) || site.id == 0u64 {
         true -> outcome_err(WORK_ERR_INVALID_SITE, site),
         _ -> {
@@ -393,10 +369,8 @@ public machine meter_charge_site(
             true -> {
                 m.work_remaining = m.work_remaining - units;
             },
-            _ -> done()
-        }
-
-        machine done() {
+            _ -> {
+            }
         }
     }
 
@@ -407,7 +381,6 @@ public machine meter_charge_site(
         units: u64
     ) -> u8
         requires m.usage.attribution.populated < 1000000u64
-        terminates?
     {
         transition raw < |attr|::DENSE_SITE_CAP {
             true -> {
@@ -453,7 +426,6 @@ public machine meter_charge_site(
         needed: u64
     ) -> u8
         requires needed <= |attr|::DENSE_SITE_CAP
-        terminates?
     {
         transition m.usage.attribution.op_len < needed {
             true -> {
@@ -471,67 +443,139 @@ public machine meter_charge_site(
         units: u64
     ) -> u8
         requires m.usage.attribution.populated < 1000000u64
-        terminates?
     {
         let len: u64 = m.usage.attribution.sparse_op_len;
         transition len > |attr|::SPARSE_SITE_CAP {
             true -> WORK_ERR_CAPACITY,
             _ -> {
-                let slot: u64 = find_sparse(@m.usage.attribution.sparse_ops[..], 0u64, len, id);
-                transition slot > len {
-                    true -> WORK_ERR_CAPACITY,
+                transition len == 0u64 {
+                    true -> {
+                        let next_pop: u64 = m.usage.attribution.populated + 1u64;
+                        transition !payment_try_pay(@mutable m.payment, units) {
+                            true -> WORK_ERR_PAYMENT_REFUSED,
+                            _ -> {
+                                m.usage.attribution.sparse_ops[0u64] = |attr|::SparseAttributionEntry {
+                                    id: id,
+                                    row: |sch|::WorkAttribution { executions: 1u64, units: units }
+                                };
+                                m.usage.attribution.sparse_op_len = 1u64;
+                                m.usage.attribution.populated = next_pop;
+                                WORK_OK
+                            }
+                        }
+                    },
                     _ -> {
-                        let found_existing: bool = match slot < len && slot < |attr|::SPARSE_SITE_CAP {
-                            true -> m.usage.attribution.sparse_ops[slot].id == id,
-                            _ -> false
-                        };
-                        transition found_existing {
+                        let tail_index: u64 = len - 1u64;
+                        transition m.usage.attribution.sparse_ops[tail_index].id == id {
                             true -> {
-                                transition slot < |attr|::SPARSE_SITE_CAP {
-                                    true -> {
-                                        let cur: |sch|::WorkAttribution = m.usage.attribution.sparse_ops[slot].row;
-                                        transition cur.executions >= MAX_U64 {
+                                let cur: |sch|::WorkAttribution = m.usage.attribution.sparse_ops[tail_index].row;
+                                transition cur.executions >= MAX_U64 {
+                                    true -> WORK_ERR_ACCOUNTING_OVERFLOW,
+                                    _ -> {
+                                        transition cur.units > MAX_U64 - units {
                                             true -> WORK_ERR_ACCOUNTING_OVERFLOW,
                                             _ -> {
-                                                transition cur.units > MAX_U64 - units {
-                                                    true -> WORK_ERR_ACCOUNTING_OVERFLOW,
+                                                let next_exec: u64 = cur.executions + 1u64;
+                                                let next_units: u64 = cur.units + units;
+                                                transition !payment_try_pay(@mutable m.payment, units) {
+                                                    true -> WORK_ERR_PAYMENT_REFUSED,
                                                     _ -> {
-                                                        let next_exec: u64 = cur.executions + 1u64;
-                                                        let next_units: u64 = cur.units + units;
-                                                        transition !payment_try_pay(@mutable m.payment, units) {
-                                                            true -> WORK_ERR_PAYMENT_REFUSED,
-                                                            _ -> {
-                                                                m.usage.attribution.sparse_ops[slot].row = |sch|::WorkAttribution {
-                                                                    executions: next_exec,
-                                                                    units: next_units
-                                                                };
-                                                                WORK_OK
-                                                            }
-                                                        }
+                                                        m.usage.attribution.sparse_ops[tail_index].row = |sch|::WorkAttribution {
+                                                            executions: next_exec,
+                                                            units: next_units
+                                                        };
+                                                        WORK_OK
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> {
+                                transition m.usage.attribution.sparse_ops[tail_index].id < id {
+                                    true -> {
+                                        transition len >= |attr|::SPARSE_SITE_CAP {
+                                            true -> WORK_ERR_CAPACITY,
+                                            _ -> {
+                                                let next_pop: u64 = m.usage.attribution.populated + 1u64;
+                                                transition !payment_try_pay(@mutable m.payment, units) {
+                                                    true -> WORK_ERR_PAYMENT_REFUSED,
+                                                    _ -> {
+                                                        m.usage.attribution.sparse_ops[len] = |attr|::SparseAttributionEntry {
+                                                            id: id,
+                                                            row: |sch|::WorkAttribution { executions: 1u64, units: units }
+                                                        };
+                                                        m.usage.attribution.sparse_op_len = len + 1u64;
+                                                        m.usage.attribution.populated = next_pop;
+                                                        WORK_OK
                                                     }
                                                 }
                                             }
                                         }
                                     },
-                                    _ -> WORK_ERR_CAPACITY
-                                }
-                            },
-                            _ -> {
-                                transition len >= |attr|::SPARSE_SITE_CAP {
-                                    true -> WORK_ERR_CAPACITY,
                                     _ -> {
-                                        let next_pop: u64 = m.usage.attribution.populated + 1u64;
-                                        transition !payment_try_pay(@mutable m.payment, units) {
-                                            true -> WORK_ERR_PAYMENT_REFUSED,
+                                        let slot: u64 = find_sparse(@m.usage.attribution.sparse_ops[..], 0u64, len, id);
+                                        transition slot > len {
+                                            true -> WORK_ERR_CAPACITY,
                                             _ -> {
-                                                |attr|::sparse_shift_right(@mutable m.usage.attribution.sparse_ops[..], slot, len);
-                                                m.usage.attribution.sparse_ops[slot] = |attr|::SparseAttributionEntry {
-                                                    id: id,
-                                                    row: |sch|::WorkAttribution { executions: 1u64, units: units }
+                                                let found_existing: bool = match slot < len && slot < |attr|::SPARSE_SITE_CAP {
+                                                    true -> m.usage.attribution.sparse_ops[slot].id == id,
+                                                    _ -> false
                                                 };
-                                                m.usage.attribution.sparse_op_len = len + 1u64;
-                                                m.usage.attribution.populated = next_pop;
-                                                WORK_OK
+                                                transition found_existing {
+                                                    true -> {
+                                                        transition slot < |attr|::SPARSE_SITE_CAP {
+                                                            true -> {
+                                                                let cur: |sch|::WorkAttribution = m.usage.attribution.sparse_ops[slot].row;
+                                                                transition cur.executions >= MAX_U64 {
+                                                                    true -> WORK_ERR_ACCOUNTING_OVERFLOW,
+                                                                    _ -> {
+                                                                        transition cur.units > MAX_U64 - units {
+                                                                            true -> WORK_ERR_ACCOUNTING_OVERFLOW,
+                                                                            _ -> {
+                                                                                let next_exec: u64 = cur.executions + 1u64;
+                                                                                let next_units: u64 = cur.units + units;
+                                                                                transition !payment_try_pay(@mutable m.payment, units) {
+                                                                                    true -> WORK_ERR_PAYMENT_REFUSED,
+                                                                                    _ -> {
+                                                                                        m.usage.attribution.sparse_ops[slot].row = |sch|::WorkAttribution {
+                                                                                            executions: next_exec,
+                                                                                            units: next_units
+                                                                                        };
+                                                                                        WORK_OK
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            },
+                                                            _ -> WORK_ERR_CAPACITY
+                                                        }
+                                                    },
+                                                    _ -> {
+                                                        transition len >= |attr|::SPARSE_SITE_CAP {
+                                                            true -> WORK_ERR_CAPACITY,
+                                                            _ -> {
+                                                                let next_pop: u64 = m.usage.attribution.populated + 1u64;
+                                                                transition !payment_try_pay(@mutable m.payment, units) {
+                                                                    true -> WORK_ERR_PAYMENT_REFUSED,
+                                                                    _ -> {
+                                                                        |attr|::sparse_shift_right(@mutable m.usage.attribution.sparse_ops[..], slot, len);
+                                                                        m.usage.attribution.sparse_ops[slot] = |attr|::SparseAttributionEntry {
+                                                                            id: id,
+                                                                            row: |sch|::WorkAttribution { executions: 1u64, units: units }
+                                                                        };
+                                                                        m.usage.attribution.sparse_op_len = len + 1u64;
+                                                                        m.usage.attribution.populated = next_pop;
+                                                                        WORK_OK
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -551,7 +595,6 @@ public machine meter_charge_site(
         units: u64
     ) -> u8
         requires m.usage.attribution.populated < 1000000u64
-        terminates?
     {
         transition raw < |attr|::DENSE_SITE_CAP {
             true -> {
@@ -594,7 +637,6 @@ public machine meter_charge_site(
         needed: u64
     ) -> u8
         requires needed <= |attr|::DENSE_SITE_CAP
-        terminates?
     {
         transition m.usage.attribution.edge_len < needed {
             true -> {
@@ -612,67 +654,139 @@ public machine meter_charge_site(
         units: u64
     ) -> u8
         requires m.usage.attribution.populated < 1000000u64
-        terminates?
     {
         let len: u64 = m.usage.attribution.sparse_edge_len;
         transition len > |attr|::SPARSE_SITE_CAP {
             true -> WORK_ERR_CAPACITY,
             _ -> {
-                let slot: u64 = find_sparse(@m.usage.attribution.sparse_edges[..], 0u64, len, id);
-                transition slot > len {
-                    true -> WORK_ERR_CAPACITY,
+                transition len == 0u64 {
+                    true -> {
+                        let next_pop: u64 = m.usage.attribution.populated + 1u64;
+                        transition !payment_try_pay(@mutable m.payment, units) {
+                            true -> WORK_ERR_PAYMENT_REFUSED,
+                            _ -> {
+                                m.usage.attribution.sparse_edges[0u64] = |attr|::SparseAttributionEntry {
+                                    id: id,
+                                    row: |sch|::WorkAttribution { executions: 1u64, units: units }
+                                };
+                                m.usage.attribution.sparse_edge_len = 1u64;
+                                m.usage.attribution.populated = next_pop;
+                                WORK_OK
+                            }
+                        }
+                    },
                     _ -> {
-                        let found_existing: bool = match slot < len && slot < |attr|::SPARSE_SITE_CAP {
-                            true -> m.usage.attribution.sparse_edges[slot].id == id,
-                            _ -> false
-                        };
-                        transition found_existing {
+                        let tail_index: u64 = len - 1u64;
+                        transition m.usage.attribution.sparse_edges[tail_index].id == id {
                             true -> {
-                                transition slot < |attr|::SPARSE_SITE_CAP {
-                                    true -> {
-                                        let cur: |sch|::WorkAttribution = m.usage.attribution.sparse_edges[slot].row;
-                                        transition cur.executions >= MAX_U64 {
+                                let cur: |sch|::WorkAttribution = m.usage.attribution.sparse_edges[tail_index].row;
+                                transition cur.executions >= MAX_U64 {
+                                    true -> WORK_ERR_ACCOUNTING_OVERFLOW,
+                                    _ -> {
+                                        transition cur.units > MAX_U64 - units {
                                             true -> WORK_ERR_ACCOUNTING_OVERFLOW,
                                             _ -> {
-                                                transition cur.units > MAX_U64 - units {
-                                                    true -> WORK_ERR_ACCOUNTING_OVERFLOW,
+                                                let next_exec: u64 = cur.executions + 1u64;
+                                                let next_units: u64 = cur.units + units;
+                                                transition !payment_try_pay(@mutable m.payment, units) {
+                                                    true -> WORK_ERR_PAYMENT_REFUSED,
                                                     _ -> {
-                                                        let next_exec: u64 = cur.executions + 1u64;
-                                                        let next_units: u64 = cur.units + units;
-                                                        transition !payment_try_pay(@mutable m.payment, units) {
-                                                            true -> WORK_ERR_PAYMENT_REFUSED,
-                                                            _ -> {
-                                                                m.usage.attribution.sparse_edges[slot].row = |sch|::WorkAttribution {
-                                                                    executions: next_exec,
-                                                                    units: next_units
-                                                                };
-                                                                WORK_OK
-                                                            }
-                                                        }
+                                                        m.usage.attribution.sparse_edges[tail_index].row = |sch|::WorkAttribution {
+                                                            executions: next_exec,
+                                                            units: next_units
+                                                        };
+                                                        WORK_OK
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> {
+                                transition m.usage.attribution.sparse_edges[tail_index].id < id {
+                                    true -> {
+                                        transition len >= |attr|::SPARSE_SITE_CAP {
+                                            true -> WORK_ERR_CAPACITY,
+                                            _ -> {
+                                                let next_pop: u64 = m.usage.attribution.populated + 1u64;
+                                                transition !payment_try_pay(@mutable m.payment, units) {
+                                                    true -> WORK_ERR_PAYMENT_REFUSED,
+                                                    _ -> {
+                                                        m.usage.attribution.sparse_edges[len] = |attr|::SparseAttributionEntry {
+                                                            id: id,
+                                                            row: |sch|::WorkAttribution { executions: 1u64, units: units }
+                                                        };
+                                                        m.usage.attribution.sparse_edge_len = len + 1u64;
+                                                        m.usage.attribution.populated = next_pop;
+                                                        WORK_OK
                                                     }
                                                 }
                                             }
                                         }
                                     },
-                                    _ -> WORK_ERR_CAPACITY
-                                }
-                            },
-                            _ -> {
-                                transition len >= |attr|::SPARSE_SITE_CAP {
-                                    true -> WORK_ERR_CAPACITY,
                                     _ -> {
-                                        let next_pop: u64 = m.usage.attribution.populated + 1u64;
-                                        transition !payment_try_pay(@mutable m.payment, units) {
-                                            true -> WORK_ERR_PAYMENT_REFUSED,
+                                        let slot: u64 = find_sparse(@m.usage.attribution.sparse_edges[..], 0u64, len, id);
+                                        transition slot > len {
+                                            true -> WORK_ERR_CAPACITY,
                                             _ -> {
-                                                |attr|::sparse_shift_right(@mutable m.usage.attribution.sparse_edges[..], slot, len);
-                                                m.usage.attribution.sparse_edges[slot] = |attr|::SparseAttributionEntry {
-                                                    id: id,
-                                                    row: |sch|::WorkAttribution { executions: 1u64, units: units }
+                                                let found_existing: bool = match slot < len && slot < |attr|::SPARSE_SITE_CAP {
+                                                    true -> m.usage.attribution.sparse_edges[slot].id == id,
+                                                    _ -> false
                                                 };
-                                                m.usage.attribution.sparse_edge_len = len + 1u64;
-                                                m.usage.attribution.populated = next_pop;
-                                                WORK_OK
+                                                transition found_existing {
+                                                    true -> {
+                                                        transition slot < |attr|::SPARSE_SITE_CAP {
+                                                            true -> {
+                                                                let cur: |sch|::WorkAttribution = m.usage.attribution.sparse_edges[slot].row;
+                                                                transition cur.executions >= MAX_U64 {
+                                                                    true -> WORK_ERR_ACCOUNTING_OVERFLOW,
+                                                                    _ -> {
+                                                                        transition cur.units > MAX_U64 - units {
+                                                                            true -> WORK_ERR_ACCOUNTING_OVERFLOW,
+                                                                            _ -> {
+                                                                                let next_exec: u64 = cur.executions + 1u64;
+                                                                                let next_units: u64 = cur.units + units;
+                                                                                transition !payment_try_pay(@mutable m.payment, units) {
+                                                                                    true -> WORK_ERR_PAYMENT_REFUSED,
+                                                                                    _ -> {
+                                                                                        m.usage.attribution.sparse_edges[slot].row = |sch|::WorkAttribution {
+                                                                                            executions: next_exec,
+                                                                                            units: next_units
+                                                                                        };
+                                                                                        WORK_OK
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            },
+                                                            _ -> WORK_ERR_CAPACITY
+                                                        }
+                                                    },
+                                                    _ -> {
+                                                        transition len >= |attr|::SPARSE_SITE_CAP {
+                                                            true -> WORK_ERR_CAPACITY,
+                                                            _ -> {
+                                                                let next_pop: u64 = m.usage.attribution.populated + 1u64;
+                                                                transition !payment_try_pay(@mutable m.payment, units) {
+                                                                    true -> WORK_ERR_PAYMENT_REFUSED,
+                                                                    _ -> {
+                                                                        |attr|::sparse_shift_right(@mutable m.usage.attribution.sparse_edges[..], slot, len);
+                                                                        m.usage.attribution.sparse_edges[slot] = |attr|::SparseAttributionEntry {
+                                                                            id: id,
+                                                                            row: |sch|::WorkAttribution { executions: 1u64, units: units }
+                                                                        };
+                                                                        m.usage.attribution.sparse_edge_len = len + 1u64;
+                                                                        m.usage.attribution.populated = next_pop;
+                                                                        WORK_OK
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -687,22 +801,38 @@ public machine meter_charge_site(
 
     machine find_sparse(
         entries: @[|attr|::SparseAttributionEntry],
-        lo: u64,
-        hi: u64,
+        low_index: u64,
+        remaining_span: u64,
         id: u64
     ) -> u64
-        requires lo <= hi && hi <= entries.length
-        terminates?
+        requires low_index <= entries.length && remaining_span <= entries.length - low_index
+        terminates by remaining_span
     {
-        transition lo < hi {
+        transition remaining_span > 0u64 {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                transition entries[mid].id < id {
-                    true -> find_sparse(entries, mid + 1u64, hi, id),
-                    _ -> find_sparse(entries, lo, mid, id)
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span <= entries.length - low_index {
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        transition mid_index < entries.length {
+                            true -> {
+                                transition entries[mid_index].id < id {
+                                    true -> {
+                                        let next_low: u64 = mid_index + 1u64;
+                                        let consumed_span: u64 = half_span + 1u64;
+                                        let right_span: u64 = remaining_span - consumed_span;
+                                        find_sparse(entries, next_low, right_span, id)
+                                    },
+                                    _ -> find_sparse(entries, low_index, half_span, id)
+                                }
+                            },
+                            _ -> low_index
+                        }
+                    },
+                    _ -> low_index
                 }
             },
-            _ -> lo
+            _ -> low_index
         }
     }
 }

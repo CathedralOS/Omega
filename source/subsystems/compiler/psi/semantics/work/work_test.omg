@@ -7,8 +7,7 @@ use meter.omg as mtr;
 
 public trait TerminalWorkTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -34,7 +33,6 @@ machine require_true(
 public machine test_schedule_and_meter_budget()
     satisfies TerminalWorkTests::run
     crashes? Trap
-    terminates?
 {
     // Schedule identity rejects zero and distinguishes markers.
     let zero_id: |sch|::WorkScheduleIdentity = |sch|::work_schedule_identity_new(0u64);
@@ -98,7 +96,6 @@ public machine test_schedule_and_meter_budget()
 public machine test_payment_refusal_sparse_and_wire_roundtrip()
     satisfies TerminalWorkTests::run
     crashes? Trap
-    terminates?
 {
     // Payment source with limit 4 allows 4 charges across dense + sparse sites, then refuses 5th.
     mutable m: |mtr|::WorkMeter;
@@ -139,13 +136,25 @@ public machine test_payment_refusal_sparse_and_wire_roundtrip()
     let dup_st: u8 = |attr|::attr_map_insert_unique(@mutable dup_map, |sch|::site_operation(99999u64), |sch|::WorkAttribution { executions: 2u64, units: 2u64 });
     require_true(dup_st == |attr|::ATTR_ERR_DUPLICATE);
 
+    // Exercise sparse empty-append, ascending-append, tail-repeat, and mid-insert paths.
+    mutable sparse_m: |mtr|::WorkMeter;
+    |mtr|::meter_init_unbounded(@mutable sparse_m);
+    require_true(|mtr|::meter_charge_operation(@mutable sparse_m, 100000u64, 0u8).error == |mtr|::WORK_OK);
+    require_true(|mtr|::meter_charge_operation(@mutable sparse_m, 200000u64, 0u8).error == |mtr|::WORK_OK);
+    require_true(|mtr|::meter_charge_operation(@mutable sparse_m, 200000u64, 0u8).error == |mtr|::WORK_OK);
+    require_true(|mtr|::meter_charge_operation(@mutable sparse_m, 150000u64, 0u8).error == |mtr|::WORK_OK);
+    let sp200: |attr|::WorkAttributionLookup = |mtr|::usage_at(@sparse_m.usage, |sch|::site_operation(200000u64));
+    require_true(sp200.found && sp200.row.executions == 2u64 && sp200.row.units == 2u64);
+    let sp150: |attr|::WorkAttributionLookup = |mtr|::usage_at(@sparse_m.usage, |sch|::site_operation(150000u64));
+    require_true(sp150.found && sp150.row.executions == 1u64 && sp150.row.units == 1u64);
+    require_true(sparse_m.usage.total_units == 4u64);
+
     machine check_roundtrip(
         expected: @|mtr|::WorkUsage,
         buf: @[u8],
         written: u64
     )
         crashes? Trap
-        terminates?
     {
         transition written <= buf.length {
             true -> {
