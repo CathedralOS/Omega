@@ -6584,7 +6584,11 @@ machine proves_float_bits_round_trip(
                 let float_ty: u16 = ir.insts[deref_def].type_id;
                 let width_ok: bool = (float_ty == |psi|::TY_F32 && carrier == |psi|::TY_U32) || (float_ty == |psi|::TY_F64 && carrier == |psi|::TY_U64);
                 let view_place: u64 = ir.insts[deref_def].arg0;
-                let recast_def: u64 = find_place_store_value_def(ir, view_place, deref_def);
+                let view_def: u64 = find_place_store_value_def(ir, view_place, deref_def);
+                let recast_def: u64 = match view_def > 0 && view_def < |psi|::MAX_INSTS && (ir.insts[view_def].op == |psi|::OP_READ || ir.insts[view_def].op == |psi|::OP_MOVE) {
+                    true -> find_place_store_value_def(ir, ir.insts[view_def].arg0, view_def),
+                    _ -> view_def
+                };
                 match width_ok && recast_def > 0 && recast_def < |psi|::MAX_INSTS && ir.insts[recast_def].op == |psi|::OP_RECAST {
                     true -> {
                         let recast_src: u64 = ir.insts[recast_def].arg0;
