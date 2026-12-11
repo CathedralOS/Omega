@@ -73,9 +73,8 @@ pub struct PackageCompilationInputs {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageCompilationTargetInputs {
     purpose: DependencyPurpose,
-    dependency_build_handoffs:
-        BTreeMap<(PackageKeyIdentity, DependencyPurpose), PackageBuildHandoff>,
-    accepted_semantic_bindings: BTreeMap<AcceptedSemanticBindingRole, AcceptedSemanticBinding>,
+    dependency_build_handoffs: Vec<((PackageKeyIdentity, DependencyPurpose), PackageBuildHandoff)>,
+    accepted_semantic_bindings: Vec<(AcceptedSemanticBindingRole, AcceptedSemanticBinding)>,
     independent_component_descriptions:
         BTreeMap<PackageKeyIdentity, IndependentComponentDescription>,
 }
@@ -84,8 +83,8 @@ impl Default for PackageCompilationTargetInputs {
     fn default() -> Self {
         Self {
             purpose: DependencyPurpose::Product,
-            dependency_build_handoffs: BTreeMap::new(),
-            accepted_semantic_bindings: BTreeMap::new(),
+            dependency_build_handoffs: Vec::new(),
+            accepted_semantic_bindings: Vec::new(),
             independent_component_descriptions: BTreeMap::new(),
         }
     }
@@ -388,13 +387,13 @@ impl PackageCompilationInputs {
             && self
                 .target
                 .accepted_semantic_bindings
-                .values()
-                .all(|binding| binding.terminal_authority_permissions().is_empty())
+                .iter()
+                .all(|(_, binding)| binding.terminal_authority_permissions().is_empty())
             && other
                 .target
                 .accepted_semantic_bindings
-                .values()
-                .all(|binding| binding.terminal_authority_permissions().is_empty())
+                .iter()
+                .all(|(_, binding)| binding.terminal_authority_permissions().is_empty())
     }
 
     pub fn into_parts(
@@ -423,11 +422,18 @@ impl PackageCompilationInputs {
                 ..PackageCompilationTargetInputs::default()
             },
         };
-        inputs = inputs
-            .with_accepted_semantic_bindings(accepted_semantic_bindings.into_values().collect())?;
+        inputs = inputs.with_accepted_semantic_bindings(
+            accepted_semantic_bindings
+                .into_iter()
+                .map(|(_, binding)| binding)
+                .collect(),
+        )?;
         if !dependency_build_handoffs.is_empty() {
             inputs = inputs.with_complete_dependency_build_handoffs(
-                dependency_build_handoffs.into_values().collect(),
+                dependency_build_handoffs
+                    .into_iter()
+                    .map(|(_, handoff)| handoff)
+                    .collect(),
             )?;
         }
         inputs = inputs.with_independent_component_descriptions(
@@ -454,7 +460,8 @@ impl PackageCompilationInputs {
         bindings: Vec<AcceptedSemanticBinding>,
     ) -> Result<Self, Vec<PackageCompilationInputError>> {
         let mut errors = Vec::new();
-        let mut accepted = BTreeMap::new();
+        let mut accepted: Vec<(AcceptedSemanticBindingRole, AcceptedSemanticBinding)> =
+            Vec::with_capacity(bindings.len());
         for binding in bindings {
             let role = binding.role();
             let package = binding.package();
@@ -464,8 +471,18 @@ impl PackageCompilationInputs {
                 );
                 continue;
             }
-            if accepted.insert(role, binding).is_some() {
-                errors.push(PackageCompilationInputError::DuplicateSemanticBindingRole { role });
+            if accepted.last().is_some_and(|(last, _)| *last < role) || accepted.is_empty() {
+                accepted.push((role, binding));
+            } else {
+                match accepted.binary_search_by_key(&role, |(existing, _)| *existing) {
+                    Ok(index) => {
+                        accepted[index].1 = binding;
+                        errors.push(PackageCompilationInputError::DuplicateSemanticBindingRole {
+                            role,
+                        });
+                    }
+                    Err(index) => accepted.insert(index, (role, binding)),
+                }
             }
         }
         if errors.is_empty() {
@@ -481,12 +498,19 @@ impl PackageCompilationInputs {
         &self,
         role: AcceptedSemanticBindingRole,
     ) -> Option<&AcceptedSemanticBinding> {
-        self.target.accepted_semantic_bindings.get(&role)
+        self.target
+            .accepted_semantic_bindings
+            .binary_search_by_key(&role, |(existing, _)| *existing)
+            .ok()
+            .map(|index| &self.target.accepted_semantic_bindings[index].1)
     }
 
     #[doc(hidden)]
     pub fn accepted_semantic_bindings(&self) -> impl Iterator<Item = &AcceptedSemanticBinding> {
-        self.target.accepted_semantic_bindings.values()
+        self.target
+            .accepted_semantic_bindings
+            .iter()
+            .map(|(_, binding)| binding)
     }
 
     pub fn with_independent_component_descriptions(
