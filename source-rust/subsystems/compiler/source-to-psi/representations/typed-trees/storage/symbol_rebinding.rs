@@ -1,6 +1,5 @@
-use std::collections::hash_map::Entry;
+use std::hash::BuildHasher;
 
-use arena::HandleKeyMap;
 use symbols::SymbolHandle;
 
 type SymbolPairs = [(SymbolHandle, SymbolHandle)];
@@ -8,19 +7,71 @@ type SymbolPairs = [(SymbolHandle, SymbolHandle)];
 #[derive(Debug, Default)]
 struct IndexedPairs {
     pairs: Vec<(SymbolHandle, SymbolHandle)>,
-    index: HandleKeyMap<SymbolHandle, SymbolHandle>,
+    /// Open-addressed linear-probing buckets storing `pair_idx as u32` or `u32::MAX` for empty.
+    buckets: Vec<u32>,
 }
 
 impl IndexedPairs {
-    fn insert(&mut self, source: SymbolHandle, target: SymbolHandle) -> Option<SymbolHandle> {
-        match self.index.entry(source) {
-            Entry::Occupied(existing) => Some(*existing.get()),
-            Entry::Vacant(slot) => {
-                slot.insert(target);
-                self.pairs.push((source, target));
-                None
-            }
+    const EMPTY: u32 = u32::MAX;
+
+    #[inline]
+    fn hash_symbol(symbol: SymbolHandle) -> usize {
+        arena::BuildIndexHasher.hash_one(symbol) as usize
+    }
+
+    fn get(&self, source: SymbolHandle) -> Option<SymbolHandle> {
+        if self.buckets.is_empty() {
+            return None;
         }
+        let mask = self.buckets.len() - 1;
+        let mut idx = Self::hash_symbol(source) & mask;
+        loop {
+            let slot = self.buckets[idx];
+            if slot == Self::EMPTY {
+                return None;
+            }
+            let (existing, target) = self.pairs[slot as usize];
+            if existing == source {
+                return Some(target);
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    fn insert(&mut self, source: SymbolHandle, target: SymbolHandle) -> Option<SymbolHandle> {
+        if self.buckets.is_empty() || (self.pairs.len() + 1) * 10 >= self.buckets.len() * 7 {
+            self.grow();
+        }
+        let mask = self.buckets.len() - 1;
+        let mut idx = Self::hash_symbol(source) & mask;
+        loop {
+            let slot = self.buckets[idx];
+            if slot == Self::EMPTY {
+                let pair_idx = u32::try_from(self.pairs.len()).expect("symbol rebinding overflow");
+                self.pairs.push((source, target));
+                self.buckets[idx] = pair_idx;
+                return None;
+            }
+            let (existing, existing_target) = self.pairs[slot as usize];
+            if existing == source {
+                return Some(existing_target);
+            }
+            idx = (idx + 1) & mask;
+        }
+    }
+
+    fn grow(&mut self) {
+        let new_cap = (self.buckets.len() * 2).max(8);
+        let mut next = vec![Self::EMPTY; new_cap];
+        let mask = new_cap - 1;
+        for (pair_idx, &(source, _)) in self.pairs.iter().enumerate() {
+            let mut idx = Self::hash_symbol(source) & mask;
+            while next[idx] != Self::EMPTY {
+                idx = (idx + 1) & mask;
+            }
+            next[idx] = pair_idx as u32;
+        }
+        self.buckets = next;
     }
 }
 
@@ -52,7 +103,7 @@ impl PreparedSymbolRebinding {
     }
 
     pub fn execution_symbol(&self, source: SymbolHandle) -> Option<SymbolHandle> {
-        self.execution.index.get(&source).copied()
+        self.execution.get(source)
     }
 
     pub fn rebinding(&self) -> SymbolRebinding<'_> {
@@ -75,7 +126,7 @@ impl<'scope> Pairs<'scope> {
             Self::Borrowed(pairs) => pairs
                 .iter()
                 .find_map(|(old, new)| (*old == source).then_some(*new)),
-            Self::Indexed(pairs) => pairs.index.get(&source).copied(),
+            Self::Indexed(pairs) => pairs.get(source),
         }
     }
 

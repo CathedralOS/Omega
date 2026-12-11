@@ -1,8 +1,9 @@
 use crate::source_state::name::Identifier;
 use crate::source_state::remapped;
 use crate::source_state::spelled_declarations::insert_handle_ordered;
-use arena::{Handle, HandleKeyMap, HandleSpan, RetainedArena as Arena};
+use arena::{Handle, HandleSpan, RetainedArena as Arena};
 use source_text::SourceSpan;
+use std::hash::BuildHasher;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use symbols::SymbolHandle;
@@ -15,12 +16,92 @@ pub type StatementHandle = Handle<StatementNode>;
 
 pub type TransitionTargetHandle = Handle<TransitionTargetNode>;
 
+#[derive(Debug, Clone, Default)]
+struct LocalSymbolIndex {
+    slots: Vec<Option<(SymbolHandle, Vec<StatementHandle>)>>,
+    len: usize,
+}
+
+impl LocalSymbolIndex {
+    #[inline]
+    fn hash_symbol(symbol: SymbolHandle) -> usize {
+        arena::BuildIndexHasher.hash_one(symbol) as usize
+    }
+
+    fn get(&self, symbol: SymbolHandle) -> Option<&[StatementHandle]> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut idx = Self::hash_symbol(symbol) & mask;
+        while let Some((existing, rows)) = &self.slots[idx] {
+            if *existing == symbol {
+                return Some(rows.as_slice());
+            }
+            idx = (idx + 1) & mask;
+        }
+        None
+    }
+
+    fn get_mut(&mut self, symbol: SymbolHandle) -> Option<&mut Vec<StatementHandle>> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut idx = Self::hash_symbol(symbol) & mask;
+        while let Some((existing, _)) = &self.slots[idx] {
+            if *existing == symbol {
+                return Some(&mut self.slots[idx].as_mut().expect("occupied slot").1);
+            }
+            idx = (idx + 1) & mask;
+        }
+        None
+    }
+
+    fn entry_or_default(&mut self, symbol: SymbolHandle) -> &mut Vec<StatementHandle> {
+        if self.slots.is_empty() || (self.len + 1) * 10 >= self.slots.len() * 7 {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut idx = Self::hash_symbol(symbol) & mask;
+        while let Some((existing, _)) = &self.slots[idx] {
+            if *existing == symbol {
+                return &mut self.slots[idx].as_mut().expect("occupied slot").1;
+            }
+            idx = (idx + 1) & mask;
+        }
+        self.slots[idx] = Some((symbol, Vec::new()));
+        self.len += 1;
+        &mut self.slots[idx].as_mut().expect("inserted slot").1
+    }
+
+    fn grow(&mut self) {
+        let new_cap = (self.slots.len() * 2).max(16);
+        let mut next: Vec<Option<(SymbolHandle, Vec<StatementHandle>)>> =
+            Vec::with_capacity(new_cap);
+        next.resize_with(new_cap, || None);
+        let mask = new_cap - 1;
+        for entry in self.slots.drain(..).flatten() {
+            if entry.1.is_empty() {
+                self.len -= 1;
+                continue;
+            }
+            let mut idx = Self::hash_symbol(entry.0) & mask;
+            while next[idx].is_some() {
+                idx = (idx + 1) & mask;
+            }
+            next[idx] = Some(entry);
+        }
+        self.slots = next;
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct StatementTable {
     assembly_graphs: Arena<AssemblyControlFlow>,
     assembly_blocks: Arena<AssemblyBlock>,
     statements: Arena<StatementNode>,
-    locals_by_symbol: Arc<HandleKeyMap<SymbolHandle, Vec<StatementHandle>>>,
+    locals_by_symbol: Arc<LocalSymbolIndex>,
     expression_handles: Arena<ExpressionHandle>,
     name_path_members: Arena<Identifier>,
     transition_targets: Arena<TransitionTargetNode>,
@@ -72,14 +153,10 @@ impl record_storage::Record for StatementTable {
             let transition_targets = Arena::<TransitionTargetNode>::read(input)?;
             let transition_patterns = Arena::<TransitionPattern>::read(input)?;
             let outcome_proof_selectors = Arena::<OutcomeProofSelector>::read(input)?;
-            let mut locals_by_symbol: HandleKeyMap<SymbolHandle, Vec<StatementHandle>> =
-                HandleKeyMap::default();
+            let mut locals_by_symbol = LocalSymbolIndex::default();
             for (handle, statement) in statements.iter() {
                 if let Some(local) = statement.as_local_data() {
-                    locals_by_symbol
-                        .entry(local.symbol)
-                        .or_default()
-                        .push(handle);
+                    locals_by_symbol.entry_or_default(local.symbol).push(handle);
                 }
             }
             Ok(Self {
@@ -164,7 +241,7 @@ impl StatementTable {
             assembly_graphs: Arena::new(),
             assembly_blocks: Arena::new(),
             statements: Arena::new(),
-            locals_by_symbol: Arc::new(HandleKeyMap::default()),
+            locals_by_symbol: Arc::new(LocalSymbolIndex::default()),
             expression_handles: Arena::new(),
             name_path_members: Arena::new(),
             transition_targets: Arena::new(),
@@ -184,9 +261,7 @@ impl StatementTable {
         let handle = self.statements.append(statement);
         if let Some(symbol) = local_symbol {
             insert_handle_ordered(
-                Arc::make_mut(&mut self.locals_by_symbol)
-                    .entry(symbol)
-                    .or_default(),
+                Arc::make_mut(&mut self.locals_by_symbol).entry_or_default(symbol),
                 handle,
             );
         }
@@ -213,9 +288,7 @@ impl StatementTable {
         if span.start() == old_span.start() {
             if let Some(symbol) = local_symbol {
                 insert_handle_ordered(
-                    Arc::make_mut(&mut self.locals_by_symbol)
-                        .entry(symbol)
-                        .or_default(),
+                    Arc::make_mut(&mut self.locals_by_symbol).entry_or_default(symbol),
                     handle,
                 );
             }
@@ -387,10 +460,7 @@ impl StatementTable {
     }
 
     pub(crate) fn local_handles_for_symbol(&self, symbol: SymbolHandle) -> &[StatementHandle] {
-        self.locals_by_symbol
-            .get(&symbol)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        self.locals_by_symbol.get(symbol).unwrap_or(&[])
     }
 
     pub(crate) fn is_single_page_prefix_valid(&self, generation: u32, max_end: u32) -> bool {
@@ -419,7 +489,7 @@ impl StatementTable {
         for (offset, statement) in statements.iter().enumerate() {
             if let Some(local) = statement.as_local_data() {
                 insert_handle_ordered(
-                    map.entry(local.symbol).or_default(),
+                    map.entry_or_default(local.symbol),
                     span.handle_at(offset as u32),
                 );
             }
@@ -434,15 +504,12 @@ impl StatementTable {
     ) {
         let map = Arc::make_mut(&mut self.locals_by_symbol);
         if let Some(old_symbol) = old_symbol
-            && let Some(rows) = map.get_mut(&old_symbol)
+            && let Some(rows) = map.get_mut(old_symbol)
         {
             rows.retain(|&existing| existing != handle);
-            if rows.is_empty() {
-                map.remove(&old_symbol);
-            }
         }
         if let Some(new_symbol) = new_symbol {
-            insert_handle_ordered(map.entry(new_symbol).or_default(), handle);
+            insert_handle_ordered(map.entry_or_default(new_symbol), handle);
         }
     }
 

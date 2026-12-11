@@ -178,11 +178,42 @@ struct CachedVisibleRow {
 /// so repeated operator sites avoid rescanning imports, visibility, and incompatible signatures.
 #[derive(Default)]
 pub struct VisibleOperatorIndex {
-    rows: arena::HandleKeyMap<(source_text::SourceId, OperatorSpelling), Vec<CachedVisibleRow>>,
+    slots: Vec<
+        Option<(
+            (source_text::SourceId, OperatorSpelling),
+            Vec<CachedVisibleRow>,
+        )>,
+    >,
+    len: usize,
     boundary_operator_mask: Option<u32>,
 }
 
 impl VisibleOperatorIndex {
+    fn hash_key(key: (source_text::SourceId, OperatorSpelling)) -> usize {
+        use std::hash::BuildHasher;
+        arena::BuildIndexHasher.hash_one(key) as usize
+    }
+
+    fn grow(&mut self) {
+        let new_cap = (self.slots.len() * 2).max(16);
+        let mut next: Vec<
+            Option<(
+                (source_text::SourceId, OperatorSpelling),
+                Vec<CachedVisibleRow>,
+            )>,
+        > = Vec::with_capacity(new_cap);
+        next.resize_with(new_cap, || None);
+        let mask = new_cap - 1;
+        for entry in self.slots.drain(..).flatten() {
+            let mut idx = Self::hash_key(entry.0) & mask;
+            while next[idx].is_some() {
+                idx = (idx + 1) & mask;
+            }
+            next[idx] = Some(entry);
+        }
+        self.slots = next;
+    }
+
     /// Returns whether any non-generic boundary trait in `program` declares a non-generic
     /// requirement with `spelling`. Cached once across the cohort so ordinary builtin
     /// operators skip scanning `program.traits()` when no boundary trait declares that spelling.
@@ -220,42 +251,53 @@ impl VisibleOperatorIndex {
         spelling: OperatorSpelling,
         use_site: source_text::SourceSpan,
     ) -> &[CachedVisibleRow] {
-        self.rows
-            .entry((use_site.source_id, spelling))
-            .or_insert_with(|| {
-                program
-                    .operator_spelling_rows(spelling)
-                    .into_iter()
-                    .filter_map(|row| {
-                        let candidate = row_to_spelled(program, row);
-                        if !spelled_candidate_visible(program, &candidate, use_site) {
-                            return None;
-                        }
-                        let parameters = program.operator_parameters(candidate.operator);
-                        let type_parameters = program.operator_type_parameters(candidate.operator);
-                        let arity = u8::try_from(parameters.len()).unwrap_or(u8::MAX);
-                        let mut filters = [ParameterFilter::Any; 3];
-                        if parameters.len() <= 3 {
-                            for (slot, parameter) in filters.iter_mut().zip(parameters.iter()) {
-                                *slot = ParameterFilter::from_expected(
-                                    program,
-                                    parameter.type_reference,
-                                    type_parameters,
-                                );
-                            }
-                        }
-                        Some(CachedVisibleRow {
-                            row,
-                            arity,
-                            is_sealed_collection: is_sealed_collection_operator(
-                                program,
-                                candidate.operator,
-                            ),
-                            filters,
-                        })
-                    })
-                    .collect()
+        let key = (use_site.source_id, spelling);
+        if self.slots.is_empty() || (self.len + 1) * 10 >= self.slots.len() * 7 {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut idx = Self::hash_key(key) & mask;
+        while let Some((existing, _)) = &self.slots[idx] {
+            if *existing == key {
+                return &self.slots[idx].as_ref().expect("occupied row").1;
+            }
+            idx = (idx + 1) & mask;
+        }
+        let rows = program
+            .operator_spelling_rows(spelling)
+            .into_iter()
+            .filter_map(|row| {
+                let candidate = row_to_spelled(program, row);
+                if !spelled_candidate_visible(program, &candidate, use_site) {
+                    return None;
+                }
+                let parameters = program.operator_parameters(candidate.operator);
+                let type_parameters = program.operator_type_parameters(candidate.operator);
+                let arity = u8::try_from(parameters.len()).unwrap_or(u8::MAX);
+                let mut filters = [ParameterFilter::Any; 3];
+                if parameters.len() <= 3 {
+                    for (slot, parameter) in filters.iter_mut().zip(parameters.iter()) {
+                        *slot = ParameterFilter::from_expected(
+                            program,
+                            parameter.type_reference,
+                            type_parameters,
+                        );
+                    }
+                }
+                Some(CachedVisibleRow {
+                    row,
+                    arity,
+                    is_sealed_collection: is_sealed_collection_operator(
+                        program,
+                        candidate.operator,
+                    ),
+                    filters,
+                })
             })
+            .collect();
+        self.slots[idx] = Some((key, rows));
+        self.len += 1;
+        &self.slots[idx].as_ref().expect("inserted row").1
     }
 
     pub fn resolve_spelling_for_operands<'program>(
