@@ -1,6 +1,7 @@
 use {omega}/build/dependency.omg;
 use layout_storage_emit_test.omg as ls_test;
 use pipeline/02_allocate/03_target-operations-to-machine-program/allocate_ipra_test.omg as ipra_test;
+use register_pressure_test.omg as pressure_test;
 
 machine build(
     builder: @mutable BuildPlan
@@ -9,4 +10,5 @@ machine build(
     let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation" }));
     _ = builder.tests.group::<|ls_test|::LayoutStorageEmitTests::run, |ls_test|::with_layout_emit_arenas>();
     _ = builder.tests.group::<|ipra_test|::AllocateIpraTests::run>();
+    _ = builder.tests.group::<|pressure_test|::RegisterPressureTests::run>();
 }

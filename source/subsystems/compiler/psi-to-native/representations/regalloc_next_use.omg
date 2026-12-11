@@ -1,0 +1,263 @@
+// Loop-local MIN distance at an instruction that needs a register.
+// Distances count loop exits before instruction points. A simple path can
+// visit at most 511 blocks of at most 1024 points apiece.
+use {compiler_foundation}/flat_ir.omg as fir;
+use representations/ir_introspect.omg as intr;
+use representations/regalloc_cold_call.omg as cfg;
+
+public const NO_NEXT_USE: u64 = 281474976710656u64;
+const EXIT_COST: u64 = 1048576u64;
+const REDEFINED: u64 = 1025u64;
+
+public machine distance(
+    ir: @|fir|::FlatIR,
+    exits: @|cfg|::LoopExits,
+    val: u64,
+    block_id: u64,
+    point: u64
+) -> u64
+    terminates?
+{
+    let count: u64 = ir.block_count;
+    transition block_id > 0 && block_id <= count && count < 512 && point < 1024 {
+        true -> compute(ir, exits, val, block_id, point, count),
+        _ -> NO_NEXT_USE
+    }
+}
+
+machine compute(
+    ir: @|fir|::FlatIR,
+    exits: @|cfg|::LoopExits,
+    val: u64,
+    block_id: u64,
+    point: u64,
+    count: u64
+) -> u64
+    requires block_id < 512, point < 1024, count < 512
+    terminates?
+{
+    let end: u64 = block_end(ir.blocks[block_id]);
+    let use_at: u64 = first_access(ir, val, point, end, true);
+    transition {
+        use_at == REDEFINED -> NO_NEXT_USE,
+        use_at < end && use_at >= point -> (use_at - point),
+        point >= end -> NO_NEXT_USE,
+        _ -> search(ir, exits, val, block_id, end - point, count)
+    }
+}
+
+machine block_end(
+    block_id: |fir|::Block
+) -> u64
+    ensures result <= 1024
+{
+    match block_id.first_inst < 1024 && block_id.inst_count <= 1024 && block_id.first_inst + block_id.inst_count <= 1024 {
+        true -> block_id.first_inst + block_id.inst_count,
+        false -> 0
+    }
+}
+
+machine first_access(
+    ir: @|fir|::FlatIR,
+    val: u64,
+    at: u64,
+    end: u64,
+    ignore_definition: bool
+) -> u64
+    terminates?
+{
+    transition at < end && at < 1024 {
+        true -> inspect_access(ir, val, at, end, ignore_definition),
+        _ -> end
+    }
+}
+
+machine inspect_access(
+    ir: @|fir|::FlatIR,
+    val: u64,
+    at: u64,
+    end: u64,
+    ignore_definition: bool
+) -> u64
+    requires at < 1024
+    terminates?
+{
+    let ins: |fir|::Inst = ir.insts[at];
+    let live: bool = (ir.inst_flags[at] & |fir|::INST_ERASED) == 0;
+    let operands: |intr|::InstOperands = |intr|::extract_operands(ins);
+    transition {
+        live && reads(ir, operands, val) -> at,
+        live && !ignore_definition && operands.defines_val && ins.dst == val -> REDEFINED,
+        _ -> first_access(ir, val, at + 1, end, false)
+    }
+}
+
+machine reads(
+    ir: @|fir|::FlatIR,
+    operands: |intr|::InstOperands,
+    val: u64
+) -> bool
+    terminates?
+{
+    (operands.val_count > 0 && operands.vals[0] as u64 == val) || (operands.val_count > 1 && operands.vals[1] as u64 == val) || (operands.val_count > 2
+        && operands.vals[2] as u64 == val) || (operands.val_count > 3 && operands.vals[3] as u64 == val) || reads_argument(
+        ir,
+        val,
+        operands.call_args_first as u64,
+        operands.call_args_count as u64
+    )
+}
+
+machine reads_argument(
+    ir: @|fir|::FlatIR,
+    val: u64,
+    at: u64,
+    remaining: u64
+) -> bool
+    terminates?
+{
+    transition at < 512 && remaining > 0 {
+        true -> {
+            transition ir.call_args[at] == val {
+                true -> true,
+                _ -> reads_argument(ir, val, at + 1, remaining - 1)
+            }
+        },
+        _ -> false
+    }
+}
+
+// The initial partial block is processed separately. A back edge can still
+// reach a use before the pressure point on a subsequent block entry.
+machine search(
+    ir: @|fir|::FlatIR,
+    exits: @|cfg|::LoopExits,
+    val: u64,
+    block_id: u64,
+    steps: u64,
+    count: u64
+) -> u64
+    requires block_id < 512, count < 512, steps <= 1024
+    terminates?
+{
+    mutable entries: [u64; 512];
+    enqueue(exits, ir, block_id, count, steps + 1, @mutable entries);
+    visit(ir, exits, val, count, count, NO_NEXT_USE, @mutable entries)
+}
+
+machine enqueue(
+    exits: @|cfg|::LoopExits,
+    ir: @|fir|::FlatIR,
+    block_id: u64,
+    count: u64,
+    cost: u64,
+    entries: @mutable [u64; 512]
+)
+    requires block_id < 512, count < 512, cost <= NO_NEXT_USE
+    terminates?
+{
+    offer_entry(|cfg|::blk_succ0(ir, count, block_id), cost + (exits.first[block_id] as u64) * EXIT_COST, entries);
+    offer_entry(|cfg|::blk_succ1(ir, count, block_id), cost + (exits.second[block_id] as u64) * EXIT_COST, entries);
+}
+
+machine offer_entry(
+    block_id: u64,
+    cost: u64,
+    entries: @mutable [u64; 512]
+) {
+    match block_id > 0 && block_id < 512 && (entries[block_id] == 0 || (entries[block_id] < NO_NEXT_USE && cost < entries[block_id])) {
+        true -> {
+            entries[block_id] = cost;
+        },
+        false -> {
+        }
+    }
+}
+
+// Bounded dense Dijkstra on block entries. Close each block once and stop
+// when no unsettled entry can improve the nearest read.
+machine visit(
+    ir: @|fir|::FlatIR,
+    exits: @|cfg|::LoopExits,
+    val: u64,
+    count: u64,
+    remaining: u64,
+    best: u64,
+    entries: @mutable [u64; 512]
+) -> u64
+    requires count < 512, best <= NO_NEXT_USE
+    terminates?
+{
+    let block_id: u64 = nearest(entries, count, 1, 0, best + 1);
+    transition remaining > 0 && block_id > 0 && block_id < 512 && entries[block_id] > 0 && entries[block_id] <= best {
+        true -> visit_block(ir, exits, val, count, remaining, best, block_id, entries),
+        _ -> best
+    }
+}
+
+machine nearest(
+    entries: @[u64; 512],
+    count: u64,
+    block_id: u64,
+    best: u64,
+    cost: u64
+) -> u64
+    terminates?
+{
+    transition block_id <= count && block_id < 512 {
+        true -> {
+            let entry: u64 = entries[block_id];
+            transition entry > 0 && entry < cost {
+                true -> nearest(entries, count, block_id + 1, block_id, entry),
+                _ -> nearest(entries, count, block_id + 1, best, cost)
+            }
+        },
+        _ -> best
+    }
+}
+
+machine visit_block(
+    ir: @|fir|::FlatIR,
+    exits: @|cfg|::LoopExits,
+    val: u64,
+    count: u64,
+    remaining: u64,
+    best: u64,
+    block_id: u64,
+    entries: @mutable [u64; 512]
+) -> u64
+    requires count < 512, remaining > 0, best <= NO_NEXT_USE, block_id < 512, entries[block_id] > 0, entries[block_id] <= best
+    terminates?
+{
+    let cost: u64 = entries[block_id];
+    let start: u64 = ir.blocks[block_id].first_inst;
+    let end: u64 = block_end(ir.blocks[block_id]);
+    let use_at: u64 = first_access(ir, val, start, end, false);
+    // Retain the settled cost with a high-bit marker. Relaxation must never
+    // revisit it through a longer path.
+    entries[block_id] = cost + NO_NEXT_USE;
+    let next_best: u64 = match cost > 0 && cost <= best && start <= end && use_at >= start {
+        true ->
+            match {
+                use_at < end && cost + (use_at - start) - 1 < best -> cost + (use_at - start) - 1,
+                _ -> best
+            },
+        false -> best
+    };
+    match cost > 0 && cost <= best && use_at == end && start < end {
+        true -> {
+            let successor_cost: u64 = cost + (end - start);
+            match successor_cost <= NO_NEXT_USE {
+                true -> enqueue(exits, ir, block_id, count, successor_cost, entries),
+                _ -> {
+                }
+            };
+        },
+        false -> {
+        }
+    };
+    transition next_best <= NO_NEXT_USE {
+        true -> visit(ir, exits, val, count, remaining - 1, next_best, entries),
+        _ -> visit(ir, exits, val, count, remaining - 1, best, entries)
+    }
+}

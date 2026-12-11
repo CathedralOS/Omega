@@ -1239,8 +1239,7 @@ machine emit_store_plan(
     };
     transition {
         is_vec && pr != |ra|::REG_NONE && sr != |ra|::REG_NONE -> |xops|::emit_movaps_rr(out, pr, sr),
-        is_vec && pr != |ra|::REG_NONE && vb <= 16777216 && src_v > 0 && src_v <= |fir|::MAX_VALS ->
-            |xops|::emit_xmm_rbp_movdqu(out, pr, 111, |xops|::val_off(plan, vb, src_v)),
+        is_vec && pr != |ra|::REG_NONE && vb <= 16777216 && src_v > 0 && src_v <= |fir|::MAX_VALS -> |xops|::load_packed_val(out, plan, vb, src_v, pr),
         is_vec && sr != |ra|::REG_NONE && dst_p > 0 && dst_p < |fir|::MAX_PLACES -> |xops|::emit_xmm_rbp_movdqu(out, sr, 127, |xops|::place_off(ir, dst_p)),
         is_fp && pr != |ra|::REG_NONE && sr != |ra|::REG_NONE -> |xpln|::x64_mov_xmm_rr(out, is_f64, pr, sr),
         is_fp && pr != |ra|::REG_NONE && vb <= 16777216 && src_v > 0 && src_v <= |fir|::MAX_VALS ->

@@ -13,7 +13,7 @@ Single-pass O(N) live-interval construction (`val_def[512]`, `val_last_use[512]`
 CFG & self-tail-call backedge extension (<= 8 backedges), scalar `Place`
 promotion (`place_reg[128]`), fused `cmp + branch` detection (`VF_FUSED_CMP`),
 foldable immediate detection (`VF_CONST_IMM` / `VF_FOLDED_ALL`), and linear-scan
-allocation with furthest-end-point spilling run before machine byte emission.
+allocation with loop-aware spill selection run before machine byte emission.
 */
 /*
 Scope Boundary
@@ -33,6 +33,7 @@ use {compiler_foundation}/flat_ir.omg as fir;
 use representations/ir_introspect.omg as intr;
 use representations/regalloc_peephole.omg as peep;
 use representations/regalloc_cold_call.omg as cold;
+use representations/regalloc_next_use.omg as next;
 
 public const REG_NONE: u8 = 255;
 
@@ -91,6 +92,7 @@ public data RegAllocPlan {
     place_flags: [u8; 128]; // PF_* bitflags
     place_first_use: [u16; 128]; // first inst touching Place
     place_last_use: [u16; 128]; // last inst touching Place
+    loop_exits: |cold|::LoopExits;
     block_start: [u16; 512]; // first inst idx of block
     block_end: [u16; 512]; // last inst idx of block
     block_loop_depth: [u8; 512]; // effective natural-loop depth after cold-call discounting
@@ -982,6 +984,169 @@ public machine plan_regalloc_with_ipra_opts(
     plan_regalloc_core(prog, ir, arch, self_sret, true, preserve_arg_regs, true, ipra, plan);
 }
 
+machine classify_packed_zero(
+    prog: @|pops|::ProgramArena,
+    ir: @|fir|::FlatIR,
+    val: u64,
+    found: bool,
+    plan: @mutable RegAllocPlan
+) -> bool
+    terminates?
+{
+    transition val <= ir.val_count && val < 1024 {
+        true -> {
+            let def: u64 = plan.val_def[val] as u64;
+            let uses: u16 = plan.val_use_count[val];
+            let ty: u16 = ir.vals[val].type_id;
+            let zero: bool = match def > 0 && def < 1024 && uses > 0 && uses < 16 && |fir|::is_simd_type(ty) {
+                true -> |fir|::simd_byte_size(prog, ty) == 16u64 && is_packed_zero_def(ir, plan, ir.insts[def]),
+                _ -> false
+            };
+            match zero {
+                true -> {
+                    plan.val_flags[val] = plan.val_flags[val] | |peep|::VF_REMAT_PACKED_ZERO;
+                },
+                _ -> {
+                }
+            };
+            transition {
+                _ -> classify_packed_zero(prog, ir, val + 1, found || zero, plan)
+            }
+        },
+        _ -> found
+    }
+}
+
+machine is_packed_zero_def(
+    ir: @|fir|::FlatIR,
+    plan: @RegAllocPlan,
+    ins: |fir|::Inst
+) -> bool
+    terminates?
+{
+    let pk: u64 = ins.imm & 255;
+    transition {
+        ins.op == |fir|::OP_SIMD_PACKED && ins.arg0 > 0 && ins.arg0 == ins.arg1 -> (pk == |fir|::SIMD_PK_VPXOR || pk == |fir|::SIMD_PK_VPXOR_U32X4),
+        ins.op == |fir|::OP_SIMD_SPLAT && ins.arg0 > 0 && ins.arg0 < 1024 -> {
+            let def: u64 = plan.val_def[ins.arg0] as u64;
+            match def > 0 && def < 1024 {
+                true -> {
+                    let scalar: |fir|::Inst = ir.insts[def];
+                    (scalar.op == |fir|::OP_CONST_INT || scalar.op == |fir|::OP_CONST_FLOAT) && scalar.imm == 0u64
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}
+
+// A vector can omit its slot only if all its uses are through emitters
+// that can consume a rematerialized vector. Address and ABI users need
+// their normal homes.
+machine check_packed_zero_uses(
+    ir: @|fir|::FlatIR,
+    index: u64,
+    plan: @mutable RegAllocPlan
+)
+    terminates?
+{
+    transition index <= ir.inst_count && index < 1024 {
+        true -> {
+            match (ir.inst_flags[index] & |fir|::INST_ERASED) == 0 {
+                true -> check_packed_zero_operands(ir, ir.insts[index], plan),
+                _ -> {
+                }
+            };
+            transition {
+                _ -> check_packed_zero_uses(ir, index + 1, plan)
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine check_packed_zero_operands(
+    ir: @|fir|::FlatIR,
+    ins: |fir|::Inst,
+    plan: @mutable RegAllocPlan
+)
+    terminates?
+{
+    transition {
+        ins.op == |fir|::OP_SIMD_PACKED -> {
+        },
+        ins.op == |fir|::OP_STORE && |fir|::is_simd_type(ins.type_id) -> {
+        },
+        ins.op == |fir|::OP_SIMD_STORE -> clear_packed_zero(ins.arg0, plan),
+        _ -> {
+            let ops: |intr|::InstOperands = |intr|::extract_operands(ins);
+            clear_packed_operands(ops, 0, plan);
+            clear_packed_arguments(ir, ops.call_args_first as u64, ops.call_args_count as u64, plan);
+        }
+    }
+}
+
+machine clear_packed_operands(
+    ops: |intr|::InstOperands,
+    index: u64,
+    plan: @mutable RegAllocPlan
+)
+    terminates?
+{
+    transition index < 4 && index < ops.val_count as u64 {
+        true -> {
+            clear_packed_zero(ops.vals[index] as u64, plan);
+            transition {
+                _ -> clear_packed_operands(ops, index + 1, plan)
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine clear_packed_arguments(
+    ir: @|fir|::FlatIR,
+    index: u64,
+    count: u64,
+    plan: @mutable RegAllocPlan
+)
+    terminates?
+{
+    transition index < 512 && count > 0 {
+        true -> {
+            clear_packed_zero(ir.call_args[index], plan);
+            transition {
+                _ -> clear_packed_arguments(ir, index + 1, count - 1, plan)
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine clear_packed_zero(
+    val: u64,
+    plan: @mutable RegAllocPlan
+) {
+    match val > 0 && val < 1024 {
+        true -> {
+            plan.val_flags[val] = plan.val_flags[val] & 127u8;
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine rematerializes_packed_zero(
+    plan: @RegAllocPlan,
+    val: u64
+) -> bool {
+    val > 0 && val < 1024 && plan.val_reg[val] == REG_NONE && (plan.val_flags[val] & |peep|::VF_REMAT_PACKED_ZERO) != 0
+}
+
 machine plan_regalloc_core(
     prog: @|pops|::ProgramArena,
     ir: @|fir|::FlatIR,
@@ -1018,7 +1183,8 @@ machine plan_regalloc_core(
         @mutable plan.block_loop_depth,
         @mutable plan.block_is_cold_call,
         @mutable plan.cold_call_blocks_discounted,
-        @mutable plan.val_loop_weight
+        @mutable plan.val_loop_weight,
+        @mutable plan.loop_exits
     );
     |cold|::classify_cold_calls(
         ir.block_count,
@@ -1031,6 +1197,12 @@ machine plan_regalloc_core(
     );
     |peep|::detect_fused_cmps(ir, arch, @plan.val_use_count, @mutable plan.val_flags);
     |peep|::detect_foldable_consts(ir, arch, @plan.val_def, @plan.val_use_count, @mutable plan.fold_uses, @mutable plan.val_flags);
+    let has_packed_zero: bool = classify_packed_zero(prog, ir, 1, false, plan);
+    match has_packed_zero {
+        true -> check_packed_zero_uses(ir, 1, plan),
+        _ -> {
+        }
+    };
     promote_places(prog, ir, arch, plan);
     linear_scan_vals(prog, ir, arch, plan);
     |peep|::assign_val_spill_slots(
@@ -2469,7 +2641,7 @@ machine plan_regalloc_core(
         terminates?
     {
         let f: u8 = plan.val_flags[v];
-        let needs_slot: bool = plan.val_def[v] > 0 && (f & (VF_FUSED_CMP | VF_FOLDED_ALL)) == 0;
+        let needs_slot: bool = plan.val_def[v] > 0 && (f & (VF_FUSED_CMP | VF_FOLDED_ALL | |peep|::VF_REMAT_PACKED_ZERO)) == 0;
         plan.has_spilled_val = match needs_slot {
             true -> 1,
             _ -> plan.has_spilled_val
@@ -2602,11 +2774,12 @@ machine plan_regalloc_core(
         };
         transition {
             r != REG_NONE -> assign_gpr_v(arch, v, r, ag, ag_c, plan),
-            plan.allow_cold_split != 0 -> try_cold_split_gpr(arch, v, start, end_i, call_clob, busy_nocall, ag, ag_c, plan),
-            _ -> spill_furthest_gpr(v, end_i, call_clob, ag, ag_c, plan)
+            plan.allow_cold_split != 0 -> try_cold_split_gpr(ir, arch, v, start, end_i, call_clob, busy_nocall, ag, ag_c, plan),
+            _ -> spill_furthest_gpr(ir, v, start, end_i, call_clob, ag, ag_c, plan)
         }
     }
     machine try_cold_split_gpr(
+        ir: @|fir|::FlatIR,
         arch: u8,
         v: u64,
         start: u16,
@@ -2642,7 +2815,7 @@ machine plan_regalloc_core(
                 plan.val_flags[v] = plan.val_flags[v] | VF_COLD_SPLIT;
                 assign_gpr_v(arch, v, r_cold, ag, ag_c, plan)
             },
-            _ -> spill_furthest_gpr(v, end_i, call_clob, ag, ag_c, plan)
+            _ -> spill_furthest_gpr(ir, v, start, end_i, call_clob, ag, ag_c, plan)
         }
     }
     machine assign_gpr_v(
@@ -2678,7 +2851,9 @@ machine plan_regalloc_core(
         true
     }
     machine spill_furthest_gpr(
+        ir: @|fir|::FlatIR,
         v: u64,
+        start: u16,
         end_i: u16,
         call_clob: u32,
         ag: @mutable [u16; 24],
@@ -2689,9 +2864,10 @@ machine plan_regalloc_core(
         terminates?
     {
         let v_weight: u32 = plan.val_loop_weight[v];
-        let best_i: u64 = find_furthest_gpr(call_clob, 0, 24, v_weight, end_i, ag, $ag_c, plan);
+        let ordinary: u64 = find_furthest_gpr(call_clob, 0, 24, v_weight, end_i, ag, $ag_c, plan);
+        let best_i: u64 = choose_loop_victim(ir, v, start, call_clob, ag, $ag_c, ordinary, plan);
         transition best_i < 24 {
-            true -> steal_gpr(v, best_i, ag, plan),
+            true -> steal_active_home(v, best_i, ag, plan),
             _ -> mark_val_spill(plan)
         }
     }
@@ -2754,7 +2930,7 @@ machine plan_regalloc_core(
             _ -> find_furthest_gpr(call_clob, i + 1, nb, nw, ne, ag, cnt, plan)
         }
     }
-    machine steal_gpr(
+    machine steal_active_home(
         v: u64,
         best_i: u64,
         ag: @mutable [u16; 24],
@@ -2783,8 +2959,18 @@ machine plan_regalloc_core(
         plan.val_reg[victim] = REG_NONE;
         plan.val_reg[v] = r;
         ag[best_i] = v as u16;
-        plan.has_spilled_val = 1;
-        true
+        mark_spill_for(victim, plan)
+    }
+    machine mark_spill_for(
+        val: u64,
+        plan: @mutable RegAllocPlan
+    ) -> bool
+        terminates?
+    {
+        transition rematerializes_packed_zero(plan, val) {
+            true -> true,
+            _ -> mark_val_spill(plan)
+        }
     }
     machine mark_val_spill(
         plan: @mutable RegAllocPlan
@@ -2814,7 +3000,7 @@ machine plan_regalloc_core(
     {
         let _e: u16 = end_i;
         transition (plan.clobber_mask & 2147483648u32) != 0 {
-            true -> mark_val_spill(plan),
+            true -> mark_spill_for(v, plan),
             _ -> try_alloc_fp_ipra(ir, arch, v, start, end_i, is_scalar_fp, call_clob, pf_mask, af, af_c, plan)
         }
     }
@@ -2849,8 +3035,9 @@ machine plan_regalloc_core(
         transition {
             r != REG_NONE -> assign_fp_v(v, r, af, af_c, plan),
             arch == ARCH_A64 && is_scalar_fp -> try_alloc_fp_cs(ir, arch, v, start, end_i, call_clob, busy_nocall, pf_mask, af, af_c, plan),
-            plan.allow_cold_split != 0 -> try_cold_split_fp(arch, v, start, end_i, busy_nocall, af, af_c, plan),
-            _ -> mark_val_spill(plan)
+            plan.allow_cold_split != 0 && !rematerializes_packed_zero(plan, v) ->
+                try_cold_split_fp(ir, arch, v, start, end_i, is_scalar_fp, call_clob, busy_nocall, af, af_c, plan),
+            _ -> spill_fp_in_loop(ir, arch, v, start, is_scalar_fp, call_clob, af, af_c, plan)
         }
     }
     machine try_alloc_fp_cs(
@@ -2878,15 +3065,18 @@ machine plan_regalloc_core(
         };
         transition {
             r != REG_NONE -> assign_fp_cs_v(arch, v, r, af, af_c, plan),
-            plan.allow_cold_split != 0 -> try_cold_split_fp(arch, v, start, end_i, busy_nocall, af, af_c, plan),
-            _ -> mark_val_spill(plan)
+            plan.allow_cold_split != 0 -> try_cold_split_fp(ir, arch, v, start, end_i, true, call_clob, busy_nocall, af, af_c, plan),
+            _ -> spill_fp_in_loop(ir, arch, v, start, true, call_clob, af, af_c, plan)
         }
     }
     machine try_cold_split_fp(
+        ir: @|fir|::FlatIR,
         arch: u8,
         v: u64,
         start: u16,
         end_i: u16,
+        is_scalar_fp: bool,
+        call_clob: u32,
         busy_nocall: u32,
         af: @mutable [u16; 24],
         af_c: @mutable u64,
@@ -2917,9 +3107,167 @@ machine plan_regalloc_core(
                 plan.val_flags[v] = plan.val_flags[v] | VF_COLD_SPLIT;
                 assign_fp_v(v, r_cold, af, af_c, plan)
             },
-            _ -> mark_val_spill(plan)
+            _ -> spill_fp_in_loop(ir, arch, v, start, is_scalar_fp, call_clob, af, af_c, plan)
         }
     }
+    machine spill_fp_in_loop(
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        v: u64,
+        start: u16,
+        scalar: bool,
+        call_clob: u32,
+        active: @mutable [u16; 24],
+        count: @mutable u64,
+        plan: @mutable RegAllocPlan
+    ) -> bool
+        requires v < 1024
+        terminates?
+    {
+        // AAPCS64 preserves only the low half of v8-v15.
+        let unusable: u32 = call_clob | match arch == ARCH_A64 && !scalar {
+            true -> |peep|::abi_callee_saved_fp_lo_mask(arch),
+            _ -> 0
+        };
+        transition rematerializes_packed_zero(plan, v) {
+            true -> true,
+            _ -> {
+                let zero: u64 = resident_packed_zero(plan, active, $count, unusable, 0);
+                let victim: u64 = match zero < 24 {
+                    true -> zero,
+                    _ -> choose_loop_victim(ir, v, start, unusable, active, $count, 24, plan)
+                };
+                transition victim < 24 {
+                    true -> steal_active_home(v, victim, active, plan),
+                    _ -> mark_val_spill(plan)
+                }
+            }
+        }
+    }
+
+    machine resident_packed_zero(
+        plan: @RegAllocPlan,
+        active: @[u16; 24],
+        count: u64,
+        unusable: u32,
+        index: u64
+    ) -> u64
+        terminates?
+    {
+        transition index < count && index < 24 {
+            true -> {
+                let val: u64 = active[index] as u64;
+                let eligible: bool = val > 0 && val < 1024 && plan.val_reg[val] != REG_NONE && (unusable & bit_u32(plan.val_reg[val])) == 0 && (plan.val_flags[val] & |peep|::VF_REMAT_PACKED_ZERO) != 0;
+                transition eligible {
+                    true -> index,
+                    _ -> resident_packed_zero(plan, active, count, unusable, index + 1)
+                }
+            },
+            _ -> 24
+        }
+    }
+
+    machine choose_loop_victim(
+        ir: @|fir|::FlatIR,
+        incoming: u64,
+        start: u16,
+        unusable: u32,
+        active: @[u16; 24],
+        count: u64,
+        ordinary: u64,
+        plan: @RegAllocPlan
+    ) -> u64
+        terminates?
+    {
+        let block: u64 = match plan.backedge_count > 0 {
+            true -> loop_block_at(plan, ir.block_count, 1, start),
+            _ -> 0
+        };
+        let resident: bool = match ordinary < 24 {
+            true -> resident_at(plan, active[ordinary] as u64, start),
+            _ -> true
+        };
+        transition block > 0 && resident {
+            true -> {
+                let val: u64 = match ordinary < 24 {
+                    true -> active[ordinary] as u64,
+                    _ -> incoming
+                };
+                let distance: u64 = |next|::distance(ir, @plan.loop_exits, val, block, start as u64);
+                let incoming_distance: u64 = match val == incoming {
+                    true -> distance,
+                    _ -> |next|::distance(ir, @plan.loop_exits, incoming, block, start as u64)
+                };
+                match incoming_distance > distance {
+                    true -> find_loop_victim(ir, plan, active, count, unusable, block, start, 0, 24, incoming_distance),
+                    _ -> find_loop_victim(ir, plan, active, count, unusable, block, start, 0, ordinary, distance)
+                }
+            },
+            _ -> ordinary
+        }
+    }
+
+    machine loop_block_at(
+        plan: @RegAllocPlan,
+        count: u64,
+        block: u64,
+        point: u16
+    ) -> u64
+        terminates?
+    {
+        transition block <= count && block < 512 {
+            true ->
+                match plan.block_start[block] <= point && point <= plan.block_end[block] {
+                    true ->
+                        match plan.block_loop_depth[block] > 0 {
+                            true -> block,
+                            _ -> 0
+                        },
+                    _ -> loop_block_at(plan, count, block + 1, point)
+                },
+            _ -> 0
+        }
+    }
+
+    machine resident_at(
+        plan: @RegAllocPlan,
+        val: u64,
+        at: u16
+    ) -> bool {
+        val > 0 && val < 1024 && plan.val_def[val] < at && at < plan.val_last_use[val]
+    }
+
+    machine find_loop_victim(
+        ir: @|fir|::FlatIR,
+        plan: @RegAllocPlan,
+        active: @[u16; 24],
+        count: u64,
+        unusable: u32,
+        block: u64,
+        point: u16,
+        index: u64,
+        best: u64,
+        distance: u64
+    ) -> u64
+        terminates?
+    {
+        transition index < count && index < 24 {
+            true -> {
+                let val: u64 = active[index] as u64;
+                let next_distance: u64 = match resident_at(plan, val, point) && val < 1024 && plan.val_reg[val] != REG_NONE && (unusable & bit_u32(plan.val_reg[val])) == 0
+                        && (plan.val_flags[val] & VF_COLD_SPLIT) == 0 {
+                    true -> |next|::distance(ir, @plan.loop_exits, val, block, point as u64),
+                    _ -> 0
+                };
+                transition next_distance > distance {
+                    true -> find_loop_victim(ir, plan, active, count, unusable, block, point, index + 1, index, next_distance),
+                    _ -> find_loop_victim(ir, plan, active, count, unusable, block, point, index + 1, best, distance)
+                }
+            },
+            _ -> best
+        }
+    }
+
     machine assign_fp_cs_v(
         arch: u8,
         v: u64,
