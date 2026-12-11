@@ -295,6 +295,10 @@ def deployments():
         ('build-rejects-bind-native-generic-alpha',
          b'Build::bind_native::<|extra|::NativeIo::spawn<|extra|::WorkerEntry::run>>(builder, alpha_bootstrap, 0);',
          None, None, b'use extra.omg;', b'', b''),
+        ('build-native-target-hidden-by-local',
+         b'let linux_x86_64: Source = Source::Bundled {name:"system"};'
+         b'Build::bind_native::<|extra|::NativeIo::ping>(builder, linux_x86_64, 0);',
+         None, None, b'use extra.omg;', b'', b''),
         ('build-rejects-duplicate-other-provider',
          b'Build::select_provider::<|extra|::Clock, |extra|::LocalClock>(builder, linux_x86_64);'
          b'Build::select_provider::<|extra|::Clock, |extra|::LocalClock>(builder, linux_x86_64);',
