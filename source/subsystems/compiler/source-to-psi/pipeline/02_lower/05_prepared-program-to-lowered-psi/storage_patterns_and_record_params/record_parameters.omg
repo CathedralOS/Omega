@@ -1,0 +1,336 @@
+// Stage 05 static record parameter lexical visibility, schema merging, and requirement instance dedup.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/storage/record_parameters.rs.
+
+public machine rp_ok(
+) -> u64 {
+    0u64
+}
+public machine rp_err_lexical_outside(
+) -> u64 {
+    1u64
+}
+public machine rp_err_property_bound(
+) -> u64 {
+    2u64
+}
+public machine rp_err_value_field_unserved(
+) -> u64 {
+    3u64
+}
+public machine rp_err_competing_requirement(
+) -> u64 {
+    4u64
+}
+public machine rp_err_missing_member(
+) -> u64 {
+    5u64
+}
+
+public data ScopeParentNode [copy] {
+    valid: bool;
+    parent: u64;
+}
+
+public data TraitReqEntry [copy] {
+    has_value_fields: bool;
+    declaring_trait: u64;
+    requirement_symbol: u64;
+    application_id: u64;
+}
+
+public data SchemaMergeResult [copy] {
+    status: u64;
+    merged_count: u64;
+}
+
+public data ReqInstanceRow [copy] {
+    machine_id: u64;
+    signature_symbol: u64;
+    arguments_hash: u64;
+    scope_id: u64;
+    header_hash: u64;
+}
+
+public data ReqLookupInput [copy] {
+    has_binding: bool;
+    owner_symbol: u64;
+    target_signature: u64;
+    target_arguments_hash: u64;
+    target_scope_id: u64;
+    target_header_hash: u64;
+    instance_count: u64;
+    instances: [ReqInstanceRow; 4];
+    enclosing_param_count: u64;
+    receiver_type_ref_valid: bool;
+    next_machine_id: u64;
+}
+
+public data ReqLookupResult [copy] {
+    status: u64;
+    reused_by_scope: bool;
+    reused_by_header: bool;
+    machine_id: u64;
+    binding_lookups: u64;
+    receiver_ref_lookups: u64;
+}
+
+machine walk_lexical_scope_loop(
+    nodes: @[ScopeParentNode; 8],
+    cur: u64,
+    known_owner: u64,
+    steps: u64
+) -> u64
+    terminates?
+{
+    match cur == known_owner {
+        true -> rp_ok(),
+        false ->
+            match steps < 8u64 && cur < 8u64 && nodes[cur].valid {
+                true -> walk_lexical_scope_loop(nodes, nodes[cur].parent, known_owner, steps + 1u64),
+                false -> rp_err_lexical_outside()
+            }
+    }
+}
+
+public machine verify_lexical_visibility(
+    nodes: @[ScopeParentNode; 8],
+    caller_owner: u64,
+    known_owner: u64
+) -> u64
+    terminates?
+{
+    walk_lexical_scope_loop(nodes, caller_owner, known_owner, 0u64)
+}
+
+machine find_req_member_loop(
+    req_syms: @[u64; 4],
+    count: u64,
+    target: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < count && idx < 4u64 {
+        true ->
+            match req_syms[idx] == target {
+                true -> idx,
+                false -> find_req_member_loop(req_syms, count, target, idx + 1u64)
+            },
+        false -> 4u64
+    }
+}
+
+machine step_merge_trait_req(
+    incoming: @[TraitReqEntry; 4],
+    cur: u64,
+    req_syms: @mutable [u64; 4],
+    decl_traits: @mutable [u64; 4],
+    app_ids: @mutable [u64; 4],
+    merged_count: @mutable u64,
+    status: @mutable u64
+) -> bool
+    terminates?
+{
+    match cur < 4u64 {
+        false -> false,
+        true -> {
+            let row: TraitReqEntry = incoming[cur];
+            match row.has_value_fields {
+                true -> {
+                    $status = rp_err_value_field_unserved();
+                    false
+                },
+                false -> {
+                    let mc: u64 = $merged_count;
+                    let existing: u64 = find_req_member_loop(@$req_syms, mc, row.requirement_symbol, 0u64);
+                    match existing < 4u64 {
+                        true ->
+                            match decl_traits[existing] == row.declaring_trait && app_ids[existing] == row.application_id {
+                                true -> true,
+                                false -> {
+                                    $status = rp_err_competing_requirement();
+                                    false
+                                }
+                            },
+                        false -> {
+                            match mc < 4u64 {
+                                true -> {
+                                    req_syms[mc] = row.requirement_symbol;
+                                    decl_traits[mc] = row.declaring_trait;
+                                    app_ids[mc] = row.application_id;
+                                    $merged_count = mc + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine merge_trait_reqs_loop(
+    incoming: @[TraitReqEntry; 4],
+    count: u64,
+    req_syms: @mutable [u64; 4],
+    decl_traits: @mutable [u64; 4],
+    app_ids: @mutable [u64; 4],
+    merged_count: @mutable u64,
+    status: @mutable u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < count && idx < 4u64 {
+        true ->
+            match step_merge_trait_req(incoming, idx, req_syms, decl_traits, app_ids, merged_count, status) {
+                true -> merge_trait_reqs_loop(incoming, count, req_syms, decl_traits, app_ids, merged_count, status, idx + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+public machine merge_trait_requirement_members(
+    incoming: @[TraitReqEntry; 4],
+    count: u64,
+    has_property_bounds: bool
+) -> SchemaMergeResult
+    terminates?
+{
+    match has_property_bounds {
+        true -> SchemaMergeResult { status: rp_err_property_bound(), merged_count: 0u64 },
+        false -> {
+            mutable req_syms: [u64; 4];
+            mutable decl_traits: [u64; 4];
+            mutable app_ids: [u64; 4];
+            mutable merged_count: u64 = 0u64;
+            mutable status: u64 = rp_ok();
+            _ = merge_trait_reqs_loop(incoming, count, @mutable req_syms, @mutable decl_traits, @mutable app_ids, @mutable merged_count, @mutable status, 0u64);
+            SchemaMergeResult { status: status, merged_count: merged_count }
+        }
+    }
+}
+
+machine find_scope_instance_loop(
+    instances: @[ReqInstanceRow; 4],
+    count: u64,
+    sig: u64,
+    args_hash: u64,
+    scope_id: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < count && idx < 4u64 {
+        true -> {
+            let row: ReqInstanceRow = instances[idx];
+            match row.signature_symbol == sig && row.arguments_hash == args_hash && row.scope_id == scope_id {
+                true -> idx,
+                false -> find_scope_instance_loop(instances, count, sig, args_hash, scope_id, idx + 1u64)
+            }
+        },
+        false -> 4u64
+    }
+}
+
+machine find_header_instance_loop(
+    instances: @[ReqInstanceRow; 4],
+    count: u64,
+    sig: u64,
+    args_hash: u64,
+    header_hash: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < count && idx < 4u64 {
+        true -> {
+            let row: ReqInstanceRow = instances[idx];
+            match row.signature_symbol == sig && row.arguments_hash == args_hash && row.header_hash == header_hash {
+                true -> idx,
+                false -> find_header_instance_loop(instances, count, sig, args_hash, header_hash, idx + 1u64)
+            }
+        },
+        false -> 4u64
+    }
+}
+
+// Mirrors `record_requirement`: fetches `record_parameter(receiver)` ONCE to check
+// existing scope-matched instances AND extract `owner`, and looks up receiver's
+// `type_reference` ONCE outside the enclosing-binder loop.
+public machine lookup_or_reuse_requirement_instance(
+    input: @ReqLookupInput
+) -> ReqLookupResult
+    terminates?
+{
+    match input.has_binding {
+        false ->
+            ReqLookupResult {
+                status: rp_err_missing_member(),
+                reused_by_scope: false,
+                reused_by_header: false,
+                machine_id: 0u64,
+                binding_lookups: 1u64,
+                receiver_ref_lookups: 0u64
+            },
+        true -> {
+            let scope_hit: u64 = find_scope_instance_loop(
+                @input.instances,
+                input.instance_count,
+                input.target_signature,
+                input.target_arguments_hash,
+                input.target_scope_id,
+                0u64
+            );
+            match scope_hit < 4u64 {
+                true ->
+                    ReqLookupResult {
+                        status: rp_ok(),
+                        reused_by_scope: true,
+                        reused_by_header: false,
+                        machine_id: input.instances[scope_hit].machine_id,
+                        binding_lookups: 1u64,
+                        receiver_ref_lookups: 0u64
+                    },
+                false -> {
+                    let ref_lookups: u64 = match input.enclosing_param_count > 0u64 {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    let header_hit: u64 = find_header_instance_loop(
+                        @input.instances,
+                        input.instance_count,
+                        input.target_signature,
+                        input.target_arguments_hash,
+                        input.target_header_hash,
+                        0u64
+                    );
+                    match header_hit < 4u64 {
+                        true ->
+                            ReqLookupResult {
+                                status: rp_ok(),
+                                reused_by_scope: false,
+                                reused_by_header: true,
+                                machine_id: input.instances[header_hit].machine_id,
+                                binding_lookups: 1u64,
+                                receiver_ref_lookups: ref_lookups
+                            },
+                        false ->
+                            ReqLookupResult {
+                                status: rp_ok(),
+                                reused_by_scope: false,
+                                reused_by_header: false,
+                                machine_id: input.next_machine_id,
+                                binding_lookups: 1u64,
+                                receiver_ref_lookups: ref_lookups
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

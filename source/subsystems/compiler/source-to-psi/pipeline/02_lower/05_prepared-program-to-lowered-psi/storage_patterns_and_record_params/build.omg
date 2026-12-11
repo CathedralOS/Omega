@@ -1,0 +1,8 @@
+use storage_patterns_and_record_params_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_storage_patterns_and_record_params" };
+    _ = builder.tests.group::<|tests|::Stage05StoragePatternsAndRecordParamsTests::run>();
+}
