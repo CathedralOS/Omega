@@ -3620,7 +3620,9 @@ a published artifact. Both use the following field order.
 | 5 | section bytes | Semantic, optimization, debug (when present), then publication (marker 4) |
 
 The publication section starts with a `u64` byte length followed by that many
-bytes of record-storage encoded `PublishedEntryMetadata`. It records machine
+bytes of record-storage encoded `PublishedEntryMetadata`. Within that record,
+sequence and string lengths use unsigned LEB128. The outer section length
+and metadata byte length remain fixed-width `u64` fields. The record holds machine
 provenance, whether the program has bound applications, custody for entry and
 calling declarations, calling relationship locations, and an optional trailing
 extension (`u8` tag `1` followed by a non-empty list of target-scoped
