@@ -63,6 +63,12 @@ pub(crate) fn materialize_with_plan(
     Option<crate::source_state::expression::ResolvedDomainCast>,
 )> {
     let (base, domains) = declared_domain_qualifications(program, declared_type)?;
+    if domains.is_empty() {
+        return Some((
+            materialize_carrier(program, base, declared_type, value)?,
+            None,
+        ));
+    }
     let domains = domains.into_iter().cloned().collect::<Vec<_>>();
     let mut node = materialize_carrier(program, base, declared_type, value)?;
     let mut input_type = base;
@@ -137,7 +143,9 @@ pub(crate) fn materialize_expression(
     let (node, plan) = materialize_with_plan(program, declared_type, value)?;
     let handle = program.expression_table.insert(node);
     if let Some(plan) = plan {
-        program.expression_table.set_resolved_domain_cast(handle, plan);
+        program
+            .expression_table
+            .set_resolved_domain_cast(handle, plan);
     }
     Some(handle)
 }
@@ -167,19 +175,20 @@ impl TypedTrees {
                     symbol: machine.symbol,
                     ..Default::default()
                 };
-                (self
-                    .canonical_callable_selection_value(
+                matches!(
+                    self.canonical_callable_selection_value(
                         &argument,
                         crate::source_state::static_applications::StaticMachineApplicationHandle::invalid(),
                         None,
                         sources,
                     )
-                    .ok()?
-                    == DecodedCanonicalConstValue::StaticCallable {
-                        declaration: declaration.to_owned(),
+                    .ok()?,
+                    DecodedCanonicalConstValue::StaticCallable {
+                        declaration: found,
                         application: None,
                         requirement: None,
-                    })
+                    } if found == declaration
+                )
                 .then_some(machine.symbol)
             });
         let (Some(machine), None) = (selected.next(), selected.next()) else {
@@ -306,7 +315,7 @@ fn materialize_carrier(
             }
             let carrier = program.unwrapped_type_reference(carrier)?;
             let TypeReferenceNode::FixedArray { element_type, .. } =
-                program.type_reference_node(carrier).clone()
+                *program.type_reference_node(carrier)
             else {
                 return None;
             };

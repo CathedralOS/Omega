@@ -1,0 +1,172 @@
+public data ConstraintKind [copy] {
+    case ArithmeticDomain;
+    case DeclaredDomain;
+    case OtherDomain;
+}
+
+public data TypeConstraintRow [copy] {
+    kind: ConstraintKind;
+    symbol_id: u64;
+}
+
+public data TypeRefRow [copy] {
+    is_constrained: bool;
+    base_type: u64;
+    constraint_start: u64;
+    constraint_len: u64;
+}
+
+public data DomainQualResult [copy] {
+    ok: bool;
+    base_type: u64;
+    domain_count: u64;
+}
+
+machine all_arithmetic_domains(
+    constraints: @[TypeConstraintRow],
+    start: u64,
+    end_idx: u64,
+    index: u64
+) -> bool
+    requires start <= index && index <= end_idx && end_idx <= constraints.length
+    terminates by end_idx - index
+{
+    match index == end_idx {
+        true -> true,
+        false -> {
+            let k: ConstraintKind = constraints[index].kind;
+            match k {
+                ConstraintKind::ArithmeticDomain -> all_arithmetic_domains(constraints, start, end_idx, index + 1u64),
+                ConstraintKind::DeclaredDomain -> false,
+                ConstraintKind::OtherDomain -> false
+            }
+        }
+    }
+}
+
+machine collect_constraints_rev(
+    constraints: @[TypeConstraintRow],
+    start: u64,
+    end_idx: u64,
+    out_domains: @mutable [u64],
+    out_len: u64
+) -> DomainQualResult
+    requires start <= end_idx && end_idx <= constraints.length && out_len <= out_domains.length
+    ensures result.domain_count <= out_domains.length
+    terminates by end_idx - start
+{
+    match end_idx == start {
+        true -> DomainQualResult { ok: true, base_type: 0u64, domain_count: out_len },
+        false -> {
+            let pos: u64 = end_idx - 1u64;
+            let row: TypeConstraintRow = constraints[pos];
+            let is_declared: bool = match row.kind {
+                ConstraintKind::DeclaredDomain -> true,
+                ConstraintKind::ArithmeticDomain -> false,
+                ConstraintKind::OtherDomain -> false
+            };
+            match is_declared {
+                true ->
+                    match row.symbol_id == 0u64 || out_len >= out_domains.length {
+                        true -> DomainQualResult { ok: false, base_type: 0u64, domain_count: out_len },
+                        false -> {
+                            out_domains[out_len] = row.symbol_id;
+                            collect_constraints_rev(constraints, start, pos, out_domains, out_len + 1u64)
+                        }
+                    },
+                false -> DomainQualResult { ok: false, base_type: 0u64, domain_count: out_len }
+            }
+        }
+    }
+}
+
+machine reverse_u64_prefix(
+    buf: @mutable [u64],
+    lo: u64,
+    hi: u64
+) -> bool
+    requires lo <= buf.length && hi <= buf.length
+    terminates by hi
+{
+    match hi > 0u64 && lo < hi - 1u64 {
+        true -> {
+            let right: u64 = hi - 1u64;
+            let tmp: u64 = buf[lo];
+            buf[lo] = buf[right];
+            buf[right] = tmp;
+            reverse_u64_prefix(buf, lo + 1u64, right)
+        },
+        false -> true
+    }
+}
+
+machine peel_domains_step(
+    types: @[TypeRefRow],
+    constraints: @[TypeConstraintRow],
+    current: u64,
+    out_domains: @mutable [u64],
+    out_len: u64,
+    fuel: u64
+) -> DomainQualResult
+    requires out_len <= out_domains.length
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> DomainQualResult { ok: false, base_type: current, domain_count: out_len },
+        false ->
+            match current >= types.length {
+                true -> {
+                    _ = reverse_u64_prefix(out_domains, 0u64, out_len);
+                    DomainQualResult { ok: true, base_type: current, domain_count: out_len }
+                },
+                false -> {
+                    let node: TypeRefRow = types[current];
+                    match !node.is_constrained {
+                        true -> {
+                            _ = reverse_u64_prefix(out_domains, 0u64, out_len);
+                            DomainQualResult { ok: true, base_type: current, domain_count: out_len }
+                        },
+                        false ->
+                            match node.constraint_start > constraints.length || node.constraint_len > constraints.length - node.constraint_start {
+                                true -> DomainQualResult { ok: false, base_type: current, domain_count: out_len },
+                                false -> {
+                                    let end_idx: u64 = node.constraint_start + node.constraint_len;
+                                    match all_arithmetic_domains(constraints, node.constraint_start, end_idx, node.constraint_start) {
+                                        true -> {
+                                            _ = reverse_u64_prefix(out_domains, 0u64, out_len);
+                                            DomainQualResult { ok: true, base_type: current, domain_count: out_len }
+                                        },
+                                        false -> {
+                                            let collected: DomainQualResult = collect_constraints_rev(
+                                                constraints,
+                                                node.constraint_start,
+                                                end_idx,
+                                                out_domains,
+                                                out_len
+                                            );
+                                            match !collected.ok {
+                                                true -> DomainQualResult {
+                                                        ok: false,
+                                                        base_type: current,
+                                                        domain_count: collected.domain_count
+                                                    },
+                                                false -> peel_domains_step(types, constraints, node.base_type, out_domains, collected.domain_count, fuel - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine declared_domain_qualifications(
+    types: @[TypeRefRow],
+    constraints: @[TypeConstraintRow],
+    carrier: u64,
+    out_domains: @mutable [u64]
+) -> DomainQualResult {
+    peel_domains_step(types, constraints, carrier, out_domains, 0u64, 64u64)
+}

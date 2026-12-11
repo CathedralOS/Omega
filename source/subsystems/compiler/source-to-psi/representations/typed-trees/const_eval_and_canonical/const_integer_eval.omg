@@ -1,0 +1,257 @@
+public data ArithPolicy [copy] {
+    case Exact;
+    case Wrapping;
+    case Saturating;
+    case Trapping;
+}
+
+public data IntCarrier [copy] {
+    has_carrier: bool;
+    signed: bool;
+    bits: u8;
+    policy: ArithPolicy;
+}
+
+public data BinaryOp [copy] {
+    case Add;
+    case Sub;
+    case Mul;
+    case Div;
+    case Mod;
+}
+
+public data ExactIntStatus [copy] {
+    case Value;
+    case Undecided;
+    case RefusedDivZero;
+    case RefusedOutsideCarrier;
+}
+
+public data ExactIntOutcome [copy] {
+    status: ExactIntStatus;
+    value: i64;
+    carrier: IntCarrier;
+}
+
+public machine carriers_equal(
+    a: IntCarrier,
+    b: IntCarrier
+) -> bool {
+    let pol_eq: bool = match a.policy {
+        ArithPolicy::Exact ->
+            match b.policy {
+                ArithPolicy::Exact -> true,
+                _ -> false
+            },
+        ArithPolicy::Wrapping ->
+            match b.policy {
+                ArithPolicy::Wrapping -> true,
+                _ -> false
+            },
+        ArithPolicy::Saturating ->
+            match b.policy {
+                ArithPolicy::Saturating -> true,
+                _ -> false
+            },
+        ArithPolicy::Trapping ->
+            match b.policy {
+                ArithPolicy::Trapping -> true,
+                _ -> false
+            }
+    };
+    a.has_carrier == b.has_carrier && a.signed == b.signed && a.bits == b.bits && pol_eq
+}
+
+public machine carrier_admits(
+    c: IntCarrier,
+    v: i64
+) -> bool {
+    match !c.has_carrier {
+        true -> true,
+        false ->
+            match c.signed {
+                true ->
+                    match c.bits == 8u8 {
+                        true -> v >= -128i64 && v <= 127i64,
+                        false ->
+                            match c.bits == 16u8 {
+                                true -> v >= -32768i64 && v <= 32767i64,
+                                false ->
+                                    match c.bits == 32u8 {
+                                        true -> v >= -2147483648i64 && v <= 2147483647i64,
+                                        false -> false
+                                    }
+                            }
+                    },
+                false ->
+                    match c.bits == 8u8 {
+                        true -> v >= 0i64 && v <= 255i64,
+                        false ->
+                            match c.bits == 16u8 {
+                                true -> v >= 0i64 && v <= 65535i64,
+                                false ->
+                                    match c.bits == 32u8 {
+                                        true -> v >= 0i64 && v <= 4294967295i64,
+                                        false -> false
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine result_outside(
+    val: i64,
+    c: IntCarrier
+) -> ExactIntOutcome {
+    match c.policy {
+        ArithPolicy::Exact -> ExactIntOutcome {
+                status: ExactIntStatus::RefusedOutsideCarrier,
+                value: val,
+                carrier: c
+            },
+        ArithPolicy::Trapping -> ExactIntOutcome {
+                status: ExactIntStatus::RefusedOutsideCarrier,
+                value: val,
+                carrier: c
+            },
+        ArithPolicy::Wrapping -> ExactIntOutcome { status: ExactIntStatus::Undecided, value: 0i64, carrier: c },
+        ArithPolicy::Saturating -> ExactIntOutcome { status: ExactIntStatus::Undecided, value: 0i64, carrier: c }
+    }
+}
+
+public machine apply_exact_integer(
+    op: BinaryOp,
+    left_val: i64,
+    left_carrier: IntCarrier,
+    right_val: i64,
+    right_carrier: IntCarrier
+) -> ExactIntOutcome {
+    let no_carrier: IntCarrier = IntCarrier {
+        has_carrier: false,
+        signed: false,
+        bits: 0u8,
+        policy: ArithPolicy::Exact
+    };
+    let mismatch: bool = left_carrier.has_carrier && right_carrier.has_carrier && !carriers_equal(left_carrier, right_carrier);
+    match mismatch {
+        true -> ExactIntOutcome {
+                status: ExactIntStatus::Undecided,
+                value: 0i64,
+                carrier: no_carrier
+            },
+        false -> {
+            let landing: IntCarrier = match left_carrier.has_carrier {
+                true -> left_carrier,
+                false -> right_carrier
+            };
+            match landing.has_carrier && !carrier_admits(landing, left_val) {
+                true -> ExactIntOutcome {
+                        status: ExactIntStatus::RefusedOutsideCarrier,
+                        value: left_val,
+                        carrier: landing
+                    },
+                false ->
+                    match landing.has_carrier && !carrier_admits(landing, right_val) {
+                        true -> ExactIntOutcome {
+                                status: ExactIntStatus::RefusedOutsideCarrier,
+                                value: right_val,
+                                carrier: landing
+                            },
+                        false ->
+                            match left_val < -1000000000i64 || left_val > 1000000000i64 || right_val < -1000000000i64 || right_val > 1000000000i64 {
+                                true -> ExactIntOutcome {
+                                        status: ExactIntStatus::Undecided,
+                                        value: 0i64,
+                                        carrier: landing
+                                    },
+                                false ->
+                                    match op {
+                                        BinaryOp::Add -> {
+                                            let v: i64 = left_val + right_val;
+                                            match landing.has_carrier && !carrier_admits(landing, v) {
+                                                true -> result_outside(v, landing),
+                                                false -> ExactIntOutcome { status: ExactIntStatus::Value, value: v, carrier: landing }
+                                            }
+                                        },
+                                        BinaryOp::Sub -> {
+                                            let v: i64 = left_val - right_val;
+                                            match landing.has_carrier && !carrier_admits(landing, v) {
+                                                true -> result_outside(v, landing),
+                                                false -> ExactIntOutcome { status: ExactIntStatus::Value, value: v, carrier: landing }
+                                            }
+                                        },
+                                        BinaryOp::Mul ->
+                                            match left_val < -1000000i64 || left_val > 1000000i64 || right_val < -1000000i64 || right_val > 1000000i64 {
+                                                true -> ExactIntOutcome {
+                                                        status: ExactIntStatus::Undecided,
+                                                        value: 0i64,
+                                                        carrier: landing
+                                                    },
+                                                false -> {
+                                                    let v: i64 = left_val * right_val;
+                                                    match landing.has_carrier && !carrier_admits(landing, v) {
+                                                        true -> result_outside(v, landing),
+                                                        false -> ExactIntOutcome { status: ExactIntStatus::Value, value: v, carrier: landing }
+                                                    }
+                                                }
+                                            },
+                                        BinaryOp::Div ->
+                                            match right_val == 0i64 {
+                                                true -> ExactIntOutcome {
+                                                        status: ExactIntStatus::RefusedDivZero,
+                                                        value: 0i64,
+                                                        carrier: landing
+                                                    },
+                                                false -> {
+                                                    let q: i64 = left_val / right_val;
+                                                    let r: i64 = left_val % right_val;
+                                                    match !landing.has_carrier && r != 0i64 {
+                                                        true -> ExactIntOutcome {
+                                                                status: ExactIntStatus::Undecided,
+                                                                value: 0i64,
+                                                                carrier: landing
+                                                            },
+                                                        false ->
+                                                            match landing.has_carrier && !carrier_admits(landing, q) {
+                                                                true -> result_outside(q, landing),
+                                                                false -> ExactIntOutcome { status: ExactIntStatus::Value, value: q, carrier: landing }
+                                                            }
+                                                    }
+                                                }
+                                            },
+                                        BinaryOp::Mod ->
+                                            match !landing.has_carrier {
+                                                true -> ExactIntOutcome {
+                                                        status: ExactIntStatus::Undecided,
+                                                        value: 0i64,
+                                                        carrier: landing
+                                                    },
+                                                false ->
+                                                    match right_val == 0i64 {
+                                                        true -> ExactIntOutcome {
+                                                                status: ExactIntStatus::RefusedDivZero,
+                                                                value: 0i64,
+                                                                carrier: landing
+                                                            },
+                                                        false -> {
+                                                            let q: i64 = left_val / right_val;
+                                                            let r: i64 = left_val % right_val;
+                                                            match !carrier_admits(landing, q) {
+                                                                true -> result_outside(q, landing),
+                                                                false ->
+                                                                    match !carrier_admits(landing, r) {
+                                                                        true -> result_outside(r, landing),
+                                                                        false -> ExactIntOutcome { status: ExactIntStatus::Value, value: r, carrier: landing }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
