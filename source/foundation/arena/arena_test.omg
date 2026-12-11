@@ -896,6 +896,13 @@ public machine test_rooted_arena_and_rows(
     let split: |rt|::SplitLastResult = |rt|::rows_split_last(sub);
     require_true(split.some && split.last_slot == 13u64 && split.prefix.start_slot == 11u64 && split.prefix.len == 2u64);
 
+    // RootRowsIter O(1) nth / nth_back.
+    let nth1: |rt|::IterStepResult = |rt|::rows_iter_nth(range, 2u64);
+    require_true(nth1.some && nth1.slot == 12u64 && nth1.rest.start_slot == 13u64 && nth1.rest.len == 2u64);
+    let nth_back: |rt|::IterStepResult = |rt|::rows_iter_nth_back(nth1.rest, 1u64);
+    require_true(nth_back.some && nth_back.slot == 13u64 && nth_back.rest.len == 0u64);
+    require_true(!|rt|::rows_iter_nth(nth_back.rest, 0u64).some);
+
     // Symmetric shared-prefix skip across parent (1 batch) and child (2 batches) with shared page 0.
     let parent_batches: [u64; 1] = [100u64];
     let child_batches: [u64; 2] = [100u64, 200u64];
@@ -922,6 +929,33 @@ public machine test_rooted_arena_and_rows(
         @mutable cmp_count
     ));
     require_true(cmp_count == 0u64);
+    require_true(|rt|::rows_eq_shared(
+        rng3,
+        @parent_batches[..],
+        1u64,
+        @shared_pages[..],
+        @vals_a[..],
+        rng3,
+        @child_batches[..],
+        2u64,
+        @shared_pages[..],
+        @vals_b[..],
+        @mutable cmp_count
+    ));
+    require_true(cmp_count == 0u64);
+    require_true(!|rt|::rows_eq_shared(
+        rng4,
+        @parent_batches[..],
+        1u64,
+        @shared_pages[..],
+        @vals_a[..],
+        rng3,
+        @child_batches[..],
+        2u64,
+        @shared_pages[..],
+        @vals_b[..],
+        @mutable cmp_count
+    ));
 
     // Detached page 0 compares element-by-element and rejects mismatch at slot 3.
     require_true(!|rt|::rows_starts_with_shared(
