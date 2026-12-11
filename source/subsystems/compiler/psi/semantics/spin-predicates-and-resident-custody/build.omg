@@ -1,0 +1,8 @@
+use spin_predicates_and_resident_custody_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_spin_predicates_and_resident_custody" };
+    _ = builder.tests.group::<|tests|::SpinPredicatesAndResidentCustodyTests::run>();
+}
