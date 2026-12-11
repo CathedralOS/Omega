@@ -3,7 +3,7 @@
 
 use crate::codec_error::CodecError;
 use crate::semantic_module::structural_signature_wire::Completion;
-use crate::wire_fields::wire::{Reader, Writer, decode_counted};
+use crate::wire_fields::wire::{Reader, Writer, bounded_count};
 use crate::wire_fields::{
     BoundaryPackage, Custody, Digest, Field, Flag, Id, Index, List, Optional, Text, wire_enum,
     wire_record,
@@ -72,6 +72,8 @@ impl Field<usize> for Count {
     }
 }
 
+const MAX_SERVICE_IDENTITY_BYTES: usize = 1 << 20;
+
 struct Identities;
 impl Field<ProviderIdentityTable> for Identities {
     fn write(
@@ -85,13 +87,31 @@ impl Field<ProviderIdentityTable> for Identities {
         Ok(())
     }
     fn read(reader: &mut Reader<'_>) -> Result<ProviderIdentityTable, CodecError> {
-        let identity_texts = decode_counted(reader, |reader| reader.string("service identity"))?;
+        // Each wire string has a 4-byte length prefix; stream directly from the
+        // wire buffer into the identity table without allocating an
+        // intermediate `Vec<String>` or per-entry `String`.
+        let count = bounded_count(reader, 4)?;
         let mut decoded_identities = ProviderIdentityTable::default();
-        for identity_text in identity_texts {
-            if decoded_identities.id_at(&identity_text).is_some() {
+        if count == 0 {
+            return Ok(decoded_identities);
+        }
+        for _ in 0..count {
+            let len = usize::try_from(reader.count()?)
+                .map_err(|_| CodecError::StringTooLong("service identity"))?;
+            let identity_text = if len == 0 {
+                ""
+            } else {
+                if len > MAX_SERVICE_IDENTITY_BYTES {
+                    return Err(CodecError::StringTooLong("service identity"));
+                }
+                let bytes = reader.take(len)?;
+                std::str::from_utf8(bytes)
+                    .map_err(|_| CodecError::InvalidUtf8("service identity"))?
+            };
+            if decoded_identities.id_at(identity_text).is_some() {
                 return Err(CodecError::NonCanonicalOrder("repeated service identity"));
             }
-            decoded_identities.intern(&identity_text);
+            decoded_identities.intern(identity_text);
         }
         Ok(decoded_identities)
     }

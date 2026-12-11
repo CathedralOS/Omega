@@ -1,0 +1,8 @@
+use service_schema_wire_test.omg as sswtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_service_schema_wire" };
+    _ = builder.tests.group::<|sswtest|::ServiceSchemaWireTests::run>();
+}

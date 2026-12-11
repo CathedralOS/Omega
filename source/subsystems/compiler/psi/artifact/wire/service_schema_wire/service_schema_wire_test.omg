@@ -1,0 +1,140 @@
+use service_schema_wire.omg as ssw;
+
+public trait ServiceSchemaWireTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_carry_policy_and_sealed_intrinsics()
+    satisfies ServiceSchemaWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 32];
+
+    let strict: |ssw|::CarryPolicy = |ssw|::strict_carry_policy();
+    let w0: |ssw|::WireCursor = |ssw|::encode_carry_policy(@mutable buf[..], 0u64, strict);
+    assert_true(w0.code == |ssw|::OK && w0.offset == 4u64);
+    let d0: |ssw|::DecodeCarryPolicy = |ssw|::decode_carry_policy(@buf[..], 0u64);
+    assert_true(d0.code == |ssw|::OK && d0.offset == 4u64);
+    assert_true(d0.value.suspension == |ssw|::TAG_CARRY_SUSPENSION_FORBIDDEN && d0.value.cpu == |ssw|::TAG_CARRY_CPU_ORIGIN && d0.value.host_thread == |ssw|::TAG_CARRY_HOST_THREAD_ORIGIN
+        && d0.value.address == |ssw|::TAG_CARRY_ADDRESS_STABLE);
+
+    // Retired hosted ConsoleReadByte (tag 3) is refused before writing any bytes.
+    let retired: |ssw|::SealedIntrinsic = |ssw|::SealedIntrinsic {
+        family: |ssw|::TAG_SEALED_HOSTED,
+        operation: |ssw|::TAG_HOSTED_RETIRED_CONSOLE_READ_BYTE
+    };
+    let w_ret: |ssw|::WireCursor = |ssw|::encode_sealed_intrinsic(@mutable buf[..], 8u64, retired);
+    assert_true(w_ret.code == |ssw|::ERR_RETIRED_HOSTED_READ_INTRINSIC && w_ret.offset == 8u64);
+
+    // Wire bytes `[1, 3]` are also rejected on decode with ERR_INVALID_TAG.
+    _ = |ssw|::write_u8(@mutable buf[..], 8u64, 1u8);
+    _ = |ssw|::write_u8(@mutable buf[..], 9u64, 3u8);
+    let d_ret: |ssw|::DecodeSealedIntrinsic = |ssw|::decode_sealed_intrinsic(@buf[..], 8u64);
+    assert_true(d_ret.code == |ssw|::ERR_INVALID_TAG);
+
+    // Valid hosted, fixed-image, and wasm intrinsics round-trip cleanly.
+    let hosted_exit: |ssw|::SealedIntrinsic = |ssw|::SealedIntrinsic {
+        family: |ssw|::TAG_SEALED_HOSTED,
+        operation: |ssw|::TAG_HOSTED_PROCESS_EXIT
+    };
+    let w_h: |ssw|::WireCursor = |ssw|::encode_sealed_intrinsic(@mutable buf[..], 12u64, hosted_exit);
+    assert_true(w_h.code == |ssw|::OK && w_h.offset == 14u64);
+    let d_h: |ssw|::DecodeSealedIntrinsic = |ssw|::decode_sealed_intrinsic(@buf[..], 12u64);
+    assert_true(d_h.code == |ssw|::OK && d_h.offset == 14u64 && d_h.value.family == |ssw|::TAG_SEALED_HOSTED && d_h.value.operation == |ssw|::TAG_HOSTED_PROCESS_EXIT);
+
+    let wasm_notify: |ssw|::SealedIntrinsic = |ssw|::SealedIntrinsic {
+        family: |ssw|::TAG_SEALED_WASM,
+        operation: |ssw|::TAG_WASM_ATOMIC_CELL_NOTIFY
+    };
+    let w_w: |ssw|::WireCursor = |ssw|::encode_sealed_intrinsic(@mutable buf[..], 14u64, wasm_notify);
+    assert_true(w_w.code == |ssw|::OK && w_w.offset == 16u64);
+    let d_w: |ssw|::DecodeSealedIntrinsic = |ssw|::decode_sealed_intrinsic(@buf[..], 14u64);
+    assert_true(d_w.code == |ssw|::OK && d_w.offset == 16u64 && d_w.value.family == |ssw|::TAG_SEALED_WASM && d_w.value.operation == |ssw|::TAG_WASM_ATOMIC_CELL_NOTIFY);
+
+    // ProgressRoute and MembershipSubject / MembershipStep round-trip cleanly.
+    let route: |ssw|::ProgressRoute = |ssw|::ProgressRoute {
+        kind: |ssw|::TAG_PROGRESS_KIND_BOUNDARY_REQUIREMENT,
+        requirement_identity: 9u32
+    };
+    let w_r: |ssw|::WireCursor = |ssw|::encode_progress_route(@mutable buf[..], 16u64, route);
+    assert_true(w_r.code == |ssw|::OK && w_r.offset == 21u64);
+    let d_r: |ssw|::DecodeProgressRoute = |ssw|::decode_progress_route(@buf[..], 16u64);
+    assert_true(d_r.code == |ssw|::OK && d_r.offset == 21u64 && d_r.value.kind == |ssw|::TAG_PROGRESS_KIND_BOUNDARY_REQUIREMENT && d_r.value.requirement_identity == 9u32);
+
+    let subj: |ssw|::MembershipSubject = |ssw|::MembershipSubject { tag: |ssw|::TAG_MEMBERSHIP_SUBJECT_NORMAL_INPUT, index: 3u32 };
+    let w_s: |ssw|::WireCursor = |ssw|::encode_membership_subject(@mutable buf[..], 21u64, subj);
+    assert_true(w_s.code == |ssw|::OK && w_s.offset == 26u64);
+    let d_s: |ssw|::DecodeMembershipSubject = |ssw|::decode_membership_subject(@buf[..], 21u64);
+    assert_true(d_s.code == |ssw|::OK && d_s.offset == 26u64 && d_s.value.tag == |ssw|::TAG_MEMBERSHIP_SUBJECT_NORMAL_INPUT && d_s.value.index == 3u32);
+}
+
+public machine test_identity_table_stream_and_contract_headers()
+    satisfies ServiceSchemaWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 96];
+    mutable seen: [|ssw|::ByteSpan; 8];
+
+    // Streaming identity table with 2 distinct entries: "S" and "T".
+    let w_cnt: |ssw|::WireCursor = |ssw|::write_u32_le(@mutable buf[..], 0u64, 2u32);
+    assert_true(w_cnt.code == |ssw|::OK);
+    let id0: [u8; 1] = [83u8];
+    let id1: [u8; 1] = [84u8];
+    let w_s0: |ssw|::WireCursor = |ssw|::write_wire_bytes(@mutable buf[..], w_cnt.offset, @id0[..]);
+    assert_true(w_s0.code == |ssw|::OK);
+    let w_s1: |ssw|::WireCursor = |ssw|::write_wire_bytes(@mutable buf[..], w_s0.offset, @id1[..]);
+    assert_true(w_s1.code == |ssw|::OK);
+
+    let dec_ok: |ssw|::DecodeIdentityTableSummary = |ssw|::decode_identity_table_stream(@buf[..], 0u64, @mutable seen[..]);
+    assert_true(dec_ok.code == |ssw|::OK && dec_ok.count == 2u32 && dec_ok.offset == w_s1.offset);
+
+    // Duplicate identity entry fails immediately with ERR_REPEATED_SERVICE_IDENTITY.
+    let w_dup_cnt: |ssw|::WireCursor = |ssw|::write_u32_le(@mutable buf[..], 24u64, 2u32);
+    assert_true(w_dup_cnt.code == |ssw|::OK);
+    let w_d0: |ssw|::WireCursor = |ssw|::write_wire_bytes(@mutable buf[..], w_dup_cnt.offset, @id0[..]);
+    let w_d1: |ssw|::WireCursor = |ssw|::write_wire_bytes(@mutable buf[..], w_d0.offset, @id0[..]);
+    assert_true(w_d1.code == |ssw|::OK);
+    let dec_dup: |ssw|::DecodeIdentityTableSummary = |ssw|::decode_identity_table_stream(@buf[..], 24u64, @mutable seen[..]);
+    assert_true(dec_dup.code == |ssw|::ERR_REPEATED_SERVICE_IDENTITY);
+
+    // ProviderSelectionCore round-trip with Some(provider_application) and ExportMember zero-id check.
+    let sel: |ssw|::ProviderSelectionCore = |ssw|::ProviderSelectionCore {
+        composition_mode: |ssw|::TAG_COMPOSITION_INDEPENDENT,
+        schema_declaration: 1u32,
+        schema_application: 2u32,
+        provider_declaration: 3u32,
+        provider_identity: 4u32,
+        has_provider_application: true,
+        provider_application: 4u32
+    };
+    let w_sel: |ssw|::WireCursor = |ssw|::encode_provider_selection_core(@mutable buf[..], 48u64, sel);
+    assert_true(w_sel.code == |ssw|::OK);
+    let d_sel: |ssw|::DecodeProviderSelectionCore = |ssw|::decode_provider_selection_core(@buf[..], 48u64);
+    assert_true(d_sel.code == |ssw|::OK && d_sel.offset == w_sel.offset && d_sel.value.composition_mode == |ssw|::TAG_COMPOSITION_INDEPENDENT
+        && d_sel.value.has_provider_application && d_sel.value.provider_application == 4u32);
+
+    let zero_member: |ssw|::ProviderExportMember = |ssw|::ProviderExportMember { boundary_id: 0u64, machine_id: 7u64 };
+    let w_zero: |ssw|::WireCursor = |ssw|::encode_export_member(@mutable buf[..], 80u64, zero_member);
+    assert_true(w_zero.code == |ssw|::ERR_ZERO_IDENTITY);
+
+    let valid_member: |ssw|::ProviderExportMember = |ssw|::ProviderExportMember { boundary_id: 5u64, machine_id: 7u64 };
+    let w_vm: |ssw|::WireCursor = |ssw|::encode_export_member(@mutable buf[..], 80u64, valid_member);
+    assert_true(w_vm.code == |ssw|::OK && w_vm.offset == 96u64);
+    let d_vm: |ssw|::DecodeExportMember = |ssw|::decode_export_member(@buf[..], 80u64);
+    assert_true(d_vm.code == |ssw|::OK && d_vm.offset == 96u64 && d_vm.value.boundary_id == 5u64 && d_vm.value.machine_id == 7u64);
+}
