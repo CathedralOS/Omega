@@ -1,0 +1,416 @@
+// Tests for Stage 06 IEEE-754 float order/equality chains, refutations, and meaning BFS.
+
+use ieee_float_order.omg as io;
+use float_meaning.omg as fm;
+
+public trait Stage06FloatsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+// IEEE-754 binary64 bit constants.
+const F64_POS_ZERO: u64 = 0u64;
+const F64_NEG_ZERO: u64 = 9223372036854775808u64;
+const F64_POS_ONE: u64 = 4607182418800017408u64;
+const F64_POS_TWO: u64 = 4611686018427387904u64;
+const F64_NEG_ONE: u64 = 13830554455654793216u64;
+const F64_NEG_TWO: u64 = 13835058055282163712u64;
+const F64_QNAN: u64 = 9221120237041090560u64;
+
+machine zero_edge(
+) -> |io|::OrderEdge {
+    |io|::OrderEdge {
+        from_term: 0u64,
+        to_term: 0u64,
+        strict: false,
+        step_kind: 0u8,
+        fact_index: 0u64
+    }
+}
+
+machine zero_bfs(
+) -> |io|::BfsNode {
+    |io|::BfsNode {
+        term: 0u64,
+        strict: false,
+        has_prev: false,
+        prev_slot: 0u64,
+        step_kind: 0u8,
+        fact_index: 0u64
+    }
+}
+
+public machine test_ieee_f64_bit_level_literal_ordering()
+    satisfies Stage06FloatsTests::run
+    crashes? Trap
+{
+    expect(!|io|::is_f64_nan(F64_POS_ZERO));
+    expect(|io|::is_f64_nan(F64_QNAN));
+    expect(|io|::is_f64_zero(F64_POS_ZERO) && |io|::is_f64_zero(F64_NEG_ZERO));
+    expect(|io|::cmp_f64_ieee(F64_NEG_ZERO, F64_POS_ZERO) == 0i8);
+    expect(|io|::cmp_f64_ieee(F64_NEG_TWO, F64_NEG_ONE) == -1i8);
+    expect(|io|::cmp_f64_ieee(F64_NEG_ONE, F64_NEG_ZERO) == -1i8);
+    expect(|io|::cmp_f64_ieee(F64_POS_ZERO, F64_POS_ONE) == -1i8);
+    expect(|io|::cmp_f64_ieee(F64_POS_ONE, F64_POS_TWO) == -1i8);
+    expect(|io|::cmp_f64_ieee(F64_POS_TWO, F64_POS_ONE) == 1i8);
+    expect(|io|::cmp_f64_ieee(F64_QNAN, F64_QNAN) == 2i8);
+    expect(|io|::cmp_f64_ieee(F64_QNAN, F64_POS_ONE) == 2i8);
+}
+
+public machine test_ieee_order_chain_and_literal_bridges()
+    satisfies Stage06FloatsTests::run
+    crashes? Trap
+{
+    // Terms: 0 = x, 1 = y, 2 = 1.0, 3 = 2.0, 4 = NaN
+    // Facts: x <= 1.0, 2.0 <= y -> literal bridge 1.0 < 2.0 proves x < y in 3 steps!
+    let terms: [|io|::FloatTermInfo; 5] = [
+        |io|::FloatTermInfo { kind: |io|::TERM_VAR, f64_bits: 0u64 },
+        |io|::FloatTermInfo { kind: |io|::TERM_VAR, f64_bits: 0u64 },
+        |io|::FloatTermInfo { kind: |io|::TERM_F64_LIT, f64_bits: F64_POS_ONE },
+        |io|::FloatTermInfo { kind: |io|::TERM_F64_LIT, f64_bits: F64_POS_TWO },
+        |io|::FloatTermInfo { kind: |io|::TERM_F64_LIT, f64_bits: F64_QNAN }
+    ];
+    let facts: [|io|::FloatFactRow; 2] = [
+        |io|::FloatFactRow {
+            kind: |io|::CMP_LE,
+            format: 1u8,
+            left_term: 0u64,
+            right_term: 2u64,
+            is_axiom: false
+        },
+        |io|::FloatFactRow {
+            kind: |io|::CMP_LE,
+            format: 1u8,
+            left_term: 3u64,
+            right_term: 1u64,
+            is_axiom: false
+        }
+    ];
+    let ze: |io|::OrderEdge = zero_edge();
+    let zb: |io|::BfsNode = zero_bfs();
+    mutable edges: [|io|::OrderEdge; 16] = [ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze, ze];
+    mutable seen: [bool; 16] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    mutable reached: [|io|::BfsNode; 16] = [zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb];
+
+    let ec: u64 = |io|::build_order_graph(1u8, 5u64, 2u64, @terms[..], @facts[..], @mutable edges[..]);
+    expect(ec == 3u64);
+
+    // x < y proved in 3 steps (x <= 1.0, 1.0 < 2.0, 2.0 <= y).
+    let r_lt: |io|::ChainResult = |io|::prove_order_from_graph(0u64, 1u64, true, 5u64, 3u64, @edges[..], @mutable seen[..], @mutable reached[..]);
+    expect(r_lt.proved && r_lt.step_count == 3u64);
+
+    // x < 1.0 is NOT proved (only x <= 1.0).
+    let r_not_strict: |io|::ChainResult = |io|::prove_order_from_graph(0u64, 2u64, true, 5u64, 3u64, @edges[..], @mutable seen[..], @mutable reached[..]);
+    expect(!r_not_strict.proved);
+
+    // NaN has no bridge to 1.0 or itself.
+    let r_nan: |io|::ChainResult = |io|::prove_order_from_graph(4u64, 4u64, false, 5u64, 3u64, @edges[..], @mutable seen[..], @mutable reached[..]);
+    expect(!r_nan.proved);
+}
+
+public machine test_ieee_equality_chain_and_refutations()
+    satisfies Stage06FloatsTests::run
+    crashes? Trap
+{
+    // Terms: 0 = x, 1 = y, 2 = -0.0, 3 = +0.0, 4 = 1.0, 5 = 2.0
+    let terms: [|io|::FloatTermInfo; 6] = [
+        |io|::FloatTermInfo { kind: |io|::TERM_VAR, f64_bits: 0u64 },
+        |io|::FloatTermInfo { kind: |io|::TERM_VAR, f64_bits: 0u64 },
+        |io|::FloatTermInfo { kind: |io|::TERM_F64_LIT, f64_bits: F64_NEG_ZERO },
+        |io|::FloatTermInfo { kind: |io|::TERM_F64_LIT, f64_bits: F64_POS_ZERO },
+        |io|::FloatTermInfo { kind: |io|::TERM_F64_LIT, f64_bits: F64_POS_ONE },
+        |io|::FloatTermInfo { kind: |io|::TERM_F64_LIT, f64_bits: F64_POS_TWO }
+    ];
+    // Facts: x == -0.0, +0.0 == y -> literal bridge -0.0 == +0.0 proves x == y!
+    let eq_facts: [|io|::FloatFactRow; 2] = [
+        |io|::FloatFactRow {
+            kind: |io|::CMP_EQ,
+            format: 1u8,
+            left_term: 0u64,
+            right_term: 2u64,
+            is_axiom: false
+        },
+        |io|::FloatFactRow {
+            kind: |io|::CMP_EQ,
+            format: 1u8,
+            left_term: 3u64,
+            right_term: 1u64,
+            is_axiom: false
+        }
+    ];
+    let ze: |io|::OrderEdge = zero_edge();
+    let zb: |io|::BfsNode = zero_bfs();
+    mutable o_edges: [|io|::OrderEdge; 32] = [
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze
+    ];
+    mutable e_edges: [|io|::OrderEdge; 32] = [
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze,
+        ze
+    ];
+    mutable seen: [bool; 16] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    mutable reached: [|io|::BfsNode; 16] = [zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb, zb];
+
+    let r_eq: |io|::ChainResult = |io|::prove_ieee_equality(
+        1u8,
+        0u64,
+        1u64,
+        6u64,
+        2u64,
+        @terms[..],
+        @eq_facts[..],
+        @mutable e_edges[..],
+        @mutable seen[..],
+        @mutable reached[..]
+    );
+    expect(r_eq.proved && r_eq.step_count == 3u64);
+
+    // Order premises `x <= y` and `y <= x` do NOT prove `x == y` via equality chain!
+    let le_facts: [|io|::FloatFactRow; 2] = [
+        |io|::FloatFactRow {
+            kind: |io|::CMP_LE,
+            format: 1u8,
+            left_term: 0u64,
+            right_term: 1u64,
+            is_axiom: false
+        },
+        |io|::FloatFactRow {
+            kind: |io|::CMP_LE,
+            format: 1u8,
+            left_term: 1u64,
+            right_term: 0u64,
+            is_axiom: false
+        }
+    ];
+    let r_no_eq: |io|::ChainResult = |io|::prove_ieee_equality(
+        1u8,
+        0u64,
+        1u64,
+        6u64,
+        2u64,
+        @terms[..],
+        @le_facts[..],
+        @mutable e_edges[..],
+        @mutable seen[..],
+        @mutable reached[..]
+    );
+    expect(!r_no_eq.proved);
+
+    // Strict literal cycle refutation: x <= 1.0 and 2.0 <= x creates 1.0 < 2.0 <= x <= 1.0!
+    let cycle_facts: [|io|::FloatFactRow; 2] = [
+        |io|::FloatFactRow {
+            kind: |io|::CMP_LE,
+            format: 1u8,
+            left_term: 0u64,
+            right_term: 4u64,
+            is_axiom: false
+        },
+        |io|::FloatFactRow {
+            kind: |io|::CMP_LE,
+            format: 1u8,
+            left_term: 5u64,
+            right_term: 0u64,
+            is_axiom: false
+        }
+    ];
+    let ref_cyc: |io|::RefuteResult = |io|::refute_ieee_relations(
+        1u8,
+        6u64,
+        2u64,
+        @terms[..],
+        @cycle_facts[..],
+        @mutable o_edges[..],
+        @mutable e_edges[..],
+        @mutable seen[..],
+        @mutable reached[..]
+    );
+    expect(ref_cyc.kind == |io|::REFUTE_STRICT_CYCLE && ref_cyc.cycle_term == 4u64);
+
+    // Complement refutation: x < 1.0, 2.0 <= y, and !(x < y).
+    let comp_facts: [|io|::FloatFactRow; 3] = [
+        |io|::FloatFactRow {
+            kind: |io|::CMP_LE,
+            format: 1u8,
+            left_term: 0u64,
+            right_term: 4u64,
+            is_axiom: false
+        },
+        |io|::FloatFactRow {
+            kind: |io|::CMP_LE,
+            format: 1u8,
+            left_term: 5u64,
+            right_term: 1u64,
+            is_axiom: false
+        },
+        |io|::FloatFactRow {
+            kind: |io|::CMP_NOT_LT,
+            format: 1u8,
+            left_term: 0u64,
+            right_term: 1u64,
+            is_axiom: false
+        }
+    ];
+    let ref_comp: |io|::RefuteResult = |io|::refute_ieee_relations(
+        1u8,
+        6u64,
+        3u64,
+        @terms[..],
+        @comp_facts[..],
+        @mutable o_edges[..],
+        @mutable e_edges[..],
+        @mutable seen[..],
+        @mutable reached[..]
+    );
+    expect(ref_comp.kind == |io|::REFUTE_COMPLEMENT && ref_comp.witness_fact == 2u64);
+}
+
+public machine test_float_meaning_connected_component_bfs()
+    satisfies Stage06FloatsTests::run
+    crashes? Trap
+{
+    // 5 subjects: 0=a, 1=b, 2=c, 3=d (disconnected), 4=literal (ignored).
+    // 4 equations:
+    //  eq 0: {d} (disconnected)
+    //  eq 1: {b, c, lit}
+    //  eq 2: {a, b}
+    //  eq 3: {c, lit}
+    // Starting from root [0 (a), 4 (lit)], reachable component is {a, b, c} -> equations [1, 2, 3] sorted!
+    let is_lit: [bool; 5] = [false, false, false, false, true];
+    let subj_eq_offsets: [u64; 6] = [0u64, 1u64, 3u64, 5u64, 6u64, 8u64];
+    let subj_eqs: [u64; 8] = [2u64, 1u64, 2u64, 1u64, 3u64, 0u64, 1u64, 3u64];
+    let eq_subj_offsets: [u64; 5] = [0u64, 1u64, 4u64, 6u64, 8u64];
+    let eq_subjects: [u64; 8] = [3u64, 1u64, 2u64, 4u64, 0u64, 1u64, 2u64, 4u64];
+    let roots: [u64; 2] = [0u64, 4u64];
+
+    mutable visited: [bool; 5] = [false, false, false, false, false];
+    mutable selected: [bool; 4] = [false, false, false, false];
+    mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable out_eqs: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    let n: u64 = |fm|::collect_connected_meaning_equations(
+        5u64,
+        4u64,
+        2u64,
+        @roots[..],
+        @is_lit[..],
+        @subj_eq_offsets[..],
+        @subj_eqs[..],
+        @eq_subj_offsets[..],
+        @eq_subjects[..],
+        @mutable visited[..],
+        @mutable selected[..],
+        @mutable queue[..],
+        @mutable out_eqs[..]
+    );
+    expect(n == 3u64);
+    expect(out_eqs[0u64] == 1u64 && out_eqs[1u64] == 2u64 && out_eqs[2u64] == 3u64);
+}
