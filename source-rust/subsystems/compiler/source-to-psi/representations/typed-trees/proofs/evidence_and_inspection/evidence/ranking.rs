@@ -2,7 +2,6 @@ use crate::source_state::TypedTrees;
 use crate::source_state::expression::{BinaryOperator, ExpressionHandle, ExpressionNode};
 use crate::source_state::machine::Machine;
 use crate::source_state::state::State;
-use crate::source_symbols::JoinedPath;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub struct RankingExpressionCustody {
@@ -45,52 +44,84 @@ pub fn resolve_witness_expressions(
     state: &State,
     rendered: &[String],
 ) -> Option<Vec<ExpressionHandle>> {
-    rendered
-        .iter()
-        .map(|expected| {
-            if expected == "value" {
-                return None;
+    let mut resolved = Vec::with_capacity(rendered.len());
+    let mut scratch = String::new();
+    for expected in rendered {
+        if expected == "value" {
+            return None;
+        }
+        let mut fallback = None;
+        let mut matched = None;
+        for (handle, node) in program.expression_table.iter_expressions() {
+            let is_renderable = match node {
+                ExpressionNode::Integer(_)
+                | ExpressionNode::Name(_)
+                | ExpressionNode::Member(_) => true,
+                ExpressionNode::Binary(binary) => {
+                    matches!(binary.operator, BinaryOperator::Subtract)
+                }
+                _ => false,
+            };
+            if !is_renderable {
+                continue;
             }
-            program
-                .expression_table
-                .iter_expressions()
-                .filter(|(handle, _)| witness_expression_text(program, *handle) == *expected)
-                .find_map(|(handle, _)| {
-                    expression_belongs_to_state(program, state, handle).then_some(handle)
-                })
-                .or_else(|| {
-                    program
-                        .expression_table
-                        .iter_expressions()
-                        .find_map(|(handle, _)| {
-                            (witness_expression_text(program, handle) == *expected)
-                                .then_some(handle)
-                        })
-                })
-        })
-        .collect()
+            scratch.clear();
+            write_witness_expression_text(program, handle, &mut scratch);
+            if scratch != *expected {
+                continue;
+            }
+            if expression_belongs_to_state(program, state, handle) {
+                matched = Some(handle);
+                break;
+            }
+            fallback.get_or_insert(handle);
+        }
+        resolved.push(matched.or(fallback)?);
+    }
+    Some(resolved)
 }
 
 pub fn witness_expression_text(program: &TypedTrees, expression: ExpressionHandle) -> String {
+    let mut out = String::new();
+    write_witness_expression_text(program, expression, &mut out);
+    out
+}
+
+fn write_witness_expression_text(
+    program: &TypedTrees,
+    expression: ExpressionHandle,
+    out: &mut String,
+) {
+    use std::fmt::Write as _;
+
     match program.expression_table.expression(expression) {
-        ExpressionNode::Integer(literal) => literal.to_string(),
-        ExpressionNode::Name(path) => program
-            .expression_table
-            .name_path_members(path.members)
-            .joined_path_with("."),
-        ExpressionNode::Member(member) => format!(
-            "{}.{}",
-            witness_expression_text(program, member.receiver),
-            member.member.as_str()
-        ),
-        ExpressionNode::Binary(binary) if matches!(binary.operator, BinaryOperator::Subtract) => {
-            format!(
-                "{} - {}",
-                witness_expression_text(program, binary.left),
-                witness_expression_text(program, binary.right)
-            )
+        ExpressionNode::Integer(literal) => {
+            let _ = write!(out, "{literal}");
         }
-        _ => "value".to_string(),
+        ExpressionNode::Name(path) => {
+            for (index, member) in program
+                .expression_table
+                .name_path_members(path.members)
+                .iter()
+                .enumerate()
+            {
+                if index > 0 {
+                    out.push('.');
+                }
+                out.push_str(member.as_str());
+            }
+        }
+        ExpressionNode::Member(member) => {
+            write_witness_expression_text(program, member.receiver, out);
+            out.push('.');
+            out.push_str(member.member.as_str());
+        }
+        ExpressionNode::Binary(binary) if matches!(binary.operator, BinaryOperator::Subtract) => {
+            write_witness_expression_text(program, binary.left, out);
+            out.push_str(" - ");
+            write_witness_expression_text(program, binary.right, out);
+        }
+        _ => out.push_str("value"),
     }
 }
 
@@ -107,12 +138,14 @@ fn expression_belongs_to_state(
 
 fn ranked_expression_root(
     program: &TypedTrees,
-    expression: ExpressionHandle,
+    mut expression: ExpressionHandle,
 ) -> Option<symbols::SymbolHandle> {
-    match program.expression_table.expression(expression) {
-        ExpressionNode::Name(path) => Some(path.symbol),
-        ExpressionNode::Member(member) => ranked_expression_root(program, member.receiver),
-        ExpressionNode::Cast(cast) => ranked_expression_root(program, cast.value),
-        _ => None,
+    loop {
+        match program.expression_table.expression(expression) {
+            ExpressionNode::Name(path) => return Some(path.symbol),
+            ExpressionNode::Member(member) => expression = member.receiver,
+            ExpressionNode::Cast(cast) => expression = cast.value,
+            _ => return None,
+        }
     }
 }

@@ -1,0 +1,146 @@
+/*
+    Single-pass witness expression resolution with state-parameter ownership
+    preference and iterative `Member`/`Cast` root peeling
+    (`proofs/evidence_and_inspection/evidence/ranking.rs`).
+*/
+
+public const EXPR_OTHER: u8 = 0u8;
+public const EXPR_INTEGER: u8 = 1u8;
+public const EXPR_NAME: u8 = 2u8;
+public const EXPR_MEMBER: u8 = 3u8;
+public const EXPR_CAST: u8 = 4u8;
+public const EXPR_SUBTRACT: u8 = 5u8;
+
+public const INVALID_HANDLE: u32 = 4294967295u32;
+
+public data WitnessExprRow [copy] {
+    kind: u8;
+    symbol: u32;
+    child: u32;
+    text_hash: u64;
+}
+
+/*
+    Iteratively peel `Member` and `Cast` wrappers to find the root `Name`
+    symbol (`ranked_expression_root`).
+*/
+machine peel_ranked_root_loop(
+    exprs: @[WitnessExprRow],
+    handle: u32,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> INVALID_HANDLE,
+        false -> {
+            let idx: u64 = handle as u64;
+            match idx < exprs.length {
+                false -> INVALID_HANDLE,
+                true -> {
+                    let row: WitnessExprRow = exprs[idx];
+                    match row.kind {
+                        2u8 -> row.symbol,
+                        3u8 -> peel_ranked_root_loop(exprs, row.child, remaining - 1u64),
+                        4u8 -> peel_ranked_root_loop(exprs, row.child, remaining - 1u64),
+                        _ -> INVALID_HANDLE
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine ranked_expression_root(
+    exprs: @[WitnessExprRow],
+    handle: u32
+) -> u32 {
+    peel_ranked_root_loop(exprs, handle, exprs.length)
+}
+
+machine symbol_in_slice_loop(
+    params: @[u32],
+    param_len: u64,
+    target: u32,
+    idx: u64
+) -> bool
+    requires param_len <= params.length
+    requires idx <= param_len
+    terminates by param_len - idx
+{
+    match idx < param_len {
+        false -> false,
+        true ->
+            match params[idx] == target {
+                true -> true,
+                false -> symbol_in_slice_loop(params, param_len, target, idx + 1u64)
+            }
+    }
+}
+
+public machine is_renderable_witness_kind(
+    kind: u8
+) -> bool {
+    kind == EXPR_INTEGER || kind == EXPR_NAME || kind == EXPR_MEMBER || kind == EXPR_SUBTRACT
+}
+
+/*
+    Single-pass witness expression resolution matching
+    `resolve_witness_expressions`: returns the first matching renderable
+    expression whose root belongs to `state_params`, falling back to the first
+    matching renderable expression anywhere in `exprs`.
+*/
+machine resolve_one_witness_loop(
+    exprs: @[WitnessExprRow],
+    state_params: @[u32],
+    param_len: u64,
+    expected_hash: u64,
+    idx: u64,
+    fallback: u32
+) -> u32
+    requires param_len <= state_params.length
+    requires exprs.length < 4294967295u64
+    requires idx <= exprs.length
+    terminates by exprs.length - idx
+{
+    match idx < exprs.length {
+        false -> fallback,
+        true -> {
+            let row: WitnessExprRow = exprs[idx];
+            match is_renderable_witness_kind(row.kind) && row.text_hash == expected_hash {
+                false -> resolve_one_witness_loop(exprs, state_params, param_len, expected_hash, idx + 1u64, fallback),
+                true -> {
+                    let handle: u32 = idx as u32;
+                    let root: u32 = ranked_expression_root(exprs, handle);
+                    let belongs: bool = root != INVALID_HANDLE && symbol_in_slice_loop(state_params, param_len, root, 0u64);
+                    match belongs {
+                        true -> handle,
+                        false -> {
+                            let next_fb: u32 = match fallback == INVALID_HANDLE {
+                                true -> handle,
+                                false -> fallback
+                            };
+                            resolve_one_witness_loop(exprs, state_params, param_len, expected_hash, idx + 1u64, next_fb)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_witness_expression(
+    exprs: @[WitnessExprRow],
+    state_params: @[u32],
+    param_len: u64,
+    expected_hash: u64,
+    is_opaque_value_spelling: bool
+) -> u32
+    requires param_len <= state_params.length
+    requires exprs.length < 4294967295u64
+{
+    match is_opaque_value_spelling {
+        true -> INVALID_HANDLE,
+        false -> resolve_one_witness_loop(exprs, state_params, param_len, expected_hash, 0u64, INVALID_HANDLE)
+    }
+}

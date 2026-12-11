@@ -1,0 +1,8 @@
+use contracts_and_ranking_test.omg as crtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_contracts_and_ranking" };
+    _ = builder.tests.group::<|crtest|::ContractsAndRankingTests::run>();
+}

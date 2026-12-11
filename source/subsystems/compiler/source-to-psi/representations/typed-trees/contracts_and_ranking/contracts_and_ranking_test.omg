@@ -1,0 +1,168 @@
+use contract_structure.omg as cs;
+use ranking_witnesses.omg as rw;
+
+public trait ContractsAndRankingTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_declared_contract_normalization_and_crash_coalescing()
+    satisfies ContractsAndRankingTests::run
+    crashes? Trap
+{
+    // Contracts:
+    // 0: Ensures fact 100
+    // 1: Requires fact 50
+    // 2: Crashes(cause=1) guarded fact 200
+    // 3: Crashes(cause=1) literal `true` -> subsumes guarded fact 200 into unconditional!
+    // 4: Crashes(cause=2) guarded fact 300, 300 (deduplicates to one 300)
+    let contracts: [|cs|::RawContractRow; 5] = [
+        |cs|::RawContractRow {
+            kind: |cs|::CLAUSE_ENSURES,
+            cause_or_data: 0u32,
+            case_id: 0u32,
+            fact_start: 0u32,
+            fact_len: 1u32
+        },
+        |cs|::RawContractRow {
+            kind: |cs|::CLAUSE_REQUIRES,
+            cause_or_data: 0u32,
+            case_id: 0u32,
+            fact_start: 1u32,
+            fact_len: 1u32
+        },
+        |cs|::RawContractRow {
+            kind: |cs|::CLAUSE_CRASHES,
+            cause_or_data: 1u32,
+            case_id: 0u32,
+            fact_start: 2u32,
+            fact_len: 1u32
+        },
+        |cs|::RawContractRow {
+            kind: |cs|::CLAUSE_CRASHES,
+            cause_or_data: 1u32,
+            case_id: 0u32,
+            fact_start: 3u32,
+            fact_len: 1u32
+        },
+        |cs|::RawContractRow {
+            kind: |cs|::CLAUSE_CRASHES,
+            cause_or_data: 2u32,
+            case_id: 0u32,
+            fact_start: 4u32,
+            fact_len: 2u32
+        }
+    ];
+    let facts: [|cs|::RawFactRow; 6] = [
+        |cs|::RawFactRow { fact_id: 100u32, is_boolean_true: false },
+        |cs|::RawFactRow { fact_id: 50u32, is_boolean_true: false },
+        |cs|::RawFactRow { fact_id: 200u32, is_boolean_true: false },
+        |cs|::RawFactRow { fact_id: 201u32, is_boolean_true: true },
+        |cs|::RawFactRow { fact_id: 300u32, is_boolean_true: false },
+        |cs|::RawFactRow { fact_id: 300u32, is_boolean_true: false }
+    ];
+    let empty_bucket: |cs|::CrashBucketRow = |cs|::CrashBucketRow { cause: 0u32, unconditional: false, route_count: 0u64 };
+    mutable buckets: [|cs|::CrashBucketRow; 4] = [empty_bucket, empty_bucket, empty_bucket, empty_bucket];
+    let empty_clause: |cs|::DeclaredClauseRow = |cs|::DeclaredClauseRow {
+        kind: 0u8,
+        cause_or_data: 0u32,
+        case_id: 0u32,
+        has_fact: false,
+        fact_id: 0u32
+    };
+    mutable out: [|cs|::DeclaredClauseRow; 8] = [
+        empty_clause,
+        empty_clause,
+        empty_clause,
+        empty_clause,
+        empty_clause,
+        empty_clause,
+        empty_clause,
+        empty_clause
+    ];
+
+    let total: u64 = |cs|::normalize_declared_contracts(@contracts[..], 5u64, @facts[..], true, @mutable buckets[..], @mutable out[..]);
+    // Expected sorted clauses:
+    // 0: Requires(50)
+    // 1: Ensures(100)
+    // 2: Crashes(cause=1, unconditional)
+    // 3: Crashes(cause=2, fact=300)
+    require_true(total == 4u64);
+    require_true(out[0u64].kind == |cs|::CLAUSE_REQUIRES && out[0u64].fact_id == 50u32);
+    require_true(out[1u64].kind == |cs|::CLAUSE_ENSURES && out[1u64].fact_id == 100u32);
+    require_true(out[2u64].kind == |cs|::CLAUSE_CRASHES && out[2u64].cause_or_data == 1u32 && !out[2u64].has_fact);
+    require_true(out[3u64].kind == |cs|::CLAUSE_CRASHES && out[3u64].cause_or_data == 2u32 && out[3u64].has_fact && out[3u64].fact_id == 300u32);
+}
+
+public machine test_single_pass_witness_resolution_and_root_peeling()
+    satisfies ContractsAndRankingTests::run
+    crashes? Trap
+{
+    // Expressions:
+    // 0: Name(sym=99, hash=777) -> NOT in state params (fallback candidate)
+    // 1: Name(sym=10, hash=555) -> state param 10
+    // 2: Cast(child=1) -> peels to sym=10
+    // 3: Member(child=2, hash=777) -> peels through Cast to sym=10 (belongs to state!)
+    // 4: Other(hash=777) -> non-renderable, skipped
+    let exprs: [|rw|::WitnessExprRow; 5] = [
+        |rw|::WitnessExprRow {
+            kind: |rw|::EXPR_NAME,
+            symbol: 99u32,
+            child: |rw|::INVALID_HANDLE,
+            text_hash: 777u64
+        },
+        |rw|::WitnessExprRow {
+            kind: |rw|::EXPR_NAME,
+            symbol: 10u32,
+            child: |rw|::INVALID_HANDLE,
+            text_hash: 555u64
+        },
+        |rw|::WitnessExprRow {
+            kind: |rw|::EXPR_CAST,
+            symbol: 0u32,
+            child: 1u32,
+            text_hash: 0u64
+        },
+        |rw|::WitnessExprRow {
+            kind: |rw|::EXPR_MEMBER,
+            symbol: 0u32,
+            child: 2u32,
+            text_hash: 777u64
+        },
+        |rw|::WitnessExprRow {
+            kind: |rw|::EXPR_OTHER,
+            symbol: 10u32,
+            child: |rw|::INVALID_HANDLE,
+            text_hash: 777u64
+        }
+    ];
+    let state_params: [u32; 1] = [10u32];
+
+    // Iterative root peeling through Member -> Cast -> Name.
+    require_true(|rw|::ranked_expression_root(@exprs[..], 3u32) == 10u32);
+
+    // State-owned expression 3 wins over earlier fallback expression 0.
+    require_true(|rw|::resolve_witness_expression(@exprs[..], @state_params[..], 1u64, 777u64, false) == 3u32);
+
+    // When no state-owned match exists, falls back to first matching expression.
+    let other_params: [u32; 1] = [42u32];
+    require_true(|rw|::resolve_witness_expression(@exprs[..], @other_params[..], 1u64, 777u64, false) == 0u32);
+
+    // Opaque `"value"` spelling is always refused.
+    require_true(|rw|::resolve_witness_expression(@exprs[..], @state_params[..], 1u64, 777u64, true) == |rw|::INVALID_HANDLE);
+}

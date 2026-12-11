@@ -70,16 +70,10 @@ where
     Symbol: FnMut(SymbolHandle, &[(SymbolHandle, String)]) -> String,
     CauseProjection: FnMut(crate::source_state::signature::CrashCause) -> Cause,
 {
-    let mut clauses = Vec::new();
+    let mut clauses = Vec::with_capacity(contracts.len());
     let mut crashes = Vec::<(Cause, bool, Vec<DeclaredContractFact>)>::new();
     for contract in contracts {
         let facts = program.proof_facts.span_or_empty(contract.facts);
-        let mut project = || {
-            facts
-                .iter()
-                .map(|fact| (projection.fact_identity)(fact, binders))
-                .collect::<Result<Vec<_>, _>>()
-        };
         let kind = match contract.kind {
             SignatureContractKind::Requires => DeclaredContractKind::Requires,
             SignatureContractKind::Ensures => DeclaredContractKind::Ensures,
@@ -103,34 +97,54 @@ where
                         crashes.len() - 1
                     });
                 let bucket = &mut crashes[position];
-                let projected = project()?;
-                if facts.is_empty() || facts.iter().any(|fact| is_true_crash_route(program, fact)) {
+                let makes_unconditional =
+                    facts.is_empty() || facts.iter().any(|fact| is_true_crash_route(program, fact));
+                if makes_unconditional {
+                    for fact in facts {
+                        let _ = (projection.fact_identity)(fact, binders)?;
+                    }
                     bucket.1 = true;
+                    bucket.2.clear();
+                } else if bucket.1 {
+                    for fact in facts {
+                        let _ = (projection.fact_identity)(fact, binders)?;
+                    }
                 } else {
-                    bucket.2.extend(projected);
+                    bucket.2.reserve(facts.len());
+                    for fact in facts {
+                        bucket.2.push((projection.fact_identity)(fact, binders)?);
+                    }
                 }
                 continue;
             }
         };
-        clauses.extend(project()?.into_iter().map(|fact| DeclaredContractClause {
-            kind: kind.clone(),
-            fact: Some(fact),
-        }));
+        clauses.reserve(facts.len());
+        for fact in facts {
+            let projected = (projection.fact_identity)(fact, binders)?;
+            clauses.push(DeclaredContractClause {
+                kind: kind.clone(),
+                fact: Some(projected),
+            });
+        }
     }
     for (cause, unconditional, mut routes) in crashes {
         let kind = DeclaredContractKind::Crashes(cause);
         if unconditional {
             clauses.push(DeclaredContractClause { kind, fact: None });
         } else {
-            routes.sort();
-            routes.dedup();
+            if routes.len() > 1 {
+                routes.sort();
+                routes.dedup();
+            }
             clauses.extend(routes.into_iter().map(|fact| DeclaredContractClause {
                 kind: kind.clone(),
                 fact: Some(fact),
             }));
         }
     }
-    clauses.sort();
+    if clauses.len() > 1 {
+        clauses.sort();
+    }
     Ok(clauses)
 }
 
