@@ -1,0 +1,1488 @@
+// 1:1 Omega port of `supply/packages/fields.rs`:
+// - `uses_any_witness`: zero-worklist leaf fast path + bounded iterative DFS
+//   over structural types (Reference, FixedArray, Record/Case fields) and
+//   callable contracts (structural parameters + proof result), checking direct
+//   witness equality and nominal package-application uses.
+// - `field_needs_opening`: package schema lookup, callable contract/witness
+//   requirement, and non-copyable non-reference / witness structural checks.
+// - `hidden_reference_field`: walks structural path prefixes to locate the
+//   first opening-required non-erased package field owning a hidden reference
+//   to a package witness.
+// - `check_field_accesses`: enforces `ReleaseReference` hidden-reference
+//   exemption, `Projection` (`Project`/`Store`/`Invoke` tested argument),
+//   `Element` rejection, and `Canonical`/`ObservedField` rejection.
+
+public const FIELD_KIND_SCALAR_OTHER: u64 = 0u64;
+public const FIELD_KIND_SCALAR_CALLABLE: u64 = 1u64;
+public const FIELD_KIND_STRUCTURAL: u64 = 2u64;
+
+public const SHAPE_LEAF: u64 = 0u64;
+public const SHAPE_REFERENCE: u64 = 1u64;
+public const SHAPE_FIXED_ARRAY: u64 = 2u64;
+public const SHAPE_AGGREGATE: u64 = 3u64;
+
+public const ACCESS_SHARED: u64 = 0u64;
+public const ACCESS_MUTABLE: u64 = 1u64;
+public const ACCESS_OWNED: u64 = 2u64;
+
+public const SEG_FIELD: u64 = 0u64;
+public const SEG_FIXED_INDEX: u64 = 1u64;
+public const SEG_RUNTIME_INDEX: u64 = 2u64;
+public const SEG_CASE: u64 = 3u64;
+
+public const USE_PROJECTION: u64 = 0u64;
+public const USE_ELEMENT: u64 = 1u64;
+public const USE_CANONICAL: u64 = 2u64;
+public const USE_OBSERVED_FIELD: u64 = 3u64;
+
+public const EVENT_NONE: u64 = 0u64;
+public const EVENT_PROJECT: u64 = 1u64;
+public const EVENT_STORE: u64 = 2u64;
+public const EVENT_INVOKE: u64 = 3u64;
+
+public const CHECK_OK: u64 = 0u64;
+public const CHECK_ERR_UNOPENED_PROJECTION: u64 = 1u64;
+public const CHECK_ERR_UNOPENED_ELEMENT: u64 = 2u64;
+public const CHECK_ERR_UNOPENED_CANONICAL: u64 = 3u64;
+
+public const NO_ID: u64 = 1000000u64;
+
+public data FieldDecl [copy] {
+    field_id: u64;
+    identity: u64;
+    erased: bool;
+    field_kind: u64;
+    target_id: u64;
+}
+
+public data TypeRow [copy] {
+    present: bool;
+    shape: u64;
+    copyable: bool;
+    referent_or_element: u64;
+    ref_access: u64;
+    field_start: u64;
+    field_len: u64;
+    // Bitmask of witness type ids (0..63) nominally referenced by this type's identity.
+    nominal_witness_mask: u64;
+    // Package schema witness bitmask (0 if this type is not a package schema).
+    is_package_schema: bool;
+    schema_witness_mask: u64;
+}
+
+public data CallableContractRow [copy] {
+    present: bool;
+    // Bitmask of structural parameter type ids (0..63) + optional proof result structural type id.
+    structural_type_mask: u64;
+}
+
+public data PathStep [copy] {
+    kind: u64;
+    // Field identity (for runtime paths) or field_id (for canonical paths).
+    id: u64;
+}
+
+public data HiddenRefMatch [copy] {
+    found: bool;
+    record: u64;
+    field_id: u64;
+    tail_start: u64;
+    access: u64;
+    referent: u64;
+}
+
+public data StorageUseRow [copy] {
+    kind: u64;
+    root_type: u64;
+    path_start: u64;
+    path_len: u64;
+    has_trailing_field: bool;
+    trailing_field_id: u64;
+    matches_tested_invoke_arg: bool;
+}
+
+public machine bit_of(
+    idx: u64
+) -> u64 {
+    transition (idx < 64u64) {
+        true -> {
+            1u64 << idx
+        },
+        false -> {
+            0u64
+        }
+    }
+}
+
+machine mask_has(
+    mask: u64,
+    idx: u64
+) -> bool {
+    transition (idx < 64u64) {
+        true -> {
+            (mask & (1u64 << idx)) != 0u64
+        },
+        false -> {
+            false
+        }
+    }
+}
+
+data WorkMasks [copy] {
+    struct_mask: u64;
+    call_mask: u64;
+}
+
+machine select_u64(
+    cond: bool,
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine is_contract_missing(
+    contracts: @[CallableContractRow; 16],
+    target_id: u64
+) -> bool {
+    transition (target_id < 16u64) {
+        true -> {
+            !contracts[target_id].present
+        },
+        false -> true
+    }
+}
+
+machine scan_aggregate_fields_for_work(
+    fields: @[FieldDecl; 32],
+    start: u64,
+    len: u64,
+    step: u64,
+    fuel: u64,
+    out_struct_mask: u64,
+    out_call_mask: u64
+) -> WorkMasks
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            WorkMasks { struct_mask: out_struct_mask, call_mask: out_call_mask }
+        },
+        false -> {
+            transition (step < len) {
+                false -> {
+                    WorkMasks { struct_mask: out_struct_mask, call_mask: out_call_mask }
+                },
+                true -> {
+                    transition (start <= 32u64) {
+                        false -> {
+                            WorkMasks { struct_mask: out_struct_mask, call_mask: out_call_mask }
+                        },
+                        true -> {
+                            transition (step < 32u64 - start) {
+                                false -> {
+                                    WorkMasks { struct_mask: out_struct_mask, call_mask: out_call_mask }
+                                },
+                                true -> {
+                                    let idx: u64 = start + step;
+                                    let f: FieldDecl = fields[idx];
+                                    let next_s: u64 = select_u64(f.field_kind == FIELD_KIND_STRUCTURAL, out_struct_mask | bit_of(f.target_id), out_struct_mask);
+                                    let next_c: u64 = select_u64(f.field_kind == FIELD_KIND_SCALAR_CALLABLE, out_call_mask | bit_of(f.target_id), out_call_mask);
+                                    scan_aggregate_fields_for_work(fields, start, len, step + 1u64, fuel - 1u64, next_s, next_c)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine first_set_bit(
+    mask: u64,
+    idx: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            64u64
+        },
+        false -> {
+            transition (idx < 32u64) {
+                false -> {
+                    64u64
+                },
+                true -> {
+                    transition (((mask >> idx) & 1u64) != 0u64) {
+                        true -> {
+                            idx
+                        },
+                        false -> {
+                            first_set_bit(mask, idx + 1u64, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine uses_any_witness_walk(
+    types: @[TypeRow; 32],
+    fields: @[FieldDecl; 32],
+    contracts: @[CallableContractRow; 16],
+    witness_mask: u64,
+    pending_types: u64,
+    pending_calls: u64,
+    seen_types: u64,
+    seen_calls: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            false
+        },
+        false -> {
+            let next_type: u64 = first_set_bit(pending_types, 0u64, 32u64);
+            transition (next_type < 32u64) {
+                true -> {
+                    let bit: u64 = bit_of(next_type);
+                    let rest_types: u64 = pending_types & (pending_types ^ bit);
+                    let row: TypeRow = types[next_type];
+                    let direct_hit: bool = mask_has(witness_mask, next_type) || (row.present && ((row.nominal_witness_mask & witness_mask) != 0u64));
+                    transition (direct_hit) {
+                        true -> {
+                            true
+                        },
+                        false -> {
+                            transition (!row.present || ((seen_types & bit) != 0u64)) {
+                                true -> {
+                                    uses_any_witness_walk(
+                                        types,
+                                        fields,
+                                        contracts,
+                                        witness_mask,
+                                        rest_types,
+                                        pending_calls,
+                                        seen_types,
+                                        seen_calls,
+                                        fuel - 1u64
+                                    )
+                                },
+                                false -> {
+                                    let next_seen_types: u64 = seen_types | bit;
+                                    transition (row.shape == SHAPE_REFERENCE || row.shape == SHAPE_FIXED_ARRAY) {
+                                        true -> {
+                                            let child_bit: u64 = bit_of(row.referent_or_element);
+                                            let add_s: u64 = select_u64((next_seen_types & child_bit) == 0u64, child_bit, 0u64);
+                                            uses_any_witness_walk(
+                                                types,
+                                                fields,
+                                                contracts,
+                                                witness_mask,
+                                                rest_types | add_s,
+                                                pending_calls,
+                                                next_seen_types,
+                                                seen_calls,
+                                                fuel - 1u64
+                                            )
+                                        },
+                                        false -> {
+                                            transition (row.shape == SHAPE_AGGREGATE) {
+                                                true -> {
+                                                    let wm: WorkMasks = scan_aggregate_fields_for_work(
+                                                        fields,
+                                                        row.field_start,
+                                                        row.field_len,
+                                                        0u64,
+                                                        32u64,
+                                                        0u64,
+                                                        0u64
+                                                    );
+                                                    let add_s: u64 = wm.struct_mask & (wm.struct_mask ^ next_seen_types);
+                                                    let add_c: u64 = wm.call_mask & (wm.call_mask ^ seen_calls);
+                                                    uses_any_witness_walk(
+                                                        types,
+                                                        fields,
+                                                        contracts,
+                                                        witness_mask,
+                                                        rest_types | add_s,
+                                                        pending_calls | add_c,
+                                                        next_seen_types,
+                                                        seen_calls,
+                                                        fuel - 1u64
+                                                    )
+                                                },
+                                                false -> {
+                                                    uses_any_witness_walk(
+                                                        types,
+                                                        fields,
+                                                        contracts,
+                                                        witness_mask,
+                                                        rest_types,
+                                                        pending_calls,
+                                                        next_seen_types,
+                                                        seen_calls,
+                                                        fuel - 1u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let next_call: u64 = first_set_bit(pending_calls, 0u64, 16u64);
+                    transition (next_call < 16u64) {
+                        false -> {
+                            false
+                        },
+                        true -> {
+                            let cbit: u64 = bit_of(next_call);
+                            let rest_calls: u64 = pending_calls & (pending_calls ^ cbit);
+                            let contract: CallableContractRow = contracts[next_call];
+                            transition (!contract.present || ((seen_calls & cbit) != 0u64)) {
+                                true -> {
+                                    uses_any_witness_walk(
+                                        types,
+                                        fields,
+                                        contracts,
+                                        witness_mask,
+                                        pending_types,
+                                        rest_calls,
+                                        seen_types,
+                                        seen_calls,
+                                        fuel - 1u64
+                                    )
+                                },
+                                false -> {
+                                    let next_seen_calls: u64 = seen_calls | cbit;
+                                    let add_s: u64 = contract.structural_type_mask & (contract.structural_type_mask ^ seen_types);
+                                    uses_any_witness_walk(
+                                        types,
+                                        fields,
+                                        contracts,
+                                        witness_mask,
+                                        pending_types | add_s,
+                                        rest_calls,
+                                        seen_types,
+                                        next_seen_calls,
+                                        fuel - 1u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine uses_any_witness(
+    types: @[TypeRow; 32],
+    fields: @[FieldDecl; 32],
+    contracts: @[CallableContractRow; 16],
+    field_kind: u64,
+    target_id: u64,
+    witness_mask: u64
+) -> bool {
+    transition (witness_mask == 0u64) {
+        true -> {
+            false
+        },
+        false -> {
+            transition (field_kind == FIELD_KIND_SCALAR_CALLABLE) {
+                true -> {
+                    transition (target_id < 16u64) {
+                        false -> {
+                            false
+                        },
+                        true -> {
+                            let contract: CallableContractRow = contracts[target_id];
+                            transition (!contract.present || contract.structural_type_mask == 0u64) {
+                                true -> {
+                                    false
+                                },
+                                false -> {
+                                    uses_any_witness_walk(
+                                        types,
+                                        fields,
+                                        contracts,
+                                        witness_mask,
+                                        contract.structural_type_mask,
+                                        0u64,
+                                        0u64,
+                                        bit_of(target_id),
+                                        64u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (field_kind == FIELD_KIND_STRUCTURAL) {
+                        false -> {
+                            false
+                        },
+                        true -> {
+                            // Zero-worklist fast path matching Rust backport:
+                            // direct witness / nominal hit, or leaf structural type with no nested types/callables.
+                            transition (target_id < 32u64) {
+                                false -> {
+                                    false
+                                },
+                                true -> {
+                                    let row: TypeRow = types[target_id];
+                                    let direct_hit: bool = mask_has(witness_mask, target_id) || (row.present && ((row.nominal_witness_mask & witness_mask) != 0u64));
+                                    transition (direct_hit) {
+                                        true -> {
+                                            true
+                                        },
+                                        false -> {
+                                            transition (!row.present || row.shape == SHAPE_LEAF) {
+                                                true -> {
+                                                    false
+                                                },
+                                                false -> {
+                                                    uses_any_witness_walk(types, fields, contracts, witness_mask, bit_of(target_id), 0u64, 0u64, 0u64, 64u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine field_needs_opening(
+    types: @[TypeRow; 32],
+    fields: @[FieldDecl; 32],
+    contracts: @[CallableContractRow; 16],
+    record_id: u64,
+    field: FieldDecl
+) -> bool {
+    transition (record_id < 32u64) {
+        false -> {
+            false
+        },
+        true -> {
+            let rec: TypeRow = types[record_id];
+            transition (!rec.present || !rec.is_package_schema) {
+                true -> {
+                    false
+                },
+                false -> {
+                    transition (field.field_kind == FIELD_KIND_SCALAR_CALLABLE) {
+                        true -> {
+                            let contract_missing: bool = is_contract_missing(contracts, field.target_id);
+                            transition (contract_missing) {
+                                true -> {
+                                    true
+                                },
+                                false -> {
+                                    uses_any_witness(types, fields, contracts, field.field_kind, field.target_id, rec.schema_witness_mask)
+                                }
+                            }
+                        },
+                        false -> {
+                            transition (field.field_kind == FIELD_KIND_STRUCTURAL) {
+                                false -> {
+                                    false
+                                },
+                                true -> {
+                                    transition (field.target_id < 32u64) {
+                                        false -> {
+                                            true
+                                        },
+                                        true -> {
+                                            let row: TypeRow = types[field.target_id];
+                                            transition (!row.present) {
+                                                true -> {
+                                                    true
+                                                },
+                                                false -> {
+                                                    let non_copy_non_ref: bool = !row.copyable && row.shape != SHAPE_REFERENCE;
+                                                    transition (non_copy_non_ref) {
+                                                        true -> {
+                                                            true
+                                                        },
+                                                        false -> {
+                                                            uses_any_witness(
+                                                                types,
+                                                                fields,
+                                                                contracts,
+                                                                field.field_kind,
+                                                                field.target_id,
+                                                                rec.schema_witness_mask
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_field_by_identity(
+    fields: @[FieldDecl; 32],
+    start: u64,
+    len: u64,
+    identity: u64,
+    skip_erased: bool,
+    step: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            NO_ID
+        },
+        false -> {
+            transition (step < len) {
+                false -> {
+                    NO_ID
+                },
+                true -> {
+                    transition (start <= 32u64) {
+                        false -> {
+                            NO_ID
+                        },
+                        true -> {
+                            transition (step < 32u64 - start) {
+                                false -> {
+                                    NO_ID
+                                },
+                                true -> {
+                                    let idx: u64 = start + step;
+                                    let f: FieldDecl = fields[idx];
+                                    let ok: bool = f.identity == identity && (!skip_erased || !f.erased);
+                                    transition (ok) {
+                                        true -> {
+                                            idx
+                                        },
+                                        false -> {
+                                            find_field_by_identity(fields, start, len, identity, skip_erased, step + 1u64, fuel - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_field_by_id(
+    fields: @[FieldDecl; 32],
+    start: u64,
+    len: u64,
+    field_id: u64,
+    step: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            NO_ID
+        },
+        false -> {
+            transition (step < len) {
+                false -> {
+                    NO_ID
+                },
+                true -> {
+                    transition (start <= 32u64) {
+                        false -> {
+                            NO_ID
+                        },
+                        true -> {
+                            transition (step < 32u64 - start) {
+                                false -> {
+                                    NO_ID
+                                },
+                                true -> {
+                                    let idx: u64 = start + step;
+                                    let f: FieldDecl = fields[idx];
+                                    transition (f.field_id == field_id) {
+                                        true -> {
+                                            idx
+                                        },
+                                        false -> {
+                                            find_field_by_id(fields, start, len, field_id, step + 1u64, fuel - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_runtime_tip(
+    types: @[TypeRow; 32],
+    fields: @[FieldDecl; 32],
+    path: @[PathStep; 16],
+    cur_type: u64,
+    start: u64,
+    count: u64,
+    step: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            NO_ID
+        },
+        false -> {
+            transition (step < count) {
+                false -> {
+                    cur_type
+                },
+                true -> {
+                    transition (cur_type < 32u64 && start <= 16u64) {
+                        false -> {
+                            NO_ID
+                        },
+                        true -> {
+                            transition (step < 16u64 - start) {
+                                false -> {
+                                    NO_ID
+                                },
+                                true -> {
+                                    let row: TypeRow = types[cur_type];
+                                    transition (!row.present) {
+                                        true -> {
+                                            NO_ID
+                                        },
+                                        false -> {
+                                            let seg: PathStep = path[start + step];
+                                            transition (seg.kind == SEG_FIELD) {
+                                                true -> {
+                                                    let fidx: u64 = find_field_by_identity(fields, row.field_start, row.field_len, seg.id, false, 0u64, 32u64);
+                                                    transition (fidx < 32u64) {
+                                                        false -> {
+                                                            NO_ID
+                                                        },
+                                                        true -> {
+                                                            let f: FieldDecl = fields[fidx];
+                                                            transition (f.field_kind == FIELD_KIND_STRUCTURAL) {
+                                                                true -> {
+                                                                    walk_runtime_tip(types, fields, path, f.target_id, start, count, step + 1u64, fuel - 1u64)
+                                                                },
+                                                                false -> {
+                                                                    NO_ID
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false -> {
+                                                    transition (seg.kind == SEG_FIXED_INDEX || seg.kind == SEG_RUNTIME_INDEX) {
+                                                        true -> {
+                                                            transition (row.shape == SHAPE_FIXED_ARRAY) {
+                                                                true -> {
+                                                                    walk_runtime_tip(
+                                                                        types,
+                                                                        fields,
+                                                                        path,
+                                                                        row.referent_or_element,
+                                                                        start,
+                                                                        count,
+                                                                        step + 1u64,
+                                                                        fuel - 1u64
+                                                                    )
+                                                                },
+                                                                false -> {
+                                                                    NO_ID
+                                                                }
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            NO_ID
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_canonical_tip(
+    types: @[TypeRow; 32],
+    fields: @[FieldDecl; 32],
+    path: @[PathStep; 16],
+    cur_type: u64,
+    start: u64,
+    count: u64,
+    step: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            NO_ID
+        },
+        false -> {
+            transition (step < count) {
+                false -> {
+                    cur_type
+                },
+                true -> {
+                    transition (cur_type < 32u64 && start <= 16u64) {
+                        false -> {
+                            NO_ID
+                        },
+                        true -> {
+                            transition (step < 16u64 - start) {
+                                false -> {
+                                    NO_ID
+                                },
+                                true -> {
+                                    let row: TypeRow = types[cur_type];
+                                    transition (!row.present) {
+                                        true -> {
+                                            NO_ID
+                                        },
+                                        false -> {
+                                            let seg: PathStep = path[start + step];
+                                            transition (seg.kind == SEG_FIELD) {
+                                                true -> {
+                                                    let fidx: u64 = find_field_by_id(fields, row.field_start, row.field_len, seg.id, 0u64, 32u64);
+                                                    transition (fidx < 32u64) {
+                                                        false -> {
+                                                            NO_ID
+                                                        },
+                                                        true -> {
+                                                            let f: FieldDecl = fields[fidx];
+                                                            transition (f.field_kind == FIELD_KIND_STRUCTURAL) {
+                                                                true -> {
+                                                                    walk_canonical_tip(types, fields, path, f.target_id, start, count, step + 1u64, fuel - 1u64)
+                                                                },
+                                                                false -> {
+                                                                    NO_ID
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                false -> {
+                                                    transition (seg.kind == SEG_FIXED_INDEX) {
+                                                        true -> {
+                                                            transition (row.shape == SHAPE_FIXED_ARRAY) {
+                                                                true -> {
+                                                                    walk_canonical_tip(
+                                                                        types,
+                                                                        fields,
+                                                                        path,
+                                                                        row.referent_or_element,
+                                                                        start,
+                                                                        count,
+                                                                        step + 1u64,
+                                                                        fuel - 1u64
+                                                                    )
+                                                                },
+                                                                false -> {
+                                                                    NO_ID
+                                                                }
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            NO_ID
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine no_hidden_ref(
+) -> HiddenRefMatch {
+    HiddenRefMatch {
+        found: false,
+        record: NO_ID,
+        field_id: NO_ID,
+        tail_start: 0u64,
+        access: ACCESS_SHARED,
+        referent: NO_ID
+    }
+}
+
+machine hidden_ref_scan(
+    types: @[TypeRow; 32],
+    fields: @[FieldDecl; 32],
+    contracts: @[CallableContractRow; 16],
+    root: u64,
+    path: @[PathStep; 16],
+    path_start: u64,
+    path_len: u64,
+    ref_access: u64,
+    referent: u64,
+    pos: u64,
+    fuel: u64
+) -> HiddenRefMatch
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            no_hidden_ref()
+        },
+        false -> {
+            transition (pos < path_len) {
+                false -> {
+                    no_hidden_ref()
+                },
+                true -> {
+                    transition (path_start <= 16u64) {
+                        false -> {
+                            no_hidden_ref()
+                        },
+                        true -> {
+                            transition (pos < 16u64 - path_start) {
+                                false -> {
+                                    no_hidden_ref()
+                                },
+                                true -> {
+                                    let seg: PathStep = path[path_start + pos];
+                                    transition (seg.kind == SEG_FIELD) {
+                                        false -> {
+                                            hidden_ref_scan(
+                                                types,
+                                                fields,
+                                                contracts,
+                                                root,
+                                                path,
+                                                path_start,
+                                                path_len,
+                                                ref_access,
+                                                referent,
+                                                pos + 1u64,
+                                                fuel - 1u64
+                                            )
+                                        },
+                                        true -> {
+                                            let record: u64 = walk_runtime_tip(types, fields, path, root, path_start, pos, 0u64, 16u64);
+                                            transition (record < 32u64) {
+                                                false -> {
+                                                    no_hidden_ref()
+                                                },
+                                                true -> {
+                                                    let rec_row: TypeRow = types[record];
+                                                    transition (!rec_row.present || !rec_row.is_package_schema) {
+                                                        true -> {
+                                                            hidden_ref_scan(
+                                                                types,
+                                                                fields,
+                                                                contracts,
+                                                                root,
+                                                                path,
+                                                                path_start,
+                                                                path_len,
+                                                                ref_access,
+                                                                referent,
+                                                                pos + 1u64,
+                                                                fuel - 1u64
+                                                            )
+                                                        },
+                                                        false -> {
+                                                            let fidx: u64 = find_field_by_identity(
+                                                                fields,
+                                                                rec_row.field_start,
+                                                                rec_row.field_len,
+                                                                seg.id,
+                                                                true,
+                                                                0u64,
+                                                                32u64
+                                                            );
+                                                            transition (fidx < 32u64) {
+                                                                false -> {
+                                                                    no_hidden_ref()
+                                                                },
+                                                                true -> {
+                                                                    let f: FieldDecl = fields[fidx];
+                                                                    transition (field_needs_opening(types, fields, contracts, record, f)) {
+                                                                        true -> {
+                                                                            transition (mask_has(rec_row.schema_witness_mask, referent)) {
+                                                                                true -> {
+                                                                                    HiddenRefMatch {
+                                                                                        found: true,
+                                                                                        record: record,
+                                                                                        field_id: f.field_id,
+                                                                                        tail_start: path_start + pos + 1u64,
+                                                                                        access: ref_access,
+                                                                                        referent: referent
+                                                                                    }
+                                                                                },
+                                                                                false -> {
+                                                                                    no_hidden_ref()
+                                                                                }
+                                                                            }
+                                                                        },
+                                                                        false -> {
+                                                                            hidden_ref_scan(
+                                                                                types,
+                                                                                fields,
+                                                                                contracts,
+                                                                                root,
+                                                                                path,
+                                                                                path_start,
+                                                                                path_len,
+                                                                                ref_access,
+                                                                                referent,
+                                                                                pos + 1u64,
+                                                                                fuel - 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine hidden_reference_field(
+    types: @[TypeRow; 32],
+    fields: @[FieldDecl; 32],
+    contracts: @[CallableContractRow; 16],
+    root: u64,
+    path: @[PathStep; 16],
+    path_start: u64,
+    path_len: u64
+) -> HiddenRefMatch {
+    transition (path_len == 0u64) {
+        true -> {
+            no_hidden_ref()
+        },
+        false -> {
+            let tip: u64 = walk_runtime_tip(types, fields, path, root, path_start, path_len, 0u64, 16u64);
+            transition (tip < 32u64) {
+                false -> {
+                    no_hidden_ref()
+                },
+                true -> {
+                    let tip_row: TypeRow = types[tip];
+                    transition (tip_row.present && tip_row.shape == SHAPE_REFERENCE) {
+                        false -> {
+                            no_hidden_ref()
+                        },
+                        true -> {
+                            hidden_ref_scan(
+                                types,
+                                fields,
+                                contracts,
+                                root,
+                                path,
+                                path_start,
+                                path_len,
+                                tip_row.ref_access,
+                                tip_row.referent_or_element,
+                                0u64,
+                                16u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine enters_package_at_pos(
+    types: @[TypeRow; 32],
+    fields: @[FieldDecl; 32],
+    contracts: @[CallableContractRow; 16],
+    root: u64,
+    path: @[PathStep; 16],
+    path_start: u64,
+    path_len: u64,
+    has_trailing_field: bool,
+    trailing_field_id: u64,
+    pos: u64
+) -> bool {
+    let tip: u64 = walk_runtime_tip(types, fields, path, root, path_start, pos, 0u64, 16u64);
+    transition (tip < 32u64) {
+        false -> false,
+        true -> {
+            let row: TypeRow = types[tip];
+            transition (!row.present) {
+                true -> false,
+                false -> {
+                    transition (pos < path_len) {
+                        true -> {
+                            transition (path_start <= 16u64) {
+                                false -> false,
+                                true -> {
+                                    transition (pos < 16u64 - path_start) {
+                                        false -> false,
+                                        true -> {
+                                            let seg: PathStep = path[path_start + pos];
+                                            transition (seg.kind == SEG_FIELD) {
+                                                false -> false,
+                                                true -> {
+                                                    let fidx: u64 = find_field_by_identity(fields, row.field_start, row.field_len, seg.id, false, 0u64, 32u64);
+                                                    transition (fidx < 32u64) {
+                                                        true -> {
+                                                            field_needs_opening(types, fields, contracts, tip, fields[fidx])
+                                                        },
+                                                        false -> false
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition (has_trailing_field) {
+                                false -> false,
+                                true -> {
+                                    let fidx: u64 = find_field_by_id(fields, row.field_start, row.field_len, trailing_field_id, 0u64, 32u64);
+                                    transition (fidx < 32u64) {
+                                        true -> {
+                                            field_needs_opening(types, fields, contracts, tip, fields[fidx])
+                                        },
+                                        false -> false
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine enters_package_loop(
+    types: @[TypeRow; 32],
+    fields: @[FieldDecl; 32],
+    contracts: @[CallableContractRow; 16],
+    root: u64,
+    path: @[PathStep; 16],
+    path_start: u64,
+    path_len: u64,
+    has_trailing_field: bool,
+    trailing_field_id: u64,
+    pos: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> false,
+        false -> {
+            transition (pos <= path_len && pos <= 16u64) {
+                false -> false,
+                true -> {
+                    let hit: bool = enters_package_at_pos(
+                        types,
+                        fields,
+                        contracts,
+                        root,
+                        path,
+                        path_start,
+                        path_len,
+                        has_trailing_field,
+                        trailing_field_id,
+                        pos
+                    );
+                    transition (hit) {
+                        true -> true,
+                        false -> {
+                            enters_package_loop(
+                                types,
+                                fields,
+                                contracts,
+                                root,
+                                path,
+                                path_start,
+                                path_len,
+                                has_trailing_field,
+                                trailing_field_id,
+                                pos + 1u64,
+                                fuel - 1u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine enters_package(
+    types: @[TypeRow; 32],
+    fields: @[FieldDecl; 32],
+    contracts: @[CallableContractRow; 16],
+    root: u64,
+    path: @[PathStep; 16],
+    path_start: u64,
+    path_len: u64,
+    has_trailing_field: bool,
+    trailing_field_id: u64
+) -> bool {
+    transition (path_len == 0u64 && !has_trailing_field) {
+        true -> {
+            false
+        },
+        false -> {
+            enters_package_loop(types, fields, contracts, root, path, path_start, path_len, has_trailing_field, trailing_field_id, 0u64, 17u64)
+        }
+    }
+}
+
+machine canonical_target_field(
+    path: @[PathStep; 16],
+    path_start: u64,
+    path_len: u64,
+    has_observed_field: bool,
+    observed_field_id: u64,
+    pos: u64
+) -> u64 {
+    transition (pos < path_len) {
+        true -> {
+            transition (path_start <= 16u64) {
+                false -> NO_ID,
+                true -> {
+                    transition (pos < 16u64 - path_start) {
+                        false -> NO_ID,
+                        true -> {
+                            let seg: PathStep = path[path_start + pos];
+                            transition (seg.kind == SEG_FIELD) {
+                                true -> seg.id,
+                                false -> NO_ID
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition (has_observed_field) {
+                true -> observed_field_id,
+                false -> NO_ID
+            }
+        }
+    }
+}
+
+machine canonical_enters_at_pos(
+    types: @[TypeRow; 32],
+    fields: @[FieldDecl; 32],
+    contracts: @[CallableContractRow; 16],
+    root: u64,
+    path: @[PathStep; 16],
+    path_start: u64,
+    pos: u64,
+    target_fid: u64
+) -> bool {
+    transition (target_fid == NO_ID) {
+        true -> false,
+        false -> {
+            let tip: u64 = walk_canonical_tip(types, fields, path, root, path_start, pos, 0u64, 16u64);
+            transition (tip < 32u64) {
+                false -> false,
+                true -> {
+                    let row: TypeRow = types[tip];
+                    transition (!row.present) {
+                        true -> false,
+                        false -> {
+                            let fidx: u64 = find_field_by_id(fields, row.field_start, row.field_len, target_fid, 0u64, 32u64);
+                            transition (fidx < 32u64) {
+                                true -> {
+                                    field_needs_opening(types, fields, contracts, tip, fields[fidx])
+                                },
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine canonical_enters_package_loop(
+    types: @[TypeRow; 32],
+    fields: @[FieldDecl; 32],
+    contracts: @[CallableContractRow; 16],
+    root: u64,
+    path: @[PathStep; 16],
+    path_start: u64,
+    path_len: u64,
+    has_observed_field: bool,
+    observed_field_id: u64,
+    pos: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> false,
+        false -> {
+            transition (pos <= path_len && pos <= 16u64) {
+                false -> false,
+                true -> {
+                    let target_fid: u64 = canonical_target_field(path, path_start, path_len, has_observed_field, observed_field_id, pos);
+                    let hit: bool = canonical_enters_at_pos(types, fields, contracts, root, path, path_start, pos, target_fid);
+                    transition (hit) {
+                        true -> true,
+                        false -> {
+                            canonical_enters_package_loop(
+                                types,
+                                fields,
+                                contracts,
+                                root,
+                                path,
+                                path_start,
+                                path_len,
+                                has_observed_field,
+                                observed_field_id,
+                                pos + 1u64,
+                                fuel - 1u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_uses_loop(
+    types: @[TypeRow; 32],
+    fields: @[FieldDecl; 32],
+    contracts: @[CallableContractRow; 16],
+    paths: @[PathStep; 16],
+    uses: @[StorageUseRow; 16],
+    use_len: u64,
+    event_kind: u64,
+    has_checked_stored_field: bool,
+    idx: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            CHECK_OK
+        },
+        false -> {
+            transition (idx < use_len) {
+                false -> {
+                    CHECK_OK
+                },
+                true -> {
+                    transition (idx < 16u64) {
+                        false -> {
+                            CHECK_OK
+                        },
+                        true -> {
+                            let u: StorageUseRow = uses[idx];
+                            transition (u.kind == USE_PROJECTION) {
+                                true -> {
+                                    let enters: bool = enters_package(
+                                        types,
+                                        fields,
+                                        contracts,
+                                        u.root_type,
+                                        paths,
+                                        u.path_start,
+                                        u.path_len,
+                                        u.has_trailing_field,
+                                        u.trailing_field_id
+                                    );
+                                    let allowed: bool = !enters || event_kind == EVENT_PROJECT || (event_kind == EVENT_STORE && has_checked_stored_field)
+                                        || (event_kind == EVENT_INVOKE && u.matches_tested_invoke_arg);
+                                    transition (allowed) {
+                                        false -> {
+                                            CHECK_ERR_UNOPENED_PROJECTION
+                                        },
+                                        true -> {
+                                            check_uses_loop(
+                                                types,
+                                                fields,
+                                                contracts,
+                                                paths,
+                                                uses,
+                                                use_len,
+                                                event_kind,
+                                                has_checked_stored_field,
+                                                idx + 1u64,
+                                                fuel - 1u64
+                                            )
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition (u.kind == USE_ELEMENT) {
+                                        true -> {
+                                            let enters: bool = enters_package(
+                                                types,
+                                                fields,
+                                                contracts,
+                                                u.root_type,
+                                                paths,
+                                                u.path_start,
+                                                u.path_len,
+                                                u.has_trailing_field,
+                                                u.trailing_field_id
+                                            );
+                                            transition (enters) {
+                                                true -> {
+                                                    CHECK_ERR_UNOPENED_ELEMENT
+                                                },
+                                                false -> {
+                                                    check_uses_loop(
+                                                        types,
+                                                        fields,
+                                                        contracts,
+                                                        paths,
+                                                        uses,
+                                                        use_len,
+                                                        event_kind,
+                                                        has_checked_stored_field,
+                                                        idx + 1u64,
+                                                        fuel - 1u64
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            let enters_canon: bool = canonical_enters_package_loop(
+                                                types,
+                                                fields,
+                                                contracts,
+                                                u.root_type,
+                                                paths,
+                                                u.path_start,
+                                                u.path_len,
+                                                u.kind == USE_OBSERVED_FIELD && u.has_trailing_field,
+                                                u.trailing_field_id,
+                                                0u64,
+                                                17u64
+                                            );
+                                            transition (enters_canon) {
+                                                true -> {
+                                                    CHECK_ERR_UNOPENED_CANONICAL
+                                                },
+                                                false -> {
+                                                    check_uses_loop(
+                                                        types,
+                                                        fields,
+                                                        contracts,
+                                                        paths,
+                                                        uses,
+                                                        use_len,
+                                                        event_kind,
+                                                        has_checked_stored_field,
+                                                        idx + 1u64,
+                                                        fuel - 1u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine check_field_accesses(
+    types: @[TypeRow; 32],
+    fields: @[FieldDecl; 32],
+    contracts: @[CallableContractRow; 16],
+    paths: @[PathStep; 16],
+    uses: @[StorageUseRow; 16],
+    use_len: u64,
+    is_release_reference: bool,
+    release_root_type: u64,
+    release_path_start: u64,
+    release_path_len: u64,
+    event_kind: u64,
+    has_checked_stored_field: bool
+) -> u64 {
+    transition (is_release_reference) {
+        true -> {
+            let m: HiddenRefMatch = hidden_reference_field(types, fields, contracts, release_root_type, paths, release_path_start, release_path_len);
+            transition (m.found) {
+                true -> CHECK_OK,
+                false -> {
+                    check_uses_loop(types, fields, contracts, paths, uses, use_len, event_kind, has_checked_stored_field, 0u64, 16u64)
+                }
+            }
+        },
+        false -> {
+            check_uses_loop(types, fields, contracts, paths, uses, use_len, event_kind, has_checked_stored_field, 0u64, 16u64)
+        }
+    }
+}

@@ -1,0 +1,691 @@
+// 1:1 Omega port of `supply/packages/versions.rs`:
+// - `primitive_output_storage`: classifies ByteSequence, ElementView,
+//   PrimitiveScalar (Boolean, IeeeFloat, non-address Integer), and FixedArray
+//   leaf scalar shapes (rejecting address integers and callable scalars).
+// - `separate_primitive_input`: validates empty argument path, disjoint place
+//   from opened subject & materialized carrier, static subject path (no
+//   RuntimeIndex), matching machine structural parameter with access coverage,
+//   and `primitive_output_storage`.
+// - `preserves_package_witness`: validates field stores preserving package
+//   witness association via static subject path + checked Store event receipt
+//   for the same opening OR non-opening-required non-erased scalar field store
+//   to the exact subject place & path.
+// - `same_storage_version_straight_line`: intra-block straight-line version
+//   preservation fast path allowing scalar reads/constants and pure
+//   non-suspending/non-blocking calls bound to the same opening whose witness
+//   arguments match stored references and non-witness arguments satisfy
+//   `separate_primitive_input`.
+
+public const PRIM_SHAPE_OTHER: u64 = 0u64;
+public const PRIM_SHAPE_BYTE_SEQUENCE: u64 = 1u64;
+public const PRIM_SHAPE_ELEMENT_VIEW: u64 = 2u64;
+public const PRIM_SHAPE_SCALAR: u64 = 3u64;
+public const PRIM_SHAPE_FIXED_ARRAY: u64 = 4u64;
+
+public const SCALAR_BOOL: u64 = 0u64;
+public const SCALAR_FLOAT: u64 = 1u64;
+public const SCALAR_INT_DATA: u64 = 2u64;
+public const SCALAR_INT_ADDR: u64 = 3u64;
+public const SCALAR_CALLABLE: u64 = 4u64;
+
+public const ACCESS_SHARED: u64 = 0u64;
+public const ACCESS_MUTABLE: u64 = 1u64;
+public const ACCESS_OWNED: u64 = 2u64;
+
+public const STEP_FIELD: u64 = 0u64;
+public const STEP_CASE: u64 = 1u64;
+public const STEP_FIXED_INDEX: u64 = 2u64;
+public const STEP_RUNTIME_INDEX: u64 = 3u64;
+
+public const OP_SCALAR_READ_OR_CONST: u64 = 0u64;
+public const OP_CALL_MACHINE: u64 = 1u64;
+public const OP_SCALAR_FIELD_STORE: u64 = 2u64;
+public const OP_STRUCTURAL_FIELD_STORE: u64 = 3u64;
+public const OP_OTHER: u64 = 4u64;
+
+public const SITE_NONE: u64 = 0u64;
+public const SITE_INVOKE: u64 = 1u64;
+public const SITE_STORE: u64 = 2u64;
+
+public data StorageTypeRow [copy] {
+    present: bool;
+    shape: u64;
+    // Element type id for ElementView or FixedArray.
+    element_type: u64;
+    // Scalar kind when shape == PRIM_SHAPE_SCALAR.
+    scalar_kind: u64;
+}
+
+public data MachineParamRow [copy] {
+    place: u64;
+    structural_type: u64;
+    access: u64;
+}
+
+public data CallArgRow [copy] {
+    place: u64;
+    path_empty: bool;
+    access: u64;
+    formal_type: u64;
+    formal_access: u64;
+    matches_stored_reference: bool;
+}
+
+public data OpenedSubject [copy] {
+    opening_id: u64;
+    record_type: u64;
+    place: u64;
+    path_start: u64;
+    path_len: u64;
+    witness_mask: u64;
+}
+
+public data BetweenOpRow [copy] {
+    kind: u64;
+    // For OP_CALL_MACHINE:
+    envelope_pure_non_blocking: bool;
+    same_opening_invoke_site: bool;
+    arg_start: u64;
+    arg_len: u64;
+}
+
+public data StoreOpCheck [copy] {
+    kind: u64;
+    site_kind: u64;
+    site_opening_id: u64;
+    destination_place: u64;
+    same_location_as_subject: bool;
+    is_non_erased_unopened_scalar_field: bool;
+}
+
+public machine access_covers(
+    outer: u64,
+    inner: u64
+) -> bool {
+    transition (outer == ACCESS_OWNED) {
+        true -> {
+            true
+        },
+        false -> {
+            transition (outer == ACCESS_MUTABLE) {
+                true -> {
+                    inner == ACCESS_MUTABLE || inner == ACCESS_SHARED
+                },
+                false -> {
+                    inner == ACCESS_SHARED
+                }
+            }
+        }
+    }
+}
+
+data ScalarLeaf [copy] {
+    present: bool;
+    scalar_kind: u64;
+}
+
+machine unwrap_fixed_array_scalar(
+    types: @[StorageTypeRow; 16],
+    type_id: u64,
+    fuel: u64
+) -> ScalarLeaf
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            ScalarLeaf { present: false, scalar_kind: SCALAR_CALLABLE }
+        },
+        false -> {
+            transition (type_id < 16u64) {
+                false -> {
+                    ScalarLeaf { present: false, scalar_kind: SCALAR_CALLABLE }
+                },
+                true -> {
+                    let row: StorageTypeRow = types[type_id];
+                    transition (!row.present) {
+                        true -> {
+                            ScalarLeaf { present: false, scalar_kind: SCALAR_CALLABLE }
+                        },
+                        false -> {
+                            transition (row.shape == PRIM_SHAPE_SCALAR) {
+                                true -> {
+                                    ScalarLeaf { present: true, scalar_kind: row.scalar_kind }
+                                },
+                                false -> {
+                                    transition (row.shape == PRIM_SHAPE_FIXED_ARRAY) {
+                                        true -> {
+                                            unwrap_fixed_array_scalar(types, row.element_type, fuel - 1u64)
+                                        },
+                                        false -> {
+                                            ScalarLeaf { present: false, scalar_kind: SCALAR_CALLABLE }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine select_u64(
+    cond: bool,
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (cond) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine resolve_scalar_leaf(
+    types: @[StorageTypeRow; 16],
+    target_id: u64,
+    target: StorageTypeRow
+) -> ScalarLeaf {
+    transition (target.shape == PRIM_SHAPE_SCALAR) {
+        true -> {
+            ScalarLeaf { present: true, scalar_kind: target.scalar_kind }
+        },
+        false -> {
+            transition (target.shape == PRIM_SHAPE_FIXED_ARRAY) {
+                true -> {
+                    unwrap_fixed_array_scalar(types, target_id, 16u64)
+                },
+                false -> {
+                    ScalarLeaf { present: false, scalar_kind: SCALAR_CALLABLE }
+                }
+            }
+        }
+    }
+}
+
+public machine primitive_output_storage(
+    types: @[StorageTypeRow; 16],
+    formal_type: u64
+) -> bool {
+    transition (formal_type < 16u64) {
+        false -> false,
+        true -> {
+            let declared: StorageTypeRow = types[formal_type];
+            transition (!declared.present) {
+                true -> false,
+                false -> {
+                    transition (declared.shape == PRIM_SHAPE_BYTE_SEQUENCE) {
+                        true -> true,
+                        false -> {
+                            let target_id: u64 = select_u64(declared.shape == PRIM_SHAPE_ELEMENT_VIEW, declared.element_type, formal_type);
+                            transition (target_id < 16u64) {
+                                false -> false,
+                                true -> {
+                                    let target: StorageTypeRow = types[target_id];
+                                    transition (!target.present) {
+                                        true -> false,
+                                        false -> {
+                                            let leaf: ScalarLeaf = resolve_scalar_leaf(types, target_id, target);
+                                            transition (leaf.present) {
+                                                false -> false,
+                                                true -> {
+                                                    leaf.scalar_kind == SCALAR_BOOL || leaf.scalar_kind == SCALAR_FLOAT || leaf.scalar_kind == SCALAR_INT_DATA
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine path_has_runtime_index(
+    steps: @[u64; 16],
+    start: u64,
+    len: u64,
+    step: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            false
+        },
+        false -> {
+            transition (step < len) {
+                false -> {
+                    false
+                },
+                true -> {
+                    transition (start <= 16u64) {
+                        false -> {
+                            false
+                        },
+                        true -> {
+                            transition (step < 16u64 - start) {
+                                false -> {
+                                    false
+                                },
+                                true -> {
+                                    transition (steps[start + step] == STEP_RUNTIME_INDEX) {
+                                        true -> {
+                                            true
+                                        },
+                                        false -> {
+                                            path_has_runtime_index(steps, start, len, step + 1u64, fuel - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine path_is_static_only(
+    steps: @[u64; 16],
+    start: u64,
+    len: u64,
+    step: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            true
+        },
+        false -> {
+            transition (step < len) {
+                false -> {
+                    true
+                },
+                true -> {
+                    transition (start <= 16u64) {
+                        false -> {
+                            false
+                        },
+                        true -> {
+                            transition (step < 16u64 - start) {
+                                false -> {
+                                    false
+                                },
+                                true -> {
+                                    let kind: u64 = steps[start + step];
+                                    let ok: bool = kind == STEP_FIELD || kind == STEP_CASE || kind == STEP_FIXED_INDEX;
+                                    transition (ok) {
+                                        false -> {
+                                            false
+                                        },
+                                        true -> {
+                                            path_is_static_only(steps, start, len, step + 1u64, fuel - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_matching_machine_param(
+    params: @[MachineParamRow; 16],
+    param_len: u64,
+    place: u64,
+    formal_type: u64,
+    arg_access: u64,
+    idx: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            false
+        },
+        false -> {
+            transition (idx < param_len) {
+                false -> {
+                    false
+                },
+                true -> {
+                    transition (idx < 16u64) {
+                        false -> {
+                            false
+                        },
+                        true -> {
+                            let p: MachineParamRow = params[idx];
+                            let ok: bool = p.place == place && p.structural_type == formal_type && access_covers(p.access, arg_access);
+                            transition (ok) {
+                                true -> {
+                                    true
+                                },
+                                false -> {
+                                    has_matching_machine_param(params, param_len, place, formal_type, arg_access, idx + 1u64, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine separate_primitive_input(
+    types: @[StorageTypeRow; 16],
+    params: @[MachineParamRow; 16],
+    param_len: u64,
+    opened: OpenedSubject,
+    subject_has_runtime_index: bool,
+    has_materialized: bool,
+    materialized_place: u64,
+    arg: CallArgRow
+) -> bool {
+    let disjoint_places: bool = arg.path_empty && arg.place != opened.place && (!has_materialized || arg.place != materialized_place) && !subject_has_runtime_index;
+    transition (disjoint_places) {
+        false -> {
+            false
+        },
+        true -> {
+            has_matching_machine_param(params, param_len, arg.place, arg.formal_type, arg.access, 0u64, 16u64) && primitive_output_storage(
+                types,
+                arg.formal_type
+            )
+        }
+    }
+}
+
+public machine preserves_package_witness(
+    subject_steps: @[u64; 16],
+    opened: OpenedSubject,
+    op: StoreOpCheck
+) -> bool {
+    let is_field_store: bool = op.kind == OP_SCALAR_FIELD_STORE || op.kind == OP_STRUCTURAL_FIELD_STORE;
+    transition (is_field_store) {
+        false -> {
+            false
+        },
+        true -> {
+            transition (path_is_static_only(subject_steps, opened.path_start, opened.path_len, 0u64, 16u64)) {
+                false -> {
+                    false
+                },
+                true -> {
+                    transition (op.site_kind != SITE_NONE) {
+                        true -> {
+                            op.site_kind == SITE_STORE && op.site_opening_id == opened.opening_id
+                        },
+                        false -> {
+                            op.kind == OP_SCALAR_FIELD_STORE && op.destination_place == opened.place && op.same_location_as_subject && op.is_non_erased_unopened_scalar_field
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine mask_has(
+    mask: u64,
+    idx: u64
+) -> bool {
+    transition (idx < 64u64) {
+        true -> {
+            (mask & (1u64 << idx)) != 0u64
+        },
+        false -> {
+            false
+        }
+    }
+}
+
+machine call_args_preserve_version(
+    types: @[StorageTypeRow; 16],
+    params: @[MachineParamRow; 16],
+    param_len: u64,
+    args: @[CallArgRow; 16],
+    arg_start: u64,
+    arg_len: u64,
+    opened: OpenedSubject,
+    subject_has_runtime_index: bool,
+    has_materialized: bool,
+    materialized_place: u64,
+    step: u64,
+    saw_witness: bool,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            false
+        },
+        false -> {
+            transition (step < arg_len) {
+                false -> {
+                    saw_witness
+                },
+                true -> {
+                    transition (arg_start <= 16u64) {
+                        false -> {
+                            false
+                        },
+                        true -> {
+                            transition (step < 16u64 - arg_start) {
+                                false -> {
+                                    false
+                                },
+                                true -> {
+                                    let arg: CallArgRow = args[arg_start + step];
+                                    let access_ok: bool = arg.access != ACCESS_OWNED && arg.formal_access == arg.access;
+                                    transition (access_ok) {
+                                        false -> {
+                                            false
+                                        },
+                                        true -> {
+                                            let is_witness: bool = mask_has(opened.witness_mask, arg.formal_type);
+                                            transition (is_witness) {
+                                                true -> {
+                                                    transition (arg.matches_stored_reference) {
+                                                        false -> false,
+                                                        true -> {
+                                                            call_args_preserve_version(
+                                                                types,
+                                                                params,
+                                                                param_len,
+                                                                args,
+                                                                arg_start,
+                                                                arg_len,
+                                                                opened,
+                                                                subject_has_runtime_index,
+                                                                has_materialized,
+                                                                materialized_place,
+                                                                step + 1u64,
+                                                                true,
+                                                                fuel - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                                false -> {
+                                                    transition (separate_primitive_input(
+                                                            types,
+                                                            params,
+                                                            param_len,
+                                                            opened,
+                                                            subject_has_runtime_index,
+                                                            has_materialized,
+                                                            materialized_place,
+                                                            arg
+                                                        )) {
+                                                        false -> false,
+                                                        true -> {
+                                                            call_args_preserve_version(
+                                                                types,
+                                                                params,
+                                                                param_len,
+                                                                args,
+                                                                arg_start,
+                                                                arg_len,
+                                                                opened,
+                                                                subject_has_runtime_index,
+                                                                has_materialized,
+                                                                materialized_place,
+                                                                step + 1u64,
+                                                                saw_witness,
+                                                                fuel - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine straight_line_loop(
+    types: @[StorageTypeRow; 16],
+    params: @[MachineParamRow; 16],
+    param_len: u64,
+    between: @[BetweenOpRow; 16],
+    between_len: u64,
+    args: @[CallArgRow; 16],
+    opened: OpenedSubject,
+    subject_has_runtime_index: bool,
+    has_materialized: bool,
+    materialized_place: u64,
+    idx: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            false
+        },
+        false -> {
+            transition (idx < between_len) {
+                false -> {
+                    true
+                },
+                true -> {
+                    transition (idx < 16u64) {
+                        false -> {
+                            false
+                        },
+                        true -> {
+                            let op: BetweenOpRow = between[idx];
+                            transition (op.kind == OP_SCALAR_READ_OR_CONST) {
+                                true -> {
+                                    straight_line_loop(
+                                        types,
+                                        params,
+                                        param_len,
+                                        between,
+                                        between_len,
+                                        args,
+                                        opened,
+                                        subject_has_runtime_index,
+                                        has_materialized,
+                                        materialized_place,
+                                        idx + 1u64,
+                                        fuel - 1u64
+                                    )
+                                },
+                                false -> {
+                                    transition (op.kind == OP_CALL_MACHINE && op.envelope_pure_non_blocking && op.same_opening_invoke_site) {
+                                        false -> false,
+                                        true -> {
+                                            transition (call_args_preserve_version(
+                                                    types,
+                                                    params,
+                                                    param_len,
+                                                    args,
+                                                    op.arg_start,
+                                                    op.arg_len,
+                                                    opened,
+                                                    subject_has_runtime_index,
+                                                    has_materialized,
+                                                    materialized_place,
+                                                    0u64,
+                                                    false,
+                                                    16u64
+                                                )) {
+                                                false -> false,
+                                                true -> {
+                                                    straight_line_loop(
+                                                        types,
+                                                        params,
+                                                        param_len,
+                                                        between,
+                                                        between_len,
+                                                        args,
+                                                        opened,
+                                                        subject_has_runtime_index,
+                                                        has_materialized,
+                                                        materialized_place,
+                                                        idx + 1u64,
+                                                        fuel - 1u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine same_storage_version_straight_line(
+    types: @[StorageTypeRow; 16],
+    params: @[MachineParamRow; 16],
+    param_len: u64,
+    subject_steps: @[u64; 16],
+    between: @[BetweenOpRow; 16],
+    between_len: u64,
+    args: @[CallArgRow; 16],
+    opened: OpenedSubject,
+    has_materialized: bool,
+    materialized_place: u64,
+    read_block: u64,
+    read_offset: u64,
+    use_block: u64,
+    use_offset: u64
+) -> bool {
+    transition (read_block == use_block && read_offset < use_offset) {
+        false -> {
+            false
+        },
+        true -> {
+            // Hoisted once per straight-line window (matching Rust backport).
+            let has_rt_idx: bool = path_has_runtime_index(subject_steps, opened.path_start, opened.path_len, 0u64, 16u64);
+            straight_line_loop(types, params, param_len, between, between_len, args, opened, has_rt_idx, has_materialized, materialized_place, 0u64, 16u64)
+        }
+    }
+}

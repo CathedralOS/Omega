@@ -17,14 +17,15 @@ pub(super) fn same_storage_version(
     use crate::descriptors::descriptor_results::{
         DescriptorPayloadTarget, terminal_borrowed_storage_graph_from,
     };
-    let (mut read, mut use_site) = (None, None);
-    for block in &machine.blocks {
+    let (mut read, mut use_site, mut read_block_index) = (None, None, None);
+    for (block_index, block) in machine.blocks.iter().enumerate() {
         for (index, op) in block.operations.iter().enumerate() {
             if read.is_none() && op.id == projection {
                 let Ok(offset) = u32::try_from(index) else {
                     return false;
                 };
                 read = Some((block.id, offset));
+                read_block_index = Some(block_index);
             }
             if use_site.is_none() && op.id == call {
                 let Ok(offset) = u32::try_from(index) else {
@@ -40,14 +41,18 @@ pub(super) fn same_storage_version(
             break;
         }
     }
-    let (Some(read), Some(use_site)) = (read, use_site) else {
+    let (Some(read), Some(use_site), Some(read_block_index)) = (read, use_site, read_block_index)
+    else {
         return false;
     };
     if read.0 == use_site.0 && read.1 < use_site.1 {
-        let Some(block) = machine.block(&read.0) else {
-            return false;
-        };
+        let block = &machine.blocks[read_block_index];
         let between = &block.operations[read.1 as usize + 1..use_site.1 as usize];
+        let subject_has_runtime_index = opened
+            .subject
+            .path
+            .iter()
+            .any(|step| matches!(step, StructuralPathSegment::RuntimeIndex { .. }));
         if between.iter().all(|operation| match &operation.kind {
             OperationKind::PrimitiveScalarRead { .. }
             | OperationKind::BooleanConstant { .. }
@@ -108,14 +113,15 @@ pub(super) fn same_storage_version(
                                         )
                                         .is_some()
                                     } else {
-                                        separate_primitive_input(
-                                            type_index,
-                                            machine,
-                                            opened,
-                                            materialized,
-                                            arg,
-                                            formal.structural_type,
-                                        )
+                                        !subject_has_runtime_index
+                                            && separate_primitive_input(
+                                                type_index,
+                                                machine,
+                                                opened,
+                                                materialized,
+                                                arg,
+                                                formal.structural_type,
+                                            )
                                     }
                             })
                 }),
@@ -124,16 +130,25 @@ pub(super) fn same_storage_version(
             return true;
         }
     }
+    let resolve_location = |place, path: &[StructuralPathSegment]| {
+        let root = machine.structural_place_type(place)?;
+        type_index.descriptor_location(place, root, path, None)
+    };
+    let Some(subject_location) = resolve_location(opened.subject.place, &opened.subject.path)
+    else {
+        return false;
+    };
+    let materialized_location = match materialized {
+        Some(place) => match resolve_location(place, &[]) {
+            Some(location) => Some(location),
+            None => return false,
+        },
+        None => None,
+    };
     let Ok(graph) = terminal_borrowed_storage_graph_from(module, [machine.id], &[]) else {
         return false;
     };
-    let preserved = |place, path: &[StructuralPathSegment], witness: bool| {
-        let Some(root) = machine.structural_place_type(place) else {
-            return false;
-        };
-        let Some(location) = type_index.descriptor_location(place, root, path, None) else {
-            return false;
-        };
+    let preserved = |location, witness: bool| {
         require_preserved_observed_storage(
             &module.types.structural_types,
             &graph,
@@ -157,8 +172,8 @@ pub(super) fn same_storage_version(
     };
     // Field replacement preserves the package association, while an independently
     // materialized reference must also survive as its own unchanged storage.
-    preserved(opened.subject.place, &opened.subject.path, true)
-        && materialized.is_none_or(|place| preserved(place, &[], false))
+    preserved(subject_location, true)
+        && materialized_location.is_none_or(|location| preserved(location, false))
 }
 
 /// Updating one member keeps the witness. Whole-package writes, indirect selectors
@@ -234,11 +249,6 @@ fn separate_primitive_input(
     argument.path.is_empty()
         && argument.place != opened.subject.place
         && Some(argument.place) != materialized
-        && !opened
-            .subject
-            .path
-            .iter()
-            .any(|step| matches!(step, StructuralPathSegment::RuntimeIndex { .. }))
         && machine.structural_parameters.iter().any(|parameter| {
             parameter.place == argument.place
                 && parameter.structural_type == formal

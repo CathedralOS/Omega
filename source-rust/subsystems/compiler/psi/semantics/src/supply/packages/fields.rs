@@ -49,11 +49,46 @@ pub(super) fn uses_any_witness(
     if witnesses.is_empty() {
         return false;
     }
-    let initial = match field {
-        StructuralFieldType::Scalar(ScalarType::Callable(id)) => WitnessWork::Callable(*id),
-        StructuralFieldType::Structural(id) => WitnessWork::Structural(*id),
-        _ => return false,
-    };
+    let initial =
+        match field {
+            StructuralFieldType::Scalar(ScalarType::Callable(id)) => {
+                let Some(contract) = module.execution.callables.contract(*id) else {
+                    return false;
+                };
+                if contract.structural_parameters.is_empty()
+                    && contract.proof_result.structural().is_none()
+                {
+                    return false;
+                }
+                WitnessWork::Callable(*id)
+            }
+            StructuralFieldType::Structural(id) => {
+                if witnesses.iter().any(|&witness| {
+                    *id == witness || nominal_uses(module, type_index, *id, witness)
+                }) {
+                    return true;
+                }
+                let Some(row) = type_index.find(*id) else {
+                    return false;
+                };
+                let has_nested = match &row.shape {
+                    StructuralTypeShape::Reference { .. }
+                    | StructuralTypeShape::FixedArray { .. } => true,
+                    shape => shape.fields().any(|field| {
+                        matches!(
+                            field.field_type,
+                            StructuralFieldType::Structural(_)
+                                | StructuralFieldType::Scalar(ScalarType::Callable(_))
+                        )
+                    }),
+                };
+                if !has_nested {
+                    return false;
+                }
+                WitnessWork::Structural(*id)
+            }
+            _ => return false,
+        };
     let mut pending = vec![initial];
     let mut seen_types: IdSet<StructuralTypeId> = IdSet::new();
     let mut seen_callables: IdSet<semantic_vocabulary::CallableContractId> = IdSet::new();
