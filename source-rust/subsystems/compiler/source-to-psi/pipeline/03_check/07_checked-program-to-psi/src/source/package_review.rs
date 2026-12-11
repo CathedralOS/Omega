@@ -3,7 +3,6 @@
 //! review must cover every declared numeric operation in that package.
 
 use semantic_vocabulary::{BoundaryMachineId, MachineId, TargetMachineCallable};
-use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 type NumericRequirements = Result<Vec<BoundaryMachineId>, &'static str>;
@@ -12,7 +11,7 @@ type NumericRequirements = Result<Vec<BoundaryMachineId>, &'static str>;
 /// judgment. Deployments selecting the same bodies share the same source fact.
 #[derive(Debug, Default)]
 pub(crate) struct NumericReviewInventory {
-    by_roots: Mutex<BTreeMap<Vec<MachineId>, NumericRequirements>>,
+    by_roots: Mutex<Vec<(Vec<MachineId>, NumericRequirements)>>,
 }
 
 impl crate::AcceptedTerminalSource {
@@ -36,10 +35,14 @@ impl crate::AcceptedTerminalSource {
             .by_roots
             .lock()
             .map_err(|_| "the package's checked numeric review inventory")?;
-        published
-            .entry(roots)
-            .or_insert_with_key(|roots| self.compute_numeric_requirements(roots))
-            .clone()
+        match published.binary_search_by(|(existing, _)| existing.cmp(&roots)) {
+            Ok(index) => published[index].1.clone(),
+            Err(index) => {
+                let requirements = self.compute_numeric_requirements(&roots);
+                published.insert(index, (roots, requirements.clone()));
+                requirements
+            }
+        }
     }
 
     /// Return the source fact issued during provider publication. Package
@@ -57,10 +60,10 @@ impl crate::AcceptedTerminalSource {
             .by_roots
             .lock()
             .map_err(|_| "the package's checked numeric review inventory")?;
-        published
-            .get(&roots)
-            .ok_or("the package's checked numeric review inventory")?
-            .clone()
+        let index = published
+            .binary_search_by(|(existing, _)| existing.cmp(&roots))
+            .map_err(|_| "the package's checked numeric review inventory")?;
+        published[index].1.clone()
     }
 
     fn compute_numeric_requirements(&self, roots: &[MachineId]) -> NumericRequirements {

@@ -39,7 +39,7 @@ mod symbol_rows_tests {
         };
         let mut declarations = Declarations::detached(&typed);
         let mut output = SelectionQuestions::default();
-        let mut identities = std::collections::BTreeSet::new();
+        let mut identities = Vec::new();
         for declaration in FixedCoreDeclaration::ALL {
             let symbol = typed
                 .symbols
@@ -57,7 +57,8 @@ mod symbol_rows_tests {
                 panic!("fixed vocabulary became an authored declaration");
             };
             assert!(identity.starts_with("fixed-core-declaration-v1:"));
-            assert!(identities.insert(identity.clone()));
+            assert!(!identities.contains(identity));
+            identities.push(identity.clone());
             assert_eq!(
                 declarations
                     .symbol_reference(
@@ -937,7 +938,7 @@ machine entry() -> u64 reaches none {
         // Each anonymous signature with one `value` or `amount` formal, by name.
         let occurrences = |source: &AcceptedTerminalSource| {
             let typed = source.source();
-            typed
+            let mut entries = typed
                 .runtime_callable_contracts
                 .iter()
                 .filter_map(|(handle, contract)| {
@@ -959,11 +960,19 @@ machine entry() -> u64 reaches none {
                         (name, (symbol, formal.symbol, span, identity, meaning))
                     })
                 })
-                .collect::<std::collections::BTreeMap<_, _>>()
+                .collect::<Vec<_>>();
+            entries.sort_by(|left, right| left.0.cmp(&right.0));
+            entries
         };
+        fn lookup<'a, T>(entries: &'a [(String, T)], name: &str) -> &'a T {
+            let index = entries
+                .binary_search_by(|(existing, _)| existing.as_str().cmp(name))
+                .unwrap();
+            &entries[index].1
+        }
         let source = accepted_source(TEXT, &[]);
         let original = occurrences(&source);
-        let [first, second] = [&original["amount"], &original["value"]];
+        let [first, second] = [lookup(&original, "amount"), lookup(&original, "value")];
         assert_eq!(original.len(), 2);
         assert_ne!(first.0, second.0);
         assert_ne!(first.1, second.1);
@@ -981,7 +990,7 @@ machine entry() -> u64 reaches none {
         let revised = occurrences(&revised);
         assert_eq!(revised.len(), 2);
         for (name, (_, _, _, identity, meaning)) in &original {
-            let (_, _, _, revised_identity, revised_meaning) = &revised[name];
+            let (_, _, _, revised_identity, revised_meaning) = lookup(&revised, name);
             assert_eq!(identity, revised_identity);
             assert_eq!(meaning, revised_meaning);
         }
@@ -1269,7 +1278,7 @@ machine entry() reaches Input {}
             &[],
         );
         let prepared = validated(&source);
-        let meanings = prepared
+        let mut meanings: Vec<_> = prepared
             .questions
             .declarations
             .iter()
@@ -1278,7 +1287,9 @@ machine entry() reaches Input {}
                     .then_some(declaration.callable_identity.as_deref())
                     .flatten()
             })
-            .collect::<std::collections::BTreeSet<_>>();
+            .collect();
+        meanings.sort_unstable();
+        meanings.dedup();
         assert!(
             meanings.len() >= 2,
             "the two selected callable applications must survive publication: {meanings:?}"
