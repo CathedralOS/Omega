@@ -286,18 +286,18 @@ impl DirEntryInner {
 
 pub(super) struct ReadDirInner {
     parent: Arc<OwnedFd>,
-    dirp: *mut libc::DIR,
+    directory_stream: *mut libc::DIR,
 }
 
-// SAFETY: `ReadDirInner` owns `dirp` exclusively and never shares it across threads.
+// SAFETY: `ReadDirInner` owns `directory_stream` exclusively and never shares it across threads.
 unsafe impl Send for ReadDirInner {}
 
 impl Drop for ReadDirInner {
     fn drop(&mut self) {
-        if !self.dirp.is_null() {
-            // SAFETY: `dirp` was returned by `fdopendir` and closed once on drop.
+        if !self.directory_stream.is_null() {
+            // SAFETY: `directory_stream` was returned by `fdopendir` and closed once on drop.
             unsafe {
-                let _ = libc::closedir(self.dirp);
+                let _ = libc::closedir(self.directory_stream);
             }
         }
     }
@@ -310,20 +310,20 @@ impl Iterator for ReadDirInner {
         loop {
             // Clear errno before `readdir` to distinguish EOF from error.
             set_errno(0);
-            // SAFETY: `self.dirp` is live and exclusively accessed by `&mut self`.
-            let entry = unsafe { libc::readdir(self.dirp) };
-            if entry.is_null() {
-                let err = io::Error::last_os_error();
-                return if err.raw_os_error() == Some(0) {
+            // SAFETY: `self.directory_stream` is live and exclusively accessed by `&mut self`.
+            let raw_entry = unsafe { libc::readdir(self.directory_stream) };
+            if raw_entry.is_null() {
+                let read_error = io::Error::last_os_error();
+                return if read_error.raw_os_error() == Some(0) {
                     None
                 } else {
-                    Some(Err(err))
+                    Some(Err(read_error))
                 };
             }
-            // SAFETY: `entry` is valid until the next `readdir` call; copy name immediately.
+            // SAFETY: `raw_entry` is valid until the next `readdir` call; copy name immediately.
             let (name_bytes, d_type) = unsafe {
-                let cstr = CStr::from_ptr((*entry).d_name.as_ptr());
-                (cstr.to_bytes().to_vec(), (*entry).d_type)
+                let entry_name = CStr::from_ptr((*raw_entry).d_name.as_ptr());
+                (entry_name.to_bytes().to_vec(), (*raw_entry).d_type)
             };
             if name_bytes == b"." || name_bytes == b".." {
                 continue;
@@ -509,20 +509,23 @@ impl DirInner {
     }
 
     pub(super) fn entries(&self) -> io::Result<ReadDirInner> {
-        let scan_fd = openat_dir(self.fd.as_raw_fd(), c".", FollowSymlinks::No)?;
+        let scan_descriptor = openat_dir(self.fd.as_raw_fd(), c".", FollowSymlinks::No)?;
         let parent = Arc::new(dup_fd(self.fd.as_raw_fd())?);
-        let raw = std::os::fd::IntoRawFd::into_raw_fd(scan_fd);
-        // SAFETY: `raw` is a freshly opened directory descriptor consumed by `fdopendir`.
-        let dirp = unsafe { libc::fdopendir(raw) };
-        if dirp.is_null() {
-            let err = io::Error::last_os_error();
-            // SAFETY: `fdopendir` failed, so we still own `raw`.
+        let raw_scan_descriptor = std::os::fd::IntoRawFd::into_raw_fd(scan_descriptor);
+        // SAFETY: `raw_scan_descriptor` is a freshly opened directory descriptor consumed by `fdopendir`.
+        let directory_stream = unsafe { libc::fdopendir(raw_scan_descriptor) };
+        if directory_stream.is_null() {
+            let open_error = io::Error::last_os_error();
+            // SAFETY: `fdopendir` failed, so we still own `raw_scan_descriptor`.
             unsafe {
-                let _ = libc::close(raw);
+                let _ = libc::close(raw_scan_descriptor);
             }
-            return Err(err);
+            return Err(open_error);
         }
-        Ok(ReadDirInner { parent, dirp })
+        Ok(ReadDirInner {
+            parent,
+            directory_stream,
+        })
     }
 
     pub(super) fn dir_metadata(&self) -> io::Result<MetadataInner> {
