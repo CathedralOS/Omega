@@ -390,6 +390,14 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
                 writer.u8(149);
                 writer.u8(*imm);
             }
+            UnpackLowBytesU8x16 => writer.u8(150),
+            UnpackHighBytesU8x16 => writer.u8(151),
+            UnpackLowWordsU8x16 => writer.u8(152),
+            UnpackHighWordsU8x16 => writer.u8(153),
+            UnpackLowDoublewordsU8x16 => writer.u8(154),
+            UnpackHighDoublewordsU8x16 => writer.u8(155),
+            UnpackLowQuadwordsU8x16 => writer.u8(156),
+            UnpackHighQuadwordsU8x16 => writer.u8(157),
         }
         Ok(())
     }
@@ -575,6 +583,14 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
                 let imm = reader.u8()?;
                 Permute2x128I16x16 { imm }
             }
+            150 => UnpackLowBytesU8x16,
+            151 => UnpackHighBytesU8x16,
+            152 => UnpackLowWordsU8x16,
+            153 => UnpackHighWordsU8x16,
+            154 => UnpackLowDoublewordsU8x16,
+            155 => UnpackHighDoublewordsU8x16,
+            156 => UnpackLowQuadwordsU8x16,
+            157 => UnpackHighQuadwordsU8x16,
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }
@@ -724,6 +740,8 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
                 writer.u8(*count);
             }
             BitcastI16x16ToU8x32 => writer.u8(74),
+            CastU64x2ToU8x16 => writer.u8(76),
+            CastU8x16ToU64x2 => writer.u8(77),
         }
         Ok(())
     }
@@ -962,6 +980,8 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
                 ShiftLeftI16x16 { count }
             }
             74 => BitcastI16x16ToU8x32,
+            76 => CastU64x2ToU8x16,
+            77 => CastU8x16ToU64x2,
             tag => return Err(CodecError::InvalidTag("PackedIntegerUnaryOperation", tag)),
         })
     }

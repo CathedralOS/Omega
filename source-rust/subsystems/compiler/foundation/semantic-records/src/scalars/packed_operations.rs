@@ -151,6 +151,14 @@ pub enum PackedIntegerBinaryOperation {
     MulAddBytesU8x32I8x32SaturatingToI16x16,
     AlignRightBytesU8x32 { count: u8 },
     Permute2x128I16x16 { imm: u8 },
+    UnpackLowBytesU8x16,
+    UnpackHighBytesU8x16,
+    UnpackLowWordsU8x16,
+    UnpackHighWordsU8x16,
+    UnpackLowDoublewordsU8x16,
+    UnpackHighDoublewordsU8x16,
+    UnpackLowQuadwordsU8x16,
+    UnpackHighQuadwordsU8x16,
 }
 
 /// One read-only packed array produces a fresh fixed array.
@@ -232,6 +240,8 @@ pub enum PackedIntegerUnaryOperation {
     ShiftLeftI16x16 { count: u8 },
     BitcastI16x16ToU8x32,
     LoadLeI32x8,
+    CastU64x2ToU8x16,
+    CastU8x16ToU64x2,
 }
 
 /// Ternary packed integer operations taking three fixed-array inputs and returning a fixed array.

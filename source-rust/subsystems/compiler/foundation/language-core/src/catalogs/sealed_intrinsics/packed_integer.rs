@@ -301,6 +301,16 @@ pub enum PackedIntegerPrimitive {
     AlignRightBytesU8x32,
     Permute2x128I16x16,
     LoadLeI32x8,
+    CastU64x2ToU8x16,
+    CastU8x16ToU64x2,
+    UnpackLowBytesU8x16,
+    UnpackHighBytesU8x16,
+    UnpackLowWordsU8x16,
+    UnpackHighWordsU8x16,
+    UnpackLowDoublewordsU8x16,
+    UnpackHighDoublewordsU8x16,
+    UnpackLowQuadwordsU8x16,
+    UnpackHighQuadwordsU8x16,
 }
 
 macro_rules! packed_integer_mnemonics {
@@ -323,7 +333,7 @@ macro_rules! packed_integer_mnemonics {
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 298] = [
+    pub const ALL: [Self; 308] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -622,6 +632,16 @@ impl PackedIntegerPrimitive {
         Self::AlignRightBytesU8x32,
         Self::Permute2x128I16x16,
         Self::LoadLeI32x8,
+        Self::CastU64x2ToU8x16,
+        Self::CastU8x16ToU64x2,
+        Self::UnpackLowBytesU8x16,
+        Self::UnpackHighBytesU8x16,
+        Self::UnpackLowWordsU8x16,
+        Self::UnpackHighWordsU8x16,
+        Self::UnpackLowDoublewordsU8x16,
+        Self::UnpackHighDoublewordsU8x16,
+        Self::UnpackLowQuadwordsU8x16,
+        Self::UnpackHighQuadwordsU8x16,
     ];
 
     packed_integer_mnemonics! {
@@ -926,6 +946,16 @@ impl PackedIntegerPrimitive {
             Self::MulAddBytesU8x32I8x32SaturatingToI16x16 => "vpmaddubsw_i16x16",
             Self::AlignRightBytesU8x32 => "vpalignr_u8x32",
             Self::Permute2x128I16x16 => "vperm2i128_i16x16",
+            Self::CastU64x2ToU8x16 => "vcast_u64x2_to_u8x16",
+            Self::CastU8x16ToU64x2 => "vcast_u8x16_to_u64x2",
+            Self::UnpackLowBytesU8x16 => "vpunpcklbw_u8x16",
+            Self::UnpackHighBytesU8x16 => "vpunpckhbw_u8x16",
+            Self::UnpackLowWordsU8x16 => "vpunpcklwd_u8x16",
+            Self::UnpackHighWordsU8x16 => "vpunpckhwd_u8x16",
+            Self::UnpackLowDoublewordsU8x16 => "vpunpckldq_u8x16",
+            Self::UnpackHighDoublewordsU8x16 => "vpunpckhdq_u8x16",
+            Self::UnpackLowQuadwordsU8x16 => "vpunpcklqdq_u8x16",
+            Self::UnpackHighQuadwordsU8x16 => "vpunpckhqdq_u8x16",
     }
 
     pub fn inputs(self) -> usize {
@@ -938,6 +968,14 @@ impl PackedIntegerPrimitive {
             | Self::UnpackHighDoublewords
             | Self::UnpackLowQuadwords
             | Self::UnpackHighQuadwords
+            | Self::UnpackLowBytesU8x16
+            | Self::UnpackHighBytesU8x16
+            | Self::UnpackLowWordsU8x16
+            | Self::UnpackHighWordsU8x16
+            | Self::UnpackLowDoublewordsU8x16
+            | Self::UnpackHighDoublewordsU8x16
+            | Self::UnpackLowQuadwordsU8x16
+            | Self::UnpackHighQuadwordsU8x16
             | Self::WrappingAddU8x16
             | Self::AlignRightBytesU8x16
             | Self::MinI16x8
@@ -1208,6 +1246,8 @@ impl PackedIntegerPrimitive {
             | Self::CastI16x8ToU16x8
             | Self::CastU32x4ToI32x4
             | Self::CastI32x4ToU32x4
+            | Self::CastU64x2ToU8x16
+            | Self::CastU8x16ToU64x2
             | Self::AbsF32x4
             | Self::AbsF64x2
             | Self::NegF64x2

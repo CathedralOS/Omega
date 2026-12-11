@@ -217,6 +217,16 @@ pub const fn packed_primitive_features(
         | P::CastI16x8ToU16x8
         | P::CastU32x4ToI32x4
         | P::CastI32x4ToU32x4
+        | P::CastU64x2ToU8x16
+        | P::CastU8x16ToU64x2
+        | P::UnpackLowBytesU8x16
+        | P::UnpackHighBytesU8x16
+        | P::UnpackLowWordsU8x16
+        | P::UnpackHighWordsU8x16
+        | P::UnpackLowDoublewordsU8x16
+        | P::UnpackHighDoublewordsU8x16
+        | P::UnpackLowQuadwordsU8x16
+        | P::UnpackHighQuadwordsU8x16
         | P::AbsF32x4
         | P::AbsF64x2
         | P::NegF64x2

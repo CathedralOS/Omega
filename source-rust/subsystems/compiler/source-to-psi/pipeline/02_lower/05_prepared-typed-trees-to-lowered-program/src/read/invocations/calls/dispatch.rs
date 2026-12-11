@@ -1262,6 +1262,52 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::CastI32x4ToU32x4 => crate::body::PackedIntegerOperation::Unary(
                 PackedIntegerUnaryOperation::CastI32x4ToU32x4,
             ),
+            PackedIntegerPrimitive::CastU64x2ToU8x16 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::CastU64x2ToU8x16,
+            ),
+            PackedIntegerPrimitive::CastU8x16ToU64x2 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::CastU8x16ToU64x2,
+            ),
+            PackedIntegerPrimitive::UnpackLowBytesU8x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackLowBytesU8x16,
+                )
+            }
+            PackedIntegerPrimitive::UnpackHighBytesU8x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackHighBytesU8x16,
+                )
+            }
+            PackedIntegerPrimitive::UnpackLowWordsU8x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackLowWordsU8x16,
+                )
+            }
+            PackedIntegerPrimitive::UnpackHighWordsU8x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackHighWordsU8x16,
+                )
+            }
+            PackedIntegerPrimitive::UnpackLowDoublewordsU8x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackLowDoublewordsU8x16,
+                )
+            }
+            PackedIntegerPrimitive::UnpackHighDoublewordsU8x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackHighDoublewordsU8x16,
+                )
+            }
+            PackedIntegerPrimitive::UnpackLowQuadwordsU8x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackLowQuadwordsU8x16,
+                )
+            }
+            PackedIntegerPrimitive::UnpackHighQuadwordsU8x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::UnpackHighQuadwordsU8x16,
+                )
+            }
             PackedIntegerPrimitive::AbsF32x4 => crate::body::PackedIntegerOperation::FloatUnary(
                 semantic_vocabulary::PackedFloatUnaryOperation::AbsF32x4,
             ),
