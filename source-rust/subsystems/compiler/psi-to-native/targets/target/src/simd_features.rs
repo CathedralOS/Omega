@@ -350,6 +350,7 @@ pub const fn packed_primitive_features(
         | P::BitAndU8x32
         | P::BitOrU8x32
         | P::MinU8x32
+        | P::ShuffleBytesU8x32
         | P::MaxU8x32
         | P::EqualU8x32
         | P::UnpackLowWordsInLanesI16x16

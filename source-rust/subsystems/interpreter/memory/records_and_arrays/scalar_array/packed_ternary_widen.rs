@@ -375,6 +375,7 @@ impl TerminalExecution<'_> {
                     | Bin::BitAndU8x32
                     | Bin::BitOrU8x32
                     | Bin::MinU8x32
+                    | Bin::ShuffleBytesU8x32
                     | Bin::MaxU8x32
                     | Bin::EqualU8x32
                     | Bin::UnpackLowWordsInLanesI16x16
@@ -538,6 +539,7 @@ impl TerminalExecution<'_> {
             | PackedIntegerBinaryOperation::BitAndU8x32
             | PackedIntegerBinaryOperation::BitOrU8x32
             | PackedIntegerBinaryOperation::MinU8x32
+            | PackedIntegerBinaryOperation::ShuffleBytesU8x32
             | PackedIntegerBinaryOperation::MaxU8x32
             | PackedIntegerBinaryOperation::EqualU8x32 => {
                 let l: [u64; 32] = self.packed_input_u64_lanes(left, input_check)?;
@@ -553,6 +555,13 @@ impl TerminalExecution<'_> {
                             PackedIntegerBinaryOperation::BitAndU8x32 => a & b,
                             PackedIntegerBinaryOperation::BitOrU8x32 => a | b,
                             PackedIntegerBinaryOperation::MinU8x32 => a.min(b),
+                            PackedIntegerBinaryOperation::ShuffleBytesU8x32 => {
+                                if b & 0x80 == 0 {
+                                    l[(i & !15) | usize::from(b & 15)] as u8
+                                } else {
+                                    0
+                                }
+                            }
                             PackedIntegerBinaryOperation::MaxU8x32 => a.max(b),
                             _ => {
                                 if a == b {

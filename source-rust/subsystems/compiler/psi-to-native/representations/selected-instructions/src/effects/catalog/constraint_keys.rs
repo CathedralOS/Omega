@@ -897,6 +897,7 @@ impl SelectedConstraintKeys {
             | MachineSemanticKind::PackedAndU8x32Reg
             | MachineSemanticKind::PackedOrU8x32Reg
             | MachineSemanticKind::PackedMinU8x32Reg
+            | MachineSemanticKind::PackedShuffleBytesU8x32Reg
             | MachineSemanticKind::PackedMaxU8x32Reg
             | MachineSemanticKind::PackedEqualU8x32Reg
             | MachineSemanticKind::PackedUnpackLowWordsI16x16Reg

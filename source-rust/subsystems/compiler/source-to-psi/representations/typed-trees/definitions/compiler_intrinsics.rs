@@ -1221,6 +1221,7 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::BitAndU8x32
             | PackedIntegerPrimitive::BitOrU8x32
             | PackedIntegerPrimitive::MinU8x32
+            | PackedIntegerPrimitive::ShuffleBytesU8x32
             | PackedIntegerPrimitive::MaxU8x32
             | PackedIntegerPrimitive::EqualU8x32
             | PackedIntegerPrimitive::WidenLowInLanesU8x32ToI16x16
@@ -1298,6 +1299,7 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::BitAndU8x32
             | PackedIntegerPrimitive::BitOrU8x32
             | PackedIntegerPrimitive::MinU8x32
+            | PackedIntegerPrimitive::ShuffleBytesU8x32
             | PackedIntegerPrimitive::MaxU8x32
             | PackedIntegerPrimitive::EqualU8x32
             | PackedIntegerPrimitive::ConcatPairU8x16ToU8x32

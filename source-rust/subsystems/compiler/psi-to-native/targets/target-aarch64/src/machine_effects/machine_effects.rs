@@ -1674,6 +1674,11 @@ fn encoded_effects(
             effects
         }
         S::PackedBitSelectF32x4Reg => plain(vec![0, 1, 2], vec![3]),
+        S::PackedTblU8x16RawReg => {
+            let mut effects = plain(vec![0, 1], vec![2]);
+            effects.implicit_unit_clobbers = units("q31")?;
+            effects
+        }
         S::PackedAbsDiffI16x8Reg
         | S::PackedWidenAddU8x8ToI16x8Reg
         | S::PackedWidenAddHighU8x16ToI16x8Reg
@@ -1980,6 +1985,7 @@ fn encoded_effects(
         | S::PackedAndU8x32Reg
         | S::PackedOrU8x32Reg
         | S::PackedMinU8x32Reg
+        | S::PackedShuffleBytesU8x32Reg
         | S::PackedMaxU8x32Reg
         | S::PackedEqualU8x32Reg
         | S::PackedUnpackLowWordsI16x16Reg
@@ -1996,7 +2002,6 @@ fn encoded_effects(
         | S::PackedUnpackLowBytesU8x32Reg
         | S::PackedUnpackHighBytesU8x32Reg
         | S::PackedSanitizeTblIndicesU8x16Reg
-        | S::PackedTblU8x16RawReg
         | S::CompareMemI64
         | S::CompareMemByteImmediate
         | S::CompareMemI64Immediate
@@ -2014,6 +2019,7 @@ fn size(semantic: MachineSemanticKind, has_dotprod: bool) -> MachineSizeKnowledg
         return MachineSizeKnowledge::ExactBytes(realization.byte_size());
     }
     match semantic {
+        MachineSemanticKind::PackedTblU8x16RawReg => MachineSizeKnowledge::ExactBytes(12),
         MachineSemanticKind::PrivilegedCrash => {
             unreachable!("AArch64 has no privileged termination key")
         }

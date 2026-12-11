@@ -1,0 +1,42 @@
+// Update an uncomplemented CRC32C accumulator with one byte.
+public machine crc32c_u8(
+    accumulator: u32,
+    value: u8
+) -> u32 {
+    update_bits(accumulator, value as u64, 8u64)
+}
+
+// Update an uncomplemented CRC32C accumulator with eight little-endian bytes.
+public machine crc32c_u64(
+    accumulator: u32,
+    value: u64
+) -> u32 {
+    update_bits(accumulator, value, 64u64)
+}
+
+machine update_bits(
+    accumulator: u32,
+    value: u64,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> update_bit(accumulator, value, remaining),
+        false -> (accumulator)
+    }
+
+    machine update_bit(
+        accumulator: u32,
+        value: u64,
+        remaining: u64
+    ) -> u32
+        requires remaining > 0u64
+    {
+        let low_bit: u32 = (value & 1u64) as u32;
+        transition ((accumulator ^ low_bit) & 1u32) == 0u32 {
+            true -> update_bits(accumulator >> 1u32, value >> 1u64, remaining - 1u64),
+            false -> update_bits((accumulator >> 1u32) ^ 0x82F63B78u32, value >> 1u64, remaining - 1u64)
+        }
+    }
+}

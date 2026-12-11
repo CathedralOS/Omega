@@ -456,6 +456,7 @@ field!(
         semantic_vocabulary::PackedIntegerBinaryOperation::BitAndU8x32 => bytes.u8(103),
         semantic_vocabulary::PackedIntegerBinaryOperation::BitOrU8x32 => bytes.u8(104),
         semantic_vocabulary::PackedIntegerBinaryOperation::MinU8x32 => bytes.u8(105),
+        semantic_vocabulary::PackedIntegerBinaryOperation::ShuffleBytesU8x32 => bytes.u8(131),
         semantic_vocabulary::PackedIntegerBinaryOperation::MaxU8x32 => bytes.u8(106),
         semantic_vocabulary::PackedIntegerBinaryOperation::EqualU8x32 => bytes.u8(107),
         semantic_vocabulary::PackedIntegerBinaryOperation::UnpackLowWordsInLanesI16x16 => {

@@ -224,6 +224,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedAbsDiffI16x8Reg
             | Kind::PackedBitSelectI16x8Reg
             | Kind::PackedMulI16x8Reg
+            | Kind::PackedTblU8x16RawReg
             | Kind::PackedTblU8x16Reg
             | Kind::PackedAlignRightBytesU8x16Reg { .. }
             | Kind::PackedBitOrU8x16Reg

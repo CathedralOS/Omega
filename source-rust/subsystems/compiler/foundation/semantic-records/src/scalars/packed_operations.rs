@@ -107,6 +107,7 @@ pub enum PackedIntegerBinaryOperation {
     BitAndU8x32,
     BitOrU8x32,
     MinU8x32,
+    ShuffleBytesU8x32,
     MaxU8x32,
     EqualU8x32,
     UnpackLowWordsInLanesI16x16,

@@ -1325,6 +1325,13 @@ public machine vpmaxub_u8x32<'left, 'right>(
 ) -> [u8; 32]
     reaches none;
 
+// Lane-local byte shuffle with bit-7 zeroing.
+public machine vpshufb_u8x32<'table, 'indices>(
+    table: @'table[u8; 32],
+    indices: @'indices[u8; 32]
+) -> [u8; 32]
+    reaches none;
+
 // Lane-wise byte equality mask (0xFF when left[i] == right[i], else 0x00) across thirty-two bytes.
 public machine vpcmpeqb_u8x32<'left, 'right>(
     left: @'left[u8; 32],

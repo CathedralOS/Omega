@@ -1,0 +1,75 @@
+// Preserve mask-bit order when compressing selected bits into the low end.
+public machine pext_u64(
+    value: u64,
+    mask: u64
+) -> u64 {
+    extract_bits(value, mask, 1u64, 0u64, 64u64)
+}
+
+machine extract_bits(
+    value: u64,
+    mask: u64,
+    output_bit: u64,
+    result: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> extract_bit(value, mask, output_bit, result, remaining),
+        false -> (result)
+    }
+
+    machine extract_bit(
+        value: u64,
+        mask: u64,
+        output_bit: u64,
+        result: u64,
+        remaining: u64
+    ) -> u64
+        requires remaining > 0u64
+    {
+        transition (mask & 1u64) == 0u64 {
+            true -> extract_bits(value >> 1u64, mask >> 1u64, output_bit, result, remaining - 1u64),
+            false -> extract_bits(value >> 1u64, mask >> 1u64, output_bit <<% 1u64, result | ((0u64 -% (value & 1u64)) & output_bit), remaining - 1u64)
+        }
+    }
+}
+
+// Place consecutive low bits at the mask's set positions, in increasing order.
+public machine pdep_u64(
+    value: u64,
+    mask: u64
+) -> u64 {
+    deposit_bits(value, mask, 1u64, 0u64, 64u64)
+}
+
+machine deposit_bits(
+    value: u64,
+    mask: u64,
+    output_bit: u64,
+    result: u64,
+    remaining: u64
+) -> u64
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> deposit_bit(value, mask, output_bit, result, remaining),
+        false -> (result)
+    }
+
+    machine deposit_bit(
+        value: u64,
+        mask: u64,
+        output_bit: u64,
+        result: u64,
+        remaining: u64
+    ) -> u64
+        requires remaining > 0u64
+    {
+        transition (mask & 1u64) == 0u64 {
+            true -> deposit_bits(value, mask >> 1u64, output_bit <<% 1u64, result, remaining - 1u64),
+            false -> deposit_bits(value >> 1u64, mask >> 1u64, output_bit <<% 1u64, result | ((0u64 -% (value & 1u64)) & output_bit), remaining - 1u64)
+        }
+    }
+}

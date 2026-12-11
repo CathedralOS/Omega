@@ -427,6 +427,7 @@ machine_semantic_kinds! {
     { fixed PackedAndU8x32Reg },
     { fixed PackedOrU8x32Reg },
     { fixed PackedMinU8x32Reg },
+    { fixed PackedShuffleBytesU8x32Reg },
     { fixed PackedMaxU8x32Reg },
     { fixed PackedEqualU8x32Reg },
     { fixed PackedUnpackLowWordsI16x16Reg },
@@ -1094,6 +1095,7 @@ pub enum MachineAlternativeFamily {
     PackedAndU8x32Reg,
     PackedOrU8x32Reg,
     PackedMinU8x32Reg,
+    PackedShuffleBytesU8x32Reg,
     PackedMaxU8x32Reg,
     PackedEqualU8x32Reg,
     PackedUnpackLowWordsI16x16Reg,
@@ -1736,6 +1738,7 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedAndU8x32Reg => Self::PackedAndU8x32Reg,
             MachineSemanticKind::PackedOrU8x32Reg => Self::PackedOrU8x32Reg,
             MachineSemanticKind::PackedMinU8x32Reg => Self::PackedMinU8x32Reg,
+            MachineSemanticKind::PackedShuffleBytesU8x32Reg => Self::PackedShuffleBytesU8x32Reg,
             MachineSemanticKind::PackedMaxU8x32Reg => Self::PackedMaxU8x32Reg,
             MachineSemanticKind::PackedEqualU8x32Reg => Self::PackedEqualU8x32Reg,
             MachineSemanticKind::PackedUnpackLowWordsI16x16Reg => {

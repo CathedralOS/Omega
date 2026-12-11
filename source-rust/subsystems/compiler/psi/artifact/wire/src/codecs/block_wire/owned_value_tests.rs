@@ -282,6 +282,7 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         binary(BitAndU8x32),
         binary(BitOrU8x32),
         binary(MinU8x32),
+        binary(ShuffleBytesU8x32),
         binary(MaxU8x32),
         binary(EqualU8x32),
         binary(UnpackLowWordsInLanesI16x16),

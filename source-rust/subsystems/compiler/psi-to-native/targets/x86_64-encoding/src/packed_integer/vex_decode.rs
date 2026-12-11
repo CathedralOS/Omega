@@ -166,6 +166,14 @@ impl Instruction {
                         },
                         after_modrm,
                     ),
+                    (2, 1, false, 0x00) => (
+                        Self::VpshufbYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
                     (1, 1, false, 0xde) => (
                         Self::VpmaxubYmm {
                             destination_ymm: reg,

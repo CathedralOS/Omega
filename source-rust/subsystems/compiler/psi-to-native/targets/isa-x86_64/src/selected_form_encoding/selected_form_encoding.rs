@@ -450,6 +450,7 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedAndU8x32Reg
             | SelectedInstructionKind::PackedOrU8x32Reg
             | SelectedInstructionKind::PackedMinU8x32Reg
+            | SelectedInstructionKind::PackedShuffleBytesU8x32Reg
             | SelectedInstructionKind::PackedMaxU8x32Reg
             | SelectedInstructionKind::PackedEqualU8x32Reg
             | SelectedInstructionKind::PackedUnpackLowWordsI16x16Reg

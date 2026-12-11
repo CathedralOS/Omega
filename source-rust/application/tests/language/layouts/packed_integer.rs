@@ -8233,3 +8233,15 @@ public machine main() crashes? Trap {
         );
     }
 }
+
+#[test]
+fn text_simd_shuffle_and_polynomial_product_match_psi() {
+    let source = include_str!("../../fixtures/simd/positive/shuffle_and_clmul/main.omg");
+    assert_silent_return_under_each_selection(source);
+}
+
+#[test]
+fn castagnoli_vectors_and_parallel_bit_masks_match_psi() {
+    let source = include_str!("../../fixtures/simd/positive/crc32c_and_bit_masks/main.omg");
+    assert_silent_return_under_each_selection(source);
+}

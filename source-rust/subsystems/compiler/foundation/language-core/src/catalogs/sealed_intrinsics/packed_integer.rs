@@ -192,6 +192,7 @@ pub enum PackedIntegerPrimitive {
     BitAndU8x32,
     BitOrU8x32,
     MinU8x32,
+    ShuffleBytesU8x32,
     MaxU8x32,
     EqualU8x32,
     UnpackLowWordsInLanesI16x16,
@@ -284,7 +285,7 @@ macro_rules! packed_integer_mnemonics {
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 259] = [
+    pub const ALL: [Self; 260] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -474,6 +475,7 @@ impl PackedIntegerPrimitive {
         Self::BitAndU8x32,
         Self::BitOrU8x32,
         Self::MinU8x32,
+        Self::ShuffleBytesU8x32,
         Self::MaxU8x32,
         Self::EqualU8x32,
         Self::UnpackLowWordsInLanesI16x16,
@@ -739,6 +741,7 @@ impl PackedIntegerPrimitive {
             Self::BitAndU8x32 => "vpand_u8x32",
             Self::BitOrU8x32 => "vpor_u8x32",
             Self::MinU8x32 => "vpminub_u8x32",
+            Self::ShuffleBytesU8x32 => "vpshufb_u8x32",
             Self::MaxU8x32 => "vpmaxub_u8x32",
             Self::EqualU8x32 => "vpcmpeqb_u8x32",
             Self::UnpackLowWordsInLanesI16x16 => "vpunpcklwd_i16x16",
@@ -945,6 +948,7 @@ impl PackedIntegerPrimitive {
             | Self::BitAndU8x32
             | Self::BitOrU8x32
             | Self::MinU8x32
+            | Self::ShuffleBytesU8x32
             | Self::MaxU8x32
             | Self::EqualU8x32
             | Self::UnpackLowWordsInLanesI16x16

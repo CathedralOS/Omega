@@ -99,6 +99,7 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedAndU8x32Reg
             | Kind::PackedOrU8x32Reg
             | Kind::PackedMinU8x32Reg
+            | Kind::PackedShuffleBytesU8x32Reg
             | Kind::PackedMaxU8x32Reg
             | Kind::PackedEqualU8x32Reg
             | Kind::PackedUnpackLowWordsI16x16Reg
@@ -403,6 +404,7 @@ fn spec(
         | Kind::PackedAndU8x32Reg
         | Kind::PackedOrU8x32Reg
         | Kind::PackedMinU8x32Reg
+        | Kind::PackedShuffleBytesU8x32Reg
         | Kind::PackedMaxU8x32Reg
         | Kind::PackedEqualU8x32Reg
         | Kind::PackedUnpackLowWordsI16x16Reg
@@ -432,6 +434,7 @@ fn spec(
                 Kind::PackedAndU8x32Reg => Family::PackedAndU8x32Reg,
                 Kind::PackedOrU8x32Reg => Family::PackedOrU8x32Reg,
                 Kind::PackedMinU8x32Reg => Family::PackedMinU8x32Reg,
+                Kind::PackedShuffleBytesU8x32Reg => Family::PackedShuffleBytesU8x32Reg,
                 Kind::PackedMaxU8x32Reg => Family::PackedMaxU8x32Reg,
                 Kind::PackedEqualU8x32Reg => Family::PackedEqualU8x32Reg,
                 Kind::PackedUnpackLowWordsI16x16Reg => Family::PackedUnpackLowWordsI16x16Reg,
@@ -542,6 +545,11 @@ fn spec(
                     right_ymm,
                 },
                 Kind::PackedMinU8x32Reg => Insn::VpminubYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedShuffleBytesU8x32Reg => Insn::VpshufbYmm {
                     destination_ymm,
                     left_ymm,
                     right_ymm,

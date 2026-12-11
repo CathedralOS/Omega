@@ -405,6 +405,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedAndU8x32Reg
         | SelectedInstructionKind::PackedOrU8x32Reg
         | SelectedInstructionKind::PackedMinU8x32Reg
+        | SelectedInstructionKind::PackedShuffleBytesU8x32Reg
         | SelectedInstructionKind::PackedMaxU8x32Reg
         | SelectedInstructionKind::PackedEqualU8x32Reg
         | SelectedInstructionKind::PackedUnpackLowWordsI16x16Reg

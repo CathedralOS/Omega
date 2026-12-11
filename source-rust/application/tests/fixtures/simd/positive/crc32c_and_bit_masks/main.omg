@@ -1,0 +1,28 @@
+use {system}/simd/crc32c.omg as crc;
+use {system}/simd/bit_manipulation.omg as bits;
+
+public machine main() crashes? Trap {
+    let first: u32 = |crc|::crc32c_u64(0xFFFFFFFFu32, 0x3837363534333231u64);
+    let digits: u32 = |crc|::crc32c_u8(first, 0x39u8) ^ 0xFFFFFFFFu32;
+    let zeros8: u32 = |crc|::crc32c_u64(0xFFFFFFFFu32, 0u64);
+    let zeros16: u32 = |crc|::crc32c_u64(zeros8, 0u64);
+    let zeros24: u32 = |crc|::crc32c_u64(zeros16, 0u64);
+    let zeros32: u32 = |crc|::crc32c_u64(zeros24, 0u64) ^ 0xFFFFFFFFu32;
+    let value: u64 = 0x8000000000000035u64;
+    let mask: u64 = 0x8000000000000015u64;
+    let extracted: u64 = |bits|::pext_u64(value, mask);
+    let deposited: u64 = |bits|::pdep_u64(extracted, mask);
+    let extract_none: u64 = |bits|::pext_u64(value, 0u64);
+    let deposit_none: u64 = |bits|::pdep_u64(value, 0u64);
+    let extract_all: u64 = |bits|::pext_u64(value, 0xFFFFFFFFFFFFFFFFu64);
+    let deposit_all: u64 = |bits|::pdep_u64(value, 0xFFFFFFFFFFFFFFFFu64);
+    transition digits == 0xE3069283u32 && zeros32 == 0x8A9136AAu32
+        && extracted == 15u64 && deposited == mask
+        && extract_none == 0u64 && deposit_none == 0u64
+        && extract_all == value && deposit_all == value {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}

@@ -337,6 +337,16 @@ public machine min(
     |simd|::Lanes { values: values }
 }
 
+// Select within each 16-byte half using the low nibble. Bit 7 clears the result byte.
+public machine shuffle_bytes(
+    table: @|simd|::Lanes<u8, 32>,
+    indices: @|simd|::Lanes<u8, 32>
+) -> |simd|::Lanes<u8, 32> {
+    mutable values: [u8; 32];
+    asm { vpshufb_u8x32 values, table.values, indices.values }
+    |simd|::Lanes { values: values }
+}
+
 public machine max(
     left: @|simd|::Lanes<u8, 32>,
     right: @|simd|::Lanes<u8, 32>

@@ -1231,6 +1231,21 @@ pub fn emit_packed_integer_binary(
         PackedIntegerBinaryOperation::MinU8x32 => {
             emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_MIN_U, out);
         }
+        PackedIntegerBinaryOperation::ShuffleBytesU8x32 => {
+            for offset in [0, 16] {
+                out.extend([
+                    Instruction::LocalGet(dst_ptr),
+                    Instruction::LocalGet(left_ptr),
+                    v128_load(offset),
+                    Instruction::LocalGet(right_ptr),
+                    v128_load(offset),
+                    v128_const([0x8f; 16]),
+                    simd_op(SUBOP_V128_AND),
+                    simd_op(SUBOP_I8X16_SWIZZLE),
+                    v128_store(offset),
+                ]);
+            }
+        }
         PackedIntegerBinaryOperation::MaxU8x32 => {
             emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_MAX_U, out);
         }

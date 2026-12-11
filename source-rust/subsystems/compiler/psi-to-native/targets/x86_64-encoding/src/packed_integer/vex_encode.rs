@@ -1512,6 +1512,22 @@ impl Instruction {
                 left_ymm,
                 right_ymm,
             } => reg_bin_256(1, 0xda, destination_ymm, left_ymm, right_ymm),
+            Self::VpshufbYmm {
+                destination_ymm,
+                left_ymm,
+                right_ymm,
+            } => Some(VexSpec {
+                map: 2,
+                pp: 1,
+                w: false,
+                is_256: true,
+                vvvv: left_ymm,
+                opcode: 0,
+                reg: destination_ymm,
+                rm: right_ymm,
+                mem_disp: None,
+                imm8: None,
+            }),
             Self::VpmaxubYmm {
                 destination_ymm,
                 left_ymm,

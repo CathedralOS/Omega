@@ -1399,7 +1399,9 @@ low doubleword interleave over `i32x8` (125), per-128-bit-lane high doubleword
 interleave over `i32x8` (126), per-128-bit-lane low byte interleave over
 `u8x32` (127), per-128-bit-lane high byte interleave over `u8x32` (128),
 per-128-bit-lane low 16-bit byte-pair interleave over `u8x32` (129), or
-per-128-bit-lane high 16-bit byte-pair interleave over `u8x32` (130).
+per-128-bit-lane high 16-bit byte-pair interleave over `u8x32` (130), or a byte shuffle within each 128-bit half of a `u8x32` (131).
+For selector 131, bit 7 clears the byte and the low nibble selects a byte
+from the corresponding half.
 A shuffle encodes eight index bytes in result order. Indices 0 through 7
 select from the left input and indices 8 through 15 select from the right.
 Tag 143 selects arithmetic right shift of `i16x8` (0, followed by a count byte
