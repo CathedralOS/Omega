@@ -1,0 +1,132 @@
+use symbol_copies.omg as sc;
+
+public trait SymbolCopiesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_simultaneous_symbol_substitution()
+    satisfies SymbolCopiesTests::run
+    crashes? Trap
+{
+    let subs: [|sc|::HandlePair; 3] = [
+        |sc|::HandlePair { original: 3u32, replacement: 4u32 },
+        |sc|::HandlePair { original: 4u32, replacement: 5u32 },
+        |sc|::HandlePair { original: 0u32, replacement: 3u32 }
+    ];
+    let r_orig: u32 = |sc|::remap_symbol_handle(@subs[..], 3u64, 3u32);
+    let r_second: u32 = |sc|::remap_symbol_handle(@subs[..], 3u64, 4u32);
+    let r_unmapped: u32 = |sc|::remap_symbol_handle(@subs[..], 3u64, 9u32);
+    let r_invalid: u32 = |sc|::remap_symbol_handle(@subs[..], 3u64, |sc|::INVALID_HANDLE);
+    let r_empty: u32 = |sc|::remap_symbol_handle(@subs[..], 0u64, 3u32);
+
+    require_true(r_orig == 4u32);
+    require_true(r_second == 5u32);
+    require_true(r_unmapped == 9u32);
+    require_true(r_invalid == |sc|::INVALID_HANDLE);
+    require_true(r_empty == 3u32);
+}
+
+public machine test_sorted_copy_and_origin_ranges()
+    satisfies SymbolCopiesTests::run
+    crashes? Trap
+{
+    let empty_entry: |sc|::SortedCopyEntry = |sc|::SortedCopyEntry {
+        key: |sc|::HandleKey { arena_index: 0u32, generation: 0u32 },
+        copied: 0u32
+    };
+    mutable table: [|sc|::SortedCopyEntry; 6] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    mutable len: u64 = 0u64;
+    let k1: |sc|::HandleKey = |sc|::HandleKey { arena_index: 10u32, generation: 1u32 };
+    let k2: |sc|::HandleKey = |sc|::HandleKey { arena_index: 3u32, generation: 2u32 };
+    let k3: |sc|::HandleKey = |sc|::HandleKey { arena_index: 3u32, generation: 1u32 };
+    let k4: |sc|::HandleKey = |sc|::HandleKey { arena_index: 7u32, generation: 1u32 };
+
+    len = |sc|::insert_sorted_copy_if_absent(@mutable table[..], len, k1, 100u32);
+    require_true(len < 6u64);
+    len = |sc|::insert_sorted_copy_if_absent(@mutable table[..], len, k2, 200u32);
+    require_true(len < 6u64);
+    len = |sc|::insert_sorted_copy_if_absent(@mutable table[..], len, k3, 300u32);
+    require_true(len < 6u64);
+    len = |sc|::insert_sorted_copy_if_absent(@mutable table[..], len, k4, 400u32);
+    require_true(len < 6u64);
+    // Duplicate key must preserve first entry.
+    len = |sc|::insert_sorted_copy_if_absent(@mutable table[..], len, k2, 999u32);
+    require_true(len <= 6u64);
+
+    let hit_k1: |sc|::LookupResult = |sc|::lookup_sorted_copy(@table[..], len, k1);
+    let hit_k2: |sc|::LookupResult = |sc|::lookup_sorted_copy(@table[..], len, k2);
+    let hit_k3: |sc|::LookupResult = |sc|::lookup_sorted_copy(@table[..], len, k3);
+    let miss: |sc|::LookupResult = |sc|::lookup_sorted_copy(@table[..], len, |sc|::HandleKey { arena_index: 8u32, generation: 1u32 });
+
+    let origins: [|sc|::SortedOriginEntry; 4] = [
+        |sc|::SortedOriginEntry { instance_key: k3, application: 11u32 },
+        |sc|::SortedOriginEntry { instance_key: k4, application: 22u32 },
+        |sc|::SortedOriginEntry { instance_key: k4, application: 23u32 },
+        |sc|::SortedOriginEntry { instance_key: k1, application: 33u32 }
+    ];
+    let range_k4: |sc|::IndexRange = |sc|::lookup_origin_range(@origins[..], 4u64, k4);
+    let range_miss: |sc|::IndexRange = |sc|::lookup_origin_range(@origins[..], 4u64, k2);
+
+    require_true(len == 4u64);
+    require_true(hit_k1.found && hit_k1.value == 100u32);
+    require_true(hit_k2.found && hit_k2.value == 200u32);
+    require_true(hit_k3.found && hit_k3.value == 300u32);
+    require_true(!miss.found);
+    require_true(range_k4.start == 1u64 && range_k4.end == 3u64);
+    require_true(range_miss.start == range_miss.end);
+}
+
+public machine test_writeback_conflict_and_service_reach_guards()
+    satisfies SymbolCopiesTests::run
+    crashes? Trap
+{
+    require_true(!|sc|::expression_node_requires_node_clone(|sc|::EXPR_KIND_LEAF));
+    require_true(!|sc|::expression_node_requires_node_clone(|sc|::EXPR_KIND_NAME));
+    require_true(!|sc|::expression_node_requires_node_clone(|sc|::EXPR_KIND_CALL_PLAIN));
+    require_true(|sc|::expression_node_requires_node_clone(|sc|::EXPR_KIND_CALL_STATIC_ARGS));
+
+    require_true(!|sc|::expression_node_needs_table_writeback(|sc|::EXPR_KIND_LEAF, true));
+    require_true(!|sc|::expression_node_needs_table_writeback(|sc|::EXPR_KIND_NAME, false));
+    require_true(|sc|::expression_node_needs_table_writeback(|sc|::EXPR_KIND_NAME, true));
+    require_true(!|sc|::expression_node_needs_table_writeback(|sc|::EXPR_KIND_MATCH, true));
+
+    let base: |sc|::ReceivingApplicationState = |sc|::ReceivingApplicationState {
+        selected: 10u32,
+        has_conflict: false,
+        attempted_declaration: 0u32
+    };
+    let same: |sc|::ReceivingApplicationState = |sc|::resolve_receiving_application_conflict(base, true, 10u32);
+    let conflict: |sc|::ReceivingApplicationState = |sc|::resolve_receiving_application_conflict(base, true, 12u32);
+    let absent: |sc|::ReceivingApplicationState = |sc|::resolve_receiving_application_conflict(base, false, 12u32);
+
+    require_true(!same.has_conflict);
+    require_true(conflict.has_conflict && conflict.attempted_declaration == 12u32);
+    require_true(!absent.has_conflict);
+
+    require_true(!|sc|::should_scan_service_reach_rows(0u64, 3u32, 4u32));
+    require_true(!|sc|::should_scan_service_reach_rows(5u64, 3u32, 3u32));
+    require_true(|sc|::should_scan_service_reach_rows(5u64, 3u32, 4u32));
+}

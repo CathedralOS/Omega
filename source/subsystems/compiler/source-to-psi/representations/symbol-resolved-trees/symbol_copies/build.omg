@@ -1,0 +1,8 @@
+use symbol_copies_test.omg as sctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "symbol_resolved_trees_symbol_copies" };
+    _ = builder.tests.group::<|sctest|::SymbolCopiesTests::run>();
+}
