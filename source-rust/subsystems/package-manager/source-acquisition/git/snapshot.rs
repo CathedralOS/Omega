@@ -61,7 +61,8 @@ pub(crate) fn resolve_git_snapshot(
 ) -> Result<(PathBuf, ResolvedLocalSource), SourceResolveError> {
     let expected = preflight_git_snapshot(tree, &entries)?;
     let snapshots = repository.open_or_create_snapshots()?;
-    let publication = snapshots.path.join(format!("tree-{tree}"));
+    let publication_name = tree_publication_name(tree);
+    let publication = snapshots.path.join(&publication_name);
     let publication_exists = snapshots.publication_exists(&publication)?;
     let result = resolve_git_snapshot_in_collection(
         executor,
@@ -69,6 +70,8 @@ pub(crate) fn resolve_git_snapshot(
         &snapshots.path,
         &snapshots.directory,
         tree,
+        &publication_name,
+        publication,
         entries,
         &expected,
         limits,
@@ -87,7 +90,11 @@ pub(crate) fn publish_git_member_snapshot(
     let expected = preflight_git_snapshot(tree, &entries)?;
     lane.verify_path_identity()?;
 
-    let lock_name = format!("tree-{tree}.lock");
+    let mut lock_name = String::with_capacity(5 + tree.len() + 5);
+    lock_name.push_str("tree-");
+    lock_name.push_str(tree);
+    let publication_name_len = lock_name.len();
+    lock_name.push_str(".lock");
     let entry_lock = StorageEntryLock::acquire_local_from_parent(
         lane.path(),
         lane.directory(),
@@ -96,12 +103,16 @@ pub(crate) fn publish_git_member_snapshot(
     )?;
     lane.verify_path_identity()?;
 
+    let publication_name = &lock_name[..publication_name_len];
+    let publication = lane.path().join(publication_name);
     let result = resolve_git_snapshot_in_collection(
         executor,
         StorageCustodyKind::LocalSnapshot,
         lane.path(),
         lane.directory(),
         tree,
+        publication_name,
+        publication,
         entries,
         &expected,
         limits,
@@ -116,6 +127,13 @@ pub(crate) fn publish_git_member_snapshot(
     }
 }
 
+fn tree_publication_name(tree: &str) -> String {
+    let mut name = String::with_capacity(5 + tree.len());
+    name.push_str("tree-");
+    name.push_str(tree);
+    name
+}
+
 #[allow(clippy::too_many_arguments)]
 fn resolve_git_snapshot_in_collection(
     executor: &GitExecutor,
@@ -123,16 +141,16 @@ fn resolve_git_snapshot_in_collection(
     collection_path: &Path,
     collection: &CapabilityDirectory,
     tree: &str,
+    publication_name: &str,
+    publication: PathBuf,
     mut entries: Vec<GitTreeEntry>,
     expected: &GitSnapshotMetadata,
     limits: LocalSourceLimits,
     known_publication_exists: Option<bool>,
 ) -> Result<(PathBuf, ResolvedLocalSource), SourceResolveError> {
-    let publication_name = format!("tree-{tree}");
-    let publication = collection_path.join(&publication_name);
     let publication_exists = match known_publication_exists {
         Some(exists) => exists,
-        None => snapshot_publication_exists(kind, collection, &publication_name, &publication)?,
+        None => snapshot_publication_exists(kind, collection, publication_name, &publication)?,
     };
     if publication_exists {
         release_git_blob_payloads(&mut entries);
@@ -156,7 +174,7 @@ fn resolve_git_snapshot_in_collection(
         .at(&source)?;
     for entry in &entries {
         executor.verify_budget()?;
-        checked_git_destination(&source, entry)?;
+        verify_git_destination_relative(entry)?;
         entry.validate_source_entry()?;
         match &entry.kind {
             GitTreeEntryKind::Gitlink => unreachable!("source entry validation rejects gitlinks"),
@@ -251,7 +269,7 @@ pub(crate) fn preflight_git_snapshot(
     entries: &[GitTreeEntry],
 ) -> Result<GitSnapshotMetadata, SourceResolveError> {
     authenticate_git_tree(tree, entries)?;
-    verify_git_destination_containment(Path::new("omega-verified-snapshot-root"), entries)?;
+    verify_git_destination_containment(entries)?;
     authenticated_git_snapshot_identity(tree, entries)
 }
 
@@ -287,20 +305,14 @@ fn authenticated_git_snapshot_identity(
     })
 }
 
-fn verify_git_destination_containment(
-    source: &Path,
-    entries: &[GitTreeEntry],
-) -> Result<(), SourceResolveError> {
+fn verify_git_destination_containment(entries: &[GitTreeEntry]) -> Result<(), SourceResolveError> {
     for entry in entries {
-        checked_git_destination(source, entry)?;
+        verify_git_destination_relative(entry)?;
     }
     Ok(())
 }
 
-fn checked_git_destination(
-    source: &Path,
-    entry: &GitTreeEntry,
-) -> Result<PathBuf, SourceResolveError> {
+fn verify_git_destination_relative(entry: &GitTreeEntry) -> Result<(), SourceResolveError> {
     if entry
         .relative_path
         .components()
@@ -311,14 +323,7 @@ fn checked_git_destination(
             "materialization path is not strictly relative",
         ));
     }
-    let destination = source.join(&entry.relative_path);
-    if !destination.starts_with(source) {
-        return Err(git_tree_invalid(
-            &entry.relative_bytes,
-            "materialization path escapes the snapshot root",
-        ));
-    }
-    Ok(destination)
+    Ok(())
 }
 
 fn release_git_blob_payloads(entries: &mut [GitTreeEntry]) {
@@ -393,26 +398,25 @@ fn verify_captured_git_snapshot_shape(
         .filter(|entry| !matches!(entry.kind, GitTreeEntryKind::Tree))
         .map(|entry| (entry.relative_bytes.as_slice(), &entry.kind))
         .collect::<Vec<_>>();
-    if expected_leaves.len() > 1 {
+    if expected_leaves.len() > 1 && !expected_leaves.is_sorted_by_key(|(path, _)| *path) {
         expected_leaves.sort_unstable_by_key(|(path, _)| *path);
     }
     let mut seen_leaves = vec![false; expected_leaves.len()];
     let mut matched_leaves = 0usize;
     for entry in captured {
-        let path = source.join(&entry.relative_path);
         match &entry.kind {
             CapturedLocalEntryKind::Directory => {
                 let Ok(position) = expected_directories
                     .binary_search_by(|expected| expected.as_slice().cmp(&entry.relative_bytes))
                 else {
                     return Err(cache_invalid(
-                        &path,
+                        &source.join(&entry.relative_path),
                         "snapshot contains an undeclared directory",
                     ));
                 };
                 if seen_directories[position] {
                     return Err(cache_invalid(
-                        &path,
+                        &source.join(&entry.relative_path),
                         "snapshot contains an undeclared directory",
                     ));
                 }
@@ -423,10 +427,16 @@ fn verify_captured_git_snapshot_shape(
                 let Ok(position) = expected_leaves.binary_search_by(|(expected, _)| {
                     expected.cmp(&entry.relative_bytes.as_slice())
                 }) else {
-                    return Err(cache_invalid(&path, "snapshot contains an undeclared file"));
+                    return Err(cache_invalid(
+                        &source.join(&entry.relative_path),
+                        "snapshot contains an undeclared file",
+                    ));
                 };
                 if seen_leaves[position] {
-                    return Err(cache_invalid(&path, "snapshot contains an undeclared file"));
+                    return Err(cache_invalid(
+                        &source.join(&entry.relative_path),
+                        "snapshot contains an undeclared file",
+                    ));
                 }
                 seen_leaves[position] = true;
                 matched_leaves += 1;
@@ -439,7 +449,7 @@ fn verify_captured_git_snapshot_shape(
                     } if expected_executable == executable
                 ) {
                     return Err(cache_invalid(
-                        &path,
+                        &source.join(&entry.relative_path),
                         "snapshot file kind or executable mode does not match Git",
                     ));
                 }
@@ -449,13 +459,13 @@ fn verify_captured_git_snapshot_shape(
                     expected.cmp(&entry.relative_bytes.as_slice())
                 }) else {
                     return Err(cache_invalid(
-                        &path,
+                        &source.join(&entry.relative_path),
                         "snapshot contains an undeclared symlink",
                     ));
                 };
                 if seen_leaves[position] {
                     return Err(cache_invalid(
-                        &path,
+                        &source.join(&entry.relative_path),
                         "snapshot contains an undeclared symlink",
                     ));
                 }
@@ -464,7 +474,7 @@ fn verify_captured_git_snapshot_shape(
                 let expected = expected_leaves[position].1;
                 if !matches!(expected, GitTreeEntryKind::Symlink { .. }) {
                     return Err(cache_invalid(
-                        &path,
+                        &source.join(&entry.relative_path),
                         "snapshot symlink kind does not match Git",
                     ));
                 }
