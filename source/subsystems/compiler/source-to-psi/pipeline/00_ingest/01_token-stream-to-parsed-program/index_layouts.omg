@@ -6801,3 +6801,913 @@ public machine validate_stream_sat_sidx(
         }
     }
 }
+
+// Reject boundary trait operations that return content-bearing custody sourced only
+// from a borrowed parameter without an owning input or matching result lifetime
+// (mirrors Rust `retained_custody.rs`).
+public machine validate_boundary_retained_custody(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
+    transition has_any_content_projection(src, prog, 1) {
+        true -> walk_decls(src, prog, 1),
+        _ -> true
+    }
+
+    machine has_any_content_projection(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        decl_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition decl_index <= prog.decl_count && decl_index < |arena|::MAX_DECLS {
+            true -> {
+                let decl: |ptab|::Decl = prog.decls[decl_index];
+                transition decl.kind == |arena|::DECL_MACHINE && is_content_project_span(src, decl.alias_type_start, decl.alias_type_len) {
+                    true -> true,
+                    _ -> has_any_content_projection(src, prog, decl_index + 1)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine is_content_project_span(
+        src: @[u8],
+        span_start: u64,
+        span_len: u64
+    ) -> bool
+        terminates?
+    {
+        transition span_len >= 9 && span_start < src.length && span_len <= src.length - span_start {
+            true -> {
+                let span_end: u64 = span_start + span_len;
+                let ends_project: bool = span_end >= 9 && bytes_match_lit(src, span_end - 9, "::project", 0);
+                ends_project && span_contains_lit(src, span_start, span_end, "Content")
+            },
+            _ -> false
+        }
+    }
+
+    machine bytes_match_lit(
+        src: @[u8],
+        offset: u64,
+        lit: @[u8],
+        pos: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            pos >= lit.length -> true,
+            offset <= src.length && pos < src.length - offset && src[offset + pos] == lit[pos] -> bytes_match_lit(src, offset, lit, pos + 1),
+            _ -> false
+        }
+    }
+
+    machine span_contains_lit(
+        src: @[u8],
+        cursor: u64,
+        limit: u64,
+        lit: @[u8]
+    ) -> bool
+        requires limit <= src.length
+        terminates?
+    {
+        transition {
+            lit.length == 0 -> true,
+            cursor >= limit || lit.length > limit - cursor -> false,
+            bytes_match_lit(src, cursor, lit, 0) -> true,
+            _ -> span_contains_lit(src, cursor + 1, limit, lit)
+        }
+    }
+
+    machine skip_ws(
+        src: @[u8],
+        cursor: u64,
+        limit: u64
+    ) -> u64
+        requires limit <= src.length
+        ensures result <= limit
+        terminates?
+    {
+        transition cursor < limit && (src[cursor] == 32 || src[cursor] == 9 || src[cursor] == 10 || src[cursor] == 13) {
+            true -> skip_ws(src, cursor + 1, limit),
+            _ ->
+                match cursor <= limit {
+                    true -> cursor,
+                    _ -> limit
+                }
+        }
+    }
+
+    machine is_ident_byte(
+        byte: u8
+    ) -> bool
+        terminates?
+    {
+        (byte >= 97 && byte <= 122) || (byte >= 65 && byte <= 90) || (byte >= 48 && byte <= 57) || byte == 95
+    }
+
+    machine scan_ident_end(
+        src: @[u8],
+        cursor: u64,
+        limit: u64
+    ) -> u64
+        requires limit <= src.length
+        ensures result <= limit
+        terminates?
+    {
+        transition cursor < limit && is_ident_byte(src[cursor]) {
+            true -> scan_ident_end(src, cursor + 1, limit),
+            _ ->
+                match cursor <= limit {
+                    true -> cursor,
+                    _ -> limit
+                }
+        }
+    }
+
+    machine find_byte(
+        src: @[u8],
+        cursor: u64,
+        limit: u64,
+        target: u8
+    ) -> u64
+        requires limit <= src.length
+        ensures result <= limit
+        terminates?
+    {
+        transition {
+            cursor >= limit -> limit,
+            src[cursor] == target -> cursor,
+            _ -> find_byte(src, cursor + 1, limit, target)
+        }
+    }
+
+    machine walk_decls(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        decl_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition decl_index <= prog.decl_count && decl_index < |arena|::MAX_DECLS {
+            true -> {
+                let decl: |ptab|::Decl = prog.decls[decl_index];
+                let need_check: bool = decl.kind == |arena|::DECL_MACHINE && (decl.flags & |arena|::FLAG_BOUNDARY_OP) != 0 && decl.param_count > 0
+                    && decl.ret_type_len > 0;
+                let ok: bool = match need_check {
+                    true -> check_boundary_op(src, prog, decl_index),
+                    _ -> true
+                };
+                transition ok {
+                    true -> walk_decls(src, prog, decl_index + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine is_borrowed_type_span(
+        src: @[u8],
+        span_start: u64,
+        span_len: u64
+    ) -> bool
+        terminates?
+    {
+        transition span_len > 0 && span_start < src.length && span_len <= src.length - span_start {
+            true -> {
+                let span_end: u64 = span_start + span_len;
+                let start: u64 = skip_ws(src, span_start, span_end);
+                transition start < span_end && start < src.length && src[start] == 64 {
+                    true -> true,
+                    _ -> span_has_lifetime_arg(src, start, span_end)
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine span_has_lifetime_arg(
+        src: @[u8],
+        span_start: u64,
+        span_end: u64
+    ) -> bool
+        requires span_start <= span_end, span_end <= src.length
+        terminates?
+    {
+        let open_pos: u64 = find_byte(src, span_start, span_end, 60);
+        let close_pos: u64 = match open_pos < span_end {
+            true -> find_byte(src, open_pos + 1, span_end, 62),
+            _ -> span_end
+        };
+        let tick_pos: u64 = match open_pos < close_pos {
+            true -> find_byte(src, open_pos + 1, close_pos, 39),
+            _ -> close_pos
+        };
+        tick_pos < close_pos
+    }
+
+    machine is_content_domain(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        domain_decl_id: u64
+    ) -> bool
+        terminates?
+    {
+        transition domain_decl_id > 0 && domain_decl_id <= prog.decl_count && domain_decl_id < |arena|::MAX_DECLS && prog.decls[domain_decl_id].kind == |arena|::DECL_DOMAIN {
+            true -> scan_proj(src, prog, prog.decls[domain_decl_id], 1),
+            _ -> false
+        }
+        machine scan_proj(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            dom: |ptab|::Decl,
+            decl_index: u64
+        ) -> bool
+            terminates?
+        {
+            transition decl_index <= prog.decl_count && decl_index < |arena|::MAX_DECLS {
+                true -> {
+                    let candidate: |ptab|::Decl = prog.decls[decl_index];
+                    let header_ok: bool = candidate.kind == |arena|::DECL_MACHINE && is_content_project_span(
+                        src,
+                        candidate.alias_type_start,
+                        candidate.alias_type_len
+                    ) && dom.name_len > 0 && dom.name_len <= 1000000 && candidate.name_len > dom.name_len && |icor|::spans_eq(
+                        src,
+                        candidate.name_start,
+                        dom.name_len,
+                        dom.name_start,
+                        dom.name_len
+                    );
+                    transition header_ok && candidate.name_start < src.length && dom.name_len < src.length - candidate.name_start {
+                        true -> {
+                            let col0: u64 = candidate.name_start + dom.name_len;
+                            transition bytes_match_lit(src, col0, "::", 0) {
+                                true -> true,
+                                _ -> scan_proj(src, prog, dom, decl_index + 1)
+                            }
+                        },
+                        _ -> scan_proj(src, prog, dom, decl_index + 1)
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+
+    // Resolve `Type::Domain` or `Domain` span to its DECL_DOMAIN id (0 if not found).
+    machine resolve_domain_span(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        span_start: u64,
+        span_len: u64
+    ) -> u64
+        terminates?
+    {
+        transition span_len > 0 && span_start < src.length && span_len <= src.length - span_start {
+            true -> {
+                let span_end: u64 = span_start + span_len;
+                let colon_pos: u64 = find_double_colon(src, span_start, span_end);
+                transition colon_pos >= span_start && colon_pos < span_end {
+                    true -> {
+                        let tail_len: u64 = span_end - colon_pos;
+                        transition tail_len > 2 && colon_pos < 1000000000 {
+                            true -> search_domain(src, prog, span_start, colon_pos - span_start, colon_pos + 2, tail_len - 2, 1),
+                            _ -> search_domain(src, prog, span_start, 0, span_start, span_len, 1)
+                        }
+                    },
+                    _ -> search_domain(src, prog, span_start, 0, span_start, span_len, 1)
+                }
+            },
+            _ -> 0
+        }
+        machine find_double_colon(
+            src: @[u8],
+            cursor: u64,
+            limit: u64
+        ) -> u64
+            requires limit <= src.length
+            ensures result <= limit
+            terminates?
+        {
+            transition {
+                cursor >= limit || limit - cursor < 2 -> limit,
+                bytes_match_lit(src, cursor, "::", 0) -> cursor,
+                _ -> find_double_colon(src, cursor + 1, limit)
+            }
+        }
+        machine search_domain(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            owner_start: u64,
+            owner_len: u64,
+            dom_start: u64,
+            dom_len: u64,
+            decl_index: u64
+        ) -> u64
+            terminates?
+        {
+            transition decl_index <= prog.decl_count && decl_index < |arena|::MAX_DECLS {
+                true -> {
+                    let decl: |ptab|::Decl = prog.decls[decl_index];
+                    let name_ok: bool = decl.kind == |arena|::DECL_DOMAIN && decl.name_len == dom_len && |icor|::spans_eq(
+                        src,
+                        decl.name_start,
+                        decl.name_len,
+                        dom_start,
+                        dom_len
+                    );
+                    let owner_ok: bool = !name_ok || owner_len == 0 || decl.parent_decl == 0 || (decl.parent_decl < |arena|::MAX_DECLS && |icor|::spans_eq(
+                        src,
+                        prog.decls[decl.parent_decl].name_start,
+                        prog.decls[decl.parent_decl].name_len,
+                        owner_start,
+                        owner_len
+                    ));
+                    transition name_ok && owner_ok {
+                        true -> decl_index,
+                        _ -> search_domain(src, prog, owner_start, owner_len, dom_start, dom_len, decl_index + 1)
+                    }
+                },
+                _ -> 0
+            }
+        }
+    }
+
+    // Find ` in <Domain>` inside a type span; returns domain decl id (0 if absent).
+    machine direct_domain_in_type_span(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        span_start: u64,
+        span_len: u64
+    ) -> u64
+        terminates?
+    {
+        transition span_len >= 4 && span_start < src.length && span_len <= src.length - span_start {
+            true -> scan_in_kw(src, prog, span_start, span_start + span_len),
+            _ -> 0
+        }
+        machine scan_in_kw(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            cursor: u64,
+            limit: u64
+        ) -> u64
+            requires limit <= src.length
+            terminates?
+        {
+            transition {
+                cursor >= limit || limit - cursor < 4 || cursor >= 1000000000 -> 0,
+                bytes_match_lit(src, cursor, " in ", 0) -> {
+                    let dom_start: u64 = skip_ws(src, cursor + 4, limit);
+                    let dom_end: u64 = scan_domain_path_end(src, dom_start, limit);
+                    transition dom_end > dom_start {
+                        true -> resolve_domain_span(src, prog, dom_start, dom_end - dom_start),
+                        _ -> 0
+                    }
+                },
+                _ -> scan_in_kw(src, prog, cursor + 1, limit)
+            }
+        }
+    }
+
+    machine scan_domain_path_end(
+        src: @[u8],
+        cursor: u64,
+        limit: u64
+    ) -> u64
+        requires limit <= src.length
+        ensures result <= limit
+        terminates?
+    {
+        transition cursor < limit && (is_ident_byte(src[cursor]) || src[cursor] == 58) {
+            true -> scan_domain_path_end(src, cursor + 1, limit),
+            _ ->
+                match cursor <= limit {
+                    true -> cursor,
+                    _ -> limit
+                }
+        }
+    }
+
+    // Find the base DECL_DATA id for a type span (strips `@`, `'lt`, `mutable`, generics, `in ...`).
+    machine resolve_base_data_decl(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        span_start: u64,
+        span_len: u64
+    ) -> u64
+        terminates?
+    {
+        transition span_len > 0 && span_start < src.length && span_len <= src.length - span_start {
+            true -> {
+                let limit: u64 = span_start + span_len;
+                let after_prefix: u64 = strip_ref_prefix(src, skip_ws(src, span_start, limit), limit);
+                let name_end: u64 = scan_ident_end(src, after_prefix, limit);
+                transition name_end > after_prefix {
+                    true -> find_data_decl(src, prog, after_prefix, name_end - after_prefix, 1),
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+        machine strip_ref_prefix(
+            src: @[u8],
+            cursor: u64,
+            limit: u64
+        ) -> u64
+            requires limit <= src.length
+            ensures result <= limit
+            terminates?
+        {
+            let pos: u64 = skip_ws(src, cursor, limit);
+            transition {
+                pos >= limit || pos >= src.length || pos >= 1000000000 -> limit,
+                src[pos] == 64 -> strip_ref_prefix(src, pos + 1, limit),
+                src[pos] == 39 -> strip_ref_prefix(src, scan_ident_end(src, pos + 1, limit), limit),
+                limit - pos >= 8 && bytes_match_lit(src, pos, "mutable ", 0) -> strip_ref_prefix(src, pos + 8, limit),
+                limit - pos >= 6 && bytes_match_lit(src, pos, "write ", 0) -> strip_ref_prefix(src, pos + 6, limit),
+                _ -> pos
+            }
+        }
+        machine find_data_decl(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            name_start: u64,
+            name_len: u64,
+            decl_index: u64
+        ) -> u64
+            terminates?
+        {
+            transition decl_index <= prog.decl_count && decl_index < |arena|::MAX_DECLS {
+                true -> {
+                    let decl: |ptab|::Decl = prog.decls[decl_index];
+                    transition decl.kind == |arena|::DECL_DATA && decl.name_len == name_len && |icor|::spans_eq(
+                            src,
+                            decl.name_start,
+                            decl.name_len,
+                            name_start,
+                            name_len
+                        ) {
+                        true -> decl_index,
+                        _ -> find_data_decl(src, prog, name_start, name_len, decl_index + 1)
+                    }
+                },
+                _ -> 0
+            }
+        }
+    }
+
+    machine type_span_has_content_domain(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        span_start: u64,
+        span_len: u64
+    ) -> bool
+        terminates?
+    {
+        let dom_id: u64 = direct_domain_in_type_span(src, prog, span_start, span_len);
+        transition dom_id > 0 && is_content_domain(src, prog, dom_id) {
+            true -> true,
+            _ -> {
+                let data_id: u64 = resolve_base_data_decl(src, prog, span_start, span_len);
+                transition data_id > 0 && data_id < |arena|::MAX_DECLS {
+                    true -> walk_fields_any_1(src, prog, prog.decls[data_id].first_member, prog.decls[data_id].member_count, 0),
+                    _ -> false
+                }
+            }
+        }
+        machine walk_fields_any_1(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            first_member: u64,
+            member_count: u64,
+            offset: u64
+        ) -> bool
+            terminates?
+        {
+            transition offset < member_count && first_member < |arena|::MAX_MEMBERS && offset < |arena|::MAX_MEMBERS - first_member {
+                true -> {
+                    let member: |ptab|::Member = prog.members[first_member + offset];
+                    let direct_dom: u64 = match member.kind == |arena|::MEMBER_FIELD {
+                        true -> direct_domain_in_type_span(src, prog, member.type_start, member.type_len),
+                        _ -> 0
+                    };
+                    let hit: bool = direct_dom > 0 && is_content_domain(src, prog, direct_dom);
+                    transition hit {
+                        true -> true,
+                        _ -> walk_fields_any_1(src, prog, first_member, member_count, offset + 1)
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+
+    machine type_span_carries_domain(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        span_start: u64,
+        span_len: u64,
+        target_domain_id: u64
+    ) -> bool
+        terminates?
+    {
+        transition span_len > 0 && target_domain_id > 0 {
+            true -> {
+                let dom_id: u64 = direct_domain_in_type_span(src, prog, span_start, span_len);
+                transition dom_id == target_domain_id {
+                    true -> true,
+                    _ -> {
+                        let data_id: u64 = resolve_base_data_decl(src, prog, span_start, span_len);
+                        transition data_id > 0 && data_id < |arena|::MAX_DECLS {
+                            true -> walk_fields_dom_1(src, prog, prog.decls[data_id].first_member, prog.decls[data_id].member_count, 0, target_domain_id),
+                            _ -> false
+                        }
+                    }
+                }
+            },
+            _ -> false
+        }
+        machine walk_fields_dom_1(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            first_member: u64,
+            member_count: u64,
+            offset: u64,
+            target_domain_id: u64
+        ) -> bool
+            terminates?
+        {
+            transition offset < member_count && first_member < |arena|::MAX_MEMBERS && offset < |arena|::MAX_MEMBERS - first_member {
+                true -> {
+                    let member: |ptab|::Member = prog.members[first_member + offset];
+                    let hit: bool = member.kind == |arena|::MEMBER_FIELD && direct_domain_in_type_span(src, prog, member.type_start, member.type_len) == target_domain_id;
+                    transition hit {
+                        true -> true,
+                        _ -> walk_fields_dom_1(src, prog, first_member, member_count, offset + 1, target_domain_id)
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+
+    // Check if `carrier` has a lifetime argument `'ident` matching any borrowed parameter of `op_decl`.
+    machine carrier_shares_borrowed_param_lifetime(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        op_decl: |ptab|::Decl,
+        carrier_start: u64,
+        carrier_len: u64
+    ) -> bool
+        terminates?
+    {
+        transition carrier_len > 0 && carrier_start < src.length && carrier_len <= src.length - carrier_start {
+            true -> {
+                let carrier_end: u64 = carrier_start + carrier_len;
+                let open_pos: u64 = find_byte(src, carrier_start, carrier_end, 60);
+                transition open_pos < carrier_end && open_pos < 1000000000 {
+                    true -> {
+                        let close_pos: u64 = find_byte(src, open_pos + 1, carrier_end, 62);
+                        transition open_pos < close_pos && close_pos <= carrier_end && close_pos <= src.length {
+                            true -> {
+                                let tick_pos: u64 = find_byte(src, open_pos + 1, close_pos, 39);
+                                transition tick_pos < close_pos && tick_pos < 1000000000 {
+                                    true -> {
+                                        let ident_end: u64 = scan_ident_end(src, tick_pos + 1, close_pos);
+                                        transition ident_end > tick_pos && ident_end - tick_pos > 1 {
+                                            true ->
+                                                any_borrowed_param_has_lt(
+                                                    src,
+                                                    prog,
+                                                    op_decl.first_param,
+                                                    op_decl.param_count,
+                                                    0,
+                                                    tick_pos,
+                                                    ident_end - tick_pos
+                                                ),
+                                            _ -> false
+                                        }
+                                    },
+                                    _ -> false
+                                }
+                            },
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+        machine any_borrowed_param_has_lt(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            first_param: u64,
+            param_count: u64,
+            offset: u64,
+            lt_start: u64,
+            lt_len: u64
+        ) -> bool
+            terminates?
+        {
+            transition offset < param_count && first_param < |arena|::MAX_PARAMS && offset < |arena|::MAX_PARAMS - first_param {
+                true -> {
+                    let param: |ptab|::Param = prog.params[first_param + offset];
+                    let hit: bool = is_borrowed_type_span(src, param.type_start, param.type_len) && param.type_start < src.length && param.type_len <= src.length - param.type_start
+                        && span_contains_span(src, param.type_start, param.type_start + param.type_len, lt_start, lt_len);
+                    transition hit {
+                        true -> true,
+                        _ -> any_borrowed_param_has_lt(src, prog, first_param, param_count, offset + 1, lt_start, lt_len)
+                    }
+                },
+                _ -> false
+            }
+        }
+        machine span_contains_span(
+            src: @[u8],
+            cursor: u64,
+            limit: u64,
+            needle_start: u64,
+            needle_len: u64
+        ) -> bool
+            requires limit <= src.length
+            terminates?
+        {
+            transition {
+                needle_len == 0 -> false,
+                cursor >= limit || needle_len > limit - cursor -> false,
+                _ -> {
+                    let after_pos: u64 = cursor + needle_len;
+                    let boundary_ok: bool = match after_pos < limit && after_pos < src.length {
+                        true -> !is_ident_byte(src[after_pos]),
+                        _ -> true
+                    };
+                    transition boundary_ok && |icor|::spans_eq(src, cursor, needle_len, needle_start, needle_len) {
+                        true -> true,
+                        _ -> span_contains_span(src, cursor + 1, limit, needle_start, needle_len)
+                    }
+                }
+            }
+        }
+    }
+
+    machine output_custody_allowed(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        op_decl: |ptab|::Decl,
+        domain_id: u64,
+        carrier_start: u64,
+        carrier_len: u64
+    ) -> bool
+        terminates?
+    {
+        let carrier_is_ref: bool = match carrier_len > 0 && carrier_start < src.length {
+            true -> src[carrier_start] == 64,
+            _ -> false
+        };
+        carrier_is_ref || owned_param_carries_domain(src, prog, op_decl.first_param, op_decl.param_count, 0, domain_id) || carrier_shares_borrowed_param_lifetime(
+            src,
+            prog,
+            op_decl,
+            carrier_start,
+            carrier_len
+        )
+        machine owned_param_carries_domain(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            first_param: u64,
+            param_count: u64,
+            offset: u64,
+            domain_id: u64
+        ) -> bool
+            terminates?
+        {
+            transition offset < param_count && first_param < |arena|::MAX_PARAMS && offset < |arena|::MAX_PARAMS - first_param {
+                true -> {
+                    let param: |ptab|::Param = prog.params[first_param + offset];
+                    let hit: bool = !is_borrowed_type_span(src, param.type_start, param.type_len) && type_span_carries_domain(
+                        src,
+                        prog,
+                        param.type_start,
+                        param.type_len,
+                        domain_id
+                    );
+                    transition hit {
+                        true -> true,
+                        _ -> owned_param_carries_domain(src, prog, first_param, param_count, offset + 1, domain_id)
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+
+    machine check_boundary_op(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        decl_index: u64
+    ) -> bool
+        requires decl_index < |arena|::MAX_DECLS
+        terminates?
+    {
+        let op_decl: |ptab|::Decl = prog.decls[decl_index];
+        transition has_borrowed_content_param(src, prog, op_decl.first_param, op_decl.param_count, 0) {
+            true -> {
+                let contracts_ok: bool = check_ensures_outputs(src, prog, op_decl, op_decl.first_contract, op_decl.contract_count, 0);
+                let ret_ok: bool = contracts_ok && check_type_outputs(src, prog, op_decl, op_decl.ret_type_start, op_decl.ret_type_len);
+                transition ret_ok {
+                    true -> true,
+                    _ -> |arena|::fail_program_kind(prog, |arena|::CHK_BOUNDARY_SHAPE, op_decl.name_start)
+                }
+            },
+            _ -> true
+        }
+
+        machine has_borrowed_content_param(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            first_param: u64,
+            param_count: u64,
+            offset: u64
+        ) -> bool
+            terminates?
+        {
+            transition offset < param_count && first_param < |arena|::MAX_PARAMS && offset < |arena|::MAX_PARAMS - first_param {
+                true -> {
+                    let param: |ptab|::Param = prog.params[first_param + offset];
+                    let hit: bool = is_borrowed_type_span(src, param.type_start, param.type_len) && type_span_has_content_domain(
+                        src,
+                        prog,
+                        param.type_start,
+                        param.type_len
+                    );
+                    transition hit {
+                        true -> true,
+                        _ -> has_borrowed_content_param(src, prog, first_param, param_count, offset + 1)
+                    }
+                },
+                _ -> false
+            }
+        }
+
+        machine check_ensures_outputs(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            op_decl: |ptab|::Decl,
+            first_contract: u64,
+            contract_count: u64,
+            offset: u64
+        ) -> bool
+            terminates?
+        {
+            transition offset < contract_count && first_contract < |arena|::MAX_CONTRACTS && offset < |arena|::MAX_CONTRACTS - first_contract {
+                true -> {
+                    let contract: |ptab|::ContractSpan = prog.contracts[first_contract + offset];
+                    let ok: bool = match contract.kind == |arena|::CONTRACT_ENSURES && contract.start < src.length && contract.len <= src.length - contract.start {
+                        true -> check_ensures_span(src, prog, op_decl, contract.start, contract.start + contract.len),
+                        _ -> true
+                    };
+                    transition ok {
+                        true -> check_ensures_outputs(src, prog, op_decl, first_contract, contract_count, offset + 1),
+                        _ -> false
+                    }
+                },
+                _ -> true
+            }
+        }
+
+        machine check_ensures_span(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            op_decl: |ptab|::Decl,
+            span_start: u64,
+            span_end: u64
+        ) -> bool
+            requires span_end <= src.length
+            terminates?
+        {
+            let pos: u64 = skip_ws(src, span_start, span_end);
+            transition pos < span_end && pos < 1000000000 && span_end - pos >= 10 && bytes_match_lit(src, pos, "result in ", 0) {
+                true -> {
+                    let dom_start: u64 = skip_ws(src, pos + 10, span_end);
+                    let dom_end: u64 = scan_domain_path_end(src, dom_start, span_end);
+                    transition dom_end > dom_start {
+                        true -> {
+                            let dom_id: u64 = resolve_domain_span(src, prog, dom_start, dom_end - dom_start);
+                            transition dom_id > 0 && is_content_domain(src, prog, dom_id) {
+                                true -> output_custody_allowed(src, prog, op_decl, dom_id, op_decl.ret_type_start, op_decl.ret_type_len),
+                                _ -> true
+                            }
+                        },
+                        _ -> true
+                    }
+                },
+                _ -> true
+            }
+        }
+
+        machine check_type_outputs(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            op_decl: |ptab|::Decl,
+            span_start: u64,
+            span_len: u64
+        ) -> bool
+            terminates?
+        {
+            let dom_id: u64 = direct_domain_in_type_span(src, prog, span_start, span_len);
+            let direct_ok: bool = match dom_id > 0 && is_content_domain(src, prog, dom_id) {
+                true -> output_custody_allowed(src, prog, op_decl, dom_id, span_start, span_len),
+                _ -> true
+            };
+            transition direct_ok {
+                true -> {
+                    let data_id: u64 = resolve_base_data_decl(src, prog, span_start, span_len);
+                    transition data_id > 0 && data_id < |arena|::MAX_DECLS {
+                        true -> walk_output_fields_1(src, prog, op_decl, prog.decls[data_id].first_member, prog.decls[data_id].member_count, 0),
+                        _ -> true
+                    }
+                },
+                _ -> false
+            }
+        }
+
+        machine walk_output_fields_1(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            op_decl: |ptab|::Decl,
+            first_member: u64,
+            member_count: u64,
+            offset: u64
+        ) -> bool
+            terminates?
+        {
+            transition offset < member_count && first_member < |arena|::MAX_MEMBERS && offset < |arena|::MAX_MEMBERS - first_member {
+                true -> {
+                    let member: |ptab|::Member = prog.members[first_member + offset];
+                    let f_dom: u64 = match member.kind == |arena|::MEMBER_FIELD {
+                        true -> direct_domain_in_type_span(src, prog, member.type_start, member.type_len),
+                        _ -> 0
+                    };
+                    let direct_ok: bool = match f_dom > 0 && is_content_domain(src, prog, f_dom) {
+                        true -> output_custody_allowed(src, prog, op_decl, f_dom, member.type_start, member.type_len),
+                        _ -> true
+                    };
+                    let nested_ok: bool = match direct_ok && member.kind == |arena|::MEMBER_FIELD {
+                        true -> {
+                            let nested_data: u64 = resolve_base_data_decl(src, prog, member.type_start, member.type_len);
+                            match nested_data > 0 && nested_data < |arena|::MAX_DECLS {
+                                true -> walk_output_fields_2(src, prog, op_decl, prog.decls[nested_data].first_member, prog.decls[nested_data].member_count, 0),
+                                _ -> true
+                            }
+                        },
+                        _ -> direct_ok
+                    };
+                    transition nested_ok {
+                        true -> walk_output_fields_1(src, prog, op_decl, first_member, member_count, offset + 1),
+                        _ -> false
+                    }
+                },
+                _ -> true
+            }
+        }
+
+        machine walk_output_fields_2(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            op_decl: |ptab|::Decl,
+            first_member: u64,
+            member_count: u64,
+            offset: u64
+        ) -> bool
+            terminates?
+        {
+            transition offset < member_count && first_member < |arena|::MAX_MEMBERS && offset < |arena|::MAX_MEMBERS - first_member {
+                true -> {
+                    let member: |ptab|::Member = prog.members[first_member + offset];
+                    let f_dom: u64 = match member.kind == |arena|::MEMBER_FIELD {
+                        true -> direct_domain_in_type_span(src, prog, member.type_start, member.type_len),
+                        _ -> 0
+                    };
+                    let ok: bool = match f_dom > 0 && is_content_domain(src, prog, f_dom) {
+                        true -> output_custody_allowed(src, prog, op_decl, f_dom, member.type_start, member.type_len),
+                        _ -> true
+                    };
+                    transition ok {
+                        true -> walk_output_fields_2(src, prog, op_decl, first_member, member_count, offset + 1),
+                        _ -> false
+                    }
+                },
+                _ -> true
+            }
+        }
+    }
+}

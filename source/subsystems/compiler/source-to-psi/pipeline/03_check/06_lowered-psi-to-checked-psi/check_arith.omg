@@ -3064,10 +3064,8 @@ public machine check_return_inst(
         requires vid < |psi|::MAX_VALS
         terminates?
     {
-        let did: u64 = ir.decl_id;
-        let has_req_lt: bool = did > 0 && did < |arena|::MAX_DECLS && prog.decls[did].ret_lifetime_origin > 0;
         let has_loan: bool = cs.val_loan_id[vid] != 0;
-        transition has_req_lt || has_loan {
+        transition has_loan {
             true -> check_ret_lifetime(prog, ir, ins, idx, vid, cs),
             _ -> true
         }

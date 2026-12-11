@@ -2694,7 +2694,18 @@ public machine cli_check_loaded_prog_prov_excl_entry(
     mutable check_prov: |ptab|::ProviderTable;
     copy_prov_for_check(prov, @mutable check_prov);
     let orig_dc: u64 = prog.decl_count;
-    let ok_pp: bool = !prog.has_atomic_types || |driver|::prepare_private_progress_prov(src, 0, 0, 0, true, ts, prog, @check_prov, ir, cs);
+    let ok_pp: bool = |driver|::check_boundary_retained_custody(src, prog, cs) && (!prog.has_atomic_types || |driver|::prepare_private_progress_prov(
+        src,
+        0,
+        0,
+        0,
+        true,
+        ts,
+        prog,
+        @check_prov,
+        ir,
+        cs
+    ));
     let ok0: bool = match ok_pp && prov.ok {
         true ->
             walk(src, ts, prog, @check_prov, ef, @mutable mt, 1, ir, cs) && check_uninst_user_tpls(
@@ -3044,7 +3055,7 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
     copy_prov_for_check(prov, @mutable check_prov);
     mutable emitted: [bool; 4096];
     mutable needed: [bool; 4096];
-    let ok_pp: bool = !prog.has_atomic_types || |driver|::prepare_private_progress_prov(
+    let ok_pp: bool = |driver|::check_boundary_retained_custody(src, prog, cs) && (!prog.has_atomic_types || |driver|::prepare_private_progress_prov(
         src,
         entry_fid,
         entry_name_s,
@@ -3055,7 +3066,7 @@ public machine cli_emit_loaded_prog_psi_mask_prov_excl(
         @check_prov,
         ir,
         cs
-    );
+    ));
     let result: bool = match ok_pp && prov.ok {
         true ->
             walk(
@@ -3510,7 +3521,7 @@ public machine cli_build_loaded_prog_unlinked(
     copy_prov_for_check(prov, @mutable check_prov);
     mutable emitted: [bool; 4096];
     mutable needed: [bool; 4096];
-    let ok_pp: bool = !prog.has_atomic_types || |driver|::prepare_private_progress_prov(
+    let ok_pp: bool = |driver|::check_boundary_retained_custody(src, prog, cs) && (!prog.has_atomic_types || |driver|::prepare_private_progress_prov(
         src,
         entry_fid,
         entry_name_s,
@@ -3521,7 +3532,7 @@ public machine cli_build_loaded_prog_unlinked(
         @check_prov,
         ir,
         cs
-    );
+    ));
     let result: u64 = match {
         |sa_cor|::target_is_wasm(target) && ok_pp && prov.ok ->
             cli_build_loaded_wasm_outbuf(src, entry_fid, entry_name_s, entry_name_l, target, disable_opt_mask, ts, prog, prov, ef, @mutable mt, ir, cs, out),

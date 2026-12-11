@@ -291,6 +291,25 @@ machine bounded_stats_count(
     }
 }
 
+public machine check_boundary_retained_custody(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    cs: @mutable |cst|::CheckState
+) -> bool
+    terminates?
+{
+    transition |index|::validate_boundary_retained_custody(src, prog) {
+        true -> true,
+        _ -> {
+            cs.ok = false;
+            cs.err_kind = prog.err_kind;
+            cs.err_inst = 0;
+            cs.err_pos = prog.err_pos;
+            false
+        }
+    }
+}
+
 machine check_program_with_stats(
     src: @[u8],
     project: bool,
@@ -306,8 +325,9 @@ machine check_program_with_stats(
 {
     mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
-    transition prog.has_atomic_types {
-        true -> {
+    transition {
+        !check_boundary_retained_custody(src, prog, cs) -> false,
+        prog.has_atomic_types -> {
             let ok: bool = private_progress(src, 0, 0, 0, project, ts, prog, prov, ir, cs);
             ok && |chk|::verify_program_termination(prog, cs)
         },
@@ -417,8 +437,12 @@ machine check_program_collecting(
 {
     mutable mt: |mcor|::MonoTable;
     |mono|::reset_mono(@mutable mt);
-    transition prog.has_atomic_types {
-        true -> {
+    transition {
+        !check_boundary_retained_custody(src, prog, cs) -> {
+            |cst|::record_refusal(log, 0, prog.err_kind, 0, prog.err_pos);
+            false
+        },
+        prog.has_atomic_types -> {
             mutable empty_prov: |ptab|::ProviderTable;
             |arena|::reset_providers(@mutable empty_prov, 1);
             let ok: bool = private_progress(src, 0, 0, 0, project, ts, prog, @empty_prov, ir, cs);

@@ -2598,6 +2598,15 @@ public machine validate_stream_sat_sidx(
     |ilay|::validate_stream_sat_sidx(src, prog, sidx)
 }
 
+public machine validate_boundary_retained_custody(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena
+) -> bool
+    terminates?
+{
+    |ilay|::validate_boundary_retained_custody(src, prog)
+}
+
 public machine register_quotient_decl(
     prog: @mutable |pops|::ProgramArena,
     decl_id: u16,
