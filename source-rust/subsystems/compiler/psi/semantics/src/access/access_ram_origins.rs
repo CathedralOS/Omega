@@ -4,7 +4,6 @@ use crate::descriptors::descriptor_results::{
     DescriptorMachine, DescriptorSourceOrigin,
 };
 use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId, PlaceId, StructuralTypeId};
-use std::collections::BTreeSet;
 use terminal_psi::{OperationKind, StructuralArgument, StructuralTypeShape, TerminalModule};
 
 type OriginQuery = (
@@ -12,6 +11,13 @@ type OriginQuery = (
     DescriptorPosition,
     Option<DescriptorInvocationOwner>,
     DescriptorSourceOrigin,
+);
+
+type CalleeCallerEdge = (
+    MachineId,
+    MachineId,
+    DescriptorPosition,
+    DescriptorInvocationOwner,
 );
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -47,6 +53,7 @@ pub struct AccessRamOriginAnalysis<'a> {
     reachable: Vec<MachineId>,
     entry: MachineId,
     private_entry_roots: Vec<terminal_psi::TerminalAccessViewInput>,
+    callers_by_callee: Option<Vec<CalleeCallerEdge>>,
 }
 impl<'a> AccessRamOriginAnalysis<'a> {
     pub fn new(
@@ -70,6 +77,7 @@ impl<'a> AccessRamOriginAnalysis<'a> {
             reachable,
             entry,
             private_entry_roots: Vec::new(),
+            callers_by_callee: None,
         }
     }
     pub fn with_private_entry_roots(
@@ -86,7 +94,7 @@ impl<'a> AccessRamOriginAnalysis<'a> {
         position: DescriptorPosition,
         boundary: BoundaryMachineId,
         arguments: &[StructuralArgument],
-    ) -> Option<BTreeSet<AccessRamOrigin>> {
+    ) -> Option<Vec<AccessRamOrigin>> {
         // The receiver establishes the location. An owned replacement value, when
         // present, is a distinct argument and supplies no authority for that location.
         if self.module.access.access_view_plans.is_empty() {
@@ -197,11 +205,32 @@ impl<'a> AccessRamOriginAnalysis<'a> {
         position: DescriptorPosition,
         location: DescriptorLocation,
         pending: &mut Vec<OriginQuery>,
-    ) -> Option<BTreeSet<AccessRamOrigin>> {
+    ) -> Option<Vec<AccessRamOrigin>> {
         let origins = self
             .analysis
             .symbolic_source_origins(machine, position, &location)?;
-        self.resolve_origins(machine, position, None, origins, pending)
+        let mut complete = Vec::new();
+        self.resolve_origins(machine, position, None, origins, pending, &mut complete)?;
+        canonicalize_origins(complete)
+    }
+    fn ensure_callers_by_callee(&mut self) -> &[CalleeCallerEdge] {
+        let graph = self.graph;
+        let reachable = &self.reachable;
+        self.callers_by_callee.get_or_insert_with(|| {
+            let mut edges = Vec::new();
+            for caller in graph {
+                if reachable.binary_search(&caller.id).is_err() {
+                    continue;
+                }
+                for (position, call) in caller.known_invocations() {
+                    if let Some(callee) = call.callee() {
+                        edges.push((callee, caller.id, *position, call.owner));
+                    }
+                }
+            }
+            edges.sort_unstable_by_key(|&(callee, _, _, _)| callee);
+            edges
+        })
     }
     fn resolve_origins(
         &mut self,
@@ -210,11 +239,12 @@ impl<'a> AccessRamOriginAnalysis<'a> {
         owner: Option<DescriptorInvocationOwner>,
         origins: Vec<DescriptorSourceOrigin>,
         pending: &mut Vec<OriginQuery>,
-    ) -> Option<BTreeSet<AccessRamOrigin>> {
+        complete: &mut Vec<AccessRamOrigin>,
+    ) -> Option<()> {
         if origins.is_empty() {
             return None;
         }
-        let mut complete = BTreeSet::new();
+        let start_len = complete.len();
         for origin in origins {
             let query = (machine, position, owner, origin.clone());
             if pending.contains(&query) {
@@ -275,7 +305,7 @@ impl<'a> AccessRamOriginAnalysis<'a> {
                         place,
                         carrier,
                     };
-                    complete.insert(if provider_backing {
+                    complete.push(if provider_backing {
                         AccessRamOrigin::ProviderFormation(formation)
                     } else {
                         AccessRamOrigin::Formation(formation)
@@ -319,7 +349,7 @@ impl<'a> AccessRamOriginAnalysis<'a> {
                         if !self.module.access.access_view_inputs.contains(row) {
                             return None;
                         }
-                        complete.insert(AccessRamOrigin::PrivateEntry {
+                        complete.push(AccessRamOrigin::PrivateEntry {
                             input: row.clone(),
                             carrier: parameter.structural_type,
                         });
@@ -334,21 +364,16 @@ impl<'a> AccessRamOriginAnalysis<'a> {
                     let DescriptorDefinition::Parameter { .. } = parameter.definition else {
                         return None;
                     };
-                    let callers = self
-                        .graph
-                        .iter()
-                        .filter(|caller| self.reachable.binary_search(&caller.id).is_ok())
-                        .flat_map(|caller| {
-                            caller
-                                .known_invocations()
-                                .filter(move |(_, call)| call.callee() == Some(machine))
-                                .map(move |(position, call)| (caller.id, *position, call.owner))
-                        })
-                        .collect::<Vec<_>>();
-                    if callers.is_empty() {
+                    let (caller_start, caller_end) = {
+                        let index = self.ensure_callers_by_callee();
+                        callee_caller_range(index, machine)
+                    };
+                    if caller_start == caller_end {
                         return None;
                     }
-                    for (caller, position, owner) in callers {
+                    for edge_index in caller_start..caller_end {
+                        let (_, caller, position, owner) =
+                            self.callers_by_callee.as_ref()?[edge_index];
                         // The symbolic result already records the actual
                         // source at this owner's prestate. Recursive
                         // incoming substitution needs no reread at the
@@ -356,19 +381,86 @@ impl<'a> AccessRamOriginAnalysis<'a> {
                         let actual = self
                             .analysis
                             .substitute_call_source_at(caller, position, owner, &incoming)?;
-                        complete.extend(self.resolve_origins(
+                        self.resolve_origins(
                             caller,
                             position,
                             Some(owner),
                             actual,
                             pending,
-                        )?);
+                            complete,
+                        )?;
                     }
                 }
                 _ => return None,
             }
             pending.pop();
         }
-        (!complete.is_empty()).then_some(complete)
+        (complete.len() > start_len).then_some(())
+    }
+}
+
+fn canonicalize_origins(mut origins: Vec<AccessRamOrigin>) -> Option<Vec<AccessRamOrigin>> {
+    if origins.is_empty() {
+        return None;
+    }
+    if origins.len() > 1 && !origins.windows(2).all(|pair| pair[0] < pair[1]) {
+        origins.sort();
+        origins.dedup();
+    }
+    Some(origins)
+}
+
+fn callee_caller_range(edges: &[CalleeCallerEdge], callee: MachineId) -> (usize, usize) {
+    let start = edges.partition_point(|&(edge_callee, _, _, _)| edge_callee < callee);
+    let mut end = start;
+    while end < edges.len() && edges[end].0 == callee {
+        end += 1;
+    }
+    (start, end)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::BlockId;
+
+    fn formation(machine: u64, op: u64, place: u64, carrier: u64) -> AccessRamOrigin {
+        AccessRamOrigin::Formation(AccessRamFormation {
+            machine: MachineId::new(machine).unwrap(),
+            operation: OperationId::new(op).unwrap(),
+            place: PlaceId::new(place).unwrap(),
+            carrier: StructuralTypeId::new(carrier).unwrap(),
+        })
+    }
+
+    #[test]
+    fn canonicalize_origins_sorts_dedups_and_rejects_empty() {
+        assert!(canonicalize_origins(Vec::new()).is_none());
+        let a = formation(1, 1, 1, 7);
+        let b = formation(2, 1, 1, 7);
+        let deduped = canonicalize_origins(vec![b.clone(), a.clone(), b.clone(), a.clone()])
+            .expect("non-empty origins must canonicalize");
+        assert_eq!(deduped, vec![a, b]);
+    }
+
+    #[test]
+    fn callee_caller_range_returns_exact_contiguous_slice() {
+        let m1 = MachineId::new(1).unwrap();
+        let m2 = MachineId::new(2).unwrap();
+        let m3 = MachineId::new(3).unwrap();
+        let m9 = MachineId::new(9).unwrap();
+        let pos = (BlockId::new(1).unwrap(), 0u32);
+        let owner = DescriptorInvocationOwner::Operation(OperationId::new(1).unwrap());
+        let mut edges = vec![
+            (m3, m1, pos, owner),
+            (m2, m1, pos, owner),
+            (m2, m3, pos, owner),
+            (m1, m3, pos, owner),
+        ];
+        edges.sort_unstable_by_key(|&(callee, _, _, _)| callee);
+        assert_eq!(callee_caller_range(&edges, m1), (0, 1));
+        assert_eq!(callee_caller_range(&edges, m2), (1, 3));
+        assert_eq!(callee_caller_range(&edges, m3), (3, 4));
+        assert_eq!(callee_caller_range(&edges, m9), (4, 4));
     }
 }

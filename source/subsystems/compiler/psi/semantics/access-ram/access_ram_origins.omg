@@ -35,7 +35,7 @@ machine find_accessor_prefix_step(
 ) -> PrefixMatch
     requires idx <= len
     requires len <= steps.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> PrefixMatch { found: false, prefix_len: 0u64 },
@@ -62,7 +62,6 @@ public machine select_descriptor_prefix(
     formal_type: u32
 ) -> PrefixMatch
     requires len <= steps.length
-    terminates?
 {
     let m: PrefixMatch = find_accessor_prefix_step(steps, 0u64, len, field_accessor);
     transition m.found && leaf_type == formal_type {
@@ -93,7 +92,6 @@ machine bit_is_set(
     bit: u64
 ) -> bool
     requires bit < 64u64
-    terminates?
 {
     ((mask >> bit) & 1u64) == 1u64
 }
@@ -108,7 +106,7 @@ machine resolve_node_step(
     depth_left: u64
 ) -> OriginResolveResult
     requires node_idx < nodes.length
-    terminates?
+    terminates by depth_left
 {
     transition depth_left == 0u64 || node_idx >= 64u64 {
         true -> OriginResolveResult { status: ORIGIN_CYCLE, origin_kind: 0u8, carrier: 0u32 },
@@ -211,9 +209,7 @@ public machine resolve_origin_chain(
     start_idx: u64,
     entry_machine: u32,
     expected_carrier: u32
-) -> OriginResolveResult
-    terminates?
-{
+) -> OriginResolveResult {
     transition start_idx < nodes.length {
         false -> OriginResolveResult { status: ORIGIN_EMPTY, origin_kind: 0u8, carrier: 0u32 },
         true -> resolve_node_step(nodes, start_idx, entry_machine, expected_carrier, 0u64, 64u64)
