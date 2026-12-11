@@ -408,12 +408,14 @@ impl TerminalExecution<'_> {
                 ByteSequenceBinding::MutableOwner { home: ByteOwnerHome::Storage(candidate), .. }
                     if candidate == &home)
         };
-        let owned_places = self
+        let mut owned_places = self
             .live_affine_frontier
             .iter()
             .map(|entry| entry.place)
             .chain(self.live_claims.values().filter_map(|claim| claim.place))
-            .collect::<std::collections::BTreeSet<_>>();
+            .collect::<Vec<_>>();
+        owned_places.sort_unstable();
+        owned_places.dedup();
         let frame_has_loan =
             |bindings: &RuntimeRows<semantic_vocabulary::PlaceId, ByteSequenceBinding>,
              values: &RuntimeRows<semantic_vocabulary::PlaceId, TerminalStructuralValue>,
@@ -431,7 +433,7 @@ impl TerminalExecution<'_> {
                             "activation release current descriptor mismatch",
                         ));
                     }
-                    if honor_retired && !owned_places.contains(place) {
+                    if honor_retired && owned_places.binary_search(place).is_err() {
                         continue;
                     }
                     if current != &selected {

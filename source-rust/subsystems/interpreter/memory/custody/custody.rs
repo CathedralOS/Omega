@@ -301,9 +301,7 @@ use crate::engine::scalar_operations::terminal_scalar_belongs_to_type;
 use crate::storage::reference;
 use crate::storage::runtime_rows::RuntimeRows;
 use build_model::accounting::EvaluationInvocationAccount;
-use semantic_vocabulary::{
-    ClaimId, PlaceId, ScalarType, StructuralFieldId, StructuralTypeId,
-};
+use semantic_vocabulary::{ClaimId, PlaceId, ScalarType, StructuralFieldId, StructuralTypeId};
 use std::collections::{BTreeMap, BTreeSet};
 use terminal_psi::TerminalMachine;
 use terminal_psi::{
@@ -1006,7 +1004,7 @@ pub(crate) fn transfer_claims(
     {
         return Err(TerminalInterpretError::ClaimTransferMismatch);
     }
-    let mut expected_by_argument = BTreeMap::<u32, Vec<&EntryClaim>>::new();
+    let mut expected_by_argument: Vec<Vec<&EntryClaim>> = vec![Vec::new(); callee_parameters.len()];
     for entry_claim in callee_entry_claims {
         let (index, parameter) = callee_parameters
             .iter()
@@ -1027,15 +1025,14 @@ pub(crate) fn transfer_claims(
         )? {
             continue;
         }
-        expected_by_argument
-            .entry(index as u32)
-            .or_default()
-            .push(entry_claim);
+        expected_by_argument[index].push(entry_claim);
     }
-    let mut actual_by_argument = BTreeMap::<u32, Vec<&ClaimTransfer>>::new();
+    let mut actual_by_argument: Vec<Vec<&ClaimTransfer>> =
+        vec![Vec::new(); callee_parameters.len()];
     for transfer in transfers {
+        let arg_index = transfer.argument_index as usize;
         let parameter = callee_parameters
-            .get(transfer.argument_index as usize)
+            .get(arg_index)
             .ok_or(TerminalInterpretError::ClaimTransferMismatch)?;
         if !callee_entry_claims
             .iter()
@@ -1060,24 +1057,28 @@ pub(crate) fn transfer_claims(
         if !caller_claims.contains_key(&transfer.claim) {
             return Err(TerminalInterpretError::ClaimTransferMismatch);
         }
-        actual_by_argument
-            .entry(transfer.argument_index)
-            .or_default()
-            .push(transfer);
+        actual_by_argument[arg_index].push(transfer);
     }
-    if expected_by_argument.keys().ne(actual_by_argument.keys()) {
+    if expected_by_argument
+        .iter()
+        .zip(&actual_by_argument)
+        .any(|(expected, actual)| expected.is_empty() != actual.is_empty())
+    {
         return Err(TerminalInterpretError::ClaimTransferMismatch);
     }
 
     let mut remaining = caller_claims.clone();
     let mut callee_claims = crate::SortedIdMap::new();
-    for (argument_index, expected) in expected_by_argument {
-        let actual = &actual_by_argument[&argument_index];
+    for (argument_index, expected) in expected_by_argument.into_iter().enumerate() {
+        let actual = &actual_by_argument[argument_index];
+        if expected.is_empty() {
+            continue;
+        }
         if actual.len() != expected.len() {
             return Err(TerminalInterpretError::ClaimTransferMismatch);
         }
-        let caller_place = caller_arguments[argument_index as usize].place;
-        let argument_path = &caller_arguments[argument_index as usize].path;
+        let caller_place = caller_arguments[argument_index].place;
+        let argument_path = &caller_arguments[argument_index].path;
         let mut unmatched = expected;
         for transfer in actual {
             let caller_claim = remaining
@@ -1099,7 +1100,7 @@ pub(crate) fn transfer_claims(
                 .ok_or(TerminalInterpretError::ClaimTransferMismatch)?;
             let entry_claim = unmatched.swap_remove(position);
             let parameter = callee_parameters
-                .get(argument_index as usize)
+                .get(argument_index)
                 .ok_or(TerminalInterpretError::ClaimTransferMismatch)?;
             if callee_claims
                 .insert(

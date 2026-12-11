@@ -213,13 +213,14 @@ impl TerminalExecution<'_> {
                 parameter.multiplicity,
                 &mut identity_cursor,
             )?;
-            let expected_claims = if index == 0 {
-                BTreeSet::from([backing_path.clone()])
-            } else {
-                BTreeSet::from([Vec::<StructuralPathSegment>::new()])
-            };
-            let actual_claims: BTreeSet<_> = retained.claim_paths.iter().cloned().collect();
-            if actual_claims != expected_claims {
+            let expected_claim: &[StructuralPathSegment] =
+                if index == 0 { &backing_path } else { &[] };
+            if retained.claim_paths.is_empty()
+                || retained
+                    .claim_paths
+                    .iter()
+                    .any(|path| path.as_slice() != expected_claim)
+            {
                 return Err(TerminalInterpretError::ClaimTransferMismatch);
             }
         }
