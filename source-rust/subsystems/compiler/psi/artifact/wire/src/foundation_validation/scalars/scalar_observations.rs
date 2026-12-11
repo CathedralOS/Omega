@@ -56,6 +56,7 @@ pub(crate) fn machine(
             &value,
         )?;
     }
+    let mut scratch_scalars = Vec::new();
     for operation in machine.operations() {
         use terminal_psi::OperationKind;
         let (arguments, routes): (&[ScalarTerm], &[terminal_psi::CrashRouteBucket]) =
@@ -91,12 +92,11 @@ pub(crate) fn machine(
                 } => (&[], crash_continuations),
                 _ => (&[], &[]),
             };
-        validate_terms(
-            module,
-            arguments.iter().map(|term| (term, false)).collect(),
-            &root,
-            &value,
-        )?;
+        if !arguments.is_empty() {
+            scratch_scalars.clear();
+            scratch_scalars.extend(arguments.iter().map(|term| (term, false)));
+            validate_terms_in_place(module, &mut scratch_scalars, &root, &value)?;
+        }
         for route in routes.iter().flat_map(|row| &row.alternatives) {
             if let terminal_psi::CrashRouteGuard::Predicate(predicate) = route {
                 validate(
@@ -112,16 +112,12 @@ pub(crate) fn machine(
     for block in &machine.blocks {
         use terminal_psi::Terminator;
         if let Some(invocation) = block.terminator.module_invocation() {
-            validate_terms(
-                module,
-                invocation
-                    .erased_arguments
-                    .iter()
-                    .map(|term| (term, false))
-                    .collect(),
-                &root,
-                &value,
-            )?;
+            if !invocation.erased_arguments.is_empty() {
+                scratch_scalars.clear();
+                scratch_scalars
+                    .extend(invocation.erased_arguments.iter().map(|term| (term, false)));
+                validate_terms_in_place(module, &mut scratch_scalars, &root, &value)?;
+            }
             for route in invocation
                 .crash_continuations
                 .iter()
@@ -138,19 +134,31 @@ pub(crate) fn machine(
                 }
             }
         }
-        let arguments = match &block.terminator {
+        match &block.terminator {
             Terminator::Jump {
                 erased_arguments, ..
-            } => erased_arguments.iter().collect(),
+            } if !erased_arguments.is_empty() => {
+                scratch_scalars.clear();
+                scratch_scalars.extend(erased_arguments.iter().map(|term| (term, false)));
+                validate_terms_in_place(module, &mut scratch_scalars, &root, &value)?;
+            }
             Terminator::Conditional {
                 when_true,
                 when_false,
                 ..
-            } => when_true
-                .erased_arguments
-                .iter()
-                .chain(&when_false.erased_arguments)
-                .collect(),
+            } if !when_true.erased_arguments.is_empty()
+                || !when_false.erased_arguments.is_empty() =>
+            {
+                scratch_scalars.clear();
+                scratch_scalars.extend(
+                    when_true
+                        .erased_arguments
+                        .iter()
+                        .chain(&when_false.erased_arguments)
+                        .map(|term| (term, false)),
+                );
+                validate_terms_in_place(module, &mut scratch_scalars, &root, &value)?;
+            }
             Terminator::Crash { site_guard, .. } => {
                 for predicate in site_guard {
                     validate(
@@ -161,16 +169,9 @@ pub(crate) fn machine(
                         &value,
                     )?;
                 }
-                Vec::new()
             }
-            _ => Vec::new(),
-        };
-        validate_terms(
-            module,
-            arguments.into_iter().map(|term| (term, false)).collect(),
-            &root,
-            &value,
-        )?;
+            _ => {}
+        }
     }
     Ok(())
 }
@@ -180,11 +181,12 @@ pub(crate) fn boundary(
     boundary: &BoundaryMachineDeclaration,
 ) -> Result<(), CodecError> {
     let input_place = |place| {
-        boundary
-            .structural_parameters
-            .iter()
-            .find(|p| p.place == place && p.access != StructuralAccess::WriteOnlyBorrow)
-            .map(|p| p.structural_type)
+        terminal_psi::StructuralParameterDeclaration::find_by_place(
+            &boundary.structural_parameters,
+            place,
+        )
+        .filter(|p| p.access != StructuralAccess::WriteOnlyBorrow)
+        .map(|p| p.structural_type)
     };
     let input_value = |id: ValueId| {
         let position = usize::try_from(id.get()).ok()?.checked_sub(1)?;
@@ -247,6 +249,12 @@ pub(in crate::foundation_validation) fn validate_with_returned_stores(
     root_type: &impl Fn(PlaceId) -> Option<StructuralTypeId>,
     value_type: &impl Fn(ValueId) -> Option<ScalarType>,
 ) -> Result<(), CodecError> {
+    if matches!(
+        proposition,
+        Proposition::Truth | Proposition::Falsehood | Proposition::Atom(_)
+    ) {
+        return Ok(());
+    }
     let module = analyses.module();
     let mut propositions = vec![proposition];
     let mut scalars = Vec::new();
@@ -337,9 +345,10 @@ pub(in crate::foundation_validation) fn validate_with_returned_stores(
             {
                 // The value a callee stored is observable when the caller regains
                 // its storage. Only this equality can use the write-only root.
-                validate_terms(
+                let mut stored_scalars = vec![(a, false), (b, false)];
+                validate_terms_in_place(
                     module,
-                    vec![(a, false), (b, false)],
+                    &mut stored_scalars,
                     &|root| {
                         if root == place {
                             Some(ty)
@@ -374,7 +383,10 @@ pub(in crate::foundation_validation) fn validate_with_returned_stores(
             _ => {}
         }
     }
-    validate_terms(module, scalars, root_type, value_type)
+    if scalars.is_empty() {
+        return Ok(());
+    }
+    validate_terms_in_place(module, &mut scalars, root_type, value_type)
 }
 
 fn stored_scalar(
@@ -436,12 +448,13 @@ fn stored_scalar(
     covers_field.then_some((*root, formal.structural_type))
 }
 
-fn validate_terms(
+fn validate_terms_in_place(
     module: &TerminalModule,
-    mut scalars: Vec<(&ScalarTerm, bool)>,
+    scalars: &mut Vec<(&ScalarTerm, bool)>,
     root_type: &impl Fn(PlaceId) -> Option<StructuralTypeId>,
     value_type: &impl Fn(ValueId) -> Option<ScalarType>,
 ) -> Result<(), CodecError> {
+    let mut projections = Vec::new();
     while let Some((term, selector)) = scalars.pop() {
         if let ScalarTerm::Application {
             application,
@@ -465,27 +478,25 @@ fn validate_terms(
                 return malformed("scalar field predicate has no readable declared root");
             };
             let types = &module.types.structural_types;
-            let mut projections = path
-                .iter()
-                .cloned()
-                .map(ScalarReadProjection::from)
-                .collect::<Vec<_>>();
-            let mut closed_array_extent = false;
-            if matches!(term, ScalarTerm::ViewExtent { .. }) {
-                closed_array_extent = matches!(
+            let is_view_extent = matches!(term, ScalarTerm::ViewExtent { .. });
+            let closed_array_extent = is_view_extent
+                && matches!(
                     canonical_structural_path_tip(types.iter(), root, path).map(|row| &row.shape),
                     Some(StructuralTypeShape::FixedArray {
                         length: ArrayExtent::Literal(_),
                         ..
                     })
                 );
-                projections.push(ScalarReadProjection::Extent);
-            }
             let actual = if closed_array_extent {
                 IntegerType::new(IntegerSign::Unsigned, 64)
                     .ok()
                     .map(ScalarType::Integer)
             } else {
+                projections.clear();
+                projections.extend(path.iter().copied().map(ScalarReadProjection::from));
+                if is_view_extent {
+                    projections.push(ScalarReadProjection::Extent);
+                }
                 structural_read_scalar_type(types.iter(), root, &projections)
             };
             if actual != Some(term.scalar_type()) {
