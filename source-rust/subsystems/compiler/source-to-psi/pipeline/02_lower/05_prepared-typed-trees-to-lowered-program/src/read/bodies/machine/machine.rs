@@ -229,22 +229,36 @@ struct PreparedFormalValues {
 
 impl PreparedFormalValues {
     fn matches(&self, signature: &Signature) -> bool {
+        if self.shapes.len() != signature.parameters.len()
+            || self.result != signature.result.and_then(ValueType::declared).is_some()
+        {
+            return false;
+        }
+        if self.shapes.is_empty() {
+            return true;
+        }
+        let mut needs_values = false;
+        for (position, (shape, value_type)) in
+            self.shapes.iter().zip(&signature.parameters).enumerate()
+        {
+            if shape.declared != value_type.declared().is_some()
+                || shape.erased != signature.is_erased(position)
+                || shape.borrowed != signature.borrowed(position).is_some()
+            {
+                return false;
+            }
+            if !shape.erased {
+                needs_values = true;
+            }
+        }
+        if !needs_values {
+            return true;
+        }
         let typed = signature.formal_values();
-        self.shapes.len() == signature.parameters.len()
-            && self
-                .shapes
-                .iter()
-                .zip(&signature.parameters)
-                .enumerate()
-                .all(|(position, (shape, value_type))| {
-                    shape.declared == value_type.declared().is_some()
-                        && shape.erased == signature.is_erased(position)
-                        && shape.borrowed == signature.borrowed(position).is_some()
-                        // Only runtime IDs prepare width and extent binders. The typed
-                        // referent schema determines how many proof values follow.
-                        && (shape.erased || self.values[position] == typed[position])
-                })
-            && self.result == signature.result.and_then(ValueType::declared).is_some()
+        self.shapes
+            .iter()
+            .enumerate()
+            .all(|(position, shape)| shape.erased || self.values[position] == typed[position])
     }
 }
 
@@ -370,11 +384,11 @@ impl Program<'_> {
         let ValueType::Record(record, record_qualification, regions) = ty else {
             return Ok(ty);
         };
-        let crate::body::StorageShape::FixedArray {
+        let &crate::body::StorageShape::FixedArray {
             element,
             qualification,
             length: terminal_psi::ArrayExtent::Parameter { owner, value },
-        } = self.data_type(id, record)?.shape.clone()
+        } = &self.data_type(id, record)?.shape
         else {
             return Ok(ty);
         };
@@ -398,8 +412,11 @@ impl Program<'_> {
                 self.callback_subject_type(id, signature, position, formal)?
             {
                 scalars += 1;
-                if ValueId::new(scalars) == Some(value) && position >= formal_count {
-                    enclosing = Some(position - formal_count);
+                if scalars == value.get() {
+                    if position >= formal_count {
+                        enclosing = Some(position - formal_count);
+                    }
+                    break;
                 }
             }
         }
@@ -476,7 +493,9 @@ fn callback_result_relation_statement(
         return Ok(None);
     }
     let defect = |what| foreign(id, what);
-    let mut values = Vec::new();
+    let mut values = Vec::with_capacity(
+        signature.parameters.len() + usize::from(signature.result.is_some()) + 2,
+    );
     let mut scalar_count = 0u64;
     let mut place_count = 0u64;
     for (position, &ty) in signature.parameters.iter().enumerate() {

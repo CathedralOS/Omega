@@ -122,10 +122,11 @@ impl<'t> Program<'t> {
         bound: &[(SymbolHandle, semantic_vocabulary::ScalarTerm)],
     ) -> Checked<(Signature, MachineNames)> {
         let typed = self.typed;
-        let mut parameters = Vec::with_capacity(formals.len());
+        let total_formals = formals.len() + binders.len();
+        let mut parameters = Vec::with_capacity(total_formals);
         let mut erased = Vec::new();
         let mut borrowed = Vec::new();
-        let mut slots = Vec::with_capacity(formals.len());
+        let mut slots = Vec::with_capacity(total_formals);
         for (position, formal) in formals.iter().enumerate() {
             let (value_type, is_erased, reference) = self.formal(id, formal)?;
             parameters.push(value_type);
@@ -599,19 +600,28 @@ impl<'t> Program<'t> {
                 ));
             }
         };
-        let authored = requires.clone();
-        let requires = canonical::clauses(requires, Repeated::Merge, id)?;
-        // Reorder clause text to match canonicalized `requires` order.
-        let requires_text = requires
-            .iter()
-            .map(|clause| {
-                authored
+        let (requires, requires_text) = if requires.is_empty() {
+            (requires, requires_text)
+        } else {
+            let authored = requires.clone();
+            let requires = canonical::clauses(requires, Repeated::Merge, id)?;
+            let requires_text = if requires == authored {
+                requires_text
+            } else {
+                // Reorder clause text to match canonicalized `requires` order.
+                requires
                     .iter()
-                    .position(|candidate| candidate == clause)
-                    .and_then(|position| requires_text.get(position).cloned())
-                    .unwrap_or_default()
-            })
-            .collect();
+                    .map(|clause| {
+                        authored
+                            .iter()
+                            .position(|candidate| candidate == clause)
+                            .and_then(|position| requires_text.get(position).cloned())
+                            .unwrap_or_default()
+                    })
+                    .collect()
+            };
+            (requires, requires_text)
+        };
         if let Some(machine) = self.reading_template.take() {
             let body = self.template_body(id, &required, machine)?;
             self.template_bodies.push((id, body));
@@ -746,70 +756,76 @@ impl<'t> Program<'t> {
         {
             return Ok(true);
         }
-        let mut conjuncts = vec![expression];
-        let mut stated = Vec::new();
-        while let Some(conjunct) = conjuncts.pop() {
-            if conjunct.is_valid()
-                && let ExpressionNode::Binary(binary) = table.expression(conjunct)
-                && binary.operator == BinaryOperator::And
-                && self.clause_truth(conjunct).is_none()
-            {
-                conjuncts.push(binary.right);
-                conjuncts.push(binary.left);
-                continue;
-            }
-            stated.push(conjunct);
-        }
-        let mut nothing = true;
-        for conjunct in stated {
-            let text = || table.display_name(conjunct);
-            let at = || crate::SourceOrigin::of(table.source_span(conjunct));
-            match self.clause_truth(conjunct) {
-                Some(TypeTruth::Known(true)) => {}
-                Some(TypeTruth::Known(false)) if requirement && !self.premise_reading => {
-                    return Err(crate::reject(
-                        id,
-                        at(),
-                        format!(
-                            "the type arguments of this application do not meet its \
+        let check_conjunct =
+            |conjunct: crate::source_state::expression::ExpressionHandle| -> Checked<bool> {
+                let text = || table.display_name(conjunct);
+                let at = || crate::SourceOrigin::of(table.source_span(conjunct));
+                match self.clause_truth(conjunct) {
+                    Some(TypeTruth::Known(true)) => Ok(true),
+                    Some(TypeTruth::Known(false)) if requirement && !self.premise_reading => {
+                        Err(crate::reject(
+                            id,
+                            at(),
+                            format!(
+                                "the type arguments of this application do not meet its \
                              requirement `{}`: an application outside what its declaration \
                              admits is rejected, whatever value it is given",
-                            text()
-                        ),
-                    ));
-                }
-                Some(TypeTruth::Known(false)) => {
-                    return Err(crate::reject(
+                                text()
+                            ),
+                        ))
+                    }
+                    Some(TypeTruth::Known(false)) => Err(crate::reject(
                         id,
                         at(),
                         "type equation that is false for this application",
-                    ));
-                }
-                Some(TypeTruth::Open) if requirement && !self.premise_reading => {
-                    return Err(crate::reject(
-                        id,
-                        at(),
-                        format!(
-                            "the generic body does not establish the requirement `{}` for its \
+                    )),
+                    Some(TypeTruth::Open) if requirement && !self.premise_reading => {
+                        Err(crate::reject(
+                            id,
+                            at(),
+                            format!(
+                                "the generic body does not establish the requirement `{}` for its \
                              type parameter: its own requirements do not state that integer \
                              carrier family",
-                            text()
-                        ),
-                    ));
-                }
-                Some(TypeTruth::Open) if requirement => {
-                    return Err(refuse_at(
+                                text()
+                            ),
+                        ))
+                    }
+                    Some(TypeTruth::Open) if requirement => Err(refuse_at(
                         id,
                         Unserved::Contract("integer carrier premise that is not a conjunction"),
-                    ));
-                }
-                Some(TypeTruth::Open) => {
-                    return Err(refuse_at(
+                    )),
+                    Some(TypeTruth::Open) => Err(refuse_at(
                         id,
                         Unserved::Contract(crate::read::types::OPEN_CARRIER_FAMILY),
-                    ));
+                    )),
+                    None => Ok(false),
                 }
-                None => nothing = false,
+            };
+        let is_splittable_and = |expr: crate::source_state::expression::ExpressionHandle| {
+            if expr.is_valid()
+                && let ExpressionNode::Binary(binary) = table.expression(expr)
+                && binary.operator == BinaryOperator::And
+                && self.clause_truth(expr).is_none()
+            {
+                Some((binary.left, binary.right))
+            } else {
+                None
+            }
+        };
+        let Some((left, right)) = is_splittable_and(expression) else {
+            return check_conjunct(expression);
+        };
+        let mut conjuncts = vec![right, left];
+        let mut nothing = true;
+        while let Some(conjunct) = conjuncts.pop() {
+            if let Some((inner_left, inner_right)) = is_splittable_and(conjunct) {
+                conjuncts.push(inner_right);
+                conjuncts.push(inner_left);
+                continue;
+            }
+            if !check_conjunct(conjunct)? {
+                nothing = false;
             }
         }
         Ok(nothing)
@@ -1002,14 +1018,20 @@ impl<'t> Program<'t> {
                 .ok_or_else(|| foreign(id, "referent type without an identity"))?,
             ),
         };
-        let outer = match ordinary_region {
-            Some(region) => region,
-            None => *self
-                .region_tuple(value_type.regions())
-                .first()
-                .ok_or_else(|| foreign(id, "view without its outer loan region"))?,
+        let regions = match ordinary_region {
+            Some(region) => self.intern_regions(vec![region]),
+            None => {
+                let tuple = self.region_tuple(value_type.regions());
+                match tuple {
+                    [_] => value_type.regions(),
+                    [outer, ..] => {
+                        let outer = *outer;
+                        self.intern_regions(vec![outer])
+                    }
+                    [] => return Err(foreign(id, "view without its outer loan region")),
+                }
+            }
         };
-        let regions = self.intern_regions(vec![outer]);
         Ok((
             value_type,
             erased,
@@ -1048,20 +1070,29 @@ impl<'t> Program<'t> {
         id: MachineId,
         mut handle: TypeReferenceHandle,
     ) -> Checked<TypeReferenceHandle> {
-        let mut visiting = Vec::new();
+        let table = &self.typed.type_reference_table;
+        if !table.contains_type_reference(handle) {
+            return Err(foreign(id, "invalid constrained storage carrier"));
+        }
+        let first = handle;
+        let TypeReferenceNode::Constrained { base_type, .. } = table.type_reference(handle) else {
+            return Ok(handle);
+        };
+        handle = *base_type;
+        if !table.contains_type_reference(handle) || handle == first {
+            return Err(foreign(id, "invalid constrained storage carrier"));
+        }
+        let TypeReferenceNode::Constrained { base_type, .. } = table.type_reference(handle) else {
+            return Ok(handle);
+        };
+        let mut visiting = vec![first, handle];
+        handle = *base_type;
         loop {
-            if !self
-                .typed
-                .type_reference_table
-                .contains_type_reference(handle)
-                || visiting.contains(&handle)
-            {
+            if !table.contains_type_reference(handle) || visiting.contains(&handle) {
                 return Err(foreign(id, "invalid constrained storage carrier"));
             }
-            visiting.push(handle);
-            if let TypeReferenceNode::Constrained { base_type, .. } =
-                self.typed.type_reference_table.type_reference(handle)
-            {
+            if let TypeReferenceNode::Constrained { base_type, .. } = table.type_reference(handle) {
+                visiting.push(handle);
                 handle = *base_type;
             } else {
                 return Ok(handle);
