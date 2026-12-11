@@ -24,7 +24,7 @@ pub(super) fn encode_package_key(
 ) -> Result<(), CanonicalSourceClosureSubjectError> {
     validate_package_key(key, maximum_identity_bytes)?;
     encoder.bytes_bounded(key.name().as_str().as_bytes(), maximum_identity_bytes)?;
-    encode_source_lineage(encoder, key.source_lineage(), maximum_identity_bytes)
+    encode_source_lineage_validated(encoder, key.source_lineage(), maximum_identity_bytes)
 }
 
 pub(super) fn encode_source_lineage(
@@ -33,6 +33,14 @@ pub(super) fn encode_source_lineage(
     maximum_identity_bytes: usize,
 ) -> Result<(), CanonicalSourceClosureSubjectError> {
     validate_source_lineage(lineage, maximum_identity_bytes)?;
+    encode_source_lineage_validated(encoder, lineage, maximum_identity_bytes)
+}
+
+fn encode_source_lineage_validated(
+    encoder: &mut Encoder,
+    lineage: &SourceLineage,
+    maximum_identity_bytes: usize,
+) -> Result<(), CanonicalSourceClosureSubjectError> {
     match lineage {
         SourceLineage::GitHub(lineage) => {
             encoder.byte(0);

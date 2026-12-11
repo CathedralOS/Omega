@@ -53,7 +53,7 @@ impl<'budget> Encoder<'budget> {
     }
 
     pub(super) fn fixed(&mut self, bytes: &[u8]) {
-        if self.failed {
+        if self.failed || bytes.is_empty() {
             return;
         }
         let Some(required) = self
@@ -115,7 +115,9 @@ impl<'budget> Encoder<'budget> {
             ));
         }
         self.count(value.len())?;
-        self.fixed(value);
+        if !value.is_empty() {
+            self.fixed(value);
+        }
         Ok(())
     }
 

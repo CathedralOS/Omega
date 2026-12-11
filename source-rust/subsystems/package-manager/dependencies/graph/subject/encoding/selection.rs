@@ -309,8 +309,16 @@ fn encode_reach(
     reach: &semantic_vocabulary::dependency_reach::DependencyReach,
     limits: CanonicalSourceClosureSubjectLimits,
 ) -> Result<(), CanonicalSourceClosureSubjectError> {
-    encoder.count(reach.services().count())?;
-    for service in reach.services() {
+    let services = reach.services();
+    let count = match services.size_hint() {
+        (lower, Some(upper)) if lower == upper => lower,
+        _ => reach.services().count(),
+    };
+    encoder.count(count)?;
+    if count == 0 {
+        return Ok(());
+    }
+    for service in services {
         encoder.bytes_bounded(service.as_bytes(), limits.maximum_identity_bytes)?;
     }
     Ok(())

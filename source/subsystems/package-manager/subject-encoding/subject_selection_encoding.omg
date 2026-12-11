@@ -1,0 +1,372 @@
+// 1:1 Omega port of `dependencies/graph/subject/encoding/selection.rs`:
+// - Subject envelope header (magic + version 13 LE + target profile)
+// - Root selection, package selection, package navigation, optional alias,
+//   dependency request, exact-size reach encoding (with count==0 fast path),
+//   and complete subject envelope assembly
+
+use framing_and_source.omg as fs;
+
+public const SUBJECT_ENCODING_VERSION: u16 = 13u16;
+
+// Root request wire tags (exact match to encoding/selection.rs)
+public const TAG_ROOT_GIT: u8 = 0u8;
+public const TAG_ROOT_WORKSPACE_MEMBER: u8 = 1u8;
+public const TAG_ROOT_EXTERNAL_LOCAL: u8 = 2u8;
+public const TAG_ROOT_BUNDLED: u8 = 3u8;
+
+// Dependency request wire tags (exact match to encoding/selection.rs)
+public const TAG_DEP_PATH: u8 = 0u8;
+public const TAG_DEP_GIT: u8 = 1u8;
+public const TAG_DEP_BUNDLED: u8 = 2u8;
+
+public data EncLimits [copy] {
+    maximum_record_bytes: u64;
+    maximum_identity_bytes: u64;
+    maximum_request_bytes: u64;
+}
+
+public data EncPackageSelection [copy] {
+    is_named: bool;
+    name_len: u64;
+    name_fill: u8;
+}
+
+public data EncNavigation [copy] {
+    is_member: bool;
+    path_len: u64;
+    path_fill: u8;
+}
+
+public data EncDepRequest [copy] {
+    tag: u8;
+    has_alias: bool;
+    alias_len: u64;
+    alias_fill: u8;
+    primary_len: u64;
+    primary_fill: u8;
+    secondary_len: u64;
+    secondary_fill: u8;
+    selection: EncPackageSelection;
+}
+
+public data EncRootSelection [copy] {
+    request_tag: u8;
+    role_tag: u8;
+    primary_len: u64;
+    primary_fill: u8;
+    secondary_len: u64;
+    secondary_fill: u8;
+    digest_byte: u8;
+    ws_root_lineage: |fs|::EncSourceLineage;
+    selection: EncPackageSelection;
+    selected: |fs|::EncSourceIdentity;
+}
+
+public machine encode_optional_alias(
+    enc: @mutable |fs|::BoundedEncoder,
+    has_alias: bool,
+    alias_len: u64,
+    alias_fill: u8,
+    max_id: u64
+) -> u64 {
+    transition (has_alias) {
+        true -> {
+            _ = |fs|::encoder_byte(enc, 1u8);
+            |fs|::encoder_bytes_bounded(enc, alias_len, alias_fill, max_id)
+        },
+        false -> {
+            _ = |fs|::encoder_byte(enc, 0u8);
+            |fs|::ENC_OK
+        }
+    }
+}
+
+public machine encode_package_selection(
+    enc: @mutable |fs|::BoundedEncoder,
+    sel: EncPackageSelection,
+    max_id: u64
+) -> u64 {
+    transition (sel.is_named) {
+        true -> {
+            _ = |fs|::encoder_byte(enc, 1u8);
+            |fs|::encoder_bytes_bounded(enc, sel.name_len, sel.name_fill, max_id)
+        },
+        false -> {
+            _ = |fs|::encoder_byte(enc, 0u8);
+            |fs|::ENC_OK
+        }
+    }
+}
+
+public machine encode_package_navigation(
+    enc: @mutable |fs|::BoundedEncoder,
+    nav: EncNavigation,
+    max_req: u64
+) -> u64 {
+    transition (nav.is_member) {
+        true -> {
+            _ = |fs|::encoder_byte(enc, 1u8);
+            |fs|::encoder_bytes_bounded(enc, nav.path_len, nav.path_fill, max_req)
+        },
+        false -> {
+            _ = |fs|::encoder_byte(enc, 0u8);
+            |fs|::ENC_OK
+        }
+    }
+}
+
+machine encode_reach_services_loop(
+    enc: @mutable |fs|::BoundedEncoder,
+    service_lens: @[u64; 8],
+    idx: u64,
+    count: u64,
+    rem: u64,
+    max_id: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < count && idx < 8u64) {
+        true -> {
+            let slen: u64 = service_lens[idx];
+            let rb: u64 = |fs|::encoder_bytes_bounded(enc, slen, 83u8, max_id);
+            transition (rb != |fs|::ENC_OK) {
+                true -> {
+                    rb
+                },
+                false -> {
+                    encode_reach_services_loop(enc, service_lens, idx + 1u64, count, rem - 1u64, max_id)
+                }
+            }
+        },
+        false -> {
+            |fs|::ENC_OK
+        }
+    }
+}
+
+// Mirrors backported Rust optimization: uses O(1) exact count and short-circuits when count == 0.
+public machine encode_reach(
+    enc: @mutable |fs|::BoundedEncoder,
+    service_lens: @[u64; 8],
+    service_count: u64,
+    max_id: u64
+) -> u64 {
+    let rc: u64 = |fs|::encoder_count(enc, service_count);
+    transition (rc != |fs|::ENC_OK) {
+        true -> {
+            rc
+        },
+        false -> {
+            transition (service_count == 0u64) {
+                true -> {
+                    |fs|::ENC_OK
+                },
+                false -> {
+                    encode_reach_services_loop(enc, service_lens, 0u64, service_count, 8u64, max_id)
+                }
+            }
+        }
+    }
+}
+
+public machine encode_dependency_request(
+    enc: @mutable |fs|::BoundedEncoder,
+    req: EncDepRequest,
+    limits: EncLimits
+) -> u64 {
+    let t: u8 = req.tag;
+    _ = |fs|::encoder_byte(enc, t);
+    let ra: u64 = encode_optional_alias(enc, req.has_alias, req.alias_len, req.alias_fill, limits.maximum_identity_bytes);
+    transition (ra != |fs|::ENC_OK) {
+        true -> {
+            ra
+        },
+        false -> {
+            transition (t == TAG_DEP_BUNDLED) {
+                true -> {
+                    |fs|::encoder_bytes_bounded(enc, req.primary_len, req.primary_fill, limits.maximum_identity_bytes)
+                },
+                false -> {
+                    transition (t == TAG_DEP_PATH) {
+                        true -> {
+                            |fs|::encoder_bytes_bounded(enc, req.primary_len, req.primary_fill, limits.maximum_request_bytes)
+                        },
+                        false -> {
+                            let r0: u64 = |fs|::encoder_bytes_bounded(enc, req.primary_len, req.primary_fill, limits.maximum_request_bytes);
+                            transition (r0 != |fs|::ENC_OK) {
+                                true -> {
+                                    r0
+                                },
+                                false -> {
+                                    let r1: u64 = |fs|::encoder_bytes_bounded(enc, req.secondary_len, req.secondary_fill, limits.maximum_request_bytes);
+                                    transition (r1 != |fs|::ENC_OK) {
+                                        true -> {
+                                            r1
+                                        },
+                                        false -> {
+                                            encode_package_selection(enc, req.selection, limits.maximum_identity_bytes)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_root_selection(
+    enc: @mutable |fs|::BoundedEncoder,
+    root: EncRootSelection,
+    limits: EncLimits
+) -> u64 {
+    let t: u8 = root.request_tag;
+    let req_res: u64 = encode_root_request_body(enc, t, root, limits);
+    transition (req_res != |fs|::ENC_OK) {
+        true -> {
+            req_res
+        },
+        false -> {
+            _ = |fs|::encoder_byte(enc, root.role_tag);
+            |fs|::encode_source_identity(enc, root.selected, limits.maximum_identity_bytes)
+        }
+    }
+}
+
+machine encode_root_request_body(
+    enc: @mutable |fs|::BoundedEncoder,
+    t: u8,
+    root: EncRootSelection,
+    limits: EncLimits
+) -> u64 {
+    transition (t == TAG_ROOT_BUNDLED) {
+        true -> {
+            _ = |fs|::encoder_byte(enc, TAG_ROOT_BUNDLED);
+            |fs|::encoder_bytes_bounded(enc, root.primary_len, root.primary_fill, limits.maximum_identity_bytes)
+        },
+        false -> {
+            transition (t == TAG_ROOT_GIT) {
+                true -> {
+                    _ = |fs|::encoder_byte(enc, TAG_ROOT_GIT);
+                    let r0: u64 = |fs|::encoder_bytes_bounded(enc, root.primary_len, root.primary_fill, limits.maximum_request_bytes);
+                    transition (r0 != |fs|::ENC_OK) {
+                        true -> {
+                            r0
+                        },
+                        false -> {
+                            let r1: u64 = |fs|::encoder_bytes_bounded(enc, root.secondary_len, root.secondary_fill, limits.maximum_request_bytes);
+                            transition (r1 != |fs|::ENC_OK) {
+                                true -> {
+                                    r1
+                                },
+                                false -> {
+                                    encode_package_selection(enc, root.selection, limits.maximum_identity_bytes)
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (t == TAG_ROOT_WORKSPACE_MEMBER) {
+                        true -> {
+                            _ = |fs|::encoder_byte(enc, TAG_ROOT_WORKSPACE_MEMBER);
+                            let rl: u64 = |fs|::encode_source_lineage(enc, root.ws_root_lineage, limits.maximum_identity_bytes);
+                            transition (rl != |fs|::ENC_OK) {
+                                true -> {
+                                    rl
+                                },
+                                false -> {
+                                    let r0: u64 = |fs|::encoder_bytes_bounded(enc, root.primary_len, root.primary_fill, limits.maximum_request_bytes);
+                                    transition (r0 != |fs|::ENC_OK) {
+                                        true -> {
+                                            r0
+                                        },
+                                        false -> {
+                                            |fs|::encoder_bytes_bounded(enc, root.secondary_len, root.secondary_fill, limits.maximum_request_bytes)
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            _ = |fs|::encoder_byte(enc, TAG_ROOT_EXTERNAL_LOCAL);
+                            let r0: u64 = |fs|::encoder_bytes_bounded(enc, root.primary_len, root.primary_fill, limits.maximum_request_bytes);
+                            transition (r0 != |fs|::ENC_OK) {
+                                true -> {
+                                    r0
+                                },
+                                false -> {
+                                    _ = |fs|::encoder_fixed_fill(enc, 4u64, root.digest_byte);
+                                    |fs|::ENC_OK
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Writes magic prefix ("OMEGA-SUBJECT\0" compact header + version 13 LE + target + root + section counts).
+public machine encode_subject_envelope(
+    enc: @mutable |fs|::BoundedEncoder,
+    target_len: u64,
+    root: EncRootSelection,
+    pkg_count: u64,
+    dep_count: u64,
+    cat_count: u64,
+    limits: EncLimits
+) -> u64 {
+    // 6-byte magic signature 'O','M','E','G','A',0 + version 13u16 LE
+    _ = |fs|::encoder_byte(enc, 79u8);
+    _ = |fs|::encoder_byte(enc, 77u8);
+    _ = |fs|::encoder_byte(enc, 69u8);
+    _ = |fs|::encoder_byte(enc, 71u8);
+    _ = |fs|::encoder_byte(enc, 65u8);
+    _ = |fs|::encoder_byte(enc, 0u8);
+    _ = |fs|::encoder_u16_le(enc, SUBJECT_ENCODING_VERSION);
+    let rt: u64 = |fs|::encoder_bytes_bounded(enc, target_len, 84u8, limits.maximum_identity_bytes);
+    transition (rt != |fs|::ENC_OK) {
+        true -> {
+            rt
+        },
+        false -> {
+            let rr: u64 = encode_root_selection(enc, root, limits);
+            transition (rr != |fs|::ENC_OK) {
+                true -> {
+                    rr
+                },
+                false -> {
+                    let c0: u64 = |fs|::encoder_count(enc, pkg_count);
+                    transition (c0 != |fs|::ENC_OK) {
+                        true -> {
+                            c0
+                        },
+                        false -> {
+                            let c1: u64 = |fs|::encoder_count(enc, dep_count);
+                            transition (c1 != |fs|::ENC_OK) {
+                                true -> {
+                                    c1
+                                },
+                                false -> {
+                                    let c2: u64 = |fs|::encoder_count(enc, cat_count);
+                                    transition (c2 != |fs|::ENC_OK) {
+                                        true -> {
+                                            c2
+                                        },
+                                        false -> {
+                                            |fs|::encoder_check(enc)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
