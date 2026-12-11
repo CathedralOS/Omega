@@ -1082,7 +1082,7 @@ machine lower_contract_cmp(
     transition {
         after > 0 && after < 4092 && |lcor|::ctok_kind(ts, after) == |lex|::TOK_IN && |lcor|::ctok_kind(ts, after + 1) == |lex|::TOK_IDENT ->
             projected_membership(src, prog, ts, i, after, pos0, base, subst_did, subst_ca, res_vid, rval_sub, ir),
-        is_in_qvar -> do_in_qual_variant(src, prog, ts, i, pos0, base, subst_did, subst_ca, res_vid, ir),
+        is_in_qvar -> do_in_qual_variant(src, prog, ts, i, pos0, base, subst_did, subst_ca, res_vid, rval_sub, ir),
         is_in_var -> do_in_variant(src, prog, ts, i, pos0, base, subst_did, subst_ca, res_vid, rval_sub, ir),
         is_in_dom && i < 4092 -> do_in_dom_maybe_gen(src, prog, ts, i, pos0, base, subst_did, subst_ca, res_vid, rval_sub, ir),
         is_qual_pred -> do_qual_pred(src, prog, ts, i, qp_lp, pos0, base, subst_did, subst_ca, res_vid, rval_sub, ir),
@@ -1130,7 +1130,7 @@ machine lower_contract_cmp(
             true -> gt + 1,
             _ -> i + 3
         };
-        domain_membership(src, prog, ts, i, next_i, pos0, base, ds, dlen, subst_did, subst_ca, res_vid, rval_sub, ir)
+        domain_membership(src, prog, ts, i, next_i, pos0, base, ds, dlen, 0, subst_did, subst_ca, res_vid, rval_sub, ir)
         machine scan_gt_dom(
             ts: @|lex|::SmallTokenStream,
             cur: u64,
@@ -1184,7 +1184,7 @@ machine lower_contract_cmp(
         let tail: u64 = |lcor|::ctok_abs_start(ts, last, base);
         let len: u64 = |lcor|::ctok_len(ts, last);
         transition start <= tail && tail <= src.length && len <= src.length - tail && last < |lex|::TOK_LAST {
-            true -> domain_membership(src, prog, ts, i, last + 1, pos, base, start, tail + len - start, subst_did, subst_ca, res_vid, rval_sub, ir),
+            true -> domain_membership(src, prog, ts, i, last + 1, pos, base, start, tail + len - start, 0, subst_did, subst_ca, res_vid, rval_sub, ir),
             false -> |lcor|::err_expr_d(ir, 115, pos)
         }
     }
@@ -1198,6 +1198,7 @@ machine lower_contract_cmp(
         base: u64,
         name_start: u64,
         name_len: u64,
+        qualified_owner: u64,
         subst_did: u64,
         subst_ca: u64,
         res_vid: u64,
@@ -1230,12 +1231,21 @@ machine lower_contract_cmp(
             |fir|::is_borrow_type(ty) && subject.val_id < 1024 -> borrowed_carrier(prog, ir, subject.val_id),
             _ -> ty
         };
-        let scope_file: u64 = match subst_did > 0 && subst_did < |arena|::MAX_DECLS {
-            true -> prog.decls[subst_did].file_id,
+        let scope_file: u64 = match {
+            qualified_owner > 0 && qualified_owner < |arena|::MAX_DECLS -> prog.decls[qualified_owner].file_id,
+            subst_did > 0 && subst_did < |arena|::MAX_DECLS -> prog.decls[subst_did].file_id,
             _ -> prog.mods.active_fid
         };
         let bit: u8 = |fir|::lookup_domain_bit_in_file(src, prog, carrier, name_start, name_len, scope_file);
-        transition bit > 0 && bit < 64 {
+        let carrier_decl: u64 = |fir|::data_decl_id(carrier);
+        let owner_matches: bool = qualified_owner == 0 || carrier_decl == qualified_owner || (carrier_decl > 0 && carrier_decl < |arena|::MAX_DECLS
+            && prog.decls[carrier_decl].mono_origin_decl == qualified_owner);
+        let domain_decl: u64 = match bit > 0 && bit < 64 {
+            true -> prog.domains[bit as u64].decl_id,
+            _ -> 0
+        };
+        let file_matches: bool = qualified_owner == 0 || (domain_decl > 0 && domain_decl < |arena|::MAX_DECLS && prog.decls[domain_decl].file_id == scope_file);
+        transition owner_matches && file_matches && bit > 0 && bit < 64 {
             true -> check_carrier(src, prog, carrier, raw_ty, local, subject.val_id, bit, next_i, pos, ir),
             _ -> |lcor|::err_expr_d(ir, 115, pos)
         }
@@ -1607,6 +1617,7 @@ machine lower_contract_cmp(
         subst_did: u64,
         subst_ca: u64,
         res_vid: u64,
+        rval_sub: @|mcor|::TypeSubst,
         ir: @mutable |fir|::FlatIR
     ) -> |lcor|::ExprResult
         requires i < 4086
@@ -1630,8 +1641,14 @@ machine lower_contract_cmp(
             |lcor|::ctok_len(ts, i + 6),
             |arena|::DECL_DATA
         );
-        transition did > 0 && did < |arena|::MAX_DECLS && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) != 0 {
-            true -> resolve_sum_at(src, prog, ts, i, i + 8, pos0, base, did, subst_did, subst_ca, res_vid, ir),
+        let start: u64 = |lcor|::ctok_abs_start(ts, i + 2, base);
+        let tail: u64 = |lcor|::ctok_abs_start(ts, i + 8, base);
+        let len: u64 = |lcor|::ctok_len(ts, i + 8);
+        transition {
+            did > 0 && did < |arena|::MAX_DECLS && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) != 0 ->
+                resolve_sum_at(src, prog, ts, i, i + 8, pos0, base, did, subst_did, subst_ca, res_vid, ir),
+            did > 0 && did < |arena|::MAX_DECLS && start <= tail && tail <= src.length && len <= src.length - tail ->
+                domain_membership(src, prog, ts, i, i + 9, pos0, base, start, tail + len - start, did, subst_did, subst_ca, res_vid, rval_sub, ir),
             _ -> |lcor|::err_expr_d(ir, 115, pos0)
         }
     }
@@ -1852,7 +1869,7 @@ machine lower_contract_cmp(
             _ -> 0
         };
         transition d_e >= d_s && d_e > 0 {
-            true -> domain_membership(src, prog, ts, i, i + 5, pos0, base, d_s, d_e - d_s, subst_did, subst_ca, res_vid, rval_sub, ir),
+            true -> domain_membership(src, prog, ts, i, i + 5, pos0, base, d_s, d_e - d_s, 0, subst_did, subst_ca, res_vid, rval_sub, ir),
             _ -> |lcor|::err_expr_d(ir, 115, pos0)
         }
     }
