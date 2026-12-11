@@ -422,7 +422,32 @@ impl<K, V> FlatKeyMap<K, V> {
     pub(crate) fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.entries.iter().map(|(key, value)| (key, value))
+    }
 }
+
+impl<K: std::fmt::Debug, V: std::fmt::Debug> std::fmt::Debug for FlatKeyMap<K, V> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_map()
+            .entries(self.entries.iter().map(|(key, value)| (key, value)))
+            .finish()
+    }
+}
+
+impl<K: Eq + Hash, V: PartialEq> PartialEq for FlatKeyMap<K, V> {
+    fn eq(&self, other: &Self) -> bool {
+        self.entries.len() == other.entries.len()
+            && self
+                .entries
+                .iter()
+                .all(|(key, value)| other.get(key) == Some(value))
+    }
+}
+
+impl<K: Eq + Hash, V: Eq> Eq for FlatKeyMap<K, V> {}
 
 impl<K: Eq + Hash, V> FlatKeyMap<K, V> {
     #[inline]

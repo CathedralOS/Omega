@@ -1,0 +1,454 @@
+/*
+    1:1 Omega port of `SliceViewIndex`, `AliasApplicationRows`, `NamedRowIndex`,
+    and `ArithmeticRowIndex` in `typed-trees/type_records/type_system/types.rs`.
+*/
+
+public const ACCESS_SLOT_SHARED: u32 = 0u32;
+public const ACCESS_SLOT_MUTABLE: u32 = 1u32;
+
+public const ARITHMETIC_DOMAIN_EXACT: u32 = 0u32;
+public const ARITHMETIC_DOMAIN_WRAPPING: u32 = 1u32;
+public const ARITHMETIC_DOMAIN_SATURATING: u32 = 2u32;
+public const ARITHMETIC_DOMAIN_TRAPPING: u32 = 3u32;
+
+public data TypeHandle [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data SliceViewSlot [copy] {
+    generation: u32;
+    access_mask: u8;
+}
+
+public data SliceViewOverflowRow [copy] {
+    element_handle: TypeHandle;
+    access_mask: u8;
+}
+
+public data SliceViewAccessFlags [copy] {
+    has_shared: bool;
+    has_mutable: bool;
+}
+
+public data AliasApplicationRow [copy] {
+    instance_key: u64;
+    application_handle: TypeHandle;
+}
+
+public data AliasRangeResult [copy] {
+    start_index: u64;
+    end_index: u64;
+}
+
+public data NamedRowEntry [copy] {
+    symbol_handle: TypeHandle;
+    first_type_handle: TypeHandle;
+}
+
+public data ArithmeticRowEntry [copy] {
+    carrier_symbol: TypeHandle;
+    arithmetic_domain: u32;
+    result_type_handle: TypeHandle;
+}
+
+public machine invalid_type_handle(
+) -> TypeHandle {
+    TypeHandle { arena_index: 0u32, generation: 0u32 }
+}
+
+public machine is_valid_type_handle(
+    handle: TypeHandle
+) -> bool {
+    handle.arena_index != 0u32
+}
+
+public machine type_handles_equal(
+    left_handle: TypeHandle,
+    right_handle: TypeHandle
+) -> bool {
+    left_handle.arena_index == right_handle.arena_index && left_handle.generation == right_handle.generation
+}
+
+public machine empty_slice_view_slot(
+) -> SliceViewSlot {
+    SliceViewSlot { generation: 0u32, access_mask: 0u8 }
+}
+
+public machine empty_slice_view_overflow(
+) -> SliceViewOverflowRow {
+    SliceViewOverflowRow { element_handle: invalid_type_handle(), access_mask: 0u8 }
+}
+
+public machine empty_named_row_entry(
+) -> NamedRowEntry {
+    NamedRowEntry {
+        symbol_handle: invalid_type_handle(),
+        first_type_handle: invalid_type_handle()
+    }
+}
+
+public machine empty_arithmetic_row_entry(
+) -> ArithmeticRowEntry {
+    ArithmeticRowEntry {
+        carrier_symbol: invalid_type_handle(),
+        arithmetic_domain: ARITHMETIC_DOMAIN_EXACT,
+        result_type_handle: invalid_type_handle()
+    }
+}
+
+// =========================================================================
+// SliceViewIndex (dense (generation, mask) slot array + overflow fallback)
+// =========================================================================
+
+machine find_slice_overflow_loop(
+    overflow_rows: @[SliceViewOverflowRow],
+    overflow_count: u64,
+    element_handle: TypeHandle,
+    scan_index: u64
+) -> u64
+    requires scan_index <= overflow_count
+    requires overflow_count <= overflow_rows.length
+    ensures result <= overflow_count
+    terminates by overflow_count - scan_index
+{
+    match scan_index == overflow_count {
+        true -> overflow_count,
+        false ->
+            match type_handles_equal(overflow_rows[scan_index].element_handle, element_handle) {
+                true -> scan_index,
+                false -> find_slice_overflow_loop(overflow_rows, overflow_count, element_handle, scan_index + 1u64)
+            }
+    }
+}
+
+public machine record_slice_view(
+    slots: @mutable [SliceViewSlot],
+    overflow_rows: @mutable [SliceViewOverflowRow],
+    overflow_count: u64,
+    element_handle: TypeHandle,
+    access_slot: u32
+) -> u64
+    requires overflow_count <= overflow_rows.length
+    ensures result <= overflow_rows.length
+{
+    let access_bit: u8 = match access_slot == ACCESS_SLOT_SHARED {
+        true -> 1u8,
+        false -> 2u8
+    };
+    let slot_index: u64 = element_handle.arena_index as u64;
+    let stored_in_dense: bool = match slot_index < slots.length {
+        false -> false,
+        true -> {
+            let existing: SliceViewSlot = slots[slot_index];
+            match existing.access_mask == 0u8 {
+                true -> {
+                    slots[slot_index] = SliceViewSlot {
+                        generation: element_handle.generation,
+                        access_mask: access_bit
+                    };
+                    true
+                },
+                false ->
+                    match existing.generation == element_handle.generation {
+                        true -> {
+                            slots[slot_index] = SliceViewSlot {
+                                generation: existing.generation,
+                                access_mask: existing.access_mask | access_bit
+                            };
+                            true
+                        },
+                        false -> false
+                    }
+            }
+        }
+    };
+    match stored_in_dense {
+        true -> overflow_count,
+        false -> {
+            let existing_overflow: u64 = find_slice_overflow_loop(overflow_rows, overflow_count, element_handle, 0u64);
+            match existing_overflow < overflow_count && existing_overflow < overflow_rows.length {
+                true -> {
+                    let row: SliceViewOverflowRow = overflow_rows[existing_overflow];
+                    overflow_rows[existing_overflow] = SliceViewOverflowRow {
+                        element_handle: row.element_handle,
+                        access_mask: row.access_mask | access_bit
+                    };
+                    overflow_count
+                },
+                false ->
+                    match overflow_count < overflow_rows.length {
+                        true -> {
+                            overflow_rows[overflow_count] = SliceViewOverflowRow { element_handle: element_handle, access_mask: access_bit };
+                            overflow_count + 1u64
+                        },
+                        false -> overflow_count
+                    }
+            }
+        }
+    }
+}
+
+public machine lookup_slice_view_accesses(
+    slots: @[SliceViewSlot],
+    overflow_rows: @[SliceViewOverflowRow],
+    overflow_count: u64,
+    element_handle: TypeHandle
+) -> SliceViewAccessFlags
+    requires overflow_count <= overflow_rows.length
+{
+    let slot_index: u64 = element_handle.arena_index as u64;
+    match slot_index < slots.length && slots[slot_index].access_mask != 0u8 && slots[slot_index].generation == element_handle.generation {
+        true -> {
+            let mask: u8 = slots[slot_index].access_mask;
+            SliceViewAccessFlags {
+                has_shared: (mask & 1u8) != 0u8,
+                has_mutable: (mask & 2u8) != 0u8
+            }
+        },
+        false -> {
+            let found_overflow: u64 = find_slice_overflow_loop(overflow_rows, overflow_count, element_handle, 0u64);
+            match found_overflow < overflow_count && found_overflow < overflow_rows.length {
+                true -> {
+                    let mask: u8 = overflow_rows[found_overflow].access_mask;
+                    SliceViewAccessFlags {
+                        has_shared: (mask & 1u8) != 0u8,
+                        has_mutable: (mask & 2u8) != 0u8
+                    }
+                },
+                false -> SliceViewAccessFlags { has_shared: false, has_mutable: false }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// AliasApplicationRows (packed instance key + lower/upper bound range search)
+// =========================================================================
+
+public machine pack_alias_instance_key(
+    instance_handle: TypeHandle
+) -> u64 {
+    ((instance_handle.arena_index as u64) << 32u64) | (instance_handle.generation as u64)
+}
+
+machine partition_point_less_loop(
+    rows: @[AliasApplicationRow],
+    target_key: u64,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> u64
+    requires low_index <= high_index
+    requires high_index <= rows.length
+    ensures result <= rows.length
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || low_index >= high_index {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = (high_index - low_index) / 2u64;
+            match half_span < high_index - low_index {
+                false -> low_index,
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    match rows[middle_index].instance_key < target_key {
+                        true -> partition_point_less_loop(rows, target_key, middle_index + 1u64, high_index, remaining_steps - 1u64),
+                        false -> partition_point_less_loop(rows, target_key, low_index, middle_index, remaining_steps - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine partition_point_less_or_equal_loop(
+    rows: @[AliasApplicationRow],
+    target_key: u64,
+    low_index: u64,
+    high_index: u64,
+    remaining_steps: u64
+) -> u64
+    requires low_index <= high_index
+    requires high_index <= rows.length
+    ensures result <= rows.length
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || low_index >= high_index {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = (high_index - low_index) / 2u64;
+            match half_span < high_index - low_index {
+                false -> low_index,
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    match rows[middle_index].instance_key <= target_key {
+                        true -> partition_point_less_or_equal_loop(rows, target_key, middle_index + 1u64, high_index, remaining_steps - 1u64),
+                        false -> partition_point_less_or_equal_loop(rows, target_key, low_index, middle_index, remaining_steps - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine alias_application_range_for_instance(
+    sorted_rows: @[AliasApplicationRow],
+    instance_handle: TypeHandle
+) -> AliasRangeResult {
+    let key: u64 = pack_alias_instance_key(instance_handle);
+    let start_index: u64 = partition_point_less_loop(sorted_rows, key, 0u64, sorted_rows.length, 64u64);
+    let end_index: u64 = partition_point_less_or_equal_loop(sorted_rows, key, start_index, sorted_rows.length, 64u64);
+    AliasRangeResult { start_index: start_index, end_index: end_index }
+}
+
+// =========================================================================
+// NamedRowIndex & ArithmeticRowIndex (first-match retention + Exact shortcut)
+// =========================================================================
+
+machine find_named_row_loop(
+    entries: @[NamedRowEntry],
+    entry_count: u64,
+    symbol_handle: TypeHandle,
+    scan_index: u64
+) -> u64
+    requires scan_index <= entry_count
+    requires entry_count <= entries.length
+    ensures result <= entry_count
+    terminates by entry_count - scan_index
+{
+    match scan_index == entry_count {
+        true -> entry_count,
+        false ->
+            match type_handles_equal(entries[scan_index].symbol_handle, symbol_handle) {
+                true -> scan_index,
+                false -> find_named_row_loop(entries, entry_count, symbol_handle, scan_index + 1u64)
+            }
+    }
+}
+
+public machine note_named_row(
+    entries: @mutable [NamedRowEntry],
+    entry_count: u64,
+    symbol_handle: TypeHandle,
+    type_handle: TypeHandle
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entries.length
+{
+    let existing_index: u64 = find_named_row_loop(entries, entry_count, symbol_handle, 0u64);
+    match existing_index < entry_count && existing_index < entries.length {
+        true -> {
+            let current_first: TypeHandle = entries[existing_index].first_type_handle;
+            match type_handle.arena_index < current_first.arena_index {
+                true -> {
+                    entries[existing_index] = NamedRowEntry { symbol_handle: symbol_handle, first_type_handle: type_handle };
+                },
+                false -> {
+                }
+            };
+            entry_count
+        },
+        false ->
+            match entry_count < entries.length {
+                true -> {
+                    entries[entry_count] = NamedRowEntry { symbol_handle: symbol_handle, first_type_handle: type_handle };
+                    entry_count + 1u64
+                },
+                false -> entry_count
+            }
+    }
+}
+
+public machine find_named_type_reference(
+    entries: @[NamedRowEntry],
+    entry_count: u64,
+    symbol_handle: TypeHandle
+) -> TypeHandle
+    requires entry_count <= entries.length
+{
+    let found_index: u64 = find_named_row_loop(entries, entry_count, symbol_handle, 0u64);
+    match found_index < entry_count && found_index < entries.length {
+        true -> entries[found_index].first_type_handle,
+        false -> invalid_type_handle()
+    }
+}
+
+machine find_arithmetic_row_loop(
+    entries: @[ArithmeticRowEntry],
+    entry_count: u64,
+    carrier_symbol: TypeHandle,
+    arithmetic_domain: u32,
+    scan_index: u64
+) -> u64
+    requires scan_index <= entry_count
+    requires entry_count <= entries.length
+    ensures result <= entry_count
+    terminates by entry_count - scan_index
+{
+    match scan_index == entry_count {
+        true -> entry_count,
+        false -> {
+            let entry: ArithmeticRowEntry = entries[scan_index];
+            match type_handles_equal(entry.carrier_symbol, carrier_symbol) && entry.arithmetic_domain == arithmetic_domain {
+                true -> scan_index,
+                false -> find_arithmetic_row_loop(entries, entry_count, carrier_symbol, arithmetic_domain, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine record_arithmetic_result_row(
+    entries: @mutable [ArithmeticRowEntry],
+    entry_count: u64,
+    carrier_symbol: TypeHandle,
+    arithmetic_domain: u32,
+    result_type_handle: TypeHandle
+) -> u64
+    requires entry_count <= entries.length
+    ensures result <= entries.length
+{
+    let existing_index: u64 = find_arithmetic_row_loop(entries, entry_count, carrier_symbol, arithmetic_domain, 0u64);
+    match existing_index < entry_count {
+        true -> entry_count,
+        false ->
+            match entry_count < entries.length {
+                true -> {
+                    entries[entry_count] = ArithmeticRowEntry {
+                        carrier_symbol: carrier_symbol,
+                        arithmetic_domain: arithmetic_domain,
+                        result_type_handle: result_type_handle
+                    };
+                    entry_count + 1u64
+                },
+                false -> entry_count
+            }
+    }
+}
+
+public machine find_arithmetic_result_type_reference(
+    named_entries: @[NamedRowEntry],
+    named_count: u64,
+    arithmetic_entries: @[ArithmeticRowEntry],
+    arithmetic_count: u64,
+    carrier_symbol: TypeHandle,
+    arithmetic_domain: u32
+) -> TypeHandle
+    requires named_count <= named_entries.length
+    requires arithmetic_count <= arithmetic_entries.length
+{
+    match !is_valid_type_handle(carrier_symbol) {
+        true -> invalid_type_handle(),
+        false ->
+            match arithmetic_domain == ARITHMETIC_DOMAIN_EXACT {
+                true -> find_named_type_reference(named_entries, named_count, carrier_symbol),
+                false -> {
+                    let found_index: u64 = find_arithmetic_row_loop(arithmetic_entries, arithmetic_count, carrier_symbol, arithmetic_domain, 0u64);
+                    match found_index < arithmetic_count && found_index < arithmetic_entries.length {
+                        true -> arithmetic_entries[found_index].result_type_handle,
+                        false -> invalid_type_handle()
+                    }
+                }
+            }
+    }
+}
