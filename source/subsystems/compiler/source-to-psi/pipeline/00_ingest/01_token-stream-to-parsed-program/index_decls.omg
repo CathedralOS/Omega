@@ -5974,8 +5974,9 @@ machine resolve_domain_carrier_ty(
         terminates?
     {
         let qn: |ptab|::QualNameSpan = |arena|::split_file_qual_span(src, cs, cl);
+        let owner_file: u64 = prog.mods.active_fid;
         transition qn.is_qual {
-            true -> check_qual_carrier(src, prog, prog.mods.active_fid, qn),
+            true -> check_qual_carrier(src, prog, owner_file, qn),
             _ -> check_unqual_carrier(src, prog, cs, cl)
         }
     }
