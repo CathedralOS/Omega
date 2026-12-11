@@ -270,6 +270,18 @@ pub(super) fn visit_expression_children(
                 visit_type_reference(program, retained, cast.operand_type);
                 visit_type_reference(program, retained, cast.recast_storage_type);
             }
+            if retained.derived_declaration_references()
+                && let Some(plan) = program.expression_table.resolved_domain_cast(expression)
+            {
+                visit_type_reference(program, retained, plan.input_type);
+                visit_type_reference(program, retained, plan.result_type);
+                for entry in plan.added_domains.iter().chain(&plan.removed_domains) {
+                    visit_symbol(retained, entry.symbol);
+                    for argument in program.type_reference_handles(entry.arguments) {
+                        visit_type_reference(program, retained, *argument);
+                    }
+                }
+            }
             // Intrinsic conversions, recasts and builtin policy entries may
             // omit a named domain. Every nonempty coordinate still reaches
             // authentication; an Exact entry with no domain reports that

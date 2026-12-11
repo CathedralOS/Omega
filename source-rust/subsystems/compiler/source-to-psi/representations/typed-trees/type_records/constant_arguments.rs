@@ -325,58 +325,99 @@ fn settle_domain_indices(
             }
         }
     }
-    // A domain cast (especially a removal like `-Indexed<expr>`) can own its
-    // own `semantic_domain_arguments` handle outside any `Constrained` site.
-    // Rebind its `semantic_domain_id` directly when one of its arguments settles.
-    let direct_casts = program
-        .expression_table
-        .expression_entries()
-        .filter_map(|(handle, expression)| {
-            let crate::source_state::expression::ExpressionNode::Cast(cast) = expression else {
-                return None;
-            };
-            if !cast.semantic_domain_symbol.is_valid() || cast.semantic_domain_arguments.is_empty()
-            {
-                return None;
-            }
-            let arguments = program
-                .type_reference_table
-                .type_reference_handles(cast.semantic_domain_arguments);
-            arguments.contains(&argument).then(|| {
-                (
-                    handle,
-                    cast.semantic_domain_symbol,
-                    cast.semantic_domain_id,
-                    arguments.to_vec(),
-                )
-            })
-        })
-        .collect::<Vec<_>>();
-    for (handle, declaration, previous, arguments) in direct_casts {
-        let Some(definition) = program.domain_definition(declaration) else {
+    // A cast plan can retain distinct index occurrences from its authored
+    // cast node and the constrained types. Rebind each affected coordinate.
+    let mut casts = Vec::new();
+    let mut plans = Vec::new();
+    let depends_on_argument = |arguments| {
+        program
+            .type_reference_table
+            .type_reference_handles(arguments)
+            .contains(&argument)
+    };
+    for (handle, expression) in program.expression_table.expression_entries() {
+        let ExpressionNode::Cast(cast) = expression else {
             continue;
         };
-        let carrier = if !crate::source_state::domain::has_carrier_parameter(program, definition) {
-            definition.target_type
-        } else {
-            let Some(carrier) = program
-                .domain_arguments_for_instance(declaration, previous)
-                .and_then(|retained| retained.first().copied())
-            else {
-                continue;
-            };
-            carrier
-        };
-        let next = program
-            .retain_domain_application(declaration, carrier, &arguments)
-            .map_err(|error| error.message)?;
-        if let crate::source_state::expression::ExpressionNode::Cast(cast) =
-            program.expression_table.expression_mut(handle)
+        if cast.semantic_domain_symbol.is_valid()
+            && depends_on_argument(cast.semantic_domain_arguments)
+        {
+            casts.push((
+                handle,
+                cast.semantic_domain_symbol,
+                cast.semantic_domain_id,
+                cast.semantic_domain_arguments,
+            ));
+        }
+        if let Some(plan) = program.expression_table.resolved_domain_cast(handle)
+            && plan
+                .added_domains
+                .iter()
+                .chain(&plan.removed_domains)
+                .any(|entry| depends_on_argument(entry.arguments))
+        {
+            plans.push((handle, plan.clone()));
+        }
+    }
+    for (handle, declaration, identity, arguments) in casts {
+        if let Some(next) = settled_cast_domain(program, declaration, identity, arguments)?
+            && let ExpressionNode::Cast(cast) = program.expression_table.expression_mut(handle)
         {
             cast.semantic_domain_id = next;
         }
     }
+    for (handle, mut plan) in plans {
+        for entry in plan
+            .added_domains
+            .iter_mut()
+            .chain(&mut plan.removed_domains)
+        {
+            if program
+                .type_reference_table
+                .type_reference_handles(entry.arguments)
+                .contains(&argument)
+            {
+                entry.semantic_id =
+                    settled_cast_domain(program, entry.symbol, entry.semantic_id, entry.arguments)?
+                        .ok_or("an evaluated cast plan entry lost its domain application")?;
+            }
+        }
+        *program
+            .expression_table
+            .resolved_domain_cast_mut(handle)
+            .expect("the cast plan was present at the start of settlement") = plan;
+    }
     Ok(())
+}
+
+fn settled_cast_domain(
+    program: &mut TypedTrees,
+    declaration: symbols::SymbolHandle,
+    previous: semantic_vocabulary::SemanticDomainId,
+    arguments: arena::HandleSpan<TypeReferenceHandle>,
+) -> Result<Option<semantic_vocabulary::SemanticDomainId>, String> {
+    let Some(definition) = program.domain_definition(declaration) else {
+        return Ok(None);
+    };
+    let carrier = if !crate::source_state::domain::has_carrier_parameter(program, definition) {
+        definition.target_type
+    } else {
+        let Some(carrier) = program
+            .domain_arguments_for_instance(declaration, previous)
+            .and_then(|retained| retained.first().copied())
+        else {
+            return Ok(None);
+        };
+        carrier
+    };
+    let arguments = program
+        .type_reference_table
+        .type_reference_handles(arguments)
+        .to_vec();
+    program
+        .retain_domain_application(declaration, carrier, &arguments)
+        .map(Some)
+        .map_err(|error| error.message)
 }
 
 /// Whether the type `reference` is or contains the reference `argument`.
