@@ -102,25 +102,34 @@ pub(crate) fn next_instruction_id(
     function_index: usize,
     function: &selected_instructions::SelectedFunction,
 ) -> Result<u32, FixedViewCopyError> {
-    let mut ids = function
+    let total: usize = function
         .blocks
         .iter()
-        .flat_map(block_instruction_ids)
-        .collect::<Vec<_>>();
-    ids.sort_unstable();
-    if ids
-        != (0..u32::try_from(ids.len()).map_err(|_| FixedViewCopyError::IdentifierOverflow {
-            function: function_index,
-        })?)
-            .collect::<Vec<_>>()
-    {
-        return Err(FixedViewCopyError::FunctionMismatch {
-            function: function_index,
-        });
-    }
-    u32::try_from(ids.len()).map_err(|_| FixedViewCopyError::IdentifierOverflow {
+        .map(|block| block.instructions.len() + 1)
+        .sum();
+    let total_u32 = u32::try_from(total).map_err(|_| FixedViewCopyError::IdentifierOverflow {
         function: function_index,
-    })
+    })?;
+    let mut seen = vec![0u64; total.div_ceil(64)];
+    for block in &function.blocks {
+        for id in block_instruction_ids(block) {
+            if id >= total_u32 {
+                return Err(FixedViewCopyError::FunctionMismatch {
+                    function: function_index,
+                });
+            }
+            let idx = id as usize;
+            let word = idx >> 6;
+            let bit = 1u64 << (idx & 63);
+            if (seen[word] & bit) != 0 {
+                return Err(FixedViewCopyError::FunctionMismatch {
+                    function: function_index,
+                });
+            }
+            seen[word] |= bit;
+        }
+    }
+    Ok(total_u32)
 }
 
 pub(crate) fn next_register_id(
@@ -195,14 +204,9 @@ pub(crate) fn find_site_block(
     source: VirtualRegisterId,
     to_view: register_model::RegisterViewId,
 ) -> Result<selected_instructions::SelectedBlockId, FixedViewCopyError> {
-    for block in &function.blocks {
-        let site = block.instruction(instruction).or_else(|| {
-            let destination = terminator_instruction(&block.terminator);
-            (destination.id == instruction).then_some(destination)
-        });
-        let Some(site) = site else {
-            continue;
-        };
+    let check_site = |block_id: selected_instructions::SelectedBlockId,
+                      site: &selected_instructions::SelectedInstruction|
+     -> Result<selected_instructions::SelectedBlockId, FixedViewCopyError> {
         let Some(site_operand) = site.operand(operand) else {
             return Err(FixedViewCopyError::MissingDestination {
                 function: function_index,
@@ -218,7 +222,21 @@ pub(crate) fn find_site_block(
                 instruction: instruction.0,
             });
         }
-        return Ok(block.id);
+        Ok(block_id)
+    };
+    if let Some(block_index) = function.blocks.instruction_block(instruction)
+        && let Some(pos) = function
+            .blocks
+            .instruction_index_in_block(block_index, instruction)
+    {
+        let block = &function.blocks[block_index];
+        return check_site(block.id, &block.instructions[pos]);
+    }
+    for block in &function.blocks {
+        let destination = terminator_instruction(&block.terminator);
+        if destination.id == instruction {
+            return check_site(block.id, destination);
+        }
     }
     Err(FixedViewCopyError::MissingDestination {
         function: function_index,

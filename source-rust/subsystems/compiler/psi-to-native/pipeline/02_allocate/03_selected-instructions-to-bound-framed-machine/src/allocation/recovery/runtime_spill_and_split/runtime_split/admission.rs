@@ -223,30 +223,36 @@ pub(crate) fn admit(
     })
 }
 
+fn copy_float64_row(
+    environment: &ValidatedTargetRegisterEnvironment,
+    class: register_model::RegisterClassId,
+) -> Option<&RegisterInstructionConstraint> {
+    let key = environment.selected_keys().copy_float64?;
+    let row = environment.constraint(key)?;
+    if crate::allocation::rewrites::declares_pair(
+        row,
+        RegisterOperandAccess::Use,
+        RegisterOperandAccess::Def,
+    ) && row.operands[0].class == class
+        && row.operands[1].class == class
+        && row.operands.iter().all(|operand| {
+            operand.fixed_view.is_none() && operand.tied_to.is_none() && !operand.early_clobber
+        })
+        && row.implicit_uses.is_empty()
+        && row.implicit_defs.is_empty()
+        && row.clobbers.is_empty()
+    {
+        Some(row)
+    } else {
+        None
+    }
+}
+
 pub(crate) fn supports_float64_copy(
     environment: &ValidatedTargetRegisterEnvironment,
     class: register_model::RegisterClassId,
 ) -> bool {
-    environment
-        .selected_keys()
-        .copy_float64
-        .and_then(|key| environment.constraint(key))
-        .is_some_and(|row| {
-            crate::allocation::rewrites::declares_pair(
-                row,
-                RegisterOperandAccess::Use,
-                RegisterOperandAccess::Def,
-            ) && row.operands[0].class == class
-                && row.operands[1].class == class
-                && row.operands.iter().all(|operand| {
-                    operand.fixed_view.is_none()
-                        && operand.tied_to.is_none()
-                        && !operand.early_clobber
-                })
-                && row.implicit_uses.is_empty()
-                && row.implicit_defs.is_empty()
-                && row.clobbers.is_empty()
-        })
+    copy_float64_row(environment, class).is_some()
 }
 
 pub(crate) fn copy_row<'environment>(
@@ -268,21 +274,7 @@ pub(crate) fn copy_row<'environment>(
         return Ok((SelectedInstructionKind::CopyI64, row));
     }
     if matches!(victim.scalar_type, ScalarType::IeeeFloat(_))
-        && let Some(key) = environment.selected_keys().copy_float64
-        && let Some(row) = environment.constraint(key)
-        && crate::allocation::rewrites::declares_pair(
-            row,
-            RegisterOperandAccess::Use,
-            RegisterOperandAccess::Def,
-        )
-        && row.operands[0].class == victim.class
-        && row.operands[1].class == victim.class
-        && row.operands.iter().all(|operand| {
-            operand.fixed_view.is_none() && operand.tied_to.is_none() && !operand.early_clobber
-        })
-        && row.implicit_uses.is_empty()
-        && row.implicit_defs.is_empty()
-        && row.clobbers.is_empty()
+        && let Some(row) = copy_float64_row(environment, victim.class)
     {
         return Ok((SelectedInstructionKind::CopyFloat64, row));
     }
@@ -323,9 +315,45 @@ pub(crate) fn names_structurally(
     successor: &selected_instructions::SelectedSuccessor,
     register: VirtualRegisterId,
 ) -> bool {
-    let mut named = false;
-    visit_structural_registers(successor, |candidate| named |= candidate == register);
-    named
+    for binding in &successor.structural_bindings {
+        match binding.transport {
+            SelectedStructuralTransport::WholeValue { argument, .. }
+            | SelectedStructuralTransport::ScalarReference {
+                base: selected_instructions::SelectedAddressBase::Register(argument),
+                ..
+            }
+            | SelectedStructuralTransport::Address {
+                base: selected_instructions::SelectedAddressBase::Register(argument),
+                ..
+            } if argument == register => return true,
+            _ => {}
+        }
+    }
+    if let Some(case) = &successor.structural_case {
+        if matches!(
+            case.source,
+            SelectedCaseDispatchSource::Borrowed { pointer, .. } if pointer == register
+        ) {
+            return true;
+        }
+        for payload in &case.payloads {
+            match payload.transport {
+                SelectedCasePayloadTransport::Registers {
+                    argument,
+                    parameter,
+                } if argument == register || parameter == register => return true,
+                SelectedCasePayloadTransport::Unmaterialized { parameter }
+                    if parameter == register =>
+                {
+                    return true;
+                }
+                SelectedCasePayloadTransport::Registers { .. }
+                | SelectedCasePayloadTransport::Unmaterialized { .. }
+                | SelectedCasePayloadTransport::Unused => {}
+            }
+        }
+    }
+    false
 }
 
 pub(crate) fn visit_structural_registers(

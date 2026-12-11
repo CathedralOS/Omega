@@ -119,21 +119,14 @@ pub(crate) fn class_fits_word(
     class: RegisterClassId,
 ) -> bool {
     let physical = environment.physical().model();
-    physical
-        .classes
-        .iter()
-        .find(|row| row.id == class)
-        .is_some_and(|row| {
-            !row.views.is_empty()
-                && row.views.iter().all(|view_id| {
-                    physical
-                        .views
-                        .get(usize::from(view_id.0))
-                        .is_some_and(|view| {
-                            view.id == *view_id && (!view.allocatable || view.bits <= 64)
-                        })
-                })
-        })
+    physical.class(class).is_some_and(|row| {
+        !row.views.is_empty()
+            && row.views.iter().all(|&view_id| {
+                physical
+                    .view(view_id)
+                    .is_some_and(|view| !view.allocatable || view.bits <= 64)
+            })
+    })
 }
 
 /// How a spill moves its value between its register and its stack slot.
@@ -267,31 +260,64 @@ pub(crate) fn surviving_home_exists(
 ) -> bool {
     let reserved = environment.reservations().reserved_units();
     let physical = environment.physical().model();
-    physical
-        .classes
-        .iter()
-        .find(|row| row.id == class)
-        .is_some_and(|row| {
-            row.views.iter().any(|view_id| {
-                physical
-                    .views
-                    .get(usize::from(view_id.0))
-                    .is_some_and(|view| {
-                        view.id == *view_id
-                            && view.allocatable
-                            && view
-                                .units
-                                .iter()
-                                .chain(&view.write_units)
-                                .all(|unit| reserved.binary_search(unit).is_err())
-                            && view.units.iter().all(|unit| {
-                                implicit_use_units.binary_search(unit).is_err()
-                                    && pinned_units.binary_search(unit).is_err()
-                                    && written_units.binary_search(unit).is_err()
-                            })
-                    })
+    let Some(row) = physical.class(class) else {
+        return false;
+    };
+    let mut all_fit_u128 = true;
+    let mut reserved_mask = 0u128;
+    for &unit in reserved {
+        if unit.0 < 128 {
+            reserved_mask |= 1u128 << unit.0;
+        } else {
+            all_fit_u128 = false;
+            break;
+        }
+    }
+    let mut blocked_units_mask = reserved_mask;
+    if all_fit_u128 {
+        for &unit in implicit_use_units
+            .iter()
+            .chain(pinned_units)
+            .chain(written_units)
+        {
+            if unit.0 < 128 {
+                blocked_units_mask |= 1u128 << unit.0;
+            } else {
+                all_fit_u128 = false;
+                break;
+            }
+        }
+    }
+    if all_fit_u128 {
+        return row.views.iter().any(|&view_id| {
+            physical.view(view_id).is_some_and(|view| {
+                view.allocatable
+                    && view
+                        .units
+                        .iter()
+                        .all(|&u| u.0 >= 128 || (blocked_units_mask & (1u128 << u.0)) == 0)
+                    && view
+                        .write_units
+                        .iter()
+                        .all(|&u| u.0 >= 128 || (reserved_mask & (1u128 << u.0)) == 0)
             })
+        });
+    }
+    row.views.iter().any(|&view_id| {
+        physical.view(view_id).is_some_and(|view| {
+            view.allocatable
+                && view
+                    .units
+                    .iter()
+                    .chain(&view.write_units)
+                    .all(|unit| reserved.binary_search(unit).is_err())
+                && view.units.iter().all(|unit| {
+                    implicit_use_units.binary_search(unit).is_err()
+                        && pinned_units.binary_search(unit).is_err()
+                        && written_units.binary_search(unit).is_err()
+                })
         })
+    })
 }
 
 pub(crate) fn control(
@@ -399,5 +425,47 @@ pub(crate) fn control_successors_mut(
             when_less_or_equal,
             ..
         } => [Some(when_greater), Some(when_less_or_equal)],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use target::NativeTarget;
+
+    #[test]
+    fn surviving_home_exists_reflects_blocked_units_for_gpr_class() {
+        for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
+            let env = register_environment::baseline_target_register_environment(target)
+                .expect("baseline target register environment");
+            let physical = env.physical().model();
+            let gpr_class = physical
+                .classes
+                .iter()
+                .find(|row| class_fits_word(&env, row.id))
+                .expect("word-sized register class")
+                .id;
+            assert!(surviving_home_exists(&env, gpr_class, &[], &[], &[]));
+
+            // Blocking every unit of every allocatable view in the class must report false.
+            let mut all_units: Vec<RegisterUnitId> = physical
+                .class(gpr_class)
+                .expect("gpr class")
+                .views
+                .iter()
+                .filter_map(|&vid| physical.view(vid))
+                .filter(|v| v.allocatable)
+                .flat_map(|v| v.units.iter().copied())
+                .collect();
+            all_units.sort_unstable();
+            all_units.dedup();
+            assert!(!surviving_home_exists(
+                &env,
+                gpr_class,
+                &[],
+                &[],
+                &all_units
+            ));
+        }
     }
 }
