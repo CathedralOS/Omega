@@ -30,6 +30,7 @@ pub fn primitive_float_binary_semantics(
     typed: &TypedTrees,
     operator: &super::OperatorDefinition,
 ) -> Option<(BinaryOperator, numeric_literals::FloatFormat)> {
+    operator.spelling?;
     let [namespace, requirement] = typed.operator_path_members(operator.name).as_array()?;
     if namespace.as_str() != "Float" {
         return None;

@@ -10,19 +10,29 @@ pub fn boundary_operator_requirement_identity(
             .machine_callable_identity_text(requirement)
             .unwrap_or_default();
     }
-    let path = program.operator_path_string(operator.name);
-    let parameters = program
-        .operator_parameters(operator)
+    let mut identity = String::from("operator::");
+    for (index, member) in program
+        .operator_path_members(operator.name)
         .iter()
-        .map(|parameter| program.normalized_type_identity_text(parameter.type_reference))
-        .collect::<Vec<_>>()
-        .join(",");
-    let result = operator
-        .return_type
-        .is_valid()
-        .then(|| program.normalized_type_identity_text(operator.return_type));
-    format!(
-        "operator::{path}({parameters})->{}",
-        result.as_deref().unwrap_or("unit")
-    )
+        .enumerate()
+    {
+        if index > 0 {
+            identity.push_str("::");
+        }
+        identity.push_str(member.as_str());
+    }
+    identity.push('(');
+    for (index, parameter) in program.operator_parameters(operator).iter().enumerate() {
+        if index > 0 {
+            identity.push(',');
+        }
+        identity.push_str(&program.normalized_type_identity_text(parameter.type_reference));
+    }
+    identity.push_str(")->");
+    if operator.return_type.is_valid() {
+        identity.push_str(&program.normalized_type_identity_text(operator.return_type));
+    } else {
+        identity.push_str("unit");
+    }
+    identity
 }
