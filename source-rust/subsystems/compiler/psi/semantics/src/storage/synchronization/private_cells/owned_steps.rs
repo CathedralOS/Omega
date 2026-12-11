@@ -80,7 +80,8 @@ fn prepare<'m>(
     let shape = prepare_shape(module, boundary).ok()?;
     let (backing, inputs) = call.structural_arguments.split_last()?;
     let backing = memory.locate(&frame.bindings, backing.place, &backing.path)?;
-    let retained = memory.allocate(memory.get(&backing));
+    let backing_value = memory.get(&backing);
+    let retained = memory.allocate(backing_value.clone());
     let captured = match (call.arguments, inputs) {
         ([value], []) => frame.bindings.contents(value),
         ([], [input]) => memory
@@ -121,7 +122,7 @@ fn prepare<'m>(
             shape.rejected,
             shape.retained,
         )?),
-    ]) = memory.get(&retained);
+    ]) = backing_value;
     frame
         .bindings
         .places
@@ -143,12 +144,11 @@ fn step<'m>(
         return None;
     };
     let location = memory.locate(&frame.bindings, owner.place, &owner.path)?;
-    let token = memory.get(&location);
     let Stored::Ready {
         worker,
         argument,
         retained,
-    } = token.clone()
+    } = memory.get(&location)
     else {
         return None;
     };
@@ -166,7 +166,11 @@ fn step<'m>(
                 *rejected.project_mut(&[
                     Segment::Case(case),
                     Segment::Field(member(module, result.structural_type, case, owner_field)?),
-                ]) = token;
+                ]) = Stored::Ready {
+                    worker,
+                    argument,
+                    retained,
+                };
                 frame
                     .bindings
                     .places

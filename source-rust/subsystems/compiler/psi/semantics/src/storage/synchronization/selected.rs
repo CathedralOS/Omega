@@ -70,15 +70,17 @@ impl Summaries {
         entry: MachineId,
         boundary: &impl Fn(BoundaryMachineId) -> Option<SelectedCall>,
     ) -> Option<SpinWait> {
+        if let Some(known) = self.complete.get(&entry) {
+            return known.clone();
+        }
         let mut chain = Vec::<(MachineId, ForwardedWait)>::new();
         let mut visiting = Facts::default();
         let mut current = entry;
         let mut summary = loop {
-            if let Some(known) = self.complete.get(&current) {
+            if !chain.is_empty()
+                && let Some(known) = self.complete.get(&current)
+            {
                 break known.clone();
-            }
-            if visiting.insert(current, ()).is_some() {
-                break None;
             }
 
             let machine = module.machine(current)?;
@@ -94,7 +96,13 @@ impl Summaries {
             let callee = forward.callee;
             chain.push((current, forward));
             match SelectedCall::resolve(callee, boundary) {
-                Some(SelectedCall::Local(id)) => current = id,
+                Some(SelectedCall::Local(id)) => {
+                    if id == current || visiting.get(&id).is_some() {
+                        break None;
+                    }
+                    visiting.insert(current, ());
+                    current = id;
+                }
                 Some(SelectedCall::ImportedWait(wait)) => break Some(wait),
                 Some(
                     SelectedCall::ImportedEffects(_, _)
