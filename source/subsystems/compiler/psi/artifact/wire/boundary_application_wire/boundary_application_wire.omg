@@ -1,0 +1,671 @@
+// 1:1 Omega port of
+// source-rust/subsystems/compiler/psi/artifact/wire/src/codecs/module_wire/calls/boundary_application_wire.rs
+//
+// Encodes and decodes boundary operator requirements, canonical-order boundary
+// application argument lists, demand prefixes, and candidate header validation
+// with zero heap allocation.
+
+public const OK: u32 = 0u32;
+public const ERR_BUFFER_TOO_SMALL: u32 = 1u32;
+public const ERR_UNEXPECTED_END: u32 = 2u32;
+public const ERR_INVALID_TAG: u32 = 3u32;
+public const ERR_INVALID_BOOLEAN: u32 = 4u32;
+public const ERR_ZERO_IDENTITY: u32 = 5u32;
+public const ERR_EMPTY_OVERLOAD: u32 = 6u32;
+public const ERR_NONCANONICAL_BINDER_ORDER: u32 = 7u32;
+public const ERR_EMPTY_CONST_FIELD: u32 = 8u32;
+public const ERR_EMPTY_CANDIDATE_IDENTITY: u32 = 9u32;
+public const ERR_STRING_TOO_LONG: u32 = 10u32;
+public const ERR_COLLECTION_TOO_LONG: u32 = 11u32;
+
+public const MAX_WIRE_STRING_BYTES: u64 = 1048576u64;
+public const MIN_ARGUMENT_WIRE_BYTES: u64 = 9u64;
+
+public const TAG_ARG_TYPE: u8 = 1u8;
+public const TAG_ARG_CONST: u8 = 2u8;
+
+public data WireCursor [copy] {
+    code: u32;
+    offset: u64;
+}
+
+public data ReadU8 [copy] {
+    code: u32;
+    offset: u64;
+    value: u8;
+}
+
+public data ReadU32 [copy] {
+    code: u32;
+    offset: u64;
+    value: u32;
+}
+
+public data ReadU64 [copy] {
+    code: u32;
+    offset: u64;
+    value: u64;
+}
+
+public data BoundaryArgRec [copy] {
+    tag: u8;
+    binder_ordinal: u32;
+    type_identity: u32;
+    value_type_len: u32;
+    value_encoding_len: u32;
+}
+
+public data DecodeApplicationSummary [copy] {
+    code: u32;
+    offset: u64;
+    count: u32;
+}
+
+public data RequirementHeader [copy] {
+    declaration_index: u32;
+    overload_start: u64;
+    overload_len: u32;
+    has_package_digest: bool;
+    package_digest_start: u64;
+}
+
+public data DecodeRequirementHeader [copy] {
+    code: u32;
+    offset: u64;
+    value: RequirementHeader;
+}
+
+public data DemandHeader [copy] {
+    operation_id: u64;
+    requirement: RequirementHeader;
+    arg_count: u32;
+}
+
+public data DecodeDemandHeader [copy] {
+    code: u32;
+    offset: u64;
+    value: DemandHeader;
+}
+
+public machine write_u8(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u8
+) -> WireCursor {
+    match offset >= buf.length {
+        true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        false -> {
+            buf[offset] = value;
+            WireCursor { code: OK, offset: offset + 1u64 }
+        }
+    }
+}
+
+public machine write_u32_le(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u32
+) -> WireCursor {
+    match buf.length < 4u64 {
+        true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        false ->
+            match offset > buf.length - 4u64 {
+                true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+                false -> {
+                    buf[offset] = (value & 255u32) as u8;
+                    buf[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
+                    buf[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
+                    buf[offset + 3u64] = ((value >> 24u32) & 255u32) as u8;
+                    WireCursor { code: OK, offset: offset + 4u64 }
+                }
+            }
+    }
+}
+
+public machine write_u64_le(
+    buf: @mutable [u8],
+    offset: u64,
+    value: u64
+) -> WireCursor {
+    let lo: u32 = (value & 4294967295u64) as u32;
+    let hi: u32 = ((value >> 32u64) & 4294967295u64) as u32;
+    let r0: WireCursor = write_u32_le(buf, offset, lo);
+    match r0.code == OK {
+        false -> r0,
+        true -> write_u32_le(buf, r0.offset, hi)
+    }
+}
+
+public machine read_u8(
+    buf: @[u8],
+    offset: u64
+) -> ReadU8 {
+    match offset >= buf.length {
+        true -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u8 },
+        false -> ReadU8 { code: OK, offset: offset + 1u64, value: buf[offset] }
+    }
+}
+
+public machine read_u32_le(
+    buf: @[u8],
+    offset: u64
+) -> ReadU32 {
+    match buf.length < 4u64 {
+        true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
+        false ->
+            match offset > buf.length - 4u64 {
+                true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
+                false -> {
+                    let b0: u32 = buf[offset] as u32;
+                    let b1: u32 = (buf[offset + 1u64] as u32) << 8u32;
+                    let b2: u32 = (buf[offset + 2u64] as u32) << 16u32;
+                    let b3: u32 = (buf[offset + 3u64] as u32) << 24u32;
+                    ReadU32 { code: OK, offset: offset + 4u64, value: b0 | b1 | b2 | b3 }
+                }
+            }
+    }
+}
+
+public machine read_u64_le(
+    buf: @[u8],
+    offset: u64
+) -> ReadU64 {
+    let r0: ReadU32 = read_u32_le(buf, offset);
+    match r0.code == OK {
+        false -> ReadU64 { code: r0.code, offset: offset, value: 0u64 },
+        true -> {
+            let r1: ReadU32 = read_u32_le(buf, r0.offset);
+            match r1.code == OK {
+                false -> ReadU64 { code: r1.code, offset: offset, value: 0u64 },
+                true -> {
+                    let lo: u64 = r0.value as u64;
+                    let hi: u64 = (r1.value as u64) << 32u64;
+                    ReadU64 { code: OK, offset: r1.offset, value: lo | hi }
+                }
+            }
+        }
+    }
+}
+
+public machine copy_bytes_loop(
+    dst: @mutable [u8],
+    dst_offset: u64,
+    src: @[u8],
+    idx: u64
+) -> WireCursor
+    requires idx <= src.length
+    terminates by src.length - idx
+{
+    match idx == src.length {
+        true -> WireCursor { code: OK, offset: dst_offset },
+        false ->
+            match dst_offset >= dst.length {
+                true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: dst_offset },
+                false -> {
+                    dst[dst_offset] = src[idx];
+                    copy_bytes_loop(dst, dst_offset + 1u64, src, idx + 1u64)
+                }
+            }
+    }
+}
+
+public machine write_wire_string(
+    buf: @mutable [u8],
+    offset: u64,
+    bytes: @[u8]
+) -> WireCursor {
+    match bytes.length > MAX_WIRE_STRING_BYTES {
+        true -> WireCursor { code: ERR_STRING_TOO_LONG, offset: offset },
+        false -> {
+            let len_u32: u32 = bytes.length as u32;
+            let r0: WireCursor = write_u32_le(buf, offset, len_u32);
+            match r0.code == OK {
+                false -> r0,
+                true -> copy_bytes_loop(buf, r0.offset, bytes, 0u64)
+            }
+        }
+    }
+}
+
+public data SkipStringResult [copy] {
+    code: u32;
+    offset: u64;
+    body_start: u64;
+    len: u32;
+}
+
+public machine skip_wire_string(
+    buf: @[u8],
+    offset: u64
+) -> SkipStringResult {
+    let r_len: ReadU32 = read_u32_le(buf, offset);
+    match r_len.code == OK {
+        false -> SkipStringResult {
+                code: r_len.code,
+                offset: offset,
+                body_start: offset,
+                len: 0u32
+            },
+        true -> {
+            let str_len: u64 = r_len.value as u64;
+            let body_start: u64 = r_len.offset;
+            match str_len > MAX_WIRE_STRING_BYTES {
+                true -> SkipStringResult {
+                        code: ERR_STRING_TOO_LONG,
+                        offset: offset,
+                        body_start: body_start,
+                        len: 0u32
+                    },
+                false ->
+                    match body_start > buf.length {
+                        true -> SkipStringResult {
+                                code: ERR_UNEXPECTED_END,
+                                offset: offset,
+                                body_start: body_start,
+                                len: 0u32
+                            },
+                        false ->
+                            match str_len > buf.length - body_start {
+                                true -> SkipStringResult {
+                                        code: ERR_UNEXPECTED_END,
+                                        offset: offset,
+                                        body_start: body_start,
+                                        len: 0u32
+                                    },
+                                false -> SkipStringResult {
+                                        code: OK,
+                                        offset: body_start +% str_len,
+                                        body_start: body_start,
+                                        len: r_len.value
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine encode_requirement(
+    buf: @mutable [u8],
+    offset: u64,
+    declaration_index: u32,
+    overload: @[u8],
+    has_package: bool,
+    package_digest: @[u8]
+) -> WireCursor {
+    match overload.length == 0u64 {
+        true -> WireCursor { code: ERR_EMPTY_OVERLOAD, offset: offset },
+        false -> {
+            let r0: WireCursor = write_u32_le(buf, offset, declaration_index);
+            match r0.code == OK {
+                false -> r0,
+                true -> {
+                    let r1: WireCursor = write_wire_string(buf, r0.offset, overload);
+                    match r1.code == OK {
+                        false -> r1,
+                        true ->
+                            match has_package {
+                                false -> write_u8(buf, r1.offset, 0u8),
+                                true ->
+                                    match package_digest.length != 32u64 {
+                                        true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+                                        false -> {
+                                            let r2: WireCursor = write_u8(buf, r1.offset, 1u8);
+                                            match r2.code == OK {
+                                                false -> r2,
+                                                true -> copy_bytes_loop(buf, r2.offset, package_digest, 0u64)
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine decode_requirement(
+    buf: @[u8],
+    offset: u64
+) -> DecodeRequirementHeader {
+    let fallback: RequirementHeader = RequirementHeader {
+        declaration_index: 0u32,
+        overload_start: 0u64,
+        overload_len: 0u32,
+        has_package_digest: false,
+        package_digest_start: 0u64
+    };
+    let r_decl: ReadU32 = read_u32_le(buf, offset);
+    match r_decl.code == OK {
+        false -> DecodeRequirementHeader { code: r_decl.code, offset: offset, value: fallback },
+        true -> {
+            let r_ov: SkipStringResult = skip_wire_string(buf, r_decl.offset);
+            match r_ov.code == OK {
+                false -> DecodeRequirementHeader { code: r_ov.code, offset: offset, value: fallback },
+                true ->
+                    match r_ov.len == 0u32 {
+                        true -> DecodeRequirementHeader { code: ERR_EMPTY_OVERLOAD, offset: offset, value: fallback },
+                        false -> {
+                            let r_pkg: ReadU8 = read_u8(buf, r_ov.offset);
+                            match r_pkg.code == OK {
+                                false -> DecodeRequirementHeader { code: r_pkg.code, offset: offset, value: fallback },
+                                true ->
+                                    match r_pkg.value == 0u8 {
+                                        true ->
+                                            DecodeRequirementHeader {
+                                                code: OK,
+                                                offset: r_pkg.offset,
+                                                value: RequirementHeader {
+                                                    declaration_index: r_decl.value,
+                                                    overload_start: r_ov.body_start,
+                                                    overload_len: r_ov.len,
+                                                    has_package_digest: false,
+                                                    package_digest_start: 0u64
+                                                }
+                                            },
+                                        false ->
+                                            match r_pkg.value == 1u8 {
+                                                false -> DecodeRequirementHeader { code: ERR_INVALID_BOOLEAN, offset: offset, value: fallback },
+                                                true -> {
+                                                    let dig_start: u64 = r_pkg.offset;
+                                                    match buf.length < 32u64 {
+                                                        true -> DecodeRequirementHeader { code: ERR_UNEXPECTED_END, offset: offset, value: fallback },
+                                                        false ->
+                                                            match dig_start > buf.length - 32u64 {
+                                                                true -> DecodeRequirementHeader { code: ERR_UNEXPECTED_END, offset: offset, value: fallback },
+                                                                false ->
+                                                                    DecodeRequirementHeader {
+                                                                        code: OK,
+                                                                        offset: dig_start + 32u64,
+                                                                        value: RequirementHeader {
+                                                                            declaration_index: r_decl.value,
+                                                                            overload_start: r_ov.body_start,
+                                                                            overload_len: r_ov.len,
+                                                                            has_package_digest: true,
+                                                                            package_digest_start: dig_start
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine encode_type_argument(
+    buf: @mutable [u8],
+    offset: u64,
+    binder_ordinal: u32,
+    type_identity: u32
+) -> WireCursor {
+    let r0: WireCursor = write_u8(buf, offset, TAG_ARG_TYPE);
+    match r0.code == OK {
+        false -> r0,
+        true -> {
+            let r1: WireCursor = write_u32_le(buf, r0.offset, binder_ordinal);
+            match r1.code == OK {
+                false -> r1,
+                true -> write_u32_le(buf, r1.offset, type_identity)
+            }
+        }
+    }
+}
+
+public machine encode_const_argument(
+    buf: @mutable [u8],
+    offset: u64,
+    binder_ordinal: u32,
+    declared_carrier: u32,
+    value_type: @[u8],
+    value_encoding: @[u8]
+) -> WireCursor {
+    match value_type.length == 0u64 || value_encoding.length == 0u64 {
+        true -> WireCursor { code: ERR_EMPTY_CONST_FIELD, offset: offset },
+        false -> {
+            let r0: WireCursor = write_u8(buf, offset, TAG_ARG_CONST);
+            match r0.code == OK {
+                false -> r0,
+                true -> {
+                    let r1: WireCursor = write_u32_le(buf, r0.offset, binder_ordinal);
+                    match r1.code == OK {
+                        false -> r1,
+                        true -> {
+                            let r2: WireCursor = write_u32_le(buf, r1.offset, declared_carrier);
+                            match r2.code == OK {
+                                false -> r2,
+                                true -> {
+                                    let r3: WireCursor = write_wire_string(buf, r2.offset, value_type);
+                                    match r3.code == OK {
+                                        false -> r3,
+                                        true -> write_wire_string(buf, r3.offset, value_encoding)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine decode_application_args_loop(
+    buf: @[u8],
+    offset: u64,
+    out: @mutable [BoundaryArgRec],
+    filled: u64,
+    remaining: u64
+) -> DecodeApplicationSummary
+    requires filled <= out.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true ->
+            match filled > 4294967295u64 {
+                true -> DecodeApplicationSummary { code: ERR_COLLECTION_TOO_LONG, offset: offset, count: 0u32 },
+                false -> DecodeApplicationSummary { code: OK, offset: offset, count: filled as u32 }
+            },
+        false ->
+            match filled >= out.length {
+                true -> DecodeApplicationSummary { code: ERR_COLLECTION_TOO_LONG, offset: offset, count: 0u32 },
+                false ->
+                    match filled > 4294967295u64 {
+                        true -> DecodeApplicationSummary {
+                                code: ERR_NONCANONICAL_BINDER_ORDER,
+                                offset: offset,
+                                count: 0u32
+                            },
+                        false -> {
+                            let expected_ord: u32 = filled as u32;
+                            let r_tag: ReadU8 = read_u8(buf, offset);
+                            match r_tag.code == OK {
+                                false -> DecodeApplicationSummary { code: r_tag.code, offset: offset, count: 0u32 },
+                                true -> {
+                                    let r_ord: ReadU32 = read_u32_le(buf, r_tag.offset);
+                                    match r_ord.code == OK {
+                                        false -> DecodeApplicationSummary { code: r_ord.code, offset: offset, count: 0u32 },
+                                        true ->
+                                            match r_tag.value != TAG_ARG_TYPE && r_tag.value != TAG_ARG_CONST {
+                                                true -> DecodeApplicationSummary { code: ERR_INVALID_TAG, offset: offset, count: 0u32 },
+                                                false ->
+                                                    match r_ord.value != expected_ord {
+                                                        true -> DecodeApplicationSummary {
+                                                                code: ERR_NONCANONICAL_BINDER_ORDER,
+                                                                offset: offset,
+                                                                count: 0u32
+                                                            },
+                                                        false -> {
+                                                            let r_id: ReadU32 = read_u32_le(buf, r_ord.offset);
+                                                            match r_id.code == OK {
+                                                                false -> DecodeApplicationSummary { code: r_id.code, offset: offset, count: 0u32 },
+                                                                true ->
+                                                                    match r_tag.value == TAG_ARG_TYPE {
+                                                                        true -> {
+                                                                            out[filled] = BoundaryArgRec {
+                                                                                tag: TAG_ARG_TYPE,
+                                                                                binder_ordinal: expected_ord,
+                                                                                type_identity: r_id.value,
+                                                                                value_type_len: 0u32,
+                                                                                value_encoding_len: 0u32
+                                                                            };
+                                                                            decode_application_args_loop(buf, r_id.offset, out, filled + 1u64, remaining - 1u64)
+                                                                        },
+                                                                        false -> {
+                                                                            let r_vt: SkipStringResult = skip_wire_string(buf, r_id.offset);
+                                                                            match r_vt.code == OK {
+                                                                                false ->
+                                                                                    DecodeApplicationSummary { code: r_vt.code, offset: offset, count: 0u32 },
+                                                                                true -> {
+                                                                                    let r_ve: SkipStringResult = skip_wire_string(buf, r_vt.offset);
+                                                                                    match r_ve.code == OK {
+                                                                                        false ->
+                                                                                            DecodeApplicationSummary {
+                                                                                                code: r_ve.code,
+                                                                                                offset: offset,
+                                                                                                count: 0u32
+                                                                                            },
+                                                                                        true ->
+                                                                                            match r_vt.len == 0u32 || r_ve.len == 0u32 {
+                                                                                                true ->
+                                                                                                    DecodeApplicationSummary {
+                                                                                                        code: ERR_EMPTY_CONST_FIELD,
+                                                                                                        offset: offset,
+                                                                                                        count: 0u32
+                                                                                                    },
+                                                                                                false -> {
+                                                                                                    out[filled] = BoundaryArgRec {
+                                                                                                        tag: TAG_ARG_CONST,
+                                                                                                        binder_ordinal: expected_ord,
+                                                                                                        type_identity: r_id.value,
+                                                                                                        value_type_len: r_vt.len,
+                                                                                                        value_encoding_len: r_ve.len
+                                                                                                    };
+                                                                                                    decode_application_args_loop(
+                                                                                                        buf,
+                                                                                                        r_ve.offset,
+                                                                                                        out,
+                                                                                                        filled + 1u64,
+                                                                                                        remaining - 1u64
+                                                                                                    )
+                                                                                                }
+                                                                                            }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Streaming decoder for `BoundaryApplication` (matches Rust `decode_application`):
+// bounds the count by `remaining / 9` (every argument occupies at least 9 bytes),
+// fast-paths empty applications, and rejects non-canonical binder ordinals on
+// ingress before reading const-argument strings.
+public machine decode_application_stream(
+    buf: @[u8],
+    offset: u64,
+    out: @mutable [BoundaryArgRec]
+) -> DecodeApplicationSummary {
+    let r_cnt: ReadU32 = read_u32_le(buf, offset);
+    match r_cnt.code == OK {
+        false -> DecodeApplicationSummary { code: r_cnt.code, offset: offset, count: 0u32 },
+        true -> {
+            let count: u64 = r_cnt.value as u64;
+            match count == 0u64 {
+                true -> DecodeApplicationSummary { code: OK, offset: r_cnt.offset, count: 0u32 },
+                false ->
+                    match r_cnt.offset > buf.length {
+                        true -> DecodeApplicationSummary { code: ERR_UNEXPECTED_END, offset: offset, count: 0u32 },
+                        false -> {
+                            let rem_bytes: u64 = buf.length - r_cnt.offset;
+                            match count > rem_bytes / MIN_ARGUMENT_WIRE_BYTES {
+                                true -> DecodeApplicationSummary { code: ERR_UNEXPECTED_END, offset: offset, count: 0u32 },
+                                false -> decode_application_args_loop(buf, r_cnt.offset, out, 0u64, count)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine decode_demand_header(
+    buf: @[u8],
+    offset: u64,
+    out_args: @mutable [BoundaryArgRec]
+) -> DecodeDemandHeader {
+    let fallback_req: RequirementHeader = RequirementHeader {
+        declaration_index: 0u32,
+        overload_start: 0u64,
+        overload_len: 0u32,
+        has_package_digest: false,
+        package_digest_start: 0u64
+    };
+    let fallback: DemandHeader = DemandHeader {
+        operation_id: 0u64,
+        requirement: fallback_req,
+        arg_count: 0u32
+    };
+    let r_op: ReadU64 = read_u64_le(buf, offset);
+    match r_op.code == OK {
+        false -> DecodeDemandHeader { code: r_op.code, offset: offset, value: fallback },
+        true ->
+            match r_op.value == 0u64 {
+                true -> DecodeDemandHeader { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
+                false -> {
+                    let r_req: DecodeRequirementHeader = decode_requirement(buf, r_op.offset);
+                    match r_req.code == OK {
+                        false -> DecodeDemandHeader { code: r_req.code, offset: offset, value: fallback },
+                        true -> {
+                            let r_app: DecodeApplicationSummary = decode_application_stream(buf, r_req.offset, out_args);
+                            match r_app.code == OK {
+                                false -> DecodeDemandHeader { code: r_app.code, offset: offset, value: fallback },
+                                true ->
+                                    DecodeDemandHeader {
+                                        code: OK,
+                                        offset: r_app.offset,
+                                        value: DemandHeader {
+                                            operation_id: r_op.value,
+                                            requirement: r_req.value,
+                                            arg_count: r_app.count
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine validate_candidate_selection(
+    selection_identity: u32,
+    has_target: bool,
+    target_len: u32
+) -> u32 {
+    match selection_identity == 0u32 {
+        true -> ERR_EMPTY_CANDIDATE_IDENTITY,
+        false ->
+            match has_target && target_len == 0u32 {
+                true -> ERR_EMPTY_CANDIDATE_IDENTITY,
+                false -> OK
+            }
+    }
+}

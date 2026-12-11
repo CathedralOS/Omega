@@ -1,5 +1,5 @@
 use super::super::super::super::CodecError;
-use super::super::super::super::wire::{Reader, Writer, decode_counted};
+use super::super::super::super::wire::{Reader, Writer, bounded_count};
 use super::super::super::super::wire_fields::{
     BoundaryPackage, Field, Index, MachineDeclaration, Optional, Text,
 };
@@ -85,29 +85,51 @@ fn encode_application(
 }
 
 fn decode_application(reader: &mut Reader<'_>) -> Result<BoundaryApplication, CodecError> {
-    let arguments = decode_counted(reader, |reader| {
+    // Every encoded argument occupies at least 9 bytes (tag + u32 ordinal +
+    // u32 identity). Bound upfront and verify exact binder order while
+    // streaming so non-canonical inputs fail before allocating const strings
+    // and valid inputs skip a second validation pass.
+    let count = bounded_count(reader, 9)?;
+    if count == 0 {
+        return Ok(BoundaryApplication::Empty);
+    }
+    let mut arguments = Vec::new();
+    arguments
+        .try_reserve_exact(count)
+        .map_err(|_| CodecError::CollectionTooLong("counted list"))?;
+    for index in 0..count {
+        let expected = u32::try_from(index).map_err(|_| {
+            CodecError::MalformedStructuralFoundation(
+                "boundary application exceeds the supported ordinal range",
+            )
+        })?;
         let tag = reader.u8()?;
         let ordinal = reader.u32()?;
-        match tag {
-            1 => Ok(BoundaryApplicationArgument::type_argument(
+        if tag != 1 && tag != 2 {
+            return Err(CodecError::InvalidTag("BoundaryApplicationArgument", tag));
+        }
+        if ordinal != expected {
+            return Err(CodecError::MalformedStructuralFoundation(
+                "boundary application arguments are not in exact binder order",
+            ));
+        }
+        let argument = match tag {
+            1 => BoundaryApplicationArgument::type_argument(
                 ordinal,
                 BoundaryTypeIdentity::new(TerminalIdentityIndex(reader.u32()?)),
-            )),
+            ),
             2 => BoundaryApplicationArgument::const_argument(
                 ordinal,
                 BoundaryTypeIdentity::new(TerminalIdentityIndex(reader.u32()?)),
                 reader.string("boundary const value type")?,
                 reader.string("boundary const value")?,
             )
-            .map_err(CodecError::MalformedStructuralFoundation),
-            tag => Err(CodecError::InvalidTag("BoundaryApplicationArgument", tag)),
-        }
-    })?;
-    if arguments.is_empty() {
-        Ok(BoundaryApplication::Empty)
-    } else {
-        BoundaryApplication::exact(arguments).map_err(CodecError::MalformedStructuralFoundation)
+            .map_err(CodecError::MalformedStructuralFoundation)?,
+            _ => unreachable!(),
+        };
+        arguments.push(argument);
     }
+    Ok(BoundaryApplication::Exact(arguments))
 }
 
 pub(crate) fn encode_candidate(
@@ -128,14 +150,19 @@ pub(crate) fn decode_candidate(
     let requirement = decode_requirement(reader)?;
     let application = decode_application(reader)?;
     let selection_identity = Index::read(reader)?;
-    let selection_package = BoundaryPackage::read(reader)?;
-    let target = Optional::<Text>::read(reader)?;
-    let body = MachineDeclaration::read(reader)?;
-    if selection_identity.is_absent() || target.as_ref().is_some_and(String::is_empty) {
+    if selection_identity.is_absent() {
         return Err(CodecError::MalformedStructuralFoundation(
             "empty boundary candidate identity or commitment",
         ));
     }
+    let selection_package = BoundaryPackage::read(reader)?;
+    let target = Optional::<Text>::read(reader)?;
+    if target.as_ref().is_some_and(String::is_empty) {
+        return Err(CodecError::MalformedStructuralFoundation(
+            "empty boundary candidate identity or commitment",
+        ));
+    }
+    let body = MachineDeclaration::read(reader)?;
     Ok(BoundaryApplicationCandidate {
         requirement,
         application,

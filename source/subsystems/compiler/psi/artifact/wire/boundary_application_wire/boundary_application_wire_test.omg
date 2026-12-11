@@ -1,0 +1,91 @@
+use boundary_application_wire.omg as baw;
+
+public trait BoundaryApplicationWireTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_demand_round_trip_and_canonical_order()
+    satisfies BoundaryApplicationWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 128];
+    mutable args: [|baw|::BoundaryArgRec; 4];
+    let empty_pkg: [u8; 0] = [];
+    let overload: [u8; 3] = [99u8, 109u8, 112u8];
+    let vtype: [u8; 3] = [117u8, 54u8, 52u8];
+    let vval: [u8; 2] = [52u8, 50u8];
+
+    // Encode valid demand: op_id=1, decl=3, overload="cmp", no pkg, 2 args (type@0, const@1).
+    let w0: |baw|::WireCursor = |baw|::write_u64_le(@mutable buf[..], 0u64, 1u64);
+    assert_true(w0.code == |baw|::OK);
+    let w1: |baw|::WireCursor = |baw|::encode_requirement(@mutable buf[..], w0.offset, 3u32, @overload[..], false, @empty_pkg[..]);
+    assert_true(w1.code == |baw|::OK);
+    let w2: |baw|::WireCursor = |baw|::write_u32_le(@mutable buf[..], w1.offset, 2u32);
+    assert_true(w2.code == |baw|::OK);
+    let w3: |baw|::WireCursor = |baw|::encode_type_argument(@mutable buf[..], w2.offset, 0u32, 11u32);
+    assert_true(w3.code == |baw|::OK);
+    let w4: |baw|::WireCursor = |baw|::encode_const_argument(@mutable buf[..], w3.offset, 1u32, 22u32, @vtype[..], @vval[..]);
+    assert_true(w4.code == |baw|::OK);
+
+    let d_ok: |baw|::DecodeDemandHeader = |baw|::decode_demand_header(@buf[..], 0u64, @mutable args[..]);
+    assert_true(d_ok.code == |baw|::OK && d_ok.offset == w4.offset && d_ok.value.operation_id == 1u64 && d_ok.value.requirement.declaration_index == 3u32
+        && d_ok.value.requirement.overload_len == 3u32 && !d_ok.value.requirement.has_package_digest && d_ok.value.arg_count == 2u32);
+    assert_true(args[0u64].tag == |baw|::TAG_ARG_TYPE && args[0u64].binder_ordinal == 0u32 && args[0u64].type_identity == 11u32);
+    assert_true(args[1u64].tag == |baw|::TAG_ARG_CONST && args[1u64].binder_ordinal == 1u32 && args[1u64].type_identity == 22u32 && args[1u64].value_type_len == 3u32
+        && args[1u64].value_encoding_len == 2u32);
+
+    // Non-canonical binder ordinal (starts at 1 instead of 0) rejects immediately on ingress.
+    let w_bad_cnt: |baw|::WireCursor = |baw|::write_u32_le(@mutable buf[..], 80u64, 1u32);
+    assert_true(w_bad_cnt.code == |baw|::OK);
+    let w_bad_arg: |baw|::WireCursor = |baw|::encode_type_argument(@mutable buf[..], w_bad_cnt.offset, 1u32, 2u32);
+    assert_true(w_bad_arg.code == |baw|::OK);
+    let d_bad: |baw|::DecodeApplicationSummary = |baw|::decode_application_stream(@buf[..], 80u64, @mutable args[..]);
+    assert_true(d_bad.code == |baw|::ERR_NONCANONICAL_BINDER_ORDER);
+}
+
+public machine test_truncation_empty_fast_path_and_candidate_selection()
+    satisfies BoundaryApplicationWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 64];
+    mutable args: [|baw|::BoundaryArgRec; 2];
+
+    // Empty application fast path succeeds without touching output slots.
+    let w_empty: |baw|::WireCursor = |baw|::write_u32_le(@mutable buf[..], 0u64, 0u32);
+    assert_true(w_empty.code == |baw|::OK);
+    let d_empty: |baw|::DecodeApplicationSummary = |baw|::decode_application_stream(@buf[..], 0u64, @mutable args[..]);
+    assert_true(d_empty.code == |baw|::OK && d_empty.count == 0u32 && d_empty.offset == 4u64);
+
+    // Tighter 9-byte-per-argument bound rejects oversized counts upfront.
+    let w_over: |baw|::WireCursor = |baw|::write_u32_le(@mutable buf[..], 8u64, 10u32);
+    assert_true(w_over.code == |baw|::OK);
+    let d_over: |baw|::DecodeApplicationSummary = |baw|::decode_application_stream(@buf[..], 8u64, @mutable args[..]);
+    assert_true(d_over.code == |baw|::ERR_UNEXPECTED_END);
+
+    // Zero operation id in demand rejects with ERR_ZERO_IDENTITY.
+    let w_zero_op: |baw|::WireCursor = |baw|::write_u64_le(@mutable buf[..], 16u64, 0u64);
+    assert_true(w_zero_op.code == |baw|::OK);
+    let d_zero_op: |baw|::DecodeDemandHeader = |baw|::decode_demand_header(@buf[..], 16u64, @mutable args[..]);
+    assert_true(d_zero_op.code == |baw|::ERR_ZERO_IDENTITY);
+
+    // Candidate selection early-rejects absent identity or present empty target.
+    assert_true(|baw|::validate_candidate_selection(0u32, false, 0u32) == |baw|::ERR_EMPTY_CANDIDATE_IDENTITY);
+    assert_true(|baw|::validate_candidate_selection(9u32, true, 0u32) == |baw|::ERR_EMPTY_CANDIDATE_IDENTITY);
+    assert_true(|baw|::validate_candidate_selection(9u32, false, 0u32) == |baw|::OK);
+    assert_true(|baw|::validate_candidate_selection(9u32, true, 14u32) == |baw|::OK);
+}
