@@ -121,17 +121,17 @@ impl Converter<'_, '_> {
             domain: ty_here,
             body: landing,
         });
-        let mut levels = sum.levels.clone();
+        let mut levels = Vec::with_capacity(sum.levels.len() + 1);
+        levels.extend_from_slice(&sum.levels);
         levels.push(level);
         let eliminate = self.signature.arena.insert(Term::Constant {
             declaration: sum.first + 1 + index(id, scripts.len())?,
             levels,
         });
-        let mut arguments: Vec<_> = sum
-            .arguments
-            .iter()
-            .map(|&arg| shift(&mut self.signature.arena, arg, 0, 1))
-            .collect();
+        let mut arguments = Vec::with_capacity(sum.arguments.len() + 1);
+        for &arg in &sum.arguments {
+            arguments.push(shift(&mut self.signature.arena, arg, 0, 1));
+        }
         arguments.push(motive);
         let eliminator = self.signature.arena.apply_arguments(eliminate, &arguments);
         let mut cases = Vec::with_capacity(scripts.len());
@@ -149,40 +149,43 @@ impl Converter<'_, '_> {
             let name = self.name(case.symbol);
             let payload = self.named_payload_types(id, &sum, ty, position)?;
             let payload_arity = index(id, payload.len())?;
-            let mut domains: Vec<_> = payload
-                .into_iter()
-                .enumerate()
-                .map(|(i, ty)| shift(&mut self.signature.arena, ty, 0, i as u32 + 1))
-                .collect();
-            let mut hypotheses = vec![None; domains.len()];
-            let recursive = self.generic[sum.shape]
+            let shape_fields = self.generic[sum.shape]
                 .2
                 .fields(position)
-                .ok_or_else(|| foreign_signature(id, "theorem case lacks its fields"))?
+                .ok_or_else(|| foreign_signature(id, "theorem case lacks its fields"))?;
+            let hypothesis_count = shape_fields
                 .iter()
-                .enumerate()
-                .filter_map(|(field, kind)| {
-                    (*kind == GenericPlainField::Recursive).then_some(field)
-                });
-            let hypothesis_count = recursive.clone().count();
-            for (i, field) in recursive.enumerate() {
-                // A minor premise binds every payload, followed by the
-                // motive applied to each recursive child in field order.
-                let depth = index(id, domains.len())?;
-                let child = self
-                    .signature
-                    .arena
-                    .insert(Term::Variable(depth - 1 - field as u32));
-                let motive = shift(&mut self.signature.arena, motive, 0, depth);
-                domains.push(self.signature.arena.insert(Term::Apply {
-                    function: motive,
-                    argument: child,
-                }));
-                hypotheses[field] = Some(
-                    self.signature
+                .filter(|kind| **kind == GenericPlainField::Recursive)
+                .count();
+            let mut domains = Vec::with_capacity(payload.len() + hypothesis_count);
+            for (i, ty) in payload.into_iter().enumerate() {
+                domains.push(shift(&mut self.signature.arena, ty, 0, i as u32 + 1));
+            }
+            let mut hypotheses = vec![None; domains.len()];
+            if hypothesis_count > 0 {
+                let mut recursive_rank = 0usize;
+                for (field, kind) in shape_fields.iter().enumerate() {
+                    if *kind != GenericPlainField::Recursive {
+                        continue;
+                    }
+                    // A minor premise binds every payload, followed by the
+                    // motive applied to each recursive child in field order.
+                    let depth = index(id, domains.len())?;
+                    let child = self
+                        .signature
                         .arena
-                        .insert(Term::Variable(index(id, hypothesis_count - 1 - i)?)),
-                );
+                        .insert(Term::Variable(depth - 1 - field as u32));
+                    let motive = shift(&mut self.signature.arena, motive, 0, depth);
+                    domains.push(self.signature.arena.insert(Term::Apply {
+                        function: motive,
+                        argument: child,
+                    }));
+                    hypotheses[field] = Some(self.signature.arena.insert(Term::Variable(index(
+                        id,
+                        hypothesis_count - 1 - recursive_rank,
+                    )?)));
+                    recursive_rank += 1;
+                }
             }
             let arity = index(id, domains.len())?;
             let constructor = sum.first + 1 + index(id, position)?;
@@ -190,20 +193,20 @@ impl Converter<'_, '_> {
                 declaration: constructor,
                 levels: sum.levels.clone(),
             });
-            let mut args: Vec<_> = sum
-                .arguments
-                .iter()
-                .map(|&arg| shift(&mut self.signature.arena, arg, 0, arity + 1))
-                .collect();
-            let fields: Vec<_> = (0..payload_arity)
-                .map(|i| self.variable(arity - 1 - i))
-                .collect();
-            args.extend_from_slice(&fields);
+            let param_arg_count = sum.arguments.len();
+            let mut args = Vec::with_capacity(param_arg_count + payload_arity as usize);
+            for &arg in &sum.arguments {
+                args.push(shift(&mut self.signature.arena, arg, 0, arity + 1));
+            }
+            for i in 0..payload_arity {
+                args.push(self.variable(arity - 1 - i));
+            }
             let value = self.signature.arena.apply_arguments(head, &args);
             let landing = shift(&mut self.signature.arena, goal, 1, arity + 1);
             let goal = mathematical_kernel::substitute(&mut self.signature.arena, landing, value);
-            let mut operands = vec![value];
-            operands.extend(fields);
+            let mut operands = Vec::with_capacity(1 + payload_arity as usize);
+            operands.push(value);
+            operands.extend_from_slice(&args[param_arg_count..]);
             cases.push(AppliedLawCase {
                 name,
                 domains,
