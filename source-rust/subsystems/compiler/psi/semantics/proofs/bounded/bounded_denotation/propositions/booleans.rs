@@ -29,46 +29,46 @@ impl Denotation {
     ) -> Result<TermHandle, BoundedDenotationError> {
         enum Pending<'a> {
             Not,
-            EqL(&'a ScalarTerm),
-            EqR(TermHandle),
+            EqualityLeft(&'a ScalarTerm),
+            EqualityRight(TermHandle),
         }
-        let (mut pending, mut cur) = (Vec::new(), term);
+        let (mut pending, mut current_scalar) = (Vec::new(), term);
         'enter: loop {
-            let mut val = match cur {
+            let mut constructed_term = match current_scalar {
                 ScalarTerm::Boolean(false) => self.two_zero,
                 ScalarTerm::Boolean(true) => self.two_one,
                 ScalarTerm::BooleanNot { operand } => {
                     pending.push(Pending::Not);
-                    cur = operand;
+                    current_scalar = operand;
                     continue 'enter;
                 }
                 ScalarTerm::BooleanEqual { left, right } => {
-                    pending.push(Pending::EqL(right));
-                    cur = left;
+                    pending.push(Pending::EqualityLeft(right));
+                    current_scalar = left;
                     continue 'enter;
                 }
                 ScalarTerm::IeeeFloatLiteral(value) => self.ieee_float_literal_term(*value)?,
                 _ => {
-                    if let Some(rel) = self.integer_relation_term(cur)? {
+                    if let Some(rel) = self.integer_relation_term(current_scalar)? {
                         rel
                     } else if matches!(
-                        cur.scalar_type(),
+                        current_scalar.scalar_type(),
                         ScalarType::Boolean | ScalarType::IeeeFloat(_)
-                    ) && let Some(read) = self.data_payload_read(cur)?
+                    ) && let Some(read) = self.data_payload_read(current_scalar)?
                     {
                         read
-                    } else if matches!(cur, ScalarTerm::StructuralRead { .. })
+                    } else if matches!(current_scalar, ScalarTerm::StructuralRead { .. })
                         && let Some(indexed) = {
-                            let carrier = self.carrier(cur.scalar_type())?;
-                            self.indexed_structural_read(cur, carrier)?
+                            let carrier = self.carrier(current_scalar.scalar_type())?;
+                            self.indexed_structural_read(current_scalar, carrier)?
                         }
                     {
                         indexed
                     } else {
-                        let p = match cur.integer_value() {
+                        let p = match current_scalar.integer_value() {
                             Some((ity, v)) => {
-                                let key =
-                                    ScalarTerm::integer(ity, v).unwrap_or_else(|_| cur.clone());
+                                let key = ScalarTerm::integer(ity, v)
+                                    .unwrap_or_else(|_| current_scalar.clone());
                                 let ty = key.scalar_type();
                                 self.interned_keyed(
                                     |s| &mut s.tables.terms,
@@ -77,10 +77,10 @@ impl Denotation {
                                 )?
                             }
                             None => {
-                                if let Some(&existing) = self.tables.terms.get(cur) {
+                                if let Some(&existing) = self.tables.terms.get(current_scalar) {
                                     existing
                                 } else {
-                                    let key = cur.clone();
+                                    let key = current_scalar.clone();
                                     let ty = key.scalar_type();
                                     self.interned_keyed(
                                         |s| &mut s.tables.terms,
@@ -98,14 +98,15 @@ impl Denotation {
                 match pending.pop() {
                     Some(Pending::Not) => {
                         let m = self.lam(self.two, self.two);
-                        val = self.case_two(m, self.two_one, self.two_zero, val);
+                        constructed_term =
+                            self.case_two(m, self.two_one, self.two_zero, constructed_term);
                     }
-                    Some(Pending::EqL(r)) => {
-                        pending.push(Pending::EqR(val));
-                        cur = r;
+                    Some(Pending::EqualityLeft(r)) => {
+                        pending.push(Pending::EqualityRight(constructed_term));
+                        current_scalar = r;
                         continue 'enter;
                     }
-                    Some(Pending::EqR(l)) => {
+                    Some(Pending::EqualityRight(l)) => {
                         if !self.boolean_equality.is_valid() {
                             let (rv, lv, m) =
                                 (self.var(0), self.var(1), self.lam(self.two, self.two));
@@ -119,9 +120,11 @@ impl Denotation {
                             self.declarations.push(Declaration::definition(0, ty, body));
                             self.boolean_equality = self.constant(pos);
                         }
-                        val = self.arena.apply_binary(self.boolean_equality, l, val);
+                        constructed_term =
+                            self.arena
+                                .apply_binary(self.boolean_equality, l, constructed_term);
                     }
-                    None => return Ok(val),
+                    None => return Ok(constructed_term),
                 }
             }
         }

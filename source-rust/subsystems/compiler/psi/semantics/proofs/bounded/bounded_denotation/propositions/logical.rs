@@ -19,35 +19,37 @@ pub(super) struct LogicalTable {
 }
 
 impl LogicalTable {
-    pub(super) fn interned_atom(&self, p: &Proposition) -> Option<TermHandle> {
-        self.atoms.get(p).and_then(|k| self.terms[k.0])
+    pub(super) fn interned_atom(&self, proposition: &Proposition) -> Option<TermHandle> {
+        self.atoms
+            .get(proposition)
+            .and_then(|syntax_key| self.terms[syntax_key.0])
     }
     fn alloc(&mut self) -> SyntaxKey {
-        let k = SyntaxKey(self.terms.len());
+        let syntax_key = SyntaxKey(self.terms.len());
         self.terms.push(None);
-        k
+        syntax_key
     }
-    fn intern_atom(&mut self, p: &Proposition) -> SyntaxKey {
-        if let Some(&k) = self.atoms.get(p) {
-            return k;
+    fn intern_atom(&mut self, proposition: &Proposition) -> SyntaxKey {
+        if let Some(&syntax_key) = self.atoms.get(proposition) {
+            return syntax_key;
         }
-        let k = self.alloc();
-        self.atoms.insert(p.clone(), k);
-        k
+        let syntax_key = self.alloc();
+        self.atoms.insert(proposition.clone(), syntax_key);
+        syntax_key
     }
-    fn intern_logical(&mut self, s: LogicalSyntax) -> SyntaxKey {
-        if let Some(&k) = self.logical.get(&s) {
-            return k;
+    fn intern_logical(&mut self, syntax: LogicalSyntax) -> SyntaxKey {
+        if let Some(&syntax_key) = self.logical.get(&syntax) {
+            return syntax_key;
         }
-        let k = self.alloc();
-        self.logical.insert(s, k);
-        k
+        let syntax_key = self.alloc();
+        self.logical.insert(syntax, syntax_key);
+        syntax_key
     }
-    fn get(&self, k: Option<SyntaxKey>) -> Option<TermHandle> {
-        k.and_then(|k| self.terms[k.0])
+    fn get(&self, syntax_key: Option<SyntaxKey>) -> Option<TermHandle> {
+        syntax_key.and_then(|syntax_key| self.terms[syntax_key.0])
     }
-    fn publish(&mut self, k: Option<SyntaxKey>, term: TermHandle) {
-        let slot = &mut self.terms[k.expect("valid arity").0];
+    fn publish(&mut self, syntax_key: Option<SyntaxKey>, term: TermHandle) {
+        let slot = &mut self.terms[syntax_key.expect("valid arity").0];
         debug_assert!(slot.is_none() || *slot == Some(term));
         *slot = Some(term);
     }
@@ -146,10 +148,10 @@ pub(super) fn denote(
     }
     let (nodes, root) = prepare(&mut d.denotations, prop);
     let mut pending: Vec<(usize, usize, Vec<TermHandle>)> = Vec::new();
-    let mut cur = root;
+    let mut current_node_index = root;
     'enter: loop {
-        let node = &nodes[cur];
-        let mut val = if let Some(term) = d.denotations.get(node.key) {
+        let node = &nodes[current_node_index];
+        let mut constructed_term = if let Some(term) = d.denotations.get(node.key) {
             term
         } else {
             match node.prop {
@@ -166,8 +168,12 @@ pub(super) fn denote(
                 Proposition::Conjunction(_)
                 | Proposition::Disjunction(_)
                 | Proposition::Implication { .. } => {
-                    pending.push((cur, 1, Vec::with_capacity(node.children.len())));
-                    cur = node.children[0];
+                    pending.push((
+                        current_node_index,
+                        1,
+                        Vec::with_capacity(node.children.len()),
+                    ));
+                    current_node_index = node.children[0];
                     continue 'enter;
                 }
                 _ => {
@@ -178,24 +184,25 @@ pub(super) fn denote(
             }
         };
         loop {
-            let Some((idx, mut next, mut terms)) = pending.pop() else {
-                return Ok(val);
+            let Some((parent_node_index, mut next_child_index, mut child_terms)) = pending.pop()
+            else {
+                return Ok(constructed_term);
             };
-            terms.push(val);
-            let node = &nodes[idx];
-            if next < node.children.len() {
-                cur = node.children[next];
-                next += 1;
-                pending.push((idx, next, terms));
+            child_terms.push(constructed_term);
+            let node = &nodes[parent_node_index];
+            if next_child_index < node.children.len() {
+                current_node_index = node.children[next_child_index];
+                next_child_index += 1;
+                pending.push((parent_node_index, next_child_index, child_terms));
                 continue 'enter;
             }
-            val = match node.prop {
-                Proposition::Conjunction(_) => d.conjunction_terms(terms),
-                Proposition::Disjunction(_) => d.disjunction_terms(terms),
-                Proposition::Implication { .. } => d.pi(terms[0], terms[1]),
+            constructed_term = match node.prop {
+                Proposition::Conjunction(_) => d.conjunction_terms(child_terms),
+                Proposition::Disjunction(_) => d.disjunction_terms(child_terms),
+                Proposition::Implication { .. } => d.pi(child_terms[0], child_terms[1]),
                 _ => unreachable!(),
             };
-            d.denotations.publish(node.key, val);
+            d.denotations.publish(node.key, constructed_term);
         }
     }
 }
