@@ -1,5 +1,123 @@
 use super::*;
 
+#[derive(Default)]
+pub(super) struct DenseIndexSet {
+    words: Vec<u64>,
+}
+
+impl DenseIndexSet {
+    #[inline]
+    fn insert(&mut self, index: u32) -> bool {
+        let slot = index as usize;
+        let word = slot >> 6;
+        if word >= self.words.len() {
+            self.words.resize(word + 1, 0);
+        }
+        let mask = 1u64 << (slot & 63);
+        let was_unset = (self.words[word] & mask) == 0;
+        self.words[word] |= mask;
+        was_unset
+    }
+
+    #[inline]
+    fn contains(&self, index: u32) -> bool {
+        let slot = index as usize;
+        let word = slot >> 6;
+        word < self.words.len() && (self.words[word] & (1u64 << (slot & 63))) != 0
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ReplacementTable {
+    entries: Vec<((u32, u32), (TermHandle, TermHandle))>,
+    buckets: Vec<u32>,
+}
+
+impl ReplacementTable {
+    #[inline]
+    fn hash_slot(key: (u32, u32)) -> usize {
+        let packed = (key.0 as u64) | ((key.1 as u64) << 32);
+        let mixed = packed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (mixed ^ (mixed >> 32)) as usize
+    }
+
+    #[inline]
+    fn get(&self, key: (u32, u32)) -> Option<(TermHandle, TermHandle)> {
+        if self.buckets.is_empty() {
+            for &(k, v) in &self.entries {
+                if k == key {
+                    return Some(v);
+                }
+            }
+            return None;
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = Self::hash_slot(key) & mask;
+        loop {
+            let entry = self.buckets[slot];
+            if entry == 0 {
+                return None;
+            }
+            let (k, v) = self.entries[(entry - 1) as usize];
+            if k == key {
+                return Some(v);
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, key: (u32, u32), value: (TermHandle, TermHandle)) {
+        if self.buckets.is_empty() {
+            for (k, v) in &mut self.entries {
+                if *k == key {
+                    *v = value;
+                    return;
+                }
+            }
+            if self.entries.len() < 8 {
+                self.entries.push((key, value));
+                return;
+            }
+            self.grow_buckets(32);
+        }
+        if (self.entries.len() + 1) * 2 > self.buckets.len() {
+            let new_len = (self.buckets.len() * 2).max(32);
+            self.grow_buckets(new_len);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = Self::hash_slot(key) & mask;
+        loop {
+            let entry = self.buckets[slot];
+            if entry == 0 {
+                self.entries.push((key, value));
+                debug_assert!(self.entries.len() <= u32::MAX as usize);
+                self.buckets[slot] = self.entries.len() as u32;
+                return;
+            }
+            let idx = (entry - 1) as usize;
+            if self.entries[idx].0 == key {
+                self.entries[idx].1 = value;
+                return;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn grow_buckets(&mut self, new_len: usize) {
+        self.buckets.clear();
+        self.buckets.resize(new_len, 0);
+        let mask = new_len - 1;
+        for (index, &(key, _)) in self.entries.iter().enumerate() {
+            let mut slot = Self::hash_slot(key) & mask;
+            while self.buckets[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            self.buckets[slot] = (index + 1) as u32;
+        }
+    }
+}
+
 impl Denotation {
     pub(super) fn simplify_two_expr(&mut self, mut term: TermHandle) -> TermHandle {
         for _ in 0..8 {
@@ -1106,7 +1224,7 @@ impl Denotation {
         Ok(Some(ev))
     }
 
-    pub(super) fn collect_reachable_handles(&self, root: TermHandle, seen: &mut BTreeSet<u32>) {
+    pub(super) fn collect_reachable_handles(&self, root: TermHandle, seen: &mut DenseIndexSet) {
         let mut stack = vec![root];
         while let Some(h) = stack.pop() {
             if !seen.insert(h.arena_index()) {
@@ -1201,12 +1319,12 @@ impl Denotation {
         rem: &mut u64,
     ) -> Result<Option<(TermHandle, Vec<Replacement>)>, BoundedDenotationError> {
         let mut reps = Vec::new();
-        let mut reachable = BTreeSet::new();
+        let mut reachable = DenseIndexSet::default();
         self.collect_reachable_handles(stmt, &mut reachable);
         for _ in 0..=eqs.len() {
             let mut changed = false;
             for &eq in eqs.iter().rev() {
-                if !reachable.contains(&eq.from.arena_index()) {
+                if !reachable.contains(eq.from.arena_index()) {
                     continue;
                 }
                 let Some((next, ctx)) = self.replacement_context(stmt, eq, 0, rem)? else {
@@ -1257,7 +1375,7 @@ impl Denotation {
         depth: u32,
         rem: &mut u64,
     ) -> Result<Option<(TermHandle, TermHandle)>, BoundedDenotationError> {
-        let mut memo = BTreeMap::new();
+        let mut memo = ReplacementTable::default();
         self.replacement_context_memo(orig, eq, depth, rem, &mut memo)
     }
 
@@ -1267,10 +1385,10 @@ impl Denotation {
         eq: Equation,
         depth: u32,
         rem: &mut u64,
-        memo: &mut BTreeMap<(u32, u32), (TermHandle, TermHandle)>,
+        memo: &mut ReplacementTable,
     ) -> Result<Option<(TermHandle, TermHandle)>, BoundedDenotationError> {
         let key = (orig.arena_index(), depth);
-        if let Some(&cached) = memo.get(&key) {
+        if let Some(cached) = memo.get(key) {
             return Ok(Some(cached));
         }
         let Some(r) = rem.checked_sub(1) else {

@@ -3,12 +3,101 @@ use semantic_vocabulary::{
     IntegerMathTerm, Proposition, ScalarReadProjection, ScalarTerm, ScalarType, ValueId,
 };
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::hash::{BuildHasher, Hash};
 
 use super::{Budget, PredicateDenotationError};
 
 const HASH_INDEX_THRESHOLD: usize = 8;
 const DENSE_VALUE_ID_LIMIT: usize = 4096;
+
+#[inline]
+fn hash_scalar_term(term: &ScalarTerm) -> u64 {
+    let mut hasher = BuildIndexHasher.build_hasher();
+    term.hash(&mut hasher);
+    std::hash::Hasher::finish(&hasher)
+}
+
+/// Lifetime-free open-addressed index over non-`Value` definition subjects.
+/// Stays empty (zero heap allocation) below `HASH_INDEX_THRESHOLD`; once
+/// populated, resolves subjects in O(1) against caller-owned storage.
+#[derive(Default)]
+struct ScalarTermIndex {
+    entries: Vec<(u64, usize)>,
+    buckets: Vec<u32>,
+}
+
+impl ScalarTermIndex {
+    #[inline]
+    fn is_active(&self) -> bool {
+        !self.buckets.is_empty()
+    }
+
+    #[inline]
+    fn find<'a>(
+        &self,
+        target: &ScalarTerm,
+        hash: u64,
+        subject_at: impl Fn(usize) -> Option<&'a ScalarTerm>,
+    ) -> Option<usize> {
+        if self.buckets.is_empty() {
+            return None;
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = (hash as usize) & mask;
+        loop {
+            let entry = self.buckets[slot];
+            if entry == 0 {
+                return None;
+            }
+            let (entry_hash, pos) = self.entries[(entry - 1) as usize];
+            if entry_hash == hash && subject_at(pos) == Some(target) {
+                return Some(pos);
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, hash: u64, pos: usize) {
+        if (self.entries.len() + 1) * 2 > self.buckets.len() {
+            let new_len = (self.buckets.len() * 2).max(32);
+            self.buckets.clear();
+            self.buckets.resize(new_len, 0);
+            let mask = new_len - 1;
+            for (index, &(entry_hash, _)) in self.entries.iter().enumerate() {
+                let mut slot = (entry_hash as usize) & mask;
+                while self.buckets[slot] != 0 {
+                    slot = (slot + 1) & mask;
+                }
+                self.buckets[slot] = (index + 1) as u32;
+            }
+        }
+        let mask = self.buckets.len() - 1;
+        let mut slot = (hash as usize) & mask;
+        while self.buckets[slot] != 0 {
+            slot = (slot + 1) & mask;
+        }
+        self.entries.push((hash, pos));
+        debug_assert!(self.entries.len() <= u32::MAX as usize);
+        self.buckets[slot] = self.entries.len() as u32;
+    }
+
+    fn build_from<'a>(
+        positions: &[usize],
+        subject_at: impl Fn(usize) -> Option<&'a ScalarTerm>,
+    ) -> Self {
+        let mut index = Self {
+            entries: Vec::with_capacity(positions.len()),
+            buckets: vec![0u32; (positions.len() * 2).next_power_of_two().max(32)],
+        };
+        for &pos in positions {
+            if let Some(subject) = subject_at(pos) {
+                index.insert(hash_scalar_term(subject), pos);
+            }
+        }
+        index
+    }
+}
 
 pub(super) trait EqualityLookup {
     fn lookup(&self, original: &ScalarTerm) -> Option<(usize, &ScalarTerm)>;
@@ -18,7 +107,7 @@ pub(super) struct ValueEqualities<'input> {
     definitions: Vec<(&'input ScalarTerm, &'input ScalarTerm)>,
     value_defs: Vec<(ValueId, usize)>,
     other_defs: Vec<usize>,
-    other_map: Option<HashMap<&'input ScalarTerm, usize, BuildIndexHasher>>,
+    other_index: ScalarTermIndex,
 }
 
 /// Owned, pre-indexed equation table for callers that reuse a fixed set of
@@ -28,6 +117,7 @@ pub(super) struct OwnedValueEqualities {
     def_eq_indices: Box<[usize]>,
     value_defs: Box<[(ValueId, usize)]>,
     other_defs: Box<[usize]>,
+    other_index: ScalarTermIndex,
 }
 
 impl OwnedValueEqualities {
@@ -37,7 +127,7 @@ impl OwnedValueEqualities {
         let mut value_defs: Vec<(ValueId, usize)> = Vec::new();
         let mut value_dense: Vec<usize> = Vec::new();
         let mut other_defs: Vec<usize> = Vec::new();
-        let mut other_seen: Option<HashMap<&ScalarTerm, usize, BuildIndexHasher>> = None;
+        let mut other_index = ScalarTermIndex::default();
 
         for (eq_idx, axiom) in equations.iter().enumerate() {
             let Some((left, right)) = axiom.as_equal() else {
@@ -84,30 +174,34 @@ impl OwnedValueEqualities {
                     }
                 }
             } else {
-                let duplicate = if let Some(seen) = &other_seen {
-                    seen.contains_key(left)
+                let hash = if other_index.is_active() {
+                    let h = hash_scalar_term(left);
+                    if other_index
+                        .find(left, h, |p| {
+                            equations[def_eq_indices[p]].as_equal().map(|(l, _)| l)
+                        })
+                        .is_some()
+                    {
+                        continue;
+                    }
+                    Some(h)
                 } else {
-                    other_defs.iter().any(|&pos| {
+                    if other_defs.iter().any(|&pos| {
                         equations[def_eq_indices[pos]].as_equal().map(|(l, _)| l) == Some(left)
-                    })
+                    }) {
+                        continue;
+                    }
+                    None
                 };
-                if duplicate {
-                    continue;
-                }
                 let pos = def_eq_indices.len();
                 def_eq_indices.push(eq_idx);
                 other_defs.push(pos);
-                if let Some(seen) = &mut other_seen {
-                    seen.insert(left, pos);
+                if let Some(h) = hash {
+                    other_index.insert(h, pos);
                 } else if other_defs.len() >= HASH_INDEX_THRESHOLD {
-                    let mut map =
-                        HashMap::with_capacity_and_hasher(other_defs.len() * 2, BuildIndexHasher);
-                    for &seen_pos in &other_defs {
-                        if let Some((subject, _)) = equations[def_eq_indices[seen_pos]].as_equal() {
-                            map.insert(subject, seen_pos);
-                        }
-                    }
-                    other_seen = Some(map);
+                    other_index = ScalarTermIndex::build_from(&other_defs, |p| {
+                        equations[def_eq_indices[p]].as_equal().map(|(l, _)| l)
+                    });
                 }
             }
         }
@@ -117,6 +211,7 @@ impl OwnedValueEqualities {
             def_eq_indices: def_eq_indices.into_boxed_slice(),
             value_defs: value_defs.into_boxed_slice(),
             other_defs: other_defs.into_boxed_slice(),
+            other_index,
         }
     }
 }
@@ -139,6 +234,17 @@ impl EqualityLookup for OwnedValueEqualities {
         }
         if !is_definition_subject(original) {
             return None;
+        }
+        if self.other_index.is_active() {
+            let pos = self
+                .other_index
+                .find(original, hash_scalar_term(original), |p| {
+                    self.equations[self.def_eq_indices[p]]
+                        .as_equal()
+                        .map(|(l, _)| l)
+                })?;
+            let (_, def) = self.equations[self.def_eq_indices[pos]].as_equal()?;
+            return Some((pos, def));
         }
         for &pos in &self.other_defs {
             if let Some((subject, def)) = self.equations[self.def_eq_indices[pos]].as_equal()
@@ -173,7 +279,7 @@ impl<'input> ValueEqualities<'input> {
         let mut value_defs: Vec<(ValueId, usize)> = Vec::new();
         let mut value_dense: Vec<usize> = Vec::new();
         let mut other_defs: Vec<usize> = Vec::new();
-        let mut other_map: Option<HashMap<&'input ScalarTerm, usize, BuildIndexHasher>> = None;
+        let mut other_index = ScalarTermIndex::default();
         for axiom in axioms {
             let Some((left, right)) = axiom.as_equal() else {
                 continue;
@@ -215,26 +321,29 @@ impl<'input> ValueEqualities<'input> {
                     }
                 }
             } else {
-                let duplicate = if let Some(map) = &other_map {
-                    map.contains_key(left)
+                let hash = if other_index.is_active() {
+                    let h = hash_scalar_term(left);
+                    if other_index
+                        .find(left, h, |p| Some(definitions[p].0))
+                        .is_some()
+                    {
+                        continue;
+                    }
+                    Some(h)
                 } else {
-                    other_defs.iter().any(|&pos| definitions[pos].0 == left)
+                    if other_defs.iter().any(|&pos| definitions[pos].0 == left) {
+                        continue;
+                    }
+                    None
                 };
-                if duplicate {
-                    continue;
-                }
                 let pos = definitions.len();
                 definitions.push((left, right));
                 other_defs.push(pos);
-                if let Some(map) = &mut other_map {
-                    map.insert(left, pos);
+                if let Some(h) = hash {
+                    other_index.insert(h, pos);
                 } else if other_defs.len() >= HASH_INDEX_THRESHOLD {
-                    let mut map =
-                        HashMap::with_capacity_and_hasher(other_defs.len() * 2, BuildIndexHasher);
-                    for &seen_pos in &other_defs {
-                        map.insert(definitions[seen_pos].0, seen_pos);
-                    }
-                    other_map = Some(map);
+                    other_index =
+                        ScalarTermIndex::build_from(&other_defs, |p| Some(definitions[p].0));
                 }
             }
         }
@@ -243,7 +352,7 @@ impl<'input> ValueEqualities<'input> {
             definitions,
             value_defs,
             other_defs,
-            other_map,
+            other_index,
         }
     }
 }
@@ -265,8 +374,12 @@ impl EqualityLookup for ValueEqualities<'_> {
         if !is_definition_subject(original) {
             return None;
         }
-        if let Some(map) = &self.other_map {
-            let &pos = map.get(original)?;
+        if self.other_index.is_active() {
+            let pos = self
+                .other_index
+                .find(original, hash_scalar_term(original), |p| {
+                    Some(self.definitions[p].0)
+                })?;
             return Some((pos, self.definitions[pos].1));
         }
         for &pos in &self.other_defs {
