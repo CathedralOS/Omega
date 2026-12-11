@@ -10106,15 +10106,22 @@ machine OmegaScalarCompiler::retain_call_effects(
         transition self.value_kinds[expression] {
             OmegaCheckedValueKind::Borrow -> place_range(index, self.value_payloads[expression])
             OmegaCheckedValueKind::ForwardedReference -> place_range(index, expression)
-            OmegaCheckedValueKind::SliceRange -> place_range(index, self.slice_ranges[expression].collection)
+            OmegaCheckedValueKind::SliceRange -> slice_range(index, expression)
             OmegaCheckedValueKind::SliceSubrange -> range(index, self.slice_subranges[expression].backing)
             _ -> unsupported()
+        }
+    }
+    machine slice_range(index: i32, expression: i32) {
+        transition self.slice_ranges[expression].constant_image >= 0 {
+            true -> next(index + 1)
+            _ -> place_range(index, self.slice_ranges[expression].collection)
         }
     }
     machine range(index: i32, backing: OmegaSliceBacking) {
         transition backing {
             OmegaSliceBacking::Array{place, extent} -> place_range(index, place)
             OmegaSliceBacking::Descriptor{slot} -> descriptor(index, slot)
+            OmegaSliceBacking::Constant{image, extent} -> next(index + 1)
         }
     }
     machine descriptor(index: i32, slot: i32) {

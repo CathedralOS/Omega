@@ -23,7 +23,18 @@ machine OmegaScalarCompiler::note_terminal_loan_source(@mutable self, state: i32
     transition self.value_kinds[value] {
         OmegaCheckedValueKind::ForwardedReference -> origin(self.value_payloads[value])
         OmegaCheckedValueKind::QuotedBytes -> return
+        OmegaCheckedValueKind::SliceRange -> slice_range(self.slice_ranges[value].constant_image)
+        OmegaCheckedValueKind::SliceSubrange -> subrange(self.slice_subranges[value].backing)
         _ -> unknown()
+    }
+    machine slice_range(image: i32) {
+        transition image >= 0 { true -> return _ -> unknown() }
+    }
+    machine subrange(backing: OmegaSliceBacking) {
+        transition backing {
+            OmegaSliceBacking::Constant{image, extent} -> return
+            _ -> unknown()
+        }
     }
     machine origin(slot: i32) {
         transition (slot >= self.state_first_parameter(state)) &&

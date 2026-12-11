@@ -7381,6 +7381,311 @@ machine main() -> u8 { mutable arr: [u8; 3]; bad(@arr[0..3], 2u64) }
     )
 
 
+def shifted_cast_entry_match_binder_and_const_slice_cases():
+    pos_shifted_cast = rb"""
+machine step(tag: u8, acc: u64) -> u64
+    requires tag >= 1u8
+    requires tag <= 10u8
+    requires acc <= (tag - 1u8) as u64
+    ensures result <= 9u64
+    terminates?
+{
+    transition tag <= 9u8 {
+        true -> {
+            let next_acc: u64 = match tag == 3u8 {
+                true -> acc + 1u64,
+                _ -> acc
+            };
+            step(tag + 1u8, next_acc)
+        },
+        _ -> acc
+    }
+}
+machine shifted_same(a: u64, b: u64) -> u64
+    requires b >= 1u64
+    requires a <= b - 1u64
+{
+    a + 1u64
+}
+machine cast_le(a: u64, b: u8) -> u64
+    requires b <= 200u8
+    requires a <= b as u64
+    ensures result <= 200u64
+{
+    a
+}
+machine cast_lt(a: u64, b: u8) -> u64
+    requires b <= 200u8
+    requires a < b as u64
+    ensures result <= 200u64
+{
+    a + 1u64
+}
+machine main() -> u8 {
+    let s: u64 = step(1u8, 0u64);
+    let u: u64 = shifted_same(40u64, 41u64);
+    let x: u64 = cast_le(10u64, 10u8);
+    let y: u64 = cast_lt(31u64, 32u8);
+    match (s == 1u64) && (u == 41u64) && (x + y == 42u64) { true -> 42u8, _ -> 1u8 }
+}
+"""
+    pos_match_binder = rb"""
+data Counter { calls: u64; }
+machine bump(c: @mutable Counter, v: u64) -> u64 {
+    match c.calls < 100u64 {
+        true -> { c.calls = c.calls + 1u64; v },
+        _ -> v
+    }
+}
+machine signed_binder(x: i32) -> i32 {
+    match x {
+        0 -> 1,
+        -1 -> 2,
+        n -> n
+    }
+}
+machine plain_and_reuse(x: u64) -> u64 {
+    let a: u64 = match x {
+        0u64 -> 1u64,
+        n -> match n <= 100u64 { true -> n + 2u64, _ -> 0u64 }
+    };
+    let b: u64 = match x {
+        0u64 -> 0u64,
+        n -> match n {
+            10u64 -> 20u64,
+            m -> m
+        }
+    };
+    match a <= 200u64 && b <= 200u64 { true -> a + b, _ -> 0u64 }
+}
+machine nested_in_let(flag: bool, x: u64) -> u64 {
+    let r: u64 = match flag {
+        true -> 1u64,
+        _ -> match x {
+            0u64 -> 2u64,
+            n -> {
+                match n <= 100u64 { true -> n + 2u64, _ -> 0u64 }
+            }
+        }
+    };
+    r
+}
+machine main() -> u8 {
+    mutable c: Counter;
+    let b_ok: bool = match bump(@mutable c, 40u64) {
+        0u64 -> false,
+        1u64 -> false,
+        got -> (got == 40u64) && (c.calls == 1u64)
+    };
+    let s_ok: bool = signed_binder(42) == 42;
+    let p_ok: bool = plain_and_reuse(20u64) == 42u64;
+    let n_ok: bool = nested_in_let(false, 40u64) == 42u64;
+    match b_ok && s_ok && p_ok && n_ok { true -> 42u8, _ -> 1u8 }
+}
+"""
+    pos_const_slice = rb"""
+const DOM: [u8; 6] = "omega!";
+machine pick_dom() -> @[u8] {
+    @DOM[..]
+}
+machine sum_slice(s: @[u8], i: u64, acc: u64) -> u64
+    requires i <= s.length
+    requires acc <= 100000u64
+    terminates?
+{
+    match i < s.length {
+        true -> {
+            let b: u64 = s[i] as u64;
+            match acc <= 99000u64 {
+                true -> sum_slice(s, i + 1u64, acc + b),
+                _ -> acc
+            }
+        },
+        _ -> acc
+    }
+}
+machine main() -> u8 {
+    let full: @[u8] = pick_dom();
+    let mid: @[u8] = @DOM[1u64..4u64];
+    let lo: u64 = 2u64;
+    let hi: u64 = 5u64;
+    let dyn_s: @[u8] = @DOM[lo..hi];
+    match (full.length == 6u64) && (full[0u64] == 111u8) && (full[5u64] == 33u8) &&
+          (mid.length == 3u64) && (mid[0u64] == 109u8) &&
+          (dyn_s.length == 3u64) && (dyn_s[0u64] == 101u8) && (dyn_s[2u64] == 97u8) &&
+          (sum_slice(@DOM[..], 0u64, 0u64) == 554u64) {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_narrowing_cast_sub = rb"""
+machine bad(a: u8, b: u64) -> u8
+    requires b >= 1u64
+    requires a <= (b - 1u64) as u8
+{ a }
+machine main() -> u8 { bad(0u8, 1u64) }
+"""
+    neg_sub_2 = rb"""
+machine bad(a: u64, b: u8) -> u64
+    requires b >= 2u8
+    requires a <= (b - 2u8) as u64
+{ a }
+machine main() -> u8 { match bad(0u64, 2u8) == 0u64 { true -> 42u8, _ -> 1u8 } }
+"""
+    neg_strict_lt_sub_1 = rb"""
+machine bad(a: u64, b: u8) -> u64
+    requires b >= 1u8
+    requires a < (b - 1u8) as u64
+{ a }
+machine main() -> u8 { match bad(0u64, 2u8) == 0u64 { true -> 42u8, _ -> 1u8 } }
+"""
+    neg_uncast_cross_le = rb"""
+machine bad(a: u64, b: u8) -> u64
+    requires a <= b
+{ a }
+machine main() -> u8 { match bad(0u64, 1u8) == 0u64 { true -> 42u8, _ -> 1u8 } }
+"""
+    neg_uncast_cross_sub = rb"""
+machine bad(a: u64, b: u8) -> u64
+    requires a <= b - 1u8
+{ a }
+machine main() -> u8 { match bad(0u64, 1u8) == 0u64 { true -> 42u8, _ -> 1u8 } }
+"""
+    neg_wrong_cast_target = rb"""
+machine bad(a: u64, b: u8) -> u64
+    requires a <= (b - 1u8) as u32
+{ a }
+machine main() -> u8 { match bad(0u64, 1u8) == 0u64 { true -> 42u8, _ -> 1u8 } }
+"""
+    neg_caller_zero_tag = rb"""
+machine bad(tag: u8, acc: u64) -> u64
+    requires acc <= (tag - 1u8) as u64
+{ acc }
+machine main() -> u8 { match bad(0u8, 0u64) == 0u64 { true -> 42u8, _ -> 1u8 } }
+"""
+    neg_caller_equal_tag = rb"""
+machine bad(tag: u8, acc: u64) -> u64
+    requires acc <= (tag - 1u8) as u64
+{ acc }
+machine main() -> u8 { match bad(1u8, 1u64) == 1u64 { true -> 42u8, _ -> 1u8 } }
+"""
+    neg_narrow_overflow = rb"""
+machine bad(small: u8, big: u64) -> u8
+    requires big > small as u64
+{ small + 1u8 }
+machine main() -> u8 { bad(255u8, 300u64) }
+"""
+    neg_binder_mutate = rb"""
+machine main() -> u8 {
+    let x: u64 = 5u64;
+    match x { 0u64 -> 1u8, n -> { n = 6u64; 42u8 } }
+}
+"""
+    neg_binder_shadow = rb"""
+machine main() -> u8 {
+    let n: u64 = 1u64;
+    let x: u64 = 5u64;
+    match x { 0u64 -> 1u8, n -> 42u8 }
+}
+"""
+    neg_binder_escape = rb"""
+machine main() -> u8 {
+    let x: u64 = 5u64;
+    let y: u64 = match x { 0u64 -> 1u64, n -> n };
+    match n == 5u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_binder_nonempty_stack = rb"""
+machine main() -> u8 {
+    let x: u64 = 5u64;
+    let y: u64 = 1u64 + match x { 0u64 -> 0u64, n -> n };
+    match y == 6u64 { true -> 42u8, _ -> 1u8 }
+}
+"""
+    neg_binder_bool_match = rb"""
+machine main() -> u8 {
+    let flag: bool = false;
+    match flag { true -> 1u8, x -> 42u8 }
+}
+"""
+    neg_binder_const = rb"""
+const V: u64 = match 5u64 { 0u64 -> 1u64, n -> n };
+machine main() -> u8 { match V == 5u64 { true -> 42u8, _ -> 1u8 } }
+"""
+    neg_const_slice_mut = rb"""
+const DOM: [u8; 4] = "abcd";
+machine poke(s: @mutable [u8]) -> u8 { 42u8 }
+machine main() -> u8 { poke(@mutable DOM[..]) }
+"""
+    neg_const_slice_oob = rb"""
+const DOM: [u8; 4] = "abcd";
+machine rd(s: @[u8]) -> u8 { 42u8 }
+machine main() -> u8 { rd(@DOM[0u64..5u64]) }
+"""
+    neg_const_slice_rev = rb"""
+const DOM: [u8; 4] = "abcd";
+machine rd(s: @[u8]) -> u8 { 42u8 }
+machine main() -> u8 { rd(@DOM[3u64..2u64]) }
+"""
+    neg_const_slice_dyn_unproved = rb"""
+const DOM: [u8; 4] = "abcd";
+machine rd(s: @[u8]) -> u8 { 42u8 }
+machine f(hi: u64) -> u8 { rd(@DOM[0u64..hi]) }
+machine main() -> u8 { f(3u64) }
+"""
+    return (
+        [
+            ("shifted-cast-entry-contracts-and-clause-boundary",
+             encode([("app", 0)], [], [(0, pos_shifted_cast)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("integer-match-named-catchall-binder",
+             encode([("app", 0)], [], [(0, pos_match_binder)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("const-fixed-array-shared-slices",
+             encode([("app", 0)], [], [(0, pos_const_slice)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("shifted-entry-narrowing-cast-refused",
+             encode([("app", 0)], [], [(0, neg_narrowing_cast_sub)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("shifted-entry-sub-2-refused",
+             encode([("app", 0)], [], [(0, neg_sub_2)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("shifted-entry-strict-lt-sub-1-refused",
+             encode([("app", 0)], [], [(0, neg_strict_lt_sub_1)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("cross-width-entry-uncast-le-refused",
+             encode([("app", 0)], [], [(0, neg_uncast_cross_le)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("cross-width-entry-uncast-sub-refused",
+             encode([("app", 0)], [], [(0, neg_uncast_cross_sub)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("cross-width-entry-wrong-cast-target-refused",
+             encode([("app", 0)], [], [(0, neg_wrong_cast_target)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("shifted-entry-caller-zero-tag-refused",
+             encode([("app", 0)], [], [(0, neg_caller_zero_tag)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("shifted-entry-caller-equal-tag-refused",
+             encode([("app", 0)], [], [(0, neg_caller_equal_tag)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("cross-width-entry-narrow-overflow-refused",
+             encode([("app", 0)], [], [(0, neg_narrow_overflow)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("integer-match-binder-mutate-refused",
+             encode([("app", 0)], [], [(0, neg_binder_mutate)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("integer-match-binder-shadow-refused",
+             encode([("app", 0)], [], [(0, neg_binder_shadow)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("integer-match-binder-escape-scope-refused",
+             encode([("app", 0)], [], [(0, neg_binder_escape)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("integer-match-binder-nonempty-stack-refused",
+             encode([("app", 0)], [], [(0, neg_binder_nonempty_stack)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("boolean-match-named-binder-refused",
+             encode([("app", 0)], [], [(0, neg_binder_bool_match)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("const-integer-match-binder-refused",
+             encode([("app", 0)], [], [(0, neg_binder_const)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("const-array-mutable-slice-refused",
+             encode([("app", 0)], [], [(0, neg_const_slice_mut)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("const-array-oob-static-slice-refused",
+             encode([("app", 0)], [], [(0, neg_const_slice_oob)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("const-array-reversed-static-slice-refused",
+             encode([("app", 0)], [], [(0, neg_const_slice_rev)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("const-array-unproved-dynamic-slice-refused",
+             encode([("app", 0)], [], [(0, neg_const_slice_dyn_unproved)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -7546,4 +7851,7 @@ if __name__ == "__main__":
     nv_pos, nv_neg = nested_value_match_i8_i16_and_successor_slice_cases()
     programs.extend(nv_pos)
     refusals.extend(nv_neg)
+    sc_pr55_pos, sc_pr55_neg = shifted_cast_entry_match_binder_and_const_slice_cases()
+    programs.extend(sc_pr55_pos)
+    refusals.extend(sc_pr55_neg)
     run_cases(__doc__, programs, refusals)

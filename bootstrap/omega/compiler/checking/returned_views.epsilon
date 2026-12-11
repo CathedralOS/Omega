@@ -140,9 +140,15 @@ machine OmegaScalarCompiler::view_backed_by(@mutable self, expression: i32, perm
         OmegaCheckedValueKind::MatchExpr -> choose(self.parser.expressions[expression])
         OmegaCheckedValueKind::ForwardedReference -> incoming(self.value_payloads[expression])
         OmegaCheckedValueKind::Borrow -> backed_place(self.value_payloads[expression])
-        OmegaCheckedValueKind::SliceRange -> backed_place(self.slice_ranges[expression].collection)
+        OmegaCheckedValueKind::SliceRange -> slice_range(self.slice_ranges[expression])
         OmegaCheckedValueKind::SliceSubrange -> subrange(self.slice_subranges[expression].backing)
         _ -> return 0
+    }
+    machine slice_range(row: OmegaSliceRange) {
+        transition row.constant_image >= 0 {
+            true -> return 1
+            _ -> backed_place(row.collection)
+        }
     }
     machine application(row: OmegaCallExpressionSyntax) {
         return self.view_call_backing(self.value_payloads[expression], row.first_argument, permitted);
@@ -160,6 +166,7 @@ machine OmegaScalarCompiler::view_backed_by(@mutable self, expression: i32, perm
         transition backing {
             OmegaSliceBacking::Array{place, extent} -> backed_place(place)
             OmegaSliceBacking::Descriptor{slot} -> incoming(slot)
+            OmegaSliceBacking::Constant{image, extent} -> return 1
         }
     }
     machine backed_place(base: i32) {
