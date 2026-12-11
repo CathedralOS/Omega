@@ -1,0 +1,262 @@
+use {wire}/digest_encoder.omg as dde;
+use limits.omg as lim;
+use merge.omg as mrg;
+use fingerprints.omg as fp;
+use replacements.omg as rep;
+
+public data ReviewCompareBufs {
+    enc: |dde|::DomainDigestEncoder;
+    budget: |lim|::Budget;
+    base_rows: [|mrg|::AcceptanceRowRecord; 8];
+    cand_rows: [|mrg|::AcceptanceRowRecord; 8];
+    changes: [|mrg|::PolicyRowChangeRecord; 16];
+    old_deps: [|rep|::DependencySelectionRecord; 8];
+    new_deps: [|rep|::DependencySelectionRecord; 8];
+    replacements: [|rep|::SourceReplacementRecord; 8];
+}
+
+public trait ReviewCompareTests {
+    machine run(
+        bufs: @mutable ReviewCompareBufs
+    )
+        crashes? Trap;
+}
+
+public data ReviewCompareTestFn = machine(bufs: @mutable ReviewCompareBufs) crashes? Trap;
+
+public machine with_review_compare_bufs<const Test: ReviewCompareTestFn>()
+    crashes? Trap
+{
+    mutable bufs: ReviewCompareBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_digest(
+    seed: u8
+) -> [u8; 32] {
+    mutable d: [u8; 32];
+    d[0u64] = seed;
+    d[31u64] = seed;
+    d
+}
+
+machine make_row(
+    kind: u8,
+    key_byte: u8,
+    val_byte: u8,
+    init_dec: bool,
+    upd_dec: bool,
+    aud_chg: bool
+) -> |mrg|::AcceptanceRowRecord {
+    mutable r: |mrg|::AcceptanceRowRecord = |mrg|::empty_row();
+    r.kind_tag = kind;
+    r.key_len = 2u64;
+    r.key_bytes[0u64] = key_byte;
+    r.key_bytes[1u64] = 1u8;
+    r.canonical_bytes_len = 2u64;
+    r.canonical_bytes[0u64] = val_byte;
+    r.canonical_bytes[1u64] = 2u8;
+    r.canonical_text_len = 2u64;
+    r.canonical_text[0u64] = 65u8;
+    r.canonical_text[1u64] = val_byte;
+    r.initial_requires_decision = init_dec;
+    r.update_requires_decision = upd_dec;
+    r.audit_recommended_on_change = aud_chg;
+    r
+}
+
+machine make_ctx(
+    purpose: u8,
+    target_byte: u8
+) -> |mrg|::CheckedContextSummary {
+    mutable c: |mrg|::CheckedContextSummary = |mrg|::empty_context();
+    c.present = true;
+    c.purpose = purpose;
+    c.target_len = 4u64;
+    c.target [0u64] = target_byte;
+    c.target [1u64] = 120u8;
+    c.target [2u64] = 54u8;
+    c.target [3u64] = 52u8;
+    c
+}
+
+public machine test_budget_limits_and_cumulative_charges(
+    bufs: @mutable ReviewCompareBufs
+)
+    satisfies ReviewCompareTests::run
+    crashes? Trap
+{
+    mutable custom: |lim|::PackagePolicyChangeLimits = |lim|::default_limits();
+    custom.maximum_packages = 999999u64;
+    custom.maximum_changed_rows = 2u64;
+    bufs.budget = |lim|::budget_new(custom);
+    // Clamped to built-in default ceiling.
+    assert_true(bufs.budget.limits.maximum_packages == |lim|::DEFAULT_MAX_PACKAGES);
+    assert_true(bufs.budget.limits.maximum_changed_rows == 2u64);
+
+    assert_true(|lim|::budget_charge_context(@mutable bufs.budget, 1024u64) == |lim|::CMP_OK);
+    assert_true(|lim|::budget_charge_projected(@mutable bufs.budget, 10u64, 512u64, 32u64) == |lim|::CMP_OK);
+    assert_true(|lim|::budget_charge_changed(@mutable bufs.budget, 1u64, 64u64) == |lim|::CMP_OK);
+    assert_true(|lim|::budget_charge_source_replacements(@mutable bufs.budget, 1u64) == |lim|::CMP_OK);
+    // Third combined changed row / replacement exceeds cumulative cap of 2.
+    assert_true(|lim|::budget_charge_changed(@mutable bufs.budget, 1u64, 16u64) == |lim|::CMP_ERR_LIMIT_CHANGED_ROWS);
+}
+
+public machine test_merge_rows_context_change_and_decision_flags(
+    bufs: @mutable ReviewCompareBufs
+)
+    satisfies ReviewCompareTests::run
+    crashes? Trap
+{
+    bufs.budget = |lim|::budget_new(|lim|::default_limits());
+    // Sorted baseline: keys (1, 'a'), (1, 'b'), (2, 'c')
+    // Sorted candidate: keys (1, 'a') unchanged, (1, 'b') modified, (3, 'd') added
+    bufs.base_rows[0u64] = make_row(1u8, 97u8, 10u8, true, true, false);
+    bufs.base_rows[1u64] = make_row(1u8, 98u8, 20u8, false, true, true);
+    bufs.base_rows[2u64] = make_row(2u8, 99u8, 30u8, false, false, false);
+
+    bufs.cand_rows[0u64] = make_row(1u8, 97u8, 10u8, true, true, false);
+    bufs.cand_rows[1u64] = make_row(1u8, 98u8, 21u8, false, true, false);
+    bufs.cand_rows[2u64] = make_row(3u8, 100u8, 40u8, true, false, true);
+
+    let ctx_a: |mrg|::CheckedContextSummary = make_ctx(|mrg|::PURPOSE_PRODUCT, 108u8);
+    let ctx_b: |mrg|::CheckedContextSummary = make_ctx(|mrg|::PURPOSE_BUILD, 108u8);
+
+    // Same context: unchanged (1, 'a') is skipped -> 3 changes (Changed, Removed, Added).
+    let res1: |mrg|::MergeRowsResult = |mrg|::append_rows(
+        @bufs.base_rows[0u64..3u64],
+        @bufs.cand_rows[0u64..3u64],
+        true,
+        ctx_a,
+        ctx_a,
+        @mutable bufs.budget,
+        @mutable bufs.changes[..],
+        0u64
+    );
+    assert_true(res1.status == |lim|::CMP_OK && res1.written == 3u64);
+    assert_true(bufs.changes[0u64].change_kind == |mrg|::CHANGE_CHANGED && bufs.changes[0u64].requires_decision && bufs.changes[0u64].audit_recommended);
+    assert_true(bufs.changes[1u64].change_kind == |mrg|::CHANGE_REMOVED && !bufs.changes[1u64].requires_decision);
+    // Existing package uses update_requires_decision (false on key 'd'), even though initial_requires_decision is true.
+    assert_true(bufs.changes[2u64].change_kind == |mrg|::CHANGE_ADDED && !bufs.changes[2u64].requires_decision && bufs.changes[2u64].audit_recommended);
+
+    // Changed context keeps identical row (1, 'a') visible too -> 4 changes!
+    let res2: |mrg|::MergeRowsResult = |mrg|::append_rows(
+        @bufs.base_rows[0u64..3u64],
+        @bufs.cand_rows[0u64..3u64],
+        false,
+        ctx_a,
+        ctx_b,
+        @mutable bufs.budget,
+        @mutable bufs.changes[..],
+        0u64
+    );
+    assert_true(res2.status == |lim|::CMP_OK && res2.written == 4u64);
+    assert_true(bufs.changes[0u64].change_kind == |mrg|::CHANGE_CHANGED);
+    // New package (`existing_package == false`) uses initial_requires_decision (true on key 'd').
+    assert_true(bufs.changes[3u64].change_kind == |mrg|::CHANGE_ADDED && bufs.changes[3u64].requires_decision);
+}
+
+public machine test_source_replacements_and_blake3_fingerprints(
+    bufs: @mutable ReviewCompareBufs
+)
+    satisfies ReviewCompareTests::run
+    crashes? Trap
+{
+    let src_old: [u8; 4] = "old1";
+    let src_new: [u8; 4] = "new2";
+    |fp|::init_comparison_context(@mutable bufs.enc, 1u16, true, @src_old[..], @src_new[..]);
+    let ctx_fp: [u8; 32] = |dde|::dde_finish(@bufs.enc);
+
+    let root_old: [u8; 32] = make_digest(1u8);
+    let root_new: [u8; 32] = make_digest(2u8);
+    let req_pkg: [u8; 32] = make_digest(10u8);
+
+    // Unsorted dependencies: alias "beta" unchanged, alias "alpha" replaced (20 -> 21).
+    mutable alias_a: [u8; 32];
+    alias_a[0u64] = 97u8;
+    mutable alias_b: [u8; 32];
+    alias_b[0u64] = 98u8;
+
+    bufs.old_deps[0u64] = |rep|::DependencySelectionRecord {
+        requester_digest: req_pkg,
+        purpose: |mrg|::PURPOSE_PRODUCT,
+        alias_len: 1u64,
+        alias: alias_b,
+        selected_digest: make_digest(30u8)
+    };
+    bufs.old_deps[1u64] = |rep|::DependencySelectionRecord {
+        requester_digest: req_pkg,
+        purpose: |mrg|::PURPOSE_PRODUCT,
+        alias_len: 1u64,
+        alias: alias_a,
+        selected_digest: make_digest(20u8)
+    };
+    bufs.new_deps[0u64] = |rep|::DependencySelectionRecord {
+        requester_digest: req_pkg,
+        purpose: |mrg|::PURPOSE_PRODUCT,
+        alias_len: 1u64,
+        alias: alias_a,
+        selected_digest: make_digest(21u8)
+    };
+    bufs.new_deps[1u64] = |rep|::DependencySelectionRecord {
+        requester_digest: req_pkg,
+        purpose: |mrg|::PURPOSE_PRODUCT,
+        alias_len: 1u64,
+        alias: alias_b,
+        selected_digest: make_digest(30u8)
+    };
+
+    bufs.budget = |lim|::budget_new(|lim|::default_limits());
+    let rep_res: |rep|::ReplacementsResult = |rep|::compare_replacements(
+        true,
+        root_old,
+        root_new,
+        @bufs.old_deps[0u64..2u64],
+        @bufs.new_deps[0u64..2u64],
+        @ctx_fp,
+        @mutable bufs.budget,
+        @mutable bufs.enc,
+        @mutable bufs.replacements[..]
+    );
+    assert_true(rep_res.status == |lim|::CMP_OK && rep_res.count == 2u64);
+    assert_true(bufs.replacements[0u64].site_kind == |fp|::SITE_ROOT);
+    assert_true(bufs.replacements[1u64].site_kind == |fp|::SITE_DEPENDENCY && bufs.replacements[1u64].alias[0u64] == 97u8);
+    assert_true(|rep|::digest32_cmp(@bufs.replacements[0u64].fingerprint, @bufs.replacements[1u64].fingerprint) != 0i8);
+
+    // Stamp row-change fingerprints and confirm distinct changes produce distinct BLAKE3 digests.
+    let pkg_fp1: [u8; 32] = |fp|::package_change_fingerprint(@mutable bufs.enc, @ctx_fp, @req_pkg, true, false, true);
+    let pkg_fp2: [u8; 32] = |fp|::package_change_fingerprint(@mutable bufs.enc, @ctx_fp, @req_pkg, false, false, true);
+    assert_true(|rep|::digest32_cmp(@pkg_fp1, @pkg_fp2) != 0i8);
+
+    bufs.base_rows[0u64] = make_row(1u8, 97u8, 10u8, true, true, false);
+    bufs.cand_rows[0u64] = make_row(1u8, 97u8, 11u8, true, true, false);
+    bufs.cand_rows[1u64] = make_row(2u8, 98u8, 20u8, true, true, false);
+    let ctx_a: |mrg|::CheckedContextSummary = make_ctx(|mrg|::PURPOSE_PRODUCT, 108u8);
+    let mres: |mrg|::MergeRowsResult = |mrg|::append_rows(
+        @bufs.base_rows[0u64..1u64],
+        @bufs.cand_rows[0u64..2u64],
+        true,
+        ctx_a,
+        ctx_a,
+        @mutable bufs.budget,
+        @mutable bufs.changes[..],
+        0u64
+    );
+    assert_true(mres.status == |lim|::CMP_OK && mres.written == 2u64);
+    |fp|::stamp_row_change_fingerprints(@mutable bufs.enc, @pkg_fp1, @mutable bufs.changes[..], mres.written);
+    assert_true(|rep|::digest32_cmp(@bufs.changes[0u64].fingerprint, @bufs.changes[1u64].fingerprint) != 0i8);
+}
