@@ -1,0 +1,472 @@
+use binary.omg as bin;
+
+public data CoreShiftInput [copy] {
+    target_valid: bool;
+    arg_count: u64;
+    is_bundled_core_numeric_policy: bool;
+    template_is_shift_left: bool;
+    param_count: u64;
+    value_operand_is_qualified: bool;
+    value_type: |bin|::ScalarDesc;
+    count_type: |bin|::ScalarDesc;
+    count_has_single_core_policy_domain: bool;
+}
+
+public data CoreShiftResult [copy] {
+    matched: bool;
+    emitted_requalify_right: bool;
+    result: |bin|::ScalarDesc;
+}
+
+public data BinaryReadInput [copy] {
+    op: u64;
+    suffix: u64;
+    expected: |bin|::ScalarDesc;
+    type_truth_state: u64;
+    type_truth_value: bool;
+    whole_anonymous: bool;
+    has_named_case: bool;
+    left_is_quoted: bool;
+    right_is_quoted: bool;
+    left_anonymous: bool;
+    right_anonymous: bool;
+    left_is_plain_readable_bytes: bool;
+    right_is_plain_readable_bytes: bool;
+    intrinsic_enum_eq: bool;
+    left_scalar: |bin|::ScalarDesc;
+    right_scalar: |bin|::ScalarDesc;
+}
+
+public data BinaryReadResult [copy] {
+    status: u64;
+    kind: u64;
+    read_right_first: bool;
+    negated: bool;
+    effective_policy: u64;
+    result: |bin|::ScalarDesc;
+}
+
+public data NameReadInput [copy] {
+    is_deferred_scalar_const: bool;
+    is_bound_callable: bool;
+    slot_erased: bool;
+    slot_borrowed: bool;
+    slot_is_scalar: bool;
+    expected_present: bool;
+    expected_is_reference: bool;
+    is_const_reflection_binder: bool;
+}
+
+public data SavedSubjectInput [copy] {
+    is_fields_component: bool;
+    capture_found: bool;
+    result_is_scalar: bool;
+    carrier_valid: bool;
+    carrier_identity: u64;
+    test_count: u64;
+    test_matches_capture: [bool; 4];
+    test_domain_target_matches_carrier: [bool; 4];
+    test_domain_target_identity: [u64; 4];
+    actual_differs_from_logical: bool;
+}
+
+public machine truth_none(
+) -> u64 {
+    0u64
+}
+
+public machine truth_open(
+) -> u64 {
+    1u64
+}
+
+public machine truth_known(
+) -> u64 {
+    2u64
+}
+
+public machine read_kind_boolean(
+) -> u64 {
+    1u64
+}
+
+public machine read_kind_anon_float(
+) -> u64 {
+    2u64
+}
+
+public machine read_kind_anon_int(
+) -> u64 {
+    3u64
+}
+
+public machine read_kind_case_test(
+) -> u64 {
+    4u64
+}
+
+public machine read_kind_intrinsic_eq(
+) -> u64 {
+    5u64
+}
+
+public machine read_kind_strict_binary(
+) -> u64 {
+    6u64
+}
+
+public machine read_kind_short_circuit(
+) -> u64 {
+    7u64
+}
+
+public machine name_kind_deferred_const(
+) -> u64 {
+    1u64
+}
+
+public machine name_kind_bound_callable(
+) -> u64 {
+    2u64
+}
+
+public machine name_kind_borrow_value(
+) -> u64 {
+    3u64
+}
+
+public machine name_kind_slot(
+) -> u64 {
+    4u64
+}
+
+public machine name_err_erased(
+) -> u64 {
+    101u64
+}
+
+public machine name_err_implicit_deref(
+) -> u64 {
+    102u64
+}
+
+public machine read_err_open_carrier_family(
+) -> u64 {
+    201u64
+}
+
+public machine saved_kind_plain(
+) -> u64 {
+    1u64
+}
+
+public machine saved_kind_requalify(
+) -> u64 {
+    2u64
+}
+
+public machine saved_err_case_component(
+) -> u64 {
+    301u64
+}
+
+public machine saved_err_missing_capture(
+) -> u64 {
+    302u64
+}
+
+public machine unary_op_deref(
+) -> u64 {
+    1u64
+}
+
+public machine unary_op_logical_not(
+) -> u64 {
+    2u64
+}
+
+public machine unary_op_bitwise_not(
+) -> u64 {
+    3u64
+}
+
+public machine unary_ok(
+) -> u64 {
+    0u64
+}
+
+public machine unary_err_deref_needs_ref(
+) -> u64 {
+    401u64
+}
+
+public machine unary_err_operand_type(
+) -> u64 {
+    402u64
+}
+
+public machine core_policy_plain_left_shift(
+    input: @CoreShiftInput
+) -> CoreShiftResult {
+    // Fast-fail on invalid target or non-binary call arity before table lookups.
+    match !input.target_valid || input.arg_count != 2u64 {
+        true -> CoreShiftResult {
+                matched: false,
+                emitted_requalify_right: false,
+                result: |bin|::scalar_none()
+            },
+        false ->
+            match !input.is_bundled_core_numeric_policy || !input.template_is_shift_left || input.param_count != 2u64 || input.value_operand_is_qualified {
+                true -> CoreShiftResult {
+                        matched: false,
+                        emitted_requalify_right: false,
+                        result: |bin|::scalar_none()
+                    },
+                false -> {
+                    let plain_fixed_val: bool = |bin|::is_plain_scalar(input.value_type) && input.value_type.kind == |bin|::sk_fixed_int();
+                    let domain_fixed_cnt: bool = input.count_type.present && input.count_type.kind == |bin|::sk_fixed_int() && input.count_type.policy == |bin|::pol_none()
+                        && input.count_has_single_core_policy_domain;
+                    match plain_fixed_val && domain_fixed_cnt {
+                        true -> CoreShiftResult {
+                                matched: true,
+                                emitted_requalify_right: true,
+                                result: input.value_type
+                            },
+                        false -> CoreShiftResult {
+                                matched: false,
+                                emitted_requalify_right: false,
+                                result: |bin|::scalar_none()
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine read_binary_dispatch(
+    input: @BinaryReadInput
+) -> BinaryReadResult {
+    match input.type_truth_state == truth_open() {
+        true ->
+            BinaryReadResult {
+                status: read_err_open_carrier_family(),
+                kind: 0u64,
+                read_right_first: false,
+                negated: false,
+                effective_policy: |bin|::pol_none(),
+                result: |bin|::scalar_none()
+            },
+        false ->
+            match input.type_truth_state == truth_known() {
+                true ->
+                    BinaryReadResult {
+                        status: |bin|::bin_ok(),
+                        kind: read_kind_boolean(),
+                        read_right_first: false,
+                        negated: false,
+                        effective_policy: |bin|::pol_none(),
+                        result: |bin|::scalar_bool()
+                    },
+                false ->
+                    match input.whole_anonymous {
+                        true ->
+                            match input.expected.present && |bin|::is_float_kind(input.expected.kind) {
+                                true ->
+                                    BinaryReadResult {
+                                        status: |bin|::bin_ok(),
+                                        kind: read_kind_anon_float(),
+                                        read_right_first: false,
+                                        negated: false,
+                                        effective_policy: |bin|::pol_none(),
+                                        result: input.expected
+                                    },
+                                false ->
+                                    BinaryReadResult {
+                                        status: |bin|::bin_ok(),
+                                        kind: read_kind_anon_int(),
+                                        read_right_first: false,
+                                        negated: false,
+                                        effective_policy: |bin|::pol_none(),
+                                        result: input.expected
+                                    }
+                            },
+                        false ->
+                            match input.op == |bin|::op_case_membership() && input.has_named_case {
+                                true ->
+                                    BinaryReadResult {
+                                        status: |bin|::bin_ok(),
+                                        kind: read_kind_case_test(),
+                                        read_right_first: false,
+                                        negated: false,
+                                        effective_policy: |bin|::pol_none(),
+                                        result: |bin|::scalar_bool()
+                                    },
+                                false -> {
+                                    let shift: bool = |bin|::is_shift_op(input.op);
+                                    let read_right_first: bool = !shift && input.left_anonymous;
+                                    let eq_or_ne: bool = input.op == |bin|::op_eq() || input.op == |bin|::op_ne();
+                                    let intrinsic: bool = input.suffix == |bin|::pol_none() && eq_or_ne && ((input.left_is_plain_readable_bytes
+                                        && input.right_is_plain_readable_bytes) || input.intrinsic_enum_eq);
+                                    match intrinsic {
+                                        true ->
+                                            BinaryReadResult {
+                                                status: |bin|::bin_ok(),
+                                                kind: read_kind_intrinsic_eq(),
+                                                read_right_first: read_right_first,
+                                                negated: input.op == |bin|::op_ne(),
+                                                effective_policy: |bin|::pol_none(),
+                                                result: |bin|::scalar_bool()
+                                            },
+                                        false -> {
+                                            let sel: |bin|::BinarySelectionResult = |bin|::binary_expression(
+                                                input.op,
+                                                input.left_scalar,
+                                                input.right_scalar,
+                                                input.left_anonymous,
+                                                input.right_anonymous,
+                                                input.suffix
+                                            );
+                                            match sel.status != |bin|::bin_ok() {
+                                                true ->
+                                                    BinaryReadResult {
+                                                        status: sel.status,
+                                                        kind: 0u64,
+                                                        read_right_first: read_right_first,
+                                                        negated: false,
+                                                        effective_policy: |bin|::pol_none(),
+                                                        result: |bin|::scalar_none()
+                                                    },
+                                                false ->
+                                                    BinaryReadResult {
+                                                        status: |bin|::bin_ok(),
+                                                        kind: match sel.is_short_circuit {
+                                                            true -> read_kind_short_circuit(),
+                                                            false -> read_kind_strict_binary()
+                                                        },
+                                                        read_right_first: read_right_first,
+                                                        negated: false,
+                                                        effective_policy: sel.effective_policy,
+                                                        result: sel.result
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine read_name_dispatch(
+    input: @NameReadInput
+) -> u64 {
+    match input.is_deferred_scalar_const {
+        true -> name_kind_deferred_const(),
+        false ->
+            match input.is_bound_callable {
+                true -> name_kind_bound_callable(),
+                false ->
+                    match input.slot_erased {
+                        true -> name_err_erased(),
+                        false ->
+                            match input.slot_borrowed && input.expected_present && input.expected_is_reference {
+                                true -> name_kind_borrow_value(),
+                                false ->
+                                    match input.slot_borrowed && input.slot_is_scalar && input.expected_present {
+                                        true -> name_err_implicit_deref(),
+                                        false -> name_kind_slot()
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine read_unary_dispatch(
+    op: u64,
+    operand: |bin|::ScalarDesc,
+    operand_is_ref: bool
+) -> u64 {
+    match op == unary_op_deref() {
+        true ->
+            match operand_is_ref {
+                true -> unary_ok(),
+                false -> unary_err_deref_needs_ref()
+            },
+        false ->
+            match op == unary_op_logical_not() {
+                true ->
+                    match |bin|::is_plain_scalar(operand) && operand.kind == |bin|::sk_bool() {
+                        true -> unary_ok(),
+                        false -> unary_err_operand_type()
+                    },
+                false ->
+                    match op == unary_op_bitwise_not() {
+                        true ->
+                            match !operand.present || operand.has_domains {
+                                true -> unary_err_operand_type(),
+                                false ->
+                                    match operand.kind == |bin|::sk_address() {
+                                        true -> |bin|::err_address_arith(),
+                                        false ->
+                                            match operand.kind == |bin|::sk_unbounded_int() {
+                                                true -> |bin|::err_bitwise_unbounded(),
+                                                false ->
+                                                    match operand.kind == |bin|::sk_fixed_int() {
+                                                        true -> unary_ok(),
+                                                        false -> unary_err_operand_type()
+                                                    }
+                                            }
+                                    }
+                            },
+                        false -> unary_err_operand_type()
+                    }
+            }
+    }
+}
+
+machine any_matching_domain_test_loop(
+    input: @SavedSubjectInput,
+    carrier_id: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < input.test_count && idx < 4u64 {
+        true -> {
+            let hit: bool = input.test_matches_capture[idx] && (input.test_domain_target_matches_carrier[idx] || (carrier_id != 0u64 && carrier_id == input.test_domain_target_identity[idx]));
+            match hit {
+                true -> true,
+                false -> any_matching_domain_test_loop(input, carrier_id, idx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+public machine read_saved_subject_dispatch(
+    input: @SavedSubjectInput
+) -> u64
+    terminates?
+{
+    match !input.is_fields_component {
+        true -> saved_err_case_component(),
+        false ->
+            match !input.capture_found {
+                true -> saved_err_missing_capture(),
+                false ->
+                    match input.result_is_scalar && input.carrier_valid {
+                        false -> saved_kind_plain(),
+                        true -> {
+                            // Hoist carrier_identity once before scanning domain tests.
+                            let cid: u64 = input.carrier_identity;
+                            match any_matching_domain_test_loop(input, cid, 0u64) && input.actual_differs_from_logical {
+                                true -> saved_kind_requalify(),
+                                false -> saved_kind_plain()
+                            }
+                        }
+                    }
+            }
+    }
+}

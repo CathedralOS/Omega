@@ -1,0 +1,713 @@
+public data ScalarDesc [copy] {
+    present: bool;
+    kind: u64;
+    width_bits: u64;
+    signed: bool;
+    policy: u64;
+    has_domains: bool;
+}
+
+public data BinarySelectionResult [copy] {
+    status: u64;
+    is_short_circuit: bool;
+    is_conjunction: bool;
+    strict_op: u64;
+    effective_policy: u64;
+    result: ScalarDesc;
+}
+
+public data HintResult [copy] {
+    status: u64;
+    hint: ScalarDesc;
+}
+
+public machine sk_none(
+) -> u64 {
+    0u64
+}
+
+public machine sk_bool(
+) -> u64 {
+    1u64
+}
+
+public machine sk_fixed_int(
+) -> u64 {
+    2u64
+}
+
+public machine sk_unbounded_int(
+) -> u64 {
+    3u64
+}
+
+public machine sk_address(
+) -> u64 {
+    4u64
+}
+
+public machine sk_f32(
+) -> u64 {
+    5u64
+}
+
+public machine sk_f64(
+) -> u64 {
+    6u64
+}
+
+public machine sk_non_scalar(
+) -> u64 {
+    7u64
+}
+
+public machine pol_none(
+) -> u64 {
+    0u64
+}
+
+public machine pol_wrapping(
+) -> u64 {
+    1u64
+}
+
+public machine pol_saturating(
+) -> u64 {
+    2u64
+}
+
+public machine pol_trapping(
+) -> u64 {
+    3u64
+}
+
+public machine op_add(
+) -> u64 {
+    1u64
+}
+
+public machine op_sub(
+) -> u64 {
+    2u64
+}
+
+public machine op_mul(
+) -> u64 {
+    3u64
+}
+
+public machine op_div(
+) -> u64 {
+    4u64
+}
+
+public machine op_mod(
+) -> u64 {
+    5u64
+}
+
+public machine op_bit_and(
+) -> u64 {
+    6u64
+}
+
+public machine op_bit_or(
+) -> u64 {
+    7u64
+}
+
+public machine op_bit_xor(
+) -> u64 {
+    8u64
+}
+
+public machine op_shl(
+) -> u64 {
+    9u64
+}
+
+public machine op_shr(
+) -> u64 {
+    10u64
+}
+
+public machine op_eq(
+) -> u64 {
+    11u64
+}
+
+public machine op_ne(
+) -> u64 {
+    12u64
+}
+
+public machine op_lt(
+) -> u64 {
+    13u64
+}
+
+public machine op_le(
+) -> u64 {
+    14u64
+}
+
+public machine op_gt(
+) -> u64 {
+    15u64
+}
+
+public machine op_ge(
+) -> u64 {
+    16u64
+}
+
+public machine op_and(
+) -> u64 {
+    17u64
+}
+
+public machine op_or(
+) -> u64 {
+    18u64
+}
+
+public machine op_case_membership(
+) -> u64 {
+    19u64
+}
+
+public machine bin_ok(
+) -> u64 {
+    0u64
+}
+
+public machine err_address_arith(
+) -> u64 {
+    1u64
+}
+
+public machine err_operand_types(
+) -> u64 {
+    2u64
+}
+
+public machine err_suffix_unsupported(
+) -> u64 {
+    3u64
+}
+
+public machine err_wholly_anonymous(
+) -> u64 {
+    4u64
+}
+
+public machine err_policy_unbounded(
+) -> u64 {
+    5u64
+}
+
+public machine err_qualified_operand(
+) -> u64 {
+    6u64
+}
+
+public machine err_policy_type_mismatch(
+) -> u64 {
+    7u64
+}
+
+public machine err_unit_operand(
+) -> u64 {
+    8u64
+}
+
+public machine err_non_scalar_or_domain(
+) -> u64 {
+    9u64
+}
+
+public machine err_short_circuit_not_bool(
+) -> u64 {
+    10u64
+}
+
+public machine err_case_membership(
+) -> u64 {
+    11u64
+}
+
+public machine err_two_policies(
+) -> u64 {
+    12u64
+}
+
+public machine err_mixed_policy_carrier(
+) -> u64 {
+    13u64
+}
+
+public machine err_bitwise_unbounded(
+) -> u64 {
+    14u64
+}
+
+public machine err_int_arith_mismatch(
+) -> u64 {
+    15u64
+}
+
+public machine err_bool_eq_mismatch(
+) -> u64 {
+    16u64
+}
+
+public machine err_float_arith_mismatch(
+) -> u64 {
+    17u64
+}
+
+public machine scalar_none(
+) -> ScalarDesc {
+    ScalarDesc {
+        present: false,
+        kind: sk_none(),
+        width_bits: 0u64,
+        signed: false,
+        policy: pol_none(),
+        has_domains: false
+    }
+}
+
+public machine scalar_bool(
+) -> ScalarDesc {
+    ScalarDesc {
+        present: true,
+        kind: sk_bool(),
+        width_bits: 1u64,
+        signed: false,
+        policy: pol_none(),
+        has_domains: false
+    }
+}
+
+public machine scalar_u64(
+) -> ScalarDesc {
+    ScalarDesc {
+        present: true,
+        kind: sk_fixed_int(),
+        width_bits: 64u64,
+        signed: false,
+        policy: pol_none(),
+        has_domains: false
+    }
+}
+
+public machine scalar_addr(
+) -> ScalarDesc {
+    ScalarDesc {
+        present: true,
+        kind: sk_address(),
+        width_bits: 64u64,
+        signed: false,
+        policy: pol_none(),
+        has_domains: false
+    }
+}
+
+public machine is_integer_kind(
+    k: u64
+) -> bool {
+    k == sk_fixed_int() || k == sk_unbounded_int() || k == sk_address()
+}
+
+public machine is_float_kind(
+    k: u64
+) -> bool {
+    k == sk_f32() || k == sk_f64()
+}
+
+public machine same_carrier(
+    a: ScalarDesc,
+    b: ScalarDesc
+) -> bool {
+    a.kind == b.kind && a.width_bits == b.width_bits && a.signed == b.signed
+}
+
+public machine is_plain_scalar(
+    s: ScalarDesc
+) -> bool {
+    s.present && s.kind != sk_none() && s.kind != sk_non_scalar() && s.policy == pol_none() && !s.has_domains
+}
+
+public machine is_comparison_op(
+    op: u64
+) -> bool {
+    op >= op_eq() && op <= op_ge()
+}
+
+public machine is_shift_op(
+    op: u64
+) -> bool {
+    op == op_shl() || op == op_shr()
+}
+
+public machine is_bitwise_op(
+    op: u64
+) -> bool {
+    op == op_bit_and() || op == op_bit_or() || op == op_bit_xor()
+}
+
+public machine is_arith_op(
+    op: u64
+) -> bool {
+    op >= op_add() && op <= op_mod()
+}
+
+public machine op_supports_suffix(
+    op: u64
+) -> bool {
+    is_arith_op(op) || is_shift_op(op)
+}
+
+public machine arithmetic_operand_hint(
+    op: u64,
+    peer: ScalarDesc,
+    expected: ScalarDesc,
+    right_operand: bool
+) -> HintResult {
+    let fallback: ScalarDesc = match peer.present {
+        true -> peer,
+        false -> expected
+    };
+    match !peer.present || peer.kind != sk_address() {
+        true -> HintResult { status: bin_ok(), hint: fallback },
+        false ->
+            match op != op_add() && op != op_sub() {
+                true -> HintResult { status: bin_ok(), hint: fallback },
+                false ->
+                    match op == op_add() {
+                        true -> HintResult { status: bin_ok(), hint: scalar_u64() },
+                        false ->
+                            match right_operand {
+                                true -> HintResult { status: bin_ok(), hint: scalar_u64() },
+                                false -> HintResult { status: bin_ok(), hint: peer }
+                            }
+                    }
+            }
+    }
+}
+
+machine fail_bin(
+    code: u64
+) -> BinarySelectionResult {
+    BinarySelectionResult {
+        status: code,
+        is_short_circuit: false,
+        is_conjunction: false,
+        strict_op: 0u64,
+        effective_policy: pol_none(),
+        result: scalar_none()
+    }
+}
+
+public machine address_arithmetic_result(
+    op: u64,
+    left: ScalarDesc,
+    right: ScalarDesc
+) -> BinarySelectionResult {
+    match op != op_add() && op != op_sub() {
+        true -> fail_bin(err_address_arith()),
+        false -> {
+            let l_addr: bool = left.kind == sk_address();
+            let r_addr: bool = right.kind == sk_address();
+            let l_u64: bool = left.kind == sk_fixed_int() && left.width_bits == 64u64 && !left.signed;
+            let r_u64: bool = right.kind == sk_fixed_int() && right.width_bits == 64u64 && !right.signed;
+            match op == op_add() {
+                true ->
+                    match (l_addr && r_u64) || (l_u64 && r_addr) {
+                        true ->
+                            BinarySelectionResult {
+                                status: bin_ok(),
+                                is_short_circuit: false,
+                                is_conjunction: false,
+                                strict_op: op_add(),
+                                effective_policy: pol_none(),
+                                result: scalar_addr()
+                            },
+                        false -> fail_bin(err_address_arith())
+                    },
+                false ->
+                    match l_addr && r_u64 {
+                        true ->
+                            BinarySelectionResult {
+                                status: bin_ok(),
+                                is_short_circuit: false,
+                                is_conjunction: false,
+                                strict_op: op_sub(),
+                                effective_policy: pol_none(),
+                                result: scalar_addr()
+                            },
+                        false ->
+                            match l_addr && r_addr {
+                                true ->
+                                    BinarySelectionResult {
+                                        status: bin_ok(),
+                                        is_short_circuit: false,
+                                        is_conjunction: false,
+                                        strict_op: op_sub(),
+                                        effective_policy: pol_none(),
+                                        result: scalar_u64()
+                                    },
+                                false -> fail_bin(err_address_arith())
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine check_suffix_operand(
+    s: ScalarDesc
+) -> u64 {
+    match !s.present || !is_plain_scalar(s) || !is_integer_kind(s.kind) {
+        true -> err_qualified_operand(),
+        false ->
+            match s.kind == sk_unbounded_int() {
+                true -> err_policy_unbounded(),
+                false -> bin_ok()
+            }
+    }
+}
+
+public machine binary_selection(
+    op: u64,
+    left: ScalarDesc,
+    right: ScalarDesc,
+    left_anon: bool,
+    right_anon: bool,
+    suffix: u64
+) -> BinarySelectionResult {
+    let suffix_err: u64 = match suffix == pol_none() {
+        true -> bin_ok(),
+        false ->
+            match !op_supports_suffix(op) {
+                true -> err_suffix_unsupported(),
+                false ->
+                    match left_anon && right_anon {
+                        true -> err_wholly_anonymous(),
+                        false -> {
+                            let le: u64 = check_suffix_operand(left);
+                            match le != bin_ok() {
+                                true -> le,
+                                false -> {
+                                    let re: u64 = check_suffix_operand(right);
+                                    match re != bin_ok() {
+                                        true -> re,
+                                        false ->
+                                            match !is_shift_op(op) && !same_carrier(left, right) {
+                                                true -> err_policy_type_mismatch(),
+                                                false -> bin_ok()
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    };
+    match suffix_err != bin_ok() {
+        true -> fail_bin(suffix_err),
+        false ->
+            match !left.present || !right.present {
+                true -> fail_bin(err_unit_operand()),
+                false ->
+                    match left.has_domains || right.has_domains || left.kind == sk_non_scalar() || right.kind == sk_non_scalar() {
+                        true -> fail_bin(err_non_scalar_or_domain()),
+                        false ->
+                            match op == op_and() || op == op_or() {
+                                true ->
+                                    match left.kind == sk_bool() && right.kind == sk_bool() {
+                                        true ->
+                                            BinarySelectionResult {
+                                                status: bin_ok(),
+                                                is_short_circuit: true,
+                                                is_conjunction: op == op_and(),
+                                                strict_op: 0u64,
+                                                effective_policy: pol_none(),
+                                                result: scalar_bool()
+                                            },
+                                        false -> fail_bin(err_short_circuit_not_bool())
+                                    },
+                                false ->
+                                    match op == op_case_membership() {
+                                        true -> fail_bin(err_case_membership()),
+                                        false -> binary_selection_strict(op, left, right, suffix)
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine binary_selection_strict(
+    op: u64,
+    left: ScalarDesc,
+    right: ScalarDesc,
+    suffix: u64
+) -> BinarySelectionResult {
+    let shift: bool = is_shift_op(op);
+    let policies_conflict: bool = !shift && left.policy != pol_none() && right.policy != pol_none() && left.policy != right.policy;
+    match policies_conflict {
+        true -> fail_bin(err_two_policies()),
+        false -> {
+            let operand_policy: u64 = match shift {
+                true -> left.policy,
+                false ->
+                    match left.policy != pol_none() {
+                        true -> left.policy,
+                        false -> right.policy
+                    }
+            };
+            let mixed_carrier: bool = !shift && (left.policy != pol_none()) != (right.policy != pol_none()) && !same_carrier(left, right);
+            match mixed_carrier {
+                true -> fail_bin(err_mixed_policy_carrier()),
+                false -> {
+                    let eff_policy: u64 = match suffix != pol_none() {
+                        true -> suffix,
+                        false -> operand_policy
+                    };
+                    let bit_or_shift: bool = is_bitwise_op(op) || shift;
+                    match bit_or_shift && (left.kind == sk_unbounded_int() || right.kind == sk_unbounded_int()) {
+                        true -> fail_bin(err_bitwise_unbounded()),
+                        false -> binary_selection_result(op, left, right, operand_policy, eff_policy)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine binary_selection_result(
+    op: u64,
+    left: ScalarDesc,
+    right: ScalarDesc,
+    operand_policy: u64,
+    eff_policy: u64
+) -> BinarySelectionResult {
+    let l_int: bool = is_integer_kind(left.kind);
+    let r_int: bool = is_integer_kind(right.kind);
+    let same: bool = same_carrier(left, right);
+    mutable computed: ScalarDesc = left;
+    computed.policy = operand_policy;
+    computed.has_domains = false;
+    match is_arith_op(op) {
+        true ->
+            match l_int && same {
+                true ->
+                    BinarySelectionResult {
+                        status: bin_ok(),
+                        is_short_circuit: false,
+                        is_conjunction: false,
+                        strict_op: op,
+                        effective_policy: eff_policy,
+                        result: computed
+                    },
+                false ->
+                    match l_int && r_int && !same {
+                        true -> fail_bin(err_int_arith_mismatch()),
+                        false ->
+                            match is_float_kind(left.kind) && is_float_kind(right.kind) && !same {
+                                true -> fail_bin(err_float_arith_mismatch()),
+                                false -> fail_bin(err_operand_types())
+                            }
+                    }
+            },
+        false ->
+            match is_bitwise_op(op) {
+                true ->
+                    match l_int && same {
+                        true ->
+                            BinarySelectionResult {
+                                status: bin_ok(),
+                                is_short_circuit: false,
+                                is_conjunction: false,
+                                strict_op: op,
+                                effective_policy: pol_none(),
+                                result: computed
+                            },
+                        false -> fail_bin(err_operand_types())
+                    },
+                false ->
+                    match is_shift_op(op) {
+                        true ->
+                            match l_int && r_int {
+                                true ->
+                                    BinarySelectionResult {
+                                        status: bin_ok(),
+                                        is_short_circuit: false,
+                                        is_conjunction: false,
+                                        strict_op: op,
+                                        effective_policy: eff_policy,
+                                        result: computed
+                                    },
+                                false -> fail_bin(err_operand_types())
+                            },
+                        false -> {
+                            let cross_int_ok: bool = l_int && r_int && (same || (left.policy == pol_none() && right.policy == pol_none() && eff_policy == pol_none()
+                                && left.kind != sk_address() && right.kind != sk_address()));
+                            match cross_int_ok {
+                                true ->
+                                    BinarySelectionResult {
+                                        status: bin_ok(),
+                                        is_short_circuit: false,
+                                        is_conjunction: false,
+                                        strict_op: op,
+                                        effective_policy: pol_none(),
+                                        result: scalar_bool()
+                                    },
+                                false ->
+                                    match op == op_eq() || op == op_ne() {
+                                        true ->
+                                            match left.kind == sk_bool() && right.kind == sk_bool() {
+                                                true ->
+                                                    BinarySelectionResult {
+                                                        status: bin_ok(),
+                                                        is_short_circuit: false,
+                                                        is_conjunction: false,
+                                                        strict_op: op,
+                                                        effective_policy: pol_none(),
+                                                        result: scalar_bool()
+                                                    },
+                                                false ->
+                                                    match left.kind == sk_bool() || right.kind == sk_bool() {
+                                                        true -> fail_bin(err_bool_eq_mismatch()),
+                                                        false -> fail_bin(err_operand_types())
+                                                    }
+                                            },
+                                        false -> fail_bin(err_operand_types())
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine binary_expression(
+    op: u64,
+    left: ScalarDesc,
+    right: ScalarDesc,
+    left_anon: bool,
+    right_anon: bool,
+    suffix: u64
+) -> BinarySelectionResult {
+    let any_addr: bool = (left.present && left.kind == sk_address()) || (right.present && right.kind == sk_address());
+    match any_addr && !is_comparison_op(op) {
+        true ->
+            match suffix != pol_none() || !is_plain_scalar(left) || !is_plain_scalar(right) {
+                true -> fail_bin(err_address_arith()),
+                false -> address_arithmetic_result(op, left, right)
+            },
+        false -> binary_selection(op, left, right, left_anon, right_anon, suffix)
+    }
+}

@@ -1,0 +1,233 @@
+use binary.omg as bin;
+use read.omg as rd;
+
+public trait Stage05BodyExpressionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine fixed_int(
+    width_bits: u64,
+    signed: bool,
+    policy: u64
+) -> |bin|::ScalarDesc {
+    |bin|::ScalarDesc {
+        present: true,
+        kind: |bin|::sk_fixed_int(),
+        width_bits: width_bits,
+        signed: signed,
+        policy: policy,
+        has_domains: false
+    }
+}
+
+public machine test_binary_hints_and_address_arithmetic()
+    satisfies Stage05BodyExpressionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let addr: |bin|::ScalarDesc = |bin|::scalar_addr();
+    let u64t: |bin|::ScalarDesc = |bin|::scalar_u64();
+    let none: |bin|::ScalarDesc = |bin|::scalar_none();
+
+    // Address + right -> u64; Address - right -> u64; Address - left -> Addr.
+    let h_add_r: |bin|::HintResult = |bin|::arithmetic_operand_hint(|bin|::op_add(), addr, none, true);
+    assert_true(h_add_r.status == |bin|::bin_ok() && |bin|::same_carrier(h_add_r.hint, u64t));
+
+    let h_sub_r: |bin|::HintResult = |bin|::arithmetic_operand_hint(|bin|::op_sub(), addr, none, true);
+    assert_true(h_sub_r.status == |bin|::bin_ok() && |bin|::same_carrier(h_sub_r.hint, u64t));
+
+    let h_sub_l: |bin|::HintResult = |bin|::arithmetic_operand_hint(|bin|::op_sub(), addr, none, false);
+    assert_true(h_sub_l.status == |bin|::bin_ok() && |bin|::same_carrier(h_sub_l.hint, addr));
+
+    // Addr + u64 -> Addr; Addr - Addr -> u64; Addr + Addr rejected; suffixed Addr + u64 rejected.
+    let a_plus_u: |bin|::BinarySelectionResult = |bin|::binary_expression(|bin|::op_add(), addr, u64t, false, false, |bin|::pol_none());
+    assert_true(a_plus_u.status == |bin|::bin_ok() && a_plus_u.result.kind == |bin|::sk_address());
+
+    let a_minus_a: |bin|::BinarySelectionResult = |bin|::binary_expression(|bin|::op_sub(), addr, addr, false, false, |bin|::pol_none());
+    assert_true(a_minus_a.status == |bin|::bin_ok() && |bin|::same_carrier(a_minus_a.result, u64t));
+
+    assert_true(|bin|::binary_expression(|bin|::op_add(), addr, addr, false, false, |bin|::pol_none()).status == |bin|::err_address_arith());
+    assert_true(|bin|::binary_expression(|bin|::op_add(), addr, u64t, false, false, |bin|::pol_wrapping()).status == |bin|::err_address_arith());
+}
+
+public machine test_binary_selection_policies_and_comparisons()
+    satisfies Stage05BodyExpressionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let u32_plain: |bin|::ScalarDesc = fixed_int(32u64, false, |bin|::pol_none());
+    let u32_wrap: |bin|::ScalarDesc = fixed_int(32u64, false, |bin|::pol_wrapping());
+    let u32_sat: |bin|::ScalarDesc = fixed_int(32u64, false, |bin|::pol_saturating());
+    let i16_plain: |bin|::ScalarDesc = fixed_int(16u64, true, |bin|::pol_none());
+    let unb: |bin|::ScalarDesc = |bin|::ScalarDesc {
+        present: true,
+        kind: |bin|::sk_unbounded_int(),
+        width_bits: 0u64,
+        signed: true,
+        policy: |bin|::pol_none(),
+        has_domains: false
+    };
+
+    // Suffix applies to this op only; result stays plain.
+    let suf_add: |bin|::BinarySelectionResult = |bin|::binary_selection(|bin|::op_add(), u32_plain, u32_plain, false, false, |bin|::pol_wrapping());
+    assert_true(suf_add.status == |bin|::bin_ok());
+    assert_true(suf_add.effective_policy == |bin|::pol_wrapping());
+    assert_true(suf_add.result.policy == |bin|::pol_none());
+
+    // Wholly anonymous suffixed op rejected; unbounded suffixed op rejected.
+    assert_true(|bin|::binary_selection(|bin|::op_add(), u32_plain, u32_plain, true, true, |bin|::pol_wrapping()).status == |bin|::err_wholly_anonymous());
+    assert_true(|bin|::binary_selection(|bin|::op_add(), unb, unb, false, false, |bin|::pol_wrapping()).status == |bin|::err_policy_unbounded());
+
+    // Two conflicting operand policies rejected; mixed policy + different plain carrier rejected.
+    assert_true(|bin|::binary_selection(|bin|::op_add(), u32_wrap, u32_sat, false, false, |bin|::pol_none()).status == |bin|::err_two_policies());
+    assert_true(|bin|::binary_selection(|bin|::op_add(), u32_wrap, i16_plain, false, false, |bin|::pol_none()).status == |bin|::err_mixed_policy_carrier());
+
+    // Bitwise preserves qualification in result but is total (effective_policy = none).
+    let bw: |bin|::BinarySelectionResult = |bin|::binary_selection(|bin|::op_bit_and(), u32_wrap, u32_wrap, false, false, |bin|::pol_none());
+    assert_true(bw.status == |bin|::bin_ok() && bw.effective_policy == |bin|::pol_none() && bw.result.policy == |bin|::pol_wrapping());
+
+    // Cross-width/sign plain non-address integer comparison succeeds -> Bool; bool == int rejected.
+    let cmp: |bin|::BinarySelectionResult = |bin|::binary_selection(|bin|::op_lt(), u32_plain, i16_plain, false, false, |bin|::pol_none());
+    assert_true(cmp.status == |bin|::bin_ok() && cmp.result.kind == |bin|::sk_bool());
+    assert_true(|bin|::binary_selection(|bin|::op_eq(), |bin|::scalar_bool(), u32_plain, false, false, |bin|::pol_none()).status == |bin|::err_bool_eq_mismatch());
+}
+
+public machine test_core_shift_and_binary_read_dispatch()
+    satisfies Stage05BodyExpressionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let u32_plain: |bin|::ScalarDesc = fixed_int(32u64, false, |bin|::pol_none());
+    let u8_domain: |bin|::ScalarDesc = |bin|::ScalarDesc {
+        present: true,
+        kind: |bin|::sk_fixed_int(),
+        width_bits: 8u64,
+        signed: false,
+        policy: |bin|::pol_none(),
+        has_domains: true
+    };
+    let shift_in: |rd|::CoreShiftInput = |rd|::CoreShiftInput {
+        target_valid: true,
+        arg_count: 2u64,
+        is_bundled_core_numeric_policy: true,
+        template_is_shift_left: true,
+        param_count: 2u64,
+        value_operand_is_qualified: false,
+        value_type: u32_plain,
+        count_type: u8_domain,
+        count_has_single_core_policy_domain: true
+    };
+    let sh_ok: |rd|::CoreShiftResult = |rd|::core_policy_plain_left_shift(@shift_in);
+    assert_true(sh_ok.matched && sh_ok.emitted_requalify_right && |bin|::same_carrier(sh_ok.result, u32_plain));
+
+    mutable sh_bad_arity: |rd|::CoreShiftInput = shift_in;
+    sh_bad_arity.arg_count = 1u64;
+    assert_true(!|rd|::core_policy_plain_left_shift(@sh_bad_arity).matched);
+
+    // Binary read dispatch: type truth, wholly anonymous float vs int, byte-view != negation, right-first order.
+    let f64_t: |bin|::ScalarDesc = |bin|::ScalarDesc {
+        present: true,
+        kind: |bin|::sk_f64(),
+        width_bits: 64u64,
+        signed: true,
+        policy: |bin|::pol_none(),
+        has_domains: false
+    };
+    let anon_f: |rd|::BinaryReadInput = |rd|::BinaryReadInput {
+        op: |bin|::op_add(),
+        suffix: |bin|::pol_none(),
+        expected: f64_t,
+        type_truth_state: |rd|::truth_none(),
+        type_truth_value: false,
+        whole_anonymous: true,
+        has_named_case: false,
+        left_is_quoted: false,
+        right_is_quoted: false,
+        left_anonymous: true,
+        right_anonymous: true,
+        left_is_plain_readable_bytes: false,
+        right_is_plain_readable_bytes: false,
+        intrinsic_enum_eq: false,
+        left_scalar: |bin|::scalar_none(),
+        right_scalar: |bin|::scalar_none()
+    };
+    let r_af: |rd|::BinaryReadResult = |rd|::read_binary_dispatch(@anon_f);
+    assert_true(r_af.status == |bin|::bin_ok() && r_af.kind == |rd|::read_kind_anon_float());
+
+    mutable bytes_ne: |rd|::BinaryReadInput = anon_f;
+    bytes_ne.whole_anonymous = false;
+    bytes_ne.op = |bin|::op_ne();
+    bytes_ne.left_is_plain_readable_bytes = true;
+    bytes_ne.right_is_plain_readable_bytes = true;
+    bytes_ne.left_anonymous = true;
+    bytes_ne.right_anonymous = false;
+    let r_bne: |rd|::BinaryReadResult = |rd|::read_binary_dispatch(@bytes_ne);
+    assert_true(r_bne.status == |bin|::bin_ok() && r_bne.kind == |rd|::read_kind_intrinsic_eq() && r_bne.negated && r_bne.read_right_first);
+}
+
+public machine test_name_unary_and_saved_subject_dispatch()
+    satisfies Stage05BodyExpressionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let base_name: |rd|::NameReadInput = |rd|::NameReadInput {
+        is_deferred_scalar_const: false,
+        is_bound_callable: false,
+        slot_erased: false,
+        slot_borrowed: true,
+        slot_is_scalar: true,
+        expected_present: true,
+        expected_is_reference: false,
+        is_const_reflection_binder: false
+    };
+    assert_true(|rd|::read_name_dispatch(@base_name) == |rd|::name_err_implicit_deref());
+
+    mutable ref_name: |rd|::NameReadInput = base_name;
+    ref_name.expected_is_reference = true;
+    assert_true(|rd|::read_name_dispatch(@ref_name) == |rd|::name_kind_borrow_value());
+
+    mutable erased_name: |rd|::NameReadInput = base_name;
+    erased_name.slot_erased = true;
+    assert_true(|rd|::read_name_dispatch(@erased_name) == |rd|::name_err_erased());
+
+    // Unary dispatch: deref requires ref, bitwise not rejects address and unbounded.
+    assert_true(|rd|::read_unary_dispatch(|rd|::unary_op_deref(), |bin|::scalar_u64(), false) == |rd|::unary_err_deref_needs_ref());
+    assert_true(|rd|::read_unary_dispatch(|rd|::unary_op_bitwise_not(), |bin|::scalar_addr(), false) == |bin|::err_address_arith());
+    assert_true(|rd|::read_unary_dispatch(|rd|::unary_op_logical_not(), |bin|::scalar_bool(), false) == |rd|::unary_ok());
+
+    // SavedSubject: domain test matching carrier_identity emits Requalify; Case component refused.
+    let ss: |rd|::SavedSubjectInput = |rd|::SavedSubjectInput {
+        is_fields_component: true,
+        capture_found: true,
+        result_is_scalar: true,
+        carrier_valid: true,
+        carrier_identity: 77u64,
+        test_count: 2u64,
+        test_matches_capture: [false, true, false, false],
+        test_domain_target_matches_carrier: [false, false, false, false],
+        test_domain_target_identity: [10u64, 77u64, 0u64, 0u64],
+        actual_differs_from_logical: true
+    };
+    assert_true(|rd|::read_saved_subject_dispatch(@ss) == |rd|::saved_kind_requalify());
+
+    mutable ss_case: |rd|::SavedSubjectInput = ss;
+    ss_case.is_fields_component = false;
+    assert_true(|rd|::read_saved_subject_dispatch(@ss_case) == |rd|::saved_err_case_component());
+}
