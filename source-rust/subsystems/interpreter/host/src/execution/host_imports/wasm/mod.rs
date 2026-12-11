@@ -537,7 +537,13 @@ pub(super) fn normalize_rel_path(raw: &str) -> Result<String, i32> {
     if parts.is_empty() {
         Ok("/".to_owned())
     } else {
-        Ok(format!("/{}", parts.join("/")))
+        let total_bytes: usize = parts.iter().map(|segment| 1 + segment.len()).sum();
+        let mut normalized = String::with_capacity(total_bytes);
+        for segment in parts {
+            normalized.push('/');
+            normalized.push_str(segment);
+        }
+        Ok(normalized)
     }
 }
 
@@ -574,14 +580,6 @@ pub(super) fn host_resolve_path(
     } else {
         rel_dir.join(rel_tail)
     };
-    let combined_guest = format!(
-        "/{}",
-        combined
-            .iter()
-            .filter_map(|c| c.to_str())
-            .collect::<Vec<_>>()
-            .join("/")
-    );
     if let Some(root) = state.host_directory.as_ref() {
         let host_path = if combined.as_os_str().is_empty() {
             root.clone()
@@ -594,6 +592,14 @@ pub(super) fn host_resolve_path(
         });
     }
     if let Some(mappings) = state.mapped_directories.as_ref() {
+        let mut combined_guest = String::with_capacity(combined.as_os_str().len() + 1);
+        for component in combined.iter().filter_map(|segment| segment.to_str()) {
+            combined_guest.push('/');
+            combined_guest.push_str(component);
+        }
+        if combined_guest.is_empty() {
+            combined_guest.push('/');
+        }
         let (entry, _) = mappings
             .resolve_entry(combined_guest.as_bytes())
             .map_err(|_| wasi_p1::WASI_EACCES)?;
@@ -708,4 +714,19 @@ pub(super) fn read_guest_utf8(
         .read_guest(guest_memory, u64::from(ptr), len as usize)
         .map_err(|_| wasi_p1::WASI_EFAULT)?;
     String::from_utf8(bytes).map_err(|_| wasi_p1::WASI_EINVAL)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_rel_path_collapses_dots_and_refuses_escapes() {
+        assert_eq!(normalize_rel_path("").as_deref(), Ok("/"));
+        assert_eq!(normalize_rel_path("./").as_deref(), Ok("/"));
+        assert_eq!(normalize_rel_path("./a/b/../c").as_deref(), Ok("/a/c"));
+        assert_eq!(normalize_rel_path("../escape"), Err(wasi_p1::WASI_EACCES));
+        assert_eq!(normalize_rel_path("/abs"), Err(wasi_p1::WASI_EACCES));
+        assert_eq!(normalize_rel_path("a:b"), Err(wasi_p1::WASI_EACCES));
+    }
 }
