@@ -598,14 +598,36 @@ impl<'t> Program<'t> {
     }
 
     /// A retained source selection can name an earlier activation of a
-    /// declaration. Its binding names the new symbol, which must have the
-    /// same exact authored declaration coordinate.
+    /// declaration. The active symbol must keep the exact authored
+    /// declaration coordinate, including the entry for a named transition.
     fn reactivates_callable(&self, active: SymbolHandle, original: SymbolHandle) -> bool {
         let symbols = &self.typed.symbols;
-        let declaration_source = |symbol| {
-            if !symbols.symbols().nodes().is_valid(symbol) {
-                return None;
+        let valid = |symbol| symbols.symbols().nodes().is_valid(symbol);
+        if !valid(active) || !valid(original) {
+            return false;
+        }
+        // Named transitions can retain the machine in their executable path
+        // and its entry state in the authored selection.
+        let active = match (symbols.get(active).kind, symbols.get(original).kind) {
+            (SymbolKind::Machine, SymbolKind::State) => {
+                let Some(machine) = self.typed.machine_by_symbol(active) else {
+                    return false;
+                };
+                let states = self.typed.machine_states(machine);
+                if states.len() != 1 {
+                    return false;
+                }
+                states[0].symbol
             }
+            (SymbolKind::State, SymbolKind::Machine) => {
+                let Some(machine) = self.entered_machine(active) else {
+                    return false;
+                };
+                machine
+            }
+            _ => active,
+        };
+        let declaration_source = |symbol| {
             let declaration = symbols.get(symbol);
             if declaration.generated_from.is_valid() {
                 return None;
@@ -613,7 +635,8 @@ impl<'t> Program<'t> {
             let span = match declaration.kind {
                 SymbolKind::Machine => symbols.symbol_source_span(symbol)?,
                 SymbolKind::State
-                    if symbols.get(declaration.parent).kind == SymbolKind::Machine =>
+                    if valid(declaration.parent)
+                        && symbols.get(declaration.parent).kind == SymbolKind::Machine =>
                 {
                     if let Some(span) = symbols.symbol_source_span(symbol) {
                         span
@@ -792,17 +815,25 @@ impl<'t> Program<'t> {
                 AuthoredDeclarationSelectionTarget::Resolved(resolved)
                     if selects_target(resolved.selected_symbol()) => {}
                 AuthoredDeclarationSelectionTarget::Resolved(resolved) => {
-                    // The retained occurrence and call binding must agree
-                    // on the original declaration. Check the active binding
-                    // against both that declaration and the execution target.
-                    if selected.kind() == AuthoredDeclarationSelectionKind::Call
-                        && binding.is_some_and(|binding| {
-                            binding.original == resolved.selected_symbol()
-                                && selects_target(binding.selected)
-                                && self.reactivates_callable(binding.selected, binding.original)
-                        })
-                    {
-                        return Ok(());
+                    let original = resolved.selected_symbol();
+                    if selected.kind() == AuthoredDeclarationSelectionKind::Call {
+                        // A named transition carries the occurrence directly.
+                        // When a call also has a binding, both must name the
+                        // same original and the binding must reach the target.
+                        let active = match binding {
+                            None => Some(target),
+                            Some(binding)
+                                if binding.original == original
+                                    && selects_target(binding.selected) =>
+                            {
+                                Some(binding.selected)
+                            }
+                            Some(_) => None,
+                        };
+                        if active.is_some_and(|active| self.reactivates_callable(active, original))
+                        {
+                            return Ok(());
+                        }
                     }
                     return foreign("selection resolved to another declaration");
                 }
