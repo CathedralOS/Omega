@@ -111,7 +111,9 @@ pub fn boundary_call_reach_in<'p>(
             _ => {}
         }
     }
-    boundaries.sort_unstable();
+    if !boundaries.is_sorted() {
+        boundaries.sort_unstable();
+    }
     boundaries.dedup();
     Ok(ReachedBoundaryCalls {
         boundaries,
@@ -242,7 +244,9 @@ fn project_callable_values<'m>(
         .enumerate()
         .map(|(position, row)| (row.id, position))
         .collect::<Vec<_>>();
-    flow_positions.sort_unstable();
+    if !flow_positions.is_sorted() {
+        flow_positions.sort_unstable();
+    }
     let flow_of = |machine: semantic_vocabulary::MachineId| {
         let first = flow_positions.partition_point(|(id, _)| *id < machine);
         flow_positions
@@ -294,64 +298,69 @@ fn project_callable_values<'m>(
                     block.id,
                     u32::try_from(index).map_err(|_| "callable Terminal position overflow")?,
                 );
-                if let O::EstablishRecord { fields } = &operation.kind {
-                    for field in fields {
-                        if let Some(actual) =
-                            packages.field_type(machine.id, operation.id, field.field)
-                        {
-                            let record = operation
-                                .result
-                                .as_structural()
-                                .ok_or("package construction lost its result")?;
-                            body.package_sites.record_field(
+                match &operation.kind {
+                    O::EstablishRecord { fields } => {
+                        for field in fields {
+                            if let Some(actual) =
+                                packages.field_type(machine.id, operation.id, field.field)
+                            {
+                                let record = operation
+                                    .result
+                                    .as_structural()
+                                    .ok_or("package construction lost its result")?;
+                                body.package_sites.record_field(
+                                    &module.types.structural_types,
+                                    position,
+                                    record,
+                                    field.field,
+                                    actual,
+                                )?;
+                            }
+                        }
+                    }
+                    O::StructuralScalarFieldStore {
+                        destination,
+                        path,
+                        field,
+                        ..
+                    } => {
+                        if let Some(actual) = packages.stored_field_type(machine.id, operation.id) {
+                            let root = machine
+                                .structural_place_type(*destination)
+                                .ok_or("package callable store lost its destination type")?;
+                            body.package_sites.stored_field(
                                 &module.types.structural_types,
                                 position,
-                                record,
-                                field.field,
+                                (*destination, root),
+                                (path, *field),
                                 actual,
                             )?;
                         }
                     }
-                }
-                if let O::StructuralScalarFieldStore {
-                    destination,
-                    path,
-                    field,
-                    ..
-                } = &operation.kind
-                    && let Some(actual) = packages.stored_field_type(machine.id, operation.id)
-                {
-                    let root = machine
-                        .structural_place_type(*destination)
-                        .ok_or("package callable store lost its destination type")?;
-                    body.package_sites.stored_field(
-                        &module.types.structural_types,
-                        position,
-                        (*destination, root),
-                        (path, *field),
-                        actual,
-                    )?;
-                }
-                if let O::CallMachine {
-                    structural_arguments,
-                    ..
-                } = &operation.kind
-                    && let Some(contract) = packages.invocation_contract(machine.id, operation.id)
-                {
-                    let arguments = (0..structural_arguments.len()).filter_map(|i| {
-                        packages
-                            .invocation_argument(machine.id, operation.id, i)
-                            .map(|t| (i, t))
-                    });
-                    body.package_sites.opened_call(
-                        &module.execution.callables,
-                        operation.id,
-                        contract,
-                        packages
-                            .admitted_invocation_contracts(module, machine.id, operation.id)
-                            .ok_or("package call lacks its checked witness tuple")?,
-                        arguments,
-                    )?;
+                    O::CallMachine {
+                        structural_arguments,
+                        ..
+                    } => {
+                        if let Some(contract) =
+                            packages.invocation_contract(machine.id, operation.id)
+                        {
+                            let arguments = (0..structural_arguments.len()).filter_map(|i| {
+                                packages
+                                    .invocation_argument(machine.id, operation.id, i)
+                                    .map(|t| (i, t))
+                            });
+                            body.package_sites.opened_call(
+                                &module.execution.callables,
+                                operation.id,
+                                contract,
+                                packages
+                                    .admitted_invocation_contracts(module, machine.id, operation.id)
+                                    .ok_or("package call lacks its checked witness tuple")?,
+                                arguments,
+                            )?;
+                        }
+                    }
+                    _ => {}
                 }
                 if let Some(result) = operation.result.as_structural() {
                     body.retain_structural_result(position, result.place);
@@ -407,15 +416,24 @@ fn project_callable_values<'m>(
                             .place_types
                             .get(&source.place)
                             .ok_or("callable element view read lost its structural type")?;
-                        let mut selected = Vec::with_capacity(source.path.len() + 1 + path.len());
-                        selected.extend_from_slice(&source.path);
-                        selected.push(terminal_psi::StructuralPathSegment::RuntimeIndex {
+                        let index_segment = terminal_psi::StructuralPathSegment::RuntimeIndex {
                             index: *index,
                             obligation: *obligation,
-                        });
-                        selected.extend_from_slice(path);
-                        let resolved =
-                            crate::resolved_structural_path(type_index, root, &selected)?;
+                        };
+                        let resolved = if source.path.is_empty() && path.is_empty() {
+                            crate::resolved_structural_path(
+                                type_index,
+                                root,
+                                std::slice::from_ref(&index_segment),
+                            )?
+                        } else {
+                            let mut selected =
+                                Vec::with_capacity(source.path.len() + 1 + path.len());
+                            selected.extend_from_slice(&source.path);
+                            selected.push(index_segment);
+                            selected.extend_from_slice(path);
+                            crate::resolved_structural_path(type_index, root, &selected)?
+                        };
                         CallableDefinition::Stored {
                             position,
                             location: DescriptorLocation {
@@ -503,13 +521,12 @@ fn project_callable_values<'m>(
                             .get_or_insert_with(|| block.terminator.successor_edges());
                         let successor = edges.iter().position(|(id, _)| *id == edge);
                         cleanups.push((
-                            machine.id,
                             position,
                             edge,
                             successor,
                             u32::try_from(ordinal)
                                 .map_err(|_| "callable cleanup ordinal overflow")?,
-                            cleanup.clone(),
+                            cleanup,
                         ));
                     }
                 }
@@ -522,28 +539,28 @@ fn project_callable_values<'m>(
                 _ => {}
             }
         }
-        let sorted_blocks = if machine.blocks.len() > 8 {
-            let mut entries: Vec<_> = machine
-                .blocks
-                .iter()
-                .enumerate()
-                .map(|(position, block)| (block.id, position))
-                .collect();
-            entries.sort_unstable_by_key(|(id, _)| *id);
-            Some(entries)
-        } else {
-            None
-        };
+        let sorted_blocks: std::cell::OnceCell<Vec<(BlockId, usize)>> = std::cell::OnceCell::new();
         body.retain_unexposed_call_inputs(flow, &module.execution.callables, |(id, index)| {
-            let block = match sorted_blocks.as_deref() {
-                Some(entries) => {
-                    let first = entries.partition_point(|(entry_id, _)| *entry_id < id);
+            let block = if machine.blocks.len() > 8 {
+                let entries = sorted_blocks.get_or_init(|| {
+                    let mut entries: Vec<_> = machine
+                        .blocks
+                        .iter()
+                        .enumerate()
+                        .map(|(position, block)| (block.id, position))
+                        .collect();
+                    if !entries.is_sorted_by_key(|(entry_id, _)| *entry_id) {
+                        entries.sort_unstable_by_key(|(entry_id, _)| *entry_id);
+                    }
                     entries
-                        .get(first)
-                        .filter(|(entry_id, _)| *entry_id == id)
-                        .map(|(_, position)| &machine.blocks[*position])?
-                }
-                None => machine.block(&id)?,
+                });
+                let first = entries.partition_point(|(entry_id, _)| *entry_id < id);
+                entries
+                    .get(first)
+                    .filter(|(entry_id, _)| *entry_id == id)
+                    .map(|(_, position)| &machine.blocks[*position])?
+            } else {
+                machine.block(&id)?
             };
             if let Some(operation) = block.operations.get(index as usize) {
                 Some(
@@ -567,7 +584,7 @@ fn project_callable_values<'m>(
                 None
             }
         });
-        for (_caller, position, edge, successor, ordinal, cleanup) in cleanups {
+        for (position, edge, successor, ordinal, cleanup) in cleanups {
             let site = CallableInvocationSite::CleanupAction {
                 edge,
                 action_ordinal: ordinal,
@@ -580,7 +597,7 @@ fn project_callable_values<'m>(
                 edge,
                 successor,
                 ordinal,
-                &cleanup,
+                cleanup,
             );
             match call {
                 Ok(call) => {
@@ -607,7 +624,9 @@ fn project_callable_values<'m>(
             .map(project_machine)
             .collect::<Result<Vec<_>, _>>()?
     };
-    bodies.sort_unstable_by_key(|(id, _)| *id);
+    if !bodies.is_sorted_by_key(|(id, _)| *id) {
+        bodies.sort_unstable_by_key(|(id, _)| *id);
+    }
     if bodies.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return Err("callable provenance has duplicate Terminal machine identities".into());
     }
