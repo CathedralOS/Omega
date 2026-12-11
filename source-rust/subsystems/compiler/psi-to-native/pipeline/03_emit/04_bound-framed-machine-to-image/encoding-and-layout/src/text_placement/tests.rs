@@ -246,6 +246,57 @@ fn make_empty_inst(id: u32, op: OperationId) -> machine_code::FunctionFragmentIn
 }
 
 #[test]
+fn byte_literal_address_keeps_its_operation_in_merged_provenance() {
+    let machine = MachineId::new(1).unwrap();
+    let literal_operation = OperationId::new(1).unwrap();
+    let merged_operation = OperationId::new(2).unwrap();
+    let mut instruction = make_empty_inst(0, literal_operation);
+    instruction.alternative.family = selected_instructions::MachineAlternativeFamily::ImageAddress;
+    instruction.bytes = vec![0x48, 0x8d, 0x05, 0, 0, 0, 0];
+    instruction.provenance.operations.push(merged_operation);
+    instruction.image_address_fixup =
+        Some(Box::new(machine_code::FunctionFragmentImageAddressFixup {
+            reference: selected_instructions::SelectedImageAddressReference::ByteLiteral {
+                operation: literal_operation,
+                place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+            },
+            fields: machine_code::ImageAddressFields::X86_64Relative32 { patch_offset: 3 },
+        }));
+    let mut plan = make_plan(
+        target::NativeTarget::linux_x64(),
+        machine,
+        vec![make_fragment(machine, vec![instruction])],
+    );
+
+    let placed = place_fixed_frame(&plan).unwrap();
+    assert_eq!(
+        placed.unresolved_image_addresses[0].operation,
+        literal_operation
+    );
+    check_placed_section(&plan, &placed).unwrap();
+
+    let mut wrong_operation = placed.clone();
+    wrong_operation.unresolved_image_addresses[0].operation = merged_operation;
+    assert_eq!(
+        check_placed_section(&plan, &wrong_operation),
+        Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch)
+    );
+
+    plan.functions[0].blocks[0].instructions[0]
+        .provenance
+        .operations
+        .retain(|operation| *operation != literal_operation);
+    assert!(matches!(
+        place_fixed_frame(&plan),
+        Err(RelocationFreeTextSectionPlacementError::SourceShapeMismatch)
+    ));
+    assert_eq!(
+        check_placed_section(&plan, &placed),
+        Err(RelocationFreeTextSectionPlacementError::ArtifactMismatch)
+    );
+}
+
+#[test]
 fn aarch64_multi_hop_tail_call_trampoline_threads_and_validator_rejects_unthreaded_patch() {
     let caller = MachineId::new(1).unwrap();
     let tramp_a = MachineId::new(2).unwrap();

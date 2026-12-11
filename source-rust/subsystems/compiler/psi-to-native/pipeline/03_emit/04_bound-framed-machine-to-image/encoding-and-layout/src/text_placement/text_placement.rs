@@ -199,6 +199,20 @@ diagnostics::failed_display!(
 
 impl std::error::Error for RelocationFreeTextSectionPlacementError {}
 
+fn image_address_operation(
+    reference: selected_instructions::SelectedImageAddressReference,
+    operations: &[OperationId],
+) -> Option<OperationId> {
+    // Optimization can merge other operations into the address instruction.
+    // The fixup identifies the literal's operation within that provenance.
+    match reference {
+        selected_instructions::SelectedImageAddressReference::ByteLiteral { operation, .. } => {
+            operations.contains(&operation).then_some(operation)
+        }
+        _ => operations.last().copied(),
+    }
+}
+
 fn validate_invocation_site(
     site: semantic_vocabulary::InvocationSite,
     operations: &[OperationId],

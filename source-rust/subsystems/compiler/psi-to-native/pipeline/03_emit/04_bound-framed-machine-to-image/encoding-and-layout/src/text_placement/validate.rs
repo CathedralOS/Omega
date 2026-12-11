@@ -330,11 +330,11 @@ fn check_placed_functions(
                         block: source_block.block,
                         instruction: source_row.instruction,
                         reference: fixup.reference,
-                        operation: *source_row
-                            .provenance
-                            .operations
-                            .last()
-                            .ok_or(RelocationFreeTextSectionPlacementError::ArtifactMismatch)?,
+                        operation: image_address_operation(
+                            fixup.reference,
+                            &source_row.provenance.operations,
+                        )
+                        .ok_or(RelocationFreeTextSectionPlacementError::ArtifactMismatch)?,
                         instruction_function_offset: source_row.offset,
                         instruction_section_offset: checked_add(offset, source_row.offset)?,
                         instruction_byte_count: source_row.bytes.len() as u64,
