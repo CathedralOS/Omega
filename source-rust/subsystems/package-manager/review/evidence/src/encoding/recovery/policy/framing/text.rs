@@ -73,25 +73,32 @@ impl<'text> Tokens<'text> {
     }
 
     pub(in crate::encoding::recovery) fn whitespace(&mut self) {
-        let count = self
-            .remaining
-            .iter()
-            .take_while(|byte| byte.is_ascii_whitespace())
-            .count();
-        self.remaining = &self.remaining[count..];
+        let bytes = self.remaining;
+        let mut count = 0;
+        while count < bytes.len() && bytes[count].is_ascii_whitespace() {
+            count += 1;
+        }
+        self.remaining = &bytes[count..];
     }
 
     pub(in crate::encoding::recovery) fn atom(&mut self) -> Result<&'text str, Error> {
         self.whitespace();
-        let count = self
-            .remaining
-            .iter()
-            .take_while(|byte| byte.is_ascii_graphic() && **byte != b'"')
-            .count();
-        if count == 0 || count > 64 {
+        let bytes = self.remaining;
+        let mut count = 0;
+        while count < bytes.len() {
+            let byte = bytes[count];
+            if !byte.is_ascii_graphic() || byte == b'"' {
+                break;
+            }
+            count += 1;
+            if count > 64 {
+                return Err(Error::InvalidValue);
+            }
+        }
+        if count == 0 {
             return Err(Error::InvalidValue);
         }
-        let (token, remaining) = self.remaining.split_at(count);
+        let (token, remaining) = bytes.split_at(count);
         self.remaining = remaining;
         std::str::from_utf8(token).map_err(|_| Error::InvalidUtf8)
     }
@@ -146,24 +153,33 @@ impl<'text> Tokens<'text> {
     }
 }
 
-pub(in crate::encoding::recovery) fn decoded(value: &[u8]) -> impl Iterator<Item = u8> + '_ {
+fn extend_decoded(output: &mut Vec<u8>, value: &[u8]) {
     let mut index = 0;
-    std::iter::from_fn(move || {
-        let byte = *value.get(index)?;
-        index += 1;
-        if byte != b'\\' {
-            return Some(byte);
+    let mut literal_start = 0;
+    while index < value.len() {
+        if value[index] != b'\\' {
+            index += 1;
+            continue;
         }
+        if literal_start < index {
+            output.extend_from_slice(&value[literal_start..index]);
+        }
+        index += 1;
         let escaped = value[index];
         index += 1;
         if escaped != b'x' {
-            return Some(escaped);
+            output.push(escaped);
+        } else {
+            let byte = nibble(value[index]).expect("validated escape") * 16
+                + nibble(value[index + 1]).expect("validated escape");
+            index += 2;
+            output.push(byte);
         }
-        let byte = nibble(value[index]).expect("validated escape") * 16
-            + nibble(value[index + 1]).expect("validated escape");
-        index += 2;
-        Some(byte)
-    })
+        literal_start = index;
+    }
+    if literal_start < value.len() {
+        output.extend_from_slice(&value[literal_start..]);
+    }
 }
 
 pub(in crate::encoding::recovery) fn nibble(byte: u8) -> Result<u8, Error> {
@@ -340,7 +356,7 @@ impl Reader<'_> {
                 if length == encoded.len() {
                     self.output.extend_from_slice(encoded);
                 } else {
-                    self.output.extend(decoded(encoded));
+                    extend_decoded(&mut self.output, encoded);
                 }
                 Ok(())
             }

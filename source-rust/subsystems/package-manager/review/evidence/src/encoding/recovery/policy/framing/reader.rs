@@ -79,7 +79,9 @@ impl<'a> Reader<'a> {
     }
 
     pub(in crate::encoding::recovery) fn byte(&mut self) -> Result<u8, Error> {
-        Ok(self.array::<1>()?[0])
+        let (&byte, remaining) = self.remaining.split_first().ok_or(Error::UnexpectedEnd)?;
+        self.remaining = remaining;
+        Ok(byte)
     }
     pub(in crate::encoding::recovery) fn u16(&mut self) -> Result<u16, Error> {
         Ok(u16::from_le_bytes(self.array()?))
@@ -171,7 +173,10 @@ impl<'a> Reader<'a> {
             return Ok((0, Vec::new()));
         }
         self.elements(count)?;
-        if count > self.remaining.len() / minimum_encoded_bytes {
+        if count
+            .checked_mul(minimum_encoded_bytes)
+            .is_none_or(|needed| needed > self.remaining.len())
+        {
             return Err(Error::UnexpectedEnd);
         }
         self.allocate(
