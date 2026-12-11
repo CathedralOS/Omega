@@ -1,0 +1,197 @@
+use source_capture_filesystem_and_accounting.omg as scfa;
+
+public trait SourceCaptureFilesystemAndAccountingTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_capture_root_validation_and_exact_mounts()
+    satisfies SourceCaptureFilesystemAndAccountingTests::run
+    crashes? Trap
+    terminates?
+{
+    let good_desc: |scfa|::CaptureRootDescriptor = |scfa|::CaptureRootDescriptor {
+        is_absolute: true,
+        has_cur_or_parent: false,
+        is_canonical_spelling: true,
+        has_nul: false
+    };
+    assert_eq_u64(|scfa|::validate_capture_root(good_desc), |scfa|::STATUS_OK);
+
+    let rel_desc: |scfa|::CaptureRootDescriptor = |scfa|::CaptureRootDescriptor {
+        is_absolute: false,
+        has_cur_or_parent: false,
+        is_canonical_spelling: true,
+        has_nul: false
+    };
+    assert_eq_u64(|scfa|::validate_capture_root(rel_desc), |scfa|::ERR_INVALID_ROOT);
+
+    let nul_desc: |scfa|::CaptureRootDescriptor = |scfa|::CaptureRootDescriptor {
+        is_absolute: true,
+        has_cur_or_parent: false,
+        is_canonical_spelling: true,
+        has_nul: true
+    };
+    assert_eq_u64(|scfa|::validate_capture_root(nul_desc), |scfa|::ERR_INVALID_ROOT);
+
+    let empty_m: |scfa|::MountedCapture = |scfa|::MountedCapture {
+        root_id: 0u64,
+        root_depth: 0u64,
+        tree_hash: 0u64,
+        is_prefix_of_target: false,
+        target_is_prefix_of_mount: false
+    };
+    let existing: [|scfa|::MountedCapture; 8] = [
+        |scfa|::MountedCapture {
+            root_id: 10u64,
+            root_depth: 2u64,
+            tree_hash: 777u64,
+            is_prefix_of_target: false,
+            target_is_prefix_of_mount: false
+        },
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m
+    ];
+    // Re-mounting exact same root + tree hash is idempotent
+    assert_eq_u64(|scfa|::check_mount_exact_capture(@existing, 1u64, good_desc, 10u64, 777u64), |scfa|::STATUS_OK);
+    // Disagreeing tree hash at same root is rejected
+    assert_eq_u64(|scfa|::check_mount_exact_capture(@existing, 1u64, good_desc, 10u64, 888u64), |scfa|::ERR_CAPTURE_DISAGREES);
+    // Overlapping mount at different root is rejected
+    let overlapping: [|scfa|::MountedCapture; 8] = [
+        |scfa|::MountedCapture {
+            root_id: 10u64,
+            root_depth: 2u64,
+            tree_hash: 777u64,
+            is_prefix_of_target: true,
+            target_is_prefix_of_mount: false
+        },
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m
+    ];
+    assert_eq_u64(|scfa|::check_mount_exact_capture(@overlapping, 1u64, good_desc, 20u64, 999u64), |scfa|::ERR_OVERLAPPING_MOUNT);
+}
+
+public machine test_capture_routing_deepest_mount_and_escape_refusal()
+    satisfies SourceCaptureFilesystemAndAccountingTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_m: |scfa|::MountedCapture = |scfa|::MountedCapture {
+        root_id: 0u64,
+        root_depth: 0u64,
+        tree_hash: 0u64,
+        is_prefix_of_target: false,
+        target_is_prefix_of_mount: false
+    };
+    let mounts: [|scfa|::MountedCapture; 8] = [
+        |scfa|::MountedCapture {
+            root_id: 100u64,
+            root_depth: 1u64,
+            tree_hash: 1u64,
+            is_prefix_of_target: false,
+            target_is_prefix_of_mount: false
+        },
+        |scfa|::MountedCapture {
+            root_id: 200u64,
+            root_depth: 2u64,
+            tree_hash: 2u64,
+            is_prefix_of_target: false,
+            target_is_prefix_of_mount: false
+        },
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m,
+        empty_m
+    ];
+    let pad_step: |scfa|::PathStep = |scfa|::PathStep { kind: |scfa|::COMP_NORMAL, node_id: 0u64 };
+    // Path /100/200/300/.. stays inside deepest mount 200
+    let ok_steps: [|scfa|::PathStep; 8] = [
+        |scfa|::PathStep { kind: |scfa|::COMP_NORMAL, node_id: 100u64 },
+        |scfa|::PathStep { kind: |scfa|::COMP_NORMAL, node_id: 200u64 },
+        |scfa|::PathStep { kind: |scfa|::COMP_NORMAL, node_id: 300u64 },
+        |scfa|::PathStep { kind: |scfa|::COMP_PARENT_DIR, node_id: 0u64 },
+        pad_step,
+        pad_step,
+        pad_step,
+        pad_step
+    ];
+    let ok_route: |scfa|::RouteOutcome = |scfa|::route_capture_path(@mounts, 2u64, @ok_steps, 4u64, 0u64);
+    assert_eq_u64(ok_route.status, |scfa|::STATUS_OK);
+    assert_eq_u64(ok_route.route_kind, |scfa|::ROUTE_CAPTURED);
+    assert_eq_u64(ok_route.matched_root_id, 200u64);
+    assert_eq_u64(ok_route.final_depth, 2u64);
+
+    // Path /100/200/.. escapes captured root 200 -> refused
+    let escape_steps: [|scfa|::PathStep; 8] = [
+        |scfa|::PathStep { kind: |scfa|::COMP_NORMAL, node_id: 100u64 },
+        |scfa|::PathStep { kind: |scfa|::COMP_NORMAL, node_id: 200u64 },
+        |scfa|::PathStep { kind: |scfa|::COMP_PARENT_DIR, node_id: 0u64 },
+        pad_step,
+        pad_step,
+        pad_step,
+        pad_step,
+        pad_step
+    ];
+    let esc_route: |scfa|::RouteOutcome = |scfa|::route_capture_path(@mounts, 2u64, @escape_steps, 3u64, 0u64);
+    assert_eq_u64(esc_route.status, |scfa|::ERR_ESCAPE_CAPTURED_ROOT);
+
+    // Unmounted path falls back to physical
+    let phys_steps: [|scfa|::PathStep; 8] = [
+        |scfa|::PathStep { kind: |scfa|::COMP_NORMAL, node_id: 999u64 },
+        pad_step,
+        pad_step,
+        pad_step,
+        pad_step,
+        pad_step,
+        pad_step,
+        pad_step
+    ];
+    let phys_route: |scfa|::RouteOutcome = |scfa|::route_capture_path(@mounts, 2u64, @phys_steps, 1u64, 0u64);
+    assert_eq_u64(phys_route.status, |scfa|::STATUS_OK);
+    assert_eq_u64(phys_route.route_kind, |scfa|::ROUTE_PHYSICAL);
+
+    // 64 symlink hops triggers alias cycle limit
+    let cycle_route: |scfa|::RouteOutcome = |scfa|::route_capture_path(@mounts, 2u64, @phys_steps, 1u64, 64u64);
+    assert_eq_u64(cycle_route.status, |scfa|::ERR_ALIAS_CYCLE);
+}
+
+public machine test_read_accounting_monotonic_counter()
+    satisfies SourceCaptureFilesystemAndAccountingTests::run
+    crashes? Trap
+    terminates?
+{
+    let s0: |scfa|::ReadAccountingState = |scfa|::ReadAccountingState { read_count: 0u64, total_bytes: 0u64 };
+    let s1: |scfa|::ReadAccountingState = |scfa|::record_source_file_read(s0, 11u64);
+    let s2: |scfa|::ReadAccountingState = |scfa|::record_source_file_read(s1, 29u64);
+    assert_eq_u64(s2.read_count, 2u64);
+    assert_eq_u64(s2.total_bytes, 40u64);
+}

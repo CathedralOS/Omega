@@ -1,0 +1,282 @@
+// Mounted immutable source capture filesystem routing, overlap/agreement mount
+// rules, parent-escape prevention, host-symlink hop limits, and source read
+// accounting, ported 1:1 from
+// `source-rust/subsystems/package-manager/source-acquisition/capture/{filesystem.rs,read_accounting.rs}`.
+
+public const STATUS_OK: u64 = 0u64;
+public const ERR_INVALID_ROOT: u64 = 1u64;
+public const ERR_OVERLAPPING_MOUNT: u64 = 2u64;
+public const ERR_CAPTURE_DISAGREES: u64 = 3u64;
+public const ERR_ALREADY_EXISTS: u64 = 4u64;
+public const ERR_ESCAPE_CAPTURED_ROOT: u64 = 5u64;
+public const ERR_ALIAS_CYCLE: u64 = 6u64;
+
+public const ROUTE_PHYSICAL: u64 = 0u64;
+public const ROUTE_CAPTURED: u64 = 1u64;
+
+public const MAX_SYMLINK_REDIRECTS: u64 = 64u64;
+
+// Path segment tags for routing simulation.
+public const COMP_NORMAL: u64 = 0u64;
+public const COMP_CUR_DIR: u64 = 1u64;
+public const COMP_PARENT_DIR: u64 = 2u64;
+
+public data CaptureRootDescriptor [copy] {
+    is_absolute: bool;
+    has_cur_or_parent: bool;
+    is_canonical_spelling: bool;
+    has_nul: bool;
+}
+
+public data MountedCapture [copy] {
+    root_id: u64;
+    root_depth: u64;
+    tree_hash: u64;
+    is_prefix_of_target: bool;
+    target_is_prefix_of_mount: bool;
+}
+
+public data PathStep [copy] {
+    kind: u64;
+    node_id: u64;
+}
+
+public data RouteOutcome [copy] {
+    status: u64;
+    route_kind: u64;
+    matched_root_id: u64;
+    final_depth: u64;
+}
+
+public data ReadAccountingState [copy] {
+    read_count: u64;
+    total_bytes: u64;
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a <= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine dec_u64(
+    v: u64
+) -> u64 {
+    transition (v > 0u64) {
+        true -> {
+            v - 1u64
+        },
+        false -> 0u64
+    }
+}
+
+// Mirrors `filesystem.rs::SourceFileSystem::add_capture` canonical absolute root checks.
+public machine validate_capture_root(
+    desc: CaptureRootDescriptor
+) -> u64 {
+    let invalid: bool = !desc.is_absolute || desc.has_nul || desc.has_cur_or_parent || !desc.is_canonical_spelling;
+    transition (invalid) {
+        true -> ERR_INVALID_ROOT,
+        false -> STATUS_OK
+    }
+}
+
+machine check_mount_exact_loop(
+    mounts: @[MountedCapture; 8],
+    count: u64,
+    idx: u64,
+    candidate_root_id: u64,
+    candidate_tree_hash: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> STATUS_OK,
+        false -> {
+            let m: MountedCapture = mounts[idx];
+            transition (m.root_id != candidate_root_id && (m.is_prefix_of_target || m.target_is_prefix_of_mount)) {
+                true -> ERR_OVERLAPPING_MOUNT,
+                false -> {
+                    transition (m.root_id == candidate_root_id && m.tree_hash != candidate_tree_hash) {
+                        true -> ERR_CAPTURE_DISAGREES,
+                        false -> check_mount_exact_loop(mounts, count, idx + 1u64, candidate_root_id, candidate_tree_hash, rem - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `filesystem.rs::SourceFileSystem::mount_exact_capture`.
+public machine check_mount_exact_capture(
+    mounts: @[MountedCapture; 8],
+    count: u64,
+    candidate_desc: CaptureRootDescriptor,
+    candidate_root_id: u64,
+    candidate_tree_hash: u64
+) -> u64 {
+    let root_status: u64 = validate_capture_root(candidate_desc);
+    transition (root_status != STATUS_OK) {
+        true -> root_status,
+        false -> {
+            let capped: u64 = min_u64(count, 8u64);
+            check_mount_exact_loop(mounts, capped, 0u64, candidate_root_id, candidate_tree_hash, capped)
+        }
+    }
+}
+
+machine find_mount_at_node_loop(
+    mounts: @[MountedCapture; 8],
+    count: u64,
+    idx: u64,
+    node_id: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+        true -> 0u64,
+        false -> {
+            let m: MountedCapture = mounts[idx];
+            transition (m.root_id == node_id) {
+                true -> m.root_id,
+                false -> find_mount_at_node_loop(mounts, count, idx + 1u64, node_id, rem - 1u64)
+            }
+        }
+    }
+}
+
+machine route_steps_loop(
+    mounts: @[MountedCapture; 8],
+    mount_count: u64,
+    steps: @[PathStep; 8],
+    step_count: u64,
+    idx: u64,
+    depth: u64,
+    matched_root_id: u64,
+    matched_root_depth: u64,
+    rem: u64
+) -> RouteOutcome
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= step_count || idx >= 8u64) {
+        true -> {
+            transition (matched_root_id == 0u64) {
+                true -> RouteOutcome {
+                        status: STATUS_OK,
+                        route_kind: ROUTE_PHYSICAL,
+                        matched_root_id: 0u64,
+                        final_depth: depth
+                    },
+                false -> RouteOutcome {
+                        status: STATUS_OK,
+                        route_kind: ROUTE_CAPTURED,
+                        matched_root_id: matched_root_id,
+                        final_depth: depth
+                    }
+            }
+        },
+        false -> {
+            let step: PathStep = steps[idx];
+            transition (step.kind == COMP_CUR_DIR) {
+                true -> route_steps_loop(mounts, mount_count, steps, step_count, idx + 1u64, depth, matched_root_id, matched_root_depth, rem - 1u64),
+                false -> {
+                    transition (step.kind == COMP_PARENT_DIR) {
+                        true -> {
+                            transition (matched_root_id != 0u64 && depth == matched_root_depth) {
+                                true ->
+                                    RouteOutcome {
+                                        status: ERR_ESCAPE_CAPTURED_ROOT,
+                                        route_kind: ROUTE_CAPTURED,
+                                        matched_root_id: matched_root_id,
+                                        final_depth: depth
+                                    },
+                                false -> {
+                                    let next_depth: u64 = dec_u64(depth);
+                                    route_steps_loop(
+                                        mounts,
+                                        mount_count,
+                                        steps,
+                                        step_count,
+                                        idx + 1u64,
+                                        next_depth,
+                                        matched_root_id,
+                                        matched_root_depth,
+                                        rem - 1u64
+                                    )
+                                }
+                            }
+                        },
+                        false -> {
+                            let next_depth: u64 = (depth & 15u64) + 1u64;
+                            let found: u64 = find_mount_at_node_loop(mounts, mount_count, 0u64, step.node_id, mount_count);
+                            transition (found != 0u64) {
+                                true -> route_steps_loop(mounts, mount_count, steps, step_count, idx + 1u64, next_depth, found, next_depth, rem - 1u64),
+                                false ->
+                                    route_steps_loop(
+                                        mounts,
+                                        mount_count,
+                                        steps,
+                                        step_count,
+                                        idx + 1u64,
+                                        next_depth,
+                                        matched_root_id,
+                                        matched_root_depth,
+                                        rem - 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `filesystem.rs::SourceFileSystem::route_capture_spelling` and
+// `route` 64-redirect symlink loop cap.
+public machine route_capture_path(
+    mounts: @[MountedCapture; 8],
+    mount_count: u64,
+    steps: @[PathStep; 8],
+    step_count: u64,
+    redirect_hops: u64
+) -> RouteOutcome {
+    transition (redirect_hops >= MAX_SYMLINK_REDIRECTS) {
+        true -> RouteOutcome {
+                status: ERR_ALIAS_CYCLE,
+                route_kind: ROUTE_PHYSICAL,
+                matched_root_id: 0u64,
+                final_depth: 0u64
+            },
+        false -> {
+            let capped_mounts: u64 = min_u64(mount_count, 8u64);
+            let capped_steps: u64 = min_u64(step_count, 8u64);
+            transition (capped_mounts == 0u64) {
+                true -> RouteOutcome {
+                        status: STATUS_OK,
+                        route_kind: ROUTE_PHYSICAL,
+                        matched_root_id: 0u64,
+                        final_depth: capped_steps
+                    },
+                false -> route_steps_loop(mounts, capped_mounts, steps, capped_steps, 0u64, 0u64, 0u64, 0u64, capped_steps)
+            }
+        }
+    }
+}
+
+// Mirrors `read_accounting.rs::record_source_file_read`.
+public machine record_source_file_read(
+    state: ReadAccountingState,
+    bytes: u64
+) -> ReadAccountingState {
+    ReadAccountingState {
+        read_count: (state.read_count & 1048575u64) + 1u64,
+        total_bytes: (state.total_bytes & 1073741823u64) + (bytes & 1048575u64)
+    }
+}
