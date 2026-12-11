@@ -34,7 +34,16 @@ pub(crate) fn verify_open_snapshot_tree_modes(
     display_root: &Path,
 ) -> Result<(), SourceResolveError> {
     let root_metadata = root.dir_metadata().at(display_root)?;
-    verify_capability_snapshot_directory_mode(kind, display_root, &root_metadata)?;
+    verify_open_snapshot_tree_modes_with_metadata(kind, root, display_root, &root_metadata)
+}
+
+fn verify_open_snapshot_tree_modes_with_metadata(
+    kind: StorageCustodyKind,
+    root: &CapabilityDirectory,
+    display_root: &Path,
+    root_metadata: &CapabilityMetadata,
+) -> Result<(), SourceResolveError> {
+    verify_capability_snapshot_directory_mode(kind, display_root, root_metadata)?;
     let entries = root.entries().at(display_root)?;
     for entry in entries {
         let entry = entry.at(display_root)?;
@@ -57,7 +66,7 @@ pub(crate) fn verify_open_snapshot_tree_modes(
                     "snapshot directory changed during verification",
                 ));
             }
-            verify_open_snapshot_tree_modes(kind, &directory, &path)?;
+            verify_open_snapshot_tree_modes_with_metadata(kind, &directory, &path, &opened)?;
         } else if metadata.is_file() {
             let mut options = CapabilityOpenOptions::new();
             options.read(true).follow(FollowSymlinks::No);

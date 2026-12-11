@@ -12,7 +12,7 @@ use platform_custody::capability::fs::{
     Dir as CapabilityDirectory, OpenOptions as CapabilityOpenOptions,
 };
 #[cfg(unix)]
-use std::ffi::OsString;
+use std::ffi::OsStr;
 use std::io::Write;
 use std::path::{Component, Path};
 
@@ -23,6 +23,9 @@ pub(crate) fn open_or_create_snapshot_directory(
     display_root: &Path,
 ) -> Result<CapabilityDirectory, SourceResolveError> {
     let mut directory = root.try_clone().at(display_root)?;
+    if relative_path.as_os_str().is_empty() {
+        return Ok(directory);
+    }
     let mut display_path = display_root.to_path_buf();
     for component in relative_path.components() {
         let Component::Normal(name) = component else {
@@ -33,18 +36,30 @@ pub(crate) fn open_or_create_snapshot_directory(
             ));
         };
         display_path.push(name);
-        match directory.create_dir(name) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(io_error(&display_path, error)),
-        }
-        directory = directory.open_dir_nofollow(name).map_err(|error| {
-            cache_custody_invalid(
-                kind,
-                &display_path,
-                format!("snapshot directory is not a stable concrete child: {error}"),
-            )
-        })?;
+        directory = match directory.open_dir_nofollow(name) {
+            Ok(opened) => opened,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                match directory.create_dir(name) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(error) => return Err(io_error(&display_path, error)),
+                }
+                directory.open_dir_nofollow(name).map_err(|error| {
+                    cache_custody_invalid(
+                        kind,
+                        &display_path,
+                        format!("snapshot directory is not a stable concrete child: {error}"),
+                    )
+                })?
+            }
+            Err(error) => {
+                return Err(cache_custody_invalid(
+                    kind,
+                    &display_path,
+                    format!("snapshot directory is not a stable concrete child: {error}"),
+                ));
+            }
+        };
     }
     Ok(directory)
 }
@@ -58,7 +73,13 @@ pub(crate) fn write_snapshot_file_from_open_root(
     executable: bool,
 ) -> Result<(), SourceResolveError> {
     let parent_path = relative_path.parent().unwrap_or_else(|| Path::new(""));
-    let parent = open_or_create_snapshot_directory(kind, root, parent_path, display_root)?;
+    let owned_parent;
+    let parent = if parent_path.as_os_str().is_empty() {
+        root
+    } else {
+        owned_parent = open_or_create_snapshot_directory(kind, root, parent_path, display_root)?;
+        &owned_parent
+    };
     let name = relative_path.file_name().ok_or_else(|| {
         cache_custody_invalid(
             kind,
@@ -98,10 +119,16 @@ pub(crate) fn create_snapshot_symlink_from_open_root(
     display_root: &Path,
     target: &[u8],
 ) -> Result<(), SourceResolveError> {
-    use std::os::unix::ffi::OsStringExt;
+    use std::os::unix::ffi::OsStrExt;
 
     let parent_path = relative_path.parent().unwrap_or_else(|| Path::new(""));
-    let parent = open_or_create_snapshot_directory(kind, root, parent_path, display_root)?;
+    let owned_parent;
+    let parent = if parent_path.as_os_str().is_empty() {
+        root
+    } else {
+        owned_parent = open_or_create_snapshot_directory(kind, root, parent_path, display_root)?;
+        &owned_parent
+    };
     let name = relative_path.file_name().ok_or_else(|| {
         cache_custody_invalid(
             kind,
@@ -111,7 +138,7 @@ pub(crate) fn create_snapshot_symlink_from_open_root(
     })?;
     let display_path = display_root.join(relative_path);
     parent
-        .symlink_contents(OsString::from_vec(target.to_vec()), name)
+        .symlink_contents(OsStr::from_bytes(target), name)
         .map_err(|error| {
             if error.kind() == std::io::ErrorKind::AlreadyExists {
                 cache_custody_invalid(kind, &display_path, "snapshot symlink already exists")
@@ -133,7 +160,13 @@ pub(crate) fn create_snapshot_symlink_from_open_root(
         git_tree_invalid(target, "symlink target cannot be represented on this host")
     })?;
     let parent_path = relative_path.parent().unwrap_or_else(|| Path::new(""));
-    let parent = open_or_create_snapshot_directory(kind, root, parent_path, display_root)?;
+    let owned_parent;
+    let parent = if parent_path.as_os_str().is_empty() {
+        root
+    } else {
+        owned_parent = open_or_create_snapshot_directory(kind, root, parent_path, display_root)?;
+        &owned_parent
+    };
     let name = relative_path.file_name().ok_or_else(|| {
         cache_custody_invalid(
             kind,
