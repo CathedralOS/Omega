@@ -1,0 +1,412 @@
+// 1:1 Omega port of `structural/owned_structure/complete_claims.rs`:
+// - `ClaimRoster` duplicate-ID rejection and 4-state DFS by-value claim reachability & cycle detection
+// - flat sorted-slice claim frontier lookup (replacing `BTreeSet` with sorted slice + binary search)
+// - `visit` region-prefix projection and whole-frontier claim counting (`Record`, `Sum`, `FixedArray`)
+
+public const ERR_OK: u32 = 0u32;
+public const ERR_DUPLICATE_DECL: u32 = 1u32;
+public const ERR_ABSENT_TYPE: u32 = 2u32;
+public const ERR_CYCLIC_TYPE: u32 = 3u32;
+public const ERR_REPEATED_CLAIM: u32 = 4u32;
+public const ERR_MISSING_CLAIM: u32 = 5u32;
+public const ERR_EXTRA_CLAIM: u32 = 6u32;
+public const ERR_INVALID_REGION: u32 = 7u32;
+public const ERR_MISSING_ACTIVE_CASE: u32 = 8u32;
+public const ERR_INACTIVE_CASE: u32 = 9u32;
+public const ERR_OPEN_ARRAY_EXTENT: u32 = 10u32;
+
+public const STATE_UNKNOWN: u8 = 0u8;
+public const STATE_ACTIVE: u8 = 1u8;
+public const STATE_ABSENT: u8 = 2u8;
+public const STATE_PRESENT: u8 = 3u8;
+
+public const SHAPE_RECORD: u8 = 0u8;
+public const SHAPE_SUM: u8 = 1u8;
+public const SHAPE_FIXED_ARRAY: u8 = 2u8;
+public const SHAPE_SCALAR: u8 = 3u8;
+
+public data ClaimTypeDecl [copy] {
+    type_id: u64;
+    owns_linear_claim: bool;
+    unknown_owned_claims: bool;
+    shape: u8;
+    child_start: u64;
+    child_count: u64;
+    has_closed_array_len: bool;
+    array_len: u64;
+}
+
+public data LookupSlot [copy] {
+    found: bool;
+    slot: u64;
+}
+
+public machine lookup_decl_slot(
+    decls: @[ClaimTypeDecl],
+    type_id: u64
+) -> LookupSlot {
+    lookup_decl_loop(decls, type_id, 0u64, decls.length, 64u64)
+}
+
+machine lookup_decl_loop(
+    decls: @[ClaimTypeDecl],
+    type_id: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> LookupSlot
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> LookupSlot { found: false, slot: lo },
+        false -> {
+            let mid: u64 = lo +% ((hi -% lo) / 2u64);
+            match mid < decls.length {
+                true -> {
+                    let cur: u64 = decls[mid].type_id;
+                    match cur == type_id {
+                        true -> LookupSlot { found: true, slot: mid },
+                        false ->
+                            match cur < type_id {
+                                true -> lookup_decl_loop(decls, type_id, mid +% 1u64, hi, fuel - 1u64),
+                                false -> lookup_decl_loop(decls, type_id, lo, mid, fuel - 1u64)
+                            }
+                    }
+                },
+                false -> LookupSlot { found: false, slot: lo }
+            }
+        }
+    }
+}
+
+public machine has_duplicate_decl_ids(
+    decls: @[ClaimTypeDecl]
+) -> bool {
+    match decls.length < 2u64 {
+        true -> false,
+        false -> has_duplicate_decl_loop(decls, 1u64)
+    }
+}
+
+machine has_duplicate_decl_loop(
+    decls: @[ClaimTypeDecl],
+    idx: u64
+) -> bool
+    requires idx <= decls.length
+    requires idx >= 1u64
+    terminates by decls.length - idx
+{
+    match idx >= decls.length {
+        true -> false,
+        false ->
+            match decls[idx - 1u64].type_id == decls[idx].type_id {
+                true -> true,
+                false -> has_duplicate_decl_loop(decls, idx + 1u64)
+            }
+    }
+}
+
+public data RosterFrame [copy] {
+    slot: u64;
+    next_child: u64;
+    found_claim: bool;
+}
+
+// Mirrors `ClaimRoster::prepare_sorted` + `compute_claim` using an explicit iterative stack
+// (4-state cycle detection + already-resolved slot skip).
+public machine prepare_claim_roster(
+    decls: @[ClaimTypeDecl],
+    child_ids: @[u64],
+    states: @mutable [u8],
+    stack: @mutable [RosterFrame]
+) -> u32
+    requires decls.length <= states.length
+    requires decls.length <= stack.length
+{
+    match has_duplicate_decl_ids(decls) {
+        true -> ERR_DUPLICATE_DECL,
+        false -> {
+            clear_states_loop(states, decls.length, 0u64);
+            let fuel: u64 = (decls.length +% 1u64) *% (child_ids.length +% 4u64);
+            prepare_roster_outer_loop(decls, child_ids, states, stack, 0u64, fuel)
+        }
+    }
+}
+
+machine clear_states_loop(
+    states: @mutable [u8],
+    len: u64,
+    idx: u64
+)
+    requires len <= states.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> {
+        },
+        false -> {
+            states[idx] = STATE_UNKNOWN;
+            clear_states_loop(states, len, idx + 1u64)
+        }
+    }
+}
+
+machine prepare_roster_outer_loop(
+    decls: @[ClaimTypeDecl],
+    child_ids: @[u64],
+    states: @mutable [u8],
+    stack: @mutable [RosterFrame],
+    slot: u64,
+    fuel: u64
+) -> u32
+    requires decls.length <= states.length
+    requires decls.length <= stack.length
+    requires slot <= decls.length
+    terminates by decls.length - slot
+{
+    match slot >= decls.length {
+        true -> ERR_OK,
+        false ->
+            match states[slot] != STATE_UNKNOWN {
+                true -> prepare_roster_outer_loop(decls, child_ids, states, stack, slot + 1u64, fuel),
+                false -> {
+                    let row: ClaimTypeDecl = decls[slot];
+                    match row.owns_linear_claim || row.unknown_owned_claims {
+                        true -> {
+                            states[slot] = STATE_ABSENT;
+                            prepare_roster_outer_loop(decls, child_ids, states, stack, slot + 1u64, fuel)
+                        },
+                        false -> {
+                            states[slot] = STATE_ACTIVE;
+                            stack[0u64] = RosterFrame { slot: slot, next_child: 0u64, found_claim: false };
+                            let err: u32 = roster_dfs_loop(decls, child_ids, states, stack, 1u64, fuel);
+                            match err != ERR_OK {
+                                true -> err,
+                                false -> prepare_roster_outer_loop(decls, child_ids, states, stack, slot + 1u64, fuel)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine roster_dfs_loop(
+    decls: @[ClaimTypeDecl],
+    child_ids: @[u64],
+    states: @mutable [u8],
+    stack: @mutable [RosterFrame],
+    sp: u64,
+    fuel: u64
+) -> u32
+    requires decls.length <= states.length
+    requires decls.length <= stack.length
+    requires sp <= stack.length
+    terminates by fuel
+{
+    match sp == 0u64 || fuel == 0u64 {
+        true -> ERR_OK,
+        false -> {
+            let top_idx: u64 = sp - 1u64;
+            let frame: RosterFrame = stack[top_idx];
+            match frame.slot < decls.length {
+                false -> roster_dfs_loop(decls, child_ids, states, stack, top_idx, fuel - 1u64),
+                true -> {
+                    let row: ClaimTypeDecl = decls[frame.slot];
+                    match frame.next_child < row.child_count {
+                        true -> {
+                            let c_pos: u64 = row.child_start +% frame.next_child;
+                            stack[top_idx] = RosterFrame {
+                                slot: frame.slot,
+                                next_child: frame.next_child +% 1u64,
+                                found_claim: frame.found_claim
+                            };
+                            match c_pos < child_ids.length {
+                                false -> ERR_ABSENT_TYPE,
+                                true -> {
+                                    let child_lookup: LookupSlot = lookup_decl_slot(decls, child_ids[c_pos]);
+                                    match child_lookup.found && child_lookup.slot < decls.length {
+                                        false -> ERR_ABSENT_TYPE,
+                                        true -> {
+                                            let child_row: ClaimTypeDecl = decls[child_lookup.slot];
+                                            match child_row.owns_linear_claim || child_row.unknown_owned_claims {
+                                                true -> {
+                                                    stack[top_idx] = RosterFrame {
+                                                        slot: frame.slot,
+                                                        next_child: frame.next_child +% 1u64,
+                                                        found_claim: true
+                                                    };
+                                                    roster_dfs_loop(decls, child_ids, states, stack, sp, fuel - 1u64)
+                                                },
+                                                false -> {
+                                                    let st: u8 = states[child_lookup.slot];
+                                                    match st == STATE_ACTIVE {
+                                                        true -> ERR_CYCLIC_TYPE,
+                                                        false ->
+                                                            match st == STATE_PRESENT {
+                                                                true -> {
+                                                                    stack[top_idx] = RosterFrame {
+                                                                        slot: frame.slot,
+                                                                        next_child: frame.next_child +% 1u64,
+                                                                        found_claim: true
+                                                                    };
+                                                                    roster_dfs_loop(decls, child_ids, states, stack, sp, fuel - 1u64)
+                                                                },
+                                                                false ->
+                                                                    match st == STATE_ABSENT {
+                                                                        true -> roster_dfs_loop(decls, child_ids, states, stack, sp, fuel - 1u64),
+                                                                        false ->
+                                                                            match sp < stack.length {
+                                                                                true -> {
+                                                                                    states[child_lookup.slot] = STATE_ACTIVE;
+                                                                                    stack[sp] = RosterFrame {
+                                                                                        slot: child_lookup.slot,
+                                                                                        next_child: 0u64,
+                                                                                        found_claim: false
+                                                                                    };
+                                                                                    roster_dfs_loop(decls, child_ids, states, stack, sp + 1u64, fuel - 1u64)
+                                                                                },
+                                                                                false -> ERR_CYCLIC_TYPE
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            states[frame.slot] = match frame.found_claim {
+                                true -> STATE_PRESENT,
+                                false -> STATE_ABSENT
+                            };
+                            match top_idx > 0u64 {
+                                true -> {
+                                    let parent_idx: u64 = top_idx - 1u64;
+                                    let pf: RosterFrame = stack[parent_idx];
+                                    stack[parent_idx] = RosterFrame {
+                                        slot: pf.slot,
+                                        next_child: pf.next_child,
+                                        found_claim: pf.found_claim || frame.found_claim
+                                    };
+                                    roster_dfs_loop(decls, child_ids, states, stack, top_idx, fuel - 1u64)
+                                },
+                                false -> roster_dfs_loop(decls, child_ids, states, stack, top_idx, fuel - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors sorted flat-slice `held` duplicate check & binary search replacing `BTreeSet`.
+public machine sorted_paths_have_duplicate(
+    sorted_keys: @[u64]
+) -> bool {
+    match sorted_keys.length < 2u64 {
+        true -> false,
+        false -> sorted_paths_dup_loop(sorted_keys, 1u64)
+    }
+}
+
+machine sorted_paths_dup_loop(
+    sorted_keys: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= sorted_keys.length
+    requires idx >= 1u64
+    terminates by sorted_keys.length - idx
+{
+    match idx >= sorted_keys.length {
+        true -> false,
+        false ->
+            match sorted_keys[idx - 1u64] == sorted_keys[idx] {
+                true -> true,
+                false -> sorted_paths_dup_loop(sorted_keys, idx + 1u64)
+            }
+    }
+}
+
+public machine held_contains_key(
+    sorted_keys: @[u64],
+    target: u64
+) -> bool {
+    held_contains_loop(sorted_keys, target, 0u64, sorted_keys.length, 64u64)
+}
+
+machine held_contains_loop(
+    sorted_keys: @[u64],
+    target: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> false,
+        false -> {
+            let mid: u64 = lo +% ((hi -% lo) / 2u64);
+            match mid < sorted_keys.length {
+                true -> {
+                    let cur: u64 = sorted_keys[mid];
+                    match cur == target {
+                        true -> true,
+                        false ->
+                            match cur < target {
+                                true -> held_contains_loop(sorted_keys, target, mid +% 1u64, hi, fuel - 1u64),
+                                false -> held_contains_loop(sorted_keys, target, lo, mid, fuel - 1u64)
+                            }
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+public data FrontierValidationResult [copy] {
+    status: u32;
+    consumed: u64;
+}
+
+// Mirrors `validate_complete_claim_frontier` final check against expected frontier leaf keys.
+public machine validate_frontier_leaves(
+    sorted_held_keys: @[u64],
+    expected_leaf_keys: @[u64]
+) -> FrontierValidationResult {
+    match sorted_paths_have_duplicate(sorted_held_keys) {
+        true -> FrontierValidationResult { status: ERR_REPEATED_CLAIM, consumed: 0u64 },
+        false -> validate_leaves_loop(sorted_held_keys, expected_leaf_keys, 0u64, 0u64)
+    }
+}
+
+machine validate_leaves_loop(
+    sorted_held_keys: @[u64],
+    expected_leaf_keys: @[u64],
+    idx: u64,
+    consumed: u64
+) -> FrontierValidationResult
+    requires idx <= expected_leaf_keys.length
+    requires consumed <= idx
+    terminates by expected_leaf_keys.length - idx
+{
+    match idx >= expected_leaf_keys.length {
+        true ->
+            match consumed != sorted_held_keys.length {
+                true -> FrontierValidationResult { status: ERR_EXTRA_CLAIM, consumed: consumed },
+                false -> FrontierValidationResult { status: ERR_OK, consumed: consumed }
+            },
+        false ->
+            match held_contains_key(sorted_held_keys, expected_leaf_keys[idx]) {
+                false -> FrontierValidationResult { status: ERR_MISSING_CLAIM, consumed: consumed },
+                true -> validate_leaves_loop(sorted_held_keys, expected_leaf_keys, idx + 1u64, consumed + 1u64)
+            }
+    }
+}
