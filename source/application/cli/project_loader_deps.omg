@@ -17,7 +17,7 @@ public machine pool_append(
 {
     let start: u64 = pool.meta_len;
     let limit: u64 = |pl_pool|::metadata_limit(pool);
-    transition start <= limit && limit <= |pl_pool|::META_CAP && src.length <= limit - start {
+    transition start <= |pl_pool|::META_CAP && src.length <= |pl_pool|::META_CAP - start && start <= limit && src.length <= limit - start {
         true -> do_copy(pool, start, src),
         _ -> {
             _ = |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP);

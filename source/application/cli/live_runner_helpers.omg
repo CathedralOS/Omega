@@ -3431,7 +3431,8 @@ public machine pol_copy_span_to_meta(
     transition {
         src_l == 0 -> 0,
         src_s < 32768 && src_l <= 32768 - src_s -> src_s,
-        src_s <= 262144 && src_l <= 262144 - src_s && dst <= limit && limit <= 32768 && src_l <= limit - dst -> do_cp(pool, src_s, src_l, dst),
+        src_s <= 262144 && src_l <= 262144 - src_s && dst <= 32768 && src_l <= 32768 - dst && dst <= limit && src_l <= limit - dst ->
+            do_cp(pool, src_s, src_l, dst),
         _ -> 262144
     }
     machine do_cp(
