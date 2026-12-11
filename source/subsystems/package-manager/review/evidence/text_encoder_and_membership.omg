@@ -1097,7 +1097,7 @@ machine check_callable_header(
     reaches none
 {
     transition idx < 4u64 {
-        false -> check_callable_clauses(s, pos, s.length - pos),
+        false -> check_callable_clauses(s, pos),
         true -> {
             let f: FieldSliceResult = fields_next(s, pos);
             match !f.ok || f.start == f.end || f.next_pos > s.length {
@@ -1110,14 +1110,13 @@ machine check_callable_header(
 
 machine check_callable_clauses(
     s: @[u8],
-    pos: u64,
-    rem: u64
+    pos: u64
 ) -> u8
     requires pos <= s.length
-    terminates by rem
+    terminates by s.length - pos
     reaches none
 {
-    match rem == 0u64 {
+    match pos >= s.length {
         true -> MEM_ERR_MALFORMED_IDENTITY,
         false -> {
             let cf: FieldSliceResult = fields_next(s, pos);
@@ -1139,7 +1138,11 @@ machine check_callable_clauses(
                                             let p1: FieldSliceResult = fields_next(child, p0.next_pos);
                                             match !p1.ok || p1.start == p1.end || p1.next_pos != child.length {
                                                 true -> MEM_ERR_MALFORMED_IDENTITY,
-                                                false -> check_callable_clauses(s, cf.next_pos, rem - 1u64)
+                                                false ->
+                                                    match s.length - cf.next_pos < s.length - pos {
+                                                        true -> check_callable_clauses(s, cf.next_pos),
+                                                        false -> MEM_ERR_MALFORMED_IDENTITY
+                                                    }
                                             }
                                         }
                                     }

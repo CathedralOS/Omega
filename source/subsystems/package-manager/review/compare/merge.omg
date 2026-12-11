@@ -235,8 +235,7 @@ public machine append_rows(
     match baseline.length <= |lim|::U64_MAX - candidate.length {
         false -> MergeRowsResult { status: |lim|::CMP_ERR_ALLOC_OVERFLOW, written: 0u64 },
         _ -> {
-            let total_steps: u64 = baseline.length + candidate.length;
-            let measured: CountCharge = count_walk(baseline, candidate, occurrence_changed, 0u64, 0u64, total_steps, 0u64, 0u64);
+            let measured: CountCharge = count_walk(baseline, candidate, occurrence_changed, 0u64, 0u64, 0u64, 0u64);
             match measured.status != |lim|::CMP_OK {
                 true -> MergeRowsResult { status: measured.status, written: 0u64 },
                 _ -> {
@@ -259,7 +258,6 @@ public machine append_rows(
                                         dst,
                                         0u64,
                                         0u64,
-                                        total_steps,
                                         0u64
                                     );
                                     MergeRowsResult { status: |lim|::CMP_OK, written: emitted }
@@ -277,14 +275,14 @@ public machine append_rows(
         occurrence_changed: bool,
         li: u64,
         ri: u64,
-        rem: u64,
         count: u64,
         bytes: u64
     ) -> CountCharge
+        requires baseline.length <= |lim|::U64_MAX - candidate.length
         requires li <= baseline.length && ri <= candidate.length
-        terminates by rem
+        terminates by baseline.length - li + candidate.length - ri
     {
-        transition rem > 0u64 && (li < baseline.length || ri < candidate.length) {
+        transition li < baseline.length || ri < candidate.length {
             true ->
                 match li < baseline.length && ri < candidate.length {
                     true -> {
@@ -293,7 +291,7 @@ public machine append_rows(
                             true -> {
                                 let rb: u64 = row_byte_charge(@baseline[li]);
                                 match count < |lim|::U64_MAX && rb <= |lim|::U64_MAX - bytes {
-                                    true -> count_walk(baseline, candidate, occurrence_changed, li + 1u64, ri, rem - 1u64, count + 1u64, bytes + rb),
+                                    true -> count_walk(baseline, candidate, occurrence_changed, li + 1u64, ri, count + 1u64, bytes + rb),
                                     _ -> CountCharge {
                                             status: |lim|::CMP_ERR_ALLOC_OVERFLOW,
                                             count: 0u64,
@@ -306,7 +304,7 @@ public machine append_rows(
                                     true -> {
                                         let rb: u64 = row_byte_charge(@candidate[ri]);
                                         match count < |lim|::U64_MAX && rb <= |lim|::U64_MAX - bytes {
-                                            true -> count_walk(baseline, candidate, occurrence_changed, li, ri + 1u64, rem - 1u64, count + 1u64, bytes + rb),
+                                            true -> count_walk(baseline, candidate, occurrence_changed, li, ri + 1u64, count + 1u64, bytes + rb),
                                             _ -> CountCharge {
                                                     status: |lim|::CMP_ERR_ALLOC_OVERFLOW,
                                                     count: 0u64,
@@ -316,21 +314,11 @@ public machine append_rows(
                                     },
                                     _ ->
                                         match acceptance_row_eq(@baseline[li], @candidate[ri]) && !occurrence_changed {
-                                            true -> count_walk(baseline, candidate, occurrence_changed, li + 1u64, ri + 1u64, rem - 1u64, count, bytes),
+                                            true -> count_walk(baseline, candidate, occurrence_changed, li + 1u64, ri + 1u64, count, bytes),
                                             _ -> {
                                                 let rb: u64 = row_byte_charge(@baseline[li]) + row_byte_charge(@candidate[ri]);
                                                 match count < |lim|::U64_MAX && rb <= |lim|::U64_MAX - bytes {
-                                                    true ->
-                                                        count_walk(
-                                                            baseline,
-                                                            candidate,
-                                                            occurrence_changed,
-                                                            li + 1u64,
-                                                            ri + 1u64,
-                                                            rem - 1u64,
-                                                            count + 1u64,
-                                                            bytes + rb
-                                                        ),
+                                                    true -> count_walk(baseline, candidate, occurrence_changed, li + 1u64, ri + 1u64, count + 1u64, bytes + rb),
                                                     _ -> CountCharge {
                                                             status: |lim|::CMP_ERR_ALLOC_OVERFLOW,
                                                             count: 0u64,
@@ -347,7 +335,7 @@ public machine append_rows(
                             true -> {
                                 let rb: u64 = row_byte_charge(@baseline[li]);
                                 match count < |lim|::U64_MAX && rb <= |lim|::U64_MAX - bytes {
-                                    true -> count_walk(baseline, candidate, occurrence_changed, li + 1u64, ri, rem - 1u64, count + 1u64, bytes + rb),
+                                    true -> count_walk(baseline, candidate, occurrence_changed, li + 1u64, ri, count + 1u64, bytes + rb),
                                     _ -> CountCharge {
                                             status: |lim|::CMP_ERR_ALLOC_OVERFLOW,
                                             count: 0u64,
@@ -358,7 +346,7 @@ public machine append_rows(
                             _ -> {
                                 let rb: u64 = row_byte_charge(@candidate[ri]);
                                 match count < |lim|::U64_MAX && rb <= |lim|::U64_MAX - bytes {
-                                    true -> count_walk(baseline, candidate, occurrence_changed, li, ri + 1u64, rem - 1u64, count + 1u64, bytes + rb),
+                                    true -> count_walk(baseline, candidate, occurrence_changed, li, ri + 1u64, count + 1u64, bytes + rb),
                                     _ -> CountCharge {
                                             status: |lim|::CMP_ERR_ALLOC_OVERFLOW,
                                             count: 0u64,
@@ -382,14 +370,14 @@ public machine append_rows(
         dst: @mutable [PolicyRowChangeRecord],
         li: u64,
         ri: u64,
-        rem: u64,
         written: u64
     ) -> u64
+        requires baseline.length <= |lim|::U64_MAX - candidate.length
         requires written <= dst.length && li <= baseline.length && ri <= candidate.length
         ensures result <= dst.length
-        terminates by rem
+        terminates by baseline.length - li + candidate.length - ri
     {
-        transition rem > 0u64 && (li < baseline.length || ri < candidate.length) {
+        transition li < baseline.length || ri < candidate.length {
             true ->
                 match li < baseline.length && ri < candidate.length {
                     true -> {
@@ -423,7 +411,6 @@ public machine append_rows(
                                             dst,
                                             li + 1u64,
                                             ri,
-                                            rem - 1u64,
                                             written + 1u64
                                         )
                                     },
@@ -463,7 +450,6 @@ public machine append_rows(
                                                     dst,
                                                     li,
                                                     ri + 1u64,
-                                                    rem - 1u64,
                                                     written + 1u64
                                                 )
                                             },
@@ -483,7 +469,6 @@ public machine append_rows(
                                                     dst,
                                                     li + 1u64,
                                                     ri + 1u64,
-                                                    rem - 1u64,
                                                     written
                                                 ),
                                             _ -> {
@@ -519,7 +504,6 @@ public machine append_rows(
                                                             dst,
                                                             li + 1u64,
                                                             ri + 1u64,
-                                                            rem - 1u64,
                                                             written + 1u64
                                                         )
                                                     },
@@ -560,7 +544,6 @@ public machine append_rows(
                                             dst,
                                             li + 1u64,
                                             ri,
-                                            rem - 1u64,
                                             written + 1u64
                                         )
                                     },
@@ -598,7 +581,6 @@ public machine append_rows(
                                             dst,
                                             li,
                                             ri + 1u64,
-                                            rem - 1u64,
                                             written + 1u64
                                         )
                                     },

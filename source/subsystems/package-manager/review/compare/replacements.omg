@@ -189,8 +189,7 @@ public machine compare_replacements(
                         true -> 1u64,
                         _ -> 0u64
                     };
-                    let total_steps: u64 = old_deps.length + new_deps.length;
-                    let total_count: u64 = count_walk(old_deps, @old_ord[..], new_deps, @new_ord[..], 0u64, 0u64, total_steps, init_count);
+                    let total_count: u64 = count_walk(old_deps, @old_ord[..], new_deps, @new_ord[..], 0u64, 0u64, init_count);
                     let charge_status: u8 = |lim|::budget_charge_source_replacements(budget, total_count);
                     match charge_status != |lim|::CMP_OK {
                         true -> ReplacementsResult { status: charge_status, count: 0u64 },
@@ -225,19 +224,7 @@ public machine compare_replacements(
                                         },
                                         _ -> 0u64
                                     };
-                                    let written: u64 = emit_walk(
-                                        old_deps,
-                                        @old_ord[..],
-                                        new_deps,
-                                        @new_ord[..],
-                                        comparison_fp,
-                                        enc,
-                                        out,
-                                        0u64,
-                                        0u64,
-                                        total_steps,
-                                        start_out
-                                    );
+                                    let written: u64 = emit_walk(old_deps, @old_ord[..], new_deps, @new_ord[..], comparison_fp, enc, out, 0u64, 0u64, start_out);
                                     ReplacementsResult { status: |lim|::CMP_OK, count: written }
                                 }
                             }
@@ -253,13 +240,13 @@ public machine compare_replacements(
         new_ord: @[u64],
         oi: u64,
         ni: u64,
-        rem: u64,
         acc: u64
     ) -> u64
+        requires old_deps.length <= MAX_DEPS && new_deps.length <= MAX_DEPS
         requires old_deps.length <= old_ord.length && new_deps.length <= new_ord.length && oi <= old_deps.length && ni <= new_deps.length
-        terminates by rem
+        terminates by old_deps.length - oi + new_deps.length - ni
     {
-        transition rem > 0u64 && oi < old_deps.length && ni < new_deps.length {
+        transition oi < old_deps.length && ni < new_deps.length {
             true -> {
                 let o_idx: u64 = old_ord[oi];
                 let n_idx: u64 = new_ord[ni];
@@ -268,17 +255,17 @@ public machine compare_replacements(
                     _ -> {
                         let cmp: i8 = binding_cmp(@old_deps[o_idx], @new_deps[n_idx]);
                         match cmp < 0i8 {
-                            true -> count_walk(old_deps, old_ord, new_deps, new_ord, oi + 1u64, ni, rem - 1u64, acc),
+                            true -> count_walk(old_deps, old_ord, new_deps, new_ord, oi + 1u64, ni, acc),
                             _ ->
                                 match cmp > 0i8 {
-                                    true -> count_walk(old_deps, old_ord, new_deps, new_ord, oi, ni + 1u64, rem - 1u64, acc),
+                                    true -> count_walk(old_deps, old_ord, new_deps, new_ord, oi, ni + 1u64, acc),
                                     _ -> {
                                         let next_acc: u64 = match digest32_cmp(@old_deps[o_idx].selected_digest, @new_deps[n_idx].selected_digest) != 0i8
                                                 && acc < |lim|::U64_MAX {
                                             true -> acc + 1u64,
                                             _ -> acc
                                         };
-                                        count_walk(old_deps, old_ord, new_deps, new_ord, oi + 1u64, ni + 1u64, rem - 1u64, next_acc)
+                                        count_walk(old_deps, old_ord, new_deps, new_ord, oi + 1u64, ni + 1u64, next_acc)
                                     }
                                 }
                         }
@@ -299,17 +286,17 @@ public machine compare_replacements(
         out: @mutable [SourceReplacementRecord],
         oi: u64,
         ni: u64,
-        rem: u64,
         written: u64
     ) -> u64
+        requires old_deps.length <= MAX_DEPS && new_deps.length <= MAX_DEPS
         requires old_deps.length <= old_ord.length
             && new_deps.length <= new_ord.length
             && oi <= old_deps.length
             && ni <= new_deps.length
             && written <= out.length
-        terminates by rem
+        terminates by old_deps.length - oi + new_deps.length - ni
     {
-        transition rem > 0u64 && oi < old_deps.length && ni < new_deps.length {
+        transition oi < old_deps.length && ni < new_deps.length {
             true -> {
                 let o_idx: u64 = old_ord[oi];
                 let n_idx: u64 = new_ord[ni];
@@ -318,10 +305,10 @@ public machine compare_replacements(
                     _ -> {
                         let cmp: i8 = binding_cmp(@old_deps[o_idx], @new_deps[n_idx]);
                         match cmp < 0i8 {
-                            true -> emit_walk(old_deps, old_ord, new_deps, new_ord, comparison_fp, enc, out, oi + 1u64, ni, rem - 1u64, written),
+                            true -> emit_walk(old_deps, old_ord, new_deps, new_ord, comparison_fp, enc, out, oi + 1u64, ni, written),
                             _ ->
                                 match cmp > 0i8 {
-                                    true -> emit_walk(old_deps, old_ord, new_deps, new_ord, comparison_fp, enc, out, oi, ni + 1u64, rem - 1u64, written),
+                                    true -> emit_walk(old_deps, old_ord, new_deps, new_ord, comparison_fp, enc, out, oi, ni + 1u64, written),
                                     _ -> {
                                         let prev: DependencySelectionRecord = old_deps[o_idx];
                                         let cur: DependencySelectionRecord = new_deps[n_idx];
@@ -351,34 +338,9 @@ public machine compare_replacements(
                                                     candidate_digest: cur.selected_digest,
                                                     fingerprint: rfp
                                                 };
-                                                emit_walk(
-                                                    old_deps,
-                                                    old_ord,
-                                                    new_deps,
-                                                    new_ord,
-                                                    comparison_fp,
-                                                    enc,
-                                                    out,
-                                                    oi + 1u64,
-                                                    ni + 1u64,
-                                                    rem - 1u64,
-                                                    written + 1u64
-                                                )
+                                                emit_walk(old_deps, old_ord, new_deps, new_ord, comparison_fp, enc, out, oi + 1u64, ni + 1u64, written + 1u64)
                                             },
-                                            _ ->
-                                                emit_walk(
-                                                    old_deps,
-                                                    old_ord,
-                                                    new_deps,
-                                                    new_ord,
-                                                    comparison_fp,
-                                                    enc,
-                                                    out,
-                                                    oi + 1u64,
-                                                    ni + 1u64,
-                                                    rem - 1u64,
-                                                    written
-                                                )
+                                            _ -> emit_walk(old_deps, old_ord, new_deps, new_ord, comparison_fp, enc, out, oi + 1u64, ni + 1u64, written)
                                         }
                                     }
                                 }
