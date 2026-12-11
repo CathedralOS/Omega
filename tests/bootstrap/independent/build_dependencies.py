@@ -44,6 +44,9 @@ def deployments():
         build_start = wire[-arena_size:].index(prelude)
         return wire, roots, rows[0][1], build_start
 
+    wire, roots, _, _ = case(registration('interpreter', '../left') + right)
+    yield 'build-receipt-named-interpreter', wire, roots, 42
+
     source = b'let origin: Source = Source::Path {location:"../left"};'
     describe = b'let specification: DependencyDescription = |dependency|::from_source(origin);'
     install = b'_ = Build::dependency(builder, specification);'

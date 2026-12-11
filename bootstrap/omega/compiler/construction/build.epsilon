@@ -142,6 +142,18 @@ machine OmegaScalarCompiler::build_path_argument(@mutable self, index: i32, widt
     }
 }
 
+// Provider and native selections take bare target values. A visible local
+// has its own type, even when its name matches a toolchain target. The
+// qualified ProgramEntry slot is resolved separately as a namespace.
+machine OmegaScalarCompiler::visible_build_target(@mutable self, source: @[u8], machine_id: i32,
+    offset: i32, name: OmegaRelativeSpan) -> i32 {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.parser.machine_items[machine_id].first_state];
+    transition self.build_prior_local(source, body, offset, name) < 0 {
+        true -> return self.build_target(source, name)
+        _ -> return -1
+    }
+}
+
 // Check the common receiver, product field, and closed BuildProduct literal.
 // Return its parser index so each supported variant can check its own field.
 machine OmegaScalarCompiler::ground_build_product(@mutable self, source: @[u8], handle: OmegaRelativeSpan,
@@ -224,7 +236,7 @@ machine OmegaScalarCompiler::assign_build_product(@mutable self, source: @[u8], 
     machine save_name(start: i32, end: i32) { self.build.name.start = start; self.build.name.end = end; return 1; }
 }
 
-machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], machine_id: i32, handle: OmegaRelativeSpan,
+machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], machine_id: i32, offset: i32, handle: OmegaRelativeSpan,
     call: OmegaCallStatementSyntax, execute: i32) -> i32 {
     transition (call.acknowledgements == 0) && (call.name_member_count == 2) &&
         (call.receiver_member_count == 1) && (call.receiver_starts_at_self == 0) && (call.argument_count > 0) {
@@ -331,7 +343,7 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
     }
     machine native_target(target_id: i32) {
         transition target_id >= 0 {
-            true -> native_non_alpha(self.build_target(source, self.parser.members[target_id]))
+            true -> native_non_alpha(self.visible_build_target(source, machine_id, offset, self.parser.members[target_id]))
             _ -> return 0
         }
     }
@@ -368,7 +380,7 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
     }
     machine selected(target_id: i32) {
         transition target_id >= 0 {
-            true -> target_choice(self.build_target(source, self.parser.members[target_id]))
+            true -> target_choice(self.visible_build_target(source, machine_id, offset, self.parser.members[target_id]))
             _ -> return 0
         }
     }
@@ -751,7 +763,7 @@ machine OmegaScalarCompiler::visit_build_statements(@mutable self, source: @[u8]
     machine local_value(offset: i32, local: i32, row: OmegaLocalDataStatementSyntax) {
         transition (row.is_mutable == 0) && (row.has_initial_value == 1) &&
             (self.parser.sources.equal_name(source, row.name, handle) == 0) &&
-            (self.build_prelude_name(source, row.name) == 0) && (self.build_target(source, row.name) < 0) &&
+            (self.build_prelude_name(source, row.name) == 0) &&
             (self.local_build_machine(source, row.name) == -1) &&
             (self.file_import_named(source, self.parser.sources.unit_at(row.name.start), row.name) == -1) &&
             (self.build_prior_local(source, body, offset, row.name) < 0) {
@@ -787,7 +799,7 @@ machine OmegaScalarCompiler::visit_build_statements(@mutable self, source: @[u8]
     machine ordinary_call(offset: i32, site: OmegaCallStatementSyntax) {
         transition site.name_member_count {
             1 -> local(offset, site, self.parser.members[site.target_member])
-            _ -> after(offset, self.run_build_operation(source, machine_id, handle, site, execute))
+            _ -> after(offset, self.run_build_operation(source, machine_id, offset, handle, site, execute))
         }
     }
     machine local(offset: i32, site: OmegaCallStatementSyntax, name: OmegaRelativeSpan) {

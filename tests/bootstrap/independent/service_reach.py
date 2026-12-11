@@ -376,6 +376,11 @@ def rooted_application_cases():
     yield trial('literal-in-service-position', config.replace(b'|process_exit|::ProcessExit,', b'4096,'))
     yield trial('literal-in-provider-position', config.replace(b'|main_file|::NativeProcessExit>', b'true>'))
     yield trial('build-bound-entry', outcome=42)
+    shadow = b'let alpha_bootstrap: Source = Source::Bundled {name:"system"};'
+    yield trial('build-target-used-before-local', config.replace(selection, selection + shadow), outcome=42)
+    yield trial('build-target-hidden-by-local', config.replace(selection, shadow + selection))
+    yield trial('build-target-slot-with-local', config.replace(bind, shadow + bind).replace(selection, b''), outcome=42)
+
     enable = b'Optimizations::enable(@mutable builder.optimizations,Optimization::ControlFlowCleanup);'
     helper = b'machine profile(builder:@mutable BuildPlan){' + enable + b'}'
     yield trial('build-inactive-optimization', config + helper, outcome=42)
