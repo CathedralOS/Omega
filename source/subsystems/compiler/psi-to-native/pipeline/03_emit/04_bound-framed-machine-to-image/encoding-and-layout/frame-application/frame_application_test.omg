@@ -2,8 +2,7 @@ use frame_application.omg as fa;
 
 public trait FrameApplicationTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -39,7 +38,6 @@ machine assert_eq_u8(
 public machine test_frame_layout_widening_and_fixup_shift()
     satisfies FrameApplicationTests::run
     crashes? Trap
-    terminates?
 {
     // Block 10: row 0 = conditional branch to block 20 (short=2, wide=6, limit=127), row 1 = body (120 bytes)
     // Block 15: row 2 = return (width=1), epilogue=16 bytes inserted before return!
@@ -205,7 +203,6 @@ public machine test_frame_layout_widening_and_fixup_shift()
 public machine test_sorted_import_symbol_dedup_and_binding()
     satisfies FrameApplicationTests::run
     crashes? Trap
-    terminates?
 {
     let sites: [|fa|::ForeignCallSite; 5] = [
         |fa|::ForeignCallSite {
@@ -260,7 +257,6 @@ public machine test_sorted_import_symbol_dedup_and_binding()
 public machine test_byte_literal_pool_alignment_and_dedup()
     satisfies FrameApplicationTests::run
     crashes? Trap
-    terminates?
 {
     // source bytes: "ab" (0..2), "cd" (2..4), "cd" (4..6)
     let src: [u8; 6] = [97u8, 98u8, 99u8, 100u8, 99u8, 100u8];

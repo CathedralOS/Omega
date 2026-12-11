@@ -2,8 +2,7 @@ use exit_contract.omg as ec;
 
 public trait ExitContractTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -23,7 +22,6 @@ machine require_ok(
 public machine test_x86_and_aarch64_framed_exit_contracts()
     satisfies ExitContractTests::run
     crashes? Trap
-    terminates?
 {
     // x86-64 framed function: callee-saved {3, 70}, allowed {3, 70}, stack unit {4}.
     // Inst 1: ordinary modifying unit 3 & 70.
@@ -134,7 +132,6 @@ public machine test_x86_and_aarch64_framed_exit_contracts()
 public machine test_illegal_callee_saved_and_link_writes_rejected()
     satisfies ExitContractTests::run
     crashes? Trap
-    terminates?
 {
     let cs: |ec|::UnitMask = |ec|::unit_mask_singleton(70u16);
     let lr: |ec|::UnitMask = |ec|::unit_mask_singleton(30u16);
@@ -157,7 +154,6 @@ public machine test_illegal_callee_saved_and_link_writes_rejected()
 public machine test_duplicate_instruction_and_stack_write_rejected()
     satisfies ExitContractTests::run
     crashes? Trap
-    terminates?
 {
     let empty: |ec|::UnitMask = |ec|::unit_mask_empty();
     let sp: |ec|::UnitMask = |ec|::unit_mask_singleton(4u16);

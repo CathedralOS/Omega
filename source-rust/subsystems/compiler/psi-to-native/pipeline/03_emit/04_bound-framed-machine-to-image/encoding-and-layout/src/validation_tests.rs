@@ -973,6 +973,9 @@ mod tests {
         // Block 3: return
         // Block 4: jump -> block 5
         // Block 5: jump -> block 4
+        // `ordinary::derive_order` chains unconditional jumps into [0, 1, 4, 5, 2, 3],
+        // so block 1's jump to block 4 elides to 0 bytes (remaining unthreaded to block 4),
+        // while block 5's cyclic back-edge to block 4 stays 4 bytes and unthreaded.
         let selected = function_from_blocks(vec![
             block(0, branch(0, 2, 1)),
             block(1, jump(1, 4)),
@@ -998,10 +1001,24 @@ mod tests {
         );
 
         let b1_jump = layout.blocks[1].instructions.last().unwrap();
-        assert_eq!(b1_jump.bytes.len(), 4);
+        assert!(b1_jump.bytes.is_empty());
         let Some(ResolvedBranchEvidence::Jump(b1)) = b1_jump.branch.as_deref() else {
             panic!("expected jump in block 1");
         };
         assert_eq!(b1.target_block, selected_instructions::SelectedBlockId(4));
+
+        let b5_jump = layout
+            .blocks
+            .iter()
+            .find(|block| block.block == selected_instructions::SelectedBlockId(5))
+            .expect("block 5 present")
+            .instructions
+            .last()
+            .unwrap();
+        assert_eq!(b5_jump.bytes.len(), 4);
+        let Some(ResolvedBranchEvidence::Jump(b5)) = b5_jump.branch.as_deref() else {
+            panic!("expected jump in block 5");
+        };
+        assert_eq!(b5.target_block, selected_instructions::SelectedBlockId(4));
     }
 }
