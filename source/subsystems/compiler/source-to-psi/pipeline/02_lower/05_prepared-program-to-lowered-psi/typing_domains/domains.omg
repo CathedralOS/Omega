@@ -1,0 +1,211 @@
+// Stage 05 domain theory resolution, refinement-chain closure, and scalar clause domain casts.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/typing/types/domains.rs.
+
+public const STATUS_OK: u64 = 0u64;
+public const STATUS_VIOLATION: u64 = 1u64;
+public const STATUS_FOREIGN_IDENTITY: u64 = 2u64;
+public const STATUS_UNSUPPORTED: u64 = 3u64;
+
+public const VOCAB_OTHER: u64 = 0u64;
+public const VOCAB_WRAPPING: u64 = 1u64;
+public const VOCAB_SATURATING: u64 = 2u64;
+public const VOCAB_TRAPPING: u64 = 3u64;
+
+public const POLICY_NONE: u64 = 0u64;
+public const POLICY_WRAPPING: u64 = 1u64;
+public const POLICY_SATURATING: u64 = 2u64;
+public const POLICY_TRAPPING: u64 = 3u64;
+
+public const NO_PARENT: u64 = 18446744073709551615u64;
+public const MAX_DECLARED_DOMAINS: u64 = 4u64;
+
+public data DomainAppMeta [copy] {
+    has_application: bool;
+    is_closed: bool;
+    all_args_admitted_in_scope: bool;
+    all_args_valid_identity: bool;
+    invariant_or_same_identity: bool;
+    has_prepared_definition: bool;
+    has_preparation_error: bool;
+}
+
+public data DomainSet4 [copy] {
+    len: u64;
+    d0: u64;
+    d1: u64;
+    d2: u64;
+    d3: u64;
+}
+
+public data DomainTheoryNode [copy] {
+    domain_id: u64;
+    has_theory: bool;
+    parent_index: u64;
+    is_core_policy: bool;
+}
+
+public data RefinementResult [copy] {
+    status: u64;
+    domains: DomainSet4;
+}
+
+public machine core_policy_of_vocab(
+    vocab_kind: u64
+) -> u64 {
+    match vocab_kind == VOCAB_WRAPPING {
+        true -> POLICY_WRAPPING,
+        false ->
+            match vocab_kind == VOCAB_SATURATING {
+                true -> POLICY_SATURATING,
+                false ->
+                    match vocab_kind == VOCAB_TRAPPING {
+                        true -> POLICY_TRAPPING,
+                        false -> POLICY_NONE
+                    }
+            }
+    }
+}
+
+// Single-lookup domain theory resolution mirroring `domain_theory_in_scope`.
+public machine resolve_domain_theory(
+    meta: DomainAppMeta,
+    has_scope: bool
+) -> u64 {
+    let open_disallowed: bool = meta.has_application && !meta.is_closed && !(has_scope && meta.all_args_valid_identity && meta.all_args_admitted_in_scope
+        && meta.invariant_or_same_identity);
+    match open_disallowed {
+        true -> STATUS_UNSUPPORTED,
+        false ->
+            match meta.has_prepared_definition {
+                true -> STATUS_OK,
+                false -> STATUS_FOREIGN_IDENTITY
+            }
+    }
+}
+
+public machine domain_set_contains(
+    set: DomainSet4,
+    domain_id: u64
+) -> bool {
+    (set.len >= 1u64 && set.d0 == domain_id) || (set.len >= 2u64 && set.d1 == domain_id) || (set.len >= 3u64 && set.d2 == domain_id) || (set.len >= 4u64
+        && set.d3 == domain_id)
+}
+
+public machine domain_set_insert(
+    set: DomainSet4,
+    domain_id: u64
+) -> RefinementResult {
+    match domain_set_contains(set, domain_id) {
+        true -> RefinementResult { status: STATUS_OK, domains: set },
+        false ->
+            match set.len == 0u64 {
+                true -> RefinementResult {
+                        status: STATUS_OK,
+                        domains: DomainSet4 { len: 1u64, d0: domain_id, d1: 0u64, d2: 0u64, d3: 0u64 }
+                    },
+                false ->
+                    match set.len == 1u64 {
+                        true -> RefinementResult {
+                                status: STATUS_OK,
+                                domains: DomainSet4 { len: 2u64, d0: set.d0, d1: domain_id, d2: 0u64, d3: 0u64 }
+                            },
+                        false ->
+                            match set.len == 2u64 {
+                                true ->
+                                    RefinementResult {
+                                        status: STATUS_OK,
+                                        domains: DomainSet4 { len: 3u64, d0: set.d0, d1: set.d1, d2: domain_id, d3: 0u64 }
+                                    },
+                                false ->
+                                    match set.len == 3u64 {
+                                        true ->
+                                            RefinementResult {
+                                                status: STATUS_OK,
+                                                domains: DomainSet4 { len: 4u64, d0: set.d0, d1: set.d1, d2: set.d2, d3: domain_id }
+                                            },
+                                        false -> RefinementResult { status: STATUS_UNSUPPORTED, domains: set }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine add_refinement_loop(
+    nodes: @[DomainTheoryNode],
+    cur_idx: u64,
+    domains: DomainSet4,
+    steps: u64
+) -> RefinementResult
+    terminates by steps
+{
+    match steps == 0u64 {
+        true -> RefinementResult { status: STATUS_UNSUPPORTED, domains: domains },
+        false ->
+            match cur_idx >= nodes.length {
+                true -> RefinementResult { status: STATUS_FOREIGN_IDENTITY, domains: domains },
+                false -> {
+                    let node: DomainTheoryNode = nodes[cur_idx];
+                    match domain_set_contains(domains, node.domain_id) {
+                        true -> RefinementResult { status: STATUS_OK, domains: domains },
+                        false ->
+                            match !node.has_theory {
+                                true -> RefinementResult { status: STATUS_FOREIGN_IDENTITY, domains: domains },
+                                false -> {
+                                    let inserted: RefinementResult = domain_set_insert(domains, node.domain_id);
+                                    match inserted.status != STATUS_OK {
+                                        true -> inserted,
+                                        false ->
+                                            match node.parent_index == NO_PARENT {
+                                                true -> inserted,
+                                                false -> add_refinement_loop(nodes, node.parent_index, inserted.domains, steps - 1u64)
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine add_refinement_chain(
+    nodes: @[DomainTheoryNode],
+    start_idx: u64,
+    initial: DomainSet4
+) -> RefinementResult {
+    add_refinement_loop(nodes, start_idx, initial, MAX_DECLARED_DOMAINS + 1u64)
+}
+
+machine check_added_clause_domains_loop(
+    before: DomainSet4,
+    after_ids: @[u64],
+    after_is_policy: @[bool],
+    pos: u64
+) -> u64
+    requires pos <= after_ids.length
+    requires after_ids.length == after_is_policy.length
+    terminates by after_ids.length - pos
+{
+    match pos >= after_ids.length {
+        true -> STATUS_OK,
+        false ->
+            match !domain_set_contains(before, after_ids[pos]) && !after_is_policy[pos] {
+                true -> STATUS_VIOLATION,
+                false -> check_added_clause_domains_loop(before, after_ids, after_is_policy, pos + 1u64)
+            }
+    }
+}
+
+public machine check_scalar_domain_cast(
+    before_carrier: u64,
+    after_carrier: u64,
+    before_domains: DomainSet4,
+    after_ids: @[u64],
+    after_is_policy: @[bool]
+) -> u64 {
+    match before_carrier != after_carrier || after_ids.length != after_is_policy.length {
+        true -> STATUS_VIOLATION,
+        false -> check_added_clause_domains_loop(before_domains, after_ids, after_is_policy, 0u64)
+    }
+}

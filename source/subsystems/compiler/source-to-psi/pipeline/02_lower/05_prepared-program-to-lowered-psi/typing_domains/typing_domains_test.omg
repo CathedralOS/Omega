@@ -1,0 +1,303 @@
+use domains.omg as dom;
+use type_parameters.omg as tp;
+
+public data Trap {}
+
+public trait Stage05TypingDomainsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_domain_theory_resolution_and_core_policies()
+    satisfies Stage05TypingDomainsTests::run
+    crashes? Trap
+{
+    assert_eq_u64(|dom|::core_policy_of_vocab(|dom|::VOCAB_WRAPPING), |dom|::POLICY_WRAPPING);
+    assert_eq_u64(|dom|::core_policy_of_vocab(|dom|::VOCAB_SATURATING), |dom|::POLICY_SATURATING);
+    assert_eq_u64(|dom|::core_policy_of_vocab(|dom|::VOCAB_TRAPPING), |dom|::POLICY_TRAPPING);
+    assert_eq_u64(|dom|::core_policy_of_vocab(|dom|::VOCAB_OTHER), |dom|::POLICY_NONE);
+
+    // Closed prepared domain application succeeds without scope.
+    assert_eq_u64(
+        |dom|::resolve_domain_theory(
+            |dom|::DomainAppMeta {
+                has_application: true,
+                is_closed: true,
+                all_args_admitted_in_scope: false,
+                all_args_valid_identity: false,
+                invariant_or_same_identity: false,
+                has_prepared_definition: true,
+                has_preparation_error: false
+            },
+            false
+        ),
+        |dom|::STATUS_OK
+    );
+
+    // Open domain application without scope -> Unsupported.
+    assert_eq_u64(
+        |dom|::resolve_domain_theory(
+            |dom|::DomainAppMeta {
+                has_application: true,
+                is_closed: false,
+                all_args_admitted_in_scope: true,
+                all_args_valid_identity: true,
+                invariant_or_same_identity: true,
+                has_prepared_definition: true,
+                has_preparation_error: false
+            },
+            false
+        ),
+        |dom|::STATUS_UNSUPPORTED
+    );
+
+    // Open domain application in scope with valid invariant args -> Ok.
+    assert_eq_u64(
+        |dom|::resolve_domain_theory(
+            |dom|::DomainAppMeta {
+                has_application: true,
+                is_closed: false,
+                all_args_admitted_in_scope: true,
+                all_args_valid_identity: true,
+                invariant_or_same_identity: true,
+                has_prepared_definition: true,
+                has_preparation_error: false
+            },
+            true
+        ),
+        |dom|::STATUS_OK
+    );
+
+    // Missing prepared theory -> ForeignIdentity.
+    assert_eq_u64(
+        |dom|::resolve_domain_theory(
+            |dom|::DomainAppMeta {
+                has_application: true,
+                is_closed: true,
+                all_args_admitted_in_scope: false,
+                all_args_valid_identity: false,
+                invariant_or_same_identity: false,
+                has_prepared_definition: false,
+                has_preparation_error: true
+            },
+            false
+        ),
+        |dom|::STATUS_FOREIGN_IDENTITY
+    );
+}
+
+public machine test_refinement_chain_and_scalar_domain_cast()
+    satisfies Stage05TypingDomainsTests::run
+    crashes? Trap
+{
+    let nodes: [|dom|::DomainTheoryNode; 5] = [
+        |dom|::DomainTheoryNode {
+            domain_id: 10u64,
+            has_theory: true,
+            parent_index: |dom|::NO_PARENT,
+            is_core_policy: false
+        },
+        |dom|::DomainTheoryNode {
+            domain_id: 20u64,
+            has_theory: true,
+            parent_index: 0u64,
+            is_core_policy: false
+        },
+        |dom|::DomainTheoryNode {
+            domain_id: 30u64,
+            has_theory: true,
+            parent_index: 1u64,
+            is_core_policy: false
+        },
+        |dom|::DomainTheoryNode {
+            domain_id: 40u64,
+            has_theory: true,
+            parent_index: 2u64,
+            is_core_policy: false
+        },
+        |dom|::DomainTheoryNode {
+            domain_id: 50u64,
+            has_theory: true,
+            parent_index: 3u64,
+            is_core_policy: false
+        }
+    ];
+    let empty_set: |dom|::DomainSet4 = |dom|::DomainSet4 { len: 0u64, d0: 0u64, d1: 0u64, d2: 0u64, d3: 0u64 };
+
+    // Chain of 4 domains (40 -> 30 -> 20 -> 10) fits exactly.
+    let ok4: |dom|::RefinementResult = |dom|::add_refinement_chain(@nodes[..], 3u64, empty_set);
+    assert_eq_u64(ok4.status, |dom|::STATUS_OK);
+    assert_eq_u64(ok4.domains.len, 4u64);
+    assert_true(|dom|::domain_set_contains(ok4.domains, 10u64));
+    assert_true(|dom|::domain_set_contains(ok4.domains, 40u64));
+
+    // Chain of 5 domains exceeds 4-domain cap -> Unsupported.
+    let over5: |dom|::RefinementResult = |dom|::add_refinement_chain(@nodes[..], 4u64, empty_set);
+    assert_eq_u64(over5.status, |dom|::STATUS_UNSUPPORTED);
+
+    // Scalar clause domain cast: adding a core policy marker passes; adding a declared domain refuses.
+    let before_dom: |dom|::DomainSet4 = |dom|::DomainSet4 { len: 1u64, d0: 10u64, d1: 0u64, d2: 0u64, d3: 0u64 };
+    let after_ids: [u64; 2] = [10u64, 99u64];
+    let after_pol_ok: [bool; 2] = [false, true];
+    let after_pol_bad: [bool; 2] = [false, false];
+    assert_eq_u64(|dom|::check_scalar_domain_cast(1u64, 1u64, before_dom, @after_ids[..], @after_pol_ok[..]), |dom|::STATUS_OK);
+    assert_eq_u64(|dom|::check_scalar_domain_cast(1u64, 1u64, before_dom, @after_ids[..], @after_pol_bad[..]), |dom|::STATUS_VIOLATION);
+    assert_eq_u64(|dom|::check_scalar_domain_cast(1u64, 2u64, before_dom, @after_ids[..], @after_pol_ok[..]), |dom|::STATUS_VIOLATION);
+}
+
+public machine test_parameter_storage_allocation_and_corrupt_identities()
+    satisfies Stage05TypingDomainsTests::run
+    crashes? Trap
+{
+    let empty_slot: |tp|::ParameterStorageSlot = |tp|::ParameterStorageSlot {
+        occupied: false,
+        rigid_ordinal: 0u64,
+        declaration_symbol: 0u64,
+        storage_id: 0u64,
+        identity_tag: 0u64,
+        multiplicity: 0u64
+    };
+    mutable slots: [|tp|::ParameterStorageSlot; 4] = [empty_slot, empty_slot, empty_slot, empty_slot];
+
+    let req_t: |tp|::ParamAllocInput = |tp|::ParamAllocInput {
+        is_named_ref: true,
+        symbol_valid: true,
+        symbol: 100u64,
+        rigid_ordinal: 0u64,
+        has_declaring_binder: true,
+        param_kind: |tp|::KIND_TYPE,
+        is_mathematical: false,
+        identity_tag: 700u64,
+        multiplicity: 0u64,
+        next_storage_id: 1u64
+    };
+    let first: |tp|::ParamAllocResult = |tp|::allocate_parameter_storage(@mutable slots[..], 0u64, req_t);
+    assert_eq_u64(first.status, |tp|::STATUS_OK);
+    assert_eq_u64(first.storage_id, 1u64);
+    assert_true(!first.reused);
+    assert_eq_u64(first.new_rigid_count, 1u64);
+
+    // Repeat allocation for same ordinal + binder reuses storage without incrementing count.
+    let second: |tp|::ParamAllocResult = |tp|::allocate_parameter_storage(@mutable slots[..], first.new_rigid_count, req_t);
+    assert_eq_u64(second.status, |tp|::STATUS_OK);
+    assert_eq_u64(second.storage_id, 1u64);
+    assert_true(second.reused);
+    assert_eq_u64(second.new_rigid_count, 1u64);
+
+    // Conflicting binder at same ordinal -> ForeignIdentity.
+    let conflict: |tp|::ParamAllocResult = |tp|::allocate_parameter_storage(
+        @mutable slots[..],
+        second.new_rigid_count,
+        |tp|::ParamAllocInput {
+            is_named_ref: true,
+            symbol_valid: true,
+            symbol: 101u64,
+            rigid_ordinal: 0u64,
+            has_declaring_binder: true,
+            param_kind: |tp|::KIND_TYPE,
+            is_mathematical: false,
+            identity_tag: 701u64,
+            multiplicity: 0u64,
+            next_storage_id: 2u64
+        }
+    );
+    assert_eq_u64(conflict.status, |tp|::STATUS_FOREIGN_IDENTITY);
+
+    // Const parameter kind -> ForeignIdentity.
+    let non_type: |tp|::ParamAllocResult = |tp|::allocate_parameter_storage(
+        @mutable slots[..],
+        second.new_rigid_count,
+        |tp|::ParamAllocInput {
+            is_named_ref: true,
+            symbol_valid: true,
+            symbol: 102u64,
+            rigid_ordinal: 1u64,
+            has_declaring_binder: true,
+            param_kind: |tp|::KIND_CONST,
+            is_mathematical: false,
+            identity_tag: 702u64,
+            multiplicity: 0u64,
+            next_storage_id: 2u64
+        }
+    );
+    assert_eq_u64(non_type.status, |tp|::STATUS_FOREIGN_IDENTITY);
+
+    let records: [|tp|::RecordShapeTag; 2] = [
+        |tp|::RecordShapeTag {
+            is_type_parameter: false,
+            rigid_ordinal: 0u64,
+            stored_identity_tag: 0u64
+        },
+        |tp|::RecordShapeTag {
+            is_type_parameter: true,
+            rigid_ordinal: 0u64,
+            stored_identity_tag: 700u64
+        }
+    ];
+    assert_eq_u64(|tp|::verify_generic_storage_bindings(@slots[..], second.new_rigid_count, @records[..]), |tp|::STATUS_OK);
+}
+
+public machine test_logical_parameter_fast_path_and_same_type_args()
+    satisfies Stage05TypingDomainsTests::run
+    crashes? Trap
+{
+    let records: [|tp|::RecordShapeTag; 2] = [
+        |tp|::RecordShapeTag {
+            is_type_parameter: false,
+            rigid_ordinal: 0u64,
+            stored_identity_tag: 0u64
+        },
+        |tp|::RecordShapeTag {
+            is_type_parameter: true,
+            rigid_ordinal: 0u64,
+            stored_identity_tag: 700u64
+        }
+    ];
+    let rec1: |tp|::ValueTypeTag = |tp|::ValueTypeTag { kind: |tp|::VAL_RECORD, id: 1u64, qual_is_none: true };
+    let rigid0: |tp|::ValueTypeTag = |tp|::ValueTypeTag { kind: |tp|::VAL_RIGID, id: 0u64, qual_is_none: true };
+
+    // When rigid_count == 0, record skips record-table probe in O(1).
+    let fast_none: |tp|::LogicalParamLookup = |tp|::logical_parameter_of(rec1, 0u64, @records[..]);
+    assert_eq_u64(fast_none.rigid_ordinal, |tp|::NO_RIGID);
+    assert_true(fast_none.skipped_record_probe);
+
+    // When rigid_count > 0, record resolves its logical parameter and matches Rigid(0).
+    let left: [|tp|::ValueTypeTag; 1] = [rec1];
+    let right: [|tp|::ValueTypeTag; 1] = [rigid0];
+    assert_true(|tp|::same_type_arguments(@left[..], @right[..], 1u64, @records[..]));
+    assert_true(!|tp|::same_type_arguments(@left[..], @right[..], 0u64, @records[..]));
+
+    assert_true(|tp|::can_check_implementation_parameter(|tp|::KIND_TYPE, false, false, false));
+    assert_true(|tp|::can_check_implementation_parameter(|tp|::KIND_CONST, true, false, true));
+    assert_true(!|tp|::can_check_implementation_parameter(|tp|::KIND_CONST, false, true, true));
+}
