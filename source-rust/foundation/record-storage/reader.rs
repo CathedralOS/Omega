@@ -114,11 +114,21 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
         if first_byte < 0x80 {
             return Ok(u64::from(first_byte));
         }
-        let mut decoded_value = u64::from(first_byte & 0x7f);
-        let mut bit_shift = 7u32;
-        loop {
-            let encoded_byte = self.take_byte()?;
+        let second_byte = self.take_byte()?;
+        let low_14 = u64::from(first_byte & 0x7f) | (u64::from(second_byte & 0x7f) << 7);
+        if second_byte < 0x80 {
+            return Ok(low_14);
+        }
+        self.read_var_u64_slow(low_14)
+    }
+
+    #[cold]
+    fn read_var_u64_slow(&mut self, mut decoded_value: u64) -> Result<u64, RecordError> {
+        let remaining = &self.bytes[self.position..];
+        let mut bit_shift = 14u32;
+        for (offset, &encoded_byte) in remaining.iter().enumerate() {
             if bit_shift == 63 {
+                self.position += offset + 1;
                 if encoded_byte > 1 {
                     return Err(self.error("varint overflow"));
                 }
@@ -126,10 +136,13 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
             }
             decoded_value |= u64::from(encoded_byte & 0x7f) << bit_shift;
             if encoded_byte < 0x80 {
+                self.position += offset + 1;
                 return Ok(decoded_value);
             }
             bit_shift += 7;
         }
+        self.position = self.bytes.len();
+        Err(self.error("truncated value"))
     }
 
     #[inline]
@@ -333,11 +346,16 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
         Ok(restored_generation)
     }
 
+    #[inline]
     pub fn generation<T: 'static>(&self, original_generation: u32) -> Result<u32, RecordError> {
+        if self.generation_remappings.is_empty() {
+            return Ok(original_generation);
+        }
+        let value_type = TypeId::of::<T>();
         match self
             .generation_remappings
             .iter()
-            .find(|domain| domain.value_type == TypeId::of::<T>())
+            .find(|domain| domain.value_type == value_type)
         {
             None => Ok(original_generation),
             Some(domain) => domain

@@ -706,3 +706,49 @@ fn bulk_primitive_slices_and_arrays_roundtrip_and_reject_malformed() {
     let err = decode::<[bool; 5]>(&bad_fixed_flags, limits).unwrap_err();
     assert_eq!(err.position, 5);
 }
+
+#[test]
+fn varint_1_byte_2_byte_and_multi_byte_boundaries_roundtrip_and_preserve_error_positions() {
+    use crate::{RecordReader, RecordWriter};
+
+    let limits = RecordLimits::default();
+    let boundary_values = [
+        0u64,
+        1,
+        127,
+        128,
+        300,
+        16_383,
+        16_384,
+        2_097_151,
+        u32::MAX as u64,
+        (u32::MAX as u64) + 1,
+        u64::MAX,
+    ];
+    let mut writer = RecordWriter::new(limits);
+    for &value in &boundary_values {
+        writer.write_var_u64(value).unwrap();
+    }
+    let encoded = writer.finish();
+    let mut reader = RecordReader::<()>::new(&encoded, limits).unwrap();
+    for &expected in &boundary_values {
+        assert_eq!(reader.read_var_u64().unwrap(), expected);
+    }
+    reader.finish().unwrap();
+
+    // 10-byte overflow reports position after the 10th byte; truncation reports EOF.
+    let overflow_bytes = [0xffu8, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02];
+    let mut overflow_reader = RecordReader::<()>::new(&overflow_bytes, limits).unwrap();
+    let err = overflow_reader.read_var_u64().unwrap_err();
+    assert_eq!(err.position, 10);
+
+    let mut trunc_reader = RecordReader::<()>::new(&overflow_bytes[..9], limits).unwrap();
+    let trunc_err = trunc_reader.read_var_u64().unwrap_err();
+    assert_eq!(trunc_err.position, 9);
+
+    let mut u32_over = RecordWriter::new(limits);
+    u32_over.write_var_u64((u32::MAX as u64) + 1).unwrap();
+    let u32_over_bytes = u32_over.finish();
+    let mut u32_reader = RecordReader::<()>::new(&u32_over_bytes, limits).unwrap();
+    assert!(u32_reader.read_var_u32().is_err());
+}
