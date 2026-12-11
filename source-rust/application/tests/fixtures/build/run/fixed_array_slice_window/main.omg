@@ -1,0 +1,105 @@
+use {system}/simd/f32x8.omg as f32x8;
+use {system}/simd/simd.omg as simd;
+
+trait Checks {
+    machine windows() crashes? Trap;
+}
+
+machine endpoints(window: @[f32; 8], first: f32, last: f32) -> bool {
+    window[0] == first && window[7] == last
+}
+
+machine offset_windows() satisfies Checks::windows crashes? Trap {
+    let values: [f32; 16] = [
+        1.0f32, 2.0f32, 3.0f32, 4.0f32, 5.0f32, 6.0f32, 7.0f32, 8.0f32,
+        9.0f32, 10.0f32, 11.0f32, 12.0f32, 13.0f32, 14.0f32, 15.0f32, 16.0f32
+    ];
+    let slice: @[f32] = @values[..];
+    let first: @[f32; 8] = @slice[0..8] as @[f32; 8];
+    let zero_ok: bool = endpoints(first, 1.0f32, 8.0f32);
+    let second: @[f32; 8] = @slice[8..16] as @[f32; 8];
+    let offset_ok: bool = endpoints(second, 9.0f32, 16.0f32);
+    transition zero_ok && offset_ok {
+        true -> done(),
+        _ -> fail()
+    }
+    machine done() {}
+    machine fail() crashes Trap { crash Trap; }
+}
+
+machine accumulate(
+    slice: @[f32], k: u64, acc: |simd|::Lanes<f32, 8>
+) -> f32
+requires slice.length >= 8, k <= slice.length - 8
+terminates by k {
+    let window: @[f32; 8] = @slice[k..(k + 8u64)] as @[f32; 8];
+    let lanes: |simd|::Lanes<f32, 8> = |f32x8|::load(window);
+    let twice: |simd|::Lanes<f32, 8> = |f32x8|::splat(2.0f32);
+    let next: |simd|::Lanes<f32, 8> = |f32x8|::fma(@lanes, @twice, @acc);
+    transition k > 0 {
+        true -> accumulate(slice, k - 1, next),
+        _ -> (|f32x8|::reduce_sum(@next))
+    }
+}
+
+machine simd_loop() satisfies Checks::windows crashes? Trap {
+    let values: [f32; 16] = [
+        1.0f32, 2.0f32, 3.0f32, 4.0f32, 5.0f32, 6.0f32, 7.0f32, 8.0f32,
+        9.0f32, 10.0f32, 11.0f32, 12.0f32, 13.0f32, 14.0f32, 15.0f32, 16.0f32
+    ];
+    let sum: f32 = accumulate(@values[..], 8, |f32x8|::splat(0.0f32));
+    transition sum == 1224.0f32 {
+        true -> done(),
+        _ -> fail()
+    }
+    machine done() {}
+    machine fail() crashes Trap { crash Trap; }
+}
+
+machine set_first(window: @mutable [u16; 2]) {
+    window[0] = 99u16;
+}
+
+machine edit_window(slice: @mutable [u16]) requires slice.length >= 4 {
+    let window: @mutable [u16; 2] = @mutable slice[1..3] as @mutable [u16; 2];
+    set_first(window);
+}
+
+machine mutable_window() satisfies Checks::windows crashes? Trap {
+    mutable values: [u16; 4] = [11u16, 22u16, 33u16, 44u16];
+    edit_window(@mutable values[..]);
+    transition values[0] == 11u16 && values[1] == 99u16 && values[2] == 33u16 && values[3] == 44u16 {
+        true -> done(),
+        _ -> fail()
+    }
+    machine done() {}
+    machine fail() crashes Trap { crash Trap; }
+}
+
+data Item { weight: u16; }
+
+machine weight(window: @[Item; 2]) -> u16 {
+    window[1].weight
+}
+
+machine record_window() satisfies Checks::windows crashes? Trap {
+    let items: [Item; 4] = [
+        Item { weight: 11u16 }, Item { weight: 22u16 },
+        Item { weight: 33u16 }, Item { weight: 44u16 }
+    ];
+    let slice: @[Item] = @items[..];
+    let window: @[Item; 2] = @slice[1..3] as @[Item; 2];
+    transition weight(window) == 33u16 {
+        true -> done(),
+        _ -> fail()
+    }
+    machine done() {}
+    machine fail() crashes Trap { crash Trap; }
+}
+
+machine main() crashes? Trap {
+    offset_windows();
+    simd_loop();
+    mutable_window();
+    record_window();
+}
