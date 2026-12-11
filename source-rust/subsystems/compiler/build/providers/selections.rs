@@ -130,9 +130,11 @@ impl SelectedProviderPlanFacts {
                 (plan, fingerprint, plan_digest, schema_digest)
             })
             .collect();
-        entries.sort_by(|(left, left_fp, _, _), (right, right_fp, _, _)| {
-            left.selection_order_with_fingerprints(*left_fp, right, *right_fp)
-        });
+        if entries.len() > 1 {
+            entries.sort_by(|(left, left_fp, _, _), (right, right_fp, _, _)| {
+                left.selection_order_with_fingerprints(*left_fp, right, *right_fp)
+            });
+        }
         let mut plans = Vec::with_capacity(entries.len());
         let mut plan_report_fingerprints = Vec::with_capacity(entries.len());
         let mut plan_digests = Vec::with_capacity(entries.len());
@@ -151,15 +153,17 @@ impl SelectedProviderPlanFacts {
                 .iter()
                 .map(|plan| plan.schema.selection_slot_identity()),
         );
-        let mut previous: Option<&ProviderPlan> = None;
+        let mut previous: Option<(&ProviderPlan, u64)> = None;
         for (index, (plan, &identity)) in plans.iter().zip(&plan_report_fingerprints).enumerate() {
-            if previous.is_some_and(|previous| previous == plan) {
+            if previous.is_some_and(|(prev_plan, prev_identity)| {
+                prev_identity == identity && prev_plan == plan
+            }) {
                 return Err(format!(
                     "selected provider plan `{}` appears more than once",
                     plan.name
                 ));
             }
-            previous = Some(plan);
+            previous = Some((plan, identity));
             let errors = plan.validate_against_schema();
             if !errors.is_empty() {
                 return Err(format!(
@@ -304,6 +308,9 @@ impl SelectedProviderPlanFacts {
     }
 
     pub fn is_toolchain_settled(&self, plan: &ProviderPlan) -> bool {
+        if self.toolchain_settled_identities.is_empty() {
+            return false;
+        }
         self.plans
             .iter()
             .zip(&self.plan_report_fingerprints)
@@ -368,7 +375,13 @@ impl SelectedProviderPlanFacts {
     }
 
     pub fn with_direct_boundary_plans(mut self, plans: Vec<ProviderPlan>) -> Result<Self, String> {
+        if plans.is_empty() {
+            return Ok(self);
+        }
         let checked = Self::from_selected_plans(plans)?;
+        if self.plans.is_empty() {
+            return Ok(checked);
+        }
         if !self.plans.is_empty() && !checked.plans.is_empty() {
             if self.plans.len().saturating_mul(checked.plans.len()) <= 64 {
                 for (plan, &plan_fingerprint) in

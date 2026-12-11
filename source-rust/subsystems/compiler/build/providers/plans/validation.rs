@@ -534,12 +534,10 @@ fn collect_plan_errors(plan: &ProviderPlan, check_coverage: bool) -> Vec<PlanVal
             trait_name,
             method: &method.name,
         };
-        if plan
-            .schema
-            .calling_for_requirement(method.requirement_identity)
-            .iter()
-            .any(|application| application.plan.commitment.is_zero())
-        {
+        if plan.schema.calling_applications.iter().any(|application| {
+            application.requirement == method.requirement_identity
+                && application.plan.commitment.is_zero()
+        }) {
             errors.push(PlanValidationError::EmptyCallingPlanCommitment(context()));
         }
         if method.name.is_empty() {

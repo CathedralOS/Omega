@@ -1,0 +1,387 @@
+// 1:1 Omega port of `build/providers/plans/validation.rs` method-level contract
+// validation and `build/providers/plans/service_schemas.rs` calling-application
+// agreement rules:
+// 1. Progress premise validation (`terminates_guarantee`, profile identity,
+//    boundary establishment routes, duplicate route detection, subject range).
+// 2. Entry claim & result claim validation (parameter range, born-strict carry
+//    policy, strict `(parameter_index, carrier_id, domain_id)` ordering, result
+//    presence agreement).
+// 3. Service reach ordering & calling-application exact vs promise agreement.
+
+public const VALIDATION_OK: u8 = 0u8;
+public const VALIDATION_PREMISE_WITHOUT_TERMINATION: u8 = 1u8;
+public const VALIDATION_PREMISE_EMPTY_PROFILE: u8 = 2u8;
+public const VALIDATION_PREMISE_NO_ROUTES: u8 = 3u8;
+public const VALIDATION_PREMISE_INVALID_ROUTE_IDENTITY: u8 = 4u8;
+public const VALIDATION_PREMISE_NON_BOUNDARY_ROUTE: u8 = 5u8;
+public const VALIDATION_PREMISE_DUPLICATE_ROUTE: u8 = 6u8;
+public const VALIDATION_PREMISE_PARAMETER_OUT_OF_RANGE: u8 = 7u8;
+public const VALIDATION_PREMISE_EMPTY_PROJECTION: u8 = 8u8;
+
+public const CLAIM_OK: u8 = 0u8;
+public const CLAIM_PARAMETER_OUT_OF_RANGE: u8 = 1u8;
+public const CLAIM_MISSING_DOMAIN: u8 = 2u8;
+public const CLAIM_MISSING_CARRIER: u8 = 3u8;
+public const CLAIM_NOT_BORN_STRICT: u8 = 4u8;
+public const CLAIM_NOT_STRICTLY_INCREASING: u8 = 5u8;
+public const CLAIM_RESULT_PRESENCE_MISMATCH: u8 = 6u8;
+public const CLAIM_RESULT_WITHOUT_RESULT: u8 = 7u8;
+
+public const ROUTE_KIND_BOUNDARY_REQUIREMENT: u8 = 0u8;
+public const ROUTE_KIND_OTHER: u8 = 1u8;
+
+public const CARRY_POLICY_STRICT: u8 = 0u8;
+public const CARRY_POLICY_PERMISSIVE: u8 = 1u8;
+
+public const AGREEMENT_EXACT_APPLICATION: u8 = 0u8;
+public const AGREEMENT_PLAN_PROMISE: u8 = 1u8;
+
+public data ProgressRouteRow [copy] {
+    route_kind: u8;
+    requirement_identity: u64;
+}
+
+public data ProgressPremiseCheck [copy] {
+    method_terminates_guarantee: bool;
+    method_parameter_count: u64;
+    profile_non_empty: bool;
+    subject_is_parameter: bool;
+    subject_parameter_index: u64;
+    has_empty_subject_projection: bool;
+    routes: [ProgressRouteRow; 8];
+    route_count: u64;
+}
+
+public data EntryClaimRow [copy] {
+    parameter_index: u64;
+    carrier_identity: u64;
+    domain_identity: u64;
+    carry_policy: u8;
+}
+
+public data ResultClaimRow [copy] {
+    domain_identity: u64;
+    carry_policy: u8;
+}
+
+public data CallingApplicationRow [copy] {
+    requirement_identity: u64;
+    abi_key: u64;
+    report_fingerprint: u64;
+    commitment_digest: u64;
+    promise_digest: u64;
+}
+
+machine route_exists_in_prefix(
+    routes: [ProgressRouteRow; 8],
+    prefix_limit: u64,
+    target_route: ProgressRouteRow,
+    route_index: u64
+) -> bool
+    requires prefix_limit <= 8u64 && route_index <= prefix_limit
+    terminates by prefix_limit - route_index
+{
+    transition route_index < prefix_limit {
+        true -> {
+            let candidate: ProgressRouteRow = routes[route_index];
+            transition candidate.route_kind == target_route.route_kind && candidate.requirement_identity == target_route.requirement_identity {
+                true -> {
+                    true
+                },
+                false -> {
+                    route_exists_in_prefix(routes, prefix_limit, target_route, route_index + 1u64)
+                }
+            }
+        },
+        false -> {
+            false
+        }
+    }
+}
+
+machine validate_progress_routes_loop(
+    routes: [ProgressRouteRow; 8],
+    route_count: u64,
+    route_index: u64
+) -> u8
+    requires route_count <= 8u64 && route_index <= route_count
+    terminates by route_count - route_index
+{
+    transition route_index < route_count {
+        true -> {
+            let route: ProgressRouteRow = routes[route_index];
+            transition route.requirement_identity == 0u64 {
+                true -> {
+                    VALIDATION_PREMISE_INVALID_ROUTE_IDENTITY
+                },
+                false -> {
+                    transition route.route_kind != ROUTE_KIND_BOUNDARY_REQUIREMENT {
+                        true -> {
+                            VALIDATION_PREMISE_NON_BOUNDARY_ROUTE
+                        },
+                        false -> {
+                            transition route_exists_in_prefix(routes, route_index, route, 0u64) {
+                                true -> {
+                                    VALIDATION_PREMISE_DUPLICATE_ROUTE
+                                },
+                                false -> {
+                                    validate_progress_routes_loop(routes, route_count, route_index + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            VALIDATION_OK
+        }
+    }
+}
+
+// Mirrors `plans/validation.rs` termination premise checks.
+public machine validate_progress_premise(
+    check: ProgressPremiseCheck
+) -> u8
+    requires check.route_count <= 8u64
+{
+    match !check.method_terminates_guarantee {
+        true -> VALIDATION_PREMISE_WITHOUT_TERMINATION,
+        _ -> {
+            match !check.profile_non_empty {
+                true -> VALIDATION_PREMISE_EMPTY_PROFILE,
+                _ -> {
+                    match check.route_count == 0u64 {
+                        true -> VALIDATION_PREMISE_NO_ROUTES,
+                        _ -> {
+                            let route_status: u8 = validate_progress_routes_loop(check.routes, check.route_count, 0u64);
+                            match route_status != VALIDATION_OK {
+                                true -> route_status,
+                                _ -> {
+                                    match check.subject_is_parameter && check.subject_parameter_index >= check.method_parameter_count {
+                                        true -> VALIDATION_PREMISE_PARAMETER_OUT_OF_RANGE,
+                                        _ -> {
+                                            match check.has_empty_subject_projection {
+                                                true -> VALIDATION_PREMISE_EMPTY_PROJECTION,
+                                                _ -> VALIDATION_OK
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine entry_claim_strictly_less(
+    left: EntryClaimRow,
+    right: EntryClaimRow
+) -> bool {
+    match left.parameter_index != right.parameter_index {
+        true -> left.parameter_index < right.parameter_index,
+        _ -> {
+            match left.carrier_identity != right.carrier_identity {
+                true -> left.carrier_identity < right.carrier_identity,
+                _ -> left.domain_identity < right.domain_identity
+            }
+        }
+    }
+}
+
+machine validate_entry_claims_loop(
+    claims: [EntryClaimRow; 8],
+    claim_count: u64,
+    parameter_count: u64,
+    claim_index: u64
+) -> u8
+    requires claim_count <= 8u64 && claim_index <= claim_count
+    terminates by claim_count - claim_index
+{
+    transition claim_index < claim_count {
+        true -> {
+            let claim: EntryClaimRow = claims[claim_index];
+            transition claim.parameter_index >= parameter_count {
+                true -> {
+                    CLAIM_PARAMETER_OUT_OF_RANGE
+                },
+                false -> {
+                    transition claim.domain_identity == 0u64 {
+                        true -> {
+                            CLAIM_MISSING_DOMAIN
+                        },
+                        false -> {
+                            transition claim.carrier_identity == 0u64 {
+                                true -> {
+                                    CLAIM_MISSING_CARRIER
+                                },
+                                false -> {
+                                    transition claim.carry_policy != CARRY_POLICY_STRICT {
+                                        true -> {
+                                            CLAIM_NOT_BORN_STRICT
+                                        },
+                                        false -> {
+                                            transition claim_index > 0u64 {
+                                                true -> {
+                                                    transition entry_claim_strictly_less(claims[claim_index - 1u64], claim) {
+                                                        true -> {
+                                                            validate_entry_claims_loop(claims, claim_count, parameter_count, claim_index + 1u64)
+                                                        },
+                                                        false -> {
+                                                            CLAIM_NOT_STRICTLY_INCREASING
+                                                        }
+                                                    }
+                                                },
+                                                false -> {
+                                                    validate_entry_claims_loop(claims, claim_count, parameter_count, claim_index + 1u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            CLAIM_OK
+        }
+    }
+}
+
+// Mirrors `plans/validation.rs` entry-claim custody and ordering checks.
+public machine validate_entry_claims(
+    claims: [EntryClaimRow; 8],
+    claim_count: u64,
+    parameter_count: u64
+) -> u8
+    requires claim_count <= 8u64
+{
+    validate_entry_claims_loop(claims, claim_count, parameter_count, 0u64)
+}
+
+machine validate_result_claims_loop(
+    claims: [ResultClaimRow; 8],
+    claim_count: u64,
+    claim_index: u64
+) -> u8
+    requires claim_count <= 8u64 && claim_index <= claim_count
+    terminates by claim_count - claim_index
+{
+    transition claim_index < claim_count {
+        true -> {
+            let claim: ResultClaimRow = claims[claim_index];
+            transition claim.domain_identity == 0u64 {
+                true -> {
+                    CLAIM_MISSING_DOMAIN
+                },
+                false -> {
+                    transition claim.carry_policy != CARRY_POLICY_STRICT {
+                        true -> {
+                            CLAIM_NOT_BORN_STRICT
+                        },
+                        false -> {
+                            transition claim_index > 0u64 {
+                                true -> {
+                                    transition claims[claim_index - 1u64].domain_identity < claim.domain_identity {
+                                        true -> {
+                                            validate_result_claims_loop(claims, claim_count, claim_index + 1u64)
+                                        },
+                                        false -> {
+                                            CLAIM_NOT_STRICTLY_INCREASING
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    validate_result_claims_loop(claims, claim_count, claim_index + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            CLAIM_OK
+        }
+    }
+}
+
+// Mirrors `plans/validation.rs` result presence and result-claim custody checks.
+public machine validate_result_claims(
+    has_result: bool,
+    result_type_identity_valid: bool,
+    claims: [ResultClaimRow; 8],
+    claim_count: u64
+) -> u8
+    requires claim_count <= 8u64
+{
+    match has_result != result_type_identity_valid {
+        true -> CLAIM_RESULT_PRESENCE_MISMATCH,
+        _ -> {
+            match claim_count > 0u64 && (!has_result || !result_type_identity_valid) {
+                true -> CLAIM_RESULT_WITHOUT_RESULT,
+                _ -> validate_result_claims_loop(claims, claim_count, 0u64)
+            }
+        }
+    }
+}
+
+// Mirrors `service_schemas.rs::ServiceCallingPlan::agrees_with` + zero-commitment check.
+public machine calling_application_agrees(
+    left: CallingApplicationRow,
+    right: CallingApplicationRow,
+    agreement_mode: u8
+) -> bool {
+    let non_zero: bool = left.report_fingerprint != 0u64 && left.commitment_digest != 0u64 && left.promise_digest != 0u64 && right.report_fingerprint != 0u64
+        && right.commitment_digest != 0u64 && right.promise_digest != 0u64;
+    let plan_agrees: bool = match agreement_mode == AGREEMENT_EXACT_APPLICATION {
+        true ->
+            left.report_fingerprint == right.report_fingerprint && left.commitment_digest == right.commitment_digest && left.promise_digest == right.promise_digest,
+        _ -> left.promise_digest == right.promise_digest
+    };
+    non_zero && left.abi_key == right.abi_key && plan_agrees
+}
+
+// Direct slice scan for zero calling-plan commitment (mirrors optimized `validation.rs`).
+machine has_zero_commitment_loop(
+    applications: [CallingApplicationRow; 8],
+    application_count: u64,
+    requirement_identity: u64,
+    application_index: u64
+) -> bool
+    requires application_count <= 8u64 && application_index <= application_count
+    terminates by application_count - application_index
+{
+    transition application_index < application_count {
+        true -> {
+            let row: CallingApplicationRow = applications[application_index];
+            transition row.requirement_identity == requirement_identity && row.commitment_digest == 0u64 {
+                true -> {
+                    true
+                },
+                false -> {
+                    has_zero_commitment_loop(applications, application_count, requirement_identity, application_index + 1u64)
+                }
+            }
+        },
+        false -> {
+            false
+        }
+    }
+}
+
+public machine requirement_has_zero_calling_commitment(
+    applications: [CallingApplicationRow; 8],
+    application_count: u64,
+    requirement_identity: u64
+) -> bool
+    requires application_count <= 8u64
+{
+    has_zero_commitment_loop(applications, application_count, requirement_identity, 0u64)
+}

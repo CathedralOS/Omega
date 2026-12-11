@@ -1,0 +1,8 @@
+use schema_method_validation_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "build_provider_schema_method_validation" };
+    _ = builder.tests.group::<|schema_method_validation_test|::BuildProviderSchemaMethodValidationTests::run>();
+}

@@ -1,0 +1,220 @@
+use schema_method_validation.omg;
+
+public trait BuildProviderSchemaMethodValidationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_progress_premise_routes_and_bounds()
+    satisfies BuildProviderSchemaMethodValidationTests::run
+    crashes? Trap
+{
+    let empty_route: |schema_method_validation|::ProgressRouteRow = |schema_method_validation|::ProgressRouteRow {
+        route_kind: |schema_method_validation|::ROUTE_KIND_BOUNDARY_REQUIREMENT,
+        requirement_identity: 0u64
+    };
+    let valid_routes: [|schema_method_validation|::ProgressRouteRow; 8] = [
+        |schema_method_validation|::ProgressRouteRow {
+            route_kind: |schema_method_validation|::ROUTE_KIND_BOUNDARY_REQUIREMENT,
+            requirement_identity: 10u64
+        },
+        |schema_method_validation|::ProgressRouteRow {
+            route_kind: |schema_method_validation|::ROUTE_KIND_BOUNDARY_REQUIREMENT,
+            requirement_identity: 20u64
+        },
+        empty_route,
+        empty_route,
+        empty_route,
+        empty_route,
+        empty_route,
+        empty_route
+    ];
+
+    let valid_premise: |schema_method_validation|::ProgressPremiseCheck = |schema_method_validation|::ProgressPremiseCheck {
+        method_terminates_guarantee: true,
+        method_parameter_count: 2u64,
+        profile_non_empty: true,
+        subject_is_parameter: true,
+        subject_parameter_index: 1u64,
+        has_empty_subject_projection: false,
+        routes: valid_routes,
+        route_count: 2u64
+    };
+    assert_true(|schema_method_validation|::validate_progress_premise(valid_premise) == |schema_method_validation|::VALIDATION_OK);
+
+    let duplicate_routes: [|schema_method_validation|::ProgressRouteRow; 8] = [
+        valid_routes[0],
+        valid_routes[0],
+        empty_route,
+        empty_route,
+        empty_route,
+        empty_route,
+        empty_route,
+        empty_route
+    ];
+    let duplicate_premise: |schema_method_validation|::ProgressPremiseCheck = |schema_method_validation|::ProgressPremiseCheck {
+        method_terminates_guarantee: true,
+        method_parameter_count: 2u64,
+        profile_non_empty: true,
+        subject_is_parameter: false,
+        subject_parameter_index: 0u64,
+        has_empty_subject_projection: false,
+        routes: duplicate_routes,
+        route_count: 2u64
+    };
+    assert_true(|schema_method_validation|::validate_progress_premise(duplicate_premise) == |schema_method_validation|::VALIDATION_PREMISE_DUPLICATE_ROUTE);
+
+    let unguaranteed_premise: |schema_method_validation|::ProgressPremiseCheck = |schema_method_validation|::ProgressPremiseCheck {
+        method_terminates_guarantee: false,
+        method_parameter_count: 2u64,
+        profile_non_empty: true,
+        subject_is_parameter: false,
+        subject_parameter_index: 0u64,
+        has_empty_subject_projection: false,
+        routes: valid_routes,
+        route_count: 2u64
+    };
+    assert_true(|schema_method_validation|::validate_progress_premise(unguaranteed_premise) == |schema_method_validation|::VALIDATION_PREMISE_WITHOUT_TERMINATION);
+}
+
+machine test_entry_and_result_claim_custody_and_order()
+    satisfies BuildProviderSchemaMethodValidationTests::run
+    crashes? Trap
+{
+    let empty_entry: |schema_method_validation|::EntryClaimRow = |schema_method_validation|::EntryClaimRow {
+        parameter_index: 0u64,
+        carrier_identity: 0u64,
+        domain_identity: 0u64,
+        carry_policy: |schema_method_validation|::CARRY_POLICY_STRICT
+    };
+    let ordered_entry_claims: [|schema_method_validation|::EntryClaimRow; 8] = [
+        |schema_method_validation|::EntryClaimRow {
+            parameter_index: 0u64,
+            carrier_identity: 1u64,
+            domain_identity: 5u64,
+            carry_policy: |schema_method_validation|::CARRY_POLICY_STRICT
+        },
+        |schema_method_validation|::EntryClaimRow {
+            parameter_index: 0u64,
+            carrier_identity: 1u64,
+            domain_identity: 9u64,
+            carry_policy: |schema_method_validation|::CARRY_POLICY_STRICT
+        },
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    assert_true(|schema_method_validation|::validate_entry_claims(ordered_entry_claims, 2u64, 2u64) == |schema_method_validation|::CLAIM_OK);
+
+    let permissive_claims: [|schema_method_validation|::EntryClaimRow; 8] = [
+        |schema_method_validation|::EntryClaimRow {
+            parameter_index: 0u64,
+            carrier_identity: 1u64,
+            domain_identity: 5u64,
+            carry_policy: |schema_method_validation|::CARRY_POLICY_PERMISSIVE
+        },
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    assert_true(|schema_method_validation|::validate_entry_claims(permissive_claims, 1u64, 2u64) == |schema_method_validation|::CLAIM_NOT_BORN_STRICT);
+
+    let empty_result_claim: |schema_method_validation|::ResultClaimRow = |schema_method_validation|::ResultClaimRow {
+        domain_identity: 0u64,
+        carry_policy: |schema_method_validation|::CARRY_POLICY_STRICT
+    };
+    let result_claims: [|schema_method_validation|::ResultClaimRow; 8] = [
+        |schema_method_validation|::ResultClaimRow {
+            domain_identity: 3u64,
+            carry_policy: |schema_method_validation|::CARRY_POLICY_STRICT
+        },
+        |schema_method_validation|::ResultClaimRow {
+            domain_identity: 7u64,
+            carry_policy: |schema_method_validation|::CARRY_POLICY_STRICT
+        },
+        empty_result_claim,
+        empty_result_claim,
+        empty_result_claim,
+        empty_result_claim,
+        empty_result_claim,
+        empty_result_claim
+    ];
+    assert_true(|schema_method_validation|::validate_result_claims(true, true, result_claims, 2u64) == |schema_method_validation|::CLAIM_OK);
+    assert_true(|schema_method_validation|::validate_result_claims(false, false, result_claims, 1u64) == |schema_method_validation|::CLAIM_RESULT_WITHOUT_RESULT);
+    assert_true(|schema_method_validation|::validate_result_claims(true, false, result_claims, 0u64) == |schema_method_validation|::CLAIM_RESULT_PRESENCE_MISMATCH);
+}
+
+machine test_calling_application_agreement_and_zero_commitment_scan()
+    satisfies BuildProviderSchemaMethodValidationTests::run
+    crashes? Trap
+{
+    let policy_one: |schema_method_validation|::CallingApplicationRow = |schema_method_validation|::CallingApplicationRow {
+        requirement_identity: 100u64,
+        abi_key: 55u64,
+        report_fingerprint: 11u64,
+        commitment_digest: 777u64,
+        promise_digest: 999u64
+    };
+    let policy_two_same_promise: |schema_method_validation|::CallingApplicationRow = |schema_method_validation|::CallingApplicationRow {
+        requirement_identity: 100u64,
+        abi_key: 55u64,
+        report_fingerprint: 22u64,
+        commitment_digest: 888u64,
+        promise_digest: 999u64
+    };
+    // ExactApplication differs across owners/policies, but PlanPromise still conflicts.
+    assert_true(!|schema_method_validation|::calling_application_agrees(
+        policy_one,
+        policy_two_same_promise,
+        |schema_method_validation|::AGREEMENT_EXACT_APPLICATION
+    ));
+    assert_true(|schema_method_validation|::calling_application_agrees(policy_one, policy_two_same_promise, |schema_method_validation|::AGREEMENT_PLAN_PROMISE));
+
+    let zero_commitment_row: |schema_method_validation|::CallingApplicationRow = |schema_method_validation|::CallingApplicationRow {
+        requirement_identity: 200u64,
+        abi_key: 66u64,
+        report_fingerprint: 33u64,
+        commitment_digest: 0u64,
+        promise_digest: 999u64
+    };
+    let empty_app: |schema_method_validation|::CallingApplicationRow = |schema_method_validation|::CallingApplicationRow {
+        requirement_identity: 0u64,
+        abi_key: 0u64,
+        report_fingerprint: 0u64,
+        commitment_digest: 0u64,
+        promise_digest: 0u64
+    };
+    let applications: [|schema_method_validation|::CallingApplicationRow; 8] = [
+        policy_one,
+        zero_commitment_row,
+        empty_app,
+        empty_app,
+        empty_app,
+        empty_app,
+        empty_app,
+        empty_app
+    ];
+    assert_true(!|schema_method_validation|::requirement_has_zero_calling_commitment(applications, 2u64, 100u64));
+    assert_true(|schema_method_validation|::requirement_has_zero_calling_commitment(applications, 2u64, 200u64));
+}
