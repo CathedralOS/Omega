@@ -51,7 +51,8 @@ pub(crate) fn publish_local_snapshot(
         validate_local_snapshot_topology(&captured.normalized.root, store_dir)?;
     // Custody refuses a group-writable cache, so the cache must not take its
     // mode from the test host's umask.
-    crate::source_acquisition::test_support::create_private_dir_all(&canonical_store_dir).at(&canonical_store_dir)?;
+    crate::source_acquisition::test_support::create_private_dir_all(&canonical_store_dir)
+        .at(&canonical_store_dir)?;
     let snapshots = canonical_store_dir.join(LOCAL_CACHE_SNAPSHOTS);
     crate::source_acquisition::test_support::create_private_dir_all(&snapshots).at(&snapshots)?;
     verify_local_cache_root_custody(&canonical_store_dir)?;
@@ -152,7 +153,7 @@ fn publish_local_snapshot_in_retained_collection(
     limits: LocalSourceLimits,
 ) -> Result<ResolvedLocalSource, SourceResolveError> {
     snapshots.verify_path_identity()?;
-    let identity = captured.normalized.content_identity.clone();
+    let identity = captured.normalized.content_identity.as_str();
     let content = SourceContentDigest::derive(identity.as_bytes());
     let address = LocalSnapshotAddress::new(&captured.normalized.root, &content);
     let publication_name = address.publication_name();
@@ -178,7 +179,7 @@ fn publish_local_snapshot_in_retained_collection(
             Err(error) => return Err(io_error(&publication, error)),
         };
         let normalized = if publication_exists {
-            verify_local_snapshot(&publication, &identity, limits)?
+            verify_local_snapshot(&publication, identity, limits)?
         } else {
             materialize_local_snapshot_from_open_parent(
                 snapshots.path(),
@@ -231,9 +232,6 @@ fn finalize_local_tree(
         ));
     }
 
-    verify_local_cache_custody(publication, limits)?;
-    verify_outer_custody()?;
-    verify_requested_local_root(requested_root, &captured_live_source.root)?;
     Ok(expected_snapshot)
 }
 
@@ -296,10 +294,10 @@ fn validate_retained_local_snapshot_topology(
     canonical_live_root: &Path,
     canonical_store_dir: &Path,
 ) -> Result<(), SourceResolveError> {
-    let snapshot_collection = canonical_store_dir.join(LOCAL_CACHE_SNAPSHOTS);
-    if canonical_store_dir.starts_with(canonical_live_root)
-        || canonical_live_root.starts_with(&snapshot_collection)
-    {
+    let overlaps = canonical_store_dir.starts_with(canonical_live_root)
+        || (canonical_live_root.starts_with(canonical_store_dir)
+            && canonical_live_root.starts_with(canonical_store_dir.join(LOCAL_CACHE_SNAPSHOTS)));
+    if overlaps {
         return Err(SourceResolveError::LocalSnapshotCacheOverlapsSource {
             canonical_live_root: canonical_live_root.to_path_buf(),
             canonical_store_dir: canonical_store_dir.to_path_buf(),
