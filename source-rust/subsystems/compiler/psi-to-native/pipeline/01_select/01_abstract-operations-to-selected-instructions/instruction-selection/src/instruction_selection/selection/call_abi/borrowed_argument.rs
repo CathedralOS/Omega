@@ -15,7 +15,7 @@ pub(crate) fn validate_borrowed_argument(
     site: semantic_vocabulary::InvocationSite,
     argument_index: usize,
 ) -> Option<()> {
-    super::input_site::use_cut(source, site)?;
+    let used = super::input_site::use_cut(source, site)?;
     let signature = source.structural.as_ref()?;
     let LegalizedScalarArgument::Structural {
         semantic,
@@ -48,7 +48,7 @@ pub(crate) fn validate_borrowed_argument(
         return validate_reference_argument(
             source,
             call,
-            site,
+            used,
             argument_index,
             semantic,
             target,
@@ -420,7 +420,7 @@ pub(crate) fn validate_borrowed_argument(
                     .is_some_and(|(actual, _)| actual == producer);
             if (storage_loan.is_none() && !home_view && !descriptor_home)
                 || *psi_operation != producer
-                || super::input_site::producer_before_use(source, producer, site).is_none()
+                || super::input_site::producer_before_cut(source, producer, used).is_none()
             {
                 return None;
             }
@@ -430,7 +430,7 @@ pub(crate) fn validate_borrowed_argument(
         } => {
             let (producer, _, _, _) = local?;
             if *psi_operation != producer
-                || super::input_site::producer_before_use(source, producer, site).is_none()
+                || super::input_site::producer_before_cut(source, producer, used).is_none()
             {
                 return None;
             }
@@ -484,7 +484,7 @@ pub(crate) fn validate_borrowed_argument(
 fn validate_reference_argument(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     call: &LegalizedScalarCall,
-    site: semantic_vocabulary::InvocationSite,
+    used: (semantic_vocabulary::BlockId, usize),
     argument_index: usize,
     semantic: &terminal_psi::StructuralArgument,
     target: &target_vocabulary::TargetStructuralArgument,
@@ -493,7 +493,7 @@ fn validate_reference_argument(
     if let target_vocabulary::TargetStructuralArgumentSource::StructuralHome { psi_operation } =
         target.source
     {
-        super::input_site::producer_before_use(source, psi_operation, site)?;
+        super::input_site::producer_before_cut(source, psi_operation, used)?;
     }
     crate::instruction_selection::selection::reference_input::borrowed_argument(
         source, semantic, target, indices,

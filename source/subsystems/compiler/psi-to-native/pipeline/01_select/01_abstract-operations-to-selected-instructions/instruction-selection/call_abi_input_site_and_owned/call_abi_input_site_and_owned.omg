@@ -1,0 +1,424 @@
+// 1:1 port of instruction-selection call ABI input-site lookup and owned structural
+// argument validation (`selection/call_abi/{input_site.rs,owned_argument.rs}`) with
+// single-pass cleanup/no-normal lookup and precomputed `use_cut` reuse.
+
+public const SITE_OPERATION: u64 = 0u64;
+public const SITE_INVOKE_NO_NORMAL: u64 = 1u64;
+public const SITE_CLEANUP: u64 = 2u64;
+public const SITE_EXTERNAL_COMPLETION: u64 = 3u64;
+
+public const TERM_OTHER: u64 = 0u64;
+public const TERM_INVOKE_NO_NORMAL: u64 = 1u64;
+public const TERM_EXTERNAL_COMPLETION: u64 = 2u64;
+
+public const INSTALL_ROLE_VALIDATE: u64 = 0u64;
+public const INSTALL_ROLE_WORK: u64 = 1u64;
+
+public const OP_KIND_OTHER: u64 = 0u64;
+public const OP_KIND_INSTALL_STATIC_INTERRUPT: u64 = 1u64;
+public const OP_KIND_TRIVIAL_AFFINE_LOCAL: u64 = 2u64;
+
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED: u64 = 1u64;
+public const ACCESS_MUTABLE: u64 = 2u64;
+
+public data BlockSpec [copy] {
+    block_id: u64;
+    instr_len: u64;
+    term_kind: u64;
+    term_edge: u64;
+    term_call_id: u64;
+    term_declared_result_id: u64;
+}
+
+public data OpEntry [copy] {
+    block_id: u64;
+    position: u64;
+    operation_id: u64;
+    op_kind: u64;
+    place_id: u64;
+    structural_type_id: u64;
+}
+
+public data CleanupEntry [copy] {
+    block_id: u64;
+    block_instr_len: u64;
+    edge_id: u64;
+    action_ordinal: u64;
+    call_id: u64;
+}
+
+public data UseCutResult [copy] {
+    found: bool;
+    block_id: u64;
+    position: u64;
+}
+
+public data ProducerResult [copy] {
+    found: bool;
+    block_id: u64;
+    position: u64;
+    op_kind: u64;
+    place_id: u64;
+    structural_type_id: u64;
+}
+
+public data SingleIdResult [copy] {
+    found: bool;
+    id: u64;
+}
+
+public data OwnedArgHeaderSpec [copy] {
+    semantic_access: u64;
+    target_access: u64;
+    semantic_place: u64;
+    target_place: u64;
+    paths_match: bool;
+    selected_type: u64;
+    target_type: u64;
+    shape_matches: bool;
+    dest_shape_matches: bool;
+    source_offset_matches: bool;
+    indices_match: bool;
+    has_fixed_array_length: bool;
+    has_element_stride: bool;
+    owned_placement_valid: bool;
+}
+
+machine find_op_cut_loop(
+    ops: @[OpEntry],
+    idx: u64,
+    target_op: u64,
+    found_count: u64,
+    found_block: u64,
+    found_pos: u64
+) -> UseCutResult
+    requires idx <= ops.length
+    terminates by ops.length - idx
+{
+    match idx >= ops.length {
+        true -> UseCutResult {
+                found: found_count == 1u64,
+                block_id: found_block,
+                position: found_pos
+            },
+        false -> {
+            let e: OpEntry = ops[idx];
+            match e.operation_id == target_op {
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_op_cut_loop(ops, idx + 1u64, target_op, 1u64, e.block_id, e.position),
+                        false -> UseCutResult { found: false, block_id: 0u64, position: 0u64 }
+                    },
+                false -> find_op_cut_loop(ops, idx + 1u64, target_op, found_count, found_block, found_pos)
+            }
+        }
+    }
+}
+
+machine find_term_cut_loop(
+    blocks: @[BlockSpec],
+    idx: u64,
+    want_term_kind: u64,
+    target_edge: u64,
+    found_count: u64,
+    found_block: u64,
+    found_pos: u64
+) -> UseCutResult
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    match idx >= blocks.length {
+        true -> UseCutResult {
+                found: found_count == 1u64,
+                block_id: found_block,
+                position: found_pos
+            },
+        false -> {
+            let b: BlockSpec = blocks[idx];
+            match b.term_kind == want_term_kind && b.term_edge == target_edge {
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_term_cut_loop(blocks, idx + 1u64, want_term_kind, target_edge, 1u64, b.block_id, b.instr_len),
+                        false -> UseCutResult { found: false, block_id: 0u64, position: 0u64 }
+                    },
+                false -> find_term_cut_loop(blocks, idx + 1u64, want_term_kind, target_edge, found_count, found_block, found_pos)
+            }
+        }
+    }
+}
+
+machine find_cleanup_cut_loop(
+    cleanups: @[CleanupEntry],
+    idx: u64,
+    target_edge: u64,
+    action_ordinal: u64,
+    found_count: u64,
+    found_block: u64,
+    found_pos: u64
+) -> UseCutResult
+    requires idx <= cleanups.length
+    terminates by cleanups.length - idx
+{
+    match idx >= cleanups.length {
+        true -> UseCutResult {
+                found: found_count == 1u64,
+                block_id: found_block,
+                position: found_pos
+            },
+        false -> {
+            let c: CleanupEntry = cleanups[idx];
+            match c.edge_id == target_edge && c.action_ordinal == action_ordinal {
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_cleanup_cut_loop(cleanups, idx + 1u64, target_edge, action_ordinal, 1u64, c.block_id, c.block_instr_len),
+                        false -> UseCutResult { found: false, block_id: 0u64, position: 0u64 }
+                    },
+                false -> find_cleanup_cut_loop(cleanups, idx + 1u64, target_edge, action_ordinal, found_count, found_block, found_pos)
+            }
+        }
+    }
+}
+
+public machine find_use_cut(
+    blocks: @[BlockSpec],
+    ops: @[OpEntry],
+    cleanups: @[CleanupEntry],
+    site_kind: u64,
+    target_id: u64,
+    action_ordinal: u64
+) -> UseCutResult {
+    match site_kind == SITE_OPERATION {
+        true -> find_op_cut_loop(ops, 0u64, target_id, 0u64, 0u64, 0u64),
+        false ->
+            match site_kind == SITE_INVOKE_NO_NORMAL {
+                true -> find_term_cut_loop(blocks, 0u64, TERM_INVOKE_NO_NORMAL, target_id, 0u64, 0u64, 0u64),
+                false ->
+                    match site_kind == SITE_CLEANUP {
+                        true -> find_cleanup_cut_loop(cleanups, 0u64, target_id, action_ordinal, 0u64, 0u64, 0u64),
+                        false ->
+                            match site_kind == SITE_EXTERNAL_COMPLETION {
+                                true -> find_term_cut_loop(blocks, 0u64, TERM_EXTERNAL_COMPLETION, target_id, 0u64, 0u64, 0u64),
+                                false -> UseCutResult { found: false, block_id: 0u64, position: 0u64 }
+                            }
+                    }
+            }
+    }
+}
+
+machine find_producer_loop(
+    ops: @[OpEntry],
+    idx: u64,
+    producer_op: u64,
+    used_block: u64,
+    used_pos: u64,
+    found_count: u64,
+    found_entry: OpEntry
+) -> ProducerResult
+    requires idx <= ops.length
+    terminates by ops.length - idx
+{
+    match idx >= ops.length {
+        true ->
+            match found_count == 1u64 && !(found_entry.block_id == used_block && found_entry.position >= used_pos) {
+                true ->
+                    ProducerResult {
+                        found: true,
+                        block_id: found_entry.block_id,
+                        position: found_entry.position,
+                        op_kind: found_entry.op_kind,
+                        place_id: found_entry.place_id,
+                        structural_type_id: found_entry.structural_type_id
+                    },
+                false -> ProducerResult {
+                        found: false,
+                        block_id: 0u64,
+                        position: 0u64,
+                        op_kind: 0u64,
+                        place_id: 0u64,
+                        structural_type_id: 0u64
+                    }
+            },
+        false -> {
+            let e: OpEntry = ops[idx];
+            match e.operation_id == producer_op {
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_producer_loop(ops, idx + 1u64, producer_op, used_block, used_pos, 1u64, e),
+                        false -> ProducerResult {
+                                found: false,
+                                block_id: 0u64,
+                                position: 0u64,
+                                op_kind: 0u64,
+                                place_id: 0u64,
+                                structural_type_id: 0u64
+                            }
+                    },
+                false -> find_producer_loop(ops, idx + 1u64, producer_op, used_block, used_pos, found_count, found_entry)
+            }
+        }
+    }
+}
+
+// Precomputed `use_cut` reuse: callers resolve `use_cut` once per call site instead of
+// rescanning all blocks for every structural argument.
+public machine find_producer_before_cut(
+    ops: @[OpEntry],
+    producer_op: u64,
+    used_block: u64,
+    used_pos: u64
+) -> ProducerResult {
+    let empty: OpEntry = OpEntry {
+        block_id: 0u64,
+        position: 0u64,
+        operation_id: 0u64,
+        op_kind: 0u64,
+        place_id: 0u64,
+        structural_type_id: 0u64
+    };
+    find_producer_loop(ops, 0u64, producer_op, used_block, used_pos, 0u64, empty)
+}
+
+machine find_cleanup_call_loop(
+    cleanups: @[CleanupEntry],
+    idx: u64,
+    target_edge: u64,
+    action_ordinal: u64,
+    found_count: u64,
+    found_call: u64
+) -> SingleIdResult
+    requires idx <= cleanups.length
+    terminates by cleanups.length - idx
+{
+    match idx >= cleanups.length {
+        true -> SingleIdResult { found: found_count == 1u64, id: found_call },
+        false -> {
+            let c: CleanupEntry = cleanups[idx];
+            match c.edge_id == target_edge && c.action_ordinal == action_ordinal {
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_cleanup_call_loop(cleanups, idx + 1u64, target_edge, action_ordinal, 1u64, c.call_id),
+                        false -> SingleIdResult { found: false, id: 0u64 }
+                    },
+                false -> find_cleanup_call_loop(cleanups, idx + 1u64, target_edge, action_ordinal, found_count, found_call)
+            }
+        }
+    }
+}
+
+// Single-pass unique cleanup call lookup (replaces use_cut + source.block + second scan).
+public machine find_cleanup_call_single_pass(
+    cleanups: @[CleanupEntry],
+    target_edge: u64,
+    action_ordinal: u64
+) -> SingleIdResult {
+    find_cleanup_call_loop(cleanups, 0u64, target_edge, action_ordinal, 0u64, 0u64)
+}
+
+machine find_no_normal_loop(
+    blocks: @[BlockSpec],
+    idx: u64,
+    target_edge: u64,
+    expected_call_id: u64,
+    found_count: u64,
+    found_result_id: u64,
+    call_matches: bool
+) -> SingleIdResult
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    match idx >= blocks.length {
+        true -> SingleIdResult {
+                found: found_count == 1u64 && call_matches,
+                id: found_result_id
+            },
+        false -> {
+            let b: BlockSpec = blocks[idx];
+            match b.term_kind == TERM_INVOKE_NO_NORMAL && b.term_edge == target_edge {
+                true ->
+                    match found_count == 0u64 {
+                        true ->
+                            find_no_normal_loop(
+                                blocks,
+                                idx + 1u64,
+                                target_edge,
+                                expected_call_id,
+                                1u64,
+                                b.term_declared_result_id,
+                                b.term_call_id == expected_call_id
+                            ),
+                        false -> SingleIdResult { found: false, id: 0u64 }
+                    },
+                false -> find_no_normal_loop(blocks, idx + 1u64, target_edge, expected_call_id, found_count, found_result_id, call_matches)
+            }
+        }
+    }
+}
+
+// Single-pass unique InvokeNoNormal declared-result lookup.
+public machine find_no_normal_result_single_pass(
+    blocks: @[BlockSpec],
+    target_edge: u64,
+    expected_call_id: u64
+) -> SingleIdResult {
+    find_no_normal_loop(blocks, 0u64, target_edge, expected_call_id, 0u64, 0u64, false)
+}
+
+public machine installation_call_slot(
+    op_kind: u64,
+    role: u64
+) -> SingleIdResult {
+    match op_kind != OP_KIND_INSTALL_STATIC_INTERRUPT {
+        true -> SingleIdResult { found: false, id: 0u64 },
+        false ->
+            match role == INSTALL_ROLE_VALIDATE {
+                true -> SingleIdResult { found: true, id: 0u64 },
+                false ->
+                    match role == INSTALL_ROLE_WORK {
+                        true -> SingleIdResult { found: true, id: 1u64 },
+                        false -> SingleIdResult { found: false, id: 0u64 }
+                    }
+            }
+    }
+}
+
+public machine validate_owned_argument_header(
+    spec: OwnedArgHeaderSpec
+) -> bool {
+    spec.semantic_access == ACCESS_OWNED && spec.target_access == ACCESS_OWNED && spec.target_place == spec.semantic_place && spec.paths_match
+        && spec.selected_type == spec.target_type && spec.shape_matches && spec.dest_shape_matches && spec.source_offset_matches && spec.indices_match
+        && !spec.has_fixed_array_length && !spec.has_element_stride && spec.owned_placement_valid
+}
+
+public machine validate_owned_trivial_affine_home(
+    producer: ProducerResult,
+    semantic_place: u64,
+    root_type: u64,
+    path_is_empty: bool,
+    shape_byte_size: u64
+) -> bool {
+    producer.found && producer.op_kind == OP_KIND_TRIVIAL_AFFINE_LOCAL && producer.place_id == semantic_place && producer.structural_type_id == root_type
+        && path_is_empty && shape_byte_size == 0u64
+}
+
+public machine validate_owned_block_parameter_source(
+    unique_arrival: bool,
+    target_block: u64,
+    owner_block: u64,
+    entry_block: u64,
+    target_place: u64,
+    semantic_place: u64,
+    param_access: u64,
+    param_type: u64,
+    root_type: u64,
+    path_is_empty: bool,
+    has_qualifications: bool,
+    declared_block_param: bool
+) -> bool {
+    unique_arrival && target_block == owner_block && target_block != entry_block && target_place == semantic_place && param_access == ACCESS_OWNED
+        && param_type == root_type && (path_is_empty || !has_qualifications) && declared_block_param
+}

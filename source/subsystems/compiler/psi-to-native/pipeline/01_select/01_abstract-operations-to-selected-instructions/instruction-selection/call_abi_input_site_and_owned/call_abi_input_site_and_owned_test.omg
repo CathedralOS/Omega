@@ -1,0 +1,168 @@
+use call_abi_input_site_and_owned.omg as ci;
+
+public trait CallAbiInputSiteAndOwnedTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_use_cut_producer_and_single_pass_lookups()
+    satisfies CallAbiInputSiteAndOwnedTests::run
+    crashes? Trap
+{
+    let blocks: [|ci|::BlockSpec; 2] = [
+        |ci|::BlockSpec {
+            block_id: 0u64,
+            instr_len: 3u64,
+            term_kind: |ci|::TERM_INVOKE_NO_NORMAL,
+            term_edge: 10u64,
+            term_call_id: 77u64,
+            term_declared_result_id: 500u64
+        },
+        |ci|::BlockSpec {
+            block_id: 1u64,
+            instr_len: 2u64,
+            term_kind: |ci|::TERM_EXTERNAL_COMPLETION,
+            term_edge: 11u64,
+            term_call_id: 0u64,
+            term_declared_result_id: 0u64
+        }
+    ];
+    let ops: [|ci|::OpEntry; 3] = [
+        |ci|::OpEntry {
+            block_id: 0u64,
+            position: 0u64,
+            operation_id: 1u64,
+            op_kind: |ci|::OP_KIND_TRIVIAL_AFFINE_LOCAL,
+            place_id: 40u64,
+            structural_type_id: 8u64
+        },
+        |ci|::OpEntry {
+            block_id: 0u64,
+            position: 2u64,
+            operation_id: 2u64,
+            op_kind: |ci|::OP_KIND_OTHER,
+            place_id: 0u64,
+            structural_type_id: 0u64
+        },
+        |ci|::OpEntry {
+            block_id: 1u64,
+            position: 1u64,
+            operation_id: 3u64,
+            op_kind: |ci|::OP_KIND_INSTALL_STATIC_INTERRUPT,
+            place_id: 0u64,
+            structural_type_id: 0u64
+        }
+    ];
+    let cleanups: [|ci|::CleanupEntry; 2] = [
+        |ci|::CleanupEntry {
+            block_id: 0u64,
+            block_instr_len: 3u64,
+            edge_id: 10u64,
+            action_ordinal: 0u64,
+            call_id: 88u64
+        },
+        |ci|::CleanupEntry {
+            block_id: 0u64,
+            block_instr_len: 3u64,
+            edge_id: 10u64,
+            action_ordinal: 1u64,
+            call_id: 89u64
+        }
+    ];
+
+    let op_cut: |ci|::UseCutResult = |ci|::find_use_cut(@blocks[..], @ops[..], @cleanups[..], |ci|::SITE_OPERATION, 2u64, 0u64);
+    assert_true(op_cut.found);
+    assert_true(op_cut.block_id == 0u64 && op_cut.position == 2u64);
+
+    // Producer op 1 at (0, 0) strictly precedes op 2 at (0, 2); op 2 itself does not.
+    let prod_ok: |ci|::ProducerResult = |ci|::find_producer_before_cut(@ops[..], 1u64, op_cut.block_id, op_cut.position);
+    assert_true(prod_ok.found);
+    assert_true(prod_ok.op_kind == |ci|::OP_KIND_TRIVIAL_AFFINE_LOCAL);
+    let prod_self: |ci|::ProducerResult = |ci|::find_producer_before_cut(@ops[..], 2u64, op_cut.block_id, op_cut.position);
+    assert_true(!prod_self.found);
+
+    // Single-pass cleanup call lookup & InvokeNoNormal result lookup.
+    let cln: |ci|::SingleIdResult = |ci|::find_cleanup_call_single_pass(@cleanups[..], 10u64, 1u64);
+    assert_true(cln.found && cln.id == 89u64);
+    let nn_ok: |ci|::SingleIdResult = |ci|::find_no_normal_result_single_pass(@blocks[..], 10u64, 77u64);
+    assert_true(nn_ok.found && nn_ok.id == 500u64);
+    let nn_bad: |ci|::SingleIdResult = |ci|::find_no_normal_result_single_pass(@blocks[..], 10u64, 99u64);
+    assert_true(!nn_bad.found);
+
+    // Installation call slot mapping.
+    let val_slot: |ci|::SingleIdResult = |ci|::installation_call_slot(|ci|::OP_KIND_INSTALL_STATIC_INTERRUPT, |ci|::INSTALL_ROLE_VALIDATE);
+    let wrk_slot: |ci|::SingleIdResult = |ci|::installation_call_slot(|ci|::OP_KIND_INSTALL_STATIC_INTERRUPT, |ci|::INSTALL_ROLE_WORK);
+    assert_true(val_slot.found && val_slot.id == 0u64);
+    assert_true(wrk_slot.found && wrk_slot.id == 1u64);
+}
+
+public machine test_owned_argument_header_and_sources()
+    satisfies CallAbiInputSiteAndOwnedTests::run
+    crashes? Trap
+{
+    let header_ok: |ci|::OwnedArgHeaderSpec = |ci|::OwnedArgHeaderSpec {
+        semantic_access: |ci|::ACCESS_OWNED,
+        target_access: |ci|::ACCESS_OWNED,
+        semantic_place: 40u64,
+        target_place: 40u64,
+        paths_match: true,
+        selected_type: 8u64,
+        target_type: 8u64,
+        shape_matches: true,
+        dest_shape_matches: true,
+        source_offset_matches: true,
+        indices_match: true,
+        has_fixed_array_length: false,
+        has_element_stride: false,
+        owned_placement_valid: true
+    };
+    assert_true(|ci|::validate_owned_argument_header(header_ok));
+
+    let header_bad: |ci|::OwnedArgHeaderSpec = |ci|::OwnedArgHeaderSpec {
+        semantic_access: |ci|::ACCESS_OWNED,
+        target_access: |ci|::ACCESS_OWNED,
+        semantic_place: 40u64,
+        target_place: 40u64,
+        paths_match: true,
+        selected_type: 8u64,
+        target_type: 8u64,
+        shape_matches: true,
+        dest_shape_matches: true,
+        source_offset_matches: true,
+        indices_match: true,
+        has_fixed_array_length: true,
+        has_element_stride: false,
+        owned_placement_valid: true
+    };
+    assert_true(!|ci|::validate_owned_argument_header(header_bad));
+
+    let trivial_prod: |ci|::ProducerResult = |ci|::ProducerResult {
+        found: true,
+        block_id: 0u64,
+        position: 0u64,
+        op_kind: |ci|::OP_KIND_TRIVIAL_AFFINE_LOCAL,
+        place_id: 40u64,
+        structural_type_id: 8u64
+    };
+    assert_true(|ci|::validate_owned_trivial_affine_home(trivial_prod, 40u64, 8u64, true, 0u64));
+    assert_true(!|ci|::validate_owned_trivial_affine_home(trivial_prod, 40u64, 8u64, true, 8u64));
+
+    // Owned block parameter rejected on entry block or non-empty path with qualifications.
+    assert_true(|ci|::validate_owned_block_parameter_source(true, 2u64, 2u64, 0u64, 40u64, 40u64, |ci|::ACCESS_OWNED, 8u64, 8u64, true, true, true));
+    assert_true(!|ci|::validate_owned_block_parameter_source(true, 0u64, 0u64, 0u64, 40u64, 40u64, |ci|::ACCESS_OWNED, 8u64, 8u64, true, false, true));
+    assert_true(!|ci|::validate_owned_block_parameter_source(true, 2u64, 2u64, 0u64, 40u64, 40u64, |ci|::ACCESS_OWNED, 8u64, 8u64, false, true, true));
+}

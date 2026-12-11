@@ -1,0 +1,8 @@
+use call_abi_input_site_and_owned_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "call_abi_input_site_and_owned" };
+    _ = builder.tests.group::<|tests|::CallAbiInputSiteAndOwnedTests::run>();
+}
