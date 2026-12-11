@@ -10,7 +10,7 @@ mod sections;
 
 use crate::final_image::{FinalImage, FinalImageMemory};
 use crate::symbols::final_image_symbol_handle;
-use native_object::{ObjectPlan, RelocationPlan, SectionKind, SymbolKind};
+use native_object::{ObjectPlan, RelocationPlan, SectionKind, SymbolKind, SymbolSection};
 use target::NativeTarget;
 
 pub struct FinalImageInput<'a, Imports = &'a machine_code::import_code::EncodedImportProgram> {
@@ -36,35 +36,98 @@ pub fn build_final_image(input: FinalImageInput<'_>) -> FinalImage {
 
 impl FinalImageInput<'_, machine_code::import_code::EncodedImportProgram> {
     pub fn into_image(self) -> FinalImage {
-        let import_count = self
-            .object
-            .layout
-            .symbols
-            .iter()
-            .filter(|(_, symbol)| symbol.kind == SymbolKind::Import)
-            .count();
+        let mut import_count = 0usize;
+        let mut executable_region_count = 0usize;
+        for (_, symbol) in self.object.layout.symbols.iter() {
+            if symbol.kind == SymbolKind::Import {
+                import_count += 1;
+            } else if symbol.section == SymbolSection::Section(SectionKind::Text) {
+                executable_region_count += 1;
+            }
+        }
+        let (bss_size, bss_alignment) = sections::bss_layout(self.object);
+        let relocation_count = self.relocations.record_count();
         let mut image = FinalImage::with_capacity(
             self.target,
             FinalImageMemory {
                 text: self.text_bytes.to_vec(),
                 data: self.data_bytes.to_vec(),
-                bss_size: sections::section_size(self.object, SectionKind::Bss),
-                bss_alignment: sections::section_alignment(self.object, SectionKind::Bss),
+                bss_size,
+                bss_alignment,
             },
             final_image_symbol_handle(self.object.layout.entry_symbol),
             self.object.layout.symbols.len(),
             import_count,
-            self.relocations.record_count(),
+            relocation_count,
         );
 
         image.import_program = self.import_program;
-        copies::copy_object_symbols(&mut image, self.object);
-        copies::copy_object_executable_regions(&mut image, self.object);
-        copies::copy_object_function_unwinds(&mut image, self.object);
+        copies::copy_object_symbols_and_executable_regions(
+            &mut image,
+            self.object,
+            executable_region_count,
+        );
+        if !self.object.layout.function_unwinds.is_empty() {
+            copies::copy_object_function_unwinds(&mut image, self.object);
+        }
         copies::copy_object_data_regions(&mut image);
-        copies::copy_object_imports(&mut image, self.object);
-        copies::copy_object_relocations(&mut image, self.relocations);
+        if import_count > 0 {
+            copies::copy_object_imports(&mut image, self.object);
+        }
+        if relocation_count > 0 {
+            copies::copy_object_relocations(&mut image, self.relocations);
+        }
 
         image
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use machine_code::import_code::EncodedImportProgram;
+    use native_object::{SectionPlan, SymbolPlan};
+    use target::NativeTarget;
+
+    #[test]
+    fn builder_copies_bss_layout_and_skips_empty_tables() {
+        let target = NativeTarget::linux_x64();
+        let mut object = ObjectPlan::with_capacity(target, 2, 2);
+        object.layout.sections.insert(SectionPlan {
+            kind: SectionKind::Text,
+            size: 16,
+            alignment: 16,
+        });
+        object.layout.sections.insert(SectionPlan {
+            kind: SectionKind::Bss,
+            size: 64,
+            alignment: 32,
+        });
+        let entry = object.layout.symbols.insert(SymbolPlan {
+            name: "main".to_owned(),
+            section: SymbolSection::Section(SectionKind::Text),
+            offset: 0,
+            size: 16,
+            kind: SymbolKind::Function,
+        });
+        object.layout.entry_symbol = entry;
+        let relocations = RelocationPlan::with_target(target);
+        let imports = EncodedImportProgram::empty(target);
+
+        let image = build_final_image(FinalImageInput {
+            target,
+            import_program: &imports,
+            object: &object,
+            relocations: &relocations,
+            text_bytes: &[0x90; 16],
+            data_bytes: &[],
+        });
+        assert_eq!(image.memory.bss_size, 64);
+        assert_eq!(image.memory.bss_alignment, 32);
+        assert_eq!(image.symbol_table.symbols.len(), 1);
+        assert_eq!(image.symbol_table.imports.len(), 0);
+        assert_eq!(image.executable_regions.len(), 1);
+        assert_eq!(image.executable_regions[0].symbol, "main");
+        assert_eq!(image.relocation_table.relocations.len(), 0);
     }
 }

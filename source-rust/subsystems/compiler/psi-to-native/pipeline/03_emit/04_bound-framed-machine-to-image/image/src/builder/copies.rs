@@ -7,51 +7,50 @@ use crate::symbols::{final_image_section, final_image_symbol_handle};
 use arena::Handle;
 use native_object::{ObjectPlan, RelocationPlan, SectionKind, SymbolKind, SymbolSection};
 
-pub(super) fn copy_object_symbols(image: &mut FinalImage, object: &ObjectPlan) {
+pub(super) fn copy_object_symbols_and_executable_regions(
+    image: &mut FinalImage,
+    object: &ObjectPlan,
+    executable_region_count: usize,
+) {
+    if executable_region_count > 0 {
+        image.executable_regions.reserve(executable_region_count);
+    }
+    let executable_regions = &mut image.executable_regions;
     image
         .symbol_table
         .symbols
-        .insert_many(
-            object
-                .layout
-                .symbols
-                .iter()
-                .map(|(_, symbol)| FinalImageSymbol {
-                    name: symbol.name.clone(),
-                    section: final_image_section(symbol.section),
-                    offset: symbol.offset,
-                    size: symbol.size,
-                    kind: symbol.kind,
-                }),
-        );
-}
-
-pub(super) fn copy_object_executable_regions(image: &mut FinalImage, object: &ObjectPlan) {
-    image.executable_regions.extend(
-        object
-            .layout
-            .symbols
-            .iter()
-            .filter(|(_, symbol)| symbol.section == SymbolSection::Section(SectionKind::Text))
-            .filter_map(|(_, symbol)| {
+        .insert_many(object.layout.symbols.iter().map(|(_, symbol)| {
+            if symbol.section == SymbolSection::Section(SectionKind::Text) {
                 let origin = match symbol.kind {
-                    SymbolKind::Function => FinalExecutableRegionOrigin::CompilerFunction,
-                    SymbolKind::Object => FinalExecutableRegionOrigin::CompilerReadOnlyData,
-                    SymbolKind::Import => return None,
+                    SymbolKind::Function => Some(FinalExecutableRegionOrigin::CompilerFunction),
+                    SymbolKind::Object => Some(FinalExecutableRegionOrigin::CompilerReadOnlyData),
+                    SymbolKind::Import => None,
                 };
-                Some(FinalExecutableRegion {
-                    origin,
-                    section_offset: symbol.offset,
-                    byte_count: symbol.size,
-                    symbol: symbol.name.clone(),
-                    footprint: None,
-                    entry_effects: None,
-                })
-            }),
-    );
+                if let Some(origin) = origin {
+                    executable_regions.push(FinalExecutableRegion {
+                        origin,
+                        section_offset: symbol.offset,
+                        byte_count: symbol.size,
+                        symbol: symbol.name.clone(),
+                        footprint: None,
+                        entry_effects: None,
+                    });
+                }
+            }
+            FinalImageSymbol {
+                name: symbol.name.clone(),
+                section: final_image_section(symbol.section),
+                offset: symbol.offset,
+                size: symbol.size,
+                kind: symbol.kind,
+            }
+        }));
 }
 
 pub(super) fn copy_object_function_unwinds(image: &mut FinalImage, object: &ObjectPlan) {
+    image
+        .function_unwinds
+        .reserve(object.layout.function_unwinds.len());
     image
         .function_unwinds
         .extend(
@@ -80,6 +79,20 @@ pub(super) fn copy_object_data_regions(image: &mut FinalImage) {
 
 pub(super) fn copy_object_imports(image: &mut FinalImage, object: &ObjectPlan) {
     let normalized = &object.layout.normalized_imports;
+    if normalized.is_empty() {
+        image.symbol_table.imports.insert_many(
+            object
+                .layout
+                .symbols
+                .iter()
+                .filter(|(_, symbol)| symbol.kind == SymbolKind::Import)
+                .map(|(symbol_handle, _)| FinalImageImport {
+                    symbol_handle: final_image_symbol_handle(symbol_handle),
+                    import: FinalImageImportPlan::None,
+                }),
+        );
+        return;
+    }
     let max_slot = normalized
         .iter()
         .filter(|import| import.symbol.is_valid())

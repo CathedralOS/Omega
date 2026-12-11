@@ -19,6 +19,9 @@ pub fn apply_relocations(
     layout: &FinalImageLayout,
     output_name: &str,
 ) -> Result<(), Diagnostic> {
+    if image.relocation_table.relocations.is_empty() {
+        return Ok(());
+    }
     let architecture = image.target.architecture;
     let isa = architecture_name(architecture);
     for (_, relocation) in image.relocation_table.relocations.iter() {
