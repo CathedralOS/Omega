@@ -26,11 +26,12 @@ fn invalid(target: target::NativeTarget) -> Diagnostic {
     .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
 }
 
-fn place(
+fn place_with(
     target: target::NativeTarget,
     layout: &HostedStackLayout,
     existing_bss: u64,
-) -> Result<(HostedEntryPartitions, Vec<PrivateRamPlacement>), Diagnostic> {
+    mut record: impl FnMut(PrivateRamPlacement),
+) -> Result<HostedEntryPartitions, Diagnostic> {
     let invalid = || invalid(target);
     let saved_continuation_offset = existing_bss
         .checked_next_multiple_of(16)
@@ -42,7 +43,6 @@ fn place(
         .checked_add(layout.stack_byte_count)
         .ok_or_else(invalid)?;
     let mut end_offset = allocation_offset;
-    let mut placements = Vec::with_capacity(layout.private_ram.len());
     for extent in &layout.private_ram {
         if !extent.alignment.is_power_of_two() {
             return Err(invalid());
@@ -56,22 +56,31 @@ fn place(
         end_offset = header_offset
             .checked_add(extent.observation_header_bytes)
             .ok_or_else(invalid)?;
-        placements.push(PrivateRamPlacement {
+        record(PrivateRamPlacement {
             offset,
             header_offset,
             end: end_offset,
         });
     }
-    Ok((
-        HostedEntryPartitions {
-            saved_continuation_offset,
-            stack_offset,
-            stack_byte_count: layout.stack_byte_count,
-            allocation_offset,
-            end_offset,
-        },
-        placements,
-    ))
+    Ok(HostedEntryPartitions {
+        saved_continuation_offset,
+        stack_offset,
+        stack_byte_count: layout.stack_byte_count,
+        allocation_offset,
+        end_offset,
+    })
+}
+
+fn place(
+    target: target::NativeTarget,
+    layout: &HostedStackLayout,
+    existing_bss: u64,
+) -> Result<(HostedEntryPartitions, Vec<PrivateRamPlacement>), Diagnostic> {
+    let mut placements = Vec::with_capacity(layout.private_ram.len());
+    let partitions = place_with(target, layout, existing_bss, |placement| {
+        placements.push(placement);
+    })?;
+    Ok((partitions, placements))
 }
 
 pub(super) fn partitions(
@@ -79,7 +88,7 @@ pub(super) fn partitions(
     layout: &HostedStackLayout,
     existing_bss: u64,
 ) -> Result<HostedEntryPartitions, Diagnostic> {
-    place(target, layout, existing_bss).map(|(partitions, _)| partitions)
+    place_with(target, layout, existing_bss, |_| {})
 }
 
 pub(crate) struct HostedEntryStorage {
@@ -144,8 +153,8 @@ pub(crate) fn provision(
         16,
     )?;
     let stack_top = symbol_at("omega_hosted_stack_top", partitions.allocation_offset, 0)?;
-    let mut private_ram = Vec::new();
-    let mut observation_headers = Vec::new();
+    let mut private_ram = Vec::with_capacity(placements.len());
+    let mut observation_headers = Vec::with_capacity(placements.len());
     for (index, placement) in placements.iter().enumerate() {
         private_ram.push(symbol_at(
             &format!("omega_hosted_private_entry_ram_{index}"),
@@ -202,17 +211,15 @@ pub(crate) fn validate_partitions(
         return Err(invalid());
     }
     let bss = output.final_image_layout.bss_address;
-    for (offset, alignment) in [
-        (partitions.saved_continuation_offset, 16u64),
-        (partitions.stack_offset, 16),
-        (stack_end, 16),
-        (partitions.allocation_offset, 16),
+    for offset in [
+        partitions.saved_continuation_offset,
+        partitions.stack_offset,
+        partitions.allocation_offset,
     ] {
-        if !alignment.is_power_of_two()
-            || !bss
-                .checked_add(offset)
-                .ok_or_else(invalid)?
-                .is_multiple_of(alignment)
+        if !bss
+            .checked_add(offset)
+            .ok_or_else(invalid)?
+            .is_multiple_of(16)
         {
             return Err(invalid());
         }
