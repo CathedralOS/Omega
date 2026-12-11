@@ -5,8 +5,7 @@
 
 use package_compilation::build_declarations::BUILD_MODULE_NAME;
 use syntax_trees::SyntaxTrees;
-use syntax_trees::expression::TableCallExpression;
-use syntax_trees::expression::{ExpressionHandle, ExpressionNode};
+use syntax_trees::expression::{ExpressionHandle, TableCallExpression};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DirectBuildCallError {
@@ -22,7 +21,7 @@ pub(crate) fn direct_build_call_operands<'syntax>(
     receiver_name: &str,
 ) -> Result<&'syntax [ExpressionHandle], DirectBuildCallError> {
     if !call.target_is_static
-        || !matches!(syntax_trees.expression_identifier_path(call.receiver).as_deref(), Some([owner]) if owner.as_str(syntax_trees) == BUILD_MODULE_NAME)
+        || super::expression_owner(syntax_trees, call.receiver) != Some(BUILD_MODULE_NAME)
     {
         return Err(DirectBuildCallError::WrongReceiver);
     }
@@ -36,9 +35,7 @@ pub(crate) fn direct_build_call_operands<'syntax>(
     let Some((builder, operands)) = operands.split_first() else {
         return Err(DirectBuildCallError::WrongArguments);
     };
-    if !matches!(syntax_trees.expressions.expression(*builder), ExpressionNode::Name { members: path, application: path_application }
-        if path_application.is_none() && matches!(syntax_trees.expressions.identifier_path_members(path.to_owned()), [name] if name.as_str(syntax_trees) == receiver_name))
-    {
+    if super::expression_owner(syntax_trees, *builder) != Some(receiver_name) {
         return Err(DirectBuildCallError::WrongReceiver);
     }
     Ok(operands)
