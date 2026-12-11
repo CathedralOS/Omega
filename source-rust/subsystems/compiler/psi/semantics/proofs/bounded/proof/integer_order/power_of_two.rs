@@ -4,6 +4,7 @@ use super::ProofError;
 use super::integer_math_normalization::lift_fixed_integer_relation;
 
 /// `1 << count`.
+#[cfg(test)]
 pub(crate) fn power(count: IntegerMathTerm) -> IntegerMathTerm {
     IntegerMathTerm::ShiftLeft {
         value: Box::new(IntegerMathTerm::literal(IntegerValue::Unsigned(1))),
@@ -12,10 +13,13 @@ pub(crate) fn power(count: IntegerMathTerm) -> IntegerMathTerm {
 }
 
 pub(crate) fn check(order: &Proposition, conclusion: &Proposition) -> Result<(), ProofError> {
-    let lifted = lift_fixed_integer_relation(order);
+    let lifted;
     let Some(Proposition::IntegerMathLessOrEqual(low, high)) = (match order {
         Proposition::IntegerMathLessOrEqual(..) => Some(order),
-        _ => lifted.as_ref(),
+        _ => {
+            lifted = lift_fixed_integer_relation(order);
+            lifted.as_ref()
+        }
     }) else {
         return Err(ProofError::RulePremiseMismatch("power-of-two order"));
     };
@@ -29,9 +33,16 @@ pub(crate) fn check(order: &Proposition, conclusion: &Proposition) -> Result<(),
             "power-of-two order from a negative exponent",
         ));
     }
-    (conclusion == &Proposition::IntegerMathLessOrEqual(power(low.clone()), power(high.clone())))
-        .then_some(())
-        .ok_or(ProofError::IntegerOrderConclusionMismatch)
+    let one = IntegerMathTerm::literal(IntegerValue::Unsigned(1));
+    matches!(
+        conclusion,
+        Proposition::IntegerMathLessOrEqual(
+            IntegerMathTerm::ShiftLeft { value: lv, count: lc },
+            IntegerMathTerm::ShiftLeft { value: hv, count: hc },
+        ) if **lv == one && **lc == *low && **hv == one && **hc == *high
+    )
+    .then_some(())
+    .ok_or(ProofError::IntegerOrderConclusionMismatch)
 }
 
 #[cfg(test)]

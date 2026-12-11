@@ -1,0 +1,136 @@
+// Pure Omega port of proof-admission integer order strict transitivity,
+// endpoint substitution, and order weakening rules.
+// Mirrors: `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof/integer_order/{strict_transitivity,integer_order}.rs`.
+
+use discreteness_and_power_of_two.omg as dp;
+
+machine is_order_edge(
+    kind: |dp|::OrderRelKind
+) -> bool {
+    match kind {
+        |dp|::OrderRelKind::LessThan -> true,
+        |dp|::OrderRelKind::LessOrEqual -> true,
+        _ -> false
+    }
+}
+
+machine is_strict_edge(
+    kind: |dp|::OrderRelKind
+) -> bool {
+    match kind {
+        |dp|::OrderRelKind::LessThan -> true,
+        _ -> false
+    }
+}
+
+public machine check_strict_order_transitivity(
+    first: |dp|::OrderRel,
+    second: |dp|::OrderRel,
+    conclusion: |dp|::OrderRel
+) -> |dp|::OrderRuleVerdict {
+    match !is_order_edge(first.kind) || !is_order_edge(second.kind) {
+        true -> |dp|::OrderRuleVerdict::PremiseMismatch,
+        false ->
+            match conclusion.kind {
+                |dp|::OrderRelKind::LessThan -> {
+                    let cid: u16 = first.left.carrier_id;
+                    match first.right.carrier_id != cid || second.left.carrier_id != cid || second.right.carrier_id != cid || conclusion.left.carrier_id != cid
+                            || conclusion.right.carrier_id != cid {
+                        true -> |dp|::OrderRuleVerdict::PremiseMismatch,
+                        false ->
+                            match !is_strict_edge(first.kind) && !is_strict_edge(second.kind) {
+                                true -> |dp|::OrderRuleVerdict::PremiseMismatch,
+                                false ->
+                                    match !|dp|::terms_equal(first.right, second.left) {
+                                        true -> |dp|::OrderRuleVerdict::MiddleMismatch,
+                                        false ->
+                                            match |dp|::terms_equal(first.left, conclusion.left) && |dp|::terms_equal(second.right, conclusion.right) {
+                                                true -> |dp|::OrderRuleVerdict::Valid,
+                                                false -> |dp|::OrderRuleVerdict::ConclusionMismatch
+                                            }
+                                    }
+                            }
+                    }
+                },
+                _ -> |dp|::OrderRuleVerdict::PremiseMismatch
+            }
+    }
+}
+
+public machine check_endpoint_substitution(
+    relation: |dp|::OrderRel,
+    eq_left: |dp|::OrderTerm,
+    eq_right: |dp|::OrderTerm,
+    endpoint: u64,
+    conclusion: |dp|::OrderRel
+) -> |dp|::OrderRuleVerdict {
+    match !is_order_edge(relation.kind) {
+        true -> |dp|::OrderRuleVerdict::PremiseMismatch,
+        false ->
+            match !is_order_edge(conclusion.kind) {
+                true -> |dp|::OrderRuleVerdict::ConclusionMismatch,
+                false ->
+                    match is_strict_edge(relation.kind) != is_strict_edge(conclusion.kind) {
+                        true -> |dp|::OrderRuleVerdict::ConclusionMismatch,
+                        false ->
+                            match endpoint == 0u64 {
+                                true ->
+                                    match !|dp|::terms_equal(relation.right, conclusion.right) {
+                                        true -> |dp|::OrderRuleVerdict::UnchangedEndpointMismatch,
+                                        false ->
+                                            match (|dp|::terms_equal(relation.left, eq_left) && |dp|::terms_equal(conclusion.left, eq_right))
+                                                    || (|dp|::terms_equal(relation.left, eq_right) && |dp|::terms_equal(conclusion.left, eq_left)) {
+                                                true -> |dp|::OrderRuleVerdict::Valid,
+                                                false -> |dp|::OrderRuleVerdict::SubstitutionMismatch
+                                            }
+                                    },
+                                false ->
+                                    match endpoint == 1u64 {
+                                        true ->
+                                            match !|dp|::terms_equal(relation.left, conclusion.left) {
+                                                true -> |dp|::OrderRuleVerdict::UnchangedEndpointMismatch,
+                                                false ->
+                                                    match (|dp|::terms_equal(relation.right, eq_left) && |dp|::terms_equal(conclusion.right, eq_right))
+                                                            || (|dp|::terms_equal(relation.right, eq_right) && |dp|::terms_equal(conclusion.right, eq_left)) {
+                                                        true -> |dp|::OrderRuleVerdict::Valid,
+                                                        false -> |dp|::OrderRuleVerdict::SubstitutionMismatch
+                                                    }
+                                            },
+                                        false -> |dp|::OrderRuleVerdict::UnknownEndpoint
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine check_order_weakening(
+    relation: |dp|::OrderRel,
+    conclusion: |dp|::OrderRel
+) -> |dp|::OrderRuleVerdict {
+    match relation.left.carrier_id != relation.right.carrier_id {
+        true -> |dp|::OrderRuleVerdict::PremiseMismatch,
+        false ->
+            match relation.kind {
+                |dp|::OrderRelKind::Equal ->
+                    match conclusion.kind {
+                        |dp|::OrderRelKind::LessOrEqual ->
+                            match |dp|::terms_equal(relation.left, conclusion.left) && |dp|::terms_equal(relation.right, conclusion.right) {
+                                true -> |dp|::OrderRuleVerdict::Valid,
+                                false -> |dp|::OrderRuleVerdict::ConclusionMismatch
+                            },
+                        _ -> |dp|::OrderRuleVerdict::ConclusionMismatch
+                    },
+                |dp|::OrderRelKind::LessThan ->
+                    match conclusion.kind {
+                        |dp|::OrderRelKind::LessOrEqual ->
+                            match |dp|::terms_equal(relation.left, conclusion.left) && |dp|::terms_equal(relation.right, conclusion.right) {
+                                true -> |dp|::OrderRuleVerdict::Valid,
+                                false -> |dp|::OrderRuleVerdict::ConclusionMismatch
+                            },
+                        _ -> |dp|::OrderRuleVerdict::ConclusionMismatch
+                    },
+                _ -> |dp|::OrderRuleVerdict::PremiseMismatch
+            }
+    }
+}

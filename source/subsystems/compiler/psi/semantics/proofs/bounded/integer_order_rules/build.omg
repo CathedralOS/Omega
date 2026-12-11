@@ -1,0 +1,8 @@
+use integer_order_rules_test.omg as iortest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "proof_admission_integer_order_rules" };
+    _ = builder.tests.group::<|iortest|::IntegerOrderRulesTests::run>();
+}

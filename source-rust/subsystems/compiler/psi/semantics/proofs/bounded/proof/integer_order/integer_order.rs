@@ -214,11 +214,17 @@ pub(crate) fn endpoint_substitution(
                 "integer order substitution equality",
             ));
         };
-        let lifted = lift_exact_integer_order(conclusion)
-            .or_else(|| lift_fixed_integer_relation(conclusion));
-        let conclusion = mathematical_order(lifted.as_ref().unwrap_or(conclusion)).ok_or(
-            ProofError::RuleConclusionMismatch("integer order substitution"),
-        )?;
+        let lifted;
+        let conclusion = match mathematical_order(conclusion) {
+            Some(order) => order,
+            None => {
+                lifted = lift_exact_integer_order(conclusion)
+                    .or_else(|| lift_fixed_integer_relation(conclusion));
+                lifted.as_ref().and_then(mathematical_order).ok_or(
+                    ProofError::RuleConclusionMismatch("integer order substitution"),
+                )?
+            }
+        };
         // Substituting equal factors preserves a product for every integer,
         // including zero and negative factors. The other factor must agree.
         return check_endpoints(
@@ -245,11 +251,20 @@ pub(crate) fn endpoint_substitution(
     };
     // Two mathematical literals carry no width. The fixed-width premise
     // supplies it so that both endpoints must still fit and match exactly.
-    let normalized =
-        lower_integer_math_relation_with_carrier(conclusion, relation.1.scalar_type().as_integer());
-    let conclusion = scalar_order(normalized.as_ref().unwrap_or(conclusion)).ok_or(
-        ProofError::RuleConclusionMismatch("integer order substitution"),
-    )?;
+    let normalized;
+    let conclusion =
+        match scalar_order(conclusion) {
+            Some(order) => order,
+            None => {
+                normalized = lower_integer_math_relation_with_carrier(
+                    conclusion,
+                    relation.1.scalar_type().as_integer(),
+                );
+                normalized.as_ref().and_then(scalar_order).ok_or(
+                    ProofError::RuleConclusionMismatch("integer order substitution"),
+                )?
+            }
+        };
     check_endpoints(
         relation,
         (left, right),

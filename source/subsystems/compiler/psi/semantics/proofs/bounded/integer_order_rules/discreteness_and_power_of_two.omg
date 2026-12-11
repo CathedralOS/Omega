@@ -1,0 +1,132 @@
+// Pure Omega port of proof-admission integer order discreteness and
+// power-of-two monotonicity rules.
+// Mirrors: `source-rust/subsystems/compiler/psi/semantics/proofs/bounded/proof/integer_order/{discreteness,power_of_two}.rs`.
+
+public data OrderTerm [copy] {
+    is_literal: bool;
+    carrier_id: u16;
+    carrier_min: i64;
+    carrier_max: i64;
+    lit_val: i64;
+    sym_id: u64;
+}
+
+public data OrderRelKind [copy] {
+    case LessThan;
+    case LessOrEqual;
+    case Equal;
+    case Other;
+}
+
+public data OrderRel [copy] {
+    kind: OrderRelKind;
+    left: OrderTerm;
+    right: OrderTerm;
+}
+
+public data OrderRuleVerdict [copy] {
+    case Valid;
+    case PremiseMismatch;
+    case ConclusionMismatch;
+    case MiddleMismatch;
+    case UnchangedEndpointMismatch;
+    case UnknownEndpoint;
+    case SubstitutionMismatch;
+}
+
+public machine terms_equal(
+    a: OrderTerm,
+    b: OrderTerm
+) -> bool {
+    a.is_literal == b.is_literal && a.carrier_id == b.carrier_id && a.carrier_min == b.carrier_min && a.carrier_max == b.carrier_max && a.lit_val == b.lit_val
+        && a.sym_id == b.sym_id
+}
+
+public machine is_adjacent_term(
+    literal: OrderTerm,
+    candidate: OrderTerm,
+    increasing: bool
+) -> bool {
+    match !literal.is_literal || !candidate.is_literal || literal.carrier_id != candidate.carrier_id {
+        true -> false,
+        false ->
+            match candidate.lit_val < candidate.carrier_min || candidate.lit_val > candidate.carrier_max {
+                true -> false,
+                false ->
+                    match literal.lit_val < -1073741824i64 || literal.lit_val > 1073741824i64 {
+                        true -> false,
+                        false ->
+                            match increasing {
+                                true -> literal.lit_val + 1i64 == candidate.lit_val,
+                                false -> literal.lit_val - 1i64 == candidate.lit_val
+                            }
+                    }
+            }
+    }
+}
+
+public machine check_order_discreteness(
+    relation: OrderRel,
+    conclusion: OrderRel
+) -> OrderRuleVerdict {
+    match relation.left.carrier_id != relation.right.carrier_id {
+        true -> OrderRuleVerdict::PremiseMismatch,
+        false ->
+            match relation.kind {
+                OrderRelKind::LessOrEqual ->
+                    match conclusion.kind {
+                        OrderRelKind::LessThan ->
+                            match (terms_equal(relation.right, conclusion.right) && is_adjacent_term(relation.left, conclusion.left, false)) || (terms_equal(
+                                    relation.left,
+                                    conclusion.left
+                                ) && is_adjacent_term(relation.right, conclusion.right, true)) {
+                                true -> OrderRuleVerdict::Valid,
+                                false -> OrderRuleVerdict::ConclusionMismatch
+                            },
+                        _ -> OrderRuleVerdict::ConclusionMismatch
+                    },
+                OrderRelKind::LessThan ->
+                    match conclusion.kind {
+                        OrderRelKind::LessOrEqual ->
+                            match (terms_equal(relation.right, conclusion.right) && is_adjacent_term(relation.left, conclusion.left, true)) || (terms_equal(
+                                    relation.left,
+                                    conclusion.left
+                                ) && is_adjacent_term(relation.right, conclusion.right, false)) {
+                                true -> OrderRuleVerdict::Valid,
+                                false -> OrderRuleVerdict::ConclusionMismatch
+                            },
+                        _ -> OrderRuleVerdict::ConclusionMismatch
+                    },
+                _ -> OrderRuleVerdict::PremiseMismatch
+            }
+    }
+}
+
+public machine check_power_of_two_order(
+    order: OrderRel,
+    conc_kind: OrderRelKind,
+    conc_left_base: i64,
+    conc_left_exp: OrderTerm,
+    conc_right_base: i64,
+    conc_right_exp: OrderTerm
+) -> OrderRuleVerdict {
+    match order.kind {
+        OrderRelKind::LessOrEqual ->
+            match !order.left.is_literal || order.left.lit_val < 0i64 {
+                true -> OrderRuleVerdict::PremiseMismatch,
+                false ->
+                    match conc_kind {
+                        OrderRelKind::LessOrEqual ->
+                            match conc_left_base == 1i64 && conc_right_base == 1i64 && terms_equal(conc_left_exp, order.left) && terms_equal(
+                                    conc_right_exp,
+                                    order.right
+                                ) {
+                                true -> OrderRuleVerdict::Valid,
+                                false -> OrderRuleVerdict::ConclusionMismatch
+                            },
+                        _ -> OrderRuleVerdict::ConclusionMismatch
+                    }
+            },
+        _ -> OrderRuleVerdict::PremiseMismatch
+    }
+}

@@ -1,0 +1,198 @@
+use discreteness_and_power_of_two.omg as dp;
+use transitivity_and_substitution.omg as ts;
+
+public trait IntegerOrderRulesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine lit_u8(
+    v: i64
+) -> |dp|::OrderTerm {
+    |dp|::OrderTerm {
+        is_literal: true,
+        carrier_id: 1u16,
+        carrier_min: 0i64,
+        carrier_max: 255i64,
+        lit_val: v,
+        sym_id: 0u64
+    }
+}
+
+machine sym_u8(
+    id: u64
+) -> |dp|::OrderTerm {
+    |dp|::OrderTerm {
+        is_literal: false,
+        carrier_id: 1u16,
+        carrier_min: 0i64,
+        carrier_max: 255i64,
+        lit_val: 0i64,
+        sym_id: id
+    }
+}
+
+public machine test_discreteness_and_power_of_two_rules()
+    satisfies IntegerOrderRulesTests::run
+    crashes? Trap
+{
+    let x: |dp|::OrderTerm = sym_u8(10u64);
+    let five: |dp|::OrderTerm = lit_u8(5i64);
+    let four: |dp|::OrderTerm = lit_u8(4i64);
+    let six: |dp|::OrderTerm = lit_u8(6i64);
+    let zero: |dp|::OrderTerm = lit_u8(0i64);
+    let neg1: |dp|::OrderTerm = |dp|::OrderTerm {
+        is_literal: true,
+        carrier_id: 2u16,
+        carrier_min: -128i64,
+        carrier_max: 127i64,
+        lit_val: -1i64,
+        sym_id: 0u64
+    };
+
+    // x < 5 => x <= 4 (Valid)
+    let r_lt_to_le: bool = match |dp|::check_order_discreteness(
+            |dp|::OrderRel { kind: |dp|::OrderRelKind::LessThan, left: x, right: five },
+            |dp|::OrderRel { kind: |dp|::OrderRelKind::LessOrEqual, left: x, right: four }
+        ) {
+        |dp|::OrderRuleVerdict::Valid -> true,
+        _ -> false
+    };
+    require_true(r_lt_to_le);
+
+    // x <= 5 => x < 6 (Valid)
+    let r_le_to_lt: bool = match |dp|::check_order_discreteness(
+            |dp|::OrderRel { kind: |dp|::OrderRelKind::LessOrEqual, left: x, right: five },
+            |dp|::OrderRel { kind: |dp|::OrderRelKind::LessThan, left: x, right: six }
+        ) {
+        |dp|::OrderRuleVerdict::Valid -> true,
+        _ -> false
+    };
+    require_true(r_le_to_lt);
+
+    // 0 <= x cannot step 0 down to -1 on u8 carrier [0, 255]
+    let out_of_carrier: |dp|::OrderTerm = lit_u8(-1i64);
+    let r_oob: bool = match |dp|::check_order_discreteness(
+            |dp|::OrderRel { kind: |dp|::OrderRelKind::LessOrEqual, left: zero, right: x },
+            |dp|::OrderRel {
+                kind: |dp|::OrderRelKind::LessThan,
+                left: out_of_carrier,
+                right: x
+            }
+        ) {
+        |dp|::OrderRuleVerdict::ConclusionMismatch -> true,
+        _ -> false
+    };
+    require_true(r_oob);
+
+    // Power-of-two order: 4 <= x => (1 << 4) <= (1 << x)
+    let pow_ok: bool = match |dp|::check_power_of_two_order(
+            |dp|::OrderRel { kind: |dp|::OrderRelKind::LessOrEqual, left: four, right: x },
+            |dp|::OrderRelKind::LessOrEqual,
+            1i64,
+            four,
+            1i64,
+            x
+        ) {
+        |dp|::OrderRuleVerdict::Valid -> true,
+        _ -> false
+    };
+    require_true(pow_ok);
+
+    // Negative literal exponent refused
+    let pow_neg: bool = match |dp|::check_power_of_two_order(
+            |dp|::OrderRel { kind: |dp|::OrderRelKind::LessOrEqual, left: neg1, right: x },
+            |dp|::OrderRelKind::LessOrEqual,
+            1i64,
+            neg1,
+            1i64,
+            x
+        ) {
+        |dp|::OrderRuleVerdict::PremiseMismatch -> true,
+        _ -> false
+    };
+    require_true(pow_neg);
+}
+
+public machine test_strict_transitivity_substitution_and_weakening()
+    satisfies IntegerOrderRulesTests::run
+    crashes? Trap
+{
+    let a: |dp|::OrderTerm = sym_u8(1u64);
+    let b: |dp|::OrderTerm = sym_u8(2u64);
+    let c: |dp|::OrderTerm = sym_u8(3u64);
+    let d: |dp|::OrderTerm = sym_u8(4u64);
+
+    // a <= b and b < c => a < c
+    let t_ok: bool = match |ts|::check_strict_order_transitivity(
+            |dp|::OrderRel { kind: |dp|::OrderRelKind::LessOrEqual, left: a, right: b },
+            |dp|::OrderRel { kind: |dp|::OrderRelKind::LessThan, left: b, right: c },
+            |dp|::OrderRel { kind: |dp|::OrderRelKind::LessThan, left: a, right: c }
+        ) {
+        |dp|::OrderRuleVerdict::Valid -> true,
+        _ -> false
+    };
+    require_true(t_ok);
+
+    // Non-strict edges cannot establish strict conclusion
+    let t_nonstrict: bool = match |ts|::check_strict_order_transitivity(
+            |dp|::OrderRel { kind: |dp|::OrderRelKind::LessOrEqual, left: a, right: b },
+            |dp|::OrderRel { kind: |dp|::OrderRelKind::LessOrEqual, left: b, right: c },
+            |dp|::OrderRel { kind: |dp|::OrderRelKind::LessThan, left: a, right: c }
+        ) {
+        |dp|::OrderRuleVerdict::PremiseMismatch -> true,
+        _ -> false
+    };
+    require_true(t_nonstrict);
+
+    // Endpoint substitution on right endpoint (1) with reversed equality d == b: a < b => a < d
+    let sub_ok: bool = match |ts|::check_endpoint_substitution(
+            |dp|::OrderRel { kind: |dp|::OrderRelKind::LessThan, left: a, right: b },
+            d,
+            b,
+            1u64,
+            |dp|::OrderRel { kind: |dp|::OrderRelKind::LessThan, left: a, right: d }
+        ) {
+        |dp|::OrderRuleVerdict::Valid -> true,
+        _ -> false
+    };
+    require_true(sub_ok);
+
+    // Strictness drift refused
+    let sub_drift: bool = match |ts|::check_endpoint_substitution(
+            |dp|::OrderRel { kind: |dp|::OrderRelKind::LessThan, left: a, right: b },
+            b,
+            d,
+            1u64,
+            |dp|::OrderRel { kind: |dp|::OrderRelKind::LessOrEqual, left: a, right: d }
+        ) {
+        |dp|::OrderRuleVerdict::ConclusionMismatch -> true,
+        _ -> false
+    };
+    require_true(sub_drift);
+
+    // Weakening: a < b => a <= b
+    let weak_ok: bool = match |ts|::check_order_weakening(
+            |dp|::OrderRel { kind: |dp|::OrderRelKind::LessThan, left: a, right: b },
+            |dp|::OrderRel { kind: |dp|::OrderRelKind::LessOrEqual, left: a, right: b }
+        ) {
+        |dp|::OrderRuleVerdict::Valid -> true,
+        _ -> false
+    };
+    require_true(weak_ok);
+}
