@@ -42,14 +42,14 @@ enum ResolvedView<'a> {
     BoundedRange,
 }
 
-impl Program<'_> {
+impl<'t> Program<'t> {
     fn resolve_selected_view(
         &self,
         id: MachineId,
         machine: &Machine,
         selection: RankingViewSelection,
         check_witness_tag: bool,
-    ) -> Checked<ResolvedView<'_>> {
+    ) -> Checked<ResolvedView<'t>> {
         let selected = match selection {
             RankingViewSelection::Builtin(RankingViewId::SLICE_LENGTH) => {
                 (RankingViewId::SLICE_LENGTH, false)
@@ -136,12 +136,12 @@ impl Program<'_> {
                 .termination_plan
                 .implementation_witness
                 .is_some()
-            || declaration.termination_plan.interface
-                != source_declarations::TerminationInterface::Published(
-                    source_declarations::TerminationGuarantee::Terminates {
-                        premises: Vec::new(),
-                    },
-                )
+            || !matches!(
+                &declaration.termination_plan.interface,
+                source_declarations::TerminationInterface::Published(
+                    source_declarations::TerminationGuarantee::Terminates { premises }
+                ) if premises.is_empty()
+            )
         {
             return Err(foreign_at(
                 id,
@@ -230,12 +230,12 @@ impl Program<'_> {
             }
             return Ok(Some(Ranking::without_range(vec![value])));
         }
-        let custody = self
-            .typed
+        let typed = self.typed;
+        let custody = typed
             .ranking_expression_custody_for(machine.symbol)
             .ok_or_else(|| foreign_at(id, "ranking view has no resolved selection"))?;
         let custody_view = custody.view;
-        let view_arguments = custody.view_arguments.clone();
+        let view_arguments = custody.view_arguments.as_slice();
         let rank_range_handle = custody.rank_range;
         if view_arguments.len() != witness.view_arguments.len() {
             return Err(foreign_at(
@@ -244,7 +244,7 @@ impl Program<'_> {
             ));
         }
         let subjects =
-            crate::source_state::ranking::resolve_machine_witness_subjects(self.typed, machine)
+            crate::source_state::ranking::resolve_machine_witness_subjects(typed, machine)
                 .filter(|subjects| !subjects.is_empty())
                 .ok_or_else(|| foreign_at(id, "ranking subjects have no resolved expressions"))?;
 
@@ -269,7 +269,7 @@ impl Program<'_> {
                     view,
                     default,
                     &subjects,
-                    &view_arguments,
+                    view_arguments,
                     &mut fixed_bounds,
                 )?;
                 vec![rank]
@@ -278,12 +278,11 @@ impl Program<'_> {
                 if !view_arguments.is_empty() {
                     return Err(reject_at(id, "ranking view arguments"));
                 }
-                let measure = measure.clone();
                 self.apply_declared_measure(
                     id,
                     machine,
                     slots,
-                    &measure,
+                    measure,
                     &subjects,
                     &mut fixed_bounds,
                 )?
@@ -441,11 +440,7 @@ impl Program<'_> {
         fixed_bounds: &mut Vec<Expression>,
     ) -> Checked<Vec<Expression>> {
         let unsupported = |detail| refuse_at(id, Unserved::Contract(detail));
-        let body_handles = self
-            .typed
-            .expression_table
-            .expression_handles(measure.body)
-            .to_vec();
+        let body_handles = self.typed.expression_table.expression_handles(measure.body);
         if body_handles.is_empty() {
             return Err(foreign_at(id, "declared measure has an empty body"));
         }
@@ -456,7 +451,7 @@ impl Program<'_> {
                     "declared scalar measure requires exactly one subject",
                 ));
             };
-            let [body_handle] = body_handles.as_slice() else {
+            let [body_handle] = body_handles else {
                 return Err(reject_at(
                     id,
                     "declared scalar measure must contain exactly one expression",
@@ -520,7 +515,7 @@ impl Program<'_> {
                     measure,
                     &subject,
                     record,
-                    &body_handles,
+                    body_handles,
                 )?
             {
                 return Ok(measures);
@@ -533,7 +528,7 @@ impl Program<'_> {
             ));
         }
         let mut measures = Vec::with_capacity(subjects.len());
-        for (&subject_handle, &component_handle) in subjects.iter().zip(&body_handles) {
+        for (&subject_handle, &component_handle) in subjects.iter().zip(body_handles) {
             let component_selection =
                 self.lexicographic_component_selection(id, component_handle)?;
             match self.resolve_selected_view(id, machine, component_selection, false)? {
@@ -556,12 +551,11 @@ impl Program<'_> {
                             "lexicographic measure cannot refer to itself",
                         ));
                     }
-                    let nested = nested.clone();
                     let nested_measures = self.apply_declared_measure(
                         id,
                         machine,
                         slots,
-                        &nested,
+                        nested,
                         &[subject_handle],
                         fixed_bounds,
                     )?;
@@ -583,19 +577,29 @@ impl Program<'_> {
         record: semantic_vocabulary::StructuralTypeId,
         components: &[ExpressionHandle],
     ) -> Checked<Option<Vec<Expression>>> {
-        let name_members: Vec<_> = self
-            .typed
-            .measure_path_members(measure.name)
-            .iter()
-            .map(|member| member.as_str().to_owned())
-            .collect();
+        let name_members = self.typed.measure_path_members(measure.name);
         let owner_decl = self.record_source(id, record)?.declaration;
         let Some(owner_data) = self.typed.data_definition_by_symbol(owner_decl) else {
             return Ok(None);
         };
         if name_members.len() >= 2 {
-            let expected_owner = name_members[..name_members.len() - 1].join("::");
-            if owner_data.name.as_str() != expected_owner {
+            let mut rest = owner_data.name.as_str();
+            let mut matched = true;
+            for (index, member) in name_members.iter().take(name_members.len() - 1).enumerate() {
+                if index > 0 {
+                    let Some(after_sep) = rest.strip_prefix("::") else {
+                        matched = false;
+                        break;
+                    };
+                    rest = after_sep;
+                }
+                let Some(after_member) = rest.strip_prefix(member.as_str()) else {
+                    matched = false;
+                    break;
+                };
+                rest = after_member;
+            }
+            if !matched || !rest.is_empty() {
                 return Err(reject_at(
                     id,
                     "lexicographic measure subject does not match its declared owner data",
@@ -634,29 +638,91 @@ impl Program<'_> {
         Ok(Some(projected))
     }
 
+    fn project_measure_field_step(
+        &mut self,
+        id: MachineId,
+        expr: Expression,
+        field_name: &str,
+    ) -> Checked<Expression> {
+        let Some(ValueType::Record(record, _, regions)) = expr.result else {
+            return Err(reject_at(
+                id,
+                "lexicographic measure field projection requires a record subject",
+            ));
+        };
+        let declaration = self.record_source(id, record)?.declaration;
+        let data = self
+            .typed
+            .data_definition_by_symbol(declaration)
+            .ok_or_else(|| foreign_at(id, "lexicographic measure owner has no data declaration"))?;
+        let field_symbol = self
+            .typed
+            .data_members(data)
+            .iter()
+            .find_map(|member| {
+                let field = member.as_field()?;
+                (field.name.as_str() == field_name).then_some(field.symbol)
+            })
+            .ok_or_else(|| {
+                reject_at(
+                    id,
+                    "lexicographic measure component names no field of its owner",
+                )
+            })?;
+        let opened = crate::read::authority::Opened::constructing(record);
+        let crate::read::places::Member::Field(field_index) =
+            self.member_of(id, opened, field_symbol)?
+        else {
+            return Err(reject_at(
+                id,
+                "lexicographic measure component must name a record field",
+            ));
+        };
+        let field_ty = self.field_type(id, opened, regions, field_index)?;
+        let source = expr.source;
+        Ok(Expression {
+            call_context: None,
+            result: Some(field_ty),
+            kind: ExpressionKind::Field {
+                base: Box::new(expr),
+                field: field_index,
+            },
+            source,
+        })
+    }
+
     fn project_measure_field_path(
         &mut self,
         id: MachineId,
         subject: &Expression,
         component: ExpressionHandle,
     ) -> Checked<Expression> {
+        let typed = self.typed;
+        if let ExpressionNode::Name(path) = self.node(id, component)? {
+            let [member] = typed.expression_table.name_path_members(path.members) else {
+                return Err(reject_at(
+                    id,
+                    "lexicographic measure component must name a field of its owner",
+                ));
+            };
+            return self.project_measure_field_step(id, subject.clone(), member.as_str());
+        }
         let mut field_names = Vec::new();
         let mut current = component;
         loop {
             match self.node(id, current)? {
                 ExpressionNode::Name(path) => {
-                    let members = self.typed.expression_table.name_path_members(path.members);
-                    let [member] = members else {
+                    let [member] = typed.expression_table.name_path_members(path.members) else {
                         return Err(reject_at(
                             id,
                             "lexicographic measure component must name a field of its owner",
                         ));
                     };
-                    field_names.push(member.as_str().to_owned());
+                    field_names.push(member.as_str());
                     break;
                 }
                 ExpressionNode::Member(member) => {
-                    field_names.push(member.member.as_str().to_owned());
+                    field_names.push(member.member.as_str());
                     current = member.receiver;
                 }
                 _ => {
@@ -667,56 +733,9 @@ impl Program<'_> {
                 }
             }
         }
-        field_names.reverse();
         let mut expr = subject.clone();
-        for field_name in field_names {
-            let Some(ValueType::Record(record, _, regions)) = expr.result else {
-                return Err(reject_at(
-                    id,
-                    "lexicographic measure field projection requires a record subject",
-                ));
-            };
-            let declaration = self.record_source(id, record)?.declaration;
-            let data = self
-                .typed
-                .data_definition_by_symbol(declaration)
-                .ok_or_else(|| {
-                    foreign_at(id, "lexicographic measure owner has no data declaration")
-                })?;
-            let field_symbol = self
-                .typed
-                .data_members(data)
-                .iter()
-                .find_map(|member| {
-                    let field = member.as_field()?;
-                    (field.name.as_str() == field_name).then_some(field.symbol)
-                })
-                .ok_or_else(|| {
-                    reject_at(
-                        id,
-                        "lexicographic measure component names no field of its owner",
-                    )
-                })?;
-            let opened = crate::read::authority::Opened::constructing(record);
-            let crate::read::places::Member::Field(field_index) =
-                self.member_of(id, opened, field_symbol)?
-            else {
-                return Err(reject_at(
-                    id,
-                    "lexicographic measure component must name a record field",
-                ));
-            };
-            let field_ty = self.field_type(id, opened, regions, field_index)?;
-            let source = expr.source;
-            expr = Expression {
-                call_context: None,
-                result: Some(field_ty),
-                kind: ExpressionKind::Field {
-                    base: Box::new(expr),
-                    field: field_index,
-                },
-                source,
-            };
+        for field_name in field_names.into_iter().rev() {
+            expr = self.project_measure_field_step(id, expr, field_name)?;
         }
         Ok(expr)
     }
@@ -735,15 +754,15 @@ impl Program<'_> {
         if path.symbol.is_valid() {
             return Ok(RankingViewSelection::Declaration(path.symbol));
         }
-        let spelling = self
-            .typed
-            .expression_table
-            .name_path_members(path.members)
-            .iter()
-            .map(|member| member.as_str())
-            .collect::<Vec<_>>()
-            .join("::");
-        if spelling == "Slice::Length" {
+        let members = self.typed.expression_table.name_path_members(path.members);
+        let is_slice_length = matches!(
+            members,
+            [first, second] if first.as_str() == "Slice" && second.as_str() == "Length"
+        ) || matches!(
+            members,
+            [only] if only.as_str() == "Slice::Length"
+        );
+        if is_slice_length {
             return Ok(RankingViewSelection::Builtin(RankingViewId::SLICE_LENGTH));
         }
         Err(reject_at(
@@ -807,8 +826,7 @@ fn same_measure_type(left: Option<ValueType>, right: Option<ValueType>) -> bool 
 }
 
 fn substitute_measure_slot(expression: &Expression, subject: &Expression) -> Option<Expression> {
-    let mut out = expression.clone();
-    out.kind = match &expression.kind {
+    let kind = match &expression.kind {
         ExpressionKind::Slot(0) => return Some(subject.clone()),
         ExpressionKind::Slot(_) => return None,
         ExpressionKind::Integer(value) => ExpressionKind::Integer(*value),
@@ -876,7 +894,12 @@ fn substitute_measure_slot(expression: &Expression, subject: &Expression) -> Opt
         }
         _ => return None,
     };
-    Some(out)
+    Some(Expression {
+        call_context: expression.call_context,
+        result: expression.result,
+        source: expression.source,
+        kind,
+    })
 }
 
 // Both operands have the same unsigned carrier. The distance is zero past the limit.
