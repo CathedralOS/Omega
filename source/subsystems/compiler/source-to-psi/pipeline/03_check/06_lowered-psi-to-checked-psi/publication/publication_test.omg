@@ -1,0 +1,201 @@
+// Verification tests for Stage 06 publication (advisory aggregation, rejection
+// deduplication, mathematical carrier merging, compilation judgment acceptance,
+// witness-only failure isolation, goal-form provisions, and opt recheck defects).
+
+use advisories_and_math.omg as am;
+use verdict_publication.omg as vp;
+
+public trait Stage06PublicationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_advisory_group_aggregation_and_rejection_dedup()
+    satisfies Stage06PublicationTests::run
+    crashes? Trap
+    terminates?
+{
+    let w1: |am|::DiagnosticSummary = |am|::DiagnosticSummary {
+        severity: |am|::SEV_WARNING,
+        has_span: true,
+        span_id: 10u64,
+        message_id: 100u64,
+        refusal_kind: 0u64,
+        has_exceeded_provision: false
+    };
+    let n1: |am|::DiagnosticSummary = |am|::DiagnosticSummary {
+        severity: |am|::SEV_NOTE,
+        has_span: true,
+        span_id: 10u64,
+        message_id: 101u64,
+        refusal_kind: 0u64,
+        has_exceeded_provision: false
+    };
+    let w2: |am|::DiagnosticSummary = |am|::DiagnosticSummary {
+        severity: |am|::SEV_WARNING,
+        has_span: true,
+        span_id: 20u64,
+        message_id: 200u64,
+        refusal_kind: 0u64,
+        has_exceeded_provision: false
+    };
+    let part1: [|am|::DiagnosticSummary; 2] = [w1, n1];
+    let part2: [|am|::DiagnosticSummary; 3] = [w1, n1, w2];
+    mutable agg: [|am|::DiagnosticSummary; 6] = [w1, w1, w1, w1, w1, w1];
+    let len1: u64 = |am|::append_part_advisories(@part1[..], @mutable agg[..], 0u64);
+    assert_true(len1 == 2u64);
+    let len2: u64 = |am|::append_part_advisories(@part2[..], @mutable agg[..], len1);
+    assert_true(len2 == 3u64);
+    assert_true(agg[0u64].message_id == 100u64 && agg[1u64].message_id == 101u64 && agg[2u64].message_id == 200u64);
+
+    // Rejection dedup drops duplicate (span, message) while keeping unspanned diagnostics.
+    let e_spanned: |am|::DiagnosticSummary = |am|::DiagnosticSummary {
+        severity: |am|::SEV_ERROR,
+        has_span: true,
+        span_id: 5u64,
+        message_id: 77u64,
+        refusal_kind: 0u64,
+        has_exceeded_provision: false
+    };
+    let e_unspanned: |am|::DiagnosticSummary = |am|::DiagnosticSummary {
+        severity: |am|::SEV_ERROR,
+        has_span: false,
+        span_id: 0u64,
+        message_id: 77u64,
+        refusal_kind: 0u64,
+        has_exceeded_provision: false
+    };
+    let raw_errs: [|am|::DiagnosticSummary; 4] = [e_spanned, e_unspanned, e_spanned, e_unspanned];
+    mutable deduped: [|am|::DiagnosticSummary; 4] = [e_spanned, e_spanned, e_spanned, e_spanned];
+    let dlen: u64 = |am|::dedup_rejection_diagnostics(@raw_errs[..], @mutable deduped[..]);
+    assert_true(dlen == 3u64);
+    assert_true(deduped[0u64].has_span && !deduped[1u64].has_span && !deduped[2u64].has_span);
+}
+
+public machine test_mathematical_carrier_publish_merge_and_conflict()
+    satisfies Stage06PublicationTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable table: [|am|::MathCarrierRow; 4] = [
+        |am|::MathCarrierRow { type_identity: 20u64, carrier_key: 200u64 },
+        |am|::MathCarrierRow { type_identity: 0u64, carrier_key: 0u64 },
+        |am|::MathCarrierRow { type_identity: 0u64, carrier_key: 0u64 },
+        |am|::MathCarrierRow { type_identity: 0u64, carrier_key: 0u64 }
+    ];
+    let judged: [|am|::MathCarrierRow; 3] = [
+        |am|::MathCarrierRow { type_identity: 10u64, carrier_key: 100u64 },
+        |am|::MathCarrierRow { type_identity: 20u64, carrier_key: 200u64 },
+        |am|::MathCarrierRow { type_identity: 30u64, carrier_key: 300u64 }
+    ];
+    let res: |am|::MathPublishResult = |am|::publish_mathematical_carriers(@judged[..], @mutable table[..], 1u64);
+    assert_true(res.status == |am|::MATH_OK && res.total_len == 3u64);
+    assert_true(table[0u64].type_identity == 10u64 && table[1u64].type_identity == 20u64 && table[2u64].type_identity == 30u64);
+
+    // Conflicting carrier key for existing type_identity 20 fails with MATH_CONFLICT.
+    let bad: [|am|::MathCarrierRow; 1] = [|am|::MathCarrierRow { type_identity: 20u64, carrier_key: 999u64 }];
+    let res_bad: |am|::MathPublishResult = |am|::publish_mathematical_carriers(@bad[..], @mutable table[..], 3u64);
+    assert_true(res_bad.status == |am|::MATH_CONFLICT);
+}
+
+public machine test_accept_compilation_judgment_witness_vs_root_and_defects()
+    satisfies Stage06PublicationTests::run
+    crashes? Trap
+    terminates?
+{
+    let ok_v: |vp|::RouteVerdictSummary = |vp|::RouteVerdictSummary {
+        kind: |vp|::VERDICT_ACCEPTED,
+        definite_failure_count: 0u64,
+        incomplete_failure_count: 0u64,
+        unproved_law_count: 0u64
+    };
+    let laws_v: |vp|::RouteVerdictSummary = |vp|::RouteVerdictSummary {
+        kind: |vp|::VERDICT_LAWS,
+        definite_failure_count: 0u64,
+        incomplete_failure_count: 0u64,
+        unproved_law_count: 0u64
+    };
+    let rej_v: |vp|::RouteVerdictSummary = |vp|::RouteVerdictSummary {
+        kind: |vp|::VERDICT_REJECTED,
+        definite_failure_count: 2u64,
+        incomplete_failure_count: 0u64,
+        unproved_law_count: 0u64
+    };
+    let empty_rej_v: |vp|::RouteVerdictSummary = |vp|::RouteVerdictSummary {
+        kind: |vp|::VERDICT_REJECTED,
+        definite_failure_count: 0u64,
+        incomplete_failure_count: 0u64,
+        unproved_law_count: 0u64
+    };
+    mutable failing_w: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    // All accepted + 1 signature -> accepted=true, additional=1, has_signature=true.
+    let all_ok: [|vp|::RouteVerdictSummary; 3] = [ok_v, ok_v, laws_v];
+    let d_ok: |vp|::PublicationDecision = |vp|::accept_compilation_judgment(@all_ok[..], 1u64, 1u64, @mutable failing_w[..]);
+    assert_true(d_ok.accepted && d_ok.has_root && d_ok.additional_count == 1u64 && d_ok.has_signature);
+
+    // Witness-only failure at positions 1..3 -> witness_only_failure=true, records relative index 1.
+    let witness_fail: [|vp|::RouteVerdictSummary; 4] = [ok_v, ok_v, rej_v, laws_v];
+    let d_w: |vp|::PublicationDecision = |vp|::accept_compilation_judgment(@witness_fail[..], 1u64, 2u64, @mutable failing_w[..]);
+    assert_true(!d_w.accepted && d_w.witness_only_failure && d_w.failing_witness_count == 1u64 && failing_w[0u64] == 1u64);
+
+    // Duplicate signature + empty rejection emits 2 compiler defects and disables witness_only_failure.
+    let defects: [|vp|::RouteVerdictSummary; 4] = [ok_v, empty_rej_v, laws_v, laws_v];
+    let d_def: |vp|::PublicationDecision = |vp|::accept_compilation_judgment(@defects[..], 1u64, 1u64, @mutable failing_w[..]);
+    assert_true(!d_def.accepted && !d_def.witness_only_failure && d_def.defect_count == 2u64);
+}
+
+public machine test_goal_form_provision_and_optimization_recheck_classification()
+    satisfies Stage06PublicationTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|vp|::classify_goal_form_provision(|vp|::CAUSE_NO_RULE_FOR_GOAL_FORM, true) == |vp|::PROV_GOAL_FORM);
+    assert_true(|vp|::classify_goal_form_provision(|vp|::CAUSE_GOAL_STEPS_EXHAUSTED, true) == |vp|::PROV_GOAL_STEPS);
+    assert_true(|vp|::classify_goal_form_provision(|vp|::CAUSE_INDEX_EXPANSION_EXHAUSTED, true) == |vp|::PROV_INDEX_EXPANSION_TERMS);
+    assert_true(|vp|::classify_goal_form_provision(|vp|::CAUSE_NO_RULE_FOR_GOAL_FORM, false) == |vp|::PROV_NONE);
+
+    let err_ordinary: |am|::DiagnosticSummary = |am|::DiagnosticSummary {
+        severity: |am|::SEV_ERROR,
+        has_span: true,
+        span_id: 1u64,
+        message_id: 1u64,
+        refusal_kind: |vp|::REFUSAL_OTHER,
+        has_exceeded_provision: false
+    };
+    let err_incomplete: |am|::DiagnosticSummary = |am|::DiagnosticSummary {
+        severity: |am|::SEV_ERROR,
+        has_span: true,
+        span_id: 1u64,
+        message_id: 2u64,
+        refusal_kind: |vp|::REFUSAL_INCOMPLETE_PROOF,
+        has_exceeded_provision: false
+    };
+    let err_provision: |am|::DiagnosticSummary = |am|::DiagnosticSummary {
+        severity: |am|::SEV_ERROR,
+        has_span: true,
+        span_id: 1u64,
+        message_id: 3u64,
+        refusal_kind: |vp|::REFUSAL_OTHER,
+        has_exceeded_provision: true
+    };
+    assert_true(|vp|::reclassifies_as_optimization_recheck_defect(err_ordinary));
+    assert_true(!|vp|::reclassifies_as_optimization_recheck_defect(err_incomplete));
+    assert_true(!|vp|::reclassifies_as_optimization_recheck_defect(err_provision));
+}
