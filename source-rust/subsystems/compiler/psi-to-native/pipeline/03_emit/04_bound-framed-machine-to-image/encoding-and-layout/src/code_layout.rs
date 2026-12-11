@@ -129,26 +129,29 @@ fn canonical_regions(
     machine: MachineId,
     mut spans: Vec<NativeCodeRegion>,
 ) -> Result<Vec<NativeCodeRegion>, NativeCodeLayoutError> {
-    spans.sort_unstable_by_key(|span| span.section_offset);
-    let mut regions: Vec<NativeCodeRegion> = Vec::new();
-    for span in spans {
+    if !spans.is_sorted_by_key(|span| span.section_offset) {
+        spans.sort_unstable_by_key(|span| span.section_offset);
+    }
+    let mut write = 0usize;
+    let mut previous_end = 0u64;
+    for read in 0..spans.len() {
+        let span = spans[read];
         let end = span
             .section_offset
             .checked_add(span.length)
             .ok_or(NativeCodeLayoutError::InvalidInstructionSpan(machine))?;
-        if let Some(previous) = regions.last_mut() {
-            let previous_end = previous
-                .section_offset
-                .checked_add(previous.length)
-                .ok_or(NativeCodeLayoutError::InvalidInstructionSpan(machine))?;
-            if span.section_offset <= previous_end {
-                previous.length = previous_end.max(end) - previous.section_offset;
-                continue;
-            }
+        if write > 0 && span.section_offset <= previous_end {
+            previous_end = previous_end.max(end);
+            let previous = &mut spans[write - 1];
+            previous.length = previous_end - previous.section_offset;
+            continue;
         }
-        regions.push(span);
+        spans[write] = span;
+        write += 1;
+        previous_end = end;
     }
-    Ok(regions)
+    spans.truncate(write);
+    Ok(spans)
 }
 
 #[cfg(test)]
