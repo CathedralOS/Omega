@@ -1,0 +1,178 @@
+// Stage 04 single-pass width-indexed integer family substitution and requirement binder gating.
+// Mirrors source-rust/.../04_typed-trees-to-prepared-typed-trees/src/passes/specialization/{applications/substitution.rs,conformances/requirements.rs}.
+
+public const SUBSTITUTION_ABSENT: u32 = 4294967295u32;
+
+public const WIDTH_STATUS_OK: u32 = 0u32;
+public const WIDTH_STATUS_INVALID_WIDTH: u32 = 1u32;
+
+public const REQUIREMENT_BIND_SKIP: u32 = 0u32;
+public const REQUIREMENT_BIND_ARITY_MISMATCH: u32 = 1u32;
+public const REQUIREMENT_BIND_READY: u32 = 2u32;
+
+public const BINDER_KIND_TYPE: u32 = 0u32;
+public const BINDER_KIND_CONST: u32 = 1u32;
+public const BINDER_KIND_VALUE: u32 = 2u32;
+public const BINDER_KIND_MACHINE: u32 = 3u32;
+public const BINDER_KIND_OTHER: u32 = 4u32;
+
+public data IntegerWidthOperand [copy] {
+    parameter_symbol: u32;
+    const_type_reference: u32;
+    has_const_type_reference: bool;
+    has_valid_positive_width: bool;
+    bit_width: u64;
+}
+
+public data IntegerFamilyTypeRow [copy] {
+    type_reference_handle: u32;
+    is_integer_family_generic: bool;
+    family_symbol: u32;
+    is_signed_family: bool;
+    argument_type_reference: u32;
+    argument_named_symbol: u32;
+}
+
+public data WidthSubstitutionMatch [copy] {
+    type_reference_handle: u32;
+    family_symbol: u32;
+    is_signed_family: bool;
+    bit_width: u64;
+}
+
+public data WidthSubstitutionSummary [copy] {
+    status: u32;
+    matched_count: u32;
+}
+
+machine clamp_u64_to_u32(
+    value: u64
+) -> u32 {
+    match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    }
+}
+
+// Single-pass scan over copied type references matching any closed integer width
+// operand (either by already-substituted const reference or by named parameter symbol),
+// rejecting zero or invalid bit widths before table mutation.
+public machine collect_width_substitutions_single_pass(
+    type_rows: @[IntegerFamilyTypeRow],
+    width_operands: @[IntegerWidthOperand],
+    output_matches: @mutable [WidthSubstitutionMatch]
+) -> WidthSubstitutionSummary
+    terminates?
+{
+    transition width_operands.length == 0u64 {
+        true -> WidthSubstitutionSummary { status: WIDTH_STATUS_OK, matched_count: 0u32 },
+        false -> scan_type_rows(type_rows, width_operands, 0u64, output_matches, 0u64)
+    }
+
+    machine find_matching_operand(
+        width_operands: @[IntegerWidthOperand],
+        row: IntegerFamilyTypeRow,
+        operand_index: u64
+    ) -> u32
+        terminates?
+    {
+        transition operand_index >= width_operands.length {
+            true -> SUBSTITUTION_ABSENT,
+            false -> {
+                let operand: IntegerWidthOperand = width_operands[operand_index];
+                let matches_const: bool = operand.has_const_type_reference && operand.const_type_reference == row.argument_type_reference;
+                let matches_named: bool = row.argument_named_symbol != SUBSTITUTION_ABSENT && row.argument_named_symbol == operand.parameter_symbol;
+                match matches_const || matches_named {
+                    true -> clamp_u64_to_u32(operand_index),
+                    false -> find_matching_operand(width_operands, row, operand_index +% 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_type_rows(
+        type_rows: @[IntegerFamilyTypeRow],
+        width_operands: @[IntegerWidthOperand],
+        row_index: u64,
+        output_matches: @mutable [WidthSubstitutionMatch],
+        output_count: u64
+    ) -> WidthSubstitutionSummary
+        terminates?
+    {
+        transition row_index >= type_rows.length {
+            true -> WidthSubstitutionSummary {
+                    status: WIDTH_STATUS_OK,
+                    matched_count: clamp_u64_to_u32(output_count)
+                },
+            false -> {
+                let row: IntegerFamilyTypeRow = type_rows[row_index];
+                match row.is_integer_family_generic {
+                    false -> scan_type_rows(type_rows, width_operands, row_index +% 1u64, output_matches, output_count),
+                    true -> {
+                        let matched_u32: u32 = find_matching_operand(width_operands, row, 0u64);
+                        let matched_slot: u64 = matched_u32 as u64;
+                        transition matched_u32 == SUBSTITUTION_ABSENT || matched_slot >= width_operands.length {
+                            true -> scan_type_rows(type_rows, width_operands, row_index +% 1u64, output_matches, output_count),
+                            false -> {
+                                let operand: IntegerWidthOperand = width_operands[matched_slot];
+                                match (operand.has_valid_positive_width == false) || operand.bit_width == 0u64 {
+                                    true -> WidthSubstitutionSummary { status: WIDTH_STATUS_INVALID_WIDTH, matched_count: 0u32 },
+                                    false -> {
+                                        transition output_count >= output_matches.length {
+                                            true -> scan_type_rows(type_rows, width_operands, row_index +% 1u64, output_matches, output_count),
+                                            false -> {
+                                                output_matches[output_count] = WidthSubstitutionMatch {
+                                                    type_reference_handle: row.type_reference_handle,
+                                                    family_symbol: row.family_symbol,
+                                                    is_signed_family: row.is_signed_family,
+                                                    bit_width: operand.bit_width
+                                                };
+                                                scan_type_rows(type_rows, width_operands, row_index +% 1u64, output_matches, output_count +% 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Decide whether a requirement call should bind its static arguments up front
+// (only requirements whose binders are all Const or Value parameters participate).
+public machine classify_requirement_binder_eligibility(
+    binder_kinds: @[u32],
+    supplied_argument_count: u32
+) -> u32
+    terminates?
+{
+    match all_const_or_value(binder_kinds, 0u64) {
+        false -> REQUIREMENT_BIND_SKIP,
+        true ->
+            match binder_kinds.length == (supplied_argument_count as u64) {
+                true -> REQUIREMENT_BIND_READY,
+                false -> REQUIREMENT_BIND_ARITY_MISMATCH
+            }
+    }
+
+    machine all_const_or_value(
+        binder_kinds: @[u32],
+        binder_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition binder_index >= binder_kinds.length {
+            true -> true,
+            false -> {
+                let kind: u32 = binder_kinds[binder_index];
+                match kind == BINDER_KIND_CONST || kind == BINDER_KIND_VALUE {
+                    true -> all_const_or_value(binder_kinds, binder_index +% 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+}

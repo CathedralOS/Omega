@@ -28,73 +28,83 @@ pub(super) fn substitute_widths(
     type_start: usize,
     operands: &[Operand],
 ) -> Served<()> {
-    for operand in operands {
-        let Some(literal) = operand
-            .closed_value
-            .as_ref()
-            .and_then(Value::integer_literal)
-        else {
-            continue;
-        };
-        let table = &program.type_reference_table;
-        let occurrences = table
-            .type_reference_rows_from(type_start)
-            .filter_map(|(handle, node)| {
-                let TypeReferenceNode::Generic {
-                    base_symbol,
-                    arguments,
-                    ..
-                } = node
-                else {
-                    return None;
-                };
-                let sign = program.symbols.integer_family(*base_symbol)?;
-                let [argument] = table.type_reference_handles(*arguments) else {
-                    return None;
-                };
-                // Signature copying (`apply_copied_callable_interface`) may have
-                // already replaced the parameter with this operand's const reference.
-                let substituted = matches!(
-                    operand.value,
-                    StaticMachineBindingValue::Const(actual) if actual == *argument
-                );
-                (substituted
-                    || matches!(
-                        table.type_reference(*argument),
-                        TypeReferenceNode::Named { symbol, .. } if *symbol == operand.parameter
-                    ))
-                .then_some((handle, *base_symbol, sign, *argument))
-            })
-            .collect::<Vec<_>>();
-        for (occurrence, family, sign, argument) in occurrences {
-            let letter = match sign {
-                numerics::integer_carrier::IntegerSign::Unsigned => 'u',
-                numerics::integer_carrier::IntegerSign::Signed => 'i',
-            };
-            let Some(carrier) = literal
-                .value_u64()
-                .filter(|width| *width > 0)
-                .and_then(|width| numerics::integer_carrier::FixedInteger::new(sign, width))
+    let integer_operands: Vec<_> = operands
+        .iter()
+        .filter_map(|operand| {
+            operand
+                .closed_value
+                .as_ref()
+                .and_then(Value::integer_literal)
+                .map(|literal| (operand, literal))
+        })
+        .collect();
+    if integer_operands.is_empty() {
+        return Ok(());
+    }
+    let table = &program.type_reference_table;
+    let occurrences = table
+        .type_reference_rows_from(type_start)
+        .filter_map(|(handle, node)| {
+            let TypeReferenceNode::Generic {
+                base_symbol,
+                arguments,
+                ..
+            } = node
             else {
-                let width = literal.canonical_spelling();
-                return Err(Stop::Rejected(format!(
-                    "this application gives `{letter}<{}>` the width {width}: an integer width \
-                     is a positive `u64`",
-                    program.symbols.name(operand.parameter),
-                )));
+                return None;
             };
-            let replacement = program
-                .fixed_integer_reference(carrier)
-                .map_err(Stop::Defect)?;
-            program
-                .type_reference_table
-                .substitute_from(occurrence, replacement)
-                .map_err(Stop::Defect)?;
-            program
-                .type_reference_table
-                .retain_integer_family_argument(occurrence, family, argument)
-                .map_err(Stop::Defect)?;
-        }
+            let sign = program.symbols.integer_family(*base_symbol)?;
+            let [argument] = table.type_reference_handles(*arguments) else {
+                return None;
+            };
+            let argument_symbol = match table.type_reference(*argument) {
+                TypeReferenceNode::Named { symbol, .. } => Some(*symbol),
+                _ => None,
+            };
+            let (operand_index, _) =
+                integer_operands
+                    .iter()
+                    .enumerate()
+                    .find(|(_, (operand, _))| {
+                        // Signature copying (`apply_copied_callable_interface`) may have
+                        // already replaced the parameter with this operand's const reference.
+                        matches!(
+                            operand.value,
+                            StaticMachineBindingValue::Const(actual) if actual == *argument
+                        ) || argument_symbol == Some(operand.parameter)
+                    })?;
+            Some((handle, *base_symbol, sign, *argument, operand_index))
+        })
+        .collect::<Vec<_>>();
+    for (occurrence, family, sign, argument, operand_index) in occurrences {
+        let (operand, literal) = integer_operands[operand_index];
+        let letter = match sign {
+            numerics::integer_carrier::IntegerSign::Unsigned => 'u',
+            numerics::integer_carrier::IntegerSign::Signed => 'i',
+        };
+        let Some(carrier) = literal
+            .value_u64()
+            .filter(|width| *width > 0)
+            .and_then(|width| numerics::integer_carrier::FixedInteger::new(sign, width))
+        else {
+            let width = literal.canonical_spelling();
+            return Err(Stop::Rejected(format!(
+                "this application gives `{letter}<{}>` the width {width}: an integer width \
+                 is a positive `u64`",
+                program.symbols.name(operand.parameter),
+            )));
+        };
+        let replacement = program
+            .fixed_integer_reference(carrier)
+            .map_err(Stop::Defect)?;
+        program
+            .type_reference_table
+            .substitute_from(occurrence, replacement)
+            .map_err(Stop::Defect)?;
+        program
+            .type_reference_table
+            .retain_integer_family_argument(occurrence, family, argument)
+            .map_err(Stop::Defect)?;
     }
     Ok(())
 }
@@ -209,8 +219,6 @@ pub(super) fn settle_const_expressions(
     type_start: usize,
     operands: &[Operand],
 ) -> Served<()> {
-    let mut scalar_candidates = Vec::new();
-    let mut aggregate_candidates = Vec::new();
     let const_refs: Vec<_> = program
         .type_reference_table
         .type_reference_rows_from(type_start)
@@ -219,6 +227,11 @@ pub(super) fn settle_const_expressions(
             _ => None,
         })
         .collect();
+    if const_refs.is_empty() {
+        return Ok(());
+    }
+    let mut scalar_candidates = Vec::new();
+    let mut aggregate_candidates = Vec::new();
     for (handle, expression) in const_refs {
         if let Some(value) = substituted_const_int(program, expression, operands)? {
             scalar_candidates.push((handle, value));
