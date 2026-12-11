@@ -1,0 +1,148 @@
+use item_dispatch.omg;
+use traits_and_conformances.omg;
+
+public trait Stage01DeclarationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_top_level_and_boundary_item_dispatch()
+    satisfies Stage01DeclarationsTests::run
+    crashes? Trap
+{
+    let public_word: [u8; 6] = [112u8, 117u8, 98u8, 108u8, 105u8, 99u8];
+    let machine_word: [u8; 7] = [109u8, 97u8, 99u8, 104u8, 105u8, 110u8, 101u8];
+    let boundary_word: [u8; 8] = [98u8, 111u8, 117u8, 110u8, 100u8, 97u8, 114u8, 121u8];
+    let proposition_word: [u8; 11] = [
+        112u8,
+        114u8,
+        111u8,
+        112u8,
+        111u8,
+        115u8,
+        105u8,
+        116u8,
+        105u8,
+        111u8,
+        110u8
+    ];
+    let requirement_word: [u8; 11] = [
+        114u8,
+        101u8,
+        113u8,
+        117u8,
+        105u8,
+        114u8,
+        101u8,
+        109u8,
+        101u8,
+        110u8,
+        116u8
+    ];
+    let operator_word: [u8; 8] = [111u8, 112u8, 101u8, 114u8, 97u8, 116u8, 111u8, 114u8];
+    let trait_word: [u8; 5] = [116u8, 114u8, 97u8, 105u8, 116u8];
+    let asm_word: [u8; 3] = [97u8, 115u8, 109u8];
+
+    assert_true(|item_dispatch|::classify_top_level_item_word(@public_word[0u64..6u64]) == |item_dispatch|::ITEM_WORD_PUBLIC);
+    assert_true(|item_dispatch|::classify_top_level_item_word(@machine_word[0u64..7u64]) == |item_dispatch|::ITEM_WORD_MACHINE);
+    assert_true(|item_dispatch|::classify_top_level_item_word(@boundary_word[0u64..8u64]) == |item_dispatch|::ITEM_WORD_BOUNDARY);
+    assert_true(|item_dispatch|::classify_top_level_item_word(@proposition_word[0u64..11u64]) == |item_dispatch|::ITEM_WORD_PROPOSITION);
+    assert_true(|item_dispatch|::classify_top_level_item_word(@asm_word[0u64..3u64]) == |item_dispatch|::ITEM_WORD_ASM);
+    assert_true(|item_dispatch|::classify_top_level_item_word(@operator_word[0u64..8u64]) == |item_dispatch|::ITEM_WORD_RETIRED_OPERATOR);
+    assert_true(|item_dispatch|::classify_boundary_item_word(@requirement_word[0u64..11u64]) == |item_dispatch|::BOUNDARY_ITEM_RETIRED_REQUIREMENT);
+    assert_true(|item_dispatch|::classify_boundary_item_word(@operator_word[0u64..8u64]) == |item_dispatch|::BOUNDARY_ITEM_RETIRED_OPERATOR);
+    assert_true(|item_dispatch|::classify_boundary_item_word(@machine_word[0u64..7u64]) == |item_dispatch|::BOUNDARY_ITEM_MACHINE);
+    assert_true(|item_dispatch|::classify_boundary_item_word(@trait_word[0u64..5u64]) == |item_dispatch|::BOUNDARY_ITEM_TRAIT);
+}
+
+public machine test_named_implementation_prefix_scanner()
+    satisfies Stage01DeclarationsTests::run
+    crashes? Trap
+{
+    let direct_satisfies: [u32; 1] = [|item_dispatch|::PREFIX_TOKEN_SATISFIES];
+    // `< T, [u8; 4] > satisfies`
+    let generic_satisfies: [u32; 7] = [
+        |item_dispatch|::PREFIX_TOKEN_LESS,
+        |item_dispatch|::PREFIX_TOKEN_OTHER,
+        |item_dispatch|::PREFIX_TOKEN_LEFT_OPERAND_GROUP,
+        |item_dispatch|::PREFIX_TOKEN_OTHER,
+        |item_dispatch|::PREFIX_TOKEN_RIGHT_OPERAND_GROUP,
+        |item_dispatch|::PREFIX_TOKEN_GREATER,
+        |item_dispatch|::PREFIX_TOKEN_SATISFIES
+    ];
+    // `< T > ;` (not followed by satisfies)
+    let generic_without_satisfies: [u32; 4] = [
+        |item_dispatch|::PREFIX_TOKEN_LESS,
+        |item_dispatch|::PREFIX_TOKEN_OTHER,
+        |item_dispatch|::PREFIX_TOKEN_GREATER,
+        |item_dispatch|::PREFIX_TOKEN_STOP_DELIMITER
+    ];
+    // `< T {` (stopped by brace before closing `>`)
+    let stopped_early: [u32; 3] = [
+        |item_dispatch|::PREFIX_TOKEN_LESS,
+        |item_dispatch|::PREFIX_TOKEN_OTHER,
+        |item_dispatch|::PREFIX_TOKEN_STOP_DELIMITER
+    ];
+
+    assert_true(|item_dispatch|::matches_named_implementation_tail(@direct_satisfies[0u64..1u64]));
+    assert_true(|item_dispatch|::matches_named_implementation_tail(@generic_satisfies[0u64..7u64]));
+    assert_true(!|item_dispatch|::matches_named_implementation_tail(@generic_without_satisfies[0u64..4u64]));
+    assert_true(!|item_dispatch|::matches_named_implementation_tail(@stopped_early[0u64..3u64]));
+}
+
+public machine test_trait_body_and_refinement_classification()
+    satisfies Stage01DeclarationsTests::run
+    crashes? Trap
+{
+    let machine_word: [u8; 7] = [109u8, 97u8, 99u8, 104u8, 105u8, 110u8, 101u8];
+    let default_word: [u8; 7] = [100u8, 101u8, 102u8, 97u8, 117u8, 108u8, 116u8];
+    let invariant_word: [u8; 9] = [105u8, 110u8, 118u8, 97u8, 114u8, 105u8, 97u8, 110u8, 116u8];
+    let ensures_word: [u8; 7] = [101u8, 110u8, 115u8, 117u8, 114u8, 101u8, 115u8];
+    let suspends_word: [u8; 8] = [115u8, 117u8, 115u8, 112u8, 101u8, 110u8, 100u8, 115u8];
+    let base_name: [u8; 6] = [82u8, 101u8, 97u8, 100u8, 101u8, 114u8];
+    let other_name: [u8; 6] = [87u8, 114u8, 105u8, 116u8, 101u8, 114u8];
+
+    assert_true(|traits_and_conformances|::classify_trait_body_word(@machine_word[0u64..7u64]) == |traits_and_conformances|::TRAIT_MEMBER_MACHINE);
+    assert_true(|traits_and_conformances|::classify_trait_body_word(@default_word[0u64..7u64]) == |traits_and_conformances|::TRAIT_MEMBER_RETIRED_DEFAULT);
+    assert_true(|traits_and_conformances|::classify_trait_body_word(@invariant_word[0u64..9u64]) == |traits_and_conformances|::TRAIT_MEMBER_RETIRED_INVARIANT);
+    assert_true(|traits_and_conformances|::classify_refinement_clause_word(@ensures_word[0u64..7u64]) == |traits_and_conformances|::REFINEMENT_CLAUSE_ENSURES);
+    assert_true(|traits_and_conformances|::classify_refinement_clause_word(@suspends_word[0u64..8u64]) == |traits_and_conformances|::REFINEMENT_CLAUSE_SUSPENDS);
+    assert_true(|traits_and_conformances|::matches_refinement_qualifier(@base_name[0u64..6u64], @base_name[0u64..6u64]));
+    assert_true(!|traits_and_conformances|::matches_refinement_qualifier(@other_name[0u64..6u64], @base_name[0u64..6u64]));
+}
+
+public machine test_trait_method_and_conformance_validation()
+    satisfies Stage01DeclarationsTests::run
+    crashes? Trap
+{
+    let entry_word: [u8; 5] = [101u8, 110u8, 116u8, 114u8, 121u8];
+    let custom_word: [u8; 5] = [115u8, 116u8, 97u8, 114u8, 116u8];
+
+    assert_true(|traits_and_conformances|::validate_trait_method_clauses(false, false, 64u64, 0u32, false, false) == |traits_and_conformances|::TRAIT_METHOD_STACK_REQUIRES_BODYLESS_BOUNDARY);
+    assert_true(|traits_and_conformances|::validate_trait_method_clauses(true, true, 0u64, 1u32, true, false) == |traits_and_conformances|::TRAIT_METHOD_CALLBACK_REQUIRES_BODYLESS_BOUNDARY);
+    assert_true(|traits_and_conformances|::validate_trait_method_clauses(true, false, 0u64, 0u32, false, false) == |traits_and_conformances|::TRAIT_METHOD_BOUNDARY_MISSING_REACHES);
+    assert_true(|traits_and_conformances|::validate_trait_method_clauses(true, true, 0u64, 0u32, true, true) == |traits_and_conformances|::TRAIT_METHOD_BOUND_REACHES_REQUIRES_BODYLESS_BOUNDARY);
+    assert_true(|traits_and_conformances|::validate_trait_method_clauses(true, false, 128u64, 1u32, true, true) == |traits_and_conformances|::TRAIT_METHOD_OK);
+    assert_true(|traits_and_conformances|::validate_conformance_inline_machine(true, false, false, false) == |traits_and_conformances|::CONFORMANCE_MEMBER_BOUND_REACHES_REFUSED);
+    assert_true(|traits_and_conformances|::validate_conformance_inline_machine(false, true, false, false) == |traits_and_conformances|::CONFORMANCE_MEMBER_OPERATOR_TOKEN_REFUSED);
+    assert_true(|traits_and_conformances|::validate_conformance_inline_machine(false, false, true, false) == |traits_and_conformances|::CONFORMANCE_MEMBER_ATTACHED_DATA_REFUSED);
+    assert_true(|traits_and_conformances|::validate_conformance_inline_machine(false, false, false, true) == |traits_and_conformances|::CONFORMANCE_MEMBER_BARE_SATISFIES_REFUSED);
+    assert_true(|traits_and_conformances|::validate_conformance_inline_machine(false, false, false, false) == |traits_and_conformances|::CONFORMANCE_MEMBER_OK);
+    assert_true(|traits_and_conformances|::should_rename_synthetic_entry_state(@entry_word[0u64..5u64], false));
+    assert_true(!|traits_and_conformances|::should_rename_synthetic_entry_state(@entry_word[0u64..5u64], true));
+    assert_true(!|traits_and_conformances|::should_rename_synthetic_entry_state(@custom_word[0u64..5u64], false));
+}

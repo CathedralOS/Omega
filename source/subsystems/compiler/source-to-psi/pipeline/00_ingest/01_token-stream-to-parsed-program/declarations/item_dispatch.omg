@@ -1,0 +1,461 @@
+// Stage 01 top-level item dispatch, boundary item classification, and named implementation prefix scanning.
+// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/declarations/items.rs.
+
+use {omega}/language/core/math/nat.omg;
+
+public const ITEM_WORD_OTHER: u32 = 0u32;
+public const ITEM_WORD_PUBLIC: u32 = 1u32;
+public const ITEM_WORD_LET: u32 = 2u32;
+public const ITEM_WORD_BOUNDARY: u32 = 3u32;
+public const ITEM_WORD_DATA: u32 = 4u32;
+public const ITEM_WORD_PACKAGE: u32 = 5u32;
+public const ITEM_WORD_USE: u32 = 6u32;
+public const ITEM_WORD_DOMAIN: u32 = 7u32;
+public const ITEM_WORD_CONST: u32 = 8u32;
+public const ITEM_WORD_PROPOSITION: u32 = 9u32;
+public const ITEM_WORD_MACHINE: u32 = 10u32;
+public const ITEM_WORD_CAPABILITY: u32 = 11u32;
+public const ITEM_WORD_MEASURE: u32 = 12u32;
+public const ITEM_WORD_TRAIT: u32 = 13u32;
+public const ITEM_WORD_ASM: u32 = 14u32;
+public const ITEM_WORD_RETIRED_ABI: u32 = 15u32;
+public const ITEM_WORD_RETIRED_TARGET: u32 = 16u32;
+public const ITEM_WORD_RETIRED_INVARIANT: u32 = 17u32;
+public const ITEM_WORD_RETIRED_LIBRARY: u32 = 18u32;
+public const ITEM_WORD_RETIRED_OPERATOR: u32 = 19u32;
+public const ITEM_WORD_RETIRED_HOST: u32 = 20u32;
+public const ITEM_WORD_RETIRED_PLATFORM: u32 = 21u32;
+public const ITEM_WORD_RETIRED_SATISFIES: u32 = 22u32;
+public const ITEM_WORD_RETIRED_MODULE: u32 = 23u32;
+
+public const BOUNDARY_ITEM_TRAIT: u32 = 0u32;
+public const BOUNDARY_ITEM_LET: u32 = 1u32;
+public const BOUNDARY_ITEM_DATA: u32 = 2u32;
+public const BOUNDARY_ITEM_MACHINE: u32 = 3u32;
+public const BOUNDARY_ITEM_RETIRED_REQUIREMENT: u32 = 4u32;
+public const BOUNDARY_ITEM_RETIRED_OPERATOR: u32 = 5u32;
+
+public const PREFIX_TOKEN_OTHER: u32 = 0u32;
+public const PREFIX_TOKEN_LESS: u32 = 1u32;
+public const PREFIX_TOKEN_GREATER: u32 = 2u32;
+public const PREFIX_TOKEN_LEFT_OPERAND_GROUP: u32 = 3u32;
+public const PREFIX_TOKEN_RIGHT_OPERAND_GROUP: u32 = 4u32;
+public const PREFIX_TOKEN_STOP_DELIMITER: u32 = 5u32;
+public const PREFIX_TOKEN_SATISFIES: u32 = 6u32;
+
+// Single-lookup classification of top-level item starter words.
+public machine classify_top_level_item_word(
+    word_bytes: @[u8]
+) -> u32 {
+    transition word_bytes.length == 3u64 {
+        true -> {
+            transition word_bytes[0u64] == 108u8 {
+                true -> {
+                    let is_let: bool = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 116u8;
+                    match is_let {
+                        true -> ITEM_WORD_LET,
+                        false -> ITEM_WORD_OTHER
+                    }
+                },
+                false -> {
+                    transition word_bytes[0u64] == 117u8 {
+                        true -> {
+                            let is_use: bool = word_bytes[1u64] == 115u8 && word_bytes[2u64] == 101u8;
+                            match is_use {
+                                true -> ITEM_WORD_USE,
+                                false -> ITEM_WORD_OTHER
+                            }
+                        },
+                        false -> {
+                            transition word_bytes[0u64] == 97u8 {
+                                true -> {
+                                    transition word_bytes[1u64] == 115u8 {
+                                        true -> {
+                                            match word_bytes[2u64] == 109u8 {
+                                                true -> ITEM_WORD_ASM,
+                                                false -> ITEM_WORD_OTHER
+                                            }
+                                        },
+                                        false -> {
+                                            let is_abi: bool = word_bytes[1u64] == 98u8 && word_bytes[2u64] == 105u8;
+                                            match is_abi {
+                                                true -> ITEM_WORD_RETIRED_ABI,
+                                                false -> ITEM_WORD_OTHER
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> ITEM_WORD_OTHER
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition word_bytes.length == 4u64 {
+                true -> {
+                    transition word_bytes[0u64] == 100u8 {
+                        true -> {
+                            let is_data: bool = word_bytes[1u64] == 97u8 && word_bytes[2u64] == 116u8 && word_bytes[3u64] == 97u8;
+                            match is_data {
+                                true -> ITEM_WORD_DATA,
+                                false -> ITEM_WORD_OTHER
+                            }
+                        },
+                        false -> {
+                            let is_host: bool = word_bytes[0u64] == 104u8 && word_bytes[1u64] == 111u8 && word_bytes[2u64] == 115u8 && word_bytes[3u64] == 116u8;
+                            match is_host {
+                                true -> ITEM_WORD_RETIRED_HOST,
+                                false -> ITEM_WORD_OTHER
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition word_bytes.length == 5u64 {
+                        true -> {
+                            transition word_bytes[0u64] == 99u8 {
+                                true -> {
+                                    let is_const: bool = word_bytes[1u64] == 111u8 && word_bytes[2u64] == 110u8 && word_bytes[3u64] == 115u8 && word_bytes[4u64] == 116u8;
+                                    match is_const {
+                                        true -> ITEM_WORD_CONST,
+                                        false -> ITEM_WORD_OTHER
+                                    }
+                                },
+                                false -> {
+                                    let is_trait: bool = word_bytes[0u64] == 116u8 && word_bytes[1u64] == 114u8 && word_bytes[2u64] == 97u8 && word_bytes[3u64] == 105u8
+                                        && word_bytes[4u64] == 116u8;
+                                    match is_trait {
+                                        true -> ITEM_WORD_TRAIT,
+                                        false -> ITEM_WORD_OTHER
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition word_bytes.length == 6u64 {
+                                true -> {
+                                    transition word_bytes[0u64] == 112u8 {
+                                        true -> {
+                                            let is_public: bool = word_bytes[1u64] == 117u8 && word_bytes[2u64] == 98u8 && word_bytes[3u64] == 108u8
+                                                && word_bytes[4u64] == 105u8 && word_bytes[5u64] == 99u8;
+                                            match is_public {
+                                                true -> ITEM_WORD_PUBLIC,
+                                                false -> ITEM_WORD_OTHER
+                                            }
+                                        },
+                                        false -> {
+                                            transition word_bytes[0u64] == 100u8 {
+                                                true -> {
+                                                    let is_domain: bool = word_bytes[1u64] == 111u8 && word_bytes[2u64] == 109u8 && word_bytes[3u64] == 97u8
+                                                        && word_bytes[4u64] == 105u8 && word_bytes[5u64] == 110u8;
+                                                    match is_domain {
+                                                        true -> ITEM_WORD_DOMAIN,
+                                                        false -> ITEM_WORD_OTHER
+                                                    }
+                                                },
+                                                false -> {
+                                                    transition word_bytes[0u64] == 116u8 {
+                                                        true -> {
+                                                            let is_target: bool = word_bytes[1u64] == 97u8 && word_bytes[2u64] == 114u8 && word_bytes[3u64] == 103u8
+                                                                && word_bytes[4u64] == 101u8 && word_bytes[5u64] == 116u8;
+                                                            match is_target {
+                                                                true -> ITEM_WORD_RETIRED_TARGET,
+                                                                false -> ITEM_WORD_OTHER
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            let is_module: bool = word_bytes[0u64] == 109u8 && word_bytes[1u64] == 111u8 && word_bytes[2u64] == 100u8
+                                                                && word_bytes[3u64] == 117u8 && word_bytes[4u64] == 108u8 && word_bytes[5u64] == 101u8;
+                                                            match is_module {
+                                                                true -> ITEM_WORD_RETIRED_MODULE,
+                                                                false -> ITEM_WORD_OTHER
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> classify_long_top_level_item_word(word_bytes)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine classify_long_top_level_item_word(
+    word_bytes: @[u8]
+) -> u32 {
+    transition word_bytes.length == 7u64 {
+        true -> {
+            transition word_bytes[0u64] == 109u8 {
+                true -> {
+                    transition word_bytes[1u64] == 97u8 {
+                        true -> {
+                            let is_machine: bool = word_bytes[2u64] == 99u8 && word_bytes[3u64] == 104u8 && word_bytes[4u64] == 105u8 && word_bytes[5u64] == 110u8
+                                && word_bytes[6u64] == 101u8;
+                            match is_machine {
+                                true -> ITEM_WORD_MACHINE,
+                                false -> ITEM_WORD_OTHER
+                            }
+                        },
+                        false -> {
+                            let is_measure: bool = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 97u8 && word_bytes[3u64] == 115u8 && word_bytes[4u64] == 117u8
+                                && word_bytes[5u64] == 114u8 && word_bytes[6u64] == 101u8;
+                            match is_measure {
+                                true -> ITEM_WORD_MEASURE,
+                                false -> ITEM_WORD_OTHER
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition word_bytes[0u64] == 112u8 {
+                        true -> {
+                            let is_package: bool = word_bytes[1u64] == 97u8 && word_bytes[2u64] == 99u8 && word_bytes[3u64] == 107u8 && word_bytes[4u64] == 97u8
+                                && word_bytes[5u64] == 103u8 && word_bytes[6u64] == 101u8;
+                            match is_package {
+                                true -> ITEM_WORD_PACKAGE,
+                                false -> ITEM_WORD_OTHER
+                            }
+                        },
+                        false -> {
+                            let is_library: bool = word_bytes[0u64] == 108u8 && word_bytes[1u64] == 105u8 && word_bytes[2u64] == 98u8 && word_bytes[3u64] == 114u8
+                                && word_bytes[4u64] == 97u8 && word_bytes[5u64] == 114u8 && word_bytes[6u64] == 121u8;
+                            match is_library {
+                                true -> ITEM_WORD_RETIRED_LIBRARY,
+                                false -> ITEM_WORD_OTHER
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition word_bytes.length == 8u64 {
+                true -> {
+                    transition word_bytes[0u64] == 98u8 {
+                        true -> {
+                            let is_boundary: bool = word_bytes[1u64] == 111u8 && word_bytes[2u64] == 117u8 && word_bytes[3u64] == 110u8 && word_bytes[4u64] == 100u8
+                                && word_bytes[5u64] == 97u8 && word_bytes[6u64] == 114u8 && word_bytes[7u64] == 121u8;
+                            match is_boundary {
+                                true -> ITEM_WORD_BOUNDARY,
+                                false -> ITEM_WORD_OTHER
+                            }
+                        },
+                        false -> {
+                            transition word_bytes[0u64] == 111u8 {
+                                true -> {
+                                    let is_operator: bool = word_bytes[1u64] == 112u8 && word_bytes[2u64] == 101u8 && word_bytes[3u64] == 114u8
+                                        && word_bytes[4u64] == 97u8 && word_bytes[5u64] == 116u8 && word_bytes[6u64] == 111u8 && word_bytes[7u64] == 114u8;
+                                    match is_operator {
+                                        true -> ITEM_WORD_RETIRED_OPERATOR,
+                                        false -> ITEM_WORD_OTHER
+                                    }
+                                },
+                                false -> {
+                                    let is_platform: bool = word_bytes[0u64] == 112u8 && word_bytes[1u64] == 108u8 && word_bytes[2u64] == 97u8
+                                        && word_bytes[3u64] == 116u8 && word_bytes[4u64] == 102u8 && word_bytes[5u64] == 111u8 && word_bytes[6u64] == 114u8
+                                        && word_bytes[7u64] == 109u8;
+                                    match is_platform {
+                                        true -> ITEM_WORD_RETIRED_PLATFORM,
+                                        false -> ITEM_WORD_OTHER
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition word_bytes.length == 9u64 {
+                        true -> {
+                            transition word_bytes[0u64] == 105u8 {
+                                true -> {
+                                    let is_invariant: bool = word_bytes[1u64] == 110u8 && word_bytes[2u64] == 118u8 && word_bytes[3u64] == 97u8
+                                        && word_bytes[4u64] == 114u8 && word_bytes[5u64] == 105u8 && word_bytes[6u64] == 97u8 && word_bytes[7u64] == 110u8
+                                        && word_bytes[8u64] == 116u8;
+                                    match is_invariant {
+                                        true -> ITEM_WORD_RETIRED_INVARIANT,
+                                        false -> ITEM_WORD_OTHER
+                                    }
+                                },
+                                false -> {
+                                    let is_satisfies: bool = word_bytes[0u64] == 115u8 && word_bytes[1u64] == 97u8 && word_bytes[2u64] == 116u8
+                                        && word_bytes[3u64] == 105u8 && word_bytes[4u64] == 115u8 && word_bytes[5u64] == 102u8 && word_bytes[6u64] == 105u8
+                                        && word_bytes[7u64] == 101u8 && word_bytes[8u64] == 115u8;
+                                    match is_satisfies {
+                                        true -> ITEM_WORD_RETIRED_SATISFIES,
+                                        false -> ITEM_WORD_OTHER
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition word_bytes.length == 10u64 {
+                                true -> {
+                                    let is_capability: bool = word_bytes[0u64] == 99u8 && word_bytes[1u64] == 97u8 && word_bytes[2u64] == 112u8
+                                        && word_bytes[3u64] == 97u8 && word_bytes[4u64] == 98u8 && word_bytes[5u64] == 105u8 && word_bytes[6u64] == 108u8
+                                        && word_bytes[7u64] == 105u8 && word_bytes[8u64] == 116u8 && word_bytes[9u64] == 121u8;
+                                    match is_capability {
+                                        true -> ITEM_WORD_CAPABILITY,
+                                        false -> ITEM_WORD_OTHER
+                                    }
+                                },
+                                false -> {
+                                    transition word_bytes.length == 11u64 {
+                                        true -> {
+                                            let is_proposition: bool = word_bytes[0u64] == 112u8 && word_bytes[1u64] == 114u8 && word_bytes[2u64] == 111u8
+                                                && word_bytes[3u64] == 112u8 && word_bytes[4u64] == 111u8 && word_bytes[5u64] == 115u8 && word_bytes[6u64] == 105u8
+                                                && word_bytes[7u64] == 116u8 && word_bytes[8u64] == 105u8 && word_bytes[9u64] == 111u8 && word_bytes[10u64] == 110u8;
+                                            match is_proposition {
+                                                true -> ITEM_WORD_PROPOSITION,
+                                                false -> ITEM_WORD_OTHER
+                                            }
+                                        },
+                                        false -> ITEM_WORD_OTHER
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Classify the word immediately following `boundary` in a declaration header.
+public machine classify_boundary_item_word(
+    word_bytes: @[u8]
+) -> u32 {
+    let base_kind: u32 = classify_top_level_item_word(word_bytes);
+    transition base_kind == ITEM_WORD_LET {
+        true -> BOUNDARY_ITEM_LET,
+        false -> {
+            transition base_kind == ITEM_WORD_DATA {
+                true -> BOUNDARY_ITEM_DATA,
+                false -> {
+                    transition base_kind == ITEM_WORD_MACHINE {
+                        true -> BOUNDARY_ITEM_MACHINE,
+                        false -> {
+                            transition base_kind == ITEM_WORD_RETIRED_OPERATOR {
+                                true -> BOUNDARY_ITEM_RETIRED_OPERATOR,
+                                false -> {
+                                    transition word_bytes.length == 11u64 {
+                                        true -> {
+                                            let is_requirement: bool = word_bytes[0u64] == 114u8 && word_bytes[1u64] == 101u8 && word_bytes[2u64] == 113u8
+                                                && word_bytes[3u64] == 117u8 && word_bytes[4u64] == 105u8 && word_bytes[5u64] == 114u8 && word_bytes[6u64] == 101u8
+                                                && word_bytes[7u64] == 109u8 && word_bytes[8u64] == 101u8 && word_bytes[9u64] == 110u8 && word_bytes[10u64] == 116u8;
+                                            match is_requirement {
+                                                true -> BOUNDARY_ITEM_RETIRED_REQUIREMENT,
+                                                false -> BOUNDARY_ITEM_TRAIT
+                                            }
+                                        },
+                                        false -> BOUNDARY_ITEM_TRAIT
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Check whether tokens immediately following a leading identifier form a named implementation
+// prefix: either `satisfies ...` or `<balanced generic parameters> satisfies ...`.
+public machine matches_named_implementation_tail(
+    token_kinds: @[u32]
+) -> bool {
+    let token_count: u64 = token_kinds.length;
+    transition token_count == 0u64 {
+        true -> false,
+        false -> {
+            transition token_kinds[0u64] == PREFIX_TOKEN_SATISFIES {
+                true -> true,
+                false -> {
+                    transition token_kinds[0u64] != PREFIX_TOKEN_LESS {
+                        true -> false,
+                        false -> scan_generic_prefix(token_kinds, token_count, 1u64, 1u64, 0u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_generic_prefix(
+        token_kinds: @[u32],
+        token_count: u64,
+        token_index: u64,
+        angle_depth: u64,
+        operand_depth: u64
+    ) -> bool
+        requires token_count == token_kinds.length
+        requires token_index <= token_count
+        requires angle_depth <= token_index
+        requires operand_depth <= token_index
+        terminates by (token_count - token_index) -> |nat|::Nat::Descending
+    {
+        transition token_index >= token_count {
+            true -> false,
+            false -> {
+                let current_kind: u32 = token_kinds[token_index];
+                let next_index: u64 = token_index + 1u64;
+                transition current_kind == PREFIX_TOKEN_LEFT_OPERAND_GROUP {
+                    true -> scan_generic_prefix(token_kinds, token_count, next_index, angle_depth, operand_depth + 1u64),
+                    false -> {
+                        transition current_kind == PREFIX_TOKEN_RIGHT_OPERAND_GROUP {
+                            true -> {
+                                transition operand_depth == 0u64 {
+                                    true -> false,
+                                    false -> scan_generic_prefix(token_kinds, token_count, next_index, angle_depth, operand_depth - 1u64)
+                                }
+                            },
+                            false -> {
+                                transition operand_depth != 0u64 {
+                                    true -> scan_generic_prefix(token_kinds, token_count, next_index, angle_depth, operand_depth),
+                                    false -> {
+                                        transition current_kind == PREFIX_TOKEN_LESS {
+                                            true -> scan_generic_prefix(token_kinds, token_count, next_index, angle_depth + 1u64, 0u64),
+                                            false -> {
+                                                transition current_kind == PREFIX_TOKEN_GREATER {
+                                                    true -> {
+                                                        transition angle_depth == 0u64 {
+                                                            true -> false,
+                                                            false -> {
+                                                                let remaining_angles: u64 = angle_depth - 1u64;
+                                                                transition remaining_angles == 0u64 {
+                                                                    true -> {
+                                                                        next_index < token_count && token_kinds[next_index] == PREFIX_TOKEN_SATISFIES
+                                                                    },
+                                                                    false -> scan_generic_prefix(token_kinds, token_count, next_index, remaining_angles, 0u64)
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    false -> {
+                                                        transition current_kind == PREFIX_TOKEN_STOP_DELIMITER {
+                                                            true -> false,
+                                                            false -> scan_generic_prefix(token_kinds, token_count, next_index, angle_depth, 0u64)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,8 @@
+use declarations_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage01_declarations" };
+    _ = builder.tests.group::<|declarations_test|::Stage01DeclarationsTests::run>();
+}

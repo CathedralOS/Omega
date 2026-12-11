@@ -1,0 +1,270 @@
+// Stage 01 trait body, transparent refinement clause, and named conformance member validation.
+// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/declarations/{traits.rs,conformances.rs}.
+
+use {omega}/language/core/math/nat.omg;
+
+public const TRAIT_MEMBER_OTHER: u32 = 0u32;
+public const TRAIT_MEMBER_MACHINE: u32 = 1u32;
+public const TRAIT_MEMBER_REQUIRES: u32 = 2u32;
+public const TRAIT_MEMBER_RETIRED_INVARIANT: u32 = 3u32;
+public const TRAIT_MEMBER_RETIRED_DEFAULT: u32 = 4u32;
+public const TRAIT_MEMBER_RETIRED_OPERATOR: u32 = 5u32;
+
+public const REFINEMENT_CLAUSE_OTHER: u32 = 0u32;
+public const REFINEMENT_CLAUSE_ENSURES: u32 = 1u32;
+public const REFINEMENT_CLAUSE_REACHES: u32 = 2u32;
+public const REFINEMENT_CLAUSE_SUSPENDS: u32 = 3u32;
+public const REFINEMENT_CLAUSE_BLOCKS: u32 = 4u32;
+public const REFINEMENT_CLAUSE_TERMINATES: u32 = 5u32;
+
+public const TRAIT_METHOD_OK: u32 = 0u32;
+public const TRAIT_METHOD_STACK_REQUIRES_BODYLESS_BOUNDARY: u32 = 1u32;
+public const TRAIT_METHOD_CALLBACK_REQUIRES_BODYLESS_BOUNDARY: u32 = 2u32;
+public const TRAIT_METHOD_BOUNDARY_MISSING_REACHES: u32 = 3u32;
+public const TRAIT_METHOD_BOUND_REACHES_REQUIRES_BODYLESS_BOUNDARY: u32 = 4u32;
+
+public const CONFORMANCE_MEMBER_OK: u32 = 0u32;
+public const CONFORMANCE_MEMBER_BOUND_REACHES_REFUSED: u32 = 1u32;
+public const CONFORMANCE_MEMBER_OPERATOR_TOKEN_REFUSED: u32 = 2u32;
+public const CONFORMANCE_MEMBER_ATTACHED_DATA_REFUSED: u32 = 3u32;
+public const CONFORMANCE_MEMBER_BARE_SATISFIES_REFUSED: u32 = 4u32;
+
+// Single-lookup classification of trait body member starter words.
+public machine classify_trait_body_word(
+    word_bytes: @[u8]
+) -> u32 {
+    transition word_bytes.length == 7u64 {
+        true -> {
+            transition word_bytes[0u64] == 109u8 {
+                true -> {
+                    let is_machine: bool = word_bytes[1u64] == 97u8 && word_bytes[2u64] == 99u8 && word_bytes[3u64] == 104u8 && word_bytes[4u64] == 105u8
+                        && word_bytes[5u64] == 110u8 && word_bytes[6u64] == 101u8;
+                    match is_machine {
+                        true -> TRAIT_MEMBER_MACHINE,
+                        false -> TRAIT_MEMBER_OTHER
+                    }
+                },
+                false -> {
+                    let is_default: bool = word_bytes[0u64] == 100u8 && word_bytes[1u64] == 101u8 && word_bytes[2u64] == 102u8 && word_bytes[3u64] == 97u8
+                        && word_bytes[4u64] == 117u8 && word_bytes[5u64] == 108u8 && word_bytes[6u64] == 116u8;
+                    match is_default {
+                        true -> TRAIT_MEMBER_RETIRED_DEFAULT,
+                        false -> TRAIT_MEMBER_OTHER
+                    }
+                }
+            }
+        },
+        false -> {
+            transition word_bytes.length == 8u64 {
+                true -> {
+                    transition word_bytes[0u64] == 114u8 {
+                        true -> {
+                            let is_requires: bool = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 113u8 && word_bytes[3u64] == 117u8 && word_bytes[4u64] == 105u8
+                                && word_bytes[5u64] == 114u8 && word_bytes[6u64] == 101u8 && word_bytes[7u64] == 115u8;
+                            match is_requires {
+                                true -> TRAIT_MEMBER_REQUIRES,
+                                false -> TRAIT_MEMBER_OTHER
+                            }
+                        },
+                        false -> {
+                            let is_operator: bool = word_bytes[0u64] == 111u8 && word_bytes[1u64] == 112u8 && word_bytes[2u64] == 101u8 && word_bytes[3u64] == 114u8
+                                && word_bytes[4u64] == 97u8 && word_bytes[5u64] == 116u8 && word_bytes[6u64] == 111u8 && word_bytes[7u64] == 114u8;
+                            match is_operator {
+                                true -> TRAIT_MEMBER_RETIRED_OPERATOR,
+                                false -> TRAIT_MEMBER_OTHER
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition word_bytes.length == 9u64 {
+                        true -> {
+                            let is_invariant: bool = word_bytes[0u64] == 105u8 && word_bytes[1u64] == 110u8 && word_bytes[2u64] == 118u8 && word_bytes[3u64] == 97u8
+                                && word_bytes[4u64] == 114u8 && word_bytes[5u64] == 105u8 && word_bytes[6u64] == 97u8 && word_bytes[7u64] == 110u8
+                                && word_bytes[8u64] == 116u8;
+                            match is_invariant {
+                                true -> TRAIT_MEMBER_RETIRED_INVARIANT,
+                                false -> TRAIT_MEMBER_OTHER
+                            }
+                        },
+                        false -> TRAIT_MEMBER_OTHER
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Single-lookup classification of transparent refinement operational clauses.
+public machine classify_refinement_clause_word(
+    word_bytes: @[u8]
+) -> u32 {
+    transition word_bytes.length == 6u64 {
+        true -> {
+            let is_blocks: bool = word_bytes[0u64] == 98u8 && word_bytes[1u64] == 108u8 && word_bytes[2u64] == 111u8 && word_bytes[3u64] == 99u8
+                && word_bytes[4u64] == 107u8 && word_bytes[5u64] == 115u8;
+            match is_blocks {
+                true -> REFINEMENT_CLAUSE_BLOCKS,
+                false -> REFINEMENT_CLAUSE_OTHER
+            }
+        },
+        false -> {
+            transition word_bytes.length == 7u64 {
+                true -> {
+                    transition word_bytes[0u64] == 101u8 {
+                        true -> {
+                            let is_ensures: bool = word_bytes[1u64] == 110u8 && word_bytes[2u64] == 115u8 && word_bytes[3u64] == 117u8 && word_bytes[4u64] == 114u8
+                                && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 115u8;
+                            match is_ensures {
+                                true -> REFINEMENT_CLAUSE_ENSURES,
+                                false -> REFINEMENT_CLAUSE_OTHER
+                            }
+                        },
+                        false -> {
+                            let is_reaches: bool = word_bytes[0u64] == 114u8 && word_bytes[1u64] == 101u8 && word_bytes[2u64] == 97u8 && word_bytes[3u64] == 99u8
+                                && word_bytes[4u64] == 104u8 && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 115u8;
+                            match is_reaches {
+                                true -> REFINEMENT_CLAUSE_REACHES,
+                                false -> REFINEMENT_CLAUSE_OTHER
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition word_bytes.length == 8u64 {
+                        true -> {
+                            let is_suspends: bool = word_bytes[0u64] == 115u8 && word_bytes[1u64] == 117u8 && word_bytes[2u64] == 115u8 && word_bytes[3u64] == 112u8
+                                && word_bytes[4u64] == 101u8 && word_bytes[5u64] == 110u8 && word_bytes[6u64] == 100u8 && word_bytes[7u64] == 115u8;
+                            match is_suspends {
+                                true -> REFINEMENT_CLAUSE_SUSPENDS,
+                                false -> REFINEMENT_CLAUSE_OTHER
+                            }
+                        },
+                        false -> {
+                            transition word_bytes.length == 10u64 {
+                                true -> {
+                                    let is_terminates: bool = word_bytes[0u64] == 116u8 && word_bytes[1u64] == 101u8 && word_bytes[2u64] == 114u8
+                                        && word_bytes[3u64] == 109u8 && word_bytes[4u64] == 105u8 && word_bytes[5u64] == 110u8 && word_bytes[6u64] == 97u8
+                                        && word_bytes[7u64] == 116u8 && word_bytes[8u64] == 101u8 && word_bytes[9u64] == 115u8;
+                                    match is_terminates {
+                                        true -> REFINEMENT_CLAUSE_TERMINATES,
+                                        false -> REFINEMENT_CLAUSE_OTHER
+                                    }
+                                },
+                                false -> REFINEMENT_CLAUSE_OTHER
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Check that a single-qualifier refinement requirement matches its base trait name without allocating.
+public machine matches_refinement_qualifier(
+    qualifier_bytes: @[u8],
+    base_trait_bytes: @[u8]
+) -> bool {
+    let qualifier_length: u64 = qualifier_bytes.length;
+    transition qualifier_length != base_trait_bytes.length {
+        true -> false,
+        false -> compare_bytes(qualifier_bytes, base_trait_bytes, qualifier_length, 0u64)
+    }
+
+    machine compare_bytes(
+        left_bytes: @[u8],
+        right_bytes: @[u8],
+        byte_count: u64,
+        byte_index: u64
+    ) -> bool
+        requires byte_count == left_bytes.length
+        requires byte_count == right_bytes.length
+        requires byte_index <= byte_count
+        terminates by (byte_count - byte_index) -> |nat|::Nat::Descending
+    {
+        transition byte_index >= byte_count {
+            true -> true,
+            false -> {
+                transition left_bytes[byte_index] != right_bytes[byte_index] {
+                    true -> false,
+                    false -> compare_bytes(left_bytes, right_bytes, byte_count, byte_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Validate boundary-trait method clauses (`stack N bytes`, native callbacks, explicit `reaches`, `reaches <= Bound`).
+public machine validate_trait_method_clauses(
+    is_boundary_trait: bool,
+    has_default_body: bool,
+    admitted_same_stack_bytes: u64,
+    native_callback_count: u32,
+    has_reaches_clause: bool,
+    reaches_is_installation_bound: bool
+) -> u32 {
+    let is_bodyless_boundary: bool = is_boundary_trait && !has_default_body;
+    transition admitted_same_stack_bytes != 0u64 && !is_bodyless_boundary {
+        true -> TRAIT_METHOD_STACK_REQUIRES_BODYLESS_BOUNDARY,
+        false -> {
+            transition native_callback_count != 0u32 && !is_bodyless_boundary {
+                true -> TRAIT_METHOD_CALLBACK_REQUIRES_BODYLESS_BOUNDARY,
+                false -> {
+                    transition is_boundary_trait && !has_reaches_clause {
+                        true -> TRAIT_METHOD_BOUNDARY_MISSING_REACHES,
+                        false -> {
+                            transition reaches_is_installation_bound && !is_bodyless_boundary {
+                                true -> TRAIT_METHOD_BOUND_REACHES_REQUIRES_BODYLESS_BOUNDARY,
+                                false -> TRAIT_METHOD_OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validate inline conformance member restrictions and whether its synthetic `entry` state should be renamed.
+public machine validate_conformance_inline_machine(
+    reaches_is_installation_bound: bool,
+    has_operator_spelling: bool,
+    has_attached_data: bool,
+    has_bare_satisfies_clause: bool
+) -> u32 {
+    transition reaches_is_installation_bound {
+        true -> CONFORMANCE_MEMBER_BOUND_REACHES_REFUSED,
+        false -> {
+            transition has_operator_spelling {
+                true -> CONFORMANCE_MEMBER_OPERATOR_TOKEN_REFUSED,
+                false -> {
+                    transition has_attached_data {
+                        true -> CONFORMANCE_MEMBER_ATTACHED_DATA_REFUSED,
+                        false -> {
+                            transition has_bare_satisfies_clause {
+                                true -> CONFORMANCE_MEMBER_BARE_SATISFIES_REFUSED,
+                                false -> CONFORMANCE_MEMBER_OK
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Decide whether a conformance machine's first state should be renamed from generated `entry`
+// to the requirement name without copying its state handle slice.
+public machine should_rename_synthetic_entry_state(
+    state_name_bytes: @[u8],
+    is_source_backed: bool
+) -> bool {
+    transition is_source_backed || state_name_bytes.length != 5u64 {
+        true -> false,
+        false -> {
+            state_name_bytes[0u64] == 101u8 && state_name_bytes[1u64] == 110u8 && state_name_bytes[2u64] == 116u8 && state_name_bytes[3u64] == 114u8
+                && state_name_bytes[4u64] == 121u8
+        }
+    }
+}
