@@ -107,6 +107,7 @@ pub(crate) fn emit_checked_crypto_round(
             return Ok(false);
         };
         if semantic.access != StructuralAccess::SharedBorrow
+            || !indices.is_empty()
             || !crypto_lane_record(source, target.structural_type, lane_bits)
             || !builder
                 .transport
