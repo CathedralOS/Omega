@@ -1,3 +1,4 @@
+use surviving_index.omg as si;
 use suspension_loans.omg as sl;
 
 public trait SuspensionLoansTests {
@@ -230,4 +231,42 @@ public machine test_birth_emission_common_backing_and_joins()
             require_true(false);
         }
     }
+}
+
+public machine test_flat_surviving_birth_index_and_transport()
+    satisfies SuspensionLoansTests::run
+    crashes? Trap
+{
+    // Unsorted entries with duplicates across positions and locations.
+    mutable entries: [|sl|::SurvivingEntry; 6] = [
+        |sl|::SurvivingEntry { pos: 2u64, loc: 20u64, birth_idx: 3u64 },
+        |sl|::SurvivingEntry { pos: 1u64, loc: 10u64, birth_idx: 2u64 },
+        |sl|::SurvivingEntry { pos: 1u64, loc: 10u64, birth_idx: 0u64 },
+        |sl|::SurvivingEntry { pos: 1u64, loc: 10u64, birth_idx: 2u64 },
+        |sl|::SurvivingEntry { pos: 1u64, loc: 30u64, birth_idx: 4u64 },
+        |sl|::SurvivingEntry { pos: 0u64, loc: 5u64, birth_idx: 1u64 }
+    ];
+    let n: u64 = |si|::finalize_surviving_entries(@mutable entries[..], 6u64);
+    require_true(n == 5u64);
+
+    // O(log N) range lookup for (1, 10) finds births [0, 2] at indices [1..3).
+    let r_hit: |si|::BirthRange = |si|::surviving_range_for(@entries[0..n], 1u64, 10u64);
+    require_true(r_hit.start == 1u64 && r_hit.end == 3u64);
+    require_true(entries[1u64].birth_idx == 0u64 && entries[2u64].birth_idx == 2u64);
+
+    // Negative twin: absent (pos, loc) yields empty range.
+    let r_miss: |si|::BirthRange = |si|::surviving_range_for(@entries[0..n], 1u64, 20u64);
+    require_true(r_miss.start == r_miss.end);
+    require_true(!|si|::has_surviving_birth_at(@entries[0..n], 1u64, 20u64));
+
+    // Phase-4 transport lineage positive + negative twins:
+    // Derivation (src=10 -> dst=99) at pos=1 has existing birth at (1, 10) -> transported=true.
+    // Derivation (src=77 -> dst=88) at pos=1 has no existing birth at (1, 77) -> transported=false.
+    let derivs: [|si|::DerivationEdge; 2] = [
+        |si|::DerivationEdge { src_loc: 10u64, dst_loc: 99u64 },
+        |si|::DerivationEdge { src_loc: 77u64, dst_loc: 88u64 }
+    ];
+    require_true(|si|::is_transported_from_existing(@entries[0..n], 1u64, 99u64, @derivs[..]));
+    require_true(!|si|::is_transported_from_existing(@entries[0..n], 1u64, 88u64, @derivs[..]));
+    require_true(!|si|::is_transported_from_existing(@entries[0..n], 2u64, 99u64, @derivs[..]));
 }
