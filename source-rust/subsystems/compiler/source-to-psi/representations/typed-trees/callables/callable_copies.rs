@@ -85,6 +85,22 @@ impl TypedTreeTables {
     }
 }
 
+#[inline]
+fn handle_key<T>(handle: Handle<T>) -> (u32, u32) {
+    (handle.arena_index(), handle.generation())
+}
+
+fn insert_sorted_handle<T>(set: &mut Vec<Handle<T>>, handle: Handle<T>) -> bool {
+    let key = handle_key(handle);
+    match set.binary_search_by_key(&key, |&existing| handle_key(existing)) {
+        Ok(_) => false,
+        Err(position) => {
+            set.insert(position, handle);
+            true
+        }
+    }
+}
+
 impl<'source, 'target, 'records> TypeCopy<'source, 'target, 'records> {
     fn new(
         source: &'source TypedTreeTables,
@@ -105,26 +121,28 @@ impl<'source, 'target, 'records> TypeCopy<'source, 'target, 'records> {
         &mut self,
         source: RuntimeCallableContractHandle,
     ) -> RuntimeCallableContractHandle {
-        if let Some((_, copied)) = self
+        let key = handle_key(source);
+        match self
             .contracts
-            .iter()
-            .find(|(original, _)| *original == source)
+            .binary_search_by_key(&key, |&(original, _)| handle_key(original))
         {
-            return *copied;
+            Ok(position) => self.contracts[position].1,
+            Err(position) => {
+                let copied = self
+                    .target
+                    .runtime_callable_contracts
+                    .insert(RuntimeCallableContract::default());
+                self.contracts.insert(position, (source, copied));
+                let source = self.source.runtime_callable_contracts.get(source).clone();
+                let signature = self.signature(source.signature);
+                *self.target.runtime_callable_contracts.get_mut(copied) = RuntimeCallableContract {
+                    signature,
+                    lexical_owner: source.lexical_owner,
+                    resolved_source: None,
+                };
+                copied
+            }
         }
-        let copied = self
-            .target
-            .runtime_callable_contracts
-            .insert(RuntimeCallableContract::default());
-        self.contracts.push((source, copied));
-        let source = self.source.runtime_callable_contracts.get(source).clone();
-        let signature = self.signature(source.signature);
-        *self.target.runtime_callable_contracts.get_mut(copied) = RuntimeCallableContract {
-            signature,
-            lexical_owner: source.lexical_owner,
-            resolved_source: None,
-        };
-        copied
     }
 
     fn signature(&mut self, mut signature: StateSignature) -> StateSignature {
@@ -216,13 +234,14 @@ impl<'source, 'target, 'records> TypeCopy<'source, 'target, 'records> {
                 if contract.facts.is_empty() {
                     continue;
                 }
-                let originals = contract.facts.handles().collect::<Vec<_>>();
-                let facts = originals
-                    .iter()
-                    .map(|fact| self.fact(*fact))
-                    .collect::<Vec<_>>();
+                let original_facts = contract.facts;
+                let mut facts = Vec::with_capacity(original_facts.len());
+                for fact in original_facts.handles() {
+                    facts.push(self.fact(fact));
+                }
                 contract.facts = self.target.proof_facts.insert_many(facts);
-                for (source, destination) in originals.into_iter().zip(contract.facts.handles()) {
+                for (source, destination) in original_facts.handles().zip(contract.facts.handles())
+                {
                     let source_index = crate::source_state::proof_fact_source_span_index(source);
                     if let Some(Some(span)) = self.source.proof_fact_source_spans.get(source_index)
                     {
@@ -340,10 +359,9 @@ impl<'target, 'scope> TypeRemap<'target, 'scope> {
     }
 
     pub(crate) fn contract(&mut self, handle: RuntimeCallableContractHandle) {
-        if self.contracts.contains(&handle) {
+        if !insert_sorted_handle(&mut self.contracts, handle) {
             return;
         }
-        self.contracts.push(handle);
         let mut contract = self.target.runtime_callable_contracts.get(handle).clone();
         self.signature(&mut contract.signature);
         contract.lexical_owner = remapped(contract.lexical_owner, self.symbols);
@@ -415,19 +433,32 @@ impl<'target, 'scope> TypeRemap<'target, 'scope> {
                 }
             });
         for handle in signature.contracts.handles() {
-            let mut contract = self.target.signature_contracts.get(handle).clone();
-            if let SignatureContractKind::EnsuresForResultCase {
-                result_data,
-                result_case,
-            } = &mut contract.kind
-            {
-                *result_data = remapped(*result_data, self.symbols);
-                *result_case = remapped(*result_case, self.symbols);
+            let (remap_case, facts) = {
+                let contract = self.target.signature_contracts.get(handle);
+                let remap_case = match contract.kind {
+                    SignatureContractKind::EnsuresForResultCase {
+                        result_data,
+                        result_case,
+                    } => {
+                        let new_data = remapped(result_data, self.symbols);
+                        let new_case = remapped(result_case, self.symbols);
+                        (new_data != result_data || new_case != result_case)
+                            .then_some((new_data, new_case))
+                    }
+                    _ => None,
+                };
+                (remap_case, contract.facts)
+            };
+            if let Some((result_data, result_case)) = remap_case {
+                self.target.signature_contracts.get_mut(handle).kind =
+                    SignatureContractKind::EnsuresForResultCase {
+                        result_data,
+                        result_case,
+                    };
             }
-            for fact in contract.facts.handles() {
+            for fact in facts.handles() {
                 self.fact(fact);
             }
-            self.target.signature_contracts.set(handle, contract);
         }
     }
 
@@ -436,18 +467,26 @@ impl<'target, 'scope> TypeRemap<'target, 'scope> {
         parameters: HandleSpan<crate::source_state::signature::StateParameter>,
     ) {
         for handle in parameters.handles() {
-            let mut parameter = self.target.state_parameters.get(handle).clone();
-            parameter.symbol = remapped(parameter.symbol, self.symbols);
-            self.ty(parameter.type_reference);
-            self.target.state_parameters.set(handle, parameter);
+            let (old_symbol, type_reference) = {
+                let parameter = self.target.state_parameters.get(handle);
+                (parameter.symbol, parameter.type_reference)
+            };
+            let new_symbol = remapped(old_symbol, self.symbols);
+            if new_symbol != old_symbol {
+                self.target.state_parameters.get_mut(handle).symbol = new_symbol;
+            }
+            self.ty(type_reference);
         }
     }
 
     fn fact(&mut self, handle: Handle<ProofFact>) {
-        if self.facts.contains(&handle) {
+        if !insert_sorted_handle(&mut self.facts, handle) {
             return;
         }
-        self.facts.push(handle);
+        if let ProofFact::Expression(expression) = *self.target.proof_facts.get(handle) {
+            self.expression(expression);
+            return;
+        }
         let mut fact = self.target.proof_facts.get(handle).clone();
         match &mut fact {
             ProofFact::Expression(expression) => self.expression(*expression),
@@ -503,6 +542,7 @@ impl<'target, 'scope> TypeRemap<'target, 'scope> {
 }
 
 trait TypePayloadTransform {
+    fn mutates_handles(&self) -> bool;
     fn visit_build_request(
         &mut self,
         request: Handle<crate::source_state::expression::BuildSelectionCall>,
@@ -520,15 +560,14 @@ trait TypePayloadTransform {
 }
 
 impl TypePayloadTransform for TypeCopy<'_, '_, '_> {
+    fn mutates_handles(&self) -> bool {
+        true
+    }
     fn visit_build_request(
         &mut self,
         request: Handle<crate::source_state::expression::BuildSelectionCall>,
     ) -> bool {
-        if self.build_requests.contains(&request) {
-            return false;
-        }
-        self.build_requests.push(request);
-        true
+        insert_sorted_handle(&mut self.build_requests, request)
     }
     fn tables(&mut self) -> &mut TypedTreeTables {
         self.target
@@ -551,15 +590,14 @@ impl TypePayloadTransform for TypeCopy<'_, '_, '_> {
 }
 
 impl TypePayloadTransform for TypeRemap<'_, '_> {
+    fn mutates_handles(&self) -> bool {
+        false
+    }
     fn visit_build_request(
         &mut self,
         request: Handle<crate::source_state::expression::BuildSelectionCall>,
     ) -> bool {
-        if self.build_requests.contains(&request) {
-            return false;
-        }
-        self.build_requests.push(request);
-        true
+        insert_sorted_handle(&mut self.build_requests, request)
     }
     fn tables(&mut self) -> &mut TypedTreeTables {
         self.target
@@ -615,11 +653,13 @@ fn static_argument_types(
                 .expect("copied static application keeps its member")
                 .clone();
             static_argument_types(owner, &mut member);
-            *owner
-                .tables()
-                .expression_table
-                .static_member_mut(application.member)
-                .expect("copied static application keeps its member") = member;
+            if owner.mutates_handles() {
+                *owner
+                    .tables()
+                    .expression_table
+                    .static_member_mut(application.member)
+                    .expect("copied static application keeps its member") = member;
+            }
         }
     }
 }
@@ -646,11 +686,13 @@ fn application_types(
         for argument in &mut arguments {
             static_argument_types(owner, argument);
         }
-        owner
-            .tables()
-            .expression_table
-            .static_machine_application_arguments_mut(application)
-            .clone_from_slice(&arguments);
+        if owner.mutates_handles() {
+            owner
+                .tables()
+                .expression_table
+                .static_machine_application_arguments_mut(application)
+                .clone_from_slice(&arguments);
+        }
     }
     if !owner
         .tables()
@@ -666,11 +708,13 @@ fn application_types(
         for argument in &mut selected {
             static_argument_types(owner, argument);
         }
-        owner
-            .tables()
-            .expression_table
-            .static_machine_application_selected_machines_mut(application)
-            .clone_from_slice(&selected);
+        if owner.mutates_handles() {
+            owner
+                .tables()
+                .expression_table
+                .static_machine_application_selected_machines_mut(application)
+                .clone_from_slice(&selected);
+        }
     }
     if !owner
         .tables()
@@ -698,11 +742,13 @@ fn application_types(
                 }
             }
         }
-        owner
-            .tables()
-            .expression_table
-            .static_machine_application_bindings_mut(application)
-            .clone_from_slice(&bindings);
+        if owner.mutates_handles() {
+            owner
+                .tables()
+                .expression_table
+                .static_machine_application_bindings_mut(application)
+                .clone_from_slice(&bindings);
+        }
     }
 }
 
@@ -711,6 +757,7 @@ fn expression_type_payloads(owner: &mut impl TypePayloadTransform, expression: E
         None,
         TypeExpression(TypeReferenceHandle),
         ZeroValue(TypeReferenceHandle),
+        StructLiteralInline(TypeReferenceHandle),
         Complex,
     }
     let payload_kind = {
@@ -718,6 +765,9 @@ fn expression_type_payloads(owner: &mut impl TypePayloadTransform, expression: E
         match table.expression(expression) {
             ExpressionNode::TypeExpression(reference) => PayloadKind::TypeExpression(*reference),
             ExpressionNode::ZeroValue(reference) => PayloadKind::ZeroValue(*reference),
+            ExpressionNode::StructLiteral(literal) if literal.package.is_none() => {
+                PayloadKind::StructLiteralInline(literal.application_type)
+            }
             ExpressionNode::MachineValue(_)
             | ExpressionNode::Call(_)
             | ExpressionNode::Cast(_)
@@ -772,6 +822,16 @@ fn expression_type_payloads(owner: &mut impl TypePayloadTransform, expression: E
             }
             false
         }
+        PayloadKind::StructLiteralInline(original) => {
+            let updated = owner.reference(original);
+            if updated != original
+                && let ExpressionNode::StructLiteral(literal) =
+                    owner.tables().expression_table.expression_mut(expression)
+            {
+                literal.application_type = updated;
+            }
+            false
+        }
         PayloadKind::Complex => true,
     };
     if has_type_payloads {
@@ -807,10 +867,12 @@ fn expression_type_payloads(owner: &mut impl TypePayloadTransform, expression: E
                         Ok(request) => request,
                         Err(never) => match never {},
                     };
-                    owner
-                        .tables()
-                        .expression_table
-                        .replace_build_selection_request(call.build_selection, request);
+                    if owner.mutates_handles() {
+                        owner
+                            .tables()
+                            .expression_table
+                            .replace_build_selection_request(call.build_selection, request);
+                    }
                 }
                 call.requirement_application = owner.reference(call.requirement_application);
                 call.exact_coercion_target = owner.reference(call.exact_coercion_target);
@@ -841,10 +903,11 @@ fn expression_type_payloads(owner: &mut impl TypePayloadTransform, expression: E
                     for entry in &mut plan.removed_domains {
                         entry.arguments = owner.reference_span(entry.arguments);
                     }
-                    if let Some(slot) = owner
-                        .tables()
-                        .expression_table
-                        .resolved_domain_cast_mut(expression)
+                    if owner.mutates_handles()
+                        && let Some(slot) = owner
+                            .tables()
+                            .expression_table
+                            .resolved_domain_cast_mut(expression)
                     {
                         *slot = plan;
                     }
@@ -913,7 +976,9 @@ fn expression_type_payloads(owner: &mut impl TypePayloadTransform, expression: E
             }
             _ => unreachable!("checked payload-bearing variants above"),
         }
-        *owner.tables().expression_table.expression_mut(expression) = node;
+        if owner.mutates_handles() {
+            *owner.tables().expression_table.expression_mut(expression) = node;
+        }
     }
     let constructed = owner
         .tables()

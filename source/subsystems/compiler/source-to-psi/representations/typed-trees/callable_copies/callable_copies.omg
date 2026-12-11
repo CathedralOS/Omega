@@ -1,0 +1,274 @@
+// Pure-Omega port of typed-trees callable copy and symbol-remapping tables:
+// O(log N) sorted handle deduplication and contract copy caches, expression
+// type-payload classification, and CoW-preserving writeback guards.
+
+public const PAYLOAD_NONE: u8 = 0u8;
+public const PAYLOAD_TYPE_EXPR: u8 = 1u8;
+public const PAYLOAD_ZERO_VALUE: u8 = 2u8;
+public const PAYLOAD_STRUCT_INLINE: u8 = 3u8;
+public const PAYLOAD_COMPLEX: u8 = 4u8;
+
+public const EXPR_OTHER: u8 = 0u8;
+public const EXPR_TYPE_EXPRESSION: u8 = 1u8;
+public const EXPR_ZERO_VALUE: u8 = 2u8;
+public const EXPR_STRUCT_LITERAL: u8 = 3u8;
+public const EXPR_MATCH: u8 = 4u8;
+public const EXPR_CALL: u8 = 5u8;
+public const EXPR_CAST: u8 = 6u8;
+public const EXPR_MACHINE_VALUE: u8 = 7u8;
+
+public data HandleKey [copy] {
+    index: u64;
+    generation: u64;
+}
+
+public data CopyEntry [copy] {
+    source: HandleKey;
+    destination: HandleKey;
+}
+
+public data SortedInsertOutcome [copy] {
+    inserted: bool;
+    new_len: u64;
+    position: u64;
+}
+
+public data ContractLookupOutcome [copy] {
+    found: bool;
+    destination: HandleKey;
+    insert_position: u64;
+}
+
+public machine handle_key_equal(
+    a: HandleKey,
+    b: HandleKey
+) -> bool
+    reaches none
+{
+    a.index == b.index && a.generation == b.generation
+}
+
+public machine handle_key_less(
+    a: HandleKey,
+    b: HandleKey
+) -> bool
+    reaches none
+{
+    a.index < b.index || (a.index == b.index && a.generation < b.generation)
+}
+
+machine lower_bound_keys_step(
+    keys: @[HandleKey],
+    lo: u64,
+    hi: u64,
+    limit: u64,
+    target: HandleKey
+) -> u64
+    requires keys.length <= 1000000u64
+    requires limit <= keys.length
+    requires hi <= limit
+    requires lo <= hi
+    ensures result <= limit
+    terminates?
+{
+    match lo == hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match handle_key_less(keys[mid], target) {
+                true -> lower_bound_keys_step(keys, mid + 1u64, hi, limit, target),
+                false -> lower_bound_keys_step(keys, lo, mid, limit, target)
+            }
+        }
+    }
+}
+
+machine shift_keys_right_step(
+    keys: @mutable [HandleKey],
+    pos: u64,
+    cursor: u64
+) -> u64
+    requires keys.length <= 1000000u64
+    requires cursor < keys.length
+    requires pos <= cursor
+    terminates?
+{
+    match cursor == pos {
+        true -> pos,
+        false -> {
+            keys[cursor] = keys[cursor - 1u64];
+            shift_keys_right_step(keys, pos, cursor - 1u64)
+        }
+    }
+}
+
+public machine insert_sorted_handle_key(
+    keys: @mutable [HandleKey],
+    len: u64,
+    key: HandleKey
+) -> SortedInsertOutcome
+    requires keys.length <= 1000000u64
+    requires len <= keys.length
+    ensures result.new_len <= keys.length
+    terminates?
+{
+    let pos: u64 = lower_bound_keys_step(@keys[..], 0u64, len, len, key);
+    match pos < len && handle_key_equal(keys[pos], key) {
+        true -> SortedInsertOutcome { inserted: false, new_len: len, position: pos },
+        false ->
+            match len < keys.length {
+                false -> SortedInsertOutcome { inserted: false, new_len: len, position: pos },
+                true -> {
+                    let _: u64 = shift_keys_right_step(keys, pos, len);
+                    keys[pos] = key;
+                    SortedInsertOutcome { inserted: true, new_len: len + 1u64, position: pos }
+                }
+            }
+    }
+}
+
+machine lower_bound_entries_step(
+    entries: @[CopyEntry],
+    lo: u64,
+    hi: u64,
+    limit: u64,
+    target: HandleKey
+) -> u64
+    requires entries.length <= 1000000u64
+    requires limit <= entries.length
+    requires hi <= limit
+    requires lo <= hi
+    ensures result <= limit
+    terminates?
+{
+    match lo == hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match handle_key_less(entries[mid].source, target) {
+                true -> lower_bound_entries_step(entries, mid + 1u64, hi, limit, target),
+                false -> lower_bound_entries_step(entries, lo, mid, limit, target)
+            }
+        }
+    }
+}
+
+public machine lookup_contract_copy(
+    entries: @[CopyEntry],
+    len: u64,
+    source: HandleKey
+) -> ContractLookupOutcome
+    requires entries.length <= 1000000u64
+    requires len <= entries.length
+    ensures result.insert_position <= len
+    terminates?
+{
+    let pos: u64 = lower_bound_entries_step(entries, 0u64, len, len, source);
+    match pos < len && handle_key_equal(entries[pos].source, source) {
+        true -> ContractLookupOutcome {
+                found: true,
+                destination: entries[pos].destination,
+                insert_position: pos
+            },
+        false -> ContractLookupOutcome {
+                found: false,
+                destination: HandleKey { index: 0u64, generation: 0u64 },
+                insert_position: pos
+            }
+    }
+}
+
+machine shift_entries_right_step(
+    entries: @mutable [CopyEntry],
+    pos: u64,
+    cursor: u64
+) -> u64
+    requires entries.length <= 1000000u64
+    requires cursor < entries.length
+    requires pos <= cursor
+    terminates?
+{
+    match cursor == pos {
+        true -> pos,
+        false -> {
+            entries[cursor] = entries[cursor - 1u64];
+            shift_entries_right_step(entries, pos, cursor - 1u64)
+        }
+    }
+}
+
+public machine insert_contract_copy(
+    entries: @mutable [CopyEntry],
+    len: u64,
+    source: HandleKey,
+    destination: HandleKey,
+    insert_position: u64
+) -> u64
+    requires entries.length <= 1000000u64
+    requires len < entries.length
+    requires insert_position <= len
+    ensures result == len + 1u64
+    terminates?
+{
+    let _: u64 = shift_entries_right_step(entries, insert_position, len);
+    entries[insert_position] = CopyEntry { source: source, destination: destination };
+    len + 1u64
+}
+
+public machine classify_expression_payload_kind(
+    expr_tag: u8,
+    has_destructure_arm: bool,
+    has_struct_package: bool
+) -> u8
+    reaches none
+{
+    match expr_tag == EXPR_TYPE_EXPRESSION {
+        true -> PAYLOAD_TYPE_EXPR,
+        false ->
+            match expr_tag == EXPR_ZERO_VALUE {
+                true -> PAYLOAD_ZERO_VALUE,
+                false ->
+                    match expr_tag == EXPR_STRUCT_LITERAL {
+                        true ->
+                            match has_struct_package {
+                                true -> PAYLOAD_COMPLEX,
+                                false -> PAYLOAD_STRUCT_INLINE
+                            },
+                        false ->
+                            match expr_tag == EXPR_MATCH {
+                                true ->
+                                    match has_destructure_arm {
+                                        true -> PAYLOAD_COMPLEX,
+                                        false -> PAYLOAD_NONE
+                                    },
+                                false ->
+                                    match expr_tag == EXPR_CALL || expr_tag == EXPR_CAST || expr_tag == EXPR_MACHINE_VALUE {
+                                        true -> PAYLOAD_COMPLEX,
+                                        false -> PAYLOAD_NONE
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine needs_parameter_writeback(
+    old_symbol: u64,
+    new_symbol: u64
+) -> bool
+    reaches none
+{
+    old_symbol != new_symbol
+}
+
+public machine needs_contract_writeback(
+    is_ensures_for_case: bool,
+    old_data: u64,
+    new_data: u64,
+    old_case: u64,
+    new_case: u64
+) -> bool
+    reaches none
+{
+    is_ensures_for_case && (old_data != new_data || old_case != new_case)
+}
