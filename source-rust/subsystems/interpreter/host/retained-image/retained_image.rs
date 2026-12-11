@@ -94,10 +94,7 @@ fn admit_prepared_installation(
     layouts: Option<&PreparedNativeImageLayouts>,
 ) -> Result<terminal_interpreter::TerminalRuntimeSupplies, TerminalRuntimeError> {
     let Some(prepared) = layouts else {
-        return host
-            .program()
-            .admit_runtime_supplies(host.supplies())
-            .map_err(TerminalRuntimeError::Requirements);
+        return host.admit_runtime_supplies(None);
     };
     let execution_target = host.request().target.or_else(|| {
         host.request()
@@ -117,12 +114,7 @@ fn admit_prepared_installation(
             "native layout inspection names another artifact or target",
         ));
     }
-    host.program()
-        .admit_runtime_supplies(terminal_interpreter::TerminalRuntimeSupplyRequest {
-            native_code_layouts: Some(&prepared.layouts),
-            ..host.supplies()
-        })
-        .map_err(TerminalRuntimeError::Requirements)
+    host.admit_runtime_supplies(Some(&prepared.layouts))
 }
 
 /// Reusable cohort host preparation holding the target-bound `TerminalProgram`
@@ -137,6 +129,7 @@ pub struct PreparedCohortHost<'program> {
     provisions: Option<&'program published_runtime_input::RuntimeExecutionProvisions>,
     target: &'program str,
     x86_flags: Option<terminal_interpreter::TerminalX86FlagsEnvironment>,
+    cpu_features: Option<target::TargetBaselineFeatures>,
     memory_ordering: Option<terminal_interpreter::TerminalMemoryOrderingEnvironment>,
     program: terminal_interpreter::TerminalProgram<'program>,
     base_installation: terminal_interpreter::TerminalRuntimeSupplies,
@@ -150,11 +143,13 @@ pub struct PreparedCohortSession<'host, 'program> {
 }
 
 impl<'program> PreparedCohortHost<'program> {
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         artifact: &'program terminal_codec::CanonicalTerminalArtifact,
         target: &'program str,
         provisions: Option<&'program published_runtime_input::RuntimeExecutionProvisions>,
         x86_flags: Option<terminal_interpreter::TerminalX86FlagsEnvironment>,
+        cpu_features: Option<target::TargetBaselineFeatures>,
         memory_ordering: Option<terminal_interpreter::TerminalMemoryOrderingEnvironment>,
         layouts: Option<&PreparedNativeImageLayouts>,
         initial_entry: CohortTestEntry,
@@ -165,6 +160,7 @@ impl<'program> PreparedCohortHost<'program> {
             native_services: crate::TerminalNativeServiceDelegation::Unprovided,
             filesystem: crate::TerminalFilesystemDelegation::Unprovided,
             x86_flags,
+            cpu_features,
             memory_ordering,
             artifact,
             target: Some(target),
@@ -190,6 +186,7 @@ impl<'program> PreparedCohortHost<'program> {
             provisions,
             target,
             x86_flags,
+            cpu_features,
             memory_ordering,
             program,
             base_installation,
@@ -223,6 +220,7 @@ impl<'program> PreparedCohortSession<'_, 'program> {
             || !std::ptr::eq(request.artifact, self.host.artifact)
             || request.target != Some(self.host.target)
             || request.x86_flags != self.host.x86_flags
+            || request.cpu_features != self.host.cpu_features
             || request.memory_ordering != self.host.memory_ordering
             || request.provisions.map(std::ptr::from_ref)
                 != self.host.provisions.map(std::ptr::from_ref)
@@ -282,13 +280,7 @@ pub fn execute_streaming(
     };
     let host = HostedTerminalProgram::prepare(request)?;
     let layouts = inspect(image, host.request())?;
-    let installation = host
-        .program()
-        .admit_runtime_supplies(terminal_interpreter::TerminalRuntimeSupplyRequest {
-            native_code_layouts: Some(&layouts),
-            ..host.supplies()
-        })
-        .map_err(TerminalRuntimeError::Requirements)?;
+    let installation = host.admit_runtime_supplies(Some(&layouts))?;
     crate::execution::execute_installed_streaming(host, installation, std::num::NonZeroU64::MAX)
 }
 
@@ -302,13 +294,7 @@ pub fn execute_sliced(
     };
     let host = HostedTerminalProgram::prepare(request)?;
     let layouts = inspect(image, host.request())?;
-    let installation = host
-        .program()
-        .admit_runtime_supplies(terminal_interpreter::TerminalRuntimeSupplyRequest {
-            native_code_layouts: Some(&layouts),
-            ..host.supplies()
-        })
-        .map_err(TerminalRuntimeError::Requirements)?;
+    let installation = host.admit_runtime_supplies(Some(&layouts))?;
     execute_installed(host, installation, quantum)
 }
 

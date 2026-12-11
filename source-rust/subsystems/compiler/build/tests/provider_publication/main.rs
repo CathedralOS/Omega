@@ -894,6 +894,7 @@ fn folded_layout_reopens_only_with_its_selected_target_and_plan_preimages() {
         native_services: Default::default(),
         native_provider: None,
         x86_flags: None,
+        cpu_features: None,
         memory_ordering: None,
         provider_proposal: None,
         artifact: windows.artifact().unwrap(),

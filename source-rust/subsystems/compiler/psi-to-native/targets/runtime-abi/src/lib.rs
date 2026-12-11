@@ -48,6 +48,7 @@ pub use activation_owners::ExecutionOwnerHome;
 #[path = "borrowed_storage/borrowed_storage.rs"]
 mod borrowed_storage;
 mod descriptor_io;
+mod host_cpu_features;
 mod host_numeric;
 mod network_address;
 mod scalar_reference;
@@ -64,6 +65,7 @@ pub use descriptor_io::{
     descriptor_import_identity, descriptor_mode_import, descriptor_mode_import_by_digest,
     descriptor_system_call,
 };
+pub use host_cpu_features::capture_host_cpu_features;
 pub use host_numeric::{
     HostAffineTransform, HostIntegerDivision, host_affine_transform, host_integer_absolute,
     host_integer_division, parse_host_long,

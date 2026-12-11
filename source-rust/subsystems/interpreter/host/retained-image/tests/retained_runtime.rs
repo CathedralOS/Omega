@@ -62,6 +62,7 @@ fn retained_execution_preserves_identity_and_resumes_without_decoding() {
             .map(|runtime| runtime.execution()),
         provider_proposal: None,
         x86_flags: terminal_runtime::capture_host_x86_flags(profile.target_name()).unwrap(),
+        cpu_features: None,
         memory_ordering: None,
         work_budget: 100_000,
         domain_exit: TerminalDomainExitDelegation::Unprovided,
@@ -211,6 +212,7 @@ fn retained_execution_preserves_identity_and_resumes_without_decoding() {
             .runtime_provisions()
             .map(|runtime| runtime.execution()),
         terminal_runtime::capture_host_x86_flags(profile.target_name()).unwrap(),
+        None,
         None,
         Some(&prepared),
         cohort_entry,

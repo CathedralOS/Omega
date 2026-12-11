@@ -97,6 +97,7 @@ pub(super) fn execute(
         native_services: TerminalNativeServiceDelegation::Unprovided,
         filesystem,
         x86_flags: None,
+        cpu_features: None,
         memory_ordering: terminal_runtime::TerminalMemoryOrderingEnvironment::private_sequential(
             target,
         ),

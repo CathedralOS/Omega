@@ -97,6 +97,7 @@ fn failed_replacement_preserves_the_current_installed_export() {
             terminal_interpreter::TerminalRuntimeSupplyRequest {
                 native_code_layouts: None,
                 x86_flags: None,
+                cpu_features: None,
                 memory_ordering: None,
                 entry: None,
                 installation: None,
