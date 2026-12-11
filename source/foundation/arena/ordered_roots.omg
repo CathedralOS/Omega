@@ -86,6 +86,94 @@ public machine ordered_roots_get(
     }
 }
 
+public machine ordered_roots_first(
+    arena: @OrderedRootArena
+) -> |h|::OptHandle {
+    ordered_roots_get(arena, 0u64)
+}
+
+public machine ordered_roots_last(
+    arena: @OrderedRootArena
+) -> |h|::OptHandle {
+    match arena.root_len > 0u64 && arena.root_len <= |sa|::ARENA_MAX_SLOTS {
+        true -> |h|::OptHandle { some: true, handle: arena.roots[arena.root_len - 1u64] },
+        _ -> |h|::OptHandle { some: false, handle: |h|::handle_invalid() }
+    }
+}
+
+public data RetainOutcome [copy] {
+    kept_count: u64;
+    moved_handles: u64;
+    prefix_truncated: bool;
+}
+
+// Retains roots for which `keep_flags[i]` is true and reports whether the
+// operation took the zero-copy prefix-truncation fast path (dropping only a tail).
+public machine ordered_roots_retain_with_stats(
+    arena: @mutable OrderedRootArena,
+    keep_flags: @[bool]
+) -> RetainOutcome {
+    let root_count: u64 = match arena.root_len <= |sa|::ARENA_MAX_SLOTS {
+        true -> arena.root_len,
+        _ -> |sa|::ARENA_MAX_SLOTS
+    };
+    match root_count <= keep_flags.length {
+        true -> {
+            let out: RetainOutcome = compact_stats(arena, keep_flags, 0u64, 0u64, 0u64, root_count);
+            match out.kept_count != root_count {
+                true -> {
+                    arena.root_len = out.kept_count;
+                    bump_rev(arena);
+                },
+                _ -> {
+                }
+            };
+            out
+        },
+        _ -> RetainOutcome {
+                kept_count: arena.root_len,
+                moved_handles: 0u64,
+                prefix_truncated: false
+            }
+    }
+
+    machine compact_stats(
+        arena: @mutable OrderedRootArena,
+        keep_flags: @[bool],
+        read_index: u64,
+        write_index: u64,
+        moved: u64,
+        root_count: u64
+    ) -> RetainOutcome
+        requires write_index <= read_index
+            && read_index <= root_count
+            && moved <= read_index
+            && root_count <= |sa|::ARENA_MAX_SLOTS
+            && root_count <= keep_flags.length
+        terminates by root_count - read_index
+    {
+        transition read_index < root_count {
+            true ->
+                match keep_flags[read_index] {
+                    true ->
+                        match write_index != read_index {
+                            true -> {
+                                arena.roots[write_index] = arena.roots[read_index];
+                                compact_stats(arena, keep_flags, read_index + 1u64, write_index + 1u64, moved + 1u64, root_count)
+                            },
+                            _ -> compact_stats(arena, keep_flags, read_index + 1u64, write_index + 1u64, moved, root_count)
+                        },
+                    _ -> compact_stats(arena, keep_flags, read_index + 1u64, write_index, moved, root_count)
+                },
+            _ -> RetainOutcome {
+                    kept_count: write_index,
+                    moved_handles: moved,
+                    prefix_truncated: write_index < root_count && moved == 0u64
+                }
+        }
+    }
+}
+
 public machine ordered_roots_contains(
     arena: @OrderedRootArena,
     handle: |h|::Handle
