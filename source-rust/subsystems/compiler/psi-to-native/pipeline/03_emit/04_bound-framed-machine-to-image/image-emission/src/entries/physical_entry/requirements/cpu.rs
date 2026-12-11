@@ -17,7 +17,13 @@ pub(super) fn derive(
             "installed physical CPU requirements have no supported transition",
         ));
     }
-    let mut observed = vec![false; scopes.len()];
+    let mut observed_inline = 0u64;
+    let mut observed_words = if scopes.len() > u64::BITS as usize {
+        vec![0u64; scopes.len().div_ceil(u64::BITS as usize)]
+    } else {
+        Vec::new()
+    };
+    let mut remaining = scopes.len();
     for private in artifact.private_functions() {
         let Some(bridge) = &private.entry_bridge else {
             continue;
@@ -47,11 +53,24 @@ pub(super) fn derive(
         match plan.protocol {
             runtime_abi::static_interrupts::InstalledInterruptProtocol::Acknowledgement
             | runtime_abi::static_interrupts::InstalledInterruptProtocol::FatalContext { .. } => {
-                observed[index] = true;
+                if observed_words.is_empty() {
+                    let bit = 1u64 << index;
+                    if observed_inline & bit == 0 {
+                        observed_inline |= bit;
+                        remaining -= 1;
+                    }
+                } else {
+                    let word = &mut observed_words[index >> 6];
+                    let bit = 1u64 << (index & 63);
+                    if *word & bit == 0 {
+                        *word |= bit;
+                        remaining -= 1;
+                    }
+                }
             }
         }
     }
-    if observed.iter().any(|present| !present) {
+    if remaining != 0 {
         return Err(invalid(
             "installed CPU requirement has no actual entry transition",
         ));

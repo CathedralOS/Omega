@@ -103,6 +103,9 @@ pub fn completion_receipts_have_exact_custody(
     sources: &[CompletionClaimSource],
     receipts: &[CompletionReceipt],
 ) -> bool {
+    if sources.is_empty() && receipts.is_empty() {
+        return true;
+    }
     let mut seen_claims = Vec::<ClaimId>::with_capacity(sources.len().max(receipts.len()));
     if sources.windows(2).any(|pair| pair[0] >= pair[1])
         || sources.iter().any(|source| {
@@ -137,14 +140,18 @@ pub fn completion_receipts_have_exact_custody(
             })
         })
         .collect();
-    expected.sort_unstable();
+    if !expected.is_sorted() {
+        expected.sort_unstable();
+    }
     expected.dedup();
 
     let mut actual: Vec<(u32, ClaimId)> = receipts
         .iter()
         .map(|receipt| (receipt.argument_index, receipt.claim))
         .collect();
-    actual.sort_unstable();
+    if !actual.is_sorted() {
+        actual.sort_unstable();
+    }
     actual.dedup();
 
     actual == expected
