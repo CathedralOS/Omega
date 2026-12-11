@@ -230,6 +230,7 @@ pub use scalars::scalar_leaf_schema::{
 };
 pub use scalars::scalar_leaf_semantics::{
     GoalFreeScalarLeafSemantics, SortedValueTypes, ValueTypes, goal_free_scalar_leaf_semantics,
+    validate_goal_free_scalar_leaf_types,
 };
 pub use storage::arrival_storage::{
     arrival_parameter, borrowed_storage_parameter, borrowed_storage_reference_ceiling,
