@@ -369,7 +369,6 @@ public machine encode_memory_signed(
     vex_xmm: bool
 ) -> SmallEncoded
     requires base < 16u8
-    terminates?
 {
     transition !|af|::digest32_eq(model_identity, canonical_model_identity) {
         true -> small_err(ISA_FRAME_ERR_MODEL_MISMATCH),
@@ -474,9 +473,7 @@ public machine encode_x86_64_frame_memory(
     offset_bytes: u32,
     byte_size: u8,
     load: bool
-) -> SmallEncoded
-    terminates?
-{
+) -> SmallEncoded {
     transition offset_bytes <= 2147483647u32 {
         true -> encode_memory_signed(model_identity, canonical_model_identity, view_id, 4u8, offset_bytes as i32, byte_size, load, false),
         _ -> small_err(ISA_FRAME_ERR_OFFSET_OUT_OF_RANGE)
@@ -490,9 +487,7 @@ public machine encode_vex_frame_memory_signed(
     displacement: i32,
     byte_size: u8,
     load: bool
-) -> SmallEncoded
-    terminates?
-{
+) -> SmallEncoded {
     encode_memory_signed(model_identity, canonical_model_identity, view_id, 4u8, displacement, byte_size, load, true)
 }
 
@@ -505,9 +500,7 @@ public machine encode_x86_64_pointer_memory(
     byte_size: u8,
     load: bool,
     vex_xmm: bool
-) -> SmallEncoded
-    terminates?
-{
+) -> SmallEncoded {
     transition offset_bytes <= 2147483647u32 {
         true -> {
             let base: OptRegCode = gpr_register_code_of_view(base_view_id);
@@ -525,9 +518,7 @@ public machine encode_frame_address_signed(
     canonical_model_identity: @[u8; 32],
     view_id: u16,
     displacement: i32
-) -> SmallEncoded
-    terminates?
-{
+) -> SmallEncoded {
     transition !|af|::digest32_eq(model_identity, canonical_model_identity) {
         true -> small_err(ISA_FRAME_ERR_MODEL_MISMATCH),
         _ -> {
@@ -551,9 +542,7 @@ public machine encode_x86_64_frame_address(
     canonical_model_identity: @[u8; 32],
     view_id: u16,
     offset_bytes: u32
-) -> SmallEncoded
-    terminates?
-{
+) -> SmallEncoded {
     transition offset_bytes <= 2147483647u32 {
         true -> encode_frame_address_signed(model_identity, canonical_model_identity, view_id, offset_bytes as i32),
         _ -> small_err(ISA_FRAME_ERR_OFFSET_OUT_OF_RANGE)
@@ -567,9 +556,7 @@ public machine encode_x86_64_aligned_frame_address(
     offset_bytes: u32,
     alignment_bytes: u16,
     member_offset_bytes: u32
-) -> SmallEncoded
-    terminates?
-{
+) -> SmallEncoded {
     transition alignment_bytes <= 16u16 || !is_pow2_u16(alignment_bytes) || (offset_bytes % 16u32) != 0u32 {
         true -> small_err(ISA_FRAME_ERR_NON_CANONICAL_SLOTS),
         _ -> {
@@ -704,9 +691,7 @@ public machine validate_frame_address(
     alignment_bytes: u16,
     member_offset_bytes: u32,
     bytes: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition !|af|::digest32_eq(model_identity, canonical_model_identity) {
         true -> false,
         _ -> {
@@ -783,9 +768,7 @@ public machine encode_x86_64_integer_constant(
     canonical_model_identity: @[u8; 32],
     view_id: u16,
     value: u64
-) -> SmallEncoded
-    terminates?
-{
+) -> SmallEncoded {
     transition !|af|::digest32_eq(model_identity, canonical_model_identity) {
         true -> small_err(ISA_FRAME_ERR_MODEL_MISMATCH),
         _ -> {
@@ -1012,9 +995,7 @@ public machine encode_system_v_amd64_frame_protocol(
     epilogue_out: @mutable [u8],
     prologue_steps_out: @mutable [|fu|::FrameProtocolStep],
     epilogue_steps_out: @mutable [|fu|::FrameProtocolStep]
-) -> EncodedFrameResult
-    terminates?
-{
+) -> EncodedFrameResult {
     let model_ok: bool = |af|::digest32_eq(model_identity, canonical_model_identity);
     let plan_err: u8 = |tfp|::validate_x86_64_frame_protocol(model_ok, frame_size_bytes, probe, slots);
     transition plan_err != |tfp|::FRAME_OK {
@@ -1112,7 +1093,6 @@ public machine encode_system_v_amd64_frame_protocol(
     ) -> AppendResult
         requires pos <= out.length && step_count <= steps.length
         ensures result.next_len <= out.length && result.next_steps <= steps.length
-        terminates?
     {
         transition slot.offset_bytes > 2147483647u64 {
             true -> AppendResult { ok: false, next_len: pos, next_steps: step_count },
@@ -1168,21 +1148,21 @@ public machine encode_system_v_amd64_frame_protocol(
 
     machine emit_slots_fwd(
         slots: @[|tfp|::X86_64FrameSlot],
-        i: u64,
+        slot_index: u64,
         out: @mutable [u8],
         pos: u64,
         steps: @mutable [|fu|::FrameProtocolStep],
         step_count: u64
     ) -> AppendResult
-        requires i <= slots.length && pos <= out.length && step_count <= steps.length
+        requires slot_index <= slots.length && pos <= out.length && step_count <= steps.length
         ensures result.next_len <= out.length && result.next_steps <= steps.length
-        terminates?
+        terminates by slots.length - slot_index
     {
-        transition i < slots.length {
+        transition slot_index < slots.length {
             true -> {
-                let r: AppendResult = emit_one_slot(slots[i], out, pos, steps, step_count, false);
+                let r: AppendResult = emit_one_slot(slots[slot_index], out, pos, steps, step_count, false);
                 transition r.ok {
-                    true -> emit_slots_fwd(slots, i + 1u64, out, r.next_len, steps, r.next_steps),
+                    true -> emit_slots_fwd(slots, slot_index + 1u64, out, r.next_len, steps, r.next_steps),
                     _ -> r
                 }
             },
@@ -1192,21 +1172,21 @@ public machine encode_system_v_amd64_frame_protocol(
 
     machine emit_slots_rev(
         slots: @[|tfp|::X86_64FrameSlot],
-        rem: u64,
+        remaining_slots: u64,
         out: @mutable [u8],
         pos: u64,
         steps: @mutable [|fu|::FrameProtocolStep],
         step_count: u64
     ) -> AppendResult
-        requires rem <= slots.length && pos <= out.length && step_count <= steps.length
+        requires remaining_slots <= slots.length && pos <= out.length && step_count <= steps.length
         ensures result.next_len <= out.length && result.next_steps <= steps.length
-        terminates?
+        terminates by remaining_slots
     {
-        transition rem > 0u64 {
+        transition remaining_slots > 0u64 {
             true -> {
-                let r: AppendResult = emit_one_slot(slots[rem - 1u64], out, pos, steps, step_count, true);
+                let r: AppendResult = emit_one_slot(slots[remaining_slots - 1u64], out, pos, steps, step_count, true);
                 transition r.ok {
-                    true -> emit_slots_rev(slots, rem - 1u64, out, r.next_len, steps, r.next_steps),
+                    true -> emit_slots_rev(slots, remaining_slots - 1u64, out, r.next_len, steps, r.next_steps),
                     _ -> r
                 }
             },
