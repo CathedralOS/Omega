@@ -30,15 +30,13 @@ public trait AegraphBridgeTests {
     machine run(
         bufs: @mutable TestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
@@ -93,7 +91,8 @@ machine zero_u8_buf(
     buf: @mutable [u8],
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= buf.length
+    terminates by buf.length - idx
 {
     transition idx >= buf.length {
         true -> 0u64,
@@ -108,7 +107,8 @@ machine zero_u32_buf(
     buf: @mutable [u32],
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= buf.length
+    terminates by buf.length - idx
 {
     transition idx >= buf.length {
         true -> 0u64,
@@ -124,7 +124,8 @@ machine fill_u32_buf(
     val: u32,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= buf.length
+    terminates by buf.length - idx
 {
     transition idx >= buf.length {
         true -> 0u64,
@@ -140,7 +141,8 @@ machine fill_u64_buf(
     val: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= buf.length
+    terminates by buf.length - idx
 {
     transition idx >= buf.length {
         true -> 0u64,
@@ -158,7 +160,6 @@ machine test_live_implicit_units_and_region_partitioning(
 )
     satisfies AegraphBridgeTests::run
     crashes? Trap
-    terminates?
 {
     _ = zero_u8_buf(@mutable bufs.known_const_valid[..], 0u64);
     _ = zero_u32_buf(@mutable bufs.def_count[..], 0u64);
@@ -218,7 +219,6 @@ machine test_peak_live_regs_and_acceptance_and_ext_overlap(
 )
     satisfies AegraphBridgeTests::run
     crashes? Trap
-    terminates?
 {
     _ = zero_u8_buf(@mutable bufs.defined_in_region[..], 0u64);
     // Original region computes asymmetric tree in high-pressure order (peak = 3):
@@ -300,7 +300,6 @@ machine test_sync_vreg_origins_and_entry_fixed_view_reanchor(
 )
     satisfies AegraphBridgeTests::run
     crashes? Trap
-    terminates?
 {
     _ = fill_u32_buf(@mutable bufs.defining_inst[..], |rp|::NONE_U32, 0u64);
     _ = zero_u8_buf(@mutable bufs.surviving_insts[..], 0u64);

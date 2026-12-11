@@ -115,9 +115,7 @@ public machine meta_empty(
 public machine uf_find_const(
     parent: @[u64],
     id: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     uf_find_const_loop(parent, id, parent.length)
 }
 
@@ -126,7 +124,7 @@ machine uf_find_const_loop(
     cur: u64,
     fuel: u64
 ) -> u64
-    terminates?
+    terminates by fuel
 {
     transition (fuel == 0u64 || cur >= parent.length) {
         true -> cur,
@@ -143,9 +141,7 @@ machine uf_find_const_loop(
 public machine uf_find(
     parent: @mutable [u64],
     id: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let root: u64 = uf_find_const(parent, id);
     let plen: u64 = parent.length;
     _ = uf_compress_loop(parent, id, root, plen);
@@ -158,7 +154,7 @@ machine uf_compress_loop(
     root: u64,
     fuel: u64
 ) -> u64
-    terminates?
+    terminates by fuel
 {
     transition (fuel == 0u64 || cur >= parent.length) {
         true -> root,
@@ -191,9 +187,7 @@ machine uf_find_const_if(
     parent: @[u64],
     id: u64,
     fallback: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition cond {
         true -> uf_find_const(parent, id),
         false -> fallback
@@ -203,9 +197,7 @@ machine uf_find_const_if(
 public machine enode_canonicalize_const(
     parent: @[u64],
     node: |en|::ENode
-) -> |en|::ENode
-    terminates?
-{
+) -> |en|::ENode {
     let arity: u8 = |en|::enode_arity(node.kind);
     let ca: u64 = uf_find_const_if(arity >= 1u8, parent, node.a, node.a);
     let cb: u64 = uf_find_const_if(arity >= 2u8, parent, node.b, node.b);
@@ -228,9 +220,7 @@ public machine enode_canonicalize_const(
 
 public machine hashcons_clear(
     slots: @mutable [u64]
-) -> u64
-    terminates?
-{
+) -> u64 {
     hashcons_clear_loop(slots, 0u64)
 }
 
@@ -238,7 +228,8 @@ machine hashcons_clear_loop(
     slots: @mutable [u64],
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= slots.length
+    terminates by slots.length - idx
 {
     transition (idx >= slots.length) {
         true -> 0u64,
@@ -255,9 +246,7 @@ public machine hashcons_lookup_with_hash(
     node_count: u64,
     needle: |en|::ENode,
     hash: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition (slots.length == 0u64) {
         true -> |en|::EMPTY_SLOT,
         false -> {
@@ -277,7 +266,7 @@ machine hashcons_lookup_loop(
     idx: u64,
     fuel: u64
 ) -> u64
-    terminates?
+    terminates by fuel
 {
     transition (fuel == 0u64 || idx >= slots.length) {
         true -> |en|::EMPTY_SLOT,
@@ -306,9 +295,7 @@ public machine hashcons_insert_if_absent(
     node_count: u64,
     node_id: u64,
     hash: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (slots.length == 0u64 || node_id >= node_count || node_id >= nodes.length) {
         true -> false,
         false -> {
@@ -330,7 +317,7 @@ machine hashcons_insert_loop(
     idx: u64,
     fuel: u64
 ) -> bool
-    terminates?
+    terminates by fuel
 {
     transition (fuel == 0u64 || idx >= slots.length) {
         true -> false,
@@ -392,7 +379,7 @@ machine reaches_dfs_loop(
     sp: u64,
     fuel: u64
 ) -> bool
-    terminates?
+    terminates by fuel
 {
     transition (sp == 0u64 || fuel == 0u64) {
         true -> false,
@@ -474,7 +461,7 @@ machine scan_class_children_for_targets(
     sp: u64,
     fuel: u64
 ) -> ScanHit
-    terminates?
+    terminates by fuel
 {
     transition (nid == |en|::EMPTY_SLOT || fuel == 0u64 || nid >= nodes.length || nid >= node_next.length) {
         true -> ScanHit { hit: false, sp: sp },
@@ -533,9 +520,7 @@ public machine reaches_either(
     epoch: u64,
     marks: @mutable [u64],
     stack: @mutable [u64]
-) -> ReachResult
-    terminates?
-{
+) -> ReachResult {
     let rs: u64 = uf_find_const(parent, start);
     let rt1: u64 = uf_find_const(parent, target1);
     let rt2: u64 = uf_find_const_if(target2 != |en|::EMPTY_SLOT, parent, target2, |en|::EMPTY_SLOT);
@@ -562,9 +547,7 @@ public machine children_reach_target(
     epoch: u64,
     marks: @mutable [u64],
     stack: @mutable [u64]
-) -> ReachResult
-    terminates?
-{
+) -> ReachResult {
     let arity: u8 = |en|::enode_arity(canon.kind);
     transition (arity == 0u8) {
         true -> ReachResult { reached: false, epoch: epoch },
@@ -596,9 +579,7 @@ machine read_class_range(
     parent: @[u64],
     ranges: @[ValueRange],
     id: u64
-) -> ValueRange
-    terminates?
-{
+) -> ValueRange {
     let root: u64 = uf_find_const(parent, id);
     transition (root < ranges.length) {
         true -> ranges[root],
@@ -608,9 +589,7 @@ machine read_class_range(
 
 machine pow2_minus_one_i64(
     bits: u64
-) -> i64
-    terminates?
-{
+) -> i64 {
     transition (bits) {
         8u64 -> 255i64,
         16u64 -> 65535i64,
@@ -632,7 +611,7 @@ machine pow2_loop(
     acc: i64,
     rem: u64
 ) -> i64
-    terminates?
+    terminates by rem
 {
     transition (rem == 0u64 || acc >= 4611686018427387904i64 || acc < 0i64) {
         true -> acc,
@@ -644,9 +623,7 @@ public machine derive_node_range(
     parent: @[u64],
     ranges: @[ValueRange],
     node: |en|::ENode
-) -> ValueRange
-    terminates?
-{
+) -> ValueRange {
     transition (node.kind) {
         2u8 -> {
             // ENODE_CONST: representable in i64 when <= i64::MAX.
@@ -806,9 +783,7 @@ public machine aegraph_add(
     ranges: @mutable [ValueRange],
     hc_slots: @mutable [u64],
     raw_node: |en|::ENode
-) -> AddResult
-    terminates?
-{
+) -> AddResult {
     let canon: |en|::ENode = enode_canonicalize_const(parent, raw_node);
     let hash: u64 = |en|::enode_fast_hash(canon);
     let existing: u64 = hashcons_lookup_with_hash(hc_slots, nodes, meta.node_count, canon, hash);
@@ -870,9 +845,7 @@ public machine aegraph_union_acyclic(
     reach_stack: @mutable [u64],
     a: u64,
     b: u64
-) -> MutBoolResult
-    terminates?
-{
+) -> MutBoolResult {
     let ra: u64 = uf_find(parent, a);
     let rb: u64 = uf_find(parent, b);
     transition (ra == rb || ra >= parent.length || rb >= parent.length) {
@@ -1027,9 +1000,7 @@ machine check_dropped_node_cycle(
     epoch: u64,
     reach_marks: @mutable [u64],
     reach_stack: @mutable [u64]
-) -> ReachResult
-    terminates?
-{
+) -> ReachResult {
     transition filter_cyclic {
         false -> ReachResult { reached: false, epoch: epoch },
         true -> node_children_reach_either(parent, nodes, class_head, node_next, node, keep, drop, epoch, reach_marks, reach_stack)
@@ -1070,7 +1041,7 @@ machine move_dropped_nodes(
     reach_stack: @mutable [u64],
     fuel: u64
 ) -> u64
-    terminates?
+    terminates by fuel
 {
     transition (nid == |en|::EMPTY_SLOT || fuel == 0u64 || nid >= nodes.length || nid >= node_next.length || nid >= node_class.length) {
         true -> epoch,
@@ -1121,9 +1092,7 @@ machine node_children_reach_either(
     epoch: u64,
     reach_marks: @mutable [u64],
     reach_stack: @mutable [u64]
-) -> ReachResult
-    terminates?
-{
+) -> ReachResult {
     let arity: u8 = |en|::enode_arity(node.kind);
     transition (arity == 0u8) {
         true -> ReachResult { reached: false, epoch: epoch },
@@ -1177,9 +1146,7 @@ public machine aegraph_add_equivalent(
     reach_stack: @mutable [u64],
     target_class: u64,
     raw_node: |en|::ENode
-) -> MutBoolResult
-    terminates?
-{
+) -> MutBoolResult {
     let target: u64 = uf_find(parent, target_class);
     let canon: |en|::ENode = enode_canonicalize_const(parent, raw_node);
     let cyc: ReachResult = children_reach_target(parent, nodes, class_head, node_next, canon, target, meta.reach_epoch, reach_marks, reach_stack);
@@ -1265,9 +1232,7 @@ public machine aegraph_topological_order(
     dfs_class: @mutable [u64],
     dfs_nid: @mutable [u64],
     out_order: @mutable [u64]
-) -> u64
-    terminates?
-{
+) -> u64 {
     _ = clear_state_loop(state, 0u64, class_count);
     topo_outer_loop(0u64, class_count, parent, nodes, class_head, node_next, state, dfs_class, dfs_nid, out_order, 0u64)
 }
@@ -1277,7 +1242,8 @@ machine clear_state_loop(
     idx: u64,
     limit: u64
 ) -> u64
-    terminates?
+    requires idx <= state.length
+    terminates by state.length - idx
 {
     transition (idx >= limit || idx >= state.length) {
         true -> 0u64,
@@ -1314,9 +1280,7 @@ machine topo_start_dfs(
     dfs_nid: @mutable [u64],
     out_order: @mutable [u64],
     out_len: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let can_push: bool = c < state.length && c < class_head.length && dfs_class.length > 0u64 && dfs_nid.length > 0u64;
     let base_fuel: u64 = sat_add_u64(sat_add_u64(class_count, nodes.length), 1u64);
     let fuel: u64 = sat_add_u64(base_fuel, base_fuel);
@@ -1344,7 +1308,8 @@ machine topo_outer_loop(
     out_order: @mutable [u64],
     out_len: u64
 ) -> u64
-    terminates?
+    requires c <= parent.length
+    terminates by parent.length - c
 {
     transition (c >= class_count || c >= parent.length || c >= state.length || c >= class_head.length) {
         true -> out_len,
@@ -1369,9 +1334,7 @@ machine topo_push_child_if(
     dfs_class: @mutable [u64],
     dfs_nid: @mutable [u64],
     sp: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition cond {
         true -> topo_push_child(child, parent, class_head, state, dfs_class, dfs_nid, sp),
         false -> sp
@@ -1400,9 +1363,7 @@ machine topo_push_child(
     dfs_class: @mutable [u64],
     dfs_nid: @mutable [u64],
     sp: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let cc: u64 = uf_find_const(parent, child);
     let ok: bool = cc < state.length && cc < class_head.length && sp < dfs_class.length && sp < dfs_nid.length;
     transition (ok && state [cc] == 0u8) {
@@ -1443,7 +1404,7 @@ machine topo_dfs_loop(
     out_len: u64,
     fuel: u64
 ) -> u64
-    terminates?
+    terminates by fuel
 {
     transition (sp == 0u64 || fuel == 0u64) {
         true -> out_len,
@@ -1481,9 +1442,7 @@ machine topo_dfs_loop(
 machine hashcons_clear_if(
     cond: bool,
     slots: @mutable [u64]
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition cond {
         true -> hashcons_clear(slots),
         false -> 0u64
@@ -1504,9 +1463,7 @@ public machine aegraph_rebuild(
     topo_class: @mutable [u64],
     topo_nid: @mutable [u64],
     topo_out: @mutable [u64]
-) -> AeGraphMeta
-    terminates?
-{
+) -> AeGraphMeta {
     _ = hashcons_clear_if(meta.hc_count > 0u64, hc_slots);
     let new_hc: u64 = rebuild_classes_loop(
         0u64,
@@ -1544,7 +1501,8 @@ machine rebuild_classes_loop(
     hc_slots: @mutable [u64],
     hc_count: u64
 ) -> u64
-    terminates?
+    requires c <= parent.length
+    terminates by parent.length - c
 {
     transition (c >= class_count || c >= parent.length || c >= class_head.length || c >= class_tail.length) {
         true -> hc_count,
@@ -1591,9 +1549,7 @@ machine rebuild_keep_node(
     class_tail: @mutable [u64],
     hc_slots: @mutable [u64],
     hc_count: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition (self_ref || nid >= nodes.length || nid >= node_class.length) {
         true -> hc_count,
         false -> {
@@ -1626,7 +1582,7 @@ machine rebuild_one_class(
     hc_count: u64,
     fuel: u64
 ) -> u64
-    terminates?
+    terminates by fuel
 {
     transition (nid == |en|::EMPTY_SLOT || fuel == 0u64 || nid >= nodes.length || nid >= node_next.length || nid >= node_class.length) {
         true -> hc_count,
@@ -1648,9 +1604,7 @@ machine update_one_class_range(
     class_head: @[u64],
     node_next: @[u64],
     ranges: @mutable [ValueRange]
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition (c < class_head.length && c < ranges.length) {
         true -> {
             let merged: ValueRange = fold_class_ranges(class_head[c], parent, nodes, node_next, ranges, ranges[c], nodes.length);
@@ -1671,7 +1625,8 @@ machine propagate_ranges_loop(
     node_next: @[u64],
     ranges: @mutable [ValueRange]
 ) -> u64
-    terminates?
+    requires idx <= topo_out.length
+    terminates by topo_out.length - idx
 {
     transition (idx >= order_len || idx >= topo_out.length) {
         true -> 0u64,
@@ -1692,7 +1647,7 @@ machine fold_class_ranges(
     acc: ValueRange,
     fuel: u64
 ) -> ValueRange
-    terminates?
+    terminates by fuel
 {
     transition (nid == |en|::EMPTY_SLOT || fuel == 0u64 || nid >= nodes.length || nid >= node_next.length) {
         true -> acc,

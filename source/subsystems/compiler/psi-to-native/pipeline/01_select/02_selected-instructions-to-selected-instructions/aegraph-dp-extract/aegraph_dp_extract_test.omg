@@ -15,15 +15,13 @@ public trait AegraphDpExtractTests {
     machine run(
         bufs: @mutable TestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
@@ -48,7 +46,6 @@ public machine test_isa_cost_tables_const_materialize_and_sethi_ullman(
 )
     satisfies AegraphDpExtractTests::run
     crashes? Trap
-    terminates?
 {
     let m4: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_AARCH64);
     let zen4: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_X86_64);
@@ -84,7 +81,6 @@ public machine test_dp_solve_madd_fusion_and_external_opt(
 )
     satisfies AegraphDpExtractTests::run
     crashes? Trap
-    terminates?
 {
     // E-classes:
     // c0: External (node 0)
@@ -206,7 +202,6 @@ public machine test_sethi_ullman_schedule_orders_heavy_child_first(
 )
     satisfies AegraphDpExtractTests::run
     crashes? Trap
-    terminates?
 {
     // Asymmetric tree:
     // c0: External (1 reg) -- light left sibling
@@ -294,7 +289,6 @@ public machine test_three_roots_share_a_single_product(
 )
     satisfies AegraphDpExtractTests::run
     crashes? Trap
-    terminates?
 {
     mutable nodes: [|dp|::ENodeRecord; 12] = [
         |dp|::ENodeRecord {
