@@ -275,3 +275,78 @@ machine test_prior_reuse_decisions(
     bufs.masks[0] = 1;
     require_true(bufs.masks[0] == 1);
 }
+
+machine test_semantic_binding_role_validation(
+    bufs: @mutable Bufs
+)
+    satisfies CandidateReviewAndRosterTests::run
+    crashes? Trap
+{
+    let sorted_entries: [|cr|::SemanticBindingRoleKey; 4] = [
+        |cr|::SemanticBindingRoleKey {
+            consumer_identifier: 1u64,
+            purpose: |cr|::PURPOSE_PRODUCT,
+            role_identifier: 10u64
+        },
+        |cr|::SemanticBindingRoleKey {
+            consumer_identifier: 1u64,
+            purpose: |cr|::PURPOSE_PRODUCT,
+            role_identifier: 20u64
+        },
+        |cr|::SemanticBindingRoleKey {
+            consumer_identifier: 1u64,
+            purpose: |cr|::PURPOSE_BUILD,
+            role_identifier: 10u64
+        },
+        |cr|::SemanticBindingRoleKey {
+            consumer_identifier: 2u64,
+            purpose: |cr|::PURPOSE_PRODUCT,
+            role_identifier: 10u64
+        }
+    ];
+    let sorted_result: |cr|::SemanticBindingValidationResult = |cr|::validate_semantic_binding_roles_monotonic(@sorted_entries[..], 4u64);
+    require_true(sorted_result.is_unique && sorted_result.strictly_ascending && sorted_result.consumer_group_count == 3u64);
+
+    let unsorted_unique: [|cr|::SemanticBindingRoleKey; 3] = [
+        |cr|::SemanticBindingRoleKey {
+            consumer_identifier: 2u64,
+            purpose: |cr|::PURPOSE_PRODUCT,
+            role_identifier: 10u64
+        },
+        |cr|::SemanticBindingRoleKey {
+            consumer_identifier: 1u64,
+            purpose: |cr|::PURPOSE_PRODUCT,
+            role_identifier: 20u64
+        },
+        |cr|::SemanticBindingRoleKey {
+            consumer_identifier: 1u64,
+            purpose: |cr|::PURPOSE_PRODUCT,
+            role_identifier: 10u64
+        }
+    ];
+    let unsorted_result: |cr|::SemanticBindingValidationResult = |cr|::validate_semantic_binding_roles_monotonic(@unsorted_unique[..], 3u64);
+    require_true(unsorted_result.is_unique && !unsorted_result.strictly_ascending);
+
+    let distant_duplicate: [|cr|::SemanticBindingRoleKey; 3] = [
+        |cr|::SemanticBindingRoleKey {
+            consumer_identifier: 2u64,
+            purpose: |cr|::PURPOSE_PRODUCT,
+            role_identifier: 10u64
+        },
+        |cr|::SemanticBindingRoleKey {
+            consumer_identifier: 1u64,
+            purpose: |cr|::PURPOSE_PRODUCT,
+            role_identifier: 20u64
+        },
+        |cr|::SemanticBindingRoleKey {
+            consumer_identifier: 2u64,
+            purpose: |cr|::PURPOSE_PRODUCT,
+            role_identifier: 10u64
+        }
+    ];
+    let duplicate_result: |cr|::SemanticBindingValidationResult = |cr|::validate_semantic_binding_roles_monotonic(@distant_duplicate[..], 3u64);
+    require_true(!duplicate_result.is_unique);
+
+    bufs.masks[0] = 1;
+    require_true(bufs.masks[0] == 1);
+}

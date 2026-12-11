@@ -438,3 +438,154 @@ public machine service_audits_already_converged(
 ) -> bool {
     all_audits_match_loop(review_audit_hashes, root_audit_hash, 0)
 }
+
+// =========================================================================
+// 5. Semantic binding uniqueness & sorted consumer grouping (`semantic_bindings.rs`)
+// =========================================================================
+
+public data SemanticBindingRoleKey [copy] {
+    consumer_identifier: u64;
+    purpose: u8;
+    role_identifier: u64;
+}
+
+public data SemanticBindingValidationResult [copy] {
+    is_unique: bool;
+    strictly_ascending: bool;
+    consumer_group_count: u64;
+}
+
+machine binding_role_less(
+    left: SemanticBindingRoleKey,
+    right: SemanticBindingRoleKey
+) -> bool {
+    left.consumer_identifier < right.consumer_identifier || (left.consumer_identifier == right.consumer_identifier && (left.purpose < right.purpose
+        || (left.purpose == right.purpose && left.role_identifier < right.role_identifier)))
+}
+
+machine binding_role_equal(
+    left: SemanticBindingRoleKey,
+    right: SemanticBindingRoleKey
+) -> bool {
+    left.consumer_identifier == right.consumer_identifier && left.purpose == right.purpose && left.role_identifier == right.role_identifier
+}
+
+machine binding_role_prefix_contains(
+    entries: @[SemanticBindingRoleKey],
+    prefix_count: u64,
+    target: SemanticBindingRoleKey,
+    probe_index: u64
+) -> bool
+    requires prefix_count <= entries.length
+    requires probe_index <= prefix_count
+    terminates by prefix_count - probe_index
+{
+    transition probe_index < prefix_count {
+        false -> false,
+        true -> {
+            transition binding_role_equal(entries[probe_index], target) {
+                true -> true,
+                false -> binding_role_prefix_contains(entries, prefix_count, target, probe_index + 1u64)
+            }
+        }
+    }
+}
+
+machine scan_semantic_binding_roles(
+    entries: @[SemanticBindingRoleKey],
+    entry_count: u64,
+    entry_index: u64,
+    strictly_ascending: bool,
+    group_count: u64
+) -> SemanticBindingValidationResult
+    requires entry_count <= entries.length
+    requires entry_index >= 1u64
+    requires entry_index <= entry_count
+    requires group_count <= entry_index
+    terminates by entry_count - entry_index
+{
+    transition entry_index < entry_count {
+        false -> {
+            SemanticBindingValidationResult {
+                is_unique: true,
+                strictly_ascending: strictly_ascending,
+                consumer_group_count: group_count
+            }
+        },
+        true -> {
+            let previous: SemanticBindingRoleKey = entries[entry_index - 1u64];
+            let current: SemanticBindingRoleKey = entries[entry_index];
+            let same_consumer_group: bool = previous.consumer_identifier == current.consumer_identifier && previous.purpose == current.purpose;
+            let next_group_count: u64 = match same_consumer_group {
+                true -> group_count,
+                false -> {
+                    group_count + 1u64
+                }
+            };
+            transition strictly_ascending && binding_role_less(previous, current) {
+                true -> {
+                    scan_semantic_binding_roles(entries, entry_count, entry_index + 1u64, true, next_group_count)
+                },
+                false -> {
+                    transition binding_role_equal(previous, current) {
+                        true -> {
+                            SemanticBindingValidationResult {
+                                is_unique: false,
+                                strictly_ascending: false,
+                                consumer_group_count: 0u64
+                            }
+                        },
+                        false -> {
+                            transition binding_role_prefix_contains(entries, entry_index, current, 0u64) {
+                                true -> {
+                                    SemanticBindingValidationResult {
+                                        is_unique: false,
+                                        strictly_ascending: false,
+                                        consumer_group_count: 0u64
+                                    }
+                                },
+                                false -> {
+                                    scan_semantic_binding_roles(entries, entry_count, entry_index + 1u64, false, next_group_count)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `semantic_bindings.rs::semantic_bindings_by_consumer`:
+// O(1) per-entry check while `(consumer, purpose, role)` stays strictly ascending,
+// falling back to prefix duplicate detection only when out of order.
+public machine validate_semantic_binding_roles_monotonic(
+    entries: @[SemanticBindingRoleKey],
+    entry_count: u64
+) -> SemanticBindingValidationResult
+    requires entry_count <= entries.length
+{
+    transition entry_count == 0u64 {
+        true -> {
+            SemanticBindingValidationResult {
+                is_unique: true,
+                strictly_ascending: true,
+                consumer_group_count: 0u64
+            }
+        },
+        false -> {
+            transition entry_count == 1u64 {
+                true -> {
+                    SemanticBindingValidationResult {
+                        is_unique: true,
+                        strictly_ascending: true,
+                        consumer_group_count: 1u64
+                    }
+                },
+                false -> {
+                    scan_semantic_binding_roles(entries, entry_count, 1u64, true, 1u64)
+                }
+            }
+        }
+    }
+}
