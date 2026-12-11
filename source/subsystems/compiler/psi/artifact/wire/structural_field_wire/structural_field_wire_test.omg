@@ -1,0 +1,77 @@
+use structural_field_wire.omg as sfw;
+
+public trait StructuralFieldWireTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_carriers_and_predicate_byte_sequences()
+    satisfies StructuralFieldWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 64];
+
+    // BoundedView carrier with SharedBorrow and capacity 256.
+    let carrier: |sfw|::ByteSequenceCarrierRecord = |sfw|::ByteSequenceCarrierRecord {
+        tag: |sfw|::TAG_CARRIER_BOUNDED_VIEW,
+        access: |sfw|::TAG_ACCESS_SHARED_BORROW,
+        capacity: 256u64
+    };
+    let rec: |sfw|::PredicateByteSeqRecord = |sfw|::PredicateByteSeqRecord {
+        carrier: carrier,
+        predicate_bits: |sfw|::PRED_BIT_VALID_UTF8 | |sfw|::PRED_BIT_NON_EMPTY
+    };
+    let w0: |sfw|::WireCursor = |sfw|::encode_predicate_byte_sequence_field(@mutable buf[..], 0u64, rec);
+    assert_true(w0.code == |sfw|::OK && w0.offset == 12u64);
+    let d0: |sfw|::DecodePredicateByteSeq = |sfw|::decode_predicate_byte_sequence_field(@buf[..], 0u64);
+    assert_true(d0.code == |sfw|::OK && d0.offset == 12u64 && d0.value.carrier.tag == |sfw|::TAG_CARRIER_BOUNDED_VIEW && d0.value.carrier.access == |sfw|::TAG_ACCESS_SHARED_BORROW
+        && d0.value.carrier.capacity == 256u64 && d0.value.predicate_bits == 9u8);
+
+    // Empty predicate bitmask (0) and high-bit bitmask (16) reject on both encode and decode.
+    let bad_empty: |sfw|::PredicateByteSeqRecord = |sfw|::PredicateByteSeqRecord { carrier: carrier, predicate_bits: 0u8 };
+    assert_true(|sfw|::encode_predicate_byte_sequence_field(@mutable buf[..], 16u64, bad_empty).code == |sfw|::ERR_INVALID_PREDICATE_BITS);
+    _ = |sfw|::write_u8(@mutable buf[..], 11u64, 0u8);
+    assert_true(|sfw|::decode_predicate_byte_sequence_field(@buf[..], 0u64).code == |sfw|::ERR_INVALID_PREDICATE_BITS);
+    _ = |sfw|::write_u8(@mutable buf[..], 11u64, 16u8);
+    assert_true(|sfw|::decode_predicate_byte_sequence_field(@buf[..], 0u64).code == |sfw|::ERR_INVALID_PREDICATE_BITS);
+}
+
+public machine test_field_headers_and_type_tag_range()
+    satisfies StructuralFieldWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 64];
+
+    assert_true(|sfw|::is_valid_field_type_tag(|sfw|::TAG_FIELD_SCALAR));
+    assert_true(|sfw|::is_valid_field_type_tag(|sfw|::TAG_FIELD_ERASED_SCALAR));
+    assert_true(!|sfw|::is_valid_field_type_tag(0u8));
+    assert_true(!|sfw|::is_valid_field_type_tag(12u8));
+
+    let hdr: |sfw|::StructuralFieldHeader = |sfw|::StructuralFieldHeader {
+        field_id: 2u64,
+        identity: 10u32,
+        declaration_identity: 11u32,
+        relevance: |sfw|::TAG_RELEVANCE_RELEVANT,
+        has_inline_carrier: true,
+        inline_carrier: 5u64
+    };
+    let w0: |sfw|::WireCursor = |sfw|::encode_structural_field_header(@mutable buf[..], 0u64, hdr);
+    assert_true(w0.code == |sfw|::OK && w0.offset == 26u64);
+    let d0: |sfw|::DecodeStructuralFieldHeader = |sfw|::decode_structural_field_header(@buf[..], 0u64);
+    assert_true(d0.code == |sfw|::OK && d0.offset == 26u64 && d0.value.field_id == 2u64 && d0.value.identity == 10u32 && d0.value.declaration_identity == 11u32
+        && d0.value.relevance == |sfw|::TAG_RELEVANCE_RELEVANT && d0.value.has_inline_carrier && d0.value.inline_carrier == 5u64);
+}
