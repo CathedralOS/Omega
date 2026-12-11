@@ -1,0 +1,602 @@
+// Native Stage 03 checked assembly return and hardware-entry validator.
+//
+// 1:1 Omega port of frame_planning/assembly_returns.rs.
+// Validates final instruction alternatives, physical unit footprints,
+// 32-bit zero-extension, edge-ordered register version establishment,
+// and exact-control x86-64 hardware-entry invariants.
+
+public const ARCH_X86_64: u64 = 0u64;
+public const ARCH_AARCH64: u64 = 1u64;
+
+public const CONTROL_FALLTHROUGH: u64 = 0u64;
+public const CONTROL_RETURN_STACK: u64 = 1u64;
+public const CONTROL_RETURN_INDIRECT: u64 = 2u64;
+public const CONTROL_PRIVILEGED_STOP: u64 = 3u64;
+public const CONTROL_OTHER: u64 = 4u64;
+
+public const SEL_OTHER: u64 = 0u64;
+public const SEL_MATERIALIZE_I64: u64 = 1u64;
+
+public const MAT_OTHER: u64 = 0u64;
+public const MAT_INT_IMMEDIATE: u64 = 1u64;
+
+public const ASM_OK: u64 = 0u64;
+public const ASM_ERR_COMBINED_CONTRACTS: u64 = 1u64;
+public const ASM_ERR_MISSING_VIEW: u64 = 2u64;
+public const ASM_ERR_MISSING_PROTOCOL: u64 = 3u64;
+public const ASM_ERR_NONZERO_FRAME: u64 = 4u64;
+public const ASM_ERR_NOT_SINGLE_BLOCK: u64 = 5u64;
+public const ASM_ERR_EMPTY_BLOCK: u64 = 6u64;
+public const ASM_ERR_BAD_RETURN_TERMINAL: u64 = 7u64;
+public const ASM_ERR_NO_REACHING_VERSION: u64 = 8u64;
+public const ASM_ERR_MIXED_VIEWS: u64 = 9u64;
+public const ASM_ERR_BAD_WRITE_FOOTPRINT: u64 = 10u64;
+public const ASM_ERR_NO_ORDERED_DEF: u64 = 11u64;
+public const ASM_ERR_NOT_IMMEDIATE_DEF: u64 = 12u64;
+public const ASM_ERR_NOT_ZERO_EXTENDED_32: u64 = 13u64;
+public const ASM_ERR_VERSION_SEQUENCE_MISMATCH: u64 = 14u64;
+public const ASM_ERR_HW_ARCH_NOT_X86: u64 = 15u64;
+public const ASM_ERR_HW_NONZERO_LAYOUT: u64 = 16u64;
+public const ASM_ERR_HW_NONZERO_RECIPE: u64 = 17u64;
+public const ASM_ERR_HW_ORDINARY_RETURN: u64 = 18u64;
+public const ASM_ERR_HW_NO_PRIVILEGED_STOP: u64 = 19u64;
+
+public data FunctionProtocolMeta [copy] {
+    machine_id: u64;
+    is_x86_recipe: bool;
+    frame_size_bytes: u64;
+    slot_count: u64;
+    probe_touches: u64;
+}
+
+public data FunctionLayoutMeta [copy] {
+    machine_id: u64;
+    frame_size_bytes: u64;
+    red_zone_resident_bytes: u64;
+    callee_save_slot_count: u64;
+    local_storage_slot_count: u64;
+    outgoing_abi_byte_size: u64;
+}
+
+public data PhysicalAsmInst [copy] {
+    instruction_id: u64;
+    control: u64;
+    is_plain_write_encoded: bool;
+    operand_count: u64;
+    first_operand_read_units_mask: u64;
+    unit_defs_mask: u64;
+    unit_clobbers_mask: u64;
+    unit_uses_mask: u64;
+}
+
+public data SelectedAsmDef [copy] {
+    instruction_id: u64;
+    kind: u64;
+    literal_is_signed: bool;
+    literal_signed: i64;
+    literal_unsigned: u64;
+    prov_op_start: u64;
+    prov_op_count: u64;
+    prov_val_start: u64;
+    prov_val_count: u64;
+}
+
+public data AssemblyRegVersion [copy] {
+    view_id: u64;
+    operation: u64;
+    value: u64;
+    mat_kind: u64;
+    mat_is_signed: bool;
+    mat_signed: i64;
+    mat_unsigned: u64;
+}
+
+public data AssemblyReturnSpec [copy] {
+    machine_id: u64;
+    has_assembly_return: bool;
+    has_hardware_entry: bool;
+    return_view_id: u64;
+    permit_found: bool;
+    permit_write_units_mask: u64;
+    block_count: u64;
+}
+
+// O(1) direct machine-id lookup with linear fallback, mirroring `find_by_machine`.
+public machine find_protocol_by_machine(
+    rows: @[FunctionProtocolMeta],
+    count: u64,
+    machine_id: u64
+) -> u64
+    requires count <= rows.length
+    terminates?
+{
+    match machine_id > 0u64 && machine_id - 1u64 < count {
+        true -> {
+            let direct_idx: u64 = machine_id - 1u64;
+            let row: FunctionProtocolMeta = rows[direct_idx];
+            match row.machine_id == machine_id {
+                true -> direct_idx,
+                false -> find_protocol_linear(rows, count, 0u64, machine_id)
+            }
+        },
+        false -> find_protocol_linear(rows, count, 0u64, machine_id)
+    }
+}
+
+machine find_protocol_linear(
+    rows: @[FunctionProtocolMeta],
+    count: u64,
+    idx: u64,
+    machine_id: u64
+) -> u64
+    requires count <= rows.length
+    requires idx <= count
+    terminates?
+{
+    match idx < count {
+        true -> {
+            let row: FunctionProtocolMeta = rows[idx];
+            match row.machine_id == machine_id {
+                true -> idx,
+                false -> find_protocol_linear(rows, count, idx + 1u64, machine_id)
+            }
+        },
+        false -> count
+    }
+}
+
+public machine find_layout_by_machine(
+    rows: @[FunctionLayoutMeta],
+    count: u64,
+    machine_id: u64
+) -> u64
+    requires count <= rows.length
+    terminates?
+{
+    match machine_id > 0u64 && machine_id - 1u64 < count {
+        true -> {
+            let direct_idx: u64 = machine_id - 1u64;
+            let row: FunctionLayoutMeta = rows[direct_idx];
+            match row.machine_id == machine_id {
+                true -> direct_idx,
+                false -> find_layout_linear(rows, count, 0u64, machine_id)
+            }
+        },
+        false -> find_layout_linear(rows, count, 0u64, machine_id)
+    }
+}
+
+machine find_layout_linear(
+    rows: @[FunctionLayoutMeta],
+    count: u64,
+    idx: u64,
+    machine_id: u64
+) -> u64
+    requires count <= rows.length
+    requires idx <= count
+    terminates?
+{
+    match idx < count {
+        true -> {
+            let row: FunctionLayoutMeta = rows[idx];
+            match row.machine_id == machine_id {
+                true -> idx,
+                false -> find_layout_linear(rows, count, idx + 1u64, machine_id)
+            }
+        },
+        false -> count
+    }
+}
+
+machine slice_contains_u64(
+    data: @[u64],
+    start: u64,
+    count: u64,
+    offset: u64,
+    needle: u64
+) -> bool
+    requires offset <= count
+    requires start <= data.length
+    requires count <= data.length - start
+    terminates?
+{
+    match offset < count {
+        true ->
+            match data [start + offset] == needle {
+                true -> true,
+                false -> slice_contains_u64(data, start, count, offset + 1u64, needle)
+            },
+        false -> false
+    }
+}
+
+machine def_zero_extends_32(
+    def: SelectedAsmDef
+) -> bool {
+    match def.literal_is_signed {
+        true -> def.literal_signed >= 0i64 && def.literal_signed <= 4294967295i64,
+        false -> def.literal_unsigned <= 4294967295u64
+    }
+}
+
+machine def_matches_version_literal(
+    def: SelectedAsmDef,
+    ver: AssemblyRegVersion
+) -> bool {
+    match ver.mat_kind == MAT_INT_IMMEDIATE {
+        false -> false,
+        true ->
+            match def.literal_is_signed == ver.mat_is_signed {
+                false -> false,
+                true ->
+                    match def.literal_is_signed {
+                        true -> def.literal_signed == ver.mat_signed,
+                        false -> def.literal_unsigned == ver.mat_unsigned
+                    }
+            }
+    }
+}
+
+machine establishes(
+    def: SelectedAsmDef,
+    ver: AssemblyRegVersion,
+    prov_ops: @[u64],
+    prov_vals: @[u64]
+) -> bool
+    terminates?
+{
+    match def_matches_version_literal(def, ver) {
+        false -> false,
+        true -> {
+            let op_ok: bool = match def.prov_op_start <= prov_ops.length {
+                true ->
+                    match def.prov_op_count <= prov_ops.length - def.prov_op_start {
+                        true -> slice_contains_u64(prov_ops, def.prov_op_start, def.prov_op_count, 0u64, ver.operation),
+                        false -> false
+                    },
+                false -> false
+            };
+            let val_ok: bool = match def.prov_val_start <= prov_vals.length {
+                true ->
+                    match def.prov_val_count <= prov_vals.length - def.prov_val_start {
+                        true -> slice_contains_u64(prov_vals, def.prov_val_start, def.prov_val_count, 0u64, ver.value),
+                        false -> false
+                    },
+                false -> false
+            };
+            op_ok && val_ok
+        }
+    }
+}
+
+machine all_versions_same_view(
+    versions: @[AssemblyRegVersion],
+    count: u64,
+    idx: u64,
+    expected_view: u64
+) -> bool
+    requires count <= versions.length
+    requires idx <= count
+    terminates?
+{
+    match idx < count {
+        true -> {
+            let v: AssemblyRegVersion = versions[idx];
+            match v.view_id == expected_view {
+                true -> all_versions_same_view(versions, count, idx + 1u64, expected_view),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine versions_same_chunk(
+    left: AssemblyRegVersion,
+    right: AssemblyRegVersion
+) -> bool {
+    left.operation == right.operation && left.value == right.value && left.mat_kind == right.mat_kind && left.mat_is_signed == right.mat_is_signed
+        && left.mat_signed == right.mat_signed && left.mat_unsigned == right.mat_unsigned
+}
+
+// Advances `cursor` past all consecutive versions equal to `versions[cursor]`
+// (matching Rust's `slice::chunk_by` iterator step).
+machine advance_version_chunk(
+    versions: @[AssemblyRegVersion],
+    count: u64,
+    cursor: u64,
+    head: AssemblyRegVersion
+) -> u64
+    requires count <= versions.length
+    requires cursor <= count
+    ensures result <= count
+    terminates?
+{
+    match cursor < count {
+        true -> {
+            let cur: AssemblyRegVersion = versions[cursor];
+            match versions_same_chunk(head, cur) {
+                true -> advance_version_chunk(versions, count, cursor + 1u64, head),
+                false -> cursor
+            }
+        },
+        false -> cursor
+    }
+}
+
+// Scans forward monotonically in `selected_defs` for `target_inst_id`.
+// Returns index + 1 on hit (so next search starts at `returned_pos`), or `0` on miss.
+machine find_ordered_selected_def(
+    selected_defs: @[SelectedAsmDef],
+    count: u64,
+    cursor: u64,
+    target_inst_id: u64
+) -> u64
+    requires count <= selected_defs.length
+    requires cursor <= count
+    ensures result <= count
+    terminates?
+{
+    match cursor < count {
+        true -> {
+            let d: SelectedAsmDef = selected_defs[cursor];
+            match d.instruction_id == target_inst_id {
+                true -> cursor + 1u64,
+                false -> find_ordered_selected_def(selected_defs, count, cursor + 1u64, target_inst_id)
+            }
+        },
+        false -> 0u64
+    }
+}
+
+machine validate_writes_loop(
+    phys_insts: @[PhysicalAsmInst],
+    write_count: u64,
+    write_idx: u64,
+    permit_write_units_mask: u64,
+    selected_defs: @[SelectedAsmDef],
+    selected_count: u64,
+    selected_cursor: u64,
+    versions: @[AssemblyRegVersion],
+    version_count: u64,
+    expected_cursor: u64,
+    final_version: AssemblyRegVersion,
+    prov_ops: @[u64],
+    prov_vals: @[u64],
+    holds_result: bool
+) -> u64
+    requires write_count <= phys_insts.length
+    requires write_idx <= write_count
+    requires selected_count <= selected_defs.length
+    requires selected_cursor <= selected_count
+    requires version_count <= versions.length
+    requires expected_cursor <= version_count
+    terminates?
+{
+    match write_idx < write_count {
+        false ->
+            match expected_cursor < version_count || !holds_result {
+                true -> ASM_ERR_VERSION_SEQUENCE_MISMATCH,
+                false -> ASM_OK
+            },
+        true -> {
+            let inst: PhysicalAsmInst = phys_insts[write_idx];
+            let footprint_ok: bool = inst.is_plain_write_encoded && inst.unit_defs_mask == permit_write_units_mask && inst.unit_clobbers_mask == 0u64
+                && inst.unit_uses_mask == 0u64;
+            match footprint_ok {
+                false -> ASM_ERR_BAD_WRITE_FOOTPRINT,
+                true -> {
+                    let next_sel: u64 = find_ordered_selected_def(selected_defs, selected_count, selected_cursor, inst.instruction_id);
+                    match next_sel == 0u64 {
+                        true -> ASM_ERR_NO_ORDERED_DEF,
+                        false -> {
+                            let def_idx: u64 = next_sel - 1u64;
+                            let def: SelectedAsmDef = selected_defs[def_idx];
+                            match def.kind == SEL_MATERIALIZE_I64 {
+                                false -> ASM_ERR_NOT_IMMEDIATE_DEF,
+                                true ->
+                                    match def_zero_extends_32(def) {
+                                        false -> ASM_ERR_NOT_ZERO_EXTENDED_32,
+                                        true -> {
+                                            let next_holds: bool = establishes(def, final_version, prov_ops, prov_vals);
+                                            let next_expected: u64 = match expected_cursor < version_count {
+                                                true -> {
+                                                    let exp_head: AssemblyRegVersion = versions[expected_cursor];
+                                                    match establishes(def, exp_head, prov_ops, prov_vals) {
+                                                        true -> advance_version_chunk(versions, version_count, expected_cursor + 1u64, exp_head),
+                                                        false -> expected_cursor
+                                                    }
+                                                },
+                                                false -> expected_cursor
+                                            };
+                                            validate_writes_loop(
+                                                phys_insts,
+                                                write_count,
+                                                write_idx + 1u64,
+                                                permit_write_units_mask,
+                                                selected_defs,
+                                                selected_count,
+                                                next_sel,
+                                                versions,
+                                                version_count,
+                                                next_expected,
+                                                final_version,
+                                                prov_ops,
+                                                prov_vals,
+                                                next_holds
+                                            )
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_assembly_return(
+    spec: AssemblyReturnSpec,
+    protocols: @[FunctionProtocolMeta],
+    protocol_count: u64,
+    phys_insts: @[PhysicalAsmInst],
+    phys_count: u64,
+    selected_defs: @[SelectedAsmDef],
+    selected_count: u64,
+    versions: @[AssemblyRegVersion],
+    version_count: u64,
+    prov_ops: @[u64],
+    prov_vals: @[u64]
+) -> u64
+    requires protocol_count <= protocols.length
+    requires phys_count <= phys_insts.length
+    requires selected_count <= selected_defs.length
+    requires version_count <= versions.length
+    terminates?
+{
+    match spec.has_assembly_return && spec.has_hardware_entry {
+        true -> ASM_ERR_COMBINED_CONTRACTS,
+        false ->
+            match spec.has_assembly_return {
+                false -> ASM_OK,
+                true ->
+                    match spec.permit_found {
+                        false -> ASM_ERR_MISSING_VIEW,
+                        true -> {
+                            let proto_idx: u64 = find_protocol_by_machine(protocols, protocol_count, spec.machine_id);
+                            match proto_idx < protocol_count {
+                                false -> ASM_ERR_MISSING_PROTOCOL,
+                                true -> {
+                                    let proto: FunctionProtocolMeta = protocols[proto_idx];
+                                    match proto.frame_size_bytes == 0u64 {
+                                        false -> ASM_ERR_NONZERO_FRAME,
+                                        true ->
+                                            match spec.block_count == 1u64 {
+                                                false -> ASM_ERR_NOT_SINGLE_BLOCK,
+                                                true ->
+                                                    match phys_count > 0u64 {
+                                                        false -> ASM_ERR_EMPTY_BLOCK,
+                                                        true -> {
+                                                            let write_count: u64 = phys_count - 1u64;
+                                                            let term: PhysicalAsmInst = phys_insts[write_count];
+                                                            let is_ret: bool = term.control == CONTROL_RETURN_STACK || term.control == CONTROL_RETURN_INDIRECT;
+                                                            let term_ok: bool = is_ret && term.operand_count == 1u64 && term.first_operand_read_units_mask == spec.permit_write_units_mask;
+                                                            match term_ok {
+                                                                false -> ASM_ERR_BAD_RETURN_TERMINAL,
+                                                                true ->
+                                                                    match version_count > 0u64 {
+                                                                        false -> ASM_ERR_NO_REACHING_VERSION,
+                                                                        true ->
+                                                                            match all_versions_same_view(versions, version_count, 0u64, spec.return_view_id) {
+                                                                                false -> ASM_ERR_MIXED_VIEWS,
+                                                                                true -> {
+                                                                                    let final_ver: AssemblyRegVersion = versions[version_count - 1u64];
+                                                                                    validate_writes_loop(
+                                                                                        phys_insts,
+                                                                                        write_count,
+                                                                                        0u64,
+                                                                                        spec.permit_write_units_mask,
+                                                                                        selected_defs,
+                                                                                        selected_count,
+                                                                                        0u64,
+                                                                                        versions,
+                                                                                        version_count,
+                                                                                        0u64,
+                                                                                        final_ver,
+                                                                                        prov_ops,
+                                                                                        prov_vals,
+                                                                                        false
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine scan_hardware_entry_insts(
+    phys_insts: @[PhysicalAsmInst],
+    count: u64,
+    idx: u64,
+    saw_stop: bool
+) -> u64
+    requires count <= phys_insts.length
+    requires idx <= count
+    terminates?
+{
+    match idx < count {
+        false ->
+            match saw_stop {
+                true -> ASM_OK,
+                false -> ASM_ERR_HW_NO_PRIVILEGED_STOP
+            },
+        true -> {
+            let inst: PhysicalAsmInst = phys_insts[idx];
+            match inst.control == CONTROL_RETURN_STACK || inst.control == CONTROL_RETURN_INDIRECT {
+                true -> ASM_ERR_HW_ORDINARY_RETURN,
+                false -> {
+                    let next_stop: bool = saw_stop || inst.control == CONTROL_PRIVILEGED_STOP;
+                    scan_hardware_entry_insts(phys_insts, count, idx + 1u64, next_stop)
+                }
+            }
+        }
+    }
+}
+
+public machine validate_hardware_entry(
+    target_arch: u64,
+    machine_id: u64,
+    layouts: @[FunctionLayoutMeta],
+    layout_count: u64,
+    protocols: @[FunctionProtocolMeta],
+    protocol_count: u64,
+    phys_insts: @[PhysicalAsmInst],
+    phys_count: u64
+) -> u64
+    requires layout_count <= layouts.length
+    requires protocol_count <= protocols.length
+    requires phys_count <= phys_insts.length
+    terminates?
+{
+    match target_arch == ARCH_X86_64 {
+        false -> ASM_ERR_HW_ARCH_NOT_X86,
+        true -> {
+            let lay_idx: u64 = find_layout_by_machine(layouts, layout_count, machine_id);
+            match lay_idx < layout_count {
+                false -> ASM_ERR_HW_NONZERO_LAYOUT,
+                true -> {
+                    let lay: FunctionLayoutMeta = layouts[lay_idx];
+                    let lay_ok: bool = lay.frame_size_bytes == 0u64 && lay.red_zone_resident_bytes == 0u64 && lay.callee_save_slot_count == 0u64
+                        && lay.local_storage_slot_count == 0u64 && lay.outgoing_abi_byte_size == 0u64;
+                    match lay_ok {
+                        false -> ASM_ERR_HW_NONZERO_LAYOUT,
+                        true -> {
+                            let proto_idx: u64 = find_protocol_by_machine(protocols, protocol_count, machine_id);
+                            match proto_idx < protocol_count {
+                                false -> ASM_ERR_MISSING_PROTOCOL,
+                                true -> {
+                                    let proto: FunctionProtocolMeta = protocols[proto_idx];
+                                    let proto_ok: bool = proto.is_x86_recipe && proto.frame_size_bytes == 0u64 && proto.slot_count == 0u64 && proto.probe_touches == 0u64;
+                                    match proto_ok {
+                                        false -> ASM_ERR_HW_NONZERO_RECIPE,
+                                        true -> scan_hardware_entry_insts(phys_insts, phys_count, 0u64, false)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

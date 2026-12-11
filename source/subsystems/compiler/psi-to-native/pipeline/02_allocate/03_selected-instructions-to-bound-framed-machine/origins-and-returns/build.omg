@@ -1,0 +1,11 @@
+// Build plan for Native Stage 03 instruction roster, provenance origin capture,
+// and checked assembly return / hardware-entry validation.
+
+use origins_test.omg as test_mod;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native03_origins_and_returns" };
+    _ = builder.tests.group::<|test_mod|::OriginsAndReturnsTests::run>();
+}

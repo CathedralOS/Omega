@@ -1,0 +1,687 @@
+// Tests for Native Stage 03 instruction roster, provenance origin capture,
+// and checked assembly return / hardware-entry validation.
+
+use origins.omg as orig;
+use assembly_returns.omg as aret;
+
+public trait OriginsAndReturnsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine blank_inst(
+    id: u64,
+    kind: u64
+) -> |orig|::SelectedInstRecord {
+    |orig|::SelectedInstRecord {
+        id: id,
+        kind: kind,
+        slot_primary: 0u64,
+        slot_secondary: 0u64,
+        operand_count: 0u64,
+        first_operand_access: |orig|::ACCESS_USE,
+        first_operand_vreg: 0u64,
+        prov_op_start: 0u64,
+        prov_op_count: 0u64,
+        prov_val_start: 0u64,
+        prov_val_count: 0u64,
+        prov_edge_start: 0u64,
+        prov_edge_count: 0u64,
+        image_ref_indexed: false,
+        image_ref_id: 0u64,
+        callee: |orig|::ABSENT_U64
+    }
+}
+
+public machine test_roster_dense_and_duplicate_lookup_matches_rust_contract()
+    satisfies OriginsAndReturnsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Block 0: body ids [5, 2], terminator id 9.
+    // Block 1: body id [2] (duplicate of block 0's body id 2), terminator id 5 (duplicate of body id 5).
+    let blocks: [|orig|::SelectedBlockMeta; 2] = [
+        |orig|::SelectedBlockMeta {
+            block_id: 10u64,
+            inst_start: 0u64,
+            inst_count: 2u64,
+            terminator_inst_index: 2u64,
+            terminator_kind: |orig|::TERM_OTHER,
+            completion_edge: 0u64
+        },
+        |orig|::SelectedBlockMeta {
+            block_id: 20u64,
+            inst_start: 3u64,
+            inst_count: 1u64,
+            terminator_inst_index: 4u64,
+            terminator_kind: |orig|::TERM_OTHER,
+            completion_edge: 0u64
+        }
+    ];
+    let insts: [|orig|::SelectedInstRecord; 5] = [
+        blank_inst(5u64, |orig|::INST_OTHER),
+        blank_inst(2u64, |orig|::INST_OTHER),
+        blank_inst(9u64, |orig|::INST_OTHER),
+        blank_inst(2u64, |orig|::INST_OTHER),
+        blank_inst(5u64, |orig|::INST_OTHER)
+    ];
+    mutable rows: [|orig|::RosterRow; 8] = [
+        |orig|::empty_roster_row(),
+        |orig|::empty_roster_row(),
+        |orig|::empty_roster_row(),
+        |orig|::empty_roster_row(),
+        |orig|::empty_roster_row(),
+        |orig|::empty_roster_row(),
+        |orig|::empty_roster_row(),
+        |orig|::empty_roster_row()
+    ];
+    mutable dense: [u64; 16];
+    let meta: |orig|::RosterBuildResult = |orig|::build_instruction_roster(@blocks[..], 2u64, @insts[..], @mutable rows[..], @mutable dense[..]);
+    assert_true(meta.row_count == 5u64);
+    assert_true(meta.dense_enabled);
+
+    // Unique terminator id 9: found by instruction_or_terminator and unique, ignored by body lookups.
+    let h9_any: |orig|::RosterLookup = |orig|::roster_instruction_or_terminator(@rows[..], @dense[..], meta, 9u64);
+    assert_true(h9_any.found && h9_any.block_id == 10u64 && h9_any.is_terminator);
+    let h9_uniq: |orig|::RosterLookup = |orig|::roster_unique(@rows[..], @dense[..], meta, 9u64);
+    assert_true(h9_uniq.found && h9_uniq.instruction_index == 2u64);
+    let h9_body: |orig|::RosterLookup = |orig|::roster_body_instruction(@rows[..], @dense[..], meta, 9u64);
+    assert_true(!h9_body.found);
+
+    // Duplicate body id 2: first in block order is block 10 (index 1); unique and unique_body return false.
+    let h2_any: |orig|::RosterLookup = |orig|::roster_instruction_or_terminator(@rows[..], @dense[..], meta, 2u64);
+    assert_true(h2_any.found && h2_any.block_id == 10u64 && h2_any.instruction_index == 1u64);
+    let h2_uniq: |orig|::RosterLookup = |orig|::roster_unique(@rows[..], @dense[..], meta, 2u64);
+    assert_true(!h2_uniq.found);
+    let h2_ubody: |orig|::RosterLookup = |orig|::roster_unique_body_instruction(@rows[..], @dense[..], meta, 2u64);
+    assert_true(!h2_ubody.found);
+
+    // Id 5 appears once as body (block 10) and once as terminator (block 20):
+    // unique fails, but unique_body_instruction succeeds with block 10!
+    let h5_uniq: |orig|::RosterLookup = |orig|::roster_unique(@rows[..], @dense[..], meta, 5u64);
+    assert_true(!h5_uniq.found);
+    let h5_ubody: |orig|::RosterLookup = |orig|::roster_unique_body_instruction(@rows[..], @dense[..], meta, 5u64);
+    assert_true(h5_ubody.found && h5_ubody.block_id == 10u64 && h5_ubody.instruction_index == 0u64);
+
+    // Absent id 7 returns false.
+    assert_true(!|orig|::roster_contains(@rows[..], @dense[..], meta, 7u64));
+
+    // Sparse fallback: dense buffer too small (size 4 < max id 9) disables dense path cleanly.
+    mutable tiny_dense: [u64; 4];
+    let sparse_meta: |orig|::RosterBuildResult = |orig|::build_instruction_roster(@blocks[..], 2u64, @insts[..], @mutable rows[..], @mutable tiny_dense[..]);
+    assert_true(!sparse_meta.dense_enabled);
+    let s9: |orig|::RosterLookup = |orig|::roster_unique(@rows[..], @tiny_dense[..], sparse_meta, 9u64);
+    assert_true(s9.found && s9.block_id == 10u64);
+    let s5: |orig|::RosterLookup = |orig|::roster_unique_body_instruction(@rows[..], @tiny_dense[..], sparse_meta, 5u64);
+    assert_true(s5.found && s5.block_id == 10u64);
+}
+
+public machine test_boundary_settlements_validate_hosted_read_write_exit_and_reject_mismatches()
+    satisfies OriginsAndReturnsTests::run
+    crashes? Trap
+    terminates?
+{
+    let blocks: [|orig|::SelectedBlockMeta; 1] = [|orig|::SelectedBlockMeta { block_id: 1u64, inst_start: 0u64, inst_count: 2u64, terminator_inst_index: 2u64, terminator_kind: |orig|::TERM_HOSTED_EXIT_PROCESS, completion_edge: 88u64 }];
+    let prov_ops: [u64; 3] = [100u64, 101u64, 102u64];
+    let prov_vals: [u64; 2] = [55u64, 56u64];
+    let prov_edges: [u64; 1] = [88u64];
+    let insts: [|orig|::SelectedInstRecord; 3] = [
+        |orig|::SelectedInstRecord {
+            id: 11u64,
+            kind: |orig|::INST_HOSTED_READ_BYTE,
+            slot_primary: 101u64,
+            slot_secondary: 7u64,
+            operand_count: 0u64,
+            first_operand_access: |orig|::ACCESS_USE,
+            first_operand_vreg: 0u64,
+            prov_op_start: 0u64,
+            prov_op_count: 2u64,
+            prov_val_start: 0u64,
+            prov_val_count: 0u64,
+            prov_edge_start: 0u64,
+            prov_edge_count: 0u64,
+            image_ref_indexed: false,
+            image_ref_id: 0u64,
+            callee: |orig|::ABSENT_U64
+        },
+        |orig|::SelectedInstRecord {
+            id: 12u64,
+            kind: |orig|::INST_HOSTED_WRITE_BYTE_I32,
+            slot_primary: 102u64,
+            slot_secondary: 0u64,
+            operand_count: 1u64,
+            first_operand_access: |orig|::ACCESS_USE,
+            first_operand_vreg: 0u64,
+            prov_op_start: 2u64,
+            prov_op_count: 1u64,
+            prov_val_start: 0u64,
+            prov_val_count: 1u64,
+            prov_edge_start: 0u64,
+            prov_edge_count: 0u64,
+            image_ref_indexed: false,
+            image_ref_id: 0u64,
+            callee: |orig|::ABSENT_U64
+        },
+        |orig|::SelectedInstRecord {
+            id: 13u64,
+            kind: |orig|::INST_HOSTED_EXIT_PROCESS_I32,
+            slot_primary: 0u64,
+            slot_secondary: 0u64,
+            operand_count: 1u64,
+            first_operand_access: |orig|::ACCESS_USE,
+            first_operand_vreg: 0u64,
+            prov_op_start: 0u64,
+            prov_op_count: 0u64,
+            prov_val_start: 1u64,
+            prov_val_count: 1u64,
+            prov_edge_start: 0u64,
+            prov_edge_count: 1u64,
+            image_ref_indexed: false,
+            image_ref_id: 0u64,
+            callee: |orig|::ABSENT_U64
+        }
+    ];
+    let valid_decl: |orig|::StructuralDeclSpec = |orig|::StructuralDeclSpec {
+        type_id: 300u64,
+        is_sum: true,
+        case_count: 2u64,
+        decl_identity: 1u64,
+        empty_case_id: 0u64,
+        empty_identity: 2u64,
+        empty_field_count: 0u64,
+        byte_case_id: 1u64,
+        byte_identity: 3u64,
+        byte_field_count: 1u64,
+        byte_field_identity: 4u64,
+        byte_field_erased: false,
+        byte_field_kind: |orig|::FIELD_SIGNED_I32_BOUNDED,
+        bounded_min: 0i64,
+        bounded_max: 255i64
+    };
+    let decls: [|orig|::StructuralDeclSpec; 1] = [valid_decl];
+    let settlements: [|orig|::LocatedSettlement; 4] = [
+        |orig|::LocatedSettlement {
+            block_id: 1u64,
+            instruction_index: 0u64,
+            kind: |orig|::SETTLEMENT_HOSTED_READ_BYTE,
+            operation: 101u64,
+            place: 7u64,
+            structural_type: 300u64,
+            source_value: 0u64,
+            edge: 0u64
+        },
+        |orig|::LocatedSettlement {
+            block_id: 1u64,
+            instruction_index: 1u64,
+            kind: |orig|::SETTLEMENT_HOSTED_WRITE_BYTE_I32,
+            operation: 102u64,
+            place: 0u64,
+            structural_type: 0u64,
+            source_value: 55u64,
+            edge: 0u64
+        },
+        |orig|::LocatedSettlement {
+            block_id: 1u64,
+            instruction_index: 2u64,
+            kind: |orig|::SETTLEMENT_HOSTED_EXIT_PROCESS_I32,
+            operation: 0u64,
+            place: 0u64,
+            structural_type: 0u64,
+            source_value: 56u64,
+            edge: 88u64
+        },
+        |orig|::LocatedSettlement {
+            block_id: 1u64,
+            instruction_index: 0u64,
+            kind: |orig|::SETTLEMENT_CLAIM_COMPLETION,
+            operation: 0u64,
+            place: 0u64,
+            structural_type: 0u64,
+            source_value: 0u64,
+            edge: 0u64
+        }
+    ];
+    mutable out: [|orig|::CapturedBoundarySettlement; 4] = [
+        |orig|::empty_captured_settlement(),
+        |orig|::empty_captured_settlement(),
+        |orig|::empty_captured_settlement(),
+        |orig|::empty_captured_settlement()
+    ];
+    let ok_res: |orig|::BoundaryCaptureResult = |orig|::capture_boundary_settlements(
+        @blocks[..],
+        1u64,
+        @insts[..],
+        @prov_ops[..],
+        @prov_vals[..],
+        @prov_edges[..],
+        true,
+        @decls[..],
+        1u64,
+        @settlements[..],
+        4u64,
+        @mutable out[..]
+    );
+    assert_true(ok_res.error_code == |orig|::ERR_OK && ok_res.count == 4u64);
+    assert_true(out[0u64].anchor_inst_id == 11u64 && out[0u64].has_read_decl && out[0u64].read_decl_type_id == 300u64);
+    assert_true(out[1u64].anchor_inst_id == 12u64 && !out[1u64].has_read_decl);
+    assert_true(out[2u64].anchor_inst_id == 13u64);
+
+    // Negative 1: bounded range missing 255 is rejected.
+    let bad_decl: |orig|::StructuralDeclSpec = |orig|::StructuralDeclSpec {
+        type_id: 300u64,
+        is_sum: true,
+        case_count: 2u64,
+        decl_identity: 1u64,
+        empty_case_id: 0u64,
+        empty_identity: 2u64,
+        empty_field_count: 0u64,
+        byte_case_id: 1u64,
+        byte_identity: 3u64,
+        byte_field_count: 1u64,
+        byte_field_identity: 4u64,
+        byte_field_erased: false,
+        byte_field_kind: |orig|::FIELD_SIGNED_I32_BOUNDED,
+        bounded_min: 0i64,
+        bounded_max: 254i64
+    };
+    let bad_decls: [|orig|::StructuralDeclSpec; 1] = [bad_decl];
+    let bad_decl_res: |orig|::BoundaryCaptureResult = |orig|::capture_boundary_settlements(
+        @blocks[..],
+        1u64,
+        @insts[..],
+        @prov_ops[..],
+        @prov_vals[..],
+        @prov_edges[..],
+        true,
+        @bad_decls[..],
+        1u64,
+        @settlements[..],
+        1u64,
+        @mutable out[..]
+    );
+    assert_true(bad_decl_res.error_code == |orig|::ERR_READ_DECL_CUSTODY);
+
+    // Negative 2: mismatched source value on HostedWriteByteI32 fails write custody.
+    let bad_write: [|orig|::LocatedSettlement; 1] = [|orig|::LocatedSettlement { block_id: 1u64, instruction_index: 1u64, kind: |orig|::SETTLEMENT_HOSTED_WRITE_BYTE_I32, operation: 102u64, place: 0u64, structural_type: 0u64, source_value: 999u64, edge: 0u64 }];
+    let bad_write_res: |orig|::BoundaryCaptureResult = |orig|::capture_boundary_settlements(
+        @blocks[..],
+        1u64,
+        @insts[..],
+        @prov_ops[..],
+        @prov_vals[..],
+        @prov_edges[..],
+        true,
+        @decls[..],
+        1u64,
+        @bad_write[..],
+        1u64,
+        @mutable out[..]
+    );
+    assert_true(bad_write_res.error_code == |orig|::ERR_WRITE_SOURCE_SUBSTITUTION);
+}
+
+public machine test_call_and_image_origins_project_provenance_and_reject_duplicate_owners()
+    satisfies OriginsAndReturnsTests::run
+    crashes? Trap
+    terminates?
+{
+    let blocks: [|orig|::SelectedBlockMeta; 1] = [|orig|::SelectedBlockMeta { block_id: 4u64, inst_start: 0u64, inst_count: 3u64, terminator_inst_index: 3u64, terminator_kind: |orig|::TERM_OTHER, completion_edge: 0u64 }];
+    let prov_ops: [u64; 3] = [700u64, 701u64, 702u64];
+    let insts: [|orig|::SelectedInstRecord; 4] = [
+        |orig|::SelectedInstRecord {
+            id: 3u64,
+            kind: |orig|::INST_DIRECT_CALL,
+            slot_primary: 0u64,
+            slot_secondary: 0u64,
+            operand_count: 0u64,
+            first_operand_access: |orig|::ACCESS_USE,
+            first_operand_vreg: 0u64,
+            prov_op_start: 0u64,
+            prov_op_count: 1u64,
+            prov_val_start: 0u64,
+            prov_val_count: 0u64,
+            prov_edge_start: 0u64,
+            prov_edge_count: 0u64,
+            image_ref_indexed: false,
+            image_ref_id: 0u64,
+            callee: 42u64
+        },
+        |orig|::SelectedInstRecord {
+            id: 8u64,
+            kind: |orig|::INST_IMAGE_ADDRESS,
+            slot_primary: 0u64,
+            slot_secondary: 0u64,
+            operand_count: 1u64,
+            first_operand_access: |orig|::ACCESS_DEF,
+            first_operand_vreg: 1u64,
+            prov_op_start: 1u64,
+            prov_op_count: 1u64,
+            prov_val_start: 0u64,
+            prov_val_count: 0u64,
+            prov_edge_start: 0u64,
+            prov_edge_count: 0u64,
+            image_ref_indexed: true,
+            image_ref_id: 90u64,
+            callee: |orig|::ABSENT_U64
+        },
+        |orig|::SelectedInstRecord {
+            id: 2u64,
+            kind: |orig|::INST_IMAGE_ADDRESS,
+            slot_primary: 0u64,
+            slot_secondary: 0u64,
+            operand_count: 1u64,
+            first_operand_access: |orig|::ACCESS_USE_DEF,
+            first_operand_vreg: 0u64,
+            prov_op_start: 2u64,
+            prov_op_count: 1u64,
+            prov_val_start: 0u64,
+            prov_val_count: 0u64,
+            prov_edge_start: 0u64,
+            prov_edge_count: 0u64,
+            image_ref_indexed: true,
+            image_ref_id: 91u64,
+            callee: |orig|::ABSENT_U64
+        },
+        blank_inst(9u64, |orig|::INST_OTHER)
+    ];
+    let calls: [|orig|::CallOriginRecordInput; 2] = [
+        |orig|::CallOriginRecordInput { owner: 10u64, instruction_id: 3u64 },
+        |orig|::CallOriginRecordInput { owner: 11u64, instruction_id: 99u64 }
+    ];
+    mutable roster_rows: [|orig|::RosterRow; 8] = [
+        |orig|::empty_roster_row(),
+        |orig|::empty_roster_row(),
+        |orig|::empty_roster_row(),
+        |orig|::empty_roster_row(),
+        |orig|::empty_roster_row(),
+        |orig|::empty_roster_row(),
+        |orig|::empty_roster_row(),
+        |orig|::empty_roster_row()
+    ];
+    mutable roster_dense: [u64; 16];
+    mutable call_out: [|orig|::CapturedCallOrigin; 2] = [
+        |orig|::empty_captured_call_origin(),
+        |orig|::empty_captured_call_origin()
+    ];
+    let captured_calls: u64 = |orig|::capture_call_origins(
+        @blocks[..],
+        1u64,
+        @insts[..],
+        @calls[..],
+        2u64,
+        @mutable roster_rows[..],
+        @mutable roster_dense[..],
+        @mutable call_out[..]
+    );
+    assert_true(captured_calls == 2u64);
+    assert_true(call_out[0u64].has_occurrence && call_out[0u64].target_kind == |orig|::CALL_TARGET_DIRECT && call_out[0u64].callee == 42u64 && call_out[0u64].block_id == 4u64);
+    assert_true(!call_out[1u64].has_occurrence);
+
+    let vregs: [|orig|::VirtualRegMeta; 2] = [
+        |orig|::VirtualRegMeta { id: 0u64, scalar_type_tag: 64u64 },
+        |orig|::VirtualRegMeta { id: 1u64, scalar_type_tag: 32u64 }
+    ];
+    mutable img_out: [|orig|::ImageAddressOriginRow; 4] = [
+        |orig|::empty_image_origin(),
+        |orig|::empty_image_origin(),
+        |orig|::empty_image_origin(),
+        |orig|::empty_image_origin()
+    ];
+    let img_res: |orig|::ImageCaptureResult = |orig|::capture_image_origins(
+        5u64,
+        @blocks[..],
+        1u64,
+        @insts[..],
+        @prov_ops[..],
+        @vregs[..],
+        2u64,
+        @mutable img_out[..]
+    );
+    assert_true(img_res.error_code == |orig|::ERR_OK && img_res.count == 2u64);
+    assert_true(img_out[0u64].instruction_id == 2u64 && img_out[0u64].operation == 702u64 && img_out[0u64].result_scalar_type_tag == 64u64);
+    assert_true(img_out[1u64].instruction_id == 8u64 && img_out[1u64].operation == 701u64 && img_out[1u64].result_scalar_type_tag == 32u64);
+
+    // Duplicate instruction owner on two ImageAddress rows must fail with ERR_IMAGE_DUPLICATE_OWNER.
+    let dup_insts: [|orig|::SelectedInstRecord; 4] = [insts[0u64], insts[2u64], insts[2u64], insts[3u64]];
+    let dup_res: |orig|::ImageCaptureResult = |orig|::capture_image_origins(
+        5u64,
+        @blocks[..],
+        1u64,
+        @dup_insts[..],
+        @prov_ops[..],
+        @vregs[..],
+        2u64,
+        @mutable img_out[..]
+    );
+    assert_true(dup_res.error_code == |orig|::ERR_IMAGE_DUPLICATE_OWNER);
+}
+
+public machine test_assembly_return_and_hardware_entry_validation_enforces_exact_contracts()
+    satisfies OriginsAndReturnsTests::run
+    crashes? Trap
+    terminates?
+{
+    let protocols: [|aret|::FunctionProtocolMeta; 2] = [
+        |aret|::FunctionProtocolMeta {
+            machine_id: 1u64,
+            is_x86_recipe: true,
+            frame_size_bytes: 0u64,
+            slot_count: 0u64,
+            probe_touches: 0u64
+        },
+        |aret|::FunctionProtocolMeta {
+            machine_id: 2u64,
+            is_x86_recipe: true,
+            frame_size_bytes: 16u64,
+            slot_count: 1u64,
+            probe_touches: 0u64
+        }
+    ];
+    let spec: |aret|::AssemblyReturnSpec = |aret|::AssemblyReturnSpec {
+        machine_id: 1u64,
+        has_assembly_return: true,
+        has_hardware_entry: false,
+        return_view_id: 7u64,
+        permit_found: true,
+        permit_write_units_mask: 1u64,
+        block_count: 1u64
+    };
+    let phys_insts: [|aret|::PhysicalAsmInst; 3] = [
+        |aret|::PhysicalAsmInst {
+            instruction_id: 10u64,
+            control: |aret|::CONTROL_FALLTHROUGH,
+            is_plain_write_encoded: true,
+            operand_count: 1u64,
+            first_operand_read_units_mask: 0u64,
+            unit_defs_mask: 1u64,
+            unit_clobbers_mask: 0u64,
+            unit_uses_mask: 0u64
+        },
+        |aret|::PhysicalAsmInst {
+            instruction_id: 20u64,
+            control: |aret|::CONTROL_FALLTHROUGH,
+            is_plain_write_encoded: true,
+            operand_count: 1u64,
+            first_operand_read_units_mask: 0u64,
+            unit_defs_mask: 1u64,
+            unit_clobbers_mask: 0u64,
+            unit_uses_mask: 0u64
+        },
+        |aret|::PhysicalAsmInst {
+            instruction_id: 30u64,
+            control: |aret|::CONTROL_RETURN_STACK,
+            is_plain_write_encoded: false,
+            operand_count: 1u64,
+            first_operand_read_units_mask: 1u64,
+            unit_defs_mask: 0u64,
+            unit_clobbers_mask: 0u64,
+            unit_uses_mask: 1u64
+        }
+    ];
+    let prov_ops: [u64; 2] = [500u64, 501u64];
+    let prov_vals: [u64; 2] = [600u64, 601u64];
+    let sel_defs: [|aret|::SelectedAsmDef; 2] = [
+        |aret|::SelectedAsmDef {
+            instruction_id: 10u64,
+            kind: |aret|::SEL_MATERIALIZE_I64,
+            literal_is_signed: true,
+            literal_signed: 7i64,
+            literal_unsigned: 0u64,
+            prov_op_start: 0u64,
+            prov_op_count: 1u64,
+            prov_val_start: 0u64,
+            prov_val_count: 1u64
+        },
+        |aret|::SelectedAsmDef {
+            instruction_id: 20u64,
+            kind: |aret|::SEL_MATERIALIZE_I64,
+            literal_is_signed: false,
+            literal_signed: 0i64,
+            literal_unsigned: 42u64,
+            prov_op_start: 1u64,
+            prov_op_count: 1u64,
+            prov_val_start: 1u64,
+            prov_val_count: 1u64
+        }
+    ];
+    let versions: [|aret|::AssemblyRegVersion; 3] = [
+        |aret|::AssemblyRegVersion {
+            view_id: 7u64,
+            operation: 500u64,
+            value: 600u64,
+            mat_kind: |aret|::MAT_INT_IMMEDIATE,
+            mat_is_signed: true,
+            mat_signed: 7i64,
+            mat_unsigned: 0u64
+        },
+        |aret|::AssemblyRegVersion {
+            view_id: 7u64,
+            operation: 500u64,
+            value: 600u64,
+            mat_kind: |aret|::MAT_INT_IMMEDIATE,
+            mat_is_signed: true,
+            mat_signed: 7i64,
+            mat_unsigned: 0u64
+        },
+        |aret|::AssemblyRegVersion {
+            view_id: 7u64,
+            operation: 501u64,
+            value: 601u64,
+            mat_kind: |aret|::MAT_INT_IMMEDIATE,
+            mat_is_signed: false,
+            mat_signed: 0i64,
+            mat_unsigned: 42u64
+        }
+    ];
+    let ok_code: u64 = |aret|::validate_assembly_return(
+        spec,
+        @protocols[..],
+        2u64,
+        @phys_insts[..],
+        3u64,
+        @sel_defs[..],
+        2u64,
+        @versions[..],
+        3u64,
+        @prov_ops[..],
+        @prov_vals[..]
+    );
+    assert_true(ok_code == |aret|::ASM_OK);
+
+    // Negative: signed -1 fails 32-bit zero extension.
+    let bad_defs: [|aret|::SelectedAsmDef; 2] = [
+        |aret|::SelectedAsmDef {
+            instruction_id: 10u64,
+            kind: |aret|::SEL_MATERIALIZE_I64,
+            literal_is_signed: true,
+            literal_signed: -1i64,
+            literal_unsigned: 0u64,
+            prov_op_start: 0u64,
+            prov_op_count: 1u64,
+            prov_val_start: 0u64,
+            prov_val_count: 1u64
+        },
+        sel_defs[1u64]
+    ];
+    let neg_code: u64 = |aret|::validate_assembly_return(
+        spec,
+        @protocols[..],
+        2u64,
+        @phys_insts[..],
+        3u64,
+        @bad_defs[..],
+        2u64,
+        @versions[..],
+        3u64,
+        @prov_ops[..],
+        @prov_vals[..]
+    );
+    assert_true(neg_code == |aret|::ASM_ERR_NOT_ZERO_EXTENDED_32);
+
+    // Negative: non-zero frame size (machine 2) is rejected.
+    let nonzero_spec: |aret|::AssemblyReturnSpec = |aret|::AssemblyReturnSpec {
+        machine_id: 2u64,
+        has_assembly_return: true,
+        has_hardware_entry: false,
+        return_view_id: 7u64,
+        permit_found: true,
+        permit_write_units_mask: 1u64,
+        block_count: 1u64
+    };
+    let nz_code: u64 = |aret|::validate_assembly_return(
+        nonzero_spec,
+        @protocols[..],
+        2u64,
+        @phys_insts[..],
+        3u64,
+        @sel_defs[..],
+        2u64,
+        @versions[..],
+        3u64,
+        @prov_ops[..],
+        @prov_vals[..]
+    );
+    assert_true(nz_code == |aret|::ASM_ERR_NONZERO_FRAME);
+
+    // Hardware entry validation: positive x86-64 with PrivilegedStopV1 and zero frame.
+    let layouts: [|aret|::FunctionLayoutMeta; 1] = [|aret|::FunctionLayoutMeta { machine_id: 1u64, frame_size_bytes: 0u64, red_zone_resident_bytes: 0u64, callee_save_slot_count: 0u64, local_storage_slot_count: 0u64, outgoing_abi_byte_size: 0u64 }];
+    let hw_insts: [|aret|::PhysicalAsmInst; 2] = [
+        phys_insts[0u64],
+        |aret|::PhysicalAsmInst {
+            instruction_id: 40u64,
+            control: |aret|::CONTROL_PRIVILEGED_STOP,
+            is_plain_write_encoded: false,
+            operand_count: 0u64,
+            first_operand_read_units_mask: 0u64,
+            unit_defs_mask: 0u64,
+            unit_clobbers_mask: 0u64,
+            unit_uses_mask: 0u64
+        }
+    ];
+    let hw_ok: u64 = |aret|::validate_hardware_entry(|aret|::ARCH_X86_64, 1u64, @layouts[..], 1u64, @protocols[..], 2u64, @hw_insts[..], 2u64);
+    assert_true(hw_ok == |aret|::ASM_OK);
+
+    // Negative: ordinary return inside hardware entry is rejected.
+    let hw_ret: u64 = |aret|::validate_hardware_entry(|aret|::ARCH_X86_64, 1u64, @layouts[..], 1u64, @protocols[..], 2u64, @phys_insts[..], 3u64);
+    assert_true(hw_ret == |aret|::ASM_ERR_HW_ORDINARY_RETURN);
+
+    // Negative: non-x86-64 architecture is rejected.
+    let hw_arm: u64 = |aret|::validate_hardware_entry(|aret|::ARCH_AARCH64, 1u64, @layouts[..], 1u64, @protocols[..], 2u64, @hw_insts[..], 2u64);
+    assert_true(hw_arm == |aret|::ASM_ERR_HW_ARCH_NOT_X86);
+}
