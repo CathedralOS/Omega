@@ -1,0 +1,8 @@
+use plain_affine_walk_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "plain_affine_walk_and_frontiers" };
+    _ = builder.tests.group::<|tests|::PlainAffineWalkTests::run>();
+}
